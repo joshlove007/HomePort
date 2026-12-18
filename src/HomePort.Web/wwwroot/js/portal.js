@@ -1,4 +1,4 @@
-// HomePort portal: theme toggle, mobile menu, icon fallbacks and the tab shell. Plain JavaScript, no build step.
+// HomePort portal: mobile menu, icon fallbacks and the tab shell. Plain JavaScript, no build step.
 // The shell keeps one iframe per opened tab and only hides it when another tab is shown, so apps aren't reloaded.
 (() => {
   'use strict';
@@ -8,23 +8,10 @@
     return;
   }
 
-  // --- Light / dark -------------------------------------------------------------------------------------------
-  const themeCookie = 'homeport_theme';
-  const prefersDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
-
-  document.querySelectorAll('[data-hp-theme-toggle]').forEach(button => {
-    button.addEventListener('click', () => {
-      const current = portal.dataset.theme || (prefersDark() ? 'dark' : 'light');
-      const next = current === 'dark' ? 'light' : 'dark';
-      portal.dataset.theme = next;
-      const secure = location.protocol === 'https:' ? '; secure' : '';
-      document.cookie = `${themeCookie}=${next}; path=/; max-age=31536000; samesite=lax${secure}`;
-    });
-  });
-
   // --- Mobile menu --------------------------------------------------------------------------------------------
   // On narrow screens the sidebar slides over the content. While closed it's inert, so keyboard and screen reader
-  // users don't tab through links they can't see. The breakpoint matches app.css.
+  // users don't tab through links they can't see. The breakpoint matches app.css. The header (js/header.js) does
+  // the launcher, the account menu and light/dark.
   const menuButton = document.querySelector('.hp-menu-button');
   const sidebar = document.getElementById('hp-sidebar');
   const narrow = window.matchMedia('(max-width: 700px)');
@@ -41,29 +28,14 @@
   document.querySelectorAll('[data-hp-menu-toggle]').forEach(toggle => {
     toggle.addEventListener('click', () => setMenuOpen(!portal.classList.contains('hp-menu-open')));
   });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      setMenuOpen(false);
+    }
+  });
+  document.addEventListener('hp:launcheropen', () => setMenuOpen(false));
   narrow.addEventListener('change', syncSidebar);
   syncSidebar();
-
-  // --- User menu closes on a click elsewhere or Escape -------------------------------------------------------------
-  const userMenu = document.querySelector('details.hp-usermenu');
-  if (userMenu) {
-    document.addEventListener('click', event => {
-      if (userMenu.open && !userMenu.contains(event.target)) {
-        userMenu.open = false;
-      }
-    });
-    document.addEventListener('keydown', event => {
-      if (event.key === 'Escape') {
-        userMenu.open = false;
-        setMenuOpen(false);
-      }
-    });
-    // A click inside a tab's iframe never reaches this document, but it does take focus away from it.
-    window.addEventListener('blur', () => {
-      userMenu.open = false;
-    });
-  }
-
   // --- Categories: optionally only one open at a time -----------------------------------------------------------
   if (sidebar?.dataset.autoCollapse === 'true') {
     sidebar.addEventListener('toggle', event => {
@@ -127,6 +99,12 @@
     };
     window.addEventListener('hashchange', openFromHash);
     openFromHash();
+    // A guest with no tabs at /: a #<name> went to /tab/<name> above (which asks them to sign in and comes back);
+    // otherwise on to the sign-in page. Only a site-relative path is followed.
+    const signIn = document.querySelector('[data-hp-signin-redirect]')?.dataset.hpSigninRedirect;
+    if (!hashName() && signIn && signIn.startsWith('/') && !signIn.startsWith('//')) {
+      location.replace(signIn);
+    }
     return;
   }
 
@@ -234,6 +212,7 @@
     markLinks(pane.dataset.tab);
     document.title = `${pane.dataset.tab} \u00b7 ${baseTitle}`;
     setMenuOpen(false);
+    document.dispatchEvent(new CustomEvent('hp:tabshown', { detail: { name: pane.dataset.tab } }));
   };
 
   const showFromLocation = () => {

@@ -64,3 +64,42 @@
 .hp-button-quiet:hover {
   background: var(--hp-bg);
 }
+
+/* The navigation choice on the account hub. */
+.hp-account-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--hp-border);
+}
+
+.hp-account-navigation fieldset {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.hp-account-navigation legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.hp-account-navigation p {
+  margin: .25rem 0 .6rem;
+  font-size: .9rem;
+}
+
+.hp-account-navigation label {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .3rem 0;
+}
+
+.hp-account-navigation input {
+  accent-color: var(--hp-blue);
+}
