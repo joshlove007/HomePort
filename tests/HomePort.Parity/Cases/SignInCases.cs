@@ -23,10 +23,10 @@ public sealed class SignInCases(ParityEnvironment env)
     [ParityFact]
     public async Task Case05_too_many_attempts_is_403_with_a_lockout_cookie()
     {
-        var result = await env.AssertSameAsync(Login(new() { ["username"] = "alice", ["password"] = "wrong", ["loginAttempts"] = "6" }));
+        var result = await env.AssertSameAsync(Login(new() { ["username"] = "alice", ["password"] = "wrong", ["loginAttempts"] = "6" }), new() { Divergences = [KnownDivergences.HardenedSessionCookie] });
 
         Assert.Equal(403, result.HomePort.Status);
-        Assert.Contains(result.HomePort.CookiesSet(), c => c.Name == "lockout");
+        Assert.Contains(result.HomePort.CookiesSet(), c => c.Name == "lockout" && c.HttpOnly);
     }
 
     [ParityFact]
@@ -97,7 +97,9 @@ public sealed class SignInCases(ParityEnvironment env)
         }
 
         Assert.Superset(new HashSet<string> { "name", "group", "groupID", "email", "image", "userID" }, claims[0].ToHashSet());
-        Assert.Equal(claims[1], claims[0]);
+        // HomePort adds one claim of its own, sid, naming the HomePort session behind the token (development.md).
+        Assert.Equal(claims[1], claims[0].Where(c => c != "sid").ToList());
+        Assert.Contains("sid", claims[0]);
     }
 
     [ParityFact]
@@ -137,9 +139,13 @@ public sealed class SignInCases(ParityEnvironment env)
             Headers = new Dictionary<string, string> { ["Host"] = "portal.example.co.uk" },
         };
 
-        var result = await env.AssertSameAsync(request, new() { Divergences = [KnownDivergences.HardenedSessionCookie] });
+        var result = await env.AssertSameAsync(request, new() { Divergences = [KnownDivergences.HardenedSessionCookie, KnownDivergences.ExplicitCookieDomain] });
 
-        Assert.Contains(result.HomePort.CookiesSet(), c => c.Name == SessionCookie && c.Domain == ".example.co.uk");
+        // Organizr derives the parent domain; HomePort only suggests it on the settings page and stays host-only until
+        // the admin sets HomePort__CookieDomain (auth-and-sso.md §9.10).
+        Assert.Contains(result.Baseline.CookiesSet(), c => c.Name == SessionCookie && c.Domain == ".example.co.uk");
+        Assert.All(result.HomePort.CookiesSet().Where(c => c.Name == SessionCookie), c => Assert.Null(c.Domain));
+        Assert.Equal(".example.co.uk", HomePort.Web.Auth.CompatCookies.SuggestCookieDomain("portal.example.co.uk"));
     }
 
     private string SessionCookie => $"organizr_token_{env.Install.Uuid}";

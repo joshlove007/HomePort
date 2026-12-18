@@ -40,6 +40,15 @@ public sealed class HomePortInstance(string dataPath) : WebApplicationFactory<Pr
         await secrets.SetAsync(CompatKeys.HashSecret, install.OrganizrHash, cancellationToken);
         await secrets.SetAsync(CompatKeys.ApiKeySecret, install.ApiKey, cancellationToken);
 
+        // HomePort creates the built-in groups itself; give them the install's names, images and default flag.
+        foreach (var fake in FakeInstall.BuiltInGroups)
+        {
+            var group = await db.Groups.FindAsync([fake.GroupId], cancellationToken) ?? db.Groups.Add(new Group { Id = fake.GroupId, Name = fake.Name }).Entity;
+            group.Name = fake.Name;
+            group.Image = fake.Image;
+            group.IsDefault = fake.IsDefault;
+        }
+
         db.Groups.AddRange(install.CustomGroups.Select(g => new Group { Id = g.GroupId, Name = g.Name, Image = g.Image }));
         db.Categories.AddRange(
             new[] { FakeInstall.Unsorted }.Concat(install.Categories).Select(c => new Category

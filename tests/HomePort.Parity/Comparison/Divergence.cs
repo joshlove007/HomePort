@@ -15,6 +15,15 @@ public sealed record Divergence(string Id, string Spec, string Reason)
     /// <summary>Cookies HomePort may mark stricter than Organizr: HttpOnly, Secure, or a SameSite Organizr leaves out.</summary>
     public IReadOnlyList<string> StricterCookies { get; init; } = [];
 
+    /// <summary>Cookies whose domain isn't compared: Organizr's parent-domain and host pair may be one host-only cookie in HomePort.</summary>
+    public IReadOnlyList<string> AnyDomainCookies { get; init; } = [];
+
+    /// <summary>JSON paths (<c>$.response.data...</c>) of objects where HomePort may leave out members the baseline has.</summary>
+    public IReadOnlyList<string> SubsetPaths { get; init; } = [];
+
+    /// <summary>JSON paths that aren't compared at all.</summary>
+    public IReadOnlyList<string> IgnoredPaths { get; init; } = [];
+
     /// <summary>Statuses HomePort may answer instead of Organizr's. When it does, the bodies aren't compared.</summary>
     public IReadOnlyList<int> HomePortStatuses { get; init; } = [];
 
