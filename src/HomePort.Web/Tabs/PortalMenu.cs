@@ -12,6 +12,9 @@ public enum TabKind
     Homepage,
     Bookmarks,
 
+    /// <summary>The SpeedTest plugin's page.</summary>
+    Speedtest,
+
     /// <summary>Organizr's internal settings page; in HomePort a link to the admin area.</summary>
     AdminSettings,
 
@@ -23,7 +26,7 @@ public enum TabKind
 public sealed record MenuTab(Tab Tab, string Name, TabKind Kind, string? Url, TabIcon Icon)
 {
     /// <summary>Shown inside the portal (as opposed to a new window or the admin area).</summary>
-    public bool OpensInPortal => Kind is TabKind.Iframe or TabKind.Homepage or TabKind.Bookmarks or TabKind.OtherInternal;
+    public bool OpensInPortal => Kind is TabKind.Iframe or TabKind.Homepage or TabKind.Bookmarks or TabKind.Speedtest or TabKind.OtherInternal;
 }
 
 internal sealed record MenuCategory(string Name, TabIcon Icon, IReadOnlyList<MenuTab> Tabs);
@@ -178,13 +181,15 @@ internal sealed class PortalMenu
     }
 
     // Internal pages are recognised by their Organizr URL (api/v2/page/homepage, api/v2/page/settings,
-    // api/v2/plugins/bookmark/page), older forms included. Type 3 and unknown types open in a new window.
+    // api/v2/plugins/bookmark/page), older forms included, or HomePort's /plugins/speedtest. Type 3 and unknown types
+    // open in a new window.
     internal static TabKind KindOf(TabType type, string? url) => type switch
     {
         TabType.Iframe => TabKind.Iframe,
         TabType.Internal when Contains(url, "homepage") => TabKind.Homepage,
         TabType.Internal when Contains(url, "settings") => TabKind.AdminSettings,
         TabType.Internal when Contains(url, "bookmark") => TabKind.Bookmarks,
+        TabType.Internal when Contains(url, "speedtest") => TabKind.Speedtest,
         TabType.Internal => TabKind.OtherInternal,
         _ => TabKind.NewWindow,
     };

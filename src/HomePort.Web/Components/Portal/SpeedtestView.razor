@@ -1,0 +1,97 @@
+@using System.Globalization
+@using HomePort.Web.Plugins.Speedtest
+@inject HomePortDb Db
+
+@* The speed test card: the /plugins/speedtest page and internal speed test tabs show it. Static HTML; speedtest.js runs
+   the test against /api/plugins/speedtest and adds the result to the history table. *@
+<link rel="stylesheet" href="@Assets["css/speedtest.css"]" />
+<section class="hp-card hp-internal-page hp-speedtest" aria-labelledby="hp-speedtest-title">
+    <h2 id="hp-speedtest-title">Speed test</h2>
+    @switch (_access)
+    {
+        case SpeedtestAccessResult.Allowed:
+            <div data-speedtest data-api="@SpeedtestEndpoints.BasePath">
+                <p class="hp-muted">Measures the connection between this device and HomePort, not your internet connection.</p>
+                <div class="hp-st-values">
+                    @Value("download", "Download", "Mbit/s")
+                    @Value("upload", "Upload", "Mbit/s")
+                    @Value("ping", "Ping", "ms")
+                    @Value("jitter", "Jitter", "ms")
+                </div>
+                <progress class="hp-st-progress" data-st="progress" max="100" value="0" aria-label="Progress"></progress>
+                <p class="hp-st-status" data-st="status" role="status" aria-live="polite">Ready.</p>
+                <p class="hp-muted">Your address: <span data-st="ip">not checked yet</span></p>
+                <button type="button" class="hp-button" data-st="start">Start</button>
+
+                <h3>Your recent results</h3>
+                <p class="hp-muted" data-st="empty" hidden="@(_history.Count > 0)">No results yet.</p>
+                <div class="hp-st-table" data-st="table" hidden="@(_history.Count == 0)">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th scope="col">When</th>
+                                <th scope="col">Download</th>
+                                <th scope="col">Upload</th>
+                                <th scope="col">Ping</th>
+                                <th scope="col">Jitter</th>
+                            </tr>
+                        </thead>
+                        <tbody data-st="history">
+                            @foreach (var row in _history)
+                            {
+                                <tr>
+                                    <td><time datetime="@row.Time.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)">@row.Time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) UTC</time></td>
+                                    <td>@Number(row.DownloadMbps) Mbit/s</td>
+                                    <td>@Number(row.UploadMbps) Mbit/s</td>
+                                    <td>@Number(row.PingMs) ms</td>
+                                    <td>@Number(row.JitterMs) ms</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <script src="@Assets["js/speedtest.js"]"></script>
+            break;
+        case SpeedtestAccessResult.Disabled:
+            <p class="hp-muted">The speed test is turned off. An admin can turn it on under Admin, Plugins.</p>
+            break;
+        case SpeedtestAccessResult.SignInRequired:
+            <p class="hp-muted">Sign in to run the speed test.</p>
+            break;
+        default:
+            <p class="hp-muted">Your account isn't allowed to run the speed test. Ask an admin if you need it.</p>
+            break;
+    }
+</section>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    /// <summary>The caller's access when the page already checked it; checked here when null.</summary>
+    [Parameter]
+    public SpeedtestAccessResult? Access { get; set; }
+
+    private SpeedtestAccessResult _access;
+    private List<SpeedtestHistoryRow> _history = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _access = Access ?? await SpeedtestAccess.CheckAsync(HttpContext);
+        if (_access == SpeedtestAccessResult.Allowed && CurrentUser.From(HttpContext).Id is { } userId)
+        {
+            _history = await SpeedtestHistory.ForUserAsync(Db, userId, 20, HttpContext.RequestAborted);
+        }
+    }
+
+    // speedtest.js formats the same way.
+    private static string Number(double value) => value.ToString("0.0", CultureInfo.InvariantCulture);
+
+    private static RenderFragment Value(string key, string label, string unit) =>
+        @<div class="hp-st-value">
+            <span class="hp-st-label">@label</span>
+            <strong data-st="@key">-</strong>
+            <span class="hp-st-unit">@unit</span>
+        </div>;
+}
