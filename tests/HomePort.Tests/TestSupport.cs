@@ -10,6 +10,10 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -63,8 +67,40 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
             builder.UseSetting(key, value);
         }
 
+        CreateDatabaseFromModelIfAheadOfMigrations();
         builder.ConfigureLogging(logging => logging.AddProvider(Logs));
-        builder.ConfigureTestServices(services => services.AddTransient<IStartupFilter, TestHooksStartupFilter>());
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddTransient<IStartupFilter, TestHooksStartupFilter>();
+            services.ConfigureDbContext<HomePortDb>(options => options.ConfigureWarnings(warnings => warnings.Ignore(RelationalEventId.PendingModelChangesWarning)));
+        });
+    }
+
+    /// <summary>
+    /// Feature branches change entities without adding migrations (the coordinator adds them after merging). Until then
+    /// a fresh test database is created from the model and marked as migrated, so tests see the new columns. Once the
+    /// migration exists this does nothing.
+    /// </summary>
+    private void CreateDatabaseFromModelIfAheadOfMigrations()
+    {
+        if (File.Exists(DatabasePath))
+        {
+            return;
+        }
+
+        using var db = new HomePortDb(new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={DatabasePath};Pooling=False").Options);
+        if (!db.Database.HasPendingModelChanges())
+        {
+            return;
+        }
+
+        db.Database.EnsureCreated();
+        var history = db.GetService<IHistoryRepository>();
+        db.Database.ExecuteSqlRaw(history.GetCreateIfNotExistsScript());
+        foreach (var migration in db.Database.GetMigrations())
+        {
+            db.Database.ExecuteSqlRaw(history.GetInsertScript(new HistoryRow(migration, ProductInfo.GetVersion())));
+        }
     }
 
     public async Task<User> AddUserAsync(string username, int groupId)

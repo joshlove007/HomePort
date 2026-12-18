@@ -134,6 +134,7 @@ internal static class UsersCompatEndpoints
     /// <summary>The PUT rules, in the spec's order. Nothing is saved when one fails.</summary>
     private static async Task<AdminError?> ApplyAsync(HomePortDb db, CurrentUser caller, CompatBody body, User user, List<string> changed, CancellationToken cancellationToken)
     {
+        var identifierChanged = false;
         if (body.Has("username"))
         {
             var username = body.Text("username")?.Trim();
@@ -142,6 +143,7 @@ internal static class UsersCompatEndpoints
                 return error;
             }
 
+            identifierChanged |= !UserRules.SameIdentifier(username, user.Username);
             user.Username = username!;
             changed.Add("username");
         }
@@ -154,8 +156,15 @@ internal static class UsersCompatEndpoints
                 return error;
             }
 
+            identifierChanged |= !UserRules.SameIdentifier(email, user.Email);
             user.Email = email;
             changed.Add("email");
+        }
+
+        // Sending the same values back (as a profile form does) isn't a change.
+        if (identifierChanged)
+        {
+            UserRules.NoteIdentifierChange(caller, user);
         }
 
         // An admin editing themself stays an admin (Organizr does the same).

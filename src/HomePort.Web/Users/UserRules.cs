@@ -230,6 +230,36 @@ internal static class UserRules
     /// <summary>ASP.NET Core Identity's PBKDF2 format, what HomePort's own sign-in verifies.</summary>
     public static string HashPassword(User user, string password) => Hasher.HashPassword(user, password);
 
+    /// <summary>
+    /// Call when <paramref name="caller"/> has changed <paramref name="user"/>'s username or email. Only a full Admin
+    /// vouches for the new value: when people change their own, or a Co-Admin changes anyone's, the account counts as
+    /// <see cref="LocalSource"/> and single sign-on no longer links to it automatically (docs/spec/auth-and-sso.md §9
+    /// item 7). <paramref name="caller"/> must carry the group as it is now, as the compat routes and admin pages have it.
+    /// </summary>
+    public static void NoteIdentifierChange(CurrentUser caller, User user)
+    {
+        if (caller.Id == user.Id || caller.GroupId != GroupLevels.Admin)
+        {
+            user.AuthSource = LocalSource;
+        }
+    }
+
+    /// <summary>
+    /// Whether two usernames or emails are the same the way the database compares them (SQLite NOCASE folds ASCII A-Z
+    /// only), so "Änne" and "änne" differ here too.
+    /// </summary>
+    public static bool SameIdentifier(string? a, string? b) =>
+        a is null || b is null ? a == b : string.Equals(FoldAscii(a), FoldAscii(b), StringComparison.Ordinal);
+
+    private static string FoldAscii(string text) =>
+        string.Create(text.Length, text, (span, source) =>
+        {
+            for (var i = 0; i < source.Length; i++)
+            {
+                span[i] = char.IsAsciiLetterUpper(source[i]) ? (char)(source[i] + 32) : source[i];
+            }
+        });
+
     public static bool IsValidEmail(string email) =>
         MailAddress.TryCreate(email, out var address) && address.Address == email && address.Host.Length > 0;
 
