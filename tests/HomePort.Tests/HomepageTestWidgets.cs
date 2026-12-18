@@ -66,6 +66,29 @@ internal sealed class TestBrokenWidget : HomepageWidgetComponent
     public static HomepageWidgets Catalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(TestBrokenWidget)]);
 }
 
+/// <summary>An artwork widget that refuses some images, and re-checks cached copies against the same rule.</summary>
+[HomepageWidget("test-guarded", "Test guarded")]
+internal sealed class TestGuardedArtWidget : HomepageWidgetComponent
+{
+    /// <summary>Images the caller may not have; reset per test by using unique names.</summary>
+    public static ConcurrentDictionary<string, bool> Refused { get; } = new();
+
+    /// <summary>Images whose app is down.</summary>
+    public static ConcurrentDictionary<string, bool> Down { get; } = new();
+
+    public override Task<object?> LoadAsync(HomepageWidgetContext context) => Task.FromResult<object?>(null);
+
+    public override Task<byte[]?> LoadImageAsync(HomepageImageRequest request, HomepageWidgetContext context) =>
+        Refused.ContainsKey(request.Image) ? throw new HomepageImageRefusedException()
+        : Down.ContainsKey(request.Image) ? throw new HttpRequestException("down")
+        : Task.FromResult<byte[]?>(TestArtWidget.Jpeg);
+
+    public override Task<bool> CanServeCachedImageAsync(HomepageImageRequest request, HomepageWidgetContext context) =>
+        Task.FromResult(!Refused.ContainsKey(request.Image));
+
+    public static HomepageWidgets Catalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(TestGuardedArtWidget)]);
+}
+
 /// <summary>A widget with its own data route, as a separately refreshing data-hp-src region would use.</summary>
 [HomepageWidget("test-region", "Test region")]
 internal sealed class TestRegionWidget : HomepageWidgetComponent

@@ -1,0 +1,208 @@
+@page "/admin/audit"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Audit log", Icon = Icons.Material.Filled.ManageSearch, Group = "Settings", Order = 90)]
+@inherits AdminPage
+@using System.Globalization
+@using HomePort.Web.Admin.Audit
+
+<PageTitle>Audit log · Admin · HomePort</PageTitle>
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudText Typo="Typo.h5" HtmlTag="h1">Audit log</MudText>
+    <MudSpacer />
+    @if (_isAdmin && !_ended)
+    {
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Href="@ExportUrl" UserAttributes="Download">Export CSV</MudButton>
+    }
+</MudStack>
+
+@if (_ended)
+{
+    <MudAlert Severity="Severity.Error">Your session ended or you can no longer view the audit log. Reload the page to sign in again.</MudAlert>
+}
+else
+{
+    <MudPaper Outlined="true" Class="pa-4 mb-4">
+        <MudGrid>
+            <MudItem xs="12" sm="6" md="2">
+                <MudDatePicker Label="From (UTC)" @bind-Date="_from" DateFormat="yyyy-MM-dd" Clearable="true" />
+            </MudItem>
+            <MudItem xs="12" sm="6" md="2">
+                <MudDatePicker Label="To (UTC)" @bind-Date="_to" DateFormat="yyyy-MM-dd" Clearable="true" />
+            </MudItem>
+            <MudItem xs="12" sm="6" md="3">
+                <MudTextField T="string" Label="User name" @bind-Value="_user" Clearable="true" />
+            </MudItem>
+            <MudItem xs="12" sm="6" md="3">
+                <MudTextField T="string" Label="Action starts with" @bind-Value="_action" Placeholder="signin." Clearable="true" />
+            </MudItem>
+            <MudItem xs="12" sm="6" md="2">
+                <MudSelect T="AuditResult" Label="Result" @bind-Value="_result">
+                    <MudSelectItem Value="AuditResult.Any">Any</MudSelectItem>
+                    <MudSelectItem Value="AuditResult.Success">Success</MudSelectItem>
+                    <MudSelectItem Value="AuditResult.Failure">Failure</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" Class="d-flex flex-wrap align-center gap-1">
+                @foreach (var prefix in Prefixes)
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" OnClick="() => PickPrefixAsync(prefix)">@prefix</MudChip>
+                }
+                <MudSpacer />
+                <MudButton Variant="Variant.Text" OnClick="ClearAsync">Clear</MudButton>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApplyAsync">Apply</MudButton>
+            </MudItem>
+        </MudGrid>
+    </MudPaper>
+
+    <MudSimpleTable Dense="true" Hover="true" Outlined="true" Elevation="0">
+        <thead>
+            <tr>
+                <th>Time (UTC)</th>
+                <th>User</th>
+                <th>Action</th>
+                <th>Result</th>
+                <th>Detail</th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var entry in _rows)
+            {
+                <tr>
+                    <td style="white-space: nowrap">@entry.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)</td>
+                    <td>@(AuditRedaction.Redact(entry.Username) is { Length: > 0 } name ? name : "(none)")</td>
+                    <td><code>@entry.Action</code></td>
+                    <td>
+                        @if (AuditOutcomes.Failed(entry.Action))
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined">Failure</MudChip>
+                        }
+                        else
+                        {
+                            <span>Success</span>
+                        }
+                    </td>
+                    <td style="word-break: break-word">@AuditRedaction.Redact(entry.Detail)</td>
+                </tr>
+            }
+            @if (_rows.Count == 0)
+            {
+                <tr><td colspan="5">No entries match.</td></tr>
+            }
+        </tbody>
+    </MudSimpleTable>
+
+    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-2">
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">@_total entr@(_total == 1 ? "y" : "ies"), newest first</MudText>
+        <MudPagination Count="PageCount" Selected="_page" SelectedChanged="GoToAsync" />
+    </MudStack>
+
+    <MudCard Outlined="true" Class="mt-6">
+        <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Retention</MudText></MudCardHeader>
+        <MudCardContent>
+            @if (_isAdmin)
+            {
+                <MudStack Row="true" AlignItems="AlignItems.Center">
+                    <MudNumericField T="int" Label="Keep entries for (days)" @bind-Value="_retentionDays" Min="0" Max="AuditSettings.MaxRetentionDays"
+                                     HelperText="0 keeps them forever. Older entries are deleted once a day." Style="max-width: 20rem" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveRetentionAsync">Save</MudButton>
+                </MudStack>
+            }
+            else
+            {
+                <MudText>
+                    @(_savedRetention > 0 ? $"Entries are kept for {_savedRetention} days." : "Entries are kept forever.")
+                    Only admins can change this or export the log.
+                </MudText>
+            }
+        </MudCardContent>
+    </MudCard>
+}
+
+@code {
+    private static readonly string[] Prefixes = ["signin.", "user.", "oidc.", "import.", "tab.", "category.", "group.", "audit."];
+    private static readonly Dictionary<string, object> Download = new() { ["download"] = string.Empty };
+
+    private AuditFilter _applied = AuditFilter.None;
+    private DateTime? _from;
+    private DateTime? _to;
+    private string? _user;
+    private string? _action;
+    private AuditResult _result;
+    private List<AuditEntry> _rows = [];
+    private int _total;
+    private int _page = 1;
+    private bool _isAdmin;
+    private bool _ended;
+    private int _retentionDays;
+    private int _savedRetention;
+
+    private int PageCount => Math.Max(1, (_total + AuditFilter.PageSize - 1) / AuditFilter.PageSize);
+
+    private string ExportUrl => AuditEndpoints.ExportPath + _applied.ToQueryString();
+
+    private sealed record View(bool IsAdmin, List<AuditEntry> Rows, int Total, int RetentionDays);
+
+    // The page stays open as long as its connection, so every read checks the caller again.
+    private protected override async Task LoadAsync()
+    {
+        var filter = _applied;
+        var page = _page;
+        var view = await ReadAsync(async db =>
+        {
+            if (await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is not { } caller)
+            {
+                return null;
+            }
+
+            var (rows, total) = await filter.PageAsync(db, page, CancellationToken.None);
+            var settings = await new SettingsStore(db, Time).GetAsync<AuditSettings>(AuditSettings.Section);
+            return new View(caller.GroupId == GroupLevels.Admin, rows, total, settings.RetentionDays);
+        });
+
+        if (view is null)
+        {
+            (_ended, _isAdmin, _rows, _total) = (true, false, [], 0);
+            return;
+        }
+
+        // Keep a retention value the admin is still typing when they page through the log.
+        if (_retentionDays == _savedRetention)
+        {
+            _retentionDays = view.RetentionDays;
+        }
+
+        (_isAdmin, _rows, _total, _savedRetention) = (view.IsAdmin, view.Rows, view.Total, view.RetentionDays);
+    }
+
+    private async Task ApplyAsync()
+    {
+        _applied = AuditFilter.Create(Day(_from), Day(_to), _user, _action, _result);
+        _page = 1;
+        await LoadAsync();
+    }
+
+    private async Task ClearAsync()
+    {
+        (_from, _to, _user, _action, _result) = (null, null, null, null, AuditResult.Any);
+        await ApplyAsync();
+    }
+
+    private async Task PickPrefixAsync(string prefix)
+    {
+        _action = prefix;
+        await ApplyAsync();
+    }
+
+    private async Task GoToAsync(int page)
+    {
+        _page = page;
+        await LoadAsync();
+    }
+
+    private async Task SaveRetentionAsync() =>
+        await ChangeAsync((db, caller) => AuditRetention.SetDaysAsync(db, caller, _retentionDays, Time, CancellationToken.None), "Saved");
+
+    private static DateOnly? Day(DateTime? date) => date is { } value ? DateOnly.FromDateTime(value) : null;
+}
