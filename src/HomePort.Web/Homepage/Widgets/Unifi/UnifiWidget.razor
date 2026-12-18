@@ -1,0 +1,47 @@
+@attribute [HomepageWidget("unifi", "UniFi", Order = 19, RefreshSeconds = 600, SettingsPage = "/admin/homepage/unifi",
+    Description = "Health of a UniFi network: WAN, internet, WiFi, LAN and VPN status, clients and throughput.")]
+@inherits HomepageWidgetComponent
+
+@* Filled from LoadAsync's JSON by homepage.js. Each subsystem is a tile with a status dot and the counters the
+   controller reported. The controller's session never leaves the server. *@
+<style>
+    .hp-widget-unifi .hp-unifi-head { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+    .hp-widget-unifi .hp-unifi-site { font-size: .8rem; color: var(--hp-muted); }
+    .hp-widget-unifi .hp-unifi-list { list-style: none; margin: .25rem 0 0; padding: 0; display: grid; gap: .6rem;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); }
+    .hp-widget-unifi .hp-unifi-subsystem { padding: .6rem .7rem; border: 1px solid var(--hp-border);
+        border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); }
+    .hp-widget-unifi .hp-unifi-name { display: flex; align-items: center; gap: .45rem; font-weight: 600; }
+    .hp-widget-unifi .hp-unifi-dot { flex: none; width: .6rem; height: .6rem; border-radius: 50%; background: #94a3b8; }
+    .hp-widget-unifi .hp-unifi-ok .hp-unifi-dot { background: #16a34a; }
+    .hp-widget-unifi .hp-unifi-warning .hp-unifi-dot { background: #f59e0b; }
+    .hp-widget-unifi .hp-unifi-error .hp-unifi-dot { background: #dc2626; }
+    .hp-widget-unifi .hp-unifi-status { margin-left: auto; font-size: .75rem; font-weight: 500; color: var(--hp-muted); }
+    .hp-widget-unifi .hp-unifi-stats { margin: .4rem 0 0; display: grid; gap: .15rem; font-size: .85rem; }
+    .hp-widget-unifi .hp-unifi-stats > div { display: flex; justify-content: space-between; gap: .5rem; }
+    .hp-widget-unifi .hp-unifi-stats dt { color: var(--hp-muted); }
+    .hp-widget-unifi .hp-unifi-stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+</style>
+
+<div class="hp-unifi-head">
+    <h2 class="hp-widget-title">UniFi</h2>
+    <span class="hp-unifi-site" data-hp-show="site" hidden>Site <span data-hp-text="site"></span></span>
+</div>
+<p class="hp-widget-error" role="status" data-hp-show="problem" data-hp-text="problem" hidden></p>
+<p class="hp-muted" data-hp-show="empty" hidden>The controller didn't report any subsystems.</p>
+<ul class="hp-unifi-list" data-hp-list="subsystems" aria-label="Network health">
+    <template>
+        <li class="hp-unifi-subsystem" data-hp-class="hp-unifi-ok:ok; hp-unifi-warning:warning; hp-unifi-error:error">
+            <div class="hp-unifi-name">
+                <span class="hp-unifi-dot" aria-hidden="true"></span>
+                <span data-hp-text="name"></span>
+                <span class="hp-unifi-status" data-hp-text="statusText"></span>
+            </div>
+            <dl class="hp-unifi-stats" data-hp-list="stats">
+                <template>
+                    <div><dt data-hp-text="label"></dt><dd data-hp-text="value"></dd></div>
+                </template>
+            </dl>
+        </li>
+    </template>
+</ul>
