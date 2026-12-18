@@ -1,0 +1,263 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Web;
+
+namespace HomePort.Tests.MediaServer;
+
+/// <summary>
+/// A stand-in Jellyfin or Emby server with synthetic content. Like the real ones it refuses calls without the API key
+/// (Jellyfin in its <c>Authorization: MediaBrowser ... Token="..."</c> header, which 10.11 insists on; Emby in
+/// <c>X-Emby-Token</c>) and answers per-user routes only for the accounts' own libraries: "kid" can't see the home
+/// video. Jellyfin has the current <c>/Items...?userId=</c> routes (and, with <see cref="LegacyOnly"/>, only the old
+/// <c>/Users/&lt;id&gt;/Items</c> ones, like 10.8); Emby only has the old ones. Records every request.
+/// </summary>
+internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpMessageHandler
+{
+    public const string ApiKey = "synthetic-media-key-7c1e";
+
+    public const string AdminId = "a0000000000000000000000000000001";
+    public const string KidId = "b0000000000000000000000000000002";
+    public const string DisabledAdminId = "c0000000000000000000000000000003";
+    public const string ServerId = "f0000000000000000000000000000001";
+
+    public const string SeriesId = "5e000000000000000000000000000001";
+    public const string EpisodeId = "e0000000000000000000000000000001";
+    public const string HiddenMovieId = "d0000000000000000000000000000001";
+    public const string OlderMovieId = "d0000000000000000000000000000002";
+    public const string NewMovieId = "d0000000000000000000000000000003";
+    public const string AlbumId = "ab000000000000000000000000000001";
+
+    public static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 4, 5, 6];
+
+    public bool IsJellyfin => kind == "jellyfin";
+
+    public ConcurrentQueue<(string PathAndQuery, string? Key)> Requests { get; } = new();
+
+    public HttpStatusCode? FailWith { get; set; }
+
+    /// <summary>Every answer is a 200 whose body breaks while it's read, as a corrupt gzip body does.</summary>
+    public bool Junk { get; set; }
+
+    /// <summary>Every answer sends its headers and then never sends the body.</summary>
+    public bool Stall { get; set; }
+
+    public bool Unreachable { get; set; }
+
+    /// <summary>Jellyfin 10.8 and older: no <c>/Items...?userId=</c> routes.</summary>
+    public bool LegacyOnly { get; set; }
+
+    /// <summary>When set, every JSON answer has this body.</summary>
+    public string? RawBody { get; set; }
+
+    public int Count(string path) => Requests.Count(request => request.PathAndQuery.Split('?')[0] == basePath + path);
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var key = KeyOf(request);
+        var uri = request.RequestUri!;
+        Requests.Enqueue((uri.PathAndQuery, key));
+        if (Unreachable)
+        {
+            throw new HttpRequestException($"Connection refused ({uri})");
+        }
+
+        if (Junk)
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BrokenStream()) });
+        }
+
+        if (Stall)
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
+        }
+
+        if (FailWith is { } status)
+        {
+            return Task.FromResult(new HttpResponseMessage(status));
+        }
+
+        if (key != ApiKey)
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        }
+
+        if (!uri.AbsolutePath.StartsWith(basePath + "/", StringComparison.Ordinal))
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+
+        var path = uri.AbsolutePath[basePath.Length..];
+        var query = HttpUtility.ParseQueryString(uri.Query);
+        if (path.EndsWith("/Images/Primary", StringComparison.Ordinal) || path.EndsWith("/Images/Backdrop", StringComparison.Ordinal))
+        {
+            var id = path.Split('/')[2];
+            return Task.FromResult(Items.ContainsKey(id) ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Jpeg) } : NotFound());
+        }
+
+        if (RawBody is not null)
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(RawBody, Encoding.UTF8, "application/json") });
+        }
+
+        return Task.FromResult(Route(path, query) ?? NotFound());
+    }
+
+    private HttpResponseMessage? Route(string path, System.Collections.Specialized.NameValueCollection query)
+    {
+        var segments = path.Trim('/').Split('/');
+        var modern = IsJellyfin && !LegacyOnly;
+        switch (segments)
+        {
+            case ["System", "Info"]:
+                return Json(new { ServerName = "Synthetic Server", Version = "10.10.0", Id = ServerId });
+            case ["Users"]:
+                return Json(new object[]
+                {
+                    new { Id = DisabledAdminId, Name = "retired-admin", Policy = new { IsAdministrator = true, IsDisabled = true } },
+                    new { Id = KidId, Name = "Kid", Policy = new { IsAdministrator = false, IsDisabled = false } },
+                    new { Id = AdminId, Name = "synthetic-admin", Policy = new { IsAdministrator = true, IsDisabled = false } },
+                });
+            case ["Sessions"]:
+                return Json(Sessions());
+            case ["Items", "Latest"] when modern:
+                return Latest(query["userId"], query);
+            case ["Items"] when modern:
+                return Visible(query["userId"], query);
+            case ["Items", var id] when modern:
+                return Item(query["userId"], id);
+            case ["Users", var user, "Items", "Latest"] when !modern:
+                return Latest(user, query);
+            case ["Users", var user, "Items"] when !modern:
+                return Visible(user, query);
+            case ["Users", var user, "Items", var id] when !modern:
+                return Item(user, id);
+            default:
+                return null;
+        }
+    }
+
+    private static bool Sees(string? user, string id) => user == AdminId || (user == KidId && id != HiddenMovieId);
+
+    private static HttpResponseMessage? Latest(string? user, System.Collections.Specialized.NameValueCollection query)
+    {
+        if (user is not (AdminId or KidId))
+        {
+            return null;
+        }
+
+        var limit = int.Parse(query["Limit"]!, System.Globalization.CultureInfo.InvariantCulture);
+        var type = query["IncludeItemTypes"];
+        return Json(Items.Values.Where(item => item.Type == type && Sees(user, item.Id)).Take(limit).Select(item => item.Body).ToArray());
+    }
+
+    private static HttpResponseMessage? Visible(string? user, System.Collections.Specialized.NameValueCollection query)
+    {
+        var ids = (query["Ids"] ?? query["ids"] ?? string.Empty).Split(',');
+        return Json(new { Items = ids.Where(id => Items.ContainsKey(id) && Sees(user, id)).Select(id => new { Id = id }).ToArray(), TotalRecordCount = ids.Length });
+    }
+
+    private static HttpResponseMessage? Item(string? user, string id) =>
+        Items.TryGetValue(id, out var item) && Sees(user, id) ? Json(item.Body) : null;
+
+    private static readonly Dictionary<string, (string Id, string Type, object Body)> Items = new[]
+    {
+        (SeriesId, "Series", (object)new { Id = SeriesId, ServerId, Name = "Example Show", Type = "Series", ImageTags = new { Primary = "p" }, BackdropImageTags = new[] { "b" } }),
+        (EpisodeId, "Episode", new
+        {
+            Id = EpisodeId, ServerId, Name = "Pilot", Type = "Episode", SeriesName = "Example Show", SeriesId, ParentIndexNumber = 1, IndexNumber = 2,
+            RunTimeTicks = 12_000_000_000L, DateCreated = "2024-05-01T00:00:00.0000000Z", ParentBackdropItemId = SeriesId, ParentBackdropImageTags = new[] { "b" },
+            ImageTags = new { Primary = "p" },
+        }),
+        (HiddenMovieId, "Movie", new
+        {
+            Id = HiddenMovieId, ServerId, Name = "Hidden Home Video", Type = "Movie", ProductionYear = 2023, DateCreated = "2024-03-01T00:00:00Z",
+            ImageTags = new { Primary = "p" },
+        }),
+        (OlderMovieId, "Movie", new
+        {
+            Id = OlderMovieId, ServerId, Name = "Older Film", Type = "Movie", ProductionYear = 1999, DateCreated = "2024-01-01T00:00:00Z", ImageTags = new { Primary = "p" },
+        }),
+        (NewMovieId, "Movie", new
+        {
+            Id = NewMovieId, ServerId, Name = "Brand New Film", Type = "Movie", ProductionYear = 2024, DateCreated = "2024-06-01T00:00:00Z",
+            Overview = "A test.", CommunityRating = 7.5, PremiereDate = "2024-06-01T00:00:00.0000000Z", Taglines = new[] { "Only a test" },
+            Genres = new[] { "Drama" }, Studios = new[] { new { Name = "Test Studio" } },
+            People = new object[] { new { Name = "Ann Example", Role = "Lead", Type = "Actor" }, new { Name = "Dee Rector", Type = "Director" } },
+            ImageTags = new { Primary = "p" }, BackdropImageTags = new[] { "b" },
+        }),
+        (AlbumId, "MusicAlbum", new
+        {
+            Id = AlbumId, ServerId, Name = "Synthetic Album", Type = "MusicAlbum", AlbumArtist = "Test Band", ProductionYear = 2022,
+            DateCreated = "2024-04-01T00:00:00Z", ImageTags = new { Primary = "p" },
+        }),
+    }.ToDictionary(item => item.Item1, item => (item.Item1, item.Item2, item.Item3));
+
+    private static object[] Sessions() =>
+    [
+        new
+        {
+            Id = "s1", UserName = "alice-viewer", Client = "Web Client", DeviceName = "TV", DeviceId = "player-1", RemoteEndPoint = "10.1.2.3",
+            PlayState = new { PositionTicks = 6_000_000_000L, IsPaused = true, PlayMethod = "Transcode" },
+            TranscodingInfo = new { VideoCodec = "h264", AudioCodec = "aac", Container = "ts", IsVideoDirect = false, IsAudioDirect = true, Bitrate = 8_000_000, CompletionPercentage = 75.5, AudioChannels = 2 },
+            NowPlayingItem = new
+            {
+                Id = EpisodeId, ServerId, Name = "Pilot", Type = "Episode", SeriesName = "Example Show", SeriesId, ParentIndexNumber = 1, IndexNumber = 2,
+                RunTimeTicks = 12_000_000_000L, ParentBackdropItemId = SeriesId, ParentBackdropImageTags = new[] { "b" },
+                MediaStreams = new object[] { new { Type = "Video", Codec = "hevc", Height = 1080 }, new { Type = "Audio", Codec = "eac3", Channels = 6 } },
+            },
+        },
+        new
+        {
+            Id = "s2", UserName = "bob-viewer", Client = "Android", DeviceName = "Phone", DeviceId = "player-2", RemoteEndPoint = "10.9.9.9",
+            PlayState = new { PositionTicks = 0L, IsPaused = false, PlayMethod = "DirectPlay" },
+            NowPlayingItem = new { Id = HiddenMovieId, ServerId, Name = "Hidden Home Video", Type = "Movie", ImageTags = new { Primary = "p" } },
+        },
+        new { Id = "s3", UserName = "idle-viewer", Client = "TV app", DeviceName = "Box", DeviceId = "player-3", RemoteEndPoint = "10.4.4.4" },
+    ];
+
+    private string? KeyOf(HttpRequestMessage request)
+    {
+        if (!IsJellyfin)
+        {
+            return request.Headers.TryGetValues("X-Emby-Token", out var tokens) ? tokens.Single() : null;
+        }
+
+        var header = request.Headers.TryGetValues("Authorization", out var values) ? values.Single() : string.Empty;
+        const string marker = "Token=\"";
+        var start = header.StartsWith("MediaBrowser ", StringComparison.Ordinal) ? header.IndexOf(marker, StringComparison.Ordinal) : -1;
+        return start < 0 ? null : header[(start + marker.Length)..].TrimEnd('"');
+    }
+
+    private static HttpResponseMessage NotFound() => new(HttpStatusCode.NotFound);
+
+    private static HttpResponseMessage Json(object body) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
+
+    private sealed class BrokenStream : MemoryStream
+    {
+        public BrokenStream()
+            : base([1, 2, 3])
+        {
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<int>(new InvalidDataException("corrupt gzip"));
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            Task.FromException<int>(new InvalidDataException("corrupt gzip"));
+    }
+
+    private sealed class StallingStream : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
+}
