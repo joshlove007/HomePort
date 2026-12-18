@@ -343,6 +343,8 @@ public sealed class QBittorrentWidgetTests : IDisposable
         Assert.Contains("data-hp-widget=\"qbittorrent\"", page, StringComparison.Ordinal);
         Assert.Contains("data-hp-interval=\"15000\"", page, StringComparison.Ordinal);
         Assert.Contains("data-hp-percent=\"percent\"", page, StringComparison.Ordinal);
+        // Each torrent's progress bar is named after the torrent for screen readers.
+        Assert.Matches("role=\"progressbar\"[^>]*data-hp-attr=\"[^\"]*aria-label:name[;\"]", page);
         AssertNoSecrets(page);
     }
 
