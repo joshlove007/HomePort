@@ -1,0 +1,24 @@
+@attribute [HomepageWidget("welcome", "Welcome", Order = 1000, RefreshSeconds = 300,
+    Description = "Greets whoever is looking. A small example of a homepage widget.")]
+@inherits HomepageWidgetComponent
+@inject TimeProvider Time
+
+@* The card's markup. Elements marked data-hp-* are filled from LoadAsync's JSON by homepage.js on every refresh;
+   what's rendered here is what people see before the first load. *@
+<h2 class="hp-widget-title" data-hp-text="greeting">Welcome</h2>
+<p class="hp-muted" data-hp-hide="signedIn"><a href="@AuthSetup.SignInPath">Sign in</a> to see your apps.</p>
+<p class="hp-muted">Checked <time data-hp-datetime="checkedAt" data-hp-attr="datetime:checkedAt">@Time.GetUtcNow().ToString("u", CultureInfo.InvariantCulture)</time></p>
+
+@code {
+    public override Task<object?> LoadAsync(HomepageWidgetContext context)
+    {
+        var caller = CurrentUser.From(context.Http);
+        var time = context.Services.GetRequiredService<TimeProvider>();
+        return Task.FromResult<object?>(new
+        {
+            greeting = caller.IsSignedIn ? $"Welcome back, {caller.Username}" : "Welcome to HomePort",
+            signedIn = caller.IsSignedIn,
+            checkedAt = time.GetUtcNow().ToString("O", CultureInfo.InvariantCulture),
+        });
+    }
+}
