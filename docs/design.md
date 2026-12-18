@@ -93,7 +93,7 @@ Four source projects is the most it should need. A feature that is only a page a
   headers. A denied check answers **401** (not signed in) or **403** (signed in, not allowed), never a redirect,
   because nginx `auth_request` treats a redirect from the check as an error. The proxy sends the browser to
   HomePort's sign-in page itself. So that the return URL survives intact (query strings included), the 401 response
-  carries an `X-HomePort-Signin` header with the complete, percent-encoded sign-in URL that HomePort built from
+  carries an `X-HomePort-Signin` header with the absolute sign-in URL (`https://portal/signin?rd=<return URL>`, where only the `rd` value is percent-encoded) that HomePort built from
   `X-Forwarded-*`/`X-Original-URI`; nginx copies it with `auth_request_set $signin $upstream_http_x_homeport_signin;`
   and redirects with `error_page 401 = @signin;` + `location @signin { return 302 $signin; }`. HomePort only accepts
   return URLs on hosts it is configured to protect.
