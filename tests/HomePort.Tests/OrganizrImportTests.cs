@@ -284,6 +284,7 @@ public sealed class OrganizrImportTests
             db.Users.Add(new User { Id = 1, Username = "local-admin", GroupId = GroupLevels.User, Created = DateTime.UtcNow, Disabled = true, LastLogin = DateTime.UtcNow });
             db.Sessions.Add(new Session { Id = "old-session", UserId = 1, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
             db.ExternalLogins.Add(new ExternalLogin { Provider = "entra", Issuer = "https://issuer.example.test", Subject = "old-person", UserId = 1, Linked = DateTime.UtcNow });
+            db.SpeedtestResults.Add(new SpeedtestResult { UserId = 1, Username = "local-admin", Time = DateTime.UtcNow, DownloadMbps = 1 });
             await db.SaveChangesAsync(Cancel);
         });
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -306,13 +307,21 @@ public sealed class OrganizrImportTests
             Assert.Empty(await db.Sessions.Where(s => s.UserId == 1).ToListAsync(Cancel));
             Assert.Empty(await db.ExternalLogins.Where(l => l.Provider == "entra").ToListAsync(Cancel));
             Assert.Empty(await db.Secrets.Where(s => s.Name.StartsWith("users.1.")).ToListAsync(Cancel));
+            // The old owner's speed test results stay, detached from the account.
+            Assert.Null((await db.SpeedtestResults.SingleAsync(r => r.Username == "local-admin", Cancel)).UserId);
+            db.SpeedtestResults.Add(new SpeedtestResult { UserId = 1, Username = "admin", Time = DateTime.UtcNow, DownloadMbps = 2 });
+            await db.SaveChangesAsync(Cancel);
         });
         Assert.Contains(report.Warnings, w => w.Message.StartsWith("HomePort account 'local-admin' (id 1) is replaced by Organizr's user 'admin'; its 1 session(s), 1 SSO link(s) and 1 stored secret(s) were removed", StringComparison.Ordinal));
 
-        // The same import again is the same people: nothing to revoke.
+        // The same import again is the same people: nothing to revoke, and their speed test results stay theirs.
         var again = await RunAsync(factory, organizr, apply: true);
         Assert.DoesNotContain(again.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
-        await factory.UpdateAsync(async db => Assert.True((await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled));
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.True((await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled);
+            Assert.Equal(1, (await db.SpeedtestResults.SingleAsync(r => r.Username == "admin", Cancel)).UserId);
+        });
     }
 
     [Fact]
