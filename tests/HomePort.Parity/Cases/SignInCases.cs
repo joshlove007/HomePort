@@ -30,18 +30,18 @@ public sealed class SignInCases(ParityEnvironment env)
     }
 
     [ParityFact]
-    public async Task Case06_json_sign_in_is_case_insensitive_and_lasts_a_day()
+    public async Task Case06_json_sign_in_is_case_insensitive_httponly_and_lasts_a_day()
     {
         var alice = env.Install.User("alice");
         var request = ParityRequest.Post("/api/v2/login") with { Json = JsonSerializer.Serialize(new { username = "ALICE", password = alice.Password }) };
 
         var result = await env.AssertSameAsync(request, new() { Divergences = [KnownDivergences.HardenedSessionCookie] });
 
-        AssertSessionLifetime(result.HomePort, TimeSpan.FromDays(1));
+        AssertHardenedSession(result.HomePort, TimeSpan.FromDays(1));
     }
 
     [ParityFact]
-    public async Task Case07_remember_me_lasts_remember_me_days()
+    public async Task Case07_remember_me_is_httponly_and_lasts_remember_me_days()
     {
         var alice = env.Install.User("alice");
         var request = ParityRequest.Post("/api/v2/login") with { Json = JsonSerializer.Serialize(new { username = "alice", password = alice.Password, remember = 1 }) };
@@ -49,7 +49,7 @@ public sealed class SignInCases(ParityEnvironment env)
         var result = await env.AssertSameAsync(request, new() { Divergences = [KnownDivergences.HardenedSessionCookie] });
 
         // rememberMeDays defaults to 7 (settings.md).
-        AssertSessionLifetime(result.HomePort, TimeSpan.FromDays(7));
+        AssertHardenedSession(result.HomePort, TimeSpan.FromDays(7));
     }
 
     [ParityFact]
@@ -146,12 +146,20 @@ public sealed class SignInCases(ParityEnvironment env)
 
     private static ParityRequest Login(Dictionary<string, string> form) => ParityRequest.Post("/api/v2/login") with { Form = form };
 
-    private void AssertSessionLifetime(ResponseSnapshot snapshot, TimeSpan expected)
+    /// <summary>
+    /// The session cookie lasts <paramref name="expected"/> and is always HttpOnly, also over plain HTTP where Organizr
+    /// leaves it script-readable (auth-and-sso.md §9.10, <see cref="KnownDivergences.HardenedSessionCookie"/>).
+    /// </summary>
+    private void AssertHardenedSession(ResponseSnapshot snapshot, TimeSpan expected)
     {
-        var session = snapshot.CookiesSet().FirstOrDefault(c => c.Name == SessionCookie);
-        Assert.NotNull(session);
-        var lifetime = session.Lifetime(snapshot.Date);
-        Assert.NotNull(lifetime);
-        Assert.InRange(lifetime.Value, expected - Tolerance, expected + Tolerance);
+        var sessions = snapshot.CookiesSet().Where(c => c.Name == SessionCookie).ToList();
+        Assert.NotEmpty(sessions);
+        foreach (var session in sessions)
+        {
+            Assert.True(session.HttpOnly, $"{snapshot.Target}: the session cookie (domain {session.Domain ?? "none"}) must be HttpOnly.");
+            var lifetime = session.Lifetime(snapshot.Date);
+            Assert.NotNull(lifetime);
+            Assert.InRange(lifetime.Value, expected - Tolerance, expected + Tolerance);
+        }
     }
 }

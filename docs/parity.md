@@ -140,8 +140,9 @@ Placeholders, skipped with the reason in the code:
 
 `HOMEPORT_PARITY_CANDIDATE=upstream` puts the upstream container where HomePort normally goes and runs every case
 against the fork. It checks the harness and the cases' expectations against Organizr itself, without HomePort. Expected
-failures: #25 and #26 (the fork adds `githubRepo`, `installType` and `oidcSecretExpiry` to `settings.misc`) and #43
-(upstream returns ciphertext, the case expects HomePort's mask).
+failures: #6 and #7 (over plain HTTP Organizr's session cookie isn't HttpOnly; HomePort's always is, §9.10), #25 and
+#26 (the fork adds `githubRepo`, `installType` and `oidcSecretExpiry` to `settings.misc`) and #43 (upstream returns
+ciphertext, the case expects HomePort's mask).
 
 ## Observed while building the harness
 
