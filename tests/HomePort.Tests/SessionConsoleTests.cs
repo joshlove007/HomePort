@@ -246,6 +246,7 @@ public sealed partial class SessionConsoleTests : IClassFixture<HomePortFactory>
         using var request = new HttpRequestMessage(HttpMethod.Get, SessionsPage);
         request.Headers.Add("Cookie", $"{name}={token}");
         using var response = await client.SendAsync(request, Ct);
+        await _factory.Services.GetRequiredService<SessionTouches>().FlushAsync(Ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         await _factory.UpdateAsync(async db =>

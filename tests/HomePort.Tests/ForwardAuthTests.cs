@@ -621,6 +621,7 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
 
         using var native = await SendAsync("/auth/check?group=4", cookie);
         using var compat = await SendAsync("/api/v2/auth/4", $"{name}={token}");
+        await Touches.FlushAsync(Cancel);
 
         Assert.Equal(HttpStatusCode.OK, native.StatusCode);
         Assert.Equal(HttpStatusCode.OK, compat.StatusCode);
@@ -629,22 +630,76 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         Assert.All(seen, lastSeen => Assert.True(lastSeen > stale.AddMinutes(5)));
     }
 
-    [Fact]
-    public async Task A_revocation_another_process_publishes_applies_to_forward_auth_within_a_second()
+    private SessionTouches Touches => Factory.Services.GetRequiredService<SessionTouches>();
+
+    private async Task<(User User, string Cookie, DateTime Stale)> StaleSessionAsync(string prefix)
     {
-        var user = await AddUserAsync("cli-revoked", GroupLevels.User);
+        var user = await AddUserAsync(prefix, GroupLevels.User);
         var cookie = await SessionCookieAsync(user);
-        using var warm = await SendAsync("/auth/check?group=4", cookie);
+        var stale = fixture.Clock.GetUtcNow().UtcDateTime.AddMinutes(-10);
+        await Factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeen, stale), Cancel));
+        return (user, cookie, stale);
+    }
 
-        // What the admin command does in its own process: revoke in the database (this process's generation doesn't
-        // move), then publish a new shared stamp.
-        await Factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
-        await Factory.UpdateAsync(db => AccessGeneration.WriteSharedAsync(db, DateTime.UtcNow, Cancel));
-        fixture.Clock.Advance(ForwardAuthCache.SharedGenerationLifetime);
-        using var after = await SendAsync("/auth/check?group=4", cookie);
+    private Task<DateTime> LastSeenAsync(User user) =>
+        Factory.QueryAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.LastSeen).SingleAsync(Cancel));
 
-        Assert.Equal(HttpStatusCode.OK, warm.StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
+    [Fact]
+    public async Task A_held_write_lock_neither_delays_nor_fails_forward_auth_and_the_touch_lands_afterwards()
+    {
+        var (user, cookie, stale) = await StaleSessionAsync("db-busy");
+        HttpStatusCode during;
+        TimeSpan took;
+        int flushedWhileLocked;
+        DateTime stillStale;
+        await using (var writer = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Factory.DatabasePath};Pooling=False"))
+        {
+            await writer.OpenAsync(Cancel);
+            await using (var begin = writer.CreateCommand())
+            {
+                // What a long import holds: the writer lock, for as long as it runs.
+                begin.CommandText = "BEGIN IMMEDIATE";
+                await begin.ExecuteNonQueryAsync(Cancel);
+            }
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            using (var response = await SendAsync("/auth/check?group=4", cookie))
+            {
+                during = response.StatusCode;
+            }
+
+            took = watch.Elapsed;
+            flushedWhileLocked = await Touches.FlushAsync(Cancel);
+            stillStale = await LastSeenAsync(user);
+        }
+
+        await Touches.FlushAsync(Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, during);
+        // Without the queue the request waited for the lock (SQLite's busy timeout, 30 s) and then failed.
+        Assert.True(took < TimeSpan.FromSeconds(5), $"forward auth took {took}");
+        Assert.Equal(0, flushedWhileLocked);
+        Assert.Equal(stale, stillStale);
+        Assert.True(await LastSeenAsync(user) > stale.AddMinutes(5));
+    }
+
+    [Fact]
+    public async Task Parallel_checks_of_one_session_write_last_seen_once()
+    {
+        var (user, cookie, stale) = await StaleSessionAsync("parallel");
+        await Touches.FlushAsync(Cancel);
+        var before = Touches.Written;
+
+        var statuses = await Task.WhenAll(Enumerable.Range(0, 20).Select(async _ =>
+        {
+            using var response = await SendAsync("/auth/check?group=4", cookie);
+            return response.StatusCode;
+        }));
+        await Touches.FlushAsync(Cancel);
+
+        Assert.All(statuses, status => Assert.Equal(HttpStatusCode.OK, status));
+        Assert.Equal(1, Touches.Written - before);
+        Assert.True(await LastSeenAsync(user) > stale.AddMinutes(5));
     }
 
     [Fact]
@@ -994,6 +1049,60 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     {
         await using var scope = Factory.Services.CreateAsyncScope();
         return await work(scope.ServiceProvider);
+    }
+}
+
+/// <summary>
+/// Runs alone (<see cref="ProcessWideState"/>): <see cref="AccessGeneration"/> is process-wide, so a test elsewhere
+/// that bumps it would drop cached sessions too and could make this pass without the shared stamp.
+/// </summary>
+[Collection(nameof(ProcessWideState))]
+public sealed class ForwardAuthSharedStampTests
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_revocation_another_process_publishes_applies_to_forward_auth_within_a_second()
+    {
+        using var fixture = new ForwardAuthFixture();
+        var factory = fixture.Factory;
+        User user = null!;
+        await factory.UpdateAsync(async db =>
+        {
+            user = new User { Username = "cli-revoked", GroupId = GroupLevels.User, Created = DateTime.UtcNow };
+            db.Users.Add(user);
+            await db.SaveChangesAsync(Cancel);
+        });
+        string cookie;
+        using (var signIn = await fixture.Client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel))
+        {
+            var (name, value) = SigninFixture.FindCookie(signIn, AuthSetup.CookieName) ?? throw new InvalidOperationException("No session cookie");
+            cookie = $"{name}={value}";
+        }
+
+        async Task<HttpStatusCode> CheckAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/auth/check?group=4", UriKind.Relative));
+            request.Headers.Add("Cookie", cookie);
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, "127.0.0.1");
+            using var response = await fixture.Client.SendAsync(request, Cancel);
+            return response.StatusCode;
+        }
+
+        var warm = await CheckAsync();
+        var generation = AccessGeneration.Current;
+        // What the admin command does in its own process: revoke in the database (this process's generation doesn't
+        // move), then publish a new shared stamp.
+        await factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
+        await factory.UpdateAsync(db => AccessGeneration.WriteSharedAsync(db, DateTime.UtcNow, Cancel));
+        var withinASecond = await CheckAsync();
+        fixture.Clock.Advance(ForwardAuthCache.SharedGenerationLifetime);
+        var after = await CheckAsync();
+
+        Assert.Equal(generation, AccessGeneration.Current);
+        Assert.Equal(HttpStatusCode.OK, warm);
+        Assert.Equal(HttpStatusCode.OK, withinASecond);
+        Assert.Equal(HttpStatusCode.Unauthorized, after);
     }
 }
 

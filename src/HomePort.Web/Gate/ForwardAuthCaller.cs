@@ -71,7 +71,7 @@ internal static class ForwardAuthCaller
             return null;
         }
 
-        await Sessions.TouchAsync(db, sessionId, active, now.UtcDateTime, cancellationToken);
+        Sessions.Touch(http.RequestServices, sessionId, active, now.UtcDateTime);
         var identity = await LoadAsync(db, active, cancellationToken);
         cache.Add(key, identity, generation, Earliest(SessionEnd(active), ticket.Properties.ExpiresUtc));
         return identity;
@@ -109,7 +109,7 @@ internal static class ForwardAuthCaller
             return ForwardAuthIdentity.Guest with { StaleCookie = true };
         }
 
-        await Sessions.TouchAsync(db, sessionId, active, now.UtcDateTime, cancellationToken);
+        Sessions.Touch(http.RequestServices, sessionId, active, now.UtcDateTime);
         var identity = await LoadAsync(db, active, cancellationToken);
         cache.Add(key, identity, generation, Earliest(SessionEnd(active), claims.Expires));
         return identity;

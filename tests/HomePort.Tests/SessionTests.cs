@@ -132,16 +132,17 @@ public sealed class SessionTests : IClassFixture<HomePortFactory>
             sessionId = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).SingleAsync(ct);
         }
 
+        var touches = _factory.Services.GetRequiredService<SessionTouches>();
         var revalidation = new SessionRevalidation(NullLoggerFactory.Instance, _factory.Services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
         Assert.True(await revalidation.IsStillValidAsync(Sessions.CreatePrincipal(user.Id, user.Username, GroupLevels.Admin, sessionId), ct));
+        await touches.FlushAsync(ct);
         Assert.True(await LastSeenAsync() > stale.AddMinutes(5));
 
         await MakeStaleAsync();
-        await using (var scope = _factory.Services.CreateAsyncScope())
-        {
-            var caller = new CurrentUser(user.Id, user.Username, GroupLevels.Admin, sessionId);
-            Assert.NotNull(await HomePort.Web.Components.Admin.AdminPage.ResolveCallerAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), caller, DateTime.UtcNow, ct));
-        }
+        var caller = new CurrentUser(user.Id, user.Username, GroupLevels.Admin, sessionId);
+        Assert.Null(await HomePort.Web.Components.Admin.AdminPage.RunAsCallerAsync(
+            _factory.Services.GetRequiredService<IServiceScopeFactory>(), caller, TimeProvider.System, (_, _) => Task.FromResult<HomePort.Web.Admin.AdminError?>(null)));
+        await touches.FlushAsync(ct);
 
         Assert.True(await LastSeenAsync() > stale.AddMinutes(5));
     }

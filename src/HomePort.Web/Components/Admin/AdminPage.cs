@@ -86,10 +86,21 @@ public abstract class AdminPage : ComponentBase
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         return await AdminWrite.RunAsync(db, async () =>
-                await ResolveCallerAsync(db, caller, time.GetUtcNow().UtcDateTime, CancellationToken.None) is { } current
-                    ? await change(scope.ServiceProvider, current)
-                    : AdminError.NotAuthorized,
-            CancellationToken.None);
+        {
+            var now = time.GetUtcNow().UtcDateTime;
+            if (await ResolveCallerAsync(db, caller, now, CancellationToken.None) is not { } current)
+            {
+                return AdminError.NotAuthorized;
+            }
+
+            // Working on an admin page counts as using the session, like any other request. Noted only, never awaited.
+            if (current.SessionId is { } sessionId)
+            {
+                scope.ServiceProvider.GetService<SessionTouches>()?.Touch(sessionId, null, now);
+            }
+
+            return await change(scope.ServiceProvider, current);
+        }, CancellationToken.None);
     }
 
     /// <summary>Asks before something that can't be undone.</summary>
@@ -110,8 +121,6 @@ public abstract class AdminPage : ComponentBase
             return null;
         }
 
-        // Working on an admin page counts as using the session, like any other request.
-        await Sessions.TouchAsync(db, sessionId, session, now, cancellationToken);
         return caller with { Username = session.Username, GroupId = session.GroupId };
     }
 

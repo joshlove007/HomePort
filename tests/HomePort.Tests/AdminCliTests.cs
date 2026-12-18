@@ -439,12 +439,19 @@ public sealed class AdminCliHostTests
     {
         using var data = new TempDirectory();
         var previousDataPath = Environment.GetEnvironmentVariable("HomePort__DataPath");
-        string? beforeReset, afterReset;
+        string? beforeReset, afterReset, afterList;
+        long generationBeforeList, generationAfterList;
         try
         {
             Environment.SetEnvironmentVariable("HomePort__DataPath", data.Path);
             Assert.Equal(0, await AdminCli.TryRunAsync(["admin", "create-admin", "first"], new StringReader("First-pass-word-1\n"), TextWriter.Null));
             beforeReset = SharedStamp(data.Path);
+            // A command that changes no account or session leaves the stamp alone (this collection runs on its own, so
+            // nothing else moves the process-wide generation meanwhile).
+            generationBeforeList = AccessGeneration.Current;
+            Assert.Equal(0, await AdminCli.TryRunAsync(["admin", "list-admins"], TextReader.Null, TextWriter.Null));
+            generationAfterList = AccessGeneration.Current;
+            afterList = SharedStamp(data.Path);
             // A new password ends the account's sessions; the web app's forward-auth cache has to hear about it.
             Assert.Equal(0, await AdminCli.TryRunAsync(["admin", "set-password", "first"], new StringReader("Second-pass-word-2\n"), TextWriter.Null));
             afterReset = SharedStamp(data.Path);
@@ -454,6 +461,8 @@ public sealed class AdminCliHostTests
             Environment.SetEnvironmentVariable("HomePort__DataPath", previousDataPath);
         }
 
+        Assert.Equal(generationBeforeList, generationAfterList);
+        Assert.Equal(beforeReset, afterList);
         Assert.NotNull(afterReset);
         Assert.NotEqual(beforeReset, afterReset);
     }

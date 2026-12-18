@@ -35,7 +35,7 @@ internal sealed class SessionRevalidation(ILoggerFactory loggerFactory, IService
             return false;
         }
 
-        await Sessions.TouchAsync(db, user.SessionId, active, now, cancellationToken);
+        Sessions.Touch(scope.ServiceProvider, user.SessionId, active, now);
         return true;
     }
 }
