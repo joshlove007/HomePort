@@ -199,7 +199,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         var alice = await _test.AddUserAsync("alice", GroupLevels.User, change: u =>
         {
             u.PasswordHash = LocalPasswords.Hash(u, "Alice-pass-1");
-            u.TotpRecoveryCodes = twoFactor.Contains("recovery", StringComparison.Ordinal) ? "fake-recovery-code-hash" : null;
+            u.TotpRecoveryCodes = twoFactor.Contains("recovery", StringComparison.Ordinal) ? Totp.HashRecoveryCodes(Totp.NewRecoveryCodes()) : null;
         });
         if (twoFactor != "off")
         {

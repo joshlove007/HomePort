@@ -165,6 +165,12 @@ internal static class AdminCommands
     /// </summary>
     private static async Task<int> CreateAdminAsync(IServiceProvider services, Command command, TextReader input, TextWriter output)
     {
+        // A pasted line break or other control character would end up in the name, the audit log and every page.
+        if (command.User!.Any(char.IsControl) || command.Email?.Any(char.IsControl) == true)
+        {
+            return await RefuseAsync(services, command, output, "The user name and email can't contain line breaks or other control characters.");
+        }
+
         var username = command.User!.Trim();
         var email = string.IsNullOrWhiteSpace(command.Email) ? null : command.Email.Trim();
         if (await InScopeAsync(services, (_, db) => db.Users.AnyAsync(u => u.Username == username || u.Email == username ||
@@ -217,22 +223,32 @@ internal static class AdminCommands
         if (others.Count > 0)
         {
             lines.Add($"Note: there {(others.Count == 1 ? "was already an Admin" : "were already Admins")} ({string.Join(", ", others)}). " +
-                      "If this account was only for getting back in, delete or disable it on the Users page once you're done.");
+                      "If this account is only for getting back in, check that one of them can sign in again, then sign in as that Admin " +
+                      "and delete or disable this one on the Users page (nobody can delete or disable the account they're signed in with).");
         }
 
         var ldap = await scope.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section);
-        if (ldap.Mode == LdapSettings.External)
-        {
-            lines.Add("Note: sign-in is set to the directory only (external), so this password works once the mode is both or internal.");
-        }
-
         var publicUrl = scope.GetService<HomePort.Web.Hosting.HomePortOptions>()?.PublicUrl;
         // ?local=1 shows the password form and skips any automatic redirect to single sign-on.
         var signIn = string.IsNullOrWhiteSpace(publicUrl) ? "/signin?local=1 on HomePort" : publicUrl.Trim().TrimEnd('/') + "/signin?local=1";
         lines.Add("Next steps:");
-        lines.Add($"  1. Sign in at {signIn} as {user.Username}.");
+        if (ldap.Mode == LdapSettings.External)
+        {
+            // Directory-only sign-in never checks a HomePort password, so this one can't be used to sign in.
+            lines.Add("  1. Sign-in is set to the directory only (external), so this password can't be used. Give the account a way in:");
+            lines.Add($"     admin link-ldap {user.Username}   (then sign in with its directory password), or");
+            lines.Add($"     admin link-oidc {user.Username} <provider> <subject>   (then sign in with single sign-on).");
+            lines.Add("     Or have an Admin who can sign in switch the mode to both at /admin/signin.");
+        }
+        else
+        {
+            lines.Add($"  1. Sign in at {signIn} as {user.Username}.");
+        }
+
         lines.Add("  2. Turn on two-factor sign-in for it at /account/security.");
-        lines.Add("  3. Set up the directory or single sign-on at /admin/signin and /admin/oidc, or import from Organizr at /admin/import.");
+        lines.Add("  3. Set up the directory or single sign-on at /admin/signin and /admin/oidc.");
+        lines.Add($"Moving from Organizr? Its import keeps Organizr's user ids, so it replaces any account with the same id (this one is id {user.Id.ToString(CultureInfo.InvariantCulture)}), " +
+                  "password, two-factor sign-in and sessions included. Follow the cutover steps in docs/import.md and docs/admin-cli.md rather than creating Admins first.");
         return new Outcome(string.Join(Environment.NewLine, lines));
     }
 
@@ -419,7 +435,8 @@ internal static class AdminCommands
     {
         await InScopeAsync(services, async (scope, db) =>
         {
-            var who = command.User is null ? string.Empty : $" {command.User}";
+            // What was typed, without control characters (a refused name may hold a line break).
+            var who = command.User is null ? string.Empty : " " + new string([.. command.User.Select(c => char.IsControl(c) ? '?' : c)]);
             AdminAudit.Add(db, Caller, scope.GetRequiredService<TimeProvider>(), "admin-cli.refused", $"{command.Name}{who}: {message}");
             return await db.SaveChangesAsync();
         });

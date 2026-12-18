@@ -87,9 +87,21 @@ With nothing to import, create the first Admin from the server, then sign in wit
 docker exec -it homeport dotnet HomePort.Web.dll admin create-admin alice --email alice@example.com
 ```
 
-Sign in at `/signin?local=1` (the password form, even when single sign-on redirects automatically), then turn on two-factor sign-in for it at `/account/security`, and set up the directory or single sign-on at
-`/admin/signin` and `/admin/oidc` (or import from Organizr at `/admin/import`). Run it again with another name if every
-Admin is locked out; the output reminds you that other Admins exist, so remove the extra account once you're back in.
+Sign in at `/signin?local=1` (the password form, even when single sign-on redirects automatically), then turn on
+two-factor sign-in for it at `/account/security`, and set up the directory or single sign-on at `/admin/signin` and
+`/admin/oidc`. The user name and email can't contain line breaks or other control characters.
+
+If sign-in is set to the directory only (`external`), HomePort never checks local passwords, so the new password can't
+be used; the command says so. Give the account a way in with `admin link-ldap <user>` (then sign in with its directory
+password) or `admin link-oidc <user> <provider> <subject>`, or have an Admin who can sign in switch the mode to `both`.
+
+**Moving from Organizr?** Don't create Admins first: the import keeps Organizr's user ids, so it replaces any HomePort
+account with the same id (its password, two-factor sign-in, sessions and links go). Import first and follow the
+[cutover steps](#cutover-signing-in-as-an-imported-admin) below and in [import.md](import.md).
+
+**Locked out?** Run it again with another name when no Admin can sign in; the output names the Admins that already
+exist. Once you're back in, check that one of them can sign in, then sign in as that Admin and delete or disable the
+temporary account on the Users page (nobody can delete or disable the account they're signed in with).
 
 ## Cutover: signing in as an imported admin
 

@@ -201,6 +201,7 @@ public sealed class AdminCliTests : IDisposable
         Assert.Equal(0, code);
         Assert.Contains("Created the Admin account root", output, StringComparison.Ordinal);
         Assert.Contains("Next steps:", output, StringComparison.Ordinal);
+        Assert.Contains("Moving from Organizr? Its import keeps Organizr's user ids", output, StringComparison.Ordinal);
         // The password form, even with single sign-on set to redirect automatically.
         Assert.Contains("/signin?local=1", output, StringComparison.Ordinal);
         Assert.DoesNotContain("already", output, StringComparison.Ordinal);
@@ -227,6 +228,7 @@ public sealed class AdminCliTests : IDisposable
 
         Assert.Equal(0, code);
         Assert.Contains("there was already an Admin (old-root)", output, StringComparison.Ordinal);
+        Assert.Contains("then sign in as that Admin and delete or disable this one", output, StringComparison.Ordinal);
         Assert.Contains("while other Admins exist", (await LastAuditAsync()).Detail, StringComparison.Ordinal);
     }
 
@@ -262,6 +264,40 @@ public sealed class AdminCliTests : IDisposable
         Assert.Contains("create-admin <user> [--email <email>]", output.ToString(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("ro\not", null)]
+    [InlineData("root\r", null)]
+    [InlineData("ro\u0007ot", null)]
+    [InlineData("root", "root@example.test\n")]
+    public async Task Create_admin_refuses_control_characters_before_asking_for_a_password(string username, string? email)
+    {
+        using var output = new StringWriter();
+        string[] args = email is null ? ["create-admin", username] : ["create-admin", username, "--email", email];
+
+        var code = await AdminCommands.RunAsync(AdminCommands.Parse(args)!, _factory.Services, new UnreadableInput(), output);
+
+        Assert.Equal(1, code);
+        Assert.Contains("control characters", output.ToString(), StringComparison.Ordinal);
+        await _factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Ct)));
+        var audit = await LastAuditAsync();
+        Assert.Equal("admin-cli.refused", audit.Action);
+        Assert.DoesNotContain(audit.Detail!, char.IsControl);
+    }
+
+    [Fact]
+    public async Task Create_admin_in_directory_only_mode_points_at_linking_instead_of_the_password()
+    {
+        await SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Mode = LdapSettings.External, Hosts = [DirectoryHost] });
+
+        var (code, output) = await RunAsync("Good-pass-word-1\n", "create-admin", "root");
+
+        Assert.Equal(0, code);
+        Assert.Contains("this password can't be used", output, StringComparison.Ordinal);
+        Assert.Contains("admin link-ldap root", output, StringComparison.Ordinal);
+        Assert.Contains("admin link-oidc root", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sign in at", output, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Create_admin_doesnt_take_an_option_for_the_user_name()
     {
@@ -271,6 +307,16 @@ public sealed class AdminCliTests : IDisposable
         Assert.Equal(2, await AdminCli.TryRunAsync(["admin", "create-admin", "-root"], TextReader.Null, output));
         Assert.Contains("create-admin <user> [--email <email>]", output.ToString(), StringComparison.Ordinal);
         await _factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Ct)));
+    }
+
+    /// <summary>Fails the test if the command asks for a password.</summary>
+    private sealed class UnreadableInput : TextReader
+    {
+        public override string? ReadLine() => throw new InvalidOperationException("The password was asked for.");
+
+        public override Task<string?> ReadLineAsync() => throw new InvalidOperationException("The password was asked for.");
+
+        public override ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken) => throw new InvalidOperationException("The password was asked for.");
     }
 
     private async Task<(int Code, string Output)> RunAsync(string input, params string[] args)
