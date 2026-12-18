@@ -210,9 +210,18 @@ public sealed class HomepageTests
             Assert.Equal(HomepageImages.Placeholder, await image.Content.ReadAsByteArrayAsync(Cancel));
         }
 
+        // The widget's own routes, with .WithWidgetErrors(...).
+        (await CompatCalls.GetAsync(guest, TestBrokenWidget.CompatPath)).AssertError(HttpStatusCode.InternalServerError, HomepageEndpoints.CompatFailureMessage);
+        using (var native = await guest.GetAsync(new Uri(TestBrokenWidget.NativePath, UriKind.Relative), Cancel))
+        {
+            Assert.Equal(HttpStatusCode.BadGateway, native.StatusCode);
+            Assert.Equal("Test broken couldn't be reached.", (await ReadJsonAsync(native)).GetProperty("error").GetString());
+        }
+
         var warnings = factory.Logs.Entries.Where(e => e.Message.Contains("test-broken", StringComparison.Ordinal)).Select(e => e.Message).ToList();
-        Assert.Contains(warnings, m => m.Contains(nameof(ArgumentException), StringComparison.Ordinal));
+        Assert.Equal(2, warnings.Count(m => m.Contains(nameof(ArgumentException), StringComparison.Ordinal)));
         Assert.Contains(warnings, m => m.Contains(nameof(InvalidDataException), StringComparison.Ordinal));
+        Assert.Contains(warnings, m => m.Contains(nameof(OverflowException), StringComparison.Ordinal));
         Assert.DoesNotContain(factory.Logs.Entries, e => e.Message.Contains("synthetic-secret", StringComparison.Ordinal));
     }
 

@@ -229,7 +229,9 @@ How it fits together:
   while it's visible. The route runs the same gate (401 guest, 403 signed in but not allowed, 409 off, 422 not set
   up) and returns `LoadAsync`'s result as JSON. It also needs the `X-HomePort-Homepage: 1` header, which homepage.js
   sends on every fetch (400 without it), so another site can't make HomePort call your app with a visitor's cookie;
-  give a widget's own `data-hp-src` routes `.RequireHomepageHeader()`. Data is loaded on the server, so API keys never reach the browser:
+  give a widget's own `data-hp-src` routes `.RequireHomepageHeader()`. Give every route a widget maps itself (native
+  and compat) `.WithWidgetErrors("<type>")`: whatever it throws becomes a 502 (`/api/v2` routes: Organizr's error
+  envelope, 500 `"Homepage item request failed"`) with only the exception's type logged, never its text. Data is loaded on the server, so API keys never reach the browser:
   never put a secret in it. Anything LoadAsync throws (an app that can't be reached, a response it can't parse)
   gives 502 and the card shows an error line; only the exception's type is logged, never its text.
 - **Markup.** Mark elements with `data-hp-*` and `homepage.js` fills them in from the JSON (text and checked attribute

@@ -1,4 +1,5 @@
 using HomePort.Web.Auth;
+using HomePort.Web.Compat;
 
 namespace HomePort.Web.Homepage;
 
@@ -6,6 +7,9 @@ namespace HomePort.Web.Homepage;
 internal static partial class HomepageEndpoints
 {
     public const string DataPath = "/homepage/data/";
+
+    /// <summary>The fixed message a widget's compat route answers with when the widget fails (500).</summary>
+    public const string CompatFailureMessage = "Homepage item request failed";
 
     /// <summary>
     /// Header homepage.js sends with every data request (value <c>1</c>). A page on another site can't add a custom
@@ -77,6 +81,36 @@ internal static partial class HomepageEndpoints
     /// </summary>
     internal static bool IsWidgetFailure(Exception exception, HttpContext http) =>
         exception is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested;
+
+    /// <summary>
+    /// For every route a widget maps itself (<see cref="HomepageWidgetComponent.MapEndpoints"/> and
+    /// <see cref="HomepageWidgetComponent.MapCompat"/>): <c>api.MapGet(...).WithWidgetErrors("plex")</c>. Whatever the
+    /// handler throws (except the caller going away) is answered like the framework's own routes: Organizr's error
+    /// envelope with a 500 and <see cref="CompatFailureMessage"/> under <c>/api/v2</c>, a 502 <c>{"error": ...}</c>
+    /// elsewhere. Only the widget type and the exception's type are logged; its text can hold an upstream URL with a
+    /// token, and an unhandled exception would be logged in full.
+    /// </summary>
+    public static TBuilder WithWidgetErrors<TBuilder>(this TBuilder builder, string type)
+        where TBuilder : IEndpointConventionBuilder =>
+        builder.AddEndpointFilter(async (context, next) =>
+        {
+            var http = context.HttpContext;
+            try
+            {
+                return await next(context);
+            }
+            catch (Exception exception) when (IsWidgetFailure(exception, http))
+            {
+                LogLoadFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(HomepageEndpoints)), type, exception.GetType().Name);
+                if (http.Request.Path.StartsWithSegments(CompatEndpoints.BasePath))
+                {
+                    return OrganizrResponse.Error(CompatFailureMessage, StatusCodes.Status500InternalServerError);
+                }
+
+                var title = http.RequestServices.GetRequiredService<HomepageWidgets>().Find(type)?.Title ?? type;
+                return Error(StatusCodes.Status502BadGateway, $"{title} couldn't be reached.");
+            }
+        });
 
     internal static bool HasRequestHeader(HttpContext http) => http.Request.Headers[RequestHeader] == "1";
 

@@ -54,6 +54,15 @@ internal sealed class TestBrokenWidget : HomepageWidgetComponent
     public override Task<byte[]?> LoadImageAsync(HomepageImageRequest request, HomepageWidgetContext context) =>
         throw new InvalidDataException($"Corrupt gzip from {SecretInMessage}");
 
+    public const string NativePath = "/homepage/test-broken/extra";
+    public const string CompatPath = "/api/v2/homepage/test-broken/data";
+
+    public override void MapEndpoints(IEndpointRouteBuilder app) =>
+        app.MapGet(NativePath, IResult () => throw new OverflowException($"Overflow in {SecretInMessage}")).WithWidgetErrors("test-broken");
+
+    public override void MapCompat(RouteGroupBuilder api) =>
+        api.MapGet("/homepage/test-broken/data", IResult () => throw new ArgumentException($"Duplicate key in {SecretInMessage}")).WithWidgetErrors("test-broken");
+
     public static HomepageWidgets Catalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(TestBrokenWidget)]);
 }
 
