@@ -1,0 +1,80 @@
+@attribute [HomepageWidget(TypeId, "AdGuard Home", Order = 42, RefreshSeconds = 10, EnabledKey = "homepageAdGuardEnabled",
+    SettingsPage = "/admin/homepage/adguard", Description = "Queries, blocked queries, processing time and top domains from AdGuard Home.")]
+@inherits HomepageWidgetComponent
+@using HomePort.Integrations
+@using HomePort.Integrations.AdGuard
+@using Microsoft.Extensions.DependencyInjection.Extensions
+
+@* Filled in by homepage.js from LoadAsync's JSON (see AdGuardCard). The AdGuard Home password never leaves the server. *@
+<style>
+    .hp-widget-adguard .hp-dns-percent { font-size: 1.4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .hp-widget-adguard .hp-dns-percent small { font-size: .8rem; font-weight: 500; color: var(--hp-muted); }
+    .hp-widget-adguard .hp-bar { margin: .3rem 0 .5rem; }
+    .hp-widget-adguard .hp-dns-stats { margin: 0; display: grid; gap: .15rem; font-size: .85rem; }
+    .hp-widget-adguard .hp-dns-stats > div, .hp-widget-adguard .hp-dns-top li { display: flex; justify-content: space-between; gap: .5rem; }
+    .hp-widget-adguard .hp-dns-stats dt { color: var(--hp-muted); }
+    .hp-widget-adguard .hp-dns-stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+    .hp-widget-adguard .hp-dns-filtering { margin: .4rem 0 0; font-size: .8rem; color: var(--hp-muted); }
+    .hp-widget-adguard .hp-dns-filtering-off { color: #dc2626; font-weight: 600; }
+    .hp-widget-adguard .hp-dns-lists { display: grid; gap: .5rem 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); }
+    .hp-widget-adguard .hp-dns-top-title { margin: .6rem 0 .2rem; font-size: .8rem; color: var(--hp-muted); font-weight: 600; }
+    .hp-widget-adguard .hp-dns-top { margin: 0; padding: 0; list-style: none; display: grid; gap: .1rem; font-size: .8rem; }
+    .hp-widget-adguard .hp-dns-top span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hp-widget-adguard .hp-dns-top span:last-child { flex: none; color: var(--hp-muted); font-variant-numeric: tabular-nums; }
+</style>
+
+<h2 class="hp-widget-title" data-hp-show="showTitle">AdGuard Home</h2>
+<p class="hp-widget-error" role="status" data-hp-show="problem" data-hp-text="problem" hidden></p>
+<div data-hp-show="showPercent" hidden>
+    <div class="hp-dns-percent"><span data-hp-text="percentText"></span> <small>blocked</small></div>
+    <div class="hp-bar" role="progressbar" aria-label="Blocked queries" aria-valuemin="0" aria-valuemax="100"
+         data-hp-attr="aria-valuenow:percent; aria-valuetext:percentText">
+        <span data-hp-percent="percent"></span>
+    </div>
+</div>
+<dl class="hp-dns-stats" data-hp-list="lines">
+    <template>
+        <div><dt data-hp-text="label"></dt><dd data-hp-text="value"></dd></div>
+    </template>
+</dl>
+<p class="hp-dns-filtering" data-hp-show="filtering" data-hp-text="filtering" data-hp-class="hp-dns-filtering-off:filteringOff" hidden></p>
+<div class="hp-dns-lists" data-hp-show="showDomains" hidden>
+    <div data-hp-show="topBlocked">
+        <p class="hp-dns-top-title">Most blocked</p>
+        <ol class="hp-dns-top" data-hp-list="topBlocked">
+            <template>
+                <li><span data-hp-text="domain" data-hp-attr="title:domain"></span><span data-hp-text="count"></span></li>
+            </template>
+        </ol>
+    </div>
+    <div data-hp-show="topQueried">
+        <p class="hp-dns-top-title">Most asked for</p>
+        <ol class="hp-dns-top" data-hp-list="topQueried">
+            <template>
+                <li><span data-hp-text="domain" data-hp-attr="title:domain"></span><span data-hp-text="count"></span></li>
+            </template>
+        </ol>
+    </div>
+</div>
+
+@code {
+    public const string TypeId = "adguard";
+
+    public override async Task<object?> LoadAsync(HomepageWidgetContext context)
+    {
+        var (settings, password) = await AdGuardSource.ReadSavedAsync(context.Services, context.Aborted);
+        var result = await AdGuardSource.LoadAsync(context.Services, settings, password, fresh: false, context.Aborted);
+        return AdGuardCard.Build(settings, result);
+    }
+
+    public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context) =>
+        AdGuardSource.MissingSetting(await context.GetSettingsAsync<AdGuardSettings>());
+
+    public override void AddServices(WebApplicationBuilder builder)
+    {
+        builder.Services.AddIntegrationClient(AdGuardSource.ClientName);
+        builder.Services.TryAddSingleton<AdGuardConnections>();
+    }
+
+    public override void MapCompat(RouteGroupBuilder api) => AdGuardCompat.Map(api);
+}

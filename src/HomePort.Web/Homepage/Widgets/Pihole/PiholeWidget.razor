@@ -1,0 +1,76 @@
+@attribute [HomepageWidget(TypeId, "Pi-hole", Order = 20, RefreshSeconds = 10, EnabledKey = "homepagePiholeEnabled",
+    SettingsPage = "/admin/homepage/pihole", Description = "Queries, blocked queries and the most blocked domains from one or more Pi-holes (v6).")]
+@inherits HomepageWidgetComponent
+@using HomePort.Integrations
+@using HomePort.Integrations.Pihole
+@using Microsoft.Extensions.DependencyInjection.Extensions
+
+@* Filled in by homepage.js from LoadAsync's JSON (see PiholeCard): one block per Pi-hole, or one for all of them
+   combined. The Pi-hole sessions never leave the server. *@
+<style>
+    .hp-widget-pihole .hp-dns-blocks { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); }
+    .hp-widget-pihole .hp-dns-block { min-width: 0; padding: .6rem .75rem; border: 1px solid var(--hp-border);
+        border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); }
+    .hp-widget-pihole .hp-dns-name { margin: 0 0 .25rem; font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hp-widget-pihole .hp-dns-percent { font-size: 1.4rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .hp-widget-pihole .hp-dns-percent small { font-size: .8rem; font-weight: 500; color: var(--hp-muted); }
+    .hp-widget-pihole .hp-bar { margin: .3rem 0 .5rem; }
+    .hp-widget-pihole .hp-dns-stats { margin: 0; display: grid; gap: .15rem; font-size: .85rem; }
+    .hp-widget-pihole .hp-dns-stats > div, .hp-widget-pihole .hp-dns-top li { display: flex; justify-content: space-between; gap: .5rem; }
+    .hp-widget-pihole .hp-dns-stats dt { color: var(--hp-muted); }
+    .hp-widget-pihole .hp-dns-stats dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+    .hp-widget-pihole .hp-dns-top-title { margin: .6rem 0 .2rem; font-size: .8rem; color: var(--hp-muted); font-weight: 600; }
+    .hp-widget-pihole .hp-dns-top { margin: 0; padding: 0; list-style: none; display: grid; gap: .1rem; font-size: .8rem; }
+    .hp-widget-pihole .hp-dns-top span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hp-widget-pihole .hp-dns-top span:last-child { flex: none; color: var(--hp-muted); font-variant-numeric: tabular-nums; }
+</style>
+
+<h2 class="hp-widget-title" data-hp-show="showTitle">Pi-hole</h2>
+<p class="hp-widget-error" role="status" data-hp-show="problem" data-hp-text="problem" hidden></p>
+<div class="hp-dns-blocks" data-hp-list="blocks">
+    <template>
+        <section class="hp-dns-block">
+            <h3 class="hp-dns-name" data-hp-show="name" data-hp-text="name"></h3>
+            <div class="hp-dns-percent"><span data-hp-text="percentText"></span> <small>blocked</small></div>
+            <div class="hp-bar" role="progressbar" aria-label="Blocked queries" aria-valuemin="0" aria-valuemax="100"
+                 data-hp-attr="aria-valuenow:percent; aria-valuetext:percentText">
+                <span data-hp-percent="percent"></span>
+            </div>
+            <dl class="hp-dns-stats" data-hp-list="lines">
+                <template>
+                    <div><dt data-hp-text="label"></dt><dd data-hp-text="value"></dd></div>
+                </template>
+            </dl>
+            <div data-hp-show="top">
+                <p class="hp-dns-top-title">Most blocked</p>
+                <ol class="hp-dns-top" data-hp-list="top">
+                    <template>
+                        <li><span data-hp-text="domain" data-hp-attr="title:domain"></span><span data-hp-text="count"></span></li>
+                    </template>
+                </ol>
+            </div>
+        </section>
+    </template>
+</div>
+
+@code {
+    public const string TypeId = "pihole";
+
+    public override async Task<object?> LoadAsync(HomepageWidgetContext context)
+    {
+        var (settings, token) = await PiholeSource.ReadSavedAsync(context.Services, context.Aborted);
+        var results = await PiholeSource.LoadAsync(context.Services, settings, token, fresh: false, context.Aborted);
+        return PiholeCard.Build(settings, results);
+    }
+
+    public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context) =>
+        PiholeSource.MissingSetting(await context.GetSettingsAsync<PiholeSettings>());
+
+    public override void AddServices(WebApplicationBuilder builder)
+    {
+        builder.Services.AddIntegrationClient(PiholeSource.ClientName);
+        builder.Services.TryAddSingleton<PiholeConnections>();
+    }
+
+    public override void MapCompat(RouteGroupBuilder api) => PiholeCompat.Map(api);
+}
