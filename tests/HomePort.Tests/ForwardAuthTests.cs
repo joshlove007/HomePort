@@ -731,6 +731,10 @@ public sealed class ForwardAuthUnitTests
         Assert.Equal("*.example.com", GateSettings.Parse("*.example.com", wildcards: false, 10).Invalid);
         Assert.Equal("1nas.example.com", GateSettings.Parse("1nas.example.com", wildcards: false, 10).Invalid);
         Assert.Equal("more than 1 names", GateSettings.Parse("a.example.com b.example.com", wildcards: false, 1).Invalid);
+        Assert.Equal(".", GateSettings.Parse("a.example.com, .", wildcards: false, 10).Invalid);
+        Assert.Equal("..", GateSettings.Parse("..", wildcards: false, 10).Invalid);
+        Assert.Equal(".", GateSettings.Parse(".", wildcards: true, 10).Invalid);
+        Assert.Equal("..", GateSettings.Parse("a.example.com ..", wildcards: true, 10).Invalid);
     }
 
     [Fact]

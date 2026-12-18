@@ -41,7 +41,7 @@ internal sealed class GateSettings
         {
             var host = raw.ToLowerInvariant().TrimEnd('.');
             // Without wildcards it's a name for list lookups, which (like Organizr) only looks up entries not starting with a digit.
-            if (wildcards ? !IsValid(host) : host.StartsWith('*') || host.StartsWith('.') || char.IsAsciiDigit(host[0]) || !IsValid(host))
+            if (host.Length == 0 || (wildcards ? !IsValid(host) : host.StartsWith('*') || host.StartsWith('.') || char.IsAsciiDigit(host[0]) || !IsValid(host)))
             {
                 return (hosts, raw);
             }
