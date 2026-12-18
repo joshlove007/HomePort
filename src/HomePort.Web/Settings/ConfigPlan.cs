@@ -113,24 +113,51 @@ internal sealed class ConfigPlan
             return null;
         }
 
-        var setting = SettingsMap.ToSetting(rule, ConfigUpdate.Raw(value), out var valid);
-        if (!valid || (setting is JsonObject mappings && !GroupMappings(mappings)))
+        if (Normalise(rule, value) is not { } setting)
         {
             return AdminError.Invalid(rule.Key);
         }
 
-        if (rule.Property == "clientSecretExpires")
-        {
-            if (ExpiryDate(setting.GetValue<string>()) is not { } expires)
-            {
-                return AdminError.Invalid(rule.Key);
-            }
-
-            setting = expires;
-        }
-
         _settings.Add((rule, setting));
         return null;
+    }
+
+    /// <summary>
+    /// A config value as <paramref name="rule"/>'s setting stores it: converted, group mapping ids as numbers, an expiry
+    /// as <c>YYYY-MM-DD</c>. Null when it isn't valid.
+    /// </summary>
+    private static JsonNode? Normalise(SettingRule rule, JsonNode? value)
+    {
+        var setting = SettingsMap.ToSetting(rule, ConfigUpdate.Raw(value), out var valid);
+        if (!valid || (setting is JsonObject mappings && !GroupMappings(mappings)))
+        {
+            return null;
+        }
+
+        if (rule.Property == "clientSecretExpires")
+        {
+            return ExpiryDate(setting.GetValue<string>()) is { } expires ? expires : null;
+        }
+
+        return setting;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="value"/> (normalised, null for "not set") is what <paramref name="rule"/> reads now. Both
+    /// sides go through <see cref="Normalise"/>, so an imported <c>{"family":"4"}</c> equals <c>{"family":4}</c> and the
+    /// stored form is kept.
+    /// </summary>
+    private static bool IsCurrent(SettingRule rule, JsonObject section, JsonNode? value)
+    {
+        var current = ConfigView.ConfigValue(rule, section);
+        var currentUnset = TypedDefaults.IsNullableNumber(rule.Section, rule.Property) && SettingsMap.Scalar(current) is string { Length: 0 };
+        if (value is null || currentUnset)
+        {
+            return value is null && currentUnset;
+        }
+
+        return current is not null && Normalise(rule, current) is { } normalised &&
+               Same(SettingsMap.ToConfigValue(rule, normalised), SettingsMap.ToConfigValue(rule, value));
     }
 
     private AdminError? AddWidget(WidgetRule widget, string key, JsonNode? value)
@@ -260,9 +287,7 @@ internal sealed class ConfigPlan
 
         foreach (var (rule, value) in _settings)
         {
-            // Compared as the config reads, so "" and a null text (or 7 and "7") count as the same value.
-            var current = ConfigView.ConfigValue(rule, Section(rule.Section));
-            if (!Same(current, value is null ? string.Empty : SettingsMap.ToConfigValue(rule, value)))
+            if (!IsCurrent(rule, Section(rule.Section), value))
             {
                 Change(rule.Section)[rule.Property] = value;
                 Changed.Add(rule.Key);
@@ -372,7 +397,8 @@ internal sealed class ConfigPlan
             return;
         }
 
-        var items = await db.HomepageItems.OrderBy(i => i.Id).ToListAsync(cancellationToken);
+        // The same row ConfigView reads and the homepage shows: first by order, then id.
+        var items = await db.HomepageItems.OrderBy(i => i.Order).ThenBy(i => i.Id).ToListAsync(cancellationToken);
         foreach (var (widget, change) in _widgets)
         {
             var defaultOrder = widget.OrderKeys.Min(k => k.Default);

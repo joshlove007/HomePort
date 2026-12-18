@@ -509,6 +509,53 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Imported_group_mappings_with_string_ids_saved_back_write_nothing()
+    {
+        using var factory = new HomePortFactory();
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = "oidc", Json = """{"enabled":false,"groupMappings":{"family":"4","admins":"0"}}""" });
+            db.Settings.Add(new SettingsSection { Name = "oidc.entra", Json = """{"groupMappings":{"staff":"2"},"scopes":["openid"]}""" });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        Assert.Equal("""{"family":"4","admins":"0"}""", (await GetAsync(client, "/api/v2/config/oidcGroupMappings")).Data.GetString());
+        await AssertSaveBackChangesNothingAsync(factory, client);
+
+        // A real change is still written, with numeric ids.
+        (await PutAsync(client, "/api/v2/config", new { oidcGroupMappings = """{"family":"3"}""" })).AssertSuccess("Config items updated");
+        Assert.Equal("""{"family":3}""", (await GetAsync(client, "/api/v2/config/oidcGroupMappings")).Data.GetString());
+    }
+
+    [Fact]
+    public async Task With_two_rows_for_a_widget_the_one_the_homepage_shows_is_read_and_written()
+    {
+        using var factory = new HomePortFactory();
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        HomepageItem stale = new() { Type = "unifi", Enabled = false, RequiredGroupId = GroupLevels.CoAdmin, Order = 50 };
+        HomepageItem live = new() { Type = "unifi", Enabled = true, RequiredGroupId = GroupLevels.User, Order = 5 };
+        await factory.UpdateAsync(async db =>
+        {
+            // The lower id has the higher order, so it isn't the one the homepage uses.
+            db.HomepageItems.Add(stale);
+            await db.SaveChangesAsync(Cancel);
+            db.HomepageItems.Add(live);
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var config = (await GetAsync(client, "/api/v2/config")).Data;
+        Assert.True(config.GetProperty("homepageUnifiEnabled").GetBoolean());
+        Assert.Equal((4, 5), (config.GetProperty("homepageUnifiAuth").GetInt32(), config.GetProperty("homepageOrderunifi").GetInt32()));
+
+        (await PutAsync(client, "/api/v2/config", new { homepageUnifiAuth = 2 })).AssertSuccess("Config items updated");
+
+        var rows = await factory.QueryAsync(db => db.HomepageItems.AsNoTracking().Where(i => i.Type == "unifi").ToDictionaryAsync(i => i.Id, Cancel));
+        Assert.Equal(GroupLevels.SuperUser, rows[live.Id].RequiredGroupId);
+        Assert.Equal((false, GroupLevels.CoAdmin, 50), (rows[stale.Id].Enabled, rows[stale.Id].RequiredGroupId, rows[stale.Id].Order));
+    }
+
+    [Fact]
     public void Every_mapped_default_survives_a_round_trip_through_the_map()
     {
         foreach (var rule in SettingsMap.Settings.Where(r => r.Default is not null))

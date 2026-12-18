@@ -120,7 +120,8 @@ internal static class ConfigView
     /// <summary>A widget without a row reads as Organizr's default: off, group 1, its default position.</summary>
     private static async Task AddWidgetsAsync(HomePortDb db, SortedDictionary<string, JsonNode?> config, CancellationToken cancellationToken)
     {
-        var items = await db.HomepageItems.AsNoTracking().OrderBy(i => i.Id).ToListAsync(cancellationToken);
+        // The live row of a type is the first by order, then id, as the homepage picks it (HomepageGate, HomepageCards).
+        var items = await db.HomepageItems.AsNoTracking().OrderBy(i => i.Order).ThenBy(i => i.Id).ToListAsync(cancellationToken);
         foreach (var widget in SettingsMap.Widgets)
         {
             var item = items.Find(i => i.Type == widget.Type);
