@@ -1,0 +1,45 @@
+@attribute [HomepageWidget(TypeId, "Uptime Kuma", Order = 44, RefreshSeconds = 60, EnabledKey = "homepageUptimeKumaEnabled",
+    SettingsPage = "/admin/homepage/uptimekuma", Description = "Which monitors are up, down or pending in Uptime Kuma, with their response times.")]
+@inherits HomepageWidgetComponent
+
+@* Filled in by homepage.js from LoadAsync's JSON (see UptimeKumaCard). The API key never leaves the server. Each status has
+   its own symbol as well as its colour, so compact tiles (where the status text is only for screen readers) don't rely on
+   colour alone; the tile's title names the monitor and its status. *@
+<style>
+    .hp-widget-uptimekuma [hidden] { display: none !important; }
+    .hp-widget-uptimekuma .hp-kuma-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem 1rem; }
+    .hp-widget-uptimekuma .hp-kuma-head .hp-widget-title { margin: 0; }
+    .hp-widget-uptimekuma .hp-kuma-summary { margin: 0; font-size: .85rem; }
+    .hp-widget-uptimekuma .hp-kuma-list { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .35rem; }
+    .hp-widget-uptimekuma .hp-kuma-list.hp-kuma-compact { grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: .4rem; }
+    .hp-widget-uptimekuma .hp-kuma-item { position: relative; display: flex; align-items: center; gap: .5rem; min-width: 0; padding: .4rem .6rem;
+        border: 1px solid var(--hp-border); border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); }
+    .hp-widget-uptimekuma .hp-kuma-dot { flex: none; display: inline-grid; place-items: center; width: 1.1rem; height: 1.1rem; border-radius: 50%;
+        background: #94a3b8; color: #fff; font-size: .7rem; font-weight: 700; line-height: 1; }
+    .hp-widget-uptimekuma .hp-kuma-up .hp-kuma-dot { background: #16a34a; }
+    .hp-widget-uptimekuma .hp-kuma-down { border-color: #dc2626; }
+    .hp-widget-uptimekuma .hp-kuma-down .hp-kuma-dot { background: #dc2626; }
+    .hp-widget-uptimekuma .hp-kuma-pending .hp-kuma-dot { background: #f59e0b; }
+    .hp-widget-uptimekuma .hp-kuma-maintenance .hp-kuma-dot { background: #3b82f6; }
+    .hp-widget-uptimekuma .hp-kuma-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    .hp-widget-uptimekuma .hp-kuma-meta { flex: none; color: var(--hp-muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+    .hp-widget-uptimekuma .hp-kuma-compact .hp-kuma-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+
+<header class="hp-kuma-head">
+    <h2 class="hp-widget-title" data-hp-text="title" data-hp-show="showTitle">Uptime Kuma</h2>
+    <p class="hp-muted hp-kuma-summary" data-hp-text="summary" data-hp-show="summary" hidden></p>
+</header>
+<p class="hp-widget-error" role="status" data-hp-text="problem" data-hp-show="problem" hidden></p>
+<p class="hp-muted" data-hp-show="empty" hidden>Uptime Kuma has no monitors yet.</p>
+<ul class="hp-kuma-list" data-hp-list="monitors" data-hp-class="hp-kuma-compact:compact" aria-label="Monitors">
+    <template>
+        <li class="hp-kuma-item" data-hp-attr="title:label" data-hp-class="hp-kuma-up:up; hp-kuma-down:down; hp-kuma-pending:pending; hp-kuma-maintenance:maintenance">
+            <span class="hp-kuma-dot" aria-hidden="true" data-hp-text="symbol"></span>
+            <span class="hp-kuma-name" data-hp-text="name" data-hp-attr="title:name"></span>
+            <span class="hp-kuma-meta" data-hp-text="latency" data-hp-show="latency"></span>
+            <span class="hp-kuma-meta hp-kuma-status" data-hp-text="status"></span>
+        </li>
+    </template>
+</ul>
+<p class="hp-muted" data-hp-text="more" data-hp-show="more" hidden></p>
