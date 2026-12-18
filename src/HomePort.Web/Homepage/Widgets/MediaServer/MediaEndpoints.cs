@@ -23,19 +23,19 @@ internal static partial class MediaEndpoints
 
     public static void MapHomePort(IEndpointRouteBuilder routes, MediaServerApp app)
     {
-        routes.MapGet(StreamsPath(app), (HttpContext http, SettingsStore store) => HomePortAsync(http, store, app, MediaBlock.Streams)).WithWidgetErrors(app.Type).RequireHomepageHeader();
-        routes.MapGet(RecentPath(app), (HttpContext http, SettingsStore store) => HomePortAsync(http, store, app, MediaBlock.Recent)).WithWidgetErrors(app.Type).RequireHomepageHeader();
+        routes.MapGet(StreamsPath(app), (Delegate)((HttpContext http) => HomePortAsync(http, app, MediaBlock.Streams))).WithWidgetErrors(app.Type).RequireHomepageHeader();
+        routes.MapGet(RecentPath(app), (Delegate)((HttpContext http) => HomePortAsync(http, app, MediaBlock.Recent))).WithWidgetErrors(app.Type).RequireHomepageHeader();
     }
 
     public static void MapCompat(RouteGroupBuilder api, MediaServerApp app)
     {
-        api.MapGet($"/homepage/{app.Type}/streams", (HttpContext http, SettingsStore store) => CompatListAsync(http, store, app, MediaBlock.Streams)).WithWidgetErrors(app.Type);
-        api.MapGet($"/homepage/{app.Type}/recent", (HttpContext http, SettingsStore store) => CompatListAsync(http, store, app, MediaBlock.Recent)).WithWidgetErrors(app.Type);
-        api.MapPost($"/homepage/{app.Type}/metadata", (HttpContext http, SettingsStore store) => CompatMetadataAsync(http, store, app)).WithWidgetErrors(app.Type).RequireCompatFormKey();
+        api.MapGet($"/homepage/{app.Type}/streams", (Delegate)((HttpContext http) => CompatListAsync(http, app, MediaBlock.Streams))).WithWidgetErrors(app.Type);
+        api.MapGet($"/homepage/{app.Type}/recent", (Delegate)((HttpContext http) => CompatListAsync(http, app, MediaBlock.Recent))).WithWidgetErrors(app.Type);
+        api.MapPost($"/homepage/{app.Type}/metadata", (Delegate)((HttpContext http) => CompatMetadataAsync(http, app))).WithWidgetErrors(app.Type).RequireCompatFormKey();
     }
 
     /// <summary>A block's data as JSON for the card, with the data route's statuses (401/403/409/422/502).</summary>
-    internal static async Task<IResult> HomePortAsync(HttpContext http, SettingsStore store, MediaServerApp app, MediaBlock block)
+    internal static async Task<IResult> HomePortAsync(HttpContext http, MediaServerApp app, MediaBlock block)
     {
         http.Response.Headers.CacheControl = "no-store";
         if (!CompatFormKey.IsSameOrigin(http.Request))
@@ -44,9 +44,9 @@ internal static partial class MediaEndpoints
         }
 
         var caller = CurrentUser.From(http);
-        var settings = await app.ReadSettingsAsync(store, http.RequestAborted);
+        var saved = await app.ReadAsync(http.RequestServices, http.RequestAborted);
         var widget = http.RequestServices.GetRequiredService<HomepageWidgets>().Find(app.Type)!;
-        var (context, failure) = await HomepageGate.CheckAsync(http, widget, caller.GroupId, [MediaAccess.Rule(app, settings, block)]);
+        var (context, failure) = await HomepageGate.CheckAsync(http, widget, caller.GroupId, [MediaAccess.Rule(app, saved.Settings, block)]);
         if (failure is not null)
         {
             return Error(failure.Status == StatusCodes.Status401Unauthorized && caller.IsSignedIn ? StatusCodes.Status403Forbidden : failure.Status, failure.Message);
@@ -54,7 +54,7 @@ internal static partial class MediaEndpoints
 
         try
         {
-            var source = await MediaSource.OpenAsync(app, http.RequestServices, http.RequestAborted);
+            var source = MediaSource.Open(app, http.RequestServices, saved);
             var view = source.ViewFor(context!.CallerGroupId);
             if (block == MediaBlock.Streams)
             {
@@ -83,7 +83,7 @@ internal static partial class MediaEndpoints
     /// "group"}</c>. The server answering non-2xx gives 401 with <c>data: []</c>; not reaching it (or an answer that
     /// can't be read), 422.
     /// </summary>
-    internal static async Task<IResult> CompatListAsync(HttpContext http, SettingsStore store, MediaServerApp app, MediaBlock block)
+    internal static async Task<IResult> CompatListAsync(HttpContext http, MediaServerApp app, MediaBlock block)
     {
         http.Response.Headers.CacheControl = "no-store";
         if (!CompatFormKey.IsSameOrigin(http.Request))
@@ -91,8 +91,8 @@ internal static partial class MediaEndpoints
             return CompatFormKey.NotAuthorized(http.Request);
         }
 
-        var settings = await app.ReadSettingsAsync(store, http.RequestAborted);
-        var (context, failure) = await HomepageGate.CheckCompatAsync(http, app.Type, [MediaAccess.Rule(app, settings, block)]);
+        var saved = await app.ReadAsync(http.RequestServices, http.RequestAborted);
+        var (context, failure) = await HomepageGate.CheckCompatAsync(http, app.Type, [MediaAccess.Rule(app, saved.Settings, block)]);
         if (failure is not null)
         {
             return failure.ToCompatResult();
@@ -100,7 +100,7 @@ internal static partial class MediaEndpoints
 
         try
         {
-            var source = await MediaSource.OpenAsync(app, http.RequestServices, http.RequestAborted);
+            var source = MediaSource.Open(app, http.RequestServices, saved);
             var view = source.ViewFor(context!.CallerGroupId);
             var items = block == MediaBlock.Streams
                 ? await source.StreamsAsync(view, http.RequestAborted)
@@ -118,7 +118,7 @@ internal static partial class MediaEndpoints
     /// the item gate the caller must be allowed at least one block (else 401), and an item the library account can't see
     /// comes back as an empty list, so the route can't list what the card hides.
     /// </summary>
-    internal static async Task<IResult> CompatMetadataAsync(HttpContext http, SettingsStore store, MediaServerApp app)
+    internal static async Task<IResult> CompatMetadataAsync(HttpContext http, MediaServerApp app)
     {
         http.Response.Headers.CacheControl = "no-store";
         var (context, failure) = await HomepageGate.CheckCompatAsync(http, app.Type);
@@ -127,8 +127,8 @@ internal static partial class MediaEndpoints
             return failure.ToCompatResult();
         }
 
-        var settings = await app.ReadSettingsAsync(store, http.RequestAborted);
-        if (!MediaAccess.AllowsAny(app, settings, context!.CallerGroupId))
+        var saved = await app.ReadAsync(http.RequestServices, http.RequestAborted);
+        if (!MediaAccess.AllowsAny(app, saved.Settings, context!.CallerGroupId))
         {
             return OrganizrResponse.Error(HomepageGate.NotApprovedMessage, StatusCodes.Status401Unauthorized);
         }
@@ -146,7 +146,7 @@ internal static partial class MediaEndpoints
 
         try
         {
-            var source = await MediaSource.OpenAsync(app, http.RequestServices, http.RequestAborted);
+            var source = MediaSource.Open(app, http.RequestServices, saved);
             var view = source.ViewFor(context.CallerGroupId);
             return OrganizrResponse.Success(CompatData(view, http, await source.MetadataAsync(key, view, http.RequestAborted)));
         }

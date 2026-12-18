@@ -67,7 +67,8 @@ internal static class OmbiCompat
     /// <summary>A new request: a movie by TMDB id, a series by TVDB id (seasons as <c>ombiTvDefault</c> says).</summary>
     internal static async Task<IResult> CreateAsync(HttpContext http, string kind, string id)
     {
-        var (who, failure) = await RequestGate.CompatAsync(http, OmbiWidget.TypeId, await OmbiEndpoints.RequestRuleAsync(http), manage: false);
+        var (settings, apiKey) = await OmbiSource.ReadSavedAsync(http.RequestServices, http.RequestAborted);
+        var (who, failure) = await RequestGate.CompatAsync(http, OmbiWidget.TypeId, OmbiEndpoints.RequestRule(settings), manage: false);
         if (failure is not null)
         {
             return failure;
@@ -80,7 +81,7 @@ internal static class OmbiCompat
 
         var type = RequestGate.MediaType(kind)!;
         var mediaId = RequestGate.Id(id)!.Value;
-        var connection = await OmbiSource.OpenAsync(http.RequestServices, http.RequestAborted);
+        var connection = OmbiSource.Connect(http.RequestServices, settings, apiKey);
         var result = await OmbiSource.CreateAsync(connection, who!, type, mediaId, http.RequestAborted);
         if (result.Ok)
         {
@@ -146,7 +147,7 @@ internal static class OmbiCompat
         ["available"] = request.Available,
         ["denied"] = request.Denied,
         ["requestedDate"] = request.Requested?.ToString("O", CultureInfo.InvariantCulture),
-        ["requestedUser"] = showRequester && request.RequestedBy is { } user ? (alias ? user.Alias ?? user.UserName : user.UserName) : null,
+        ["requestedUser"] = showRequester ? request.RequestedBy?.DisplayName(alias) : null,
     };
 
     private static IResult? Validate(string kind, string id) =>

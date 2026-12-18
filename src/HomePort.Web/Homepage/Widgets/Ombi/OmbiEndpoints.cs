@@ -29,7 +29,8 @@ internal static class OmbiEndpoints
 
     internal static async Task<IResult> SearchAsync(HttpContext http, string? q)
     {
-        var (_, failure) = await RequestGate.NativeAsync(http, OmbiWidget.TypeId, await RequestRuleAsync(http), manage: false);
+        var (settings, apiKey) = await OmbiSource.ReadSavedAsync(http.RequestServices, http.RequestAborted);
+        var (_, failure) = await RequestGate.NativeAsync(http, OmbiWidget.TypeId, RequestRule(settings), manage: false);
         if (failure is not null)
         {
             return failure;
@@ -40,7 +41,7 @@ internal static class OmbiEndpoints
             return RequestGate.Error(StatusCodes.Status422UnprocessableEntity, $"Type 2 to {RequestGate.MaxQueryLength} characters to search.");
         }
 
-        var connection = await OmbiSource.OpenAsync(http.RequestServices, http.RequestAborted);
+        var connection = OmbiSource.Connect(http.RequestServices, settings, apiKey);
         var rows = new List<object>();
         foreach (var type in new[] { "movie", "tv" })
         {
@@ -54,7 +55,8 @@ internal static class OmbiEndpoints
 
     internal static async Task<IResult> RequestAsync(HttpContext http)
     {
-        var (who, failure) = await RequestGate.NativeAsync(http, OmbiWidget.TypeId, await RequestRuleAsync(http), manage: false);
+        var (settings, apiKey) = await OmbiSource.ReadSavedAsync(http.RequestServices, http.RequestAborted);
+        var (who, failure) = await RequestGate.NativeAsync(http, OmbiWidget.TypeId, RequestRule(settings), manage: false);
         if (failure is not null)
         {
             return failure;
@@ -66,7 +68,7 @@ internal static class OmbiEndpoints
             return RequestGate.Error(StatusCodes.Status422UnprocessableEntity, "Send the type (movie or tv) and id of the title to request.");
         }
 
-        var connection = await OmbiSource.OpenAsync(http.RequestServices, http.RequestAborted);
+        var connection = OmbiSource.Connect(http.RequestServices, settings, apiKey);
         var result = await OmbiSource.CreateAsync(connection, who!, type, id, http.RequestAborted);
         if (result.Ok)
         {
@@ -102,10 +104,10 @@ internal static class OmbiEndpoints
         return result.ToNative();
     }
 
-    /// <summary><c>homepageOmbiRequestAuth</c>, read before anything else so the gate can apply it.</summary>
-    internal static async Task<HomepageGateRule> RequestRuleAsync(HttpContext http)
-    {
-        var settings = await http.RequestServices.GetRequiredService<SettingsStore>().GetAsync<OmbiSettings>(OmbiSettings.Section, http.RequestAborted);
-        return RequestGate.RequestRule(OmbiWidget.RequestKey, settings.RequestGroupId);
-    }
+    /// <summary>
+    /// <c>homepageOmbiRequestAuth</c> as a gate rule. Routes take it from the snapshot they then talk to Ombi with
+    /// (<see cref="OmbiSource.ReadSavedAsync"/>), so a save in between can't allow one request with old settings and send
+    /// it with new ones.
+    /// </summary>
+    internal static HomepageGateRule RequestRule(OmbiSettings settings) => RequestGate.RequestRule(OmbiWidget.RequestKey, settings.RequestGroupId);
 }
