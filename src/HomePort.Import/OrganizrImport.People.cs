@@ -173,6 +173,8 @@ public sealed partial class OrganizrImport
                 db.Users.Add(user);
                 users[userId] = user;
                 count.Created++;
+                // Results left by an account deleted before HomePort detached them on delete aren't this person's.
+                await db.SpeedtestResults.Where(r => r.UserId == userId).ExecuteUpdateAsync(s => s.SetProperty(r => r.UserId, (int?)null), cancellationToken);
             }
             else
             {

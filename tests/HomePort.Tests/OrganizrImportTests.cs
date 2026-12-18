@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Import;
+using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -321,6 +322,36 @@ public sealed class OrganizrImportTests
         {
             Assert.True((await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled);
             Assert.Equal(1, (await db.SpeedtestResults.SingleAsync(r => r.Username == "admin", Cancel)).UserId);
+        });
+    }
+
+    [Fact]
+    public async Task An_imported_account_doesnt_inherit_speed_test_results_of_a_deleted_one()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            var old = new User { Id = 2, Username = "old-alice", GroupId = GroupLevels.User, Created = DateTime.UtcNow };
+            db.Users.Add(old);
+            db.SpeedtestResults.Add(new SpeedtestResult { UserId = 2, Username = "old-alice", Time = DateTime.UtcNow, DownloadMbps = 1 });
+            await db.SaveChangesAsync(Cancel);
+
+            await UserRules.DeleteAsync(db, old, Cancel);
+
+            Assert.Null((await db.SpeedtestResults.AsNoTracking().SingleAsync(r => r.Username == "old-alice", Cancel)).UserId);
+            // What a deletion from before HomePort detached results left behind.
+            db.SpeedtestResults.Add(new SpeedtestResult { UserId = 2, Username = "older-alice", Time = DateTime.UtcNow, DownloadMbps = 2 });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.Equal("alice", (await db.Users.SingleAsync(u => u.Id == 2, Cancel)).Username);
+            Assert.False(await db.SpeedtestResults.AnyAsync(r => r.UserId == 2, Cancel));
+            Assert.Equal(2, await db.SpeedtestResults.CountAsync(Cancel));
         });
     }
 
