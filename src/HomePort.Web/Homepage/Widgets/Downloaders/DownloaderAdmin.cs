@@ -203,6 +203,7 @@ internal static class DownloaderAdmin
         string.Equals(Address(saved), Address(next), StringComparison.Ordinal) &&
         !CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (next.DisableCertCheck, next.UseCustomCertificate));
 
+    /// <summary>The address the client actually sends to (SABnzbd: the first entry of a list), else the URL as typed.</summary>
     private static string Address(DownloaderSettings settings) =>
-        IntegrationServer.TryNormalize(settings.Url, out var uri) ? uri.ToString() : (settings.Url ?? string.Empty).Trim();
+        settings.Server()?.BaseUri.ToString() ?? (settings.Url ?? string.Empty).Trim();
 }

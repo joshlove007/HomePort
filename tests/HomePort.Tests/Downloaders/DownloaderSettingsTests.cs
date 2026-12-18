@@ -86,6 +86,20 @@ public sealed class DownloaderSettingsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_stored_url_list_keeps_the_key_only_for_its_first_address()
+    {
+        await _app.SetUpAsync("sabnzbd", new SabnzbdSettings { Url = FakeSabnzbd.BaseUrl + "/q,/../p" }, SabnzbdSettings.ApiKeySecret, FakeSabnzbd.ApiKey);
+        var admin = await CallerAsync(GroupLevels.Admin);
+
+        // The whole list would normalize to .../p, but the client sends the key to .../q.
+        Assert.Equal(DownloaderAdmin.ReenterSecret(SabnzbdWidget.App),
+            (await SaveAsync(SabnzbdWidget.App, admin, new SabnzbdSettings { Url = FakeSabnzbd.BaseUrl + "/p" }, SecretStore.Masked)).Error);
+        Assert.False(DownloaderAdmin.MayKeepSecret(new SabnzbdSettings { Url = "http://a.test/p" }, new SabnzbdSettings { Url = "http://a.test/q,/../p" }));
+        Assert.True(DownloaderAdmin.MayKeepSecret(new SabnzbdSettings { Url = "http://a.test/q,/../p" }, new SabnzbdSettings { Url = "http://a.test/q/" }));
+        Assert.Null((await SaveAsync(SabnzbdWidget.App, admin, new SabnzbdSettings { Url = FakeSabnzbd.BaseUrl + "/q" }, SecretStore.Masked)).Error);
+    }
+
+    [Fact]
     public async Task Saving_keeps_the_imported_pass_through_settings_and_tightening_the_check_keeps_the_key()
     {
         await _app.SetUpAsync("sabnzbd", new SabnzbdSettings { Url = FakeSabnzbd.BaseUrl, DisableCertCheck = true, SocksEnabled = true, SocksGroupId = 3 },

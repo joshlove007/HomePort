@@ -189,6 +189,10 @@ public sealed class ConfigTrustTests : IDisposable
     // Homepage widgets drop spaces and trailing slashes themselves, so these reach the same address.
     [InlineData("unifiURL", "unifiPassword", "https://old.example.test/unifi/", "https://old.example.test/unifi//", true)]
     [InlineData("qBittorrentURL", "qBittorrentPassword", "https://old.example.test/q bit", "https://old.example.test/qbit/", true)]
+    // SABnzbd only uses the first URL of a list: dot-segments after a comma mustn't make another address look the same.
+    [InlineData("sabnzbdURL", "sabnzbdToken", "http://old.example.test/p", "http://old.example.test/q,/../p", false)]
+    [InlineData("sabnzbdURL", "sabnzbdToken", "http://old.example.test/q,/../p", "http://old.example.test/p", false)]
+    [InlineData("sabnzbdURL", "sabnzbdToken", "http://old.example.test/sab", "http://old.example.test/sab/, http://other.example.test", true)]
     public async Task A_url_counts_as_the_same_only_when_its_client_reaches_the_same_address(string urlKey, string secretKey, string stored, string changed, bool same)
     {
         using var admin = await SignedInAsync(GroupLevels.Admin);

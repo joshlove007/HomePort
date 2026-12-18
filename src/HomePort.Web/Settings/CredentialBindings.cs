@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using HomePort.Import;
 using HomePort.Integrations;
+using HomePort.Integrations.Sabnzbd;
 using HomePort.Web.Sso;
 
 namespace HomePort.Web.Settings;
@@ -25,7 +26,7 @@ internal static class CredentialBindings
         new("homepage.qbittorrent", ["homepage.qbittorrent.password"], [], IntegrationAddress),
         new("homepage.unifi", ["homepage.unifi.password"], [], IntegrationAddress),
         new("homepage.plex", ["homepage.plex.token"], [], IntegrationAddress),
-        new("homepage.sabnzbd", ["homepage.sabnzbd.apiKey"], [], IntegrationAddress),
+        new("homepage.sabnzbd", ["homepage.sabnzbd.apiKey"], [], SabnzbdAddress),
         new("homepage.nzbget", ["homepage.nzbget.password"], [], IntegrationAddress),
         new("homepage.transmission", ["homepage.transmission.password"], [], IntegrationAddress),
         new("homepage.deluge", ["homepage.deluge.password"], [], IntegrationAddress),
@@ -68,6 +69,13 @@ internal static class CredentialBindings
 
     /// <summary>Homepage widgets: <see cref="IntegrationServer"/> drops spaces and trailing slashes.</summary>
     private static Uri? IntegrationAddress(string url) => IntegrationServer.TryNormalize(url, out var uri) ? uri : null;
+
+    /// <summary>
+    /// SABnzbd: the URL may be Organizr's comma-separated list, and the client only uses the first entry. Normalizing the
+    /// whole list as one URL would let dot-segments after a comma (<c>http://a/q,/../p</c> reads as <c>http://a/p/</c>)
+    /// hide where the key really goes.
+    /// </summary>
+    private static Uri? SabnzbdAddress(string url) => IntegrationAddress(SabnzbdSettings.FirstEntry(url));
 
     /// <summary>
     /// Jellyfin and Seerr: their clients send to <see cref="SsoUrls.Parse"/>'s address plus one trailing slash, which keeps
