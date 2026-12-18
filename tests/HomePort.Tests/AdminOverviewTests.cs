@@ -1,0 +1,186 @@
+using System.Globalization;
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Admin.Overview;
+using HomePort.Web.Homepage;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http;
+
+namespace HomePort.Tests;
+
+/// <summary>The admin Overview: a dashboard read from the database and memory only, trimmed for co-admins.</summary>
+public sealed class AdminOverviewTests : IDisposable
+{
+    private readonly OutboundCalls _outbound = new();
+    private readonly HomePortFactory _factory;
+
+    public AdminOverviewTests()
+    {
+        _factory = new HomePortFactory
+        {
+            // Every HttpClient from IHttpClientFactory (widgets, single sign-on, pictures) goes through this.
+            TestServices = services => services.ConfigureAll<HttpClientFactoryOptions>(options =>
+                options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = _outbound)),
+        };
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public void Dispose()
+    {
+        _factory.Dispose();
+        _outbound.Dispose();
+    }
+
+    [Fact]
+    public async Task It_renders_without_calling_out_and_shows_setup_health_and_activity()
+    {
+        var admin = await _factory.AddUserAsync("overview-admin", GroupLevels.Admin);
+        await SeedAsync();
+        using var client = await _factory.SignedInClientAsync(admin);
+        var before = _outbound.Requests.Count;
+
+        var html = await GetAsync(client);
+
+        Assert.Equal(before, _outbound.Requests.Count);
+        Assert.Contains("Finish setting up", html, StringComparison.Ordinal);
+        Assert.Contains("Add your apps as tabs", html, StringComparison.Ordinal);
+        Assert.Contains("1 tab in the menu.", html, StringComparison.Ordinal);
+        Assert.Contains("The client secret for Synology expires on", html, StringComparison.Ordinal);
+        Assert.Contains("Version", html, StringComparison.Ordinal);
+        Assert.Contains("<dt>Database</dt>", html, StringComparison.Ordinal);
+        Assert.Contains("Protect admins with two-factor sign-in", html, StringComparison.Ordinal);
+        Assert.Contains("Bring in Organizr, or keep a backup", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/import\"", html, StringComparison.Ordinal);
+        Assert.Contains("bob added a tab", html, StringComparison.Ordinal);
+        Assert.Contains("Someone failed to sign in", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Co_admins_only_see_what_they_may_open()
+    {
+        var coAdmin = await _factory.AddUserAsync("overview-co", GroupLevels.CoAdmin);
+        await SeedAsync();
+        using var client = await _factory.SignedInClientAsync(coAdmin);
+
+        var html = await GetAsync(client);
+
+        Assert.Contains("Recent activity", html, StringComparison.Ordinal);
+        Assert.Contains("Version", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/tabs\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<dt>Database</dt>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("two-factor sign-in", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Bring in Organizr", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin/import\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Activity_shows_the_latest_ten_in_words_with_secrets_masked()
+    {
+        var admin = await _factory.AddUserAsync("overview-activity", GroupLevels.Admin);
+        var start = DateTime.UtcNow.AddHours(-2);
+        await _factory.UpdateAsync(db =>
+        {
+            db.AuditLog.Add(new AuditEntry { Time = start, Action = "tab.delete", Username = "oldest", Detail = "Tab 9" });
+            for (var i = 1; i <= 9; i++)
+            {
+                db.AuditLog.Add(new AuditEntry { Time = start.AddMinutes(i), Action = "category.reorder", Username = "carol" });
+            }
+
+            db.AuditLog.Add(new AuditEntry { Time = start.AddMinutes(30), Action = "config.update", Username = "dave", Detail = "ldap password=hunter2hunter2" });
+            return db.SaveChangesAsync(Ct);
+        });
+        using var client = await _factory.SignedInClientAsync(admin);
+
+        var html = await GetAsync(client);
+
+        // Eleven entries: the oldest one drops off.
+        Assert.Contains("carol reordered the categories", html, StringComparison.Ordinal);
+        Assert.Contains("dave changed settings", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("oldest", html, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("tab.create", "bob", "bob added a tab")]
+    [InlineData("tab.reorder", "bob", "bob reordered the tabs")]
+    [InlineData("homepage.plex.update", "bob", "bob changed the homepage plex settings")]
+    [InlineData("bookmarks.settings", "bob", "bob changed the bookmarks settings")]
+    [InlineData("signin.failed", null, "Someone failed to sign in")]
+    [InlineData("audit.prune", null, "HomePort cleared old audit entries")]
+    [InlineData("something.new", "bob", "bob did something.new")]
+    public void Audit_actions_read_as_sentences(string action, string? user, string expected) =>
+        Assert.Equal(expected, ActivityText.Describe(action, user));
+
+    [Fact]
+    public void A_widget_is_failing_until_it_loads_again()
+    {
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var health = new WidgetHealth(clock);
+
+        health.Succeeded("plex");
+        clock.Advance(TimeSpan.FromMinutes(1));
+        health.Failed("plex");
+        Assert.True(health.Snapshot()["plex"].Failing);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        health.Succeeded("plex");
+        Assert.False(health.Snapshot()["plex"].Failing);
+        Assert.Equal(1, health.Snapshot()["plex"].Failures);
+    }
+
+    [Fact]
+    public async Task A_widget_data_load_is_counted()
+    {
+        var user = await _factory.AddUserAsync("overview-widget", GroupLevels.User);
+        await _factory.UpdateAsync(db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "welcome", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
+            return db.SaveChangesAsync(Ct);
+        });
+        using var client = await _factory.SignedInClientAsync(user);
+
+        using var response = await client.GetHomepageDataAsync(new Uri("/homepage/data/welcome", UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.NotNull(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot()["welcome"].LastSuccess);
+    }
+
+    // A tab, a widget pointing at an app, and a single sign-on secret about to expire.
+    private Task SeedAsync() => _factory.UpdateAsync(async db =>
+    {
+        db.Tabs.Add(new Tab { Name = "Media", Url = "https://media.example.test", Type = TabType.Iframe, Enabled = true });
+        db.HomepageItems.Add(new HomepageItem { Type = "plex", Enabled = true, Order = 1, SettingsJson = "{\"url\":\"http://192.0.2.10:32400\"}" });
+        db.AuditLog.Add(new AuditEntry { Time = DateTime.UtcNow.AddMinutes(-5), Action = "tab.create", Username = "bob", Detail = "Tab 1 'Media'" });
+        db.AuditLog.Add(new AuditEntry { Time = DateTime.UtcNow.AddMinutes(-4), Action = "signin.failed" });
+        await db.SaveChangesAsync(Ct);
+        var settings = new SettingsStore(db, TimeProvider.System);
+        await settings.SaveAsync("oidc", new Dictionary<string, object> { ["enabled"] = true }, Ct);
+        await settings.SaveAsync("oidc.synology", new Dictionary<string, object>
+        {
+            ["enabled"] = true,
+            ["clientSecretExpires"] = DateTime.UtcNow.AddDays(10).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        }, Ct);
+    });
+
+    private static async Task<string> GetAsync(HttpClient client)
+    {
+        using var response = await client.GetAsync(new Uri("/admin", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadAsStringAsync(Ct);
+    }
+
+    /// <summary>Records and refuses every outbound request.</summary>
+    private sealed class OutboundCalls : HttpMessageHandler
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<Uri?> _requests = new();
+
+        public IReadOnlyList<Uri?> Requests => [.. _requests];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            _requests.Enqueue(request.RequestUri);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        }
+    }
+}

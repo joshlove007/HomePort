@@ -54,12 +54,15 @@ internal static partial class HomepageEndpoints
 
         try
         {
-            return Results.Json(await widget.Create().LoadAsync(context!) ?? new { });
+            var data = await widget.Create().LoadAsync(context!) ?? new { };
+            http.RequestServices.GetService<WidgetHealth>()?.Succeeded(widget.Type);
+            return Results.Json(data);
         }
         catch (Exception exception) when (IsWidgetFailure(exception, http))
         {
             // The exception text can carry the upstream URL (and with it a token), so only its type is logged.
             LogLoadFailed(loggers.CreateLogger(typeof(HomepageEndpoints)), widget.Type, exception.GetType().Name);
+            http.RequestServices.GetService<WidgetHealth>()?.Failed(widget.Type);
             return Error(StatusCodes.Status502BadGateway, $"{widget.Title} couldn't be reached.");
         }
     }
@@ -102,6 +105,7 @@ internal static partial class HomepageEndpoints
             catch (Exception exception) when (IsWidgetFailure(exception, http))
             {
                 LogLoadFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(HomepageEndpoints)), type, exception.GetType().Name);
+                http.RequestServices.GetService<WidgetHealth>()?.Failed(type);
                 if (http.Request.Path.StartsWithSegments(CompatEndpoints.BasePath))
                 {
                     return OrganizrResponse.Error(CompatFailureMessage, StatusCodes.Status500InternalServerError);

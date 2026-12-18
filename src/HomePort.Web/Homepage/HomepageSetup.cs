@@ -10,6 +10,7 @@ internal static class HomepageSetup
     {
         var widgets = HomepageWidgets.Discover();
         builder.Services.AddSingleton(widgets);
+        builder.Services.AddSingleton<WidgetHealth>();
         builder.Services.AddIntegrationHttp();
         builder.Services.Configure<HomepageImageOptions>(builder.Configuration.GetSection(HomePortOptions.SectionName));
         builder.Services.Configure<IntegrationHttpOptions>(http => http.CustomCaPath = CustomCaPath(options));
