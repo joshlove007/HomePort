@@ -267,6 +267,7 @@
             PasswordChangeResult.TooLong => $"Use a new password of at most {UserRules.PasswordLimit} characters.",
             PasswordChangeResult.SameAsCurrent => "That's your current password. Choose a different one.",
             PasswordChangeResult.ChangedMeanwhile => "Your account changed meanwhile (perhaps an admin reset it). Please try again.",
+            PasswordChangeResult.SessionEnded => "Your session has ended, so nothing was changed. Please sign in again.",
             PasswordChangeResult.CrossSite => "That request didn't come from this page. Please try again here.",
             _ => "Your password can't be changed here.",
         };

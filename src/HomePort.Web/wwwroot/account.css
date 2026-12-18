@@ -207,7 +207,7 @@
 }
 
 .hp-profile-avatar img,
-.hp-picture-preview img {
+.hp-picture-preview img:not([hidden]) {
   display: block;
   width: 100%;
   height: 100%;

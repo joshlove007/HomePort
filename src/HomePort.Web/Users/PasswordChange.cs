@@ -32,6 +32,7 @@ internal enum PasswordChangeResult
     SameAsCurrent,
     NotOffered,
     ChangedMeanwhile,
+    SessionEnded,
     CrossSite,
 }
 
@@ -119,6 +120,13 @@ internal static class PasswordChange
 
         var hash = UserRules.HashPassword(user, next!);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        // Signing out meanwhile revokes the session without touching the stamp: check it is still the caller's and active.
+        var now = time.GetUtcNow().UtcDateTime;
+        if (await SessionConsole.ResolveOwnerAsync(db, caller, now, cancellationToken) is null)
+        {
+            return (PasswordChangeResult.SessionEnded, 0);
+        }
+
         // Only over the hash and stamp just checked: a reset, block or sign-out-everywhere that committed meanwhile wins.
         // A directory sign-in that linked the account meanwhile makes it a directory account.
         if (ldap.UsedForSignIn && await IsDirectoryLinkedAsync(db, user.Id, cancellationToken))
@@ -135,7 +143,7 @@ internal static class PasswordChange
         }
 
         // Rotates the security stamp too, so pending two-factor challenges end.
-        var ended = await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, time.GetUtcNow().UtcDateTime, cancellationToken);
+        var ended = await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, now, cancellationToken);
         AdminAudit.Add(db, caller, time, AuditAction, $"{AdminAudit.Describe("User", user.Id, user.Username, ["password"])}; {ended.ToString(System.Globalization.CultureInfo.InvariantCulture)} other session(s) signed out");
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

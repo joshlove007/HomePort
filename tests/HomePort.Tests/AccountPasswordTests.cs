@@ -150,6 +150,24 @@ public sealed class AccountPasswordTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task A_session_that_ended_while_the_password_was_checked_changes_nothing()
+    {
+        await UseAsync(new LdapSettings(), new SigninSettings());
+        var user = await _fixture.AddUserAsync("pw-signed-out", OldPassword);
+        using var client = await _fixture.Factory.SignedInClientAsync(user);
+        using var otherDevice = await _fixture.Factory.SignedInClientAsync(user);
+        var sessions = await _fixture.WithScopeAsync(services => services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
+            .Where(s => s.UserId == user.Id).OrderBy(s => s.Created).Select(s => s.Id).ToListAsync(Cancel));
+        // Signing out revokes the session and leaves the security stamp as it was.
+        await _fixture.Factory.UpdateAsync(db => db.Sessions.Where(s => s.Id == sessions[0]).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
+
+        Assert.Equal(PasswordChangeResult.SessionEnded, await ChangeDirectlyAsync(user, sessions[0]));
+        Assert.True(LocalPasswords.Verify(await _fixture.ReloadAsync(user.Id), OldPassword, out _));
+        Assert.Equal(HttpStatusCode.OK, (await otherDevice.GetAsync(SecurityPage, Cancel)).StatusCode);
+        Assert.Empty(await AuditAsync(user.Id, PasswordChange.AuditAction));
+    }
+
+    [Fact]
     public async Task Nobody_changes_a_password_while_only_the_directory_is_checked()
     {
         await UseAsync(UsedDirectory(LdapSettings.External), new SigninSettings());
@@ -164,11 +182,11 @@ public sealed class AccountPasswordTests : IClassFixture<SigninFixture>
     }
 
     // The form isn't on the page for these accounts; this is what a crafted post would reach.
-    private Task<PasswordChangeResult> ChangeDirectlyAsync(User user) =>
+    private Task<PasswordChangeResult> ChangeDirectlyAsync(User user, string? sessionId = null) =>
         _fixture.WithScopeAsync(async services =>
         {
             var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services };
-            http.User = Sessions.CreatePrincipal(user.Id, user.Username, user.GroupId, $"{user.Username}-session");
+            http.User = Sessions.CreatePrincipal(user.Id, user.Username, user.GroupId, sessionId ?? $"{user.Username}-session");
             return (await PasswordChange.ChangeAsync(http, OldPassword, NewPassword, NewPassword, Cancel)).Result;
         });
 
