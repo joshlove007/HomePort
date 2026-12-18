@@ -1,0 +1,404 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests;
+
+public sealed partial class SigninTests : IClassFixture<SigninFixture>
+{
+    private readonly SigninFixture _fixture;
+
+    public SigninTests(SigninFixture fixture) => _fixture = fixture;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task The_page_signs_a_local_user_in_and_returns_to_rd()
+    {
+        await UseSettingsAsync();
+        var user = await _fixture.AddUserAsync("page-alice", "Correct-horse-1");
+        using var client = _fixture.Factory.AnonymousClient();
+
+        using var response = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), "?rd=%2Fadmin%3Fx%3D1", "signin", ("Username", "Page-Alice"), ("Password", "Correct-horse-1"));
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/admin?x=1", Target(response));
+        Assert.NotNull(SigninFixture.FindCookie(response, AuthSetup.CookieName));
+        Assert.NotNull(SigninFixture.FindCookie(response, CompatKeys.CookiePrefix));
+        var session = await SessionOfAsync(user.Id);
+        Assert.InRange(session.Expires - session.Created, TimeSpan.FromHours(23), TimeSpan.FromHours(25));
+    }
+
+    [Fact]
+    public async Task Remember_me_uses_the_configured_days()
+    {
+        await UseSettingsAsync(s => s.RememberMeDays = 30);
+        var user = await _fixture.AddUserAsync("remembered", "Correct-horse-1");
+        using var client = _fixture.Factory.AnonymousClient();
+
+        using var response = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), string.Empty, "signin", ("Username", "remembered"), ("Password", "Correct-horse-1"), ("Remember", "true"));
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var session = await SessionOfAsync(user.Id);
+        Assert.InRange(session.Expires - session.Created, TimeSpan.FromDays(29.9), TimeSpan.FromDays(30.1));
+    }
+
+    [Fact]
+    public async Task A_wrong_password_gets_one_generic_message_and_no_session()
+    {
+        await UseSettingsAsync();
+        await _fixture.AddUserAsync("page-bob", "Correct-horse-1");
+        using var client = _fixture.Factory.AnonymousClient();
+
+        using var wrongPassword = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), string.Empty, "signin", ("Username", "page-bob"), ("Password", "Wrong-guess-77"));
+        using var unknownUser = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), string.Empty, "signin", ("Username", "nobody-here"), ("Password", "Wrong-guess-77"));
+
+        foreach (var response in new[] { wrongPassword, unknownUser })
+        {
+            var html = await response.Content.ReadAsStringAsync(Cancel);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Contains("That user name and password didn&#x27;t work.", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("Wrong-guess-77", html, StringComparison.Ordinal);
+            Assert.Null(SigninFixture.FindCookie(response, AuthSetup.CookieName));
+        }
+    }
+
+    [Theory]
+    [InlineData("https://evil.example/steal", "/")]
+    [InlineData("//evil.example/steal", "/")]
+    [InlineData("/\\evil.example", "/")]
+    [InlineData("javascript:alert(1)", "/")]
+    [InlineData("/tabs/1?view=full", "/tabs/1?view=full")]
+    [InlineData("https://sonarr.example.com/calendar?week=2", "https://sonarr.example.com/calendar?week=2")]
+    [InlineData("https://example.com.evil.example/", "/")]
+    public async Task Return_urls_only_go_to_homeport_or_configured_hosts(string rd, string expected)
+    {
+        await UseSettingsAsync(s => s.ReturnHosts = ["*.example.com"]);
+        var name = "rd-" + Guid.NewGuid().ToString("N")[..8];
+        await _fixture.AddUserAsync(name, "Correct-horse-1");
+        using var client = _fixture.Factory.AnonymousClient();
+
+        using var response = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), "?rd=" + Uri.EscapeDataString(rd), "signin", ("Username", name), ("Password", "Correct-horse-1"));
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal(expected, Target(response));
+    }
+
+    [Fact]
+    public async Task An_imported_bcrypt_hash_signs_in_and_is_replaced()
+    {
+        await UseSettingsAsync();
+        var bcrypt = "$2y$" + BCrypt.Net.BCrypt.HashPassword("Imported-pass-9", 4)[4..];
+        var user = await _fixture.AddUserAsync("imported", null, change: u => u.PasswordHash = bcrypt);
+        using var client = _fixture.Factory.AnonymousClient();
+
+        using var first = await SigninFixture.CompatLoginAsync(client, SigninFixture.NewIp(), ("username", "imported"), ("password", "Imported-pass-9"));
+        var rehashed = (await _fixture.ReloadAsync(user.Id)).PasswordHash!;
+        using var second = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "imported"), ("password", "Imported-pass-9"));
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.DoesNotContain("$2", rehashed, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+    }
+
+    [Fact]
+    public async Task Repeated_failures_lock_the_account_out_on_the_server()
+    {
+        await UseSettingsAsync(s => s.MaxLoginAttempts = 3);
+        await _fixture.AddUserAsync("target", "Correct-horse-1");
+        await _fixture.AddUserAsync("bystander", "Correct-horse-1");
+        var ip = SigninFixture.NewIp();
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 3; i++)
+        {
+            using var attempt = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), ip, ("username", "target"), ("password", "guess-" + i));
+            statuses.Add(attempt.StatusCode);
+        }
+
+        // A fresh client (no lockout cookie) with the right password, even from elsewhere: still locked.
+        using var correct = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "target"), ("password", "Correct-horse-1"));
+        using var other = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), ip, ("username", "bystander"), ("password", "Correct-horse-1"));
+
+        Assert.Equal([HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden], statuses);
+        Assert.Equal(HttpStatusCode.Forbidden, correct.StatusCode);
+        Assert.Contains("User is locked out", await correct.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, other.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_client_counter_and_lockout_cookie_are_honoured()
+    {
+        await UseSettingsAsync();
+        await _fixture.AddUserAsync("counted", "Correct-horse-1");
+        using var client = _fixture.Factory.AnonymousClient();
+
+        using var overLimit = await SigninFixture.CompatLoginAsync(client, SigninFixture.NewIp(), ("username", "counted"), ("password", "Correct-horse-1"), ("loginAttempts", "6"));
+        using var failed = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "counted"), ("password", "nope"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, overLimit.StatusCode);
+        Assert.Contains(SigninFixture.SetCookies(overLimit), c => c.StartsWith("lockout=60000;", StringComparison.Ordinal));
+        Assert.Equal(HttpStatusCode.Unauthorized, failed.StatusCode);
+        Assert.Contains("User credentials incorrect", await failed.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_directory_sign_in_creates_the_user_with_the_directory_email()
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        _fixture.Ldap.Accounts["newperson@corp.test"] = "Dir-pass-1";
+        _fixture.Ldap.People["newperson"] = new LdapPerson("new.person@corp.test", "New Person", null);
+
+        using var response = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "NewPerson"), ("password", "Dir-pass-1"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var user = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.SingleAsync(u => u.Username == "newperson", Cancel));
+        Assert.Equal("new.person@corp.test", user.Email);
+        Assert.Equal(GroupLevels.User, user.GroupId);
+        Assert.Equal("ldap", user.AuthSource);
+        Assert.True(LocalPasswords.Verify(user, "Dir-pass-1", out _));
+        // New directory accounts get the remembered lifetime even without "remember".
+        var session = await SessionOfAsync(user.Id);
+        Assert.InRange(session.Expires - session.Created, TimeSpan.FromDays(6.9), TimeSpan.FromDays(7.1));
+        Assert.Contains(_fixture.Ldap.Binds, b => b.Name == "newperson@corp.test" && b.Lookup?.LoginName == "newperson");
+    }
+
+    [Fact]
+    public async Task Both_mode_keeps_the_directory_password_locally_and_falls_back_when_the_directory_is_down()
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        var user = await _fixture.AddUserAsync("dirsync", "Old-pass-1");
+        _fixture.Ldap.Accounts["dirsync@corp.test"] = "New-pass-2";
+
+        using var viaDirectory = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "dirsync"), ("password", "New-pass-2"));
+        _fixture.Ldap.Outage = LdapBindStatus.Unreachable;
+        try
+        {
+            using var whileDown = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "dirsync"), ("password", "New-pass-2"));
+            using var oldPassword = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "dirsync"), ("password", "Old-pass-1"));
+
+            Assert.Equal(HttpStatusCode.OK, viaDirectory.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, whileDown.StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, oldPassword.StatusCode);
+        }
+        finally
+        {
+            _fixture.Ldap.Outage = null;
+        }
+
+        Assert.Equal(2, await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.CountAsync(x => x.UserId == user.Id, Cancel)));
+    }
+
+    [Fact]
+    public async Task External_mode_never_accepts_local_passwords()
+    {
+        await UseLdapAsync(LdapSettings.External);
+        await _fixture.AddUserAsync("localonly", "Local-pass-1");
+
+        using var response = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "localonly"), ("password", "Local-pass-1"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Disabled_users_cannot_sign_in()
+    {
+        await UseSettingsAsync();
+        await _fixture.AddUserAsync("disabled-user", "Correct-horse-1", change: u => u.Disabled = true);
+
+        using var response = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "disabled-user"), ("password", "Correct-horse-1"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Users_can_sign_in_with_their_email_address()
+    {
+        await UseSettingsAsync();
+        await _fixture.AddUserAsync("mail-user", "Correct-horse-1", email: "Mail.User@Example.test");
+
+        using var response = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "mail.user@example.test"), ("password", "Correct-horse-1"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Two_factor_codes_are_required_checked_and_never_reused()
+    {
+        await UseSettingsAsync();
+        var secret = Totp.NewSecret();
+        await AddTwoFactorUserAsync("totp-user", secret);
+        var ip = SigninFixture.NewIp();
+        var code = Totp.Code(secret, Totp.StepAt(DateTimeOffset.UtcNow));
+
+        using var noCode = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), ip, ("username", "totp-user"), ("password", "Correct-horse-1"));
+        using var wrongCode = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), ip, ("username", "totp-user"), ("password", "Correct-horse-1"), ("tfaCode", code == "000000" ? "111111" : "000000"));
+        using var rightCode = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), ip, ("username", "totp-user"), ("password", "Correct-horse-1"), ("tfaCode", code));
+        using var replayed = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), ip, ("username", "totp-user"), ("password", "Correct-horse-1"), ("tfaCode", code));
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, noCode.StatusCode);
+        Assert.Equal("""{"response":{"result":"warning","message":"2FA Code Needed","data":null}}""", await noCode.Content.ReadAsStringAsync(Cancel));
+        Assert.Null(SigninFixture.FindCookie(noCode, AuthSetup.CookieName));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, wrongCode.StatusCode);
+        Assert.Contains("Wrong 2FA", await wrongCode.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, rightCode.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, replayed.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_page_asks_for_the_code_and_accepts_a_recovery_code_once()
+    {
+        await UseSettingsAsync();
+        var user = await AddTwoFactorUserAsync("totp-page", Totp.NewSecret(), ["abcde-fghjk"]);
+        using var client = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+
+        using var step1 = await SigninFixture.PostSignInPageAsync(client, ip, "?rd=%2Fadmin", "signin", ("Username", "totp-page"), ("Password", "Correct-horse-1"));
+        var html = await step1.Content.ReadAsStringAsync(Cancel);
+        var pendingKey = PendingKey().Match(html).Groups[1].Value;
+        using var step2 = await SigninFixture.PostFormAsync(client, ip, new Uri("/signin?rd=%2Fadmin", UriKind.Relative), html, "signin-2fa", ("PendingKey", pendingKey), ("Code", "ABCDE-FGHJK"));
+
+        Assert.Equal(HttpStatusCode.OK, step1.StatusCode);
+        Assert.Null(SigninFixture.FindCookie(step1, AuthSetup.CookieName));
+        Assert.DoesNotContain("Correct-horse-1", html, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, step2.StatusCode);
+        Assert.Equal("/admin", Target(step2));
+        Assert.NotNull(SigninFixture.FindCookie(step2, AuthSetup.CookieName));
+        Assert.Equal(string.Empty, (await _fixture.ReloadAsync(user.Id)).TotpRecoveryCodes);
+    }
+
+    [Fact]
+    public async Task Signed_in_hooks_get_the_method_and_password()
+    {
+        await UseSettingsAsync();
+        await _fixture.AddUserAsync("hooked", "Correct-horse-1");
+        var seen = new List<(string User, string Method, string? Password)>();
+        _fixture.Factory.Services.GetRequiredService<SignInHooks>().OnSignedIn((e, _) =>
+        {
+            lock (seen)
+            {
+                seen.Add((e.User.Username, e.Method, e.Password));
+            }
+
+            return Task.CompletedTask;
+        });
+
+        using var response = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "hooked"), ("password", "Correct-horse-1"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains(("hooked", "local", (string?)"Correct-horse-1"), seen);
+    }
+
+    [Fact]
+    public async Task Two_factor_can_be_set_up_from_the_account_page()
+    {
+        await UseSettingsAsync();
+        var user = await _fixture.AddUserAsync("enroller", "Correct-horse-1");
+        using var client = await _fixture.Factory.SignedInClientAsync(user);
+        var ip = SigninFixture.NewIp();
+        var url = new Uri("/account/security", UriKind.Relative);
+
+        var page = await client.GetStringAsync(url, Cancel);
+        using var started = await SigninFixture.PostFormAsync(client, ip, url, page, "totp-start");
+        var enrollHtml = await started.Content.ReadAsStringAsync(Cancel);
+        var secret = EnrollKey().Match(enrollHtml).Groups[1].Value;
+        var token = EnrollToken().Match(enrollHtml).Groups[1].Value;
+        using var confirmed = await SigninFixture.PostFormAsync(client, ip, url, enrollHtml, "totp-confirm",
+            ("EnrollToken", WebUtility.HtmlDecode(token)), ("ConfirmCode", Totp.Code(secret, Totp.StepAt(DateTimeOffset.UtcNow))));
+        var done = await confirmed.Content.ReadAsStringAsync(Cancel);
+
+        Assert.Contains("data:image/png;base64,", enrollHtml, StringComparison.Ordinal);
+        Assert.Equal(10, RecoveryCode().Count(done));
+        var saved = await _fixture.ReloadAsync(user.Id);
+        Assert.Equal(secret, await _fixture.WithScopeAsync(s => s.GetRequiredService<SecretStore>().GetAsync(PasswordSignIn.TotpSecretName(user.Id), Cancel)));
+        Assert.Equal(10, saved.TotpRecoveryCodes!.Split(' ').Length);
+    }
+
+    [Fact]
+    public async Task Signing_out_clears_the_compat_cookie()
+    {
+        await UseSettingsAsync();
+        var user = await _fixture.AddUserAsync("leaver", "Correct-horse-1");
+        using var client = _fixture.Factory.AnonymousClient();
+        using var signedIn = await SigninFixture.CompatLoginAsync(client, SigninFixture.NewIp(), ("username", "leaver"), ("password", "Correct-horse-1"));
+
+        // Any sign-out route ends in Sessions.EndAsync, which runs the signing-out hooks.
+        using var response = await client.GetAsync(new Uri("/test/signout", UriKind.Relative), Cancel);
+
+        Assert.Contains(SigninFixture.SetCookies(response), c => c.StartsWith(CompatKeys.CookiePrefix, StringComparison.Ordinal) && c.Contains("expires=Thu, 01 Jan 1970", StringComparison.Ordinal));
+        Assert.True((await SessionOfAsync(user.Id)).Revoked);
+    }
+
+    [Fact]
+    public async Task Saving_the_cookie_uuid_keeps_other_compat_settings()
+    {
+        await _fixture.WithScopeAsync(async s =>
+        {
+            var db = s.GetRequiredService<HomePortDb>();
+            var row = await db.Settings.FindAsync(["compat"], Cancel);
+            if (row is null)
+            {
+                db.Settings.Add(new SettingsSection { Name = "compat", Json = """{"forwardAuthRedirect":true}""", Updated = DateTime.UtcNow });
+            }
+            else
+            {
+                row.Json = """{"forwardAuthRedirect":true}""";
+            }
+
+            await db.SaveChangesAsync(Cancel);
+            return true;
+        });
+
+        var cookieName = await _fixture.WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetCookieNameAsync(Cancel));
+        var json = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Settings.Where(x => x.Name == "compat").Select(x => x.Json).SingleAsync(Cancel));
+
+        Assert.StartsWith(CompatKeys.CookiePrefix, cookieName, StringComparison.Ordinal);
+        Assert.Contains("\"forwardAuthRedirect\":true", json, StringComparison.Ordinal);
+        Assert.Contains("\"uuid\":", json, StringComparison.Ordinal);
+    }
+
+    // Blazor redirects with an absolute URL on HomePort's own host; compare the path for those.
+    private static string Target(HttpResponseMessage response) =>
+        response.Headers.Location is { IsAbsoluteUri: true, Host: "localhost" } local ? local.PathAndQuery : response.Headers.Location!.OriginalString;
+
+    private Task UseSettingsAsync(Action<SigninSettings>? change = null)
+    {
+        var settings = new SigninSettings();
+        change?.Invoke(settings);
+        return _fixture.SaveAsync(SigninSettings.Section, settings);
+    }
+
+    private async Task UseLdapAsync(string mode)
+    {
+        await UseSettingsAsync();
+        await _fixture.SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Mode = mode, Hosts = ["ldaps://dc.corp.test"], BaseDn = "DC=corp,DC=test", UserSuffix = "@corp.test" });
+    }
+
+    private async Task<User> AddTwoFactorUserAsync(string name, string secret, IEnumerable<string>? recoveryCodes = null)
+    {
+        var user = await _fixture.AddUserAsync(name, "Correct-horse-1", change: u => u.TotpRecoveryCodes = Totp.HashRecoveryCodes(recoveryCodes ?? []));
+        await _fixture.WithScopeAsync(async s =>
+        {
+            await s.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(user.Id), secret);
+            return true;
+        });
+        return user;
+    }
+
+    private Task<Session> SessionOfAsync(int userId) =>
+        _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.OrderByDescending(x => x.Created).FirstAsync(x => x.UserId == userId, Cancel));
+
+    [GeneratedRegex("name=\"PendingKey\" value=\"([^\"]+)\"")]
+    private static partial Regex PendingKey();
+
+    [GeneratedRegex("<span class=\"hp-account-key\">([A-Z2-7]+)</span>")]
+    private static partial Regex EnrollKey();
+
+    [GeneratedRegex("name=\"EnrollToken\" value=\"([^\"]+)\"")]
+    private static partial Regex EnrollToken();
+
+    [GeneratedRegex("<li>[a-z2-9]{5}-[a-z2-9]{5}</li>")]
+    private static partial Regex RecoveryCode();
+}

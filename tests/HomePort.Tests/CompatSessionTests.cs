@@ -1,0 +1,247 @@
+using System.Buffers.Text;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Compat;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests;
+
+public sealed class CompatSessionTests : IClassFixture<SigninFixture>
+{
+    private readonly SigninFixture _fixture;
+
+    public CompatSessionTests(SigninFixture fixture) => _fixture = fixture;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task The_compat_cookie_has_the_organizr_claims_and_a_valid_signature()
+    {
+        var user = await _fixture.AddUserAsync("claims-user", "Correct-horse-1", email: "claims@example.test");
+
+        var (name, token) = await LoginAsync("claims-user");
+
+        var uuid = await _fixture.WithScopeAsync(async s => (await s.GetRequiredService<SettingsStore>().GetAsync<CompatSettings>(CompatSettings.Section)).Uuid);
+        var key = await _fixture.WithScopeAsync(s => s.GetRequiredService<SecretStore>().GetAsync(CompatKeys.HashSecret));
+        Assert.Equal(CompatKeys.CookiePrefix + uuid, name);
+        var parts = token.Split('.');
+        Assert.Equal("""{"typ":"JWT","alg":"HS256"}""", Encoding.UTF8.GetString(Base64Url.DecodeFromChars(parts[0])));
+        Assert.Equal(parts[2], Base64Url.EncodeToString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(key!), Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]))));
+
+        using var payload = JsonDocument.Parse(Base64Url.DecodeFromChars(parts[1]));
+        var claims = payload.RootElement;
+        Assert.Equal("Organizr", claims.GetProperty("iss").GetString());
+        Assert.Equal("Organizr", claims.GetProperty("aud").GetString());
+        Assert.Equal(user.Id, claims.GetProperty("userID").GetInt32());
+        Assert.Equal("claims-user", claims.GetProperty("name").GetString());
+        Assert.Equal("claims@example.test", claims.GetProperty("email").GetString());
+        Assert.Equal("User", claims.GetProperty("group").GetString());
+        Assert.Equal(GroupLevels.User, claims.GetProperty("groupID").GetInt32());
+        Assert.Equal(86400, claims.GetProperty("exp").GetInt64() - claims.GetProperty("iat").GetInt64());
+        var sessionId = claims.GetProperty("sid").GetString();
+        Assert.True(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.AnyAsync(x => x.Id == sessionId && x.UserId == user.Id, Cancel)));
+    }
+
+    [Fact]
+    public async Task The_compat_cookie_alone_signs_requests_in_until_its_session_is_revoked()
+    {
+        var user = await _fixture.AddUserAsync("gate-user", "Correct-horse-1");
+        var (name, token) = await LoginAsync("gate-user");
+
+        var before = await TokenMeAsync(name, token);
+        await _fixture.Factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
+        using var afterResponse = await SendWithCookieAsync(HttpMethod.Get, "/api/v2/token/me", name, token);
+        using var after = JsonDocument.Parse(await afterResponse.Content.ReadAsStringAsync(Cancel));
+
+        Assert.True(before.GetProperty("loggedin").GetBoolean());
+        Assert.Equal("gate-user", before.GetProperty("username").GetString());
+        Assert.Equal(token, before.GetProperty("token").GetString());
+        Assert.Equal("Guest", after.RootElement.GetProperty("response").GetProperty("data").GetProperty("username").GetString());
+        Assert.Contains(SigninFixture.SetCookies(afterResponse), c => c.StartsWith(name + "=;", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_token_signed_with_another_key_is_rejected()
+    {
+        var user = await _fixture.AddUserAsync("forge-target", "Correct-horse-1", groupId: GroupLevels.Admin);
+        var (name, real) = await LoginAsync("forge-target");
+        var sessionId = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.Where(x => x.UserId == user.Id).Select(x => x.Id).FirstAsync(Cancel));
+        var forged = CompatToken.Create(new CompatTokenClaims(user.Id, user.Username, null, null, "Admin", 0, sessionId, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(1)), "not-the-key");
+
+        var me = await TokenMeAsync(name, forged);
+        using var validate = await ValidateAsync(forged);
+
+        Assert.False(me.GetProperty("loggedin").GetBoolean());
+        Assert.Equal(HttpStatusCode.Forbidden, validate.StatusCode);
+        Assert.Equal("""{"response":{"result":"error","message":"Token was invalid","data":false}}""", await validate.Content.ReadAsStringAsync(Cancel));
+        Assert.NotEqual(real, forged);
+    }
+
+    [Fact]
+    public async Task Validate_accepts_a_live_token_and_logout_ends_it()
+    {
+        await _fixture.AddUserAsync("validated", "Correct-horse-1");
+        var (name, token) = await LoginAsync("validated");
+
+        using var valid = await ValidateAsync(token);
+        using var validBody = JsonDocument.Parse(await valid.Content.ReadAsStringAsync(Cancel));
+        using var logout = await SendWithCookieAsync(HttpMethod.Get, "/api/v2/logout", name, token);
+        using var afterLogout = await ValidateAsync(token);
+
+        Assert.Equal(HttpStatusCode.OK, valid.StatusCode);
+        Assert.Equal("Token is valid", validBody.RootElement.GetProperty("response").GetProperty("message").GetString());
+        Assert.Equal("validated", validBody.RootElement.GetProperty("response").GetProperty("data").GetProperty("username").GetString());
+        Assert.Equal(HttpStatusCode.OK, logout.StatusCode);
+        var cleared = SigninFixture.SetCookies(logout).ToList();
+        Assert.Contains(cleared, c => c.StartsWith(name + "=;", StringComparison.Ordinal));
+        Assert.Contains(cleared, c => c.StartsWith("jellyfin_credentials=;", StringComparison.Ordinal));
+        Assert.Contains(cleared, c => c.StartsWith("organizr_user_uuid=", StringComparison.Ordinal) && !c.StartsWith("organizr_user_uuid=;", StringComparison.Ordinal));
+        Assert.Equal(HttpStatusCode.Forbidden, afterLogout.StatusCode);
+        Assert.Contains("Token was not in approved list", await afterLogout.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Callers_can_list_and_revoke_their_own_sessions()
+    {
+        var user = await _fixture.AddUserAsync("two-browsers", "Correct-horse-1");
+        var (name, first) = await LoginAsync("two-browsers");
+        var (_, second) = await LoginAsync("two-browsers");
+
+        var me = await TokenMeAsync(name, first);
+        var sessions = me.GetProperty("tokenList").EnumerateArray().ToList();
+        var otherId = sessions.Single(s => s.GetProperty("token").ValueKind == JsonValueKind.Null).GetProperty("id").GetString()!;
+        using var revoke = await SendWithCookieAsync(HttpMethod.Delete, "/api/v2/token/" + otherId, name, first);
+
+        Assert.Equal(2, sessions.Count);
+        Assert.Equal(HttpStatusCode.NoContent, revoke.StatusCode);
+        Assert.False((await TokenMeAsync(name, second)).GetProperty("loggedin").GetBoolean());
+        Assert.True((await TokenMeAsync(name, first)).GetProperty("loggedin").GetBoolean());
+        Assert.Equal(1, await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.CountAsync(x => x.UserId == user.Id && x.Revoked, Cancel)));
+    }
+
+    [Fact]
+    public async Task The_api_key_acts_as_admin_on_compat_routes()
+    {
+        using var client = _fixture.Factory.AnonymousClient();
+        using var before = await client.PostAsync(new Uri("/api/v2/test/ldap", UriKind.Relative), null, Cancel);
+        var key = await _fixture.WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(Cancel));
+
+        using var header = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/test/ldap", UriKind.Relative));
+        header.Headers.Add("token", key);
+        using var withHeader = await client.SendAsync(header, Cancel);
+        using var withQuery = await client.PostAsync(new Uri("/api/v2/test/ldap?apikey=" + key, UriKind.Relative), null, Cancel);
+        using var wrong = await client.PostAsync(new Uri("/api/v2/test/ldap?apikey=" + new string('x', 20), UriKind.Relative), null, Cancel);
+        using var meRequest = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/v2/token/me", UriKind.Relative));
+        meRequest.Headers.Add("Token", key);
+        using var meResponse = await client.SendAsync(meRequest, Cancel);
+        using var me = JsonDocument.Parse(await meResponse.Content.ReadAsStringAsync(Cancel));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, before.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, withHeader.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, withQuery.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        var data = me.RootElement.GetProperty("response").GetProperty("data");
+        Assert.Equal("Organizr API", data.GetProperty("username").GetString());
+        Assert.Equal(0, data.GetProperty("groupID").GetInt32());
+        Assert.False(data.GetProperty("loggedin").GetBoolean());
+    }
+
+    [Fact]
+    public async Task The_ldap_test_routes_follow_the_organizr_contract()
+    {
+        await _fixture.SaveAsync(LdapSettings.Section, new LdapSettings { Hosts = ["ldap://dc.corp.test"], BaseDn = "DC=corp,DC=test", UserPrefix = "CORP\\", BindUsername = "svc-homeport@corp.test" });
+        await _fixture.WithScopeAsync(async s =>
+        {
+            await s.GetRequiredService<SecretStore>().SetAsync(LdapSettings.BindPasswordSecret, "Bind-pass-1");
+            return true;
+        });
+        _fixture.Ldap.Accounts["svc-homeport@corp.test"] = "Bind-pass-1";
+        _fixture.Ldap.Accounts["CORP\\tester"] = "Tester-pass-1";
+        using var admin = await _fixture.Factory.SignedInClientAsync(await _fixture.AddUserAsync("ldap-admin", null, GroupLevels.CoAdmin));
+
+        using var connection = await admin.PostAsync(new Uri("/api/v2/test/ldap", UriKind.Relative), null, Cancel);
+        using var good = await admin.PostAsync(new Uri("/api/v2/test/ldap/login", UriKind.Relative), Form(("username", "tester"), ("password", "Tester-pass-1")), Cancel);
+        using var bad = await admin.PostAsync(new Uri("/api/v2/test/ldap/login", UriKind.Relative), Form(("username", "tester"), ("password", "nope")), Cancel);
+        using var missing = await admin.PostAsync(new Uri("/api/v2/test/ldap/login", UriKind.Relative), Form(("username", "tester")), Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, connection.StatusCode);
+        Assert.Contains("LDAP connection successful", await connection.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, good.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, bad.StatusCode);
+        Assert.Contains("Username/Password Failed to authenticate", await bad.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, missing.StatusCode);
+    }
+
+    [Fact]
+    public async Task Imported_organizr_sessions_work_until_the_users_group_changes()
+    {
+        var user = await _fixture.AddUserAsync("imported-session", null);
+        var name = await _fixture.WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetCookieNameAsync(Cancel));
+        var key = await _fixture.WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetSigningKeyAsync(Cancel));
+        var now = DateTimeOffset.UtcNow;
+        var token = CompatToken.Create(new CompatTokenClaims(user.Id, user.Username, null, null, "User", GroupLevels.User, null, now, now.AddDays(3)), key);
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            db.Sessions.Add(new Session { Id = CompatSession.ImportedSessionId(token), UserId = user.Id, Created = now.UtcDateTime, Expires = now.AddDays(3).UtcDateTime, LastSeen = now.UtcDateTime });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var before = await TokenMeAsync(name, token);
+        await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.PowerUser), Cancel));
+        var after = await TokenMeAsync(name, token);
+
+        Assert.True(before.GetProperty("loggedin").GetBoolean());
+        Assert.Equal("imported-session", before.GetProperty("username").GetString());
+        Assert.False(after.GetProperty("loggedin").GetBoolean());
+        Assert.True(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.Where(x => x.Id == CompatSession.ImportedSessionId(token)).Select(x => x.Revoked).SingleAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task The_sign_in_settings_page_opens_for_co_admins()
+    {
+        using var admin = await _fixture.Factory.SignedInClientAsync(await _fixture.AddUserAsync("settings-admin", null, GroupLevels.CoAdmin));
+
+        using var response = await admin.GetAsync(new Uri("/admin/signin", UriKind.Relative), Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("LDAP / Active Directory", await response.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+    }
+
+    private async Task<(string Name, string Token)> LoginAsync(string username)
+    {
+        using var response = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", username), ("password", "Correct-horse-1"));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return SigninFixture.FindCookie(response, CompatKeys.CookiePrefix) ?? throw new InvalidOperationException("No compat cookie");
+    }
+
+    /// <summary>The user object, sent with only the compat cookie (as a reverse proxy would forward it).</summary>
+    private async Task<JsonElement> TokenMeAsync(string cookieName, string token)
+    {
+        using var response = await SendWithCookieAsync(HttpMethod.Get, "/api/v2/token/me", cookieName, token);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Cancel));
+        return json.RootElement.GetProperty("response").GetProperty("data").Clone();
+    }
+
+    private async Task<HttpResponseMessage> SendWithCookieAsync(HttpMethod method, string path, string cookieName, string token)
+    {
+        using var client = _fixture.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
+        request.Headers.Add("Cookie", $"{cookieName}={token}");
+        return await client.SendAsync(request, Cancel);
+    }
+
+    private async Task<HttpResponseMessage> ValidateAsync(string token)
+    {
+        using var client = _fixture.Factory.AnonymousClient();
+        return await client.PostAsync(new Uri("/api/v2/token/validate", UriKind.Relative), Form(("Token", token)), Cancel);
+    }
+
+    private static FormUrlEncodedContent Form(params (string Key, string Value)[] fields) =>
+        new(fields.Select(f => new KeyValuePair<string, string>(f.Key, f.Value)));
+}
