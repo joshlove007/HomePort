@@ -322,6 +322,39 @@ public sealed class TautulliWidgetTests : IDisposable
     [Fact]
     public async Task Plex_now_playing_uses_tautullis_friendly_names_when_switched_on()
     {
+        // A generous wait: this test is about the names, not about how fast a loaded machine answers.
+        _factory.Services.GetRequiredService<TautulliFeed>().NamesWait = TimeSpan.FromSeconds(30);
+        await SetUpPlexWithNamesAsync();
+
+        using var user = await UserAsync();
+        var streams = await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/streams");
+
+        streams.AssertSuccess(null);
+        Assert.Equal("Alice", streams.Data.GetProperty("content")[0].GetProperty("user").GetString());
+        Assert.Equal(1, _tautulli.Count("get_users"));
+        // Recently added has no users, so it never asks.
+        await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/recent");
+        Assert.Equal(1, _tautulli.Count("get_users"));
+    }
+
+    [Fact]
+    public async Task Plex_shows_its_own_names_when_tautulli_stalls()
+    {
+        // Tautulli never finishes answering, so whatever the wait, the names can't arrive in time.
+        _tautulli.Stall = true;
+        _factory.Services.GetRequiredService<TautulliFeed>().NamesWait = TimeSpan.FromMilliseconds(100);
+        await SetUpPlexWithNamesAsync();
+
+        using var user = await UserAsync();
+        var streams = await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/streams");
+
+        streams.AssertSuccess(null);
+        Assert.Equal("alice-viewer", streams.Data.GetProperty("content")[0].GetProperty("user").GetString());
+    }
+
+    /// <summary>Tautulli set up (its card off) and Plex's now playing on with names and Tautulli's friendly names.</summary>
+    private async Task SetUpPlexWithNamesAsync()
+    {
         await SetUpAsync(enabled: false);
         await _factory.UpdateAsync(async db =>
         {
@@ -337,21 +370,9 @@ public sealed class TautulliWidgetTests : IDisposable
                 UseCustomStreamNames = true,
             }, Cancel);
         });
-        await using (var scope = _factory.Services.CreateAsyncScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PlexSettings.TokenSecret, FakePlex.Token, Cancel);
-            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PlexSettings.MachineIdSecret, FakePlex.MachineId, Cancel);
-        }
-
-        using var user = await UserAsync();
-        var streams = await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/streams");
-
-        streams.AssertSuccess(null);
-        Assert.Equal("Alice", streams.Data.GetProperty("content")[0].GetProperty("user").GetString());
-        Assert.Equal(1, _tautulli.Count("get_users"));
-        // Recently added has no users, so it never asks.
-        await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/recent");
-        Assert.Equal(1, _tautulli.Count("get_users"));
+        await using var scope = _factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PlexSettings.TokenSecret, FakePlex.Token, Cancel);
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PlexSettings.MachineIdSecret, FakePlex.MachineId, Cancel);
     }
 
     [Fact]

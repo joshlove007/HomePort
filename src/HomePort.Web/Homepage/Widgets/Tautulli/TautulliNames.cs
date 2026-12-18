@@ -7,20 +7,21 @@ namespace HomePort.Web.Homepage.Widgets.Tautulli;
 /// </summary>
 internal static class TautulliNames
 {
-    /// <summary>How long a Plex request waits for names before it shows Plex's own (the fetch goes on and is cached).</summary>
-    public static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(3);
-
     private static readonly IReadOnlyDictionary<string, string> None = new Dictionary<string, string>(StringComparer.Ordinal);
 
-    /// <summary>The names, or an empty map when Tautulli isn't set up or couldn't say (names then stay as Plex has them).</summary>
+    /// <summary>
+    /// The names, or an empty map when Tautulli isn't set up or couldn't say within <see cref="TautulliFeed.NamesWait"/>
+    /// (names then stay as Plex has them).
+    /// </summary>
     public static async Task<IReadOnlyDictionary<string, string>> ForPlexAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
+        var feed = services.GetRequiredService<TautulliFeed>();
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        wait.CancelAfter(MaxWait);
+        wait.CancelAfter(feed.NamesWait);
         try
         {
             return await TautulliConnection.OpenSavedAsync(services, wait.Token) is { } connection
-                ? await services.GetRequiredService<TautulliFeed>().GetNamesAsync(services, connection, wait.Token) ?? None
+                ? await feed.GetNamesAsync(services, connection, wait.Token) ?? None
                 : None;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)

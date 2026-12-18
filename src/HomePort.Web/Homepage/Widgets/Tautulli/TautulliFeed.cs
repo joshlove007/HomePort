@@ -82,6 +82,12 @@ internal sealed partial class TautulliFeed(TimeProvider time, ILogger<TautulliFe
     /// <summary>How long one shared fetch may take, the body included, before it counts as unreachable.</summary>
     internal TimeSpan FetchTimeout { get; init; } = IntegrationHttp.DefaultTimeout;
 
+    /// <summary>
+    /// How long a Plex request waits for names (<see cref="TautulliNames"/>) before it shows Plex's own; the fetch goes
+    /// on and is cached. Settable so tests don't depend on how fast a loaded machine is.
+    /// </summary>
+    internal TimeSpan NamesWait { get; set; } = TimeSpan.FromSeconds(3);
+
     private readonly Shared<TautulliStats> _stats = new();
     private readonly Shared<IReadOnlyDictionary<string, string>?> _names = new();
 
