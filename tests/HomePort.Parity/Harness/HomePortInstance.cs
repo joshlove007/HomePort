@@ -1,5 +1,6 @@
 using System.Net;
 using HomePort.Data;
+using HomePort.Web.Auth;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
@@ -33,11 +34,11 @@ public sealed class HomePortInstance(string dataPath) : WebApplicationFactory<Pr
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var now = DateTime.UtcNow;
 
-        // TODO: switch to the CompatKeys constants (feat/signin Auth/CompatKeys.cs, docs/import.md) once they're on main.
-        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync("compat", new { uuid = install.Uuid }, cancellationToken);
+        // The names the importer writes (docs/import.md), from the code that reads them.
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(CompatSettings.Section, new CompatSettings { Uuid = install.Uuid }, cancellationToken);
         var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
-        await secrets.SetAsync("compat.organizrHash", install.OrganizrHash, cancellationToken);
-        await secrets.SetAsync("compat.apiKey", install.ApiKey, cancellationToken);
+        await secrets.SetAsync(CompatKeys.HashSecret, install.OrganizrHash, cancellationToken);
+        await secrets.SetAsync(CompatKeys.ApiKeySecret, install.ApiKey, cancellationToken);
 
         db.Groups.AddRange(install.CustomGroups.Select(g => new Group { Id = g.GroupId, Name = g.Name, Image = g.Image }));
         db.Categories.AddRange(

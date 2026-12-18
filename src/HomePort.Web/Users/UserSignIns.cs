@@ -1,0 +1,133 @@
+using System.Globalization;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Users;
+
+/// <summary>
+/// How an admin repairs someone's way in: reset their two-factor sign-in, link the account to the directory, remove
+/// its single sign-on links. The Users page buttons run these through <c>AdminPage.RunAsCallerAsync</c> (the caller as
+/// they are now, one write transaction) and the <c>admin</c> command with a full Admin caller. All of them are Admin
+/// only: they decide who can get into an account.
+/// </summary>
+internal static class UserSignIns
+{
+    public const string AdminOnly = "Only Admins can change how someone signs in.";
+
+    /// <summary>The links <see cref="RemoveLinksAsync"/> removed, and whether the account can still sign in another way.</summary>
+    internal sealed record Removal(int Removed, bool CanStillSignIn);
+
+    /// <summary>Turns off the user's two-factor sign-in (<see cref="TwoFactorReset"/>), for a lost phone.</summary>
+    public static async Task<AdminError?> ResetTwoFactorAsync(IServiceProvider services, CurrentUser caller, int userId, CancellationToken cancellationToken)
+    {
+        if (caller.GroupId != GroupLevels.Admin)
+        {
+            return NotAdmin;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        return await TwoFactorReset.ResetAsync(db, services.GetRequiredService<SecretStore>(), services.GetRequiredService<TimeProvider>(), userId, caller, cancellationToken)
+            ? null
+            : NotFound;
+    }
+
+    /// <summary>Links the user to the configured directory under their own user name (<see cref="DirectoryLinks.LinkAsync"/>).</summary>
+    public static async Task<AdminError?> LinkDirectoryAsync(IServiceProvider services, CurrentUser caller, int userId, CancellationToken cancellationToken)
+    {
+        if (caller.GroupId != GroupLevels.Admin)
+        {
+            return NotAdmin;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        if (await db.Users.FindAsync([userId], cancellationToken) is not { } user)
+        {
+            return NotFound;
+        }
+
+        var ldap = await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        var time = services.GetRequiredService<TimeProvider>();
+        if (await DirectoryLinks.LinkAsync(db, ldap, user, time.GetUtcNow().UtcDateTime, cancellationToken) is { } refused)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, refused);
+        }
+
+        AdminAudit.Add(db, caller, time, "user.directory-link", $"{AdminAudit.Describe("User", user.Id, user.Username)}: linked to {PasswordSignIn.DirectoryIssuer(ldap)}");
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    /// <summary>
+    /// Removes the user's single sign-on links, or with <paramref name="provider"/> only that provider's link (the
+    /// directory's is <c>ldap</c>). The importer's provenance record is never removed. Nobody removes their own last way
+    /// to sign in; someone else's account may be left without one (the result says so), like disabling it. Removing a
+    /// single sign-on link also stops trusting the account's username and email for automatic linking
+    /// (<see cref="User.IdentifiersTrusted"/>), so only an explicit link brings that sign-in back.
+    /// </summary>
+    public static async Task<(Removal? Result, AdminError? Error)> RemoveLinksAsync(
+        IServiceProvider services, CurrentUser caller, int userId, string? provider, CancellationToken cancellationToken)
+    {
+        if (caller.GroupId != GroupLevels.Admin)
+        {
+            return (null, NotAdmin);
+        }
+
+        if (provider == HomePort.Import.OrganizrImport.ImportProvenanceProvider)
+        {
+            return (null, new AdminError(StatusCodes.Status409Conflict, "That's the importer's record of where the account came from, not a way to sign in."));
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        if (await db.Users.FindAsync([userId], cancellationToken) is not { } user)
+        {
+            return (null, NotFound);
+        }
+
+        var links = (await db.ExternalLogins.Where(l => l.UserId == userId).ToListAsync(cancellationToken))
+            .Where(l => provider is null ? ExternalLoginKinds.IsSso(l.Provider) : l.Provider == provider)
+            .ToList();
+        var canStillSignIn = await SignInMethods.HasAnyAsync(services, user, [.. links.Select(l => l.Id)], cancellationToken);
+        if (links.Count > 0 && caller.Id == userId && !canStillSignIn)
+        {
+            return (null, new AdminError(StatusCodes.Status409Conflict, OidcAdminActions.LastSignInMethod));
+        }
+
+        if (links.Count > 0)
+        {
+            db.ExternalLogins.RemoveRange(links);
+            user.RotateSecurityStamp();
+            // Otherwise the next sign-in with the provider would link the account again by its name or email.
+            if (links.Any(l => ExternalLoginKinds.IsSso(l.Provider)))
+            {
+                user.IdentifiersTrusted = false;
+            }
+
+            var removed = string.Join(", ", links.Select(l => l.Provider).Order(StringComparer.Ordinal));
+            AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "user.links-removed", $"{AdminAudit.Describe("User", user.Id, user.Username)}: {removed}");
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return (new Removal(links.Count, canStillSignIn), null);
+    }
+
+    private static AdminError NotAdmin => new(StatusCodes.Status403Forbidden, AdminOnly);
+
+    private static AdminError NotFound => new(StatusCodes.Status404NotFound, "User was not found");
+
+    /// <summary>The ids of users with two-factor sign-in on (a stored TOTP secret), for the Users page.</summary>
+    public static async Task<HashSet<int>> WithTwoFactorAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        const string prefix = "users.", suffix = ".totpSecret";
+        var names = await db.Secrets.AsNoTracking()
+            .Where(s => s.Name.StartsWith(prefix) && s.Name.EndsWith(suffix))
+            .Select(s => s.Name)
+            .ToListAsync(cancellationToken);
+        return [.. names
+            .Where(name => name.Length > prefix.Length + suffix.Length)
+            .Select(name => int.TryParse(name.AsSpan()[prefix.Length..^suffix.Length], NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? id : 0)
+            .Where(id => id > 0)];
+    }
+}
