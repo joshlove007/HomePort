@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Import;
 using HomePort.Web.Auth;
 using HomePort.Web.Compat;
 using HomePort.Web.Components.Admin;
@@ -191,7 +192,7 @@ public sealed class CompatSessionTests : IClassFixture<SigninFixture>
         var token = CompatToken.Create(new CompatTokenClaims(user.Id, user.Username, null, null, "User", GroupLevels.User, null, now, now.AddDays(3)), key);
         await _fixture.Factory.UpdateAsync(async db =>
         {
-            db.Sessions.Add(new Session { Id = CompatSession.ImportedSessionId(token), UserId = user.Id, Created = now.UtcDateTime, Expires = now.AddDays(3).UtcDateTime, LastSeen = now.UtcDateTime });
+            db.Sessions.Add(new Session { Id = OrganizrImport.ImportedSessionId(token), UserId = user.Id, Created = now.UtcDateTime, Expires = now.AddDays(3).UtcDateTime, LastSeen = now.UtcDateTime });
             await db.SaveChangesAsync(Cancel);
         });
 
@@ -202,7 +203,7 @@ public sealed class CompatSessionTests : IClassFixture<SigninFixture>
         Assert.True(before.GetProperty("loggedin").GetBoolean());
         Assert.Equal("imported-session", before.GetProperty("username").GetString());
         Assert.False(after.GetProperty("loggedin").GetBoolean());
-        Assert.True(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.Where(x => x.Id == CompatSession.ImportedSessionId(token)).Select(x => x.Revoked).SingleAsync(Cancel)));
+        Assert.True(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.Where(x => x.Id == OrganizrImport.ImportedSessionId(token)).Select(x => x.Revoked).SingleAsync(Cancel)));
     }
 
     [Fact]
@@ -294,6 +295,47 @@ public sealed class CompatSessionTests : IClassFixture<SigninFixture>
 
     private Task<SigninSettingsPage.SettingsAccess> AccessAsync(CurrentUser caller) =>
         _fixture.WithScopeAsync(s => SigninSettingsPage.AccessAsync(s.GetRequiredService<HomePortDb>(), caller, DateTime.UtcNow, Cancel));
+
+    [Fact]
+    public async Task An_organizr_session_carried_over_by_the_importer_keeps_working_with_its_original_cookie()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        // A real Organizr token for the fixture's admin (user 1, group 0), signed with the install's organizrHash.
+        var now = DateTimeOffset.UtcNow;
+        var token = CompatToken.Create(new CompatTokenClaims(1, "admin", "admin@example.test", null, "Admin", GroupLevels.Admin, null, now.AddDays(-1), now.AddDays(30)), OrganizrFixture.OrganizrHash);
+        organizr.Execute($"INSERT INTO tokens VALUES (4, '{token}', 1, 'Real Browser', '192.0.2.20', '2026-01-01 00:00:00', '2999-01-01 00:00:00')");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider);
+            await importer.ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, new ImportOptions { IncludeSessions = true }, Cancel);
+        }
+
+        const string cookie = "organizr_token_11111111-2222-3333-4444-555555555555";
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+
+        async Task<HttpResponseMessage> SendAsync(string path)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
+            request.Headers.Add("Cookie", $"{cookie}={token}");
+            return await client.SendAsync(request, Cancel);
+        }
+
+        using var me = await SendAsync("/api/v2/token/me");
+        using var meJson = JsonDocument.Parse(await me.Content.ReadAsStringAsync(Cancel));
+        using var adminPage = await SendAsync("/admin");
+        await factory.UpdateAsync(db => db.Users.Where(u => u.Id == 1).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.CoAdmin), Cancel));
+        using var afterGroupChange = await SendAsync("/api/v2/token/me");
+        using var afterJson = JsonDocument.Parse(await afterGroupChange.Content.ReadAsStringAsync(Cancel));
+
+        var data = meJson.RootElement.GetProperty("response").GetProperty("data");
+        Assert.True(data.GetProperty("loggedin").GetBoolean());
+        Assert.Equal("admin", data.GetProperty("username").GetString());
+        Assert.Equal(HttpStatusCode.OK, adminPage.StatusCode);
+        Assert.False(afterJson.RootElement.GetProperty("response").GetProperty("data").GetProperty("loggedin").GetBoolean());
+        await factory.UpdateAsync(async db =>
+            Assert.True((await db.Sessions.SingleAsync(s => s.Id == OrganizrImport.ImportedSessionId(token), Cancel)).Revoked));
+    }
 
     [Fact]
     public async Task The_sign_in_settings_page_opens_for_co_admins_but_only_admins_see_the_api_key()

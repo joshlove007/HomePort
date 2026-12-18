@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using HomePort.Data;
+using HomePort.Import;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth;
@@ -78,8 +79,9 @@ internal static class CompatSession
     /// Checks a compat token: <see cref="TokenState.Invalid"/> when it doesn't parse, has a bad signature or has expired,
     /// <see cref="TokenState.NotApproved"/> when its session is gone (revoked, expired, user locked or disabled),
     /// <see cref="TokenState.WrongBrowser"/> when <c>matchUserAgent</c>/<c>matchUserIp</c> say it was issued elsewhere.
-    /// Tokens HomePort issued name their session in <c>sid</c>; an imported Organizr token's session id is the SHA-256 of
-    /// the token (docs/import.md, "Sessions"), and a group change since it was issued revokes it.
+    /// Tokens HomePort issued name their session in <c>sid</c>. A token without one is an Organizr token whose session the
+    /// importer carried over (opt-in): its row id is <see cref="OrganizrImport.ImportedSessionId"/> of the token, and a
+    /// group change since the token was issued revokes it.
     /// </summary>
     public static async Task<TokenCheck> CheckAsync(HttpContext http, string? token, CancellationToken cancellationToken)
     {
@@ -93,7 +95,13 @@ internal static class CompatSession
 
         var db = services.GetRequiredService<HomePortDb>();
         var imported = string.IsNullOrEmpty(claims.SessionId);
-        var sessionId = imported ? ImportedSessionId(token!) : claims.SessionId!;
+        // HomePort never issues a sid for an imported session, so such a token isn't one of its own.
+        if (!imported && claims.SessionId!.StartsWith(OrganizrImport.ImportedSessionPrefix, StringComparison.Ordinal))
+        {
+            return new TokenCheck(TokenState.NotApproved, claims, null, null);
+        }
+
+        var sessionId = imported ? OrganizrImport.ImportedSessionId(token!) : claims.SessionId!;
         var active = await Sessions.FindActiveAsync(db, sessionId, now.UtcDateTime, cancellationToken);
         if (active is null || active.UserId != claims.UserId)
         {
@@ -111,8 +119,6 @@ internal static class CompatSession
             : new TokenCheck(TokenState.WrongBrowser, claims, null, null);
     }
 
-    /// <summary>The <see cref="Session.Id"/> the importer gives an Organizr token: lowercase hex SHA-256 of the whole token.</summary>
-    public static string ImportedSessionId(string token) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
     // Organizr's optional binding of a session to the browser and address it was issued to (local addresses exempt).
     private static async Task<bool> IssuedToThisBrowserAsync(HttpContext http, HomePortDb db, string sessionId, CancellationToken cancellationToken)
