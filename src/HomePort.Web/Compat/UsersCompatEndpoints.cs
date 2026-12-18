@@ -1,0 +1,245 @@
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Users;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Compat;
+
+/// <summary>
+/// Organizr-compatible user routes, docs/spec/api/users-groups.md. Rows never include password hashes or tokens, and
+/// the security divergences from auth-and-sso.md §9 apply (no empty group_id, only admins make admins).
+/// </summary>
+internal static class UsersCompatEndpoints
+{
+    public static RouteGroupBuilder MapUsersCompat(this RouteGroupBuilder api)
+    {
+        api.MapGet("/users", ListAsync).RequireCompatGroup(GroupLevels.CoAdmin);
+        api.MapGet("/users/{id:int}", GetAsync).RequireCompatGroup(GroupLevels.CoAdmin);
+        // Organizr has no form key on this route; HomePort checks the origin anyway because it accepts forms.
+        api.MapPost("/users", CreateAsync).RequireCompatGroup(GroupLevels.CoAdmin).RequireCompatFormKey();
+        api.MapPut("/users/{id:int}", UpdateAsync).RequireCompatGroup(GroupLevels.AnySignedIn);
+        api.MapDelete("/users/{id:int}", DeleteAsync).RequireCompatGroup(GroupLevels.CoAdmin);
+        return api;
+    }
+
+    internal static async Task<List<object>> UserRowsAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        var names = await db.Groups.AsNoTracking().ToDictionaryAsync(g => g.Id, g => g.Name, cancellationToken);
+        var users = await db.Users.AsNoTracking().OrderBy(u => u.Id).ToListAsync(cancellationToken);
+        return [.. users.Select(u => CompatRows.User(u, names.GetValueOrDefault(u.GroupId)))];
+    }
+
+    private static async Task<IResult> ListAsync(HttpContext http, HomePortDb db)
+    {
+        var users = await UserRowsAsync(db, http.RequestAborted);
+        // A bare array, as real Organizr answers (the spec's {"users": [...]} only holds with includeGroups).
+        if (!http.Request.Query.ContainsKey("includeGroups"))
+        {
+            return OrganizrResponse.Success(users);
+        }
+
+        var groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(http.RequestAborted);
+        return OrganizrResponse.Success(new { users, groups = groups.Select(CompatRows.Group) });
+    }
+
+    /// <summary>No 404 here: an unknown id answers 200 with null data, as in Organizr.</summary>
+    private static async Task<IResult> GetAsync(int id, HttpContext http, HomePortDb db)
+    {
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, http.RequestAborted);
+        if (user is null)
+        {
+            return OrganizrResponse.Success();
+        }
+
+        var groupName = await db.Groups.Where(g => g.Id == user.GroupId).Select(g => g.Name).FirstOrDefaultAsync(http.RequestAborted);
+        return OrganizrResponse.Success(CompatRows.User(user, groupName));
+    }
+
+    private static async Task<IResult> CreateAsync(HttpContext http, HomePortDb db, TimeProvider time)
+    {
+        var cancellationToken = http.RequestAborted;
+        var body = await CompatBody.ReadAsync(http.Request);
+        // One write transaction, so two requests for the same name or email can't both pass the uniqueness check.
+        var error = await AdminWrite.RunAsync(db, async () =>
+        {
+            var (user, invalid) = await UserRules.CreateAsync(db, body.Text("username"), body.Text("password"), body.Text("email"), emailRequired: true, time, cancellationToken);
+            if (invalid is not null)
+            {
+                return invalid;
+            }
+
+            db.Users.Add(user!);
+            await db.SaveChangesAsync(cancellationToken);
+            AdminAudit.Add(db, CurrentUser.From(http), time, "user.create", AdminAudit.Describe("User", user!.Id, user.Username));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "User created");
+    }
+
+    private static async Task<IResult> UpdateAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
+    {
+        var cancellationToken = http.RequestAborted;
+        var caller = CurrentUser.From(http);
+        if (caller.Id != id && !caller.Meets(GroupLevels.CoAdmin))
+        {
+            return OrganizrResponse.NotAuthorized();
+        }
+
+        var notFound = new AdminError(StatusCodes.Status404NotFound, "User was not found");
+        if (await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is not { } target)
+        {
+            return notFound.ToCompatResult();
+        }
+
+        if (UserRules.CheckCanManage(caller, target) is { } notAdmin)
+        {
+            return notAdmin.ToCompatResult();
+        }
+
+        var body = await CompatBody.ReadAsync(http.Request);
+        if (body.IsEmpty)
+        {
+            return OrganizrResponse.Error("no data was sent", StatusCodes.Status422UnprocessableEntity);
+        }
+
+        var error = await AdminWrite.RunAsync(db, async () =>
+        {
+            // Checked again inside the transaction, so the last-admin guard sees what gets saved.
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
+            if (user is null)
+            {
+                return notFound;
+            }
+
+            var changed = new List<string>();
+            if ((UserRules.CheckCanManage(caller, user) ?? await ApplyAsync(db, caller, body, user, changed, cancellationToken)) is { } invalid)
+            {
+                return invalid;
+            }
+
+            if (changed.Contains("password"))
+            {
+                await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, cancellationToken);
+            }
+
+            AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "User info updated");
+    }
+
+    /// <summary>The PUT rules, in the spec's order. Nothing is saved when one fails.</summary>
+    private static async Task<AdminError?> ApplyAsync(HomePortDb db, CurrentUser caller, CompatBody body, User user, List<string> changed, CancellationToken cancellationToken)
+    {
+        if (body.Has("username"))
+        {
+            var username = body.Text("username")?.Trim();
+            if (await UserRules.CheckUsernameAsync(db, username, user.Id, cancellationToken) is { } error)
+            {
+                return error;
+            }
+
+            user.Username = username!;
+            changed.Add("username");
+        }
+
+        if (body.Has("email"))
+        {
+            var email = body.Text("email")?.Trim();
+            if (await UserRules.CheckEmailAsync(db, email, user.Id, cancellationToken) is { } error)
+            {
+                return error;
+            }
+
+            user.Email = email;
+            changed.Add("email");
+        }
+
+        // An admin editing themself stays an admin (Organizr does the same).
+        if (body.Has("group_id") && !(caller.Id == user.Id && caller.GroupId == GroupLevels.Admin))
+        {
+            // Organizr turns an empty value into 0 (Admin); HomePort refuses it.
+            if (!body.TryInt("group_id", out var groupId))
+            {
+                return AdminError.Invalid("group_id");
+            }
+
+            if (await UserRules.CheckGroupChangeAsync(db, caller, user, groupId, cancellationToken) is { } error)
+            {
+                return error;
+            }
+
+            if (groupId != user.GroupId)
+            {
+                user.GroupId = groupId;
+                changed.Add("group_id");
+            }
+        }
+
+        if (body.Has("password"))
+        {
+            var password = body.Text("password");
+            if (UserRules.CheckPassword(password) is { } error)
+            {
+                return error;
+            }
+
+            user.PasswordHash = UserRules.HashPassword(user, password!);
+            changed.Add("password");
+        }
+
+        if (body.Has("register_date"))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "Cannot update register date");
+        }
+
+        if (body.Has("locked"))
+        {
+            var locked = body.Flag("locked");
+            if (locked && !user.Locked && await UserRules.CheckDisableAsync(db, caller, user, cancellationToken) is { } error)
+            {
+                return error;
+            }
+
+            user.Locked = locked;
+            changed.Add("locked");
+        }
+
+        body.ReadText("image", changed, value => user.Image = value);
+        // plex_token and auth_service are only set by the Plex and 2FA flows themselves, never through this route.
+        return null;
+    }
+
+    private static async Task<IResult> DeleteAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
+    {
+        var cancellationToken = http.RequestAborted;
+        var caller = CurrentUser.From(http);
+        if (caller.Id == id)
+        {
+            return OrganizrResponse.Error("Cannot delete your own user", StatusCodes.Status409Conflict);
+        }
+
+        var error = await AdminWrite.RunAsync(db, async () =>
+        {
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
+            if (user is null)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "id not found");
+            }
+
+            if (await UserRules.CheckDeleteAsync(db, caller, user, cancellationToken) is { } refused)
+            {
+                return refused;
+            }
+
+            await UserRules.DeleteAsync(db, user, cancellationToken);
+            AdminAudit.Add(db, caller, time, "user.delete", AdminAudit.Describe("User", id, user.Username));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "User deleted", statusCode: StatusCodes.Status204NoContent);
+    }
+}
