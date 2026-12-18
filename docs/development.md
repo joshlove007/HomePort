@@ -196,7 +196,9 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 - The admin Overview (`/admin`, `Components/Admin/AdminHome.razor`) reads `Admin/Overview/AdminOverview.cs`: a setup
   checklist, a health card and the last ten audit entries in words (`ActivityText`). It must stay fast and work while
   apps are down, so it never calls an app or identity provider: only the database, settings, local files and memory
-  (homepage loads are counted in memory by `Homepage/WidgetHealth.cs`). Facts only admins may see (database, backups,
+  (homepage loads are counted in memory by `Homepage/WidgetHealth.cs`: a card's data load, or a `GET` route with
+  `.WithWidgetErrors` whose own path words aren't `test`, `search`, `metadata` or `names`, counts when it fails or
+  when it got an answer from the app; one that read nothing counts as neither). Facts only admins may see (database, backups,
   two-factor sign-in of admins, the importer) are left out for co-admins.
 - **Add a section to the account area the same way**: `@attribute [AccountLink("Sessions", "Where you're signed in",
   Order = 20, Icon = Icons.Material.Outlined.Devices)]` on a `Components/Portal/` page, and wrap the page in

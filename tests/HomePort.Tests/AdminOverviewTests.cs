@@ -137,7 +137,33 @@ public sealed class AdminOverviewTests : IDisposable
     }
 
     [Fact]
-    public async Task A_widget_data_load_is_counted()
+    public void The_latest_outcome_wins_even_in_the_same_instant()
+    {
+        var health = new WidgetHealth(new ManualClock(DateTimeOffset.UtcNow));
+
+        health.Failed("plex");
+        health.Succeeded("plex");
+        Assert.False(health.Snapshot()["plex"].Failing);
+
+        health.Failed("plex");
+        Assert.True(health.Snapshot()["plex"].Failing);
+    }
+
+    [Fact]
+    public void Only_data_reads_count_decided_by_the_route_not_its_parameters()
+    {
+        var routes = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().ToList();
+        RouteEndpoint Route(string pattern) => routes.First(route => route.RoutePattern.RawText == pattern);
+
+        Assert.True(HomepageEndpoints.IsDataLoad("GET", Route("/api/v2/homepage/healthchecks/{tags}")));
+        Assert.True(HomepageEndpoints.IsDataLoad("GET", Route("/api/v2/homepage/plex/recent")));
+        Assert.False(HomepageEndpoints.IsDataLoad("GET", Route("/api/v2/homepage/tautulli/names")));
+        Assert.False(HomepageEndpoints.IsDataLoad("GET", Route(FlakyWidget.SearchPath)));
+        Assert.False(HomepageEndpoints.IsDataLoad("POST", Route("/api/v2/test/pihole")));
+    }
+
+    [Fact]
+    public async Task A_card_that_only_greets_is_not_a_load()
     {
         var user = await _factory.AddUserAsync("overview-widget", GroupLevels.User);
         await _factory.UpdateAsync(db =>
@@ -150,7 +176,7 @@ public sealed class AdminOverviewTests : IDisposable
         using var response = await client.GetHomepageDataAsync(new Uri("/homepage/data/welcome", UriKind.Relative), Ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.NotNull(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot()["welcome"].LastSuccess);
+        Assert.False(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot().ContainsKey("welcome"));
     }
 
     [Fact]
@@ -204,6 +230,43 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.False(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId].Failing);
     }
 
+    [Fact]
+    public async Task A_card_load_that_reads_nothing_does_not_clear_a_failure()
+    {
+        var admin = await _factory.AddUserAsync("overview-flaky-card", GroupLevels.Admin);
+        await EnableFlakyAsync();
+        using var client = await _factory.SignedInClientAsync(admin);
+        FlakyWidget.Down = true;
+        using (await client.GetAsync(new Uri(FlakyWidget.QueuePath, UriKind.Relative), Ct))
+        {
+        }
+
+        using var card = await client.GetHomepageDataAsync(new Uri("/homepage/data/" + FlakyWidget.TypeId, UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, card.StatusCode);
+        Assert.True(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId].Failing);
+        FlakyWidget.Down = false;
+    }
+
+    [Fact]
+    public async Task A_route_parameter_named_test_is_still_a_data_read()
+    {
+        var admin = await _factory.AddUserAsync("overview-flaky-tags", GroupLevels.Admin);
+        await EnableFlakyAsync();
+        using var client = await _factory.SignedInClientAsync(admin);
+        FlakyWidget.Down = true;
+
+        using (var failed = await client.GetAsync(new Uri("/api/v2/homepage/test-flaky/tags/test", UriKind.Relative), Ct))
+        {
+            Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        }
+
+        Assert.True(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId].Failing);
+        FlakyWidget.Down = false;
+        (await CompatCalls.GetAsync(client, "/api/v2/homepage/test-flaky/tags/search")).AssertSuccess(null);
+        Assert.False(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId].Failing);
+    }
+
     private Task EnableFlakyAsync() => _factory.UpdateAsync(db =>
     {
         db.HomepageItems.Add(new HomepageItem { Type = FlakyWidget.TypeId, Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
@@ -214,6 +277,7 @@ public sealed class AdminOverviewTests : IDisposable
     private Task SeedAsync() => _factory.UpdateAsync(async db =>
     {
         db.Tabs.Add(new Tab { Name = "Media", Url = "https://media.example.test", Type = TabType.Iframe, Enabled = true });
+        db.Tabs.Add(new Tab { Name = "Old", Url = "https://old.example.test", Type = TabType.Iframe, Enabled = false });
         db.HomepageItems.Add(new HomepageItem { Type = "plex", Enabled = true, Order = 1, SettingsJson = "{\"url\":\"http://192.0.2.10:32400\"}" });
         db.AuditLog.Add(new AuditEntry { Time = DateTime.UtcNow.AddMinutes(-5), Action = "tab.create", Username = "bob", Detail = "Tab 1 'Media'" });
         db.AuditLog.Add(new AuditEntry { Time = DateTime.UtcNow.AddMinutes(-4), Action = "signin.failed" });
@@ -246,16 +310,24 @@ public sealed class AdminOverviewTests : IDisposable
 
         public static volatile bool Down;
 
-        public override Task<object?> LoadAsync(HomepageWidgetContext context) => Task.FromResult<object?>(null);
+        // Like Jellyfin's card: its regions load separately, so the card's own load reads nothing.
+        public override Task<object?> LoadAsync(HomepageWidgetContext context) => Task.FromResult<object?>(new { });
 
         public override void MapEndpoints(IEndpointRouteBuilder app) =>
             app.MapGet(SearchPath, IResult () => throw new HttpRequestException("down")).WithWidgetErrors(TypeId);
 
         public override void MapCompat(RouteGroupBuilder api)
         {
-            api.MapGet("/homepage/test-flaky/queue", () => Down ? throw new HttpRequestException("down") : HomePort.Web.Compat.OrganizrResponse.Success(new { queue = 0 }))
-                .WithWidgetErrors(TypeId);
+            api.MapGet("/homepage/test-flaky/queue", (IHttpClientFactory clients) => ReadAsync(clients)).WithWidgetErrors(TypeId);
+            api.MapGet("/homepage/test-flaky/tags/{tag}", (IHttpClientFactory clients, string tag) => ReadAsync(clients)).WithWidgetErrors(TypeId);
             api.MapPost("/test/test-flaky", IResult () => throw new HttpRequestException("down")).WithWidgetErrors(TypeId);
+        }
+
+        // Asks "the app" (the test's outbound handler) like a real widget, then fails while Down.
+        private static async Task<IResult> ReadAsync(IHttpClientFactory clients)
+        {
+            using var response = await clients.CreateClient(TypeId).GetAsync(new Uri("http://flaky.example.test/queue"));
+            return Down ? throw new HttpRequestException("down") : HomePort.Web.Compat.OrganizrResponse.Success(new { queue = 0 });
         }
 
         public static HomepageWidgets Catalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(FlakyWidget)]);

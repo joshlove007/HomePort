@@ -1,7 +1,7 @@
 @* A duration stored in milliseconds, edited as a number and a unit in words (see Durations). *@
 
 <div class="hp-duration">
-    <MudNumericField T="decimal" Label="@Label" Value="_amount" ValueChanged="AmountChangedAsync" Min="0" Max="Durations.MaxAmount(_unit)" HelperText="@HelperText"
+    <MudNumericField T="decimal" Immediate="true" Label="@Label" Value="_amount" ValueChanged="AmountChangedAsync" Min="0" Max="Durations.MaxAmount(_unit)" HelperText="@HelperText"
                      Disabled="Disabled" Class="hp-duration-amount" />
     <MudSelect T="DurationUnit" Label="Unit" Value="_unit" ValueChanged="UnitChangedAsync" Disabled="Disabled" Class="hp-duration-unit"
                aria-label="@($"{Label}: unit")">

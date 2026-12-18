@@ -24,5 +24,13 @@ internal sealed class FormSnapshot
         where T : class =>
         JsonSerializer.Deserialize<T>(_saved ?? throw new InvalidOperationException("Nothing was saved yet."), Json)!;
 
+    /// <summary>
+    /// A deep copy of <paramref name="form"/> as it is now, for a save: the page stays editable while it saves, so
+    /// write the copy and <see cref="Take"/> it afterwards; anything edited meanwhile then still counts as unsaved.
+    /// </summary>
+    public static T Copy<T>(T form)
+        where T : class =>
+        (T)JsonSerializer.Deserialize(Serialize(form), form.GetType(), Json)!;
+
     private static string Serialize(object form) => JsonSerializer.Serialize(form, form.GetType(), Json);
 }

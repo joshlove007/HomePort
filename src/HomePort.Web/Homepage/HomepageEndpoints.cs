@@ -1,5 +1,6 @@
 using HomePort.Web.Auth;
 using HomePort.Web.Compat;
+using Microsoft.AspNetCore.Routing.Patterns;
 
 namespace HomePort.Web.Homepage;
 
@@ -55,7 +56,12 @@ internal static partial class HomepageEndpoints
         try
         {
             var data = await widget.Create().LoadAsync(context!) ?? new { };
-            http.RequestServices.GetService<WidgetHealth>()?.Succeeded(widget.Type);
+            // A card whose regions load separately, or that skipped its read, says nothing about its app.
+            if (UpstreamReads.Happened(http))
+            {
+                http.RequestServices.GetService<WidgetHealth>()?.Succeeded(widget.Type);
+            }
+
             return Results.Json(data);
         }
         catch (Exception exception) when (IsWidgetFailure(exception, http))
@@ -99,13 +105,13 @@ internal static partial class HomepageEndpoints
         builder.AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;
-            var health = IsDataLoad(http.Request) ? http.RequestServices.GetService<WidgetHealth>() : null;
+            var health = IsDataLoad(http.Request.Method, http.GetEndpoint()) ? http.RequestServices.GetService<WidgetHealth>() : null;
             try
             {
                 var result = await next(context);
                 switch ((result as IStatusCodeHttpResult)?.StatusCode)
                 {
-                    case null or < 400:
+                    case null or < 400 when UpstreamReads.Happened(http):
                         health?.Succeeded(type);
                         break;
                     case >= 500:
@@ -129,17 +135,23 @@ internal static partial class HomepageEndpoints
             }
         });
 
+    // Route words that mark a lookup or a check rather than a card's data.
+    private static readonly string[] NotDataLoads = ["test", "search", "metadata", "names"];
+
     /// <summary>
     /// Whether a widget route reads data a card shows (Plex's recent list, a compat <c>.../queue</c> or <c>.../stats</c>),
-    /// as opposed to a connection test, a search, a metadata lookup or an action (approve, request): only reads say
-    /// whether the widget is loading. Gate refusals (4xx) count as neither.
+    /// as opposed to a connection test, a search, a metadata or name lookup or an action (approve, request): only
+    /// reads say whether the widget is loading. Decided by the route's own words, never by what fills its parameters
+    /// (a healthchecks tag called "test" is still a read). A good answer counts only when the widget really asked its
+    /// app (<see cref="UpstreamReads"/>); gate refusals (4xx) count as neither.
     /// </summary>
-    internal static bool IsDataLoad(HttpRequest request) =>
-        HttpMethods.IsGet(request.Method) &&
-        !(request.Path.Value ?? string.Empty).Split('/').Any(segment =>
-            segment.Equals("test", StringComparison.OrdinalIgnoreCase) ||
-            segment.Equals("search", StringComparison.OrdinalIgnoreCase) ||
-            segment.Equals("metadata", StringComparison.OrdinalIgnoreCase));
+    internal static bool IsDataLoad(string method, Endpoint? endpoint) =>
+        HttpMethods.IsGet(method) &&
+        endpoint is RouteEndpoint route &&
+        !route.RoutePattern.PathSegments
+            .SelectMany(segment => segment.Parts)
+            .OfType<RoutePatternLiteralPart>()
+            .Any(literal => NotDataLoads.Contains(literal.Content, StringComparer.OrdinalIgnoreCase));
 
     internal static bool HasRequestHeader(HttpContext http) => http.Request.Headers[RequestHeader] == "1";
 

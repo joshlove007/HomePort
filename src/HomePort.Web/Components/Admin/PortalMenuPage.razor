@@ -58,7 +58,7 @@ else
     // Only these four change; the rest of the section (sandbox, iframe permissions, Organizr's other keys) is kept.
     private async Task SaveAsync()
     {
-        var edited = _settings!;
+        var edited = FormSnapshot.Copy(_settings!);
         _busy = true;
         try
         {

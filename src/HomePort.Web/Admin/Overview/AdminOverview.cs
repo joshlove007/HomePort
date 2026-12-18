@@ -53,7 +53,8 @@ public sealed record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep> Setup,
         var databasePath = new SqliteConnectionStringBuilder(db.Database.GetConnectionString()).DataSource;
         var backup = isAdmin ? LatestBackup(Path.GetDirectoryName(Path.GetFullPath(databasePath))!) : null;
 
-        var tabs = await db.Tabs.CountAsync(cancellationToken);
+        // Only enabled tabs are in the portal's menu (PortalMenu).
+        var tabs = await db.Tabs.CountAsync(tab => tab.Enabled, cancellationToken);
         var widgetTypes = await db.HomepageItems.AsNoTracking().Where(item => item.Enabled).Select(item => item.Type).Distinct().ToListAsync(cancellationToken);
         var ldap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         var oidc = await OidcConfig.LoadAsync(settings, cancellationToken);

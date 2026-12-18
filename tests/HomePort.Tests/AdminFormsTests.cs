@@ -114,6 +114,48 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public void Edits_made_while_saving_stay_unsaved()
+    {
+        var snapshot = new FormSnapshot();
+        var live = new SigninForm(new SigninSettings { Title = "Before" }, new LdapSettings(), null);
+        snapshot.Take(live);
+        live.Signin.Title = "Submitted";
+
+        // What SigninSettingsPage.SaveAsync does: write a copy of the form as submitted, then take that copy.
+        var submitted = FormSnapshot.Copy(live);
+        live.Signin.Title = "Typed during the save";
+        snapshot.Take(submitted);
+
+        Assert.Equal("Submitted", submitted.Signin.Title);
+        Assert.True(snapshot.IsDirty(live));
+        Assert.Equal("Submitted", snapshot.Restore<SigninForm>().Signin.Title);
+    }
+
+    [Fact]
+    public void Every_saved_text_and_number_field_on_the_sign_in_page_updates_as_you_type()
+    {
+        // Deferred binding would only update the form on blur, so closing the tab while typing would skip the warning.
+        var page = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "HomePort.Web", "Components", "Admin", "SigninSettingsPage.razor"));
+        var fields = System.Text.RegularExpressions.Regex.Matches(page, "<(MudTextField|MudNumericField)[^>]*@bind-Value=\"(?<field>[^\"]+)\"[^>]*>")
+            .Where(match => !match.Groups["field"].Value.StartsWith("_test", StringComparison.Ordinal))
+            .ToList();
+
+        Assert.True(fields.Count >= 10, $"Found {fields.Count} fields");
+        Assert.All(fields, match => Assert.Contains("Immediate=\"true\"", match.Value, StringComparison.Ordinal));
+        Assert.Contains("Immediate=\"true\"", File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "HomePort.Web", "Components", "Admin", "DurationField.razor")), StringComparison.Ordinal);
+    }
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "HomePort.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory?.FullName ?? throw new InvalidOperationException("Run the tests from the repository.");
+    }
+    [Fact]
     public async Task The_unsaved_changes_bar_only_shows_while_the_form_is_dirty()
     {
         var clean = await RenderBarAsync(dirty: false);

@@ -47,11 +47,11 @@
                             <MudSwitch T="bool" @bind-Value="_ldap.Enabled" Color="Color.Primary" Label="Use the LDAP / Active Directory settings below" />
                         </MudItem>
                         <MudItem xs="12" md="4">
-                            <MudNumericField T="int" Label="Remember me for" @bind-Value="_signin.RememberMeDays" Min="1" Max="365"
+                            <MudNumericField T="int" Immediate="true" Label="Remember me for" @bind-Value="_signin.RememberMeDays" Min="1" Max="365"
                                              Adornment="Adornment.End" AdornmentText="days" HelperText="How long a session lasts with &quot;Remember me&quot; ticked." />
                         </MudItem>
                         <MudItem xs="12" md="4">
-                            <MudNumericField T="int" Label="Failed attempts before a lockout" @bind-Value="_signin.MaxLoginAttempts" Min="1" Max="100"
+                            <MudNumericField T="int" Immediate="true" Label="Failed attempts before a lockout" @bind-Value="_signin.MaxLoginAttempts" Min="1" Max="100"
                                              HelperText="Wrong passwords for one account before it's locked out." />
                         </MudItem>
                         <MudItem xs="12" md="4">
@@ -84,22 +84,22 @@
                         </MudSelect>
                     </MudItem>
                     <MudItem xs="12" md="6">
-                        <MudTextField T="string" Label="Title" @bind-Value="_signin.Title" Placeholder="Sign in" />
+                        <MudTextField T="string" Immediate="true" Label="Title" @bind-Value="_signin.Title" Placeholder="Sign in" />
                     </MudItem>
                     <MudItem xs="12">
-                        <MudTextField T="string" Label="Text under the title" @bind-Value="_signin.Text" Lines="2" />
+                        <MudTextField T="string" Immediate="true" Label="Text under the title" @bind-Value="_signin.Text" Lines="2" />
                     </MudItem>
                     <MudItem xs="12" md="6">
-                        <MudTextField T="string" Label="Forgot password link (https://...)" @bind-Value="_signin.ResetUrl" />
+                        <MudTextField T="string" Immediate="true" Label="Forgot password link (https://...)" @bind-Value="_signin.ResetUrl" />
                     </MudItem>
                     <MudItem xs="12" md="6">
-                        <MudTextField T="string" Label="Its text" @bind-Value="_signin.ResetText" Placeholder="Forgot password?" />
+                        <MudTextField T="string" Immediate="true" Label="Its text" @bind-Value="_signin.ResetText" Placeholder="Forgot password?" />
                     </MudItem>
                     <MudItem xs="12" md="6">
-                        <MudTextField T="string" Label="Create account link (https://...)" @bind-Value="_signin.RegisterUrl" />
+                        <MudTextField T="string" Immediate="true" Label="Create account link (https://...)" @bind-Value="_signin.RegisterUrl" />
                     </MudItem>
                     <MudItem xs="12" md="6">
-                        <MudTextField T="string" Label="Its text" @bind-Value="_signin.RegisterText" Placeholder="Create account" />
+                        <MudTextField T="string" Immediate="true" Label="Its text" @bind-Value="_signin.RegisterText" Placeholder="Create account" />
                     </MudItem>
                     <MudItem xs="12">
                         <MudSwitch T="bool" @bind-Value="_signin.NewTab" Color="Color.Primary" Label="Open those links in a new tab" />
@@ -107,7 +107,7 @@
                     @if (_isAdmin)
                     {
                         <MudItem xs="12">
-                            <MudTextField T="string" Label="Other hosts people may return to after signing in" @bind-Value="_returnHosts"
+                            <MudTextField T="string" Immediate="true" Label="Other hosts people may return to after signing in" @bind-Value="_returnHosts"
                                           HelperText="Comma separated, for example sonarr.example.com, *.example.com. HomePort's own host is always allowed." />
                         </MudItem>
                     }
@@ -167,22 +167,22 @@
                     }
                     <MudGrid>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Label="Servers" @bind-Value="_hosts" HelperText="ldaps://dc1.example.com, ldaps://dc2.example.com" />
+                            <MudTextField T="string" Immediate="true" Label="Servers" @bind-Value="_hosts" HelperText="ldaps://dc1.example.com, ldaps://dc2.example.com" />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Label="Base DN" @bind-Value="_ldap.BaseDn" HelperText="DC=example,DC=com" />
+                            <MudTextField T="string" Immediate="true" Label="Base DN" @bind-Value="_ldap.BaseDn" HelperText="DC=example,DC=com" />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Label="Bind prefix" @bind-Value="_ldap.UserPrefix" HelperText="EXAMPLE\ or uid=" />
+                            <MudTextField T="string" Immediate="true" Label="Bind prefix" @bind-Value="_ldap.UserPrefix" HelperText="EXAMPLE\ or uid=" />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Label="Bind suffix" @bind-Value="_ldap.UserSuffix" HelperText="@@example.com or ,ou=people,dc=example,dc=com" />
+                            <MudTextField T="string" Immediate="true" Label="Bind suffix" @bind-Value="_ldap.UserSuffix" HelperText="@@example.com or ,ou=people,dc=example,dc=com" />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Label="Lookup account (optional)" @bind-Value="_ldap.BindUsername" HelperText="Only for reading photos and the connection test; sign-in binds as the person." />
+                            <MudTextField T="string" Immediate="true" Label="Lookup account (optional)" @bind-Value="_ldap.BindUsername" HelperText="Only for reading photos and the connection test; sign-in binds as the person." />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Label="Lookup account password" @bind-Value="_bindPassword" InputType="InputType.Password" />
+                            <MudTextField T="string" Immediate="true" Label="Lookup account password" @bind-Value="_bindPassword" InputType="InputType.Password" />
                         </MudItem>
                         <MudItem xs="12" md="4">
                             <MudSelect T="string" Label="Directory type" @bind-Value="_ldap.DirectoryType">
@@ -365,6 +365,12 @@
 
     private async Task SaveAsync()
     {
+        // What is saved is the form as it is now: the page stays editable during the save, and edits made meanwhile
+        // must stay unsaved. So the writes below use this copy, and it (not the live form) becomes the saved state.
+        _signin!.ReturnHosts = Split(_returnHosts);
+        _ldap!.Hosts = Split(_hosts);
+        var form = FormSnapshot.Copy(CurrentForm!);
+
         _busy = true;
         try
         {
@@ -380,35 +386,39 @@
             {
                 _isAdmin = false;
                 var stored = await Settings.GetAsync<SigninSettings>(SigninSettings.Section);
-                stored.CopyPageTextFrom(_signin!);
+                stored.CopyPageTextFrom(form.Signin);
                 await Settings.SaveAsync(SigninSettings.Section, stored);
-                _saved.Take(CurrentForm!);
+                _saved.Take(form);
                 Snackbar.Add(SavedMessage, Severity.Success);
                 return;
             }
 
-            _signin!.ReturnHosts = Split(_returnHosts);
-            _ldap!.Hosts = Split(_hosts);
             int moved;
             // One transaction: the settings and the directory links they describe change together.
             await using (var transaction = await Db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable))
             {
                 var oldIssuer = PasswordSignIn.DirectoryIssuer(await Settings.GetAsync<LdapSettings>(LdapSettings.Section));
-                await Settings.SaveAsync(SigninSettings.Section, _signin);
-                await Settings.SaveAsync(LdapSettings.Section, _ldap!);
-                await Secrets.ApplyAsync(LdapSettings.BindPasswordSecret, _bindPassword);
-                moved = await DirectoryLinks.MoveToIssuerAsync(Db, oldIssuer, PasswordSignIn.DirectoryIssuer(_ldap!), Time.GetUtcNow().UtcDateTime, CancellationToken.None);
+                await Settings.SaveAsync(SigninSettings.Section, form.Signin);
+                await Settings.SaveAsync(LdapSettings.Section, form.Ldap);
+                await Secrets.ApplyAsync(LdapSettings.BindPasswordSecret, form.BindPassword);
+                moved = await DirectoryLinks.MoveToIssuerAsync(Db, oldIssuer, PasswordSignIn.DirectoryIssuer(form.Ldap), Time.GetUtcNow().UtcDateTime, CancellationToken.None);
                 await transaction.CommitAsync();
             }
 
             if (_backgroundUrl is not null)
             {
-                await SaveBackgroundDimAsync(Db, _caller, Time, Background, _dim, CancellationToken.None);
+                await SaveBackgroundDimAsync(Db, _caller, Time, Background, form.Dim, CancellationToken.None);
             }
 
-            _savedIssuer = PasswordSignIn.DirectoryIssuer(_ldap!);
-            _bindPassword = await Secrets.GetAsync(LdapSettings.BindPasswordSecret) is null ? string.Empty : SecretStore.Masked;
-            _saved.Take(CurrentForm!);
+            _savedIssuer = PasswordSignIn.DirectoryIssuer(form.Ldap);
+            // A typed password is now stored and shows masked, unless it was changed again during the save.
+            var storedPassword = await Secrets.GetAsync(LdapSettings.BindPasswordSecret) is null ? string.Empty : SecretStore.Masked;
+            if (_bindPassword == form.BindPassword)
+            {
+                _bindPassword = storedPassword;
+            }
+
+            _saved.Take(form with { BindPassword = storedPassword });
             Snackbar.Add(SavedMessage, Severity.Success);
             if (moved > 0)
             {
