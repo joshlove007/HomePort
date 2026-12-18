@@ -337,8 +337,9 @@ running untouched until then, and going back is one switch.
 7. **Afterwards**, once the switch has succeeded: remove the test host's redirect URI from the Entra app registration
    and the test reverse proxy rule; keep Organizr stopped but in place for a while.
 
-**Rollback:** set the `homepage.josh-nas.com` rule's destination back to the protocol, hostname and port you wrote
-down (all three, not just the port), and the gate's upstream back to Organizr, then restart the gate. If HomePort
+**Rollback:** if Organizr was stopped (step 7), start it first and check it answers on its original address. Then set
+the `homepage.josh-nas.com` rule's destination back to the protocol, hostname and port you wrote down (all three, not
+just the port), and the gate's upstream back to Organizr, then restart the gate. If HomePort
 keeps running for another try on the test host, put both settings in `.env` back together, then
 `sudo docker compose up -d`:
 
