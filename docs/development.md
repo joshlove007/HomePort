@@ -178,8 +178,12 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 - The tab shell is `Components/Portal/Home.razor` (`/`, `/tab/{name}` and `/#<name>`) in `PortalLayout`; the rules
   behind it (visibility, URL variables, icon references) live in `Tabs/`. `wwwroot/js/portal.js` switches panes
   without reloading iframes. Tab icons are image URLs, uploads in `<DataPath>/images/tabs` (served at
-  `/images/tabs/<file>`) or dashboard-icons names such as `plex`. Guests at `/` with no tab of their own are sent to
-  the sign-in page.
+  `/images/tabs/<file>`) or dashboard-icons names such as `plex`.
+- Deep links: `/tab/<name>` and Organizr's `/#<name>` open that tab; a tab the caller can't see sends a guest to
+  `/signin?rd=/tab/<name>` (back to the tab after signing in) and is a 404 for someone signed in. Guests at `/` with
+  no tab of their own get a small `no-store` page instead of a redirect, because only the browser knows the `#<name>`:
+  portal.js sends `/#<name>` on to `/tab/<name>` (always a site-relative path, the name URL-encoded) and anything else
+  to `/signin`; without JavaScript a `<noscript>` refresh goes to `/signin`.
 - Tabs are reached through the sidebar or the app launcher (the 9-dot button, `Components/Portal/AppLauncher.razor`).
   The `portal` section's `navigationStyle` (`sidebar`, the default, or `launcher`: no sidebar, content full width) is
   the default, set on *Admin > Portal > Menu*; signed-in people can pick their own on `/account`, stored in their own
