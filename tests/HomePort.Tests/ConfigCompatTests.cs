@@ -1,0 +1,306 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Import;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Settings;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using static HomePort.Tests.CompatCalls;
+
+namespace HomePort.Tests;
+
+public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
+{
+    private const string Masked = "***Secure***";
+
+    private readonly HomePortFactory _factory;
+
+    public ConfigCompatTests(HomePortFactory factory) => _factory = factory;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private async Task<HttpClient> SignedInAsync(int groupId) => await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("cfg"), groupId));
+
+    private async Task<T> WithScopeAsync<T>(Func<IServiceProvider, Task<T>> action)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        return await action(scope.ServiceProvider);
+    }
+
+    private Task<string?> SecretAsync(string name) => WithScopeAsync(s => s.GetRequiredService<SecretStore>().GetAsync(name, Cancel));
+
+    private async Task SetSecretAsync(string name, string value)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(name, value, Cancel);
+    }
+
+    private Task<string?> SectionAsync(string name) => _factory.QueryAsync(db => db.Settings.Where(s => s.Name == name).Select(s => s.Json).FirstOrDefaultAsync(Cancel));
+
+    private static Task<CompatResult> PutWithKeyAsync(HttpClient client, string apiKey, object body)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Put, new Uri("/api/v2/config", UriKind.Relative)) { Content = JsonContent.Create(body) };
+        request.Headers.Add("Token", apiKey);
+        return SendAsync(client, request);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/v2/config")]
+    [InlineData("GET", "/api/v2/config/title")]
+    [InlineData("GET", "/api/v2/config/search/title")]
+    [InlineData("PUT", "/api/v2/config")]
+    public async Task Every_config_route_needs_level_1(string method, string path)
+    {
+        using var user = await SignedInAsync(GroupLevels.PowerUser);
+        using var guest = _factory.AnonymousClient();
+
+        foreach (var client in new[] { user, guest })
+        {
+            var result = await SendAsync(client, new HttpRequestMessage(new HttpMethod(method), new Uri(path, UriKind.Relative)) { Content = JsonContent.Create(new { title = "x" }) });
+            result.AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        }
+    }
+
+    [Fact]
+    public async Task Get_masks_every_stored_secret_and_never_sends_its_value()
+    {
+        using var client = await SignedInAsync(GroupLevels.CoAdmin);
+        await SetSecretAsync("homepage.plex.token", "synthetic-plex-token-1");
+        await SetSecretAsync(SettingsMap.UnmappedSecretName("sonarrToken"), "synthetic-sonarr-token-1");
+        await SetSecretAsync(CompatKeys.HashSecret, "synthetic-install-hash-1");
+        await _factory.UpdateAsync(db => db.Secrets.Where(s => s.Name == "homepage.unifi.password").ExecuteDeleteAsync(Cancel));
+
+        using var response = await client.GetAsync(new Uri("/api/v2/config", UriKind.Relative), Cancel);
+        var text = await response.Content.ReadAsStringAsync(Cancel);
+        var data = JsonElement.Parse(text).GetProperty("response").GetProperty("data");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(Masked, data.GetProperty("plexToken").GetString());
+        Assert.Equal(Masked, data.GetProperty("sonarrToken").GetString());
+        Assert.Equal(Masked, data.GetProperty("organizrHash").GetString());
+        Assert.Equal(string.Empty, data.GetProperty("unifiPassword").GetString());
+        Assert.DoesNotContain("synthetic-", text, StringComparison.Ordinal);
+        // Defaults are merged in for keys nothing saved.
+        Assert.Equal("top", data.GetProperty("unsortedTabs").GetString());
+        Assert.Equal("v2-master", data.GetProperty("branch").GetString());
+    }
+
+    [Fact]
+    public async Task Get_one_and_search_follow_the_contract()
+    {
+        using var client = await SignedInAsync(GroupLevels.CoAdmin);
+        await SetSecretAsync(CompatKeys.HashSecret, "synthetic-install-hash-2");
+
+        var hash = await GetAsync(client, "/api/v2/config/organizrHash");
+        var missing = await GetAsync(client, "/api/v2/config/noSuchKey");
+        var search = await GetAsync(client, "/api/v2/config/search/QBITTORRENTPASS");
+        var nothing = await GetAsync(client, "/api/v2/config/search/zzzNothingMatches");
+
+        hash.AssertSuccess("The value for organizrHash");
+        Assert.Equal(Masked, hash.Data.GetString());
+        missing.AssertError(HttpStatusCode.NotFound, "noSuchKey is not defined or is blank");
+        search.AssertSuccess("Search results for term: QBITTORRENTPASS");
+        Assert.Equal(["qBittorrentPassword"], search.Data.EnumerateObject().Select(p => p.Name));
+        Assert.Empty(nothing.Data.EnumerateObject());
+    }
+
+    [Fact]
+    public async Task Put_writes_the_importers_sections_and_get_reads_them_back()
+    {
+        using var client = await SignedInAsync(GroupLevels.Admin);
+
+        var result = await PutAsync(client, "/api/v2/config", new
+        {
+            rememberMeDays = "14",
+            matchUserIP = "true",
+            oidcEntraScopes = "openid, email",
+            oidcGroupMappings = """{"family":"4","admins":0}""",
+            plexURL = "https://plex.example.test",
+            homepagePlexEnabled = true,
+            homepagePlexAuth = "4",
+            homepageOrderplexrecent = 3,
+            formKey = "ignored",
+        });
+
+        result.AssertSuccess("Config items updated");
+        using var signin = JsonDocument.Parse((await SectionAsync("signin"))!);
+        Assert.Equal(14, signin.RootElement.GetProperty("rememberMeDays").GetInt32());
+        Assert.True(signin.RootElement.GetProperty("matchUserIp").GetBoolean());
+        var entra = await WithScopeAsync(s => s.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>("oidc.entra", Cancel));
+        Assert.Equal(["openid", "email"], entra.Scopes);
+        var oidc = await WithScopeAsync(s => s.GetRequiredService<SettingsStore>().GetAsync<OidcSettings>("oidc", Cancel));
+        Assert.Equal(new Dictionary<string, int> { ["family"] = 4, ["admins"] = 0 }, oidc.GroupMappings);
+        var plex = await _factory.QueryAsync(db => db.HomepageItems.SingleAsync(i => i.Type == "plex", Cancel));
+        Assert.Equal((true, 4, 3), (plex.Enabled, plex.RequiredGroupId, plex.Order));
+        Assert.DoesNotContain("formKey", await SectionAsync(SettingsMap.UnmappedSection) ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+
+        var config = (await GetAsync(client, "/api/v2/config")).Data;
+        Assert.Equal(14, config.GetProperty("rememberMeDays").GetInt32());
+        Assert.True(config.GetProperty("matchUserIP").GetBoolean());
+        Assert.Equal("openid,email", config.GetProperty("oidcEntraScopes").GetString());
+        Assert.Equal("https://plex.example.test", config.GetProperty("plexURL").GetString());
+        Assert.True(config.GetProperty("homepagePlexEnabled").GetBoolean());
+        Assert.Equal(4, config.GetProperty("homepagePlexAuth").GetInt32());
+        Assert.Equal(3, config.GetProperty("homepageOrderplexnowplaying").GetInt32());
+        var audit = Assert.Single(await _factory.AuditAsync("config.update"), a => a.Detail!.Contains("rememberMeDays", StringComparison.Ordinal));
+        Assert.Contains("plexURL", audit.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("plex.example.test", audit.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_nas_rotation_script_can_replace_the_entra_secret_with_the_api_key()
+    {
+        using var client = _factory.AnonymousClient();
+        var apiKey = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(Cancel));
+        await SetSecretAsync("oidc.entra.clientSecret", "synthetic-old-secret");
+
+        var result = await PutWithKeyAsync(client, apiKey, new { oidcEntraClientSecret = "synthetic-new-secret", oidcEntraClientSecretExpires = "2027-01-31" });
+
+        result.AssertSuccess("Config items updated");
+        Assert.Equal("synthetic-new-secret", await SecretAsync(OidcProviderSettings.SecretName("entra")));
+        var entra = await WithScopeAsync(s => s.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>("oidc.entra", Cancel));
+        Assert.Equal(new DateOnly(2027, 1, 31), entra.ClientSecretExpiryDate);
+        var read = await GetAsync(client, "/api/v2/config/oidcEntraClientSecret?apikey=" + apiKey);
+        Assert.Equal(Masked, read.Data.GetString());
+        var audit = await _factory.AuditAsync("config.update");
+        Assert.Contains(audit, a => a.Username == "Organizr API" && a.Detail!.Contains("oidcEntraClientSecret", StringComparison.Ordinal));
+        Assert.DoesNotContain(audit, a => a.Detail!.Contains("synthetic", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Masked_keeps_a_secret_and_empty_clears_it()
+    {
+        using var client = await SignedInAsync(GroupLevels.Admin);
+        await SetSecretAsync("homepage.qbittorrent.password", "synthetic-qbit");
+
+        (await PutAsync(client, "/api/v2/config", new { qBittorrentPassword = Masked, qBittorrentUsername = "seed" })).AssertSuccess("Config items updated");
+        Assert.Equal("synthetic-qbit", await SecretAsync("homepage.qbittorrent.password"));
+
+        (await PutAsync(client, "/api/v2/config", new { qBittorrentPassword = "" })).AssertSuccess("Config items updated");
+        Assert.Null(await SecretAsync("homepage.qbittorrent.password"));
+
+        // Password-type keys are stored as given, not encrypted Organizr-style.
+        (await PutAsync(client, "/api/v2/config", new { qBittorrentPassword = "synthetic-plain" })).AssertSuccess("Config items updated");
+        Assert.Equal("synthetic-plain", await SecretAsync("homepage.qbittorrent.password"));
+    }
+
+    [Fact]
+    public async Task Unknown_keys_go_to_the_unmapped_bag_and_secret_looking_ones_to_the_secret_store()
+    {
+        using var client = await SignedInAsync(GroupLevels.Admin);
+
+        var result = await PutAsync(client, "/api/v2/config", new
+        {
+            sonarrURL = "https://sonarr.example.test",
+            homepageSonarrEnabled = "true",
+            sonarrNote = (string?)null,
+            dbLocation = @"data\db",
+            radarrToken = "synthetic-radarr",
+            nested = new { inner = 1 },
+        });
+
+        result.AssertSuccess("Config items updated");
+        using var bag = JsonDocument.Parse((await SectionAsync(SettingsMap.UnmappedSection))!);
+        Assert.Equal("https://sonarr.example.test", bag.RootElement.GetProperty("sonarrURL").GetString());
+        Assert.True(bag.RootElement.GetProperty("homepageSonarrEnabled").GetBoolean());
+        Assert.Equal(string.Empty, bag.RootElement.GetProperty("sonarrNote").GetString());
+        Assert.Equal("/data/db/", bag.RootElement.GetProperty("dbLocation").GetString());
+        Assert.Equal(1, bag.RootElement.GetProperty("nested").GetProperty("inner").GetInt32());
+        Assert.False(bag.RootElement.TryGetProperty("radarrToken", out _));
+        Assert.Equal("synthetic-radarr", await SecretAsync(SettingsMap.UnmappedSecretName("radarrToken")));
+
+        var config = (await GetAsync(client, "/api/v2/config")).Data;
+        Assert.Equal("https://sonarr.example.test", config.GetProperty("sonarrURL").GetString());
+        Assert.Equal(Masked, config.GetProperty("radarrToken").GetString());
+    }
+
+    [Fact]
+    public async Task Directory_keys_map_to_the_ldap_section()
+    {
+        using var client = await SignedInAsync(GroupLevels.Admin);
+
+        (await PutAsync(client, "/api/v2/config", new { authBackend = "ldap", authType = "both", ldapType = "2", authBackendHost = "ldaps://dc.example.test" }))
+            .AssertSuccess("Config items updated");
+
+        var ldap = await WithScopeAsync(s => s.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, Cancel));
+        Assert.Equal((true, "both", "openLdap"), (ldap.Enabled, ldap.Mode, ldap.DirectoryType));
+        Assert.Equal(["ldaps://dc.example.test"], ldap.Hosts);
+        var config = (await GetAsync(client, "/api/v2/config")).Data;
+        Assert.Equal(("ldap", "2"), (config.GetProperty("authBackend").GetString(), config.GetProperty("ldapType").GetString()));
+
+        (await PutAsync(client, "/api/v2/config", new { authBackend = "plex" })).AssertSuccess("Config items updated");
+        Assert.False((await WithScopeAsync(s => s.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, Cancel))).Enabled);
+        Assert.Equal("plex", (await GetAsync(client, "/api/v2/config/authBackend")).Data.GetString());
+        (await PutAsync(client, "/api/v2/config", new { ldapType = "9" })).AssertError(HttpStatusCode.UnprocessableEntity, "ldapType is invalid");
+    }
+
+    [Fact]
+    public async Task Bad_requests_are_refused_without_writing_anything()
+    {
+        using var client = await SignedInAsync(GroupLevels.Admin);
+        var before = await SectionAsync("signin");
+
+        (await PutAsync(client, "/api/v2/config", new { })).AssertError(HttpStatusCode.Conflict, "No data submitted");
+        (await PutAsync(client, "/api/v2/config", new { FORMKEY = "x" })).AssertError(HttpStatusCode.Conflict, "No data submitted");
+        (await PutAsync(client, "/api/v2/config", new { rememberMe = true, loginAttempts = "lots" })).AssertError(HttpStatusCode.UnprocessableEntity, "loginAttempts is invalid");
+        (await PutAsync(client, "/api/v2/config", new { oidcGroupMappings = """{"x":"admin"}""" })).AssertError(HttpStatusCode.UnprocessableEntity, "oidcGroupMappings is invalid");
+        (await PutAsync(client, "/api/v2/config", new { oidcEntraClientSecretExpires = "soon" })).AssertError(HttpStatusCode.UnprocessableEntity, "oidcEntraClientSecretExpires is invalid");
+        (await PutAsync(client, "/api/v2/config", new { organizrHash = "synthetic-new-hash" })).AssertError(HttpStatusCode.UnprocessableEntity, "organizrHash can't be changed");
+        (await PutAsync(client, "/api/v2/config", new { uuid = "00000000-0000-0000-0000-000000000000" })).AssertError(HttpStatusCode.UnprocessableEntity, "uuid can't be changed");
+        (await PutAsync(client, "/api/v2/config", new { organizrAPI = "short" })).AssertError(HttpStatusCode.UnprocessableEntity, "organizrAPI is invalid");
+
+        Assert.Equal(before, await SectionAsync("signin"));
+    }
+
+    [Fact]
+    public async Task Co_admins_change_appearance_but_not_trust_settings_or_secrets()
+    {
+        using var client = await SignedInAsync(GroupLevels.CoAdmin);
+        var title = Unique("Portal");
+
+        (await PutAsync(client, "/api/v2/config", new { title, loginResetText = "Forgot?", homepageBookmarksEnabled = true })).AssertSuccess("Config items updated");
+        Assert.Equal(title, (await GetAsync(client, "/api/v2/config/title")).Data.GetString());
+
+        foreach (var forbidden in new object[] { new { title = "x", authType = "both" }, new { plexToken = "synthetic" }, new { plexURL = "https://evil.example.test" }, new { someUnknownKey = "x" } })
+        {
+            (await PutAsync(client, "/api/v2/config", forbidden)).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        }
+
+        Assert.Equal(title, (await GetAsync(client, "/api/v2/config/title")).Data.GetString());
+    }
+
+    [Theory]
+    [InlineData("Origin", "https://evil.example")]
+    [InlineData("Sec-Fetch-Site", "cross-site")]
+    public async Task A_cross_site_browser_put_is_refused(string header, string value)
+    {
+        using var client = await SignedInAsync(GroupLevels.Admin);
+        var title = Unique("Csrf");
+        var request = new HttpRequestMessage(HttpMethod.Put, new Uri("/api/v2/config", UriKind.Relative)) { Content = JsonContent.Create(new { title }) };
+        request.Headers.Add(header, value);
+
+        (await SendAsync(client, request)).AssertError(HttpStatusCode.Unauthorized, "Not authorized for current Route: /api/v2/config");
+
+        var stored = (await GetAsync(client, "/api/v2/config")).Data;
+        Assert.False(stored.TryGetProperty("title", out var current) && current.GetString() == title);
+        var sameOrigin = new HttpRequestMessage(HttpMethod.Put, new Uri("/api/v2/config", UriKind.Relative)) { Content = JsonContent.Create(new { title }) };
+        sameOrigin.Headers.Add("Origin", "http://localhost");
+        (await SendAsync(client, sameOrigin)).AssertSuccess("Config items updated");
+    }
+
+    [Fact]
+    public void Every_mapped_default_survives_a_round_trip_through_the_map()
+    {
+        foreach (var rule in SettingsMap.Settings.Where(r => r.Default is not null))
+        {
+            var stored = SettingsMap.ToSetting(rule, rule.Default, out var valid);
+            var again = SettingsMap.ToSetting(rule, ConfigUpdate.Raw(SettingsMap.ToConfigValue(rule, stored)), out var validAgain);
+
+            Assert.True(valid && validAgain, rule.Key);
+            Assert.Equal(stored.ToJsonString(), again.ToJsonString());
+        }
+    }
+}

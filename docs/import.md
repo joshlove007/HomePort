@@ -415,3 +415,31 @@ Every other config key (Later features, `configVersion`, `dbLocation`, other wid
 verbatim in the settings section `unmapped`, nested arrays as JSON objects, so nothing is lost and later features
 can pick their keys up. Secrets never go there; they're stored as `unmapped.<key>` secrets instead, or dropped with
 a warning when secrets are skipped.
+
+## The config API
+
+HomePort has no `config.php`, but scripts that call Organizr's `/api/v2/config` routes keep working: they read and
+write through the same mapping as the importer (`SettingsMap`), in reverse. See [spec/api/settings.md](spec/api/settings.md).
+
+- `GET /api/v2/config` returns every key above (a mapped setting nobody saved reads as Organizr's default), the homepage
+  widget keys, the unmapped bag, the secrets and Organizr's defaults for the keys `/api/v2/launch` reports. `authBackend`
+  reads `ldap` while the `ldap` section is enabled, and `ldapType` comes from `directoryType`.
+  `/config/{item}` and `/config/search/{term}` read the same.
+- **Every secret reads `***Secure***`** when one is stored and empty when not. Organizr returns its ciphertext and
+  API tokens in clear; HomePort never sends a secret back (a deliberate divergence).
+- `PUT /api/v2/config` writes each key where the tables above say. `***Secure***` leaves a secret as it is and `""`
+  clears it, so a script can read the config and save it back. Password keys go to the secret store as sent; they are
+  never encrypted Organizr's way. Any other key goes to the unmapped bag, or to the secret store as `unmapped.<key>`
+  when it looks like a secret. Values are normalised as Organizr does (`null` is `""`, `"true"`/`"false"` are booleans,
+  `dbLocation`/`logLocation` get forward slashes and a trailing `/`).
+- Where HomePort is stricter than Organizr: a value that isn't what the setting holds (a flag, a whole number, group
+  mappings to group ids) is refused with 422 and nothing is saved; `organizrHash` and `uuid` can't be changed (sending
+  them back unchanged is fine); `organizrAPI` must be 20 letters and digits or empty; a client secret expiry such as
+  `oidcEntraClientSecretExpires` is stored as `YYYY-MM-DD`. A browser may only send the PUT from HomePort's own
+  pages. Admins and the API key may write every key; Co-Admins only the portal's look (`title`, `unsortedTabs`,
+  `sandbox`, ...), bookmarks and speedtest settings, the homepage widget keys, the sign-in page's wording and the SSO
+  auto-redirect. Every change is in the audit log as `config.update`, with key names only.
+- Josh's NAS rotation script works as it did: `PUT /api/v2/config` with the API key and
+  `{"oidcEntraClientSecret": "...", "oidcEntraClientSecretExpires": "YYYY-MM-DD"}` replaces the secret
+  `oidc.entra.clientSecret` and the expiry the admin warnings read. A client secret file set on the provider still wins
+  over the stored secret.
