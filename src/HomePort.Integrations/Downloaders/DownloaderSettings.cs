@@ -1,0 +1,36 @@
+namespace HomePort.Integrations.Downloaders;
+
+/// <summary>
+/// What every download client widget's settings have (SABnzbd, NZBGet, Transmission, Deluge): where the app is, how
+/// its certificate is checked, how often the card refreshes and whether it's titled "Downloaders". Each app's class
+/// adds its own options; credentials are secrets, never stored here.
+/// </summary>
+public abstract class DownloaderSettings
+{
+    public string Url { get; set; } = string.Empty;
+
+    /// <summary>Show the list in one "Downloaders" card with other download clients.</summary>
+    public bool Combine { get; set; }
+
+    public bool DisableCertCheck { get; set; }
+
+    public bool UseCustomCertificate { get; set; }
+
+    public int RefreshMs { get; set; } = 60_000;
+
+    /// <summary>
+    /// Where the app is and how to reach it; null when the URL is empty or not a usable http(s) URL. Requests get the
+    /// shared fixed timeout (<see cref="IntegrationHttp.DefaultTimeout"/>).
+    /// </summary>
+    public virtual IntegrationServer? Server() => IntegrationServer.Create(Url, DisableCertCheck, UseCustomCertificate);
+}
+
+/// <summary>The options of the torrent clients (Transmission, Deluge).</summary>
+public abstract class TorrentClientSettings : DownloaderSettings
+{
+    /// <summary>Leave out torrents that are seeding.</summary>
+    public bool HideSeeding { get; set; }
+
+    /// <summary>Leave out finished torrents that are stopped or paused.</summary>
+    public bool HideCompleted { get; set; }
+}

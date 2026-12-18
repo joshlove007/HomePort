@@ -149,6 +149,7 @@ Mapped config keys are stored as JSON settings sections (camelCase properties, r
 missing from `config.php` gets Organizr's default (settings.md), so each section holds what Organizr actually ran
 with. The importer only sets the properties below and keeps any other property already in a section. Booleans and
 numbers stored as strings (`'1'`, `'true'`, `'7'`) are normalised.
+
 #### `ldap`
 
 | Property | Type | From | Organizr default |
@@ -345,6 +346,57 @@ directory with a publicly trusted certificate needs no upload. With one uploaded
 | `socksEnabled` | bool | `qBittorrentSocksEnabled` | `false` |
 | `socksGroupId` | int | `qBittorrentSocksAuth` | `999` |
 
+#### `homepage.sabnzbd`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `sabnzbdURL` (a comma-separated list is kept as is; the widget uses the first URL and the first API key) | empty |
+| `combine` | bool | `sabnzbdCombine` | `false` |
+| `disableCertCheck` | bool | `sabnzbdDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `sabnzbdUseCustomCertificate` | `false` |
+| `refreshMs` | int | `sabnzbdRefresh` | `60000` |
+| `socksEnabled` | bool | `sabnzbdSocksEnabled` | `false` |
+| `socksGroupId` | int | `sabnzbdSocksAuth` | `999` |
+
+#### `homepage.nzbget`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `nzbgetURL` | empty |
+| `username` | string | `nzbgetUsername` | empty |
+| `combine` | bool | `nzbgetCombine` | `false` |
+| `disableCertCheck` | bool | `nzbgetDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `nzbgetUseCustomCertificate` | `true` |
+| `refreshMs` | int | `nzbgetRefresh` | `60000` |
+| `socksEnabled` | bool | `nzbgetSocksEnabled` | `false` |
+| `socksGroupId` | int | `nzbgetSocksAuth` | `999` |
+
+#### `homepage.transmission`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `transmissionURL` | empty |
+| `username` | string | `transmissionUsername` | empty |
+| `hideSeeding` | bool | `transmissionHideSeeding` | `false` |
+| `hideCompleted` | bool | `transmissionHideCompleted` | `false` |
+| `combine` | bool | `transmissionCombine` | `false` |
+| `disableCertCheck` | bool | `transmissionDisableCertCheck` | `true` |
+| `useCustomCertificate` | bool | `transmissionUseCustomCertificate` | `false` |
+| `refreshMs` | int | `transmissionRefresh` | `60000` |
+
+#### `homepage.deluge`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `delugeURL` | empty |
+| `hideSeeding` | bool | `delugeHideSeeding` | `false` |
+| `hideCompleted` | bool | `delugeHideCompleted` | `false` |
+| `hideStatus` | bool | `delugeHideStatus` | `true` |
+| `combine` | bool | `delugeCombine` | `false` |
+| `disableCertCheck` | bool | `delugeDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `delugeUseCustomCertificate` | `false` |
+| `refreshMs` | int | `delugeRefresh` | `60000` |
+
 #### `homepage.tautulli`
 
 | Property | Type | From | Organizr default |
@@ -374,6 +426,7 @@ directory with a publicly trusted certificate needs no upload. With one uploaded
 The same connection gives the Plex card's now playing Tautulli's friendly names when `homepage.plex`
 `useCustomStreamNames` is on. HomePort keeps them in memory (ten minutes) instead of writing
 `homepageCustomStreamNames`, which stays in the unmapped bag as imported.
+
 #### `homepage.uptimekuma`
 
 | Property | Type | From | Organizr default |
@@ -525,6 +578,10 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `speedtest` | `homepageSpeedtestEnabled` | `homepageSpeedtestAuth` | `homepageOrderSpeedtest` (24) |
 | `unifi` | `homepageUnifiEnabled` | `homepageUnifiAuth` | `homepageOrderunifi` (19) |
 | `qbittorrent` | `homepageqBittorrentEnabled` | `homepageqBittorrentAuth` | `homepageOrderqBittorrent` (4) |
+| `sabnzbd` | `homepageSabnzbdEnabled` | `homepageSabnzbdAuth` | `homepageOrdersabnzbd` (7) |
+| `nzbget` | `homepageNzbgetEnabled` | `homepageNzbgetAuth` | `homepageOrdernzbget` (6) |
+| `transmission` | `homepageTransmissionEnabled` | `homepageTransmissionAuth` | `homepageOrdertransmission` (3) |
+| `deluge` | `homepageDelugeEnabled` | `homepageDelugeAuth` | `homepageOrderdeluge` (5) |
 | `tautulli` | `homepageTautulliEnabled` | `homepageTautulliAuth` | `homepageOrdertautulli` (21) |
 | `pihole` | `homepagePiholeEnabled` | `homepagePiholeAuth` | `homepageOrderPihole` (20) |
 | `adguard` | `homepageAdGuardEnabled` | `homepageAdGuardAuth` | `homepageOrderAdguard` (42) |
@@ -554,6 +611,10 @@ secrets are skipped).
 | `homepage.plex.machineId` | `plexID` |
 | `homepage.unifi.password` | `unifiPassword` |
 | `homepage.qbittorrent.password` | `qBittorrentPassword` |
+| `homepage.sabnzbd.apiKey` | `sabnzbdToken` |
+| `homepage.nzbget.password` | `nzbgetPassword` |
+| `homepage.transmission.password` | `transmissionPassword` |
+| `homepage.deluge.password` | `delugePassword` |
 | `homepage.tautulli.apiKey` | `tautulliApikey` |
 | `homepage.uptimekuma.apiKey` | `uptimeKumaToken` |
 | `homepage.healthchecks.apiKey` | `healthChecksToken` (comma-separated, one key per URL) |
@@ -606,12 +667,14 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).
   Like the settings pages, a stored credential only follows its app's URL while the URL stays the same and the
   certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `tautulliURL`, `piholeURL`,
-  `adguardURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL` or `healthChecksURL` (any URL in its list)
-  (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA) needs
+  `adguardURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL` or `healthChecksURL` (any URL in its list) (or
+  loosening a check: turning it off, or moving from the system's roots to the uploaded CA) needs
   `qBittorrentPassword`, `unifiPassword`, `plexToken`, `tautulliApikey`, `piholeToken`, `adGuardPassword`,
-  `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken` and `healthChecksToken`
-  (whichever are stored) sent again or cleared in the same request,
-  else it's refused with 422, for Admins and the API key too. A URL counts as unchanged only when the app's client
+  `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken` and `healthChecksToken` (whichever
+  are stored) sent again or cleared in the same request,
+  else it's refused with 422, for Admins and the API key too. The download clients follow the same rule: `sabnzbdURL`
+  with `sabnzbdToken`, `nzbgetURL` with `nzbgetPassword`, `transmissionURL` with `transmissionPassword` and
+  `delugeURL` with `delugePassword`. A URL counts as unchanged only when the app's client
   reaches the same address with it: the homepage widgets ignore spaces and trailing slashes (a `piholeURL` list with
   several Pi-holes must stay exactly the same text), Jellyfin and Seerr don't
   (`/media server/` and `/mediaserver/`, or `/seerr/` and `/seerr//`, are different). Turning a check back on, even

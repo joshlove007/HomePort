@@ -1,0 +1,86 @@
+@* The download client cards' shared markup (SABnzbd, NZBGet, Transmission, Deluge), filled in by homepage.js from
+   DownloaderView's JSON; it looks like the qBittorrent card. The buttons are only shown to those who may pause the
+   queue, and js/widgets/downloaders.js sends them. *@
+@using HomePort.Web.Homepage.Widgets.Downloaders
+<link rel="stylesheet" href="@Assets["css/widgets/downloaders.css"]" />
+<div class="hp-widget-wide hp-dl">
+    <header class="hp-dl-head">
+        <h2 class="hp-widget-title" data-hp-text="title">@Title</h2>
+        <p class="hp-dl-speeds" data-hp-show="ok" hidden>
+            <span data-hp-show="download"><span aria-hidden="true">↓</span><span class="hp-visually-hidden">Download</span> <span data-hp-text="download"></span></span>
+            <span data-hp-show="upload"><span aria-hidden="true">↑</span><span class="hp-visually-hidden">Upload</span> <span data-hp-text="upload"></span></span>
+        </p>
+    </header>
+    <p class="hp-muted hp-dl-summary">
+        <span data-hp-text="summary" data-hp-show="summary" hidden></span>
+        <strong class="hp-dl-paused" data-hp-show="paused" data-dl-paused hidden>Queue paused</strong>
+    </p>
+    @if (CanPause)
+    {
+        <p class="hp-dl-actions">
+            <button type="button" class="hp-dl-button" data-dl-action="pause" data-hp-show="canPause" hidden>Pause queue</button>
+            <button type="button" class="hp-dl-button" data-dl-action="resume" data-hp-show="canResume" hidden>Resume queue</button>
+        </p>
+        <p class="hp-widget-error" data-dl-message role="status" hidden></p>
+    }
+    <p class="hp-widget-error" data-hp-text="problem" data-hp-show="problem" role="status" hidden></p>
+
+    <ul class="hp-dl-list" data-hp-list="items" aria-label="@($"{Title} queue")">
+        <template>
+            <li class="hp-dl-item" data-hp-class="hp-dl-error:error; hp-dl-paused-item:paused; hp-dl-done:done">
+                <div class="hp-dl-row">
+                    <span class="hp-dl-name" data-hp-text="name" data-hp-attr="title:name"></span>
+                    <span class="hp-dl-percent" data-hp-text="percentText"></span>
+                </div>
+                <div class="hp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" data-hp-attr="aria-label:name; aria-valuenow:percent; aria-valuetext:percentText">
+                    <span data-hp-percent="percent"></span>
+                </div>
+                <div class="hp-dl-meta">
+                    <span class="hp-dl-state" data-hp-text="state" data-hp-show="state"></span>
+                    <span data-hp-show="down"><span aria-hidden="true">↓</span><span class="hp-visually-hidden">Download</span> <span data-hp-text="down"></span></span>
+                    <span data-hp-show="up"><span aria-hidden="true">↑</span><span class="hp-visually-hidden">Upload</span> <span data-hp-text="up"></span></span>
+                    <span data-hp-show="eta">ETA <span data-hp-text="eta"></span></span>
+                    <span data-hp-text="size" data-hp-show="size"></span>
+                    <span data-hp-show="ratio">Ratio <span data-hp-text="ratio"></span></span>
+                    <span class="hp-dl-category" data-hp-text="category" data-hp-show="category"></span>
+                </div>
+            </li>
+        </template>
+    </ul>
+    <p class="hp-muted" data-hp-text="more" data-hp-show="more" hidden></p>
+    <p class="hp-muted" data-hp-show="empty" hidden>Nothing in the queue.</p>
+
+    @if (HasHistory)
+    {
+        <section class="hp-dl-history" data-hp-show="history" hidden>
+            <h3 class="hp-dl-subtitle">Recently finished</h3>
+            <ul class="hp-dl-history-list" data-hp-list="history" aria-label="@($"{Title} history")">
+                <template>
+                    <li class="hp-dl-history-item" data-hp-class="hp-dl-error:failed">
+                        <span class="hp-dl-name" data-hp-text="name" data-hp-attr="title:name"></span>
+                        <span class="hp-dl-meta">
+                            <span class="hp-dl-state" data-hp-text="state"></span>
+                            <span data-hp-text="size" data-hp-show="size"></span>
+                            <span data-hp-datetime="completed" data-hp-show="completed"></span>
+                        </span>
+                    </li>
+                </template>
+            </ul>
+        </section>
+    }
+</div>
+
+@code {
+    /// <summary>The app's name, shown until the data arrives.</summary>
+    [Parameter]
+    [EditorRequired]
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>Whether the app keeps a history the card shows (SABnzbd, NZBGet).</summary>
+    [Parameter]
+    public bool HasHistory { get; set; }
+
+    /// <summary>Whether the card has pause and resume buttons (SABnzbd).</summary>
+    [Parameter]
+    public bool CanPause { get; set; }
+}
