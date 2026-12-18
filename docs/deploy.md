@@ -332,16 +332,26 @@ running untouched until then, and going back is one switch.
       allow-list forms of the route depend on).
    4. **DSM rule:** set the destination to `HTTP` / `localhost` / `8090`. HomePort's port is published on
       `127.0.0.1` only, so the NAS's LAN address or another host name won't reach it. Make sure the rule has the
-      WebSocket custom header. Remove or keep the test rule as you like.
+      WebSocket custom header. Keep the test rule until the switch has succeeded; the rollback uses it.
    5. Everyone signs in once (unless sessions were imported). Gated apps send people to the portal to do that.
-7. **Afterwards:** remove the test host's redirect URI from the Entra app registration and the test reverse proxy
-   rule; keep Organizr stopped but in place for a while.
+7. **Afterwards**, once the switch has succeeded: remove the test host's redirect URI from the Entra app registration
+   and the test reverse proxy rule; keep Organizr stopped but in place for a while.
 
 **Rollback:** set the `homepage.josh-nas.com` rule's destination back to the protocol, hostname and port you wrote
 down (all three, not just the port), and the gate's upstream back to Organizr, then restart the gate. If HomePort
-keeps running for another try on the test host, set `HOMEPORT_COOKIE_DOMAIN` empty again and
-`sudo docker compose up -d`, so it stops writing over Organizr's cookie. Nothing was changed in Organizr. People sign
-in to Organizr again (HomePort wrote over its cookie). HomePort's data stays in `/config` for the next attempt.
+keeps running for another try on the test host, put both settings in `.env` back together, then
+`sudo docker compose up -d`:
+
+```text
+HOMEPORT_PUBLIC_URL=https://homeport-test.josh-nas.com
+HOMEPORT_COOKIE_DOMAIN=
+```
+
+The empty cookie domain stops HomePort writing over Organizr's cookie, and the public URL matters because single
+sign-on builds its redirect URI from it: left on the production name, Entra sign-in on the test host would send
+people back to Organizr. That's also why the test host's redirect URI stays registered in Entra (and the test
+reverse proxy rule stays in place) until the switch has succeeded. Nothing was changed in Organizr. People sign in
+to Organizr again (HomePort wrote over its cookie). HomePort's data stays in `/config` for the next attempt.
 
 ## 9. Single sign-on redirect URIs
 
@@ -356,8 +366,9 @@ Organizr used. For Synology it's `.../api/v2/oidc/synology/callback`. HomePort's
 (*Admin > Single sign-on > provider*, "Redirect URI to register at the provider").
 
 For the side-by-side test, add `https://homeport-test.josh-nas.com/api/v2/oidc/entra/callback` as a second redirect
-URI in the Entra admin center (App registrations > your app > Authentication > Web > Redirect URIs) and remove it
-after the switch. The production URI stays registered the whole time, so Organizr keeps working.
+URI in the Entra admin center (App registrations > your app > Authentication > Web > Redirect URIs). Keep it until the
+switch has succeeded (a rollback goes back to the test host), then remove it. The production URI stays registered the
+whole time, so Organizr keeps working.
 
 ## 10. Backups
 
