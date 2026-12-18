@@ -5,7 +5,7 @@ How to build, run and test HomePort, and the conventions every feature follows. 
 
 ## Build, run, test
 
-Requires the .NET 11 SDK (see `global.json`). Docker is only needed for the image and the parity tests.
+Requires the .NET 11 SDK (see `global.json`). Docker is only needed for the image, the parity tests and the LDAP TLS tests.
 
 ```bash
 dotnet build HomePort.slnx -c Release          # TreatWarningsAsErrors is on: a warning fails the build
@@ -21,6 +21,18 @@ Docker image:
 docker build -f docker/Dockerfile -t homeport:dev .
 docker run --rm -p 18092:8080 -v homeport-config:/config homeport:dev
 ```
+
+LDAP over TLS against a real (throwaway) OpenLDAP container, with a CA made up for the run: opt-in, since it needs
+Docker (`LdapTlsTests`, skipped otherwise). It exercises whichever platform runs it: the managed certificate check on
+Windows, OpenLDAP's check on Linux.
+
+```bash
+HOMEPORT_LDAP_TLS=1 dotnet test --project tests/HomePort.Tests -c Release
+```
+
+When the tests themselves run in a container (Docker socket mounted), the server's published ports aren't reachable
+on `localhost`; put both containers on one network and set `HOMEPORT_LDAP_TLS_NETWORK=<network>`, and the server is
+reached by its container name instead.
 
 ### Bootstrap settings
 
