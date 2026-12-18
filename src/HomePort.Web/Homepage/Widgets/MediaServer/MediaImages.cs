@@ -1,6 +1,4 @@
-using HomePort.Data;
 using HomePort.Integrations.MediaServer;
-using HomePort.Integrations.Plex;
 
 namespace HomePort.Web.Homepage.Widgets.MediaServer;
 
@@ -35,25 +33,21 @@ internal static class MediaImages
             return null;
         }
 
-        var source = MediaSource.Open(app, context.Services, snapshot.Settings, snapshot.Connection, snapshot.Shared);
+        var source = MediaSource.Open(app, context.Services, snapshot);
         return await source.ShowsAsync(request.Image, context.Aborted) ? source : null;
     }
 
     /// <summary>The settings and the connection this image request uses, read once (in one snapshot) and kept for the request.</summary>
-    private static async Task<Snapshot> SnapshotAsync(MediaServerApp app, HomepageWidgetContext context)
+    private static async Task<MediaSaved> SnapshotAsync(MediaServerApp app, HomepageWidgetContext context)
     {
         var key = $"HomePort.MediaImages.{app.Type}";
-        if (context.Http.Items.TryGetValue(key, out var kept) && kept is Snapshot snapshot)
+        if (context.Http.Items.TryGetValue(key, out var kept) && kept is MediaSaved snapshot)
         {
             return snapshot;
         }
 
-        var (settings, connection) = await app.ReadAsync(context.Services, context.Aborted);
-        var shared = await context.Services.GetRequiredService<SettingsStore>().GetAsync<PlexSettings>(PlexSettings.Section, context.Aborted);
-        snapshot = new Snapshot(settings, connection, shared);
+        snapshot = await app.ReadAsync(context.Services, context.Aborted);
         context.Http.Items[key] = snapshot;
         return snapshot;
     }
-
-    private sealed record Snapshot(MediaServerWidgetSettings Settings, MediaConnection Connection, PlexSettings Shared);
 }
