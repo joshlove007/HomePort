@@ -44,6 +44,10 @@ public sealed class AuditTests
     [InlineData("{\"client_secret\": \"cl1ent-s3cret\"}", "cl1ent-s3cret")]
     [InlineData("Cookie: session=abcdef1", "abcdef1")]
     [InlineData("https://admin:pa55word@nas.example.test/", "pa55word")]
+    [InlineData("https://:pa55word@nas.example.test/", "pa55word")]
+    [InlineData("Cookie: theme=dark; sid=a8L0p9", "a8L0p9")]
+    [InlineData("Cookie: theme=dark; sid=a8L0p9", "theme=dark")]
+    [InlineData("upstream said Set-Cookie: sid=x9Q; Path=/; HttpOnly", "x9Q")]
     [InlineData("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl", "c2lnbmF0dXJl")]
     [InlineData("key 0123456789abcdef0123456789abcdef", "0123456789abcdef")]
     [InlineData("3f2b8c1e-7d4a-4e5f-9a6b-1c2d3e4f5a6b", "7d4a-4e5f")]
@@ -144,9 +148,9 @@ public sealed class AuditTests
 
         foreach (var name in new[] { "BOB", "nobody" })
         {
-            var plan = await factory.QueryAsync(db => PlanAsync(db, AuditFilter.Create(null, null, name, null, AuditResult.Any)));
+            var plan = await factory.QueryAsync(async db => await PlanAsync(db, await AuditFilter.Create(null, null, name, null, AuditResult.Any).ApplyAsync(db, Cancel)));
 
-            Assert.DoesNotContain(plan, step => step.StartsWith("SCAN AuditLog", StringComparison.Ordinal));
+            Assert.DoesNotContain(plan, step => step.StartsWith("SCAN ", StringComparison.Ordinal));
             Assert.Contains(plan, step => step.Contains("IX_AuditLog_Username_Time", StringComparison.Ordinal));
             if (name == "BOB")
             {
@@ -155,9 +159,21 @@ public sealed class AuditTests
         }
     }
 
-    private static async Task<List<string>> PlanAsync(HomePortDb db, AuditFilter filter)
+    [Fact]
+    public async Task Prune_batches_seek_the_time_index_in_its_own_order()
     {
-        await using var command = (await filter.ApplyAsync(db, Cancel)).CreateDbCommand();
+        using var factory = new HomePortFactory();
+
+        var plan = await factory.QueryAsync(db => PlanAsync(db, AuditRetention.PruneBatch(db, Now)));
+
+        Assert.True(plan.Any(step => step.StartsWith("SEARCH ", StringComparison.Ordinal) && step.Contains("IX_AuditLog_Time (Time<?)", StringComparison.Ordinal)), string.Join(" | ", plan));
+        Assert.DoesNotContain(plan, step => step.StartsWith("SCAN ", StringComparison.Ordinal));
+        Assert.DoesNotContain(plan, step => step.Contains("TEMP B-TREE", StringComparison.Ordinal));
+    }
+
+    private static async Task<List<string>> PlanAsync(HomePortDb db, IQueryable<AuditEntry> query)
+    {
+        await using var command = query.CreateDbCommand();
         command.CommandText = "EXPLAIN QUERY PLAN " + command.CommandText;
         await db.Database.OpenConnectionAsync(Cancel);
         var steps = new List<string>();

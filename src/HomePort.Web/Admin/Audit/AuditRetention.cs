@@ -52,7 +52,7 @@ internal sealed partial class AuditRetention(IServiceScopeFactory scopes, TimePr
         int deleted;
         do
         {
-            deleted = await db.AuditLog.Where(a => a.Time < cutoff).OrderBy(a => a.Id).Take(BatchSize).ExecuteDeleteAsync(cancellationToken);
+            deleted = await PruneBatch(db, cutoff).ExecuteDeleteAsync(cancellationToken);
             total += deleted;
         }
         while (deleted == BatchSize);
@@ -65,6 +65,13 @@ internal sealed partial class AuditRetention(IServiceScopeFactory scopes, TimePr
 
         return total;
     }
+
+    /// <summary>
+    /// The next batch to delete, oldest first. Ordered by Time then Id (the index's own order: SQLite stores the row id
+    /// after Time in IX_AuditLog_Time), so the cutoff and limit are a seek on that index, not a scan and a sort.
+    /// </summary>
+    internal static IQueryable<AuditEntry> PruneBatch(HomePortDb db, DateTime cutoff) =>
+        db.AuditLog.Where(a => a.Time < cutoff).OrderBy(a => a.Time).ThenBy(a => a.Id).Take(BatchSize);
 
     /// <summary>Changes the retention period. Admins only: a co-admin could otherwise erase the record of what they did.</summary>
     internal static async Task<AdminError?> SetDaysAsync(HomePortDb db, CurrentUser caller, int days, TimeProvider time, CancellationToken cancellationToken)

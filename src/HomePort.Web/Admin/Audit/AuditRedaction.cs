@@ -18,6 +18,7 @@ internal static partial class AuditRedaction
         }
 
         text = UrlCredentials().Replace(text, "://" + Mask + "@");
+        text = CookieHeader().Replace(text, match => match.Groups["name"].Value + match.Groups["separator"].Value + Mask);
         // Before the named values: in "Authorization: Bearer <token>" that rule would only take the word "Bearer".
         text = Bearer().Replace(text, match => match.Groups["scheme"].Value + " " + Mask);
         text = NamedValue().Replace(text, match => match.Groups["name"].Value + match.Groups["separator"].Value + Mask);
@@ -27,9 +28,13 @@ internal static partial class AuditRedaction
 
     public static bool LooksSecret(string? text) => !string.IsNullOrEmpty(text) && Redact(text) != text;
 
-    // https://user:password@host
-    [GeneratedRegex(@"://[^/\s:@]+:[^/\s@]+@", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    // https://user:password@host, also with no user name (https://:password@host)
+    [GeneratedRegex(@"://[^/\s:@]*:[^/\s@]+@", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex UrlCredentials();
+
+    // Cookie: and Set-Cookie: headers carry several pairs, any of them a session, so everything to the end of the line goes.
+    [GeneratedRegex(@"\b(?<name>(?:set-)?cookie)(?<separator>\s*:\s*).*", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex CookieHeader();
 
     // password=..., token: ..., X-Api-Key: ..., ?apikey=...&, {"password":"..."}, Authorization: Basic ...
     // A quote around the name only counts as a JSON key ("password":), never a lone quote ('Auth': is a tab name).
