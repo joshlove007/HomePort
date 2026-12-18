@@ -95,7 +95,7 @@ Four source projects is the most it should need. A feature that is only a page a
 | --- | --- | --- |
 | Auth check | An extra HTTP sub-request to the portal for every request, including every image and script | In-process: the session cookie is checked in memory, no extra hop |
 | Rules | A generated config file, a script and a reload | Edited in HomePort's admin UI with the same users and groups, applied instantly |
-| After sign-in | Redirect to the homepage, the original URL is lost | Returns you to the page you asked for |
+| After sign-in | Possible with extra config (today's gate just sends you to the homepage) | Returns you to the page you asked for by default |
 | Logging | nginx access log, separate from users | Audit log with the HomePort user name for every gated host |
 | Moving parts | One more container and config to secure and update | None extra |
 | Maturity and raw speed | Battle-tested, best for heavy static/streaming traffic | Microsoft-maintained and production-grade (WebSockets, streaming, uploads), but newer here |
