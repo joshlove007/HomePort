@@ -1,0 +1,48 @@
+using HomePort.Data;
+using HomePort.Integrations;
+using HomePort.Integrations.Plex;
+
+namespace HomePort.Web.Homepage.Widgets.Plex;
+
+/// <summary>The Plex card's hooks: its data, its setup check, its routes and its artwork.</summary>
+public sealed partial class PlexWidget
+{
+    public const string Type = "plex";
+
+    public const string SettingsPagePath = "/admin/homepage/plex";
+
+    public override async Task<object?> LoadAsync(HomepageWidgetContext context) => await PlexEndpoints.CardAsync(context);
+
+    /// <summary>Organizr's not_empty check: <c>plexURL</c>, <c>plexToken</c>, <c>plexID</c>.</summary>
+    public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context)
+    {
+        var settings = await context.GetSettingsAsync<PlexSettings>();
+        var secrets = context.Services.GetRequiredService<SecretStore>();
+        return IntegrationServer.Create(settings.Url) is null ? "plexURL"
+            : string.IsNullOrEmpty(await secrets.GetAsync(PlexSettings.TokenSecret, context.Aborted)) ? "plexToken"
+            : string.IsNullOrEmpty(await secrets.GetAsync(PlexSettings.MachineIdSecret, context.Aborted)) ? "plexID"
+            : null;
+    }
+
+    public override void AddServices(WebApplicationBuilder builder) => builder.Services.AddIntegrationClient(PlexSource.ClientName);
+
+    public override void MapEndpoints(IEndpointRouteBuilder app) => PlexEndpoints.MapHomePort(app);
+
+    public override void MapCompat(RouteGroupBuilder api) => PlexEndpoints.MapCompat(api);
+
+    /// <summary>
+    /// Artwork from the configured server only: <c>img</c> must be one of Plex's own artwork paths, and the caller must
+    /// be allowed at least one of the card's blocks. The token is added here, on the server.
+    /// </summary>
+    public override async Task<byte[]?> LoadImageAsync(HomepageImageRequest request, HomepageWidgetContext context)
+    {
+        var settings = await context.GetSettingsAsync<PlexSettings>();
+        if (!PlexClient.IsImagePath(request.Image) || !PlexAccess.AllowsAny(settings, context.CallerGroupId))
+        {
+            return null;
+        }
+
+        var source = await PlexSource.OpenAsync(context.Services, settings, 0, context.Aborted);
+        return await source.Client.GetPhotoAsync(source.Token, request.Image, request.Width, request.Height, context.Aborted);
+    }
+}
