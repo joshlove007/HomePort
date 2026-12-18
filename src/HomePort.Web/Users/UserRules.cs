@@ -25,12 +25,14 @@ internal static class UserRules
 
     /// <summary>
     /// Accounts whose password HomePort checks, so an admin can reset it: local ones, imported Organizr ones (their
-    /// bcrypt hash, or none when it was in an unknown format) and directory ones (their local password is what <c>both</c>
-    /// falls back to while the directory is down, and an admin's is never synced from the directory). They keep their
-    /// <see cref="User.AuthSource"/>. Accounts single sign-on created have no password.
+    /// bcrypt hash, or none when it was in an unknown format), directory ones (their local password is what <c>both</c>
+    /// falls back to while the directory is down, and an admin's is never synced from the directory), and any other
+    /// account that has a password anyway (one set with <c>admin set-password</c>). They keep their
+    /// <see cref="User.AuthSource"/>. Accounts single sign-on created have no password until then.
     /// </summary>
     public static bool HasHomePortPassword(User user) =>
-        user.AuthSource is LocalSource or HomePort.Import.OrganizrImport.ImportedAuthSource or DirectoryIdentity.Provider;
+        user.AuthSource is LocalSource or HomePort.Import.OrganizrImport.ImportedAuthSource or DirectoryIdentity.Provider ||
+        !string.IsNullOrEmpty(user.PasswordHash);
 
     private static readonly PasswordHasher<User> Hasher = new();
 
@@ -210,36 +212,51 @@ internal static class UserRules
     }
 
     /// <summary>
-    /// Removes the user's sessions and SSO links, then the user. Their speed test results stay (admins see them) but are
-    /// detached, so a later account with the same id doesn't inherit them.
+    /// Removes the user's sessions, SSO links and per-user secrets (two-factor, Plex token), then the user. Their speed
+    /// test results stay (admins see them) but are detached, so a later account with the same id doesn't inherit them.
     /// </summary>
     public static async Task DeleteAsync(HomePortDb db, User user, CancellationToken cancellationToken)
     {
+        var secretPrefix = $"users.{user.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)}.";
         await db.Sessions.Where(s => s.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
         await db.ExternalLogins.Where(l => l.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
+        await db.Secrets.Where(s => s.Name.StartsWith(secretPrefix)).ExecuteDeleteAsync(cancellationToken);
         await db.SpeedtestResults.Where(r => r.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(r => r.UserId, (int?)null), cancellationToken);
         db.Users.Remove(user);
         await db.SaveChangesAsync(cancellationToken);
     }
 
     /// <summary>
-    /// "Sign out everywhere": revokes every active session of the user, except <paramref name="keepSessionId"/>, and
-    /// rotates the user's security stamp so pending two-factor challenges end too. Returns how many sessions.
+    /// "Sign out everywhere": revokes every session of the user not already revoked, except <paramref name="keepSessionId"/>,
+    /// and rotates the user's security stamp so pending two-factor challenges end too. Expired sessions are revoked as
+    /// well (a later Organizr re-import can extend an imported session's expiry, never un-revoke it), but only those
+    /// still valid at <paramref name="now"/> are counted. Returns that count.
     /// </summary>
-    public static async Task<int> RevokeSessionsAsync(HomePortDb db, int userId, CancellationToken cancellationToken, string? keepSessionId = null)
+    public static async Task<int> RevokeSessionsAsync(HomePortDb db, int userId, DateTime now, CancellationToken cancellationToken, string? keepSessionId = null)
     {
+        // Callers usually run inside AdminWrite's transaction; otherwise take one here so the count matches what's revoked.
+        await using var transaction = db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken)
+            : null;
         var stamp = User.NewSecurityStamp();
         await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, stamp), cancellationToken);
-        return await db.Sessions.Where(s => s.UserId == userId && !s.Revoked && s.Id != keepSessionId)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+        var sessions = db.Sessions.Where(s => s.UserId == userId && !s.Revoked && s.Id != keepSessionId);
+        var count = await sessions.CountAsync(s => s.Expires > now, cancellationToken);
+        await sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+        if (transaction is not null)
+        {
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        return count;
     }
 
     /// <summary>
     /// After a password change every other session of the user ends: all of them when someone else set it, all but the
     /// caller's current one when the user changed their own.
     /// </summary>
-    public static Task<int> RevokeSessionsAfterPasswordChangeAsync(HomePortDb db, CurrentUser caller, int userId, CancellationToken cancellationToken) =>
-        RevokeSessionsAsync(db, userId, cancellationToken, caller.Id == userId ? caller.SessionId : null);
+    public static Task<int> RevokeSessionsAfterPasswordChangeAsync(HomePortDb db, CurrentUser caller, int userId, DateTime now, CancellationToken cancellationToken) =>
+        RevokeSessionsAsync(db, userId, now, cancellationToken, caller.Id == userId ? caller.SessionId : null);
 
     /// <summary>ASP.NET Core Identity's PBKDF2 format, what HomePort's own sign-in verifies.</summary>
     public static string HashPassword(User user, string password) => Hasher.HashPassword(user, password);

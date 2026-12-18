@@ -15,9 +15,9 @@ internal static class UnifiCompat
 
     public static void MapUnifiCompat(this RouteGroupBuilder api)
     {
-        api.MapGet("/homepage/unifi/data", GetDataAsync);
-        api.MapPost("/test/unifi", TestAsync).RequireCompatGroup(GroupLevels.CoAdmin).RequireCompatFormKey();
-        api.MapPost("/test/unifi/site", SitesAsync).RequireCompatGroup(GroupLevels.CoAdmin).RequireCompatFormKey();
+        api.MapGet("/homepage/unifi/data", GetDataAsync).WithWidgetErrors("unifi");
+        api.MapPost("/test/unifi", TestAsync).RequireCompatGroup(GroupLevels.CoAdmin).RequireCompatFormKey().WithWidgetErrors("unifi");
+        api.MapPost("/test/unifi/site", SitesAsync).RequireCompatGroup(GroupLevels.CoAdmin).RequireCompatFormKey().WithWidgetErrors("unifi");
     }
 
     private static async Task<IResult> GetDataAsync(HttpContext http, CancellationToken cancellationToken)

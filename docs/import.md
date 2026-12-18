@@ -164,6 +164,28 @@ numbers stored as strings (`'1'`, `'true'`, `'7'`) are normalised.
 | `baseDn` | string | `authBaseDN` | empty |
 | `directoryType` | string | `ldapType`: 1 `activeDirectory`, 2 `openLdap`, 3 `freeIpa` | `activeDirectory` |
 
+**LDAPS and StartTLS after an import.** Organizr never checks the directory's TLS certificate; HomePort does (it must
+chain to a trusted CA and name the server in `hosts`). An Active Directory whose certificate comes from its own
+(enterprise) CA therefore stops working over LDAPS or StartTLS after the import until an Admin uploads that CA:
+*Admin > Settings > Sign-in*, LDAP card, *Upload CA certificate* (PEM or DER, the root and any intermediates, at most
+64 KB, no private key). It is stored as `<DataPath>/certs/ldap-ca.pem` (written to a temporary file and then moved
+into place) and, while it's there, the directory's certificate must chain to it and only to it; the host name is still
+checked, so use the name in the certificate (for example `ldaps://dc1.corp.example.com`, not an IP address). With several servers, HomePort tries them one at a time in the configured order, checks each certificate against the name of the server it came from, and moves to the next only when one can't be reached or its certificate is refused. *Test
+LDAP* shows the library's reason when the check fails (for example `certificate verify failed (unable to get local
+issuer certificate)`). This CA is separate from the homepage's custom CA, which doesn't check host names and is never
+used for sign-in.
+
+How it's applied: on Linux (the container image) .NET's LDAP library can't call back into HomePort for the
+certificate, so HomePort hands the CA to OpenLDAP (`LdapSessionOptions.TrustedCertificatesDirectory`, OpenLDAP's
+`LDAP_OPT_X_TLS_CACERTDIR`, in a fresh TLS context per connection), and OpenLDAP checks the chain and the host name.
+That folder, `<DataPath>/certs/ldap-ca.d/`, is generated from `ldap-ca.pem` (one file per certificate named by its
+OpenSSL subject hash, which both OpenSSL and GnuTLS builds of libldap read); don't edit it. Folders of earlier uploads are removed when HomePort next starts. On Windows HomePort checks
+the chain and host name itself in the library's certificate callback. The *check the server certificate* switch can
+only turn the check off on Windows; on Linux it's always on, and the page says so. Without an uploaded CA, the
+platform's trusted CAs apply (on Windows the machine's trusted roots, in the container image the public CA bundle), so a
+directory with a publicly trusted certificate needs no upload. With one uploaded, only it is trusted for the directory
+(unless an `/etc/ldap/ldap.conf` or `LDAPTLS_*` variable you add to the container names more CAs). If the uploaded CA is there but can't be read or prepared (permissions, a disk error, a file edited by hand), LDAPS and StartTLS are refused rather than falling back to the platform's CAs, and the settings page says why.
+
 #### `oidc`
 
 | Property | Type | From | Organizr default |

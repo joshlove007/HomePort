@@ -76,6 +76,8 @@ public sealed class ImportEntryPointTests : IClassFixture<HomePortFactory>
         // A directory account's local password is what "both" falls back to, and admins' isn't synced, so it can be reset.
         Assert.True(UserRules.HasHomePortPassword(new User { Username = "c", AuthSource = "ldap" }));
         Assert.False(UserRules.HasHomePortPassword(new User { Username = "d", AuthSource = "oidc" }));
+        // An account single sign-on created, given a password later (admin set-password), can have it reset too.
+        Assert.True(UserRules.HasHomePortPassword(new User { Username = "e", AuthSource = "oidc", PasswordHash = "AQAAAAIAAYagAAAAE-fake-hash" }));
     }
 
     [Theory]

@@ -72,8 +72,11 @@
                     <MudIconButton Icon="@Icons.Material.Filled.Password" aria-label="@($"Reset the password of {context.Username}")" Disabled="!manageable" OnClick="() => ResetPasswordAsync(context)" />
                 </MudTooltip>
             }
+            <MudTooltip Text="Sessions">
+                <MudIconButton Icon="@Icons.Material.Filled.Devices" aria-label="@($"Sessions of {context.Username}")" Href="@($"/admin/users/{context.Id}/sessions")" />
+            </MudTooltip>
             <MudTooltip Text="Sign out everywhere">
-                <MudIconButton Icon="@Icons.Material.Filled.Logout" aria-label="@($"Sign {context.Username} out everywhere")" Disabled="!manageable" OnClick="() => SignOutEverywhereAsync(context)" />
+                <MudIconButton Icon="@Icons.Material.Filled.Logout" aria-label="@($"Sign {context.Username} out everywhere")" Disabled="!CanSignOut(context)" OnClick="() => SignOutEverywhereAsync(context)" />
             </MudTooltip>
             @if (CallerIsAdmin && _twoFactor.Contains(context.Id))
             {
@@ -150,6 +153,9 @@
     private string GroupName(int groupId) => _groups.FirstOrDefault(g => g.Id == groupId)?.Name ?? $"Group {groupId}";
 
     private bool CanManage(User user) => UserRules.CheckCanManage(Caller, user) is null;
+
+    // Stricter than editing: a co-admin can't sign out admins, co-admins or themselves here (see SessionConsole.CheckCanRevoke).
+    private bool CanSignOut(User user) => SessionConsole.CheckCanRevoke(Caller, user) is null;
 
     private async Task AddAsync()
     {
@@ -293,7 +299,7 @@
 
         if (!UserRules.HasHomePortPassword(user))
         {
-            return new AdminError(StatusCodes.Status409Conflict, "Only local and imported accounts have a HomePort password");
+            return new AdminError(StatusCodes.Status409Conflict, "This account has no HomePort password to reset");
         }
 
         if ((UserRules.CheckCanManage(caller, user) ?? UserRules.CheckPassword(password)) is { } error)
@@ -305,7 +311,7 @@
         user.RotateSecurityStamp();
         AdminAudit.Add(db, caller, Time, "user.password-reset", AdminAudit.Describe("User", user.Id, user.Username));
         await db.SaveChangesAsync();
-        await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, CancellationToken.None);
+        await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
 
         return null;
     }, "Password set");
@@ -320,24 +326,9 @@
             return;
         }
 
-        await ChangeAsync(async (db, caller) =>
-        {
-            var target = await db.Users.FindAsync(user.Id);
-            if (target is null)
-            {
-                return new AdminError(StatusCodes.Status404NotFound, "User was not found");
-            }
-
-            if (UserRules.CheckCanManage(caller, target) is { } error)
-            {
-                return error;
-            }
-
-            var count = await UserRules.RevokeSessionsAsync(db, target.Id, CancellationToken.None);
-            AdminAudit.Add(db, caller, Time, "user.signout-all", $"{AdminAudit.Describe("User", target.Id, target.Username)}: {count} session(s)");
-            await db.SaveChangesAsync();
-            return null;
-        }, $"Signed {user.Username} out everywhere");
+        await ChangeAsync(
+            (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, user.Id, Time, CancellationToken.None),
+            $"Signed {user.Username} out everywhere");
     }
 
     private async Task DeleteAsync(User user)
@@ -396,8 +387,7 @@
             return;
         }
 
-        // Read before the change's transaction: which of their other links still work depends on the providers' documents.
-        await SignInMethods.LoadDiscoveryAsync(Scopes, CancellationToken.None);
+        // No discovery read needed: every single sign-on link goes, so only the password and directory are left to count.
         UserSignIns.Removal? removal = null;
         var error = await ChangeInScopeAsync(async (services, caller) =>
         {

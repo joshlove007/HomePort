@@ -72,7 +72,7 @@ public sealed class UnifiTests
         using var user = await factory.SignedInClientAsync(await factory.AddUserAsync("unifi-user", GroupLevels.User));
 
         var page = await user.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
-        using var response = await user.GetAsync(new Uri(DataUrl, UriKind.Relative), Cancel);
+        using var response = await user.GetHomepageDataAsync(new Uri(DataUrl, UriKind.Relative), Cancel);
         var text = await response.Content.ReadAsStringAsync(Cancel);
 
         Assert.Contains("data-hp-list=\"subsystems\"", page, StringComparison.Ordinal);
@@ -110,7 +110,7 @@ public sealed class UnifiTests
         await SetUpAsync(factory, site: "x7k2p9");
         using var user = await factory.SignedInClientAsync(await factory.AddUserAsync("unifi-os-user", GroupLevels.User));
 
-        using var response = await user.GetAsync(new Uri(DataUrl, UriKind.Relative), Cancel);
+        using var response = await user.GetHomepageDataAsync(new Uri(DataUrl, UriKind.Relative), Cancel);
         var data = JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -132,18 +132,18 @@ public sealed class UnifiTests
         using var coAdmin = await factory.SignedInClientAsync(await factory.AddUserAsync("unifi-co", GroupLevels.CoAdmin));
 
         (await CompatCalls.GetAsync(coAdmin, CompatUrl)).AssertError(HttpStatusCode.Conflict, "homepageUnifiEnabled module is not enabled");
-        Assert.Equal(HttpStatusCode.Conflict, (await coAdmin.GetAsync(new Uri(DataUrl, UriKind.Relative), Cancel)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await coAdmin.GetHomepageDataAsync(new Uri(DataUrl, UriKind.Relative), Cancel)).StatusCode);
 
         await factory.UpdateAsync(async db =>
         {
             (await db.HomepageItems.FindAsync([1], Cancel))!.Enabled = true;
             await db.SaveChangesAsync(Cancel);
         });
-        Assert.Equal(HttpStatusCode.Unauthorized, (await guest.GetAsync(new Uri(DataUrl, UriKind.Relative), Cancel)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await user.GetAsync(new Uri(DataUrl, UriKind.Relative), Cancel)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await guest.GetHomepageDataAsync(new Uri(DataUrl, UriKind.Relative), Cancel)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await user.GetHomepageDataAsync(new Uri(DataUrl, UriKind.Relative), Cancel)).StatusCode);
         (await CompatCalls.GetAsync(user, CompatUrl)).AssertError(HttpStatusCode.Unauthorized, "User not approved to view this homepage item");
         (await CompatCalls.GetAsync(coAdmin, CompatUrl)).AssertError(HttpStatusCode.UnprocessableEntity, "unifiPassword was not supplied");
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await coAdmin.GetAsync(new Uri(DataUrl, UriKind.Relative), Cancel)).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await coAdmin.GetHomepageDataAsync(new Uri(DataUrl, UriKind.Relative), Cancel)).StatusCode);
         Assert.Empty(controller.Requests);
     }
 
@@ -176,7 +176,7 @@ public sealed class UnifiTests
         using var user = await factory.SignedInClientAsync(await factory.AddUserAsync("unifi-wrong", GroupLevels.User));
 
         (await CompatCalls.GetAsync(user, CompatUrl)).AssertError(HttpStatusCode.Conflict, "Unifi response error - Check Credentials");
-        using var card = await user.GetAsync(new Uri(DataUrl, UriKind.Relative), Cancel);
+        using var card = await user.GetHomepageDataAsync(new Uri(DataUrl, UriKind.Relative), Cancel);
         Assert.Equal("The controller refused the user name or password.", JsonElement.Parse(await card.Content.ReadAsStringAsync(Cancel)).GetProperty("problem").GetString());
 
         controller.Down = true;
@@ -186,7 +186,7 @@ public sealed class UnifiTests
         }
 
         (await CompatCalls.GetAsync(user, CompatUrl)).AssertError(HttpStatusCode.InternalServerError, "Unifi connection error");
-        Assert.Equal(HttpStatusCode.BadGateway, (await user.GetAsync(new Uri(DataUrl, UriKind.Relative), Cancel)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadGateway, (await user.GetHomepageDataAsync(new Uri(DataUrl, UriKind.Relative), Cancel)).StatusCode);
     }
 
     [Fact]
@@ -202,6 +202,7 @@ public sealed class UnifiTests
         (await CompatCalls.SendAsync(user, compat)).AssertError(HttpStatusCode.Unauthorized, $"Not authorized for current Route: {CompatUrl}");
         using var card = new HttpRequestMessage(HttpMethod.Get, new Uri(DataUrl, UriKind.Relative));
         card.Headers.Add("Sec-Fetch-Site", "same-site");
+        card.Headers.Add(HomePort.Web.Homepage.HomepageEndpoints.RequestHeader, "1");
         using var response = await user.SendAsync(card, Cancel);
 
         Assert.Equal(0, JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel)).GetProperty("subsystems").GetArrayLength());
@@ -243,7 +244,7 @@ public sealed class UnifiTests
         using var coAdmin = await factory.SignedInClientAsync(await factory.AddUserAsync("unifi-broken", GroupLevels.CoAdmin));
 
         var compat = await CompatCalls.GetAsync(coAdmin, CompatUrl);
-        using var card = await coAdmin.GetAsync(new Uri(DataUrl, UriKind.Relative), Cancel);
+        using var card = await coAdmin.GetHomepageDataAsync(new Uri(DataUrl, UriKind.Relative), Cancel);
         var test = await CompatCalls.PostAsync(coAdmin, "/api/v2/test/unifi", new { });
 
         compat.AssertError(HttpStatusCode.Conflict, "Unifi response error");
