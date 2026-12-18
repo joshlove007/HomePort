@@ -26,6 +26,24 @@ public sealed class SettingsStoreTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task A_save_is_written_even_when_this_context_last_saved_the_same_value()
+    {
+        // Two long-lived scopes, like two admins' Blazor circuits.
+        await using var a = _factory.Services.CreateAsyncScope();
+        await using var b = _factory.Services.CreateAsyncScope();
+        var first = a.ServiceProvider.GetRequiredService<SettingsStore>();
+        var second = b.ServiceProvider.GetRequiredService<SettingsStore>();
+        var cancel = TestContext.Current.CancellationToken;
+
+        await first.SaveAsync("two-circuits", new ExampleSettings { Port = 50 }, cancel);
+        await second.SaveAsync("two-circuits", new ExampleSettings { Port = 60 }, cancel);
+        await first.SaveAsync("two-circuits", new ExampleSettings { Port = 50 }, cancel);
+
+        await using var fresh = _factory.Services.CreateAsyncScope();
+        Assert.Equal(50, (await fresh.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<ExampleSettings>("two-circuits", cancel)).Port);
+    }
+
+    [Fact]
     public async Task A_missing_section_gives_the_class_defaults()
     {
         await using var scope = _factory.Services.CreateAsyncScope();
