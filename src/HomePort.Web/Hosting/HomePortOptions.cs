@@ -1,0 +1,64 @@
+using System.Net;
+
+namespace HomePort.Web.Hosting;
+
+/// <summary>
+/// Bootstrap settings, read from the <c>HomePort</c> configuration section (environment variables <c>HomePort__...</c>).
+/// Everything else is edited in the UI and stored in the database.
+/// </summary>
+internal sealed class HomePortOptions
+{
+    public const string SectionName = "HomePort";
+
+    /// <summary>
+    /// Where the database, keys and backups live. The container image sets <c>/config</c>; when empty it's
+    /// <c>App_Data</c> under the content root (handy in development). Resolved to a full path at startup.
+    /// </summary>
+    public string? DataPath { get; set; }
+
+    /// <summary>
+    /// Networks whose X-Forwarded-For / -Proto / -Host headers are trusted (the reverse proxy). Defaults to loopback
+    /// only, so nobody else on the network can fake their address, scheme or host. Behind a proxy in another container
+    /// or on another machine, add its network, for example <c>HomePort__TrustedProxyNetworks__0=172.16.0.0/12</c>.
+    /// </summary>
+    public IList<string> TrustedProxyNetworks { get; } = [];
+
+    /// <summary>The address people use to reach HomePort, for example <c>https://homepage.example.com</c>. Used for links HomePort builds for others (sign-in redirects).</summary>
+    public string? PublicUrl { get; set; }
+
+    /// <summary>
+    /// Domain for the session cookie, for example <c>.example.com</c> to share it with apps on sibling subdomains.
+    /// Empty means host-only, the safest choice.
+    /// </summary>
+    public string? CookieDomain { get; set; }
+
+    /// <summary>Origins allowed to show HomePort in a frame. Empty means only HomePort itself.</summary>
+    public IList<string> FrameAncestors { get; } = [];
+
+    internal static readonly string[] DefaultTrustedProxyNetworks =
+    [
+        "127.0.0.0/8",
+        "::1/128",
+    ];
+
+    internal IReadOnlyList<IPNetwork> GetTrustedProxyNetworks() =>
+        [.. (TrustedProxyNetworks.Count > 0 ? TrustedProxyNetworks : DefaultTrustedProxyNetworks).Select(IPNetwork.Parse)];
+
+    /// <summary>The data folder as a full path; set once at startup.</summary>
+    internal string ResolvedDataPath { get; private set; } = string.Empty;
+
+    internal static HomePortOptions Load(IConfiguration configuration, string contentRoot)
+    {
+        var options = new HomePortOptions();
+        configuration.GetSection(SectionName).Bind(options);
+        options.ResolvedDataPath = Path.GetFullPath(string.IsNullOrWhiteSpace(options.DataPath) ? Path.Combine(contentRoot, "App_Data") : options.DataPath);
+
+        if (!string.IsNullOrWhiteSpace(options.PublicUrl) &&
+            (!Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var url) || (url.Scheme != Uri.UriSchemeHttps && url.Scheme != Uri.UriSchemeHttp)))
+        {
+            throw new InvalidOperationException($"{SectionName}:PublicUrl must be an absolute http(s) URL like https://homepage.example.com");
+        }
+
+        return options;
+    }
+}

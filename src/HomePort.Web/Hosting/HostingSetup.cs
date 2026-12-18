@@ -1,0 +1,64 @@
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.HttpOverrides;
+
+namespace HomePort.Web.Hosting;
+
+/// <summary>Bootstrap options, reverse-proxy trust, Data Protection keys and security headers.</summary>
+internal static class HostingSetup
+{
+    /// <summary>Reads <see cref="HomePortOptions"/>, registers it as a singleton and returns it for the other setup calls.</summary>
+    public static HomePortOptions AddHomePortHosting(this WebApplicationBuilder builder)
+    {
+        var options = HomePortOptions.Load(builder.Configuration, builder.Environment.ContentRootPath);
+        Directory.CreateDirectory(options.ResolvedDataPath);
+        builder.Services.AddSingleton(options);
+
+        builder.Services.Configure<ForwardedHeadersOptions>(forwarded =>
+        {
+            // Behind a TLS-terminating reverse proxy the app has to trust X-Forwarded-Proto so redirects and cookies
+            // use https, but only from the proxy's network.
+            forwarded.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+            forwarded.KnownIPNetworks.Clear();
+            forwarded.KnownProxies.Clear();
+            foreach (var network in options.GetTrustedProxyNetworks())
+            {
+                forwarded.KnownIPNetworks.Add(network);
+            }
+        });
+
+        builder.Services.AddDataProtection()
+            .SetApplicationName("HomePort")
+            .PersistKeysToFileSystem(PrivateDirectory.Ensure(Path.Combine(options.ResolvedDataPath, "keys")));
+
+        builder.Services.AddHealthChecks();
+        return options;
+    }
+
+    /// <summary>The first middleware: forwarded headers, error pages and security headers.</summary>
+    public static void UseHomePortHosting(this WebApplication app, HomePortOptions options)
+    {
+        app.UseUntrustedProxyWarning(options.GetTrustedProxyNetworks());
+        app.UseForwardedHeaders();
+        if (!app.Environment.IsDevelopment())
+        {
+            app.UseExceptionHandler("/Error", createScopeForErrors: true);
+            app.UseHsts();
+        }
+
+        app.UseHomePortSecurityHeaders(options);
+
+        app.UseStatusCodePagesWithReExecute("/status/{0}", createScopeForStatusCodePages: true);
+        // People get a status page; API callers get bare status codes (or their own JSON). Not done with UseWhen,
+        // because a branch loses the routing that re-execution needs.
+        app.Use((context, next) =>
+        {
+            if (context.Request.Path.StartsWithSegments("/api") && context.Features.Get<IStatusCodePagesFeature>() is { } statusPages)
+            {
+                statusPages.Enabled = false;
+            }
+
+            return next(context);
+        });
+    }
+}

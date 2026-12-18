@@ -1,0 +1,70 @@
+using HomePort.Data;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests;
+
+public sealed class DatabaseTests
+{
+    [Fact]
+    public async Task First_start_creates_the_database_with_the_default_groups_and_no_backup()
+    {
+        using var factory = new HomePortFactory();
+
+        await factory.UpdateAsync(async db =>
+        {
+            var groups = await db.Groups.OrderBy(g => g.Id).ToListAsync(TestContext.Current.CancellationToken);
+            Assert.Equal([0, 1, 2, 3, 4, 999], groups.Select(g => g.Id));
+            Assert.Equal(["Admin", "Co-Admin", "Super User", "Power User", "User", "Guest"], groups.Select(g => g.Name));
+            Assert.Equal(4, Assert.Single(groups, g => g.IsDefault).Id);
+            Assert.Empty(await db.Database.GetPendingMigrationsAsync(TestContext.Current.CancellationToken));
+        });
+
+        Assert.True(File.Exists(factory.DatabasePath));
+        Assert.False(Directory.Exists(Path.Combine(factory.DataPath, DatabaseSetup.BackupFolderName)));
+    }
+
+    [Fact]
+    public async Task An_existing_database_is_backed_up_before_pending_migrations_run()
+    {
+        using var factory = new HomePortFactory();
+        // A database from "an older version": it has data but not the latest migrations.
+        using (var old = new SqliteConnection($"Data Source={factory.DatabasePath};Pooling=False"))
+        {
+            old.Open();
+            using var command = old.CreateCommand();
+            command.CommandText = "CREATE TABLE Marker (Value TEXT); INSERT INTO Marker VALUES ('from before');";
+            command.ExecuteNonQuery();
+        }
+
+        _ = factory.Services;
+
+        var backup = Assert.Single(Directory.GetFiles(Path.Combine(factory.DataPath, DatabaseSetup.BackupFolderName)));
+        Assert.Matches(@"homeport-\d{14}\.db$", backup);
+        using (var copy = new SqliteConnection($"Data Source={backup};Mode=ReadOnly;Pooling=False"))
+        {
+            copy.Open();
+            using var command = copy.CreateCommand();
+            command.CommandText = "SELECT Value FROM Marker";
+            Assert.Equal("from before", command.ExecuteScalar());
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name = 'Users'";
+            Assert.Equal(0L, command.ExecuteScalar());
+        }
+
+        await factory.UpdateAsync(async db => Assert.Equal(6, await db.Groups.CountAsync(TestContext.Current.CancellationToken)));
+    }
+
+    [Fact]
+    public async Task No_backup_when_nothing_is_pending()
+    {
+        using var factory = new HomePortFactory();
+        _ = factory.Services;
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var backup = await DatabaseSetup.MigrateAsync(db, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, TestContext.Current.CancellationToken);
+
+        Assert.Null(backup);
+    }
+}

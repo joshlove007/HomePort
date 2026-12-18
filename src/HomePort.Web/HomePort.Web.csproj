@@ -3,7 +3,21 @@
   <PropertyGroup>
     <RootNamespace>HomePort.Web</RootNamespace>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+    <!-- The SDK only adds the package with blazor.web.js when it sees .razor files at restore time. The Dockerfile
+         restores before copying sources (for layer caching), so say it explicitly or the image ships without it. -->
+    <RequiresAspNetWebAssets>true</RequiresAspNetWebAssets>
   </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="MudBlazor" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HomePort.Data\HomePort.Data.csproj" />
+    <ProjectReference Include="..\HomePort.Import\HomePort.Import.csproj" />
+    <ProjectReference Include="..\HomePort.Integrations\HomePort.Integrations.csproj" />
+  </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="HomePort.Tests" />

@@ -1,18 +1,35 @@
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Compat;
+using HomePort.Web.Components;
 using HomePort.Web.Hosting;
 
+// The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
 if (args is ["--healthcheck", ..])
 {
     return await HealthProbe.RunAsync(args.Length > 1 ? args[1] : "http://127.0.0.1:8080/healthz");
 }
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddHealthChecks();
+
+// One line per feature: each feature folder has a <Feature>Setup (services, middleware) and/or <Feature>Endpoints (routes).
+var options = builder.AddHomePortHosting();
+builder.AddHomePortData(options.ResolvedDataPath);
+builder.AddHomePortAuth(options);
+builder.AddHomePortUi();
 
 var app = builder.Build();
 
-app.UseDefaultFiles();
-app.UseStaticFiles();
+await app.MigrateHomePortDataAsync();
+
+app.UseHomePortHosting(options);
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseAntiforgery();
+
 app.MapHealthChecks("/healthz");
+app.MapCompatEndpoints();
+app.MapHomePortUi();
 
 await app.RunAsync();
 return 0;

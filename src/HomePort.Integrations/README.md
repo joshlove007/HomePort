@@ -1,0 +1,11 @@
+# HomePort.Integrations
+
+Clients for the third-party apps HomePort talks to: Plex, Speedtest, UniFi, qBittorrent, Jellyfin, Seerr and so on.
+
+- **One folder per app** (`Plex/`, `UniFi/`, ...). Each holds a small typed `HttpClient` and the widget's settings
+  class. Nothing else in the solution should know an app's wire format.
+- Write each client **only from that app's public API documentation** and from `docs/spec/`. The clean-room rule from
+  [CONTRIBUTING.md](../../CONTRIBUTING.md) applies here too: never read Organizr's source to see how it calls an app.
+- API keys and tokens come from `SecretStore` (in HomePort.Data) at call time. Never log them, never put them in
+  exceptions, and never send them to the browser.
+- Register a client from its feature's `<Feature>Setup` class in HomePort.Web, not from `Program.cs` directly.

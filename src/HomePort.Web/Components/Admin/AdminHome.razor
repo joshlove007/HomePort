@@ -1,0 +1,13 @@
+@page "/admin"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Overview", Icon = Icons.Material.Filled.Dashboard, Order = 0)]
+
+<PageTitle>Admin · HomePort</PageTitle>
+
+<MudCard Outlined="true">
+    <MudCardContent>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Admin</MudText>
+        <MudText Class="mud-text-secondary">Tabs, categories, users, groups and settings will be managed here.</MudText>
+    </MudCardContent>
+</MudCard>

@@ -6,11 +6,15 @@ ARG TARGETARCH
 ARG VCS_REF=unknown
 WORKDIR /src
 
+# Project files first, so the restore layer is cached until a dependency changes.
 COPY global.json Directory.Build.props Directory.Packages.props .editorconfig ./
+COPY src/HomePort.Data/HomePort.Data.csproj src/HomePort.Data/
+COPY src/HomePort.Import/HomePort.Import.csproj src/HomePort.Import/
+COPY src/HomePort.Integrations/HomePort.Integrations.csproj src/HomePort.Integrations/
 COPY src/HomePort.Web/HomePort.Web.csproj src/HomePort.Web/
 RUN dotnet restore src/HomePort.Web/HomePort.Web.csproj -a "$TARGETARCH"
 
-COPY src/HomePort.Web/ src/HomePort.Web/
+COPY src/ src/
 RUN dotnet publish src/HomePort.Web/HomePort.Web.csproj -c Release -a "$TARGETARCH" --no-restore \
       -o /app -p:UseAppHost=false -p:SourceRevisionId="$VCS_REF" \
  && mkdir -p /config
@@ -21,8 +25,10 @@ WORKDIR /app
 COPY --from=build /app ./
 COPY --from=build --chown=$APP_UID:$APP_UID /config /config
 
+# /config holds the database, its backups and the Data Protection keys.
 ENV ASPNETCORE_HTTP_PORTS=8080 \
-    DOTNET_gcServer=0
+    DOTNET_gcServer=0 \
+    HomePort__DataPath=/config
 EXPOSE 8080
 VOLUME ["/config"]
 USER $APP_UID

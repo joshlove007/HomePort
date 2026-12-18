@@ -1,0 +1,28 @@
+@inherits LayoutComponentBase
+
+@* Static HTML, no live connection: the everyday portal. Styles come from wwwroot/app.css, light or dark by system setting. *@
+<div class="hp-portal">
+    <header class="hp-header">
+        <a href="/" class="hp-brand" aria-label="HomePort home">
+            <img src="homeport-logo.svg" alt="" width="32" height="32" />
+            <span class="hp-brand-name">HomePort</span>
+        </a>
+        <span class="hp-spacer"></span>
+        <AuthorizeView>
+            <Authorized>
+                <span class="hp-user">@context.User.Identity?.Name</span>
+            </Authorized>
+            <NotAuthorized>
+                <a href="/signin" class="hp-button">Sign in</a>
+            </NotAuthorized>
+        </AuthorizeView>
+    </header>
+    <div class="hp-body">
+        <nav class="hp-sidebar" aria-label="Tabs">
+            <p class="hp-muted">Your tabs will appear here.</p>
+        </nav>
+        <main class="hp-content">
+            @Body
+        </main>
+    </div>
+</div>
