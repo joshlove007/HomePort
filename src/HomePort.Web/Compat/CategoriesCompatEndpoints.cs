@@ -28,28 +28,31 @@ internal static class CategoriesCompatEndpoints
             return OrganizrResponse.Error("no data was sent", StatusCodes.Status422UnprocessableEntity);
         }
 
-        var category = await CategoryRules.NewAsync(db, cancellationToken);
-        var error = Apply(body, category, out _)
-            ?? await CategoryRules.CheckNameAsync(db, category.Name, category.Id, cancellationToken)
-            ?? CategoryRules.CheckImage(category.Image);
-        if (error is not null)
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
-            return error.ToCompatResult();
-        }
+            var category = await CategoryRules.NewAsync(db, cancellationToken);
+            var invalid = Apply(body, category, out _)
+                ?? await CategoryRules.CheckNameAsync(db, category.Name, category.Id, cancellationToken)
+                ?? CategoryRules.CheckImage(category.Image);
+            if (invalid is not null)
+            {
+                return invalid;
+            }
 
-        await CategoryRules.ClearOtherDefaultsAsync(db, category, cancellationToken);
-        db.Categories.Add(category);
-        await db.SaveChangesAsync(cancellationToken);
-        AdminAudit.Add(db, CurrentUser.From(http), time, "category.create", AdminAudit.Describe("Category", category.Id, category.Name));
-        await db.SaveChangesAsync(cancellationToken);
-        return OrganizrResponse.Success(message: "Category added");
+            await CategoryRules.ClearOtherDefaultsAsync(db, category, cancellationToken);
+            db.Categories.Add(category);
+            await db.SaveChangesAsync(cancellationToken);
+            AdminAudit.Add(db, CurrentUser.From(http), time, "category.create", AdminAudit.Describe("Category", category.Id, category.Name));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "Category added");
     }
 
     private static async Task<IResult> UpdateAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
     {
         var cancellationToken = http.RequestAborted;
-        var category = await db.Categories.FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
-        if (category is null)
+        if (!await db.Categories.AnyAsync(c => c.Id == id, cancellationToken))
         {
             return OrganizrResponse.Error("No category info found", StatusCodes.Status404NotFound);
         }
@@ -60,18 +63,28 @@ internal static class CategoriesCompatEndpoints
             return OrganizrResponse.Error("no data was sent", StatusCodes.Status422UnprocessableEntity);
         }
 
-        var error = Apply(body, category, out var changed)
-            ?? (body.Has("category") ? await CategoryRules.CheckNameAsync(db, category.Name, category.Id, cancellationToken) : null)
-            ?? (body.Has("image") ? CategoryRules.CheckImage(category.Image) : null);
-        if (error is not null)
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
-            return error.ToCompatResult();
-        }
+            var category = await db.Categories.FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
+            if (category is null)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "No category info found");
+            }
 
-        await CategoryRules.ClearOtherDefaultsAsync(db, category, cancellationToken);
-        AdminAudit.Add(db, CurrentUser.From(http), time, "category.update", AdminAudit.Describe("Category", category.Id, category.Name, changed));
-        await db.SaveChangesAsync(cancellationToken);
-        return OrganizrResponse.Success(message: "Category info updated");
+            var invalid = Apply(body, category, out var changed)
+                ?? (body.Has("category") ? await CategoryRules.CheckNameAsync(db, category.Name, category.Id, cancellationToken) : null)
+                ?? (body.Has("image") ? CategoryRules.CheckImage(category.Image) : null);
+            if (invalid is not null)
+            {
+                return invalid;
+            }
+
+            await CategoryRules.ClearOtherDefaultsAsync(db, category, cancellationToken);
+            AdminAudit.Add(db, CurrentUser.From(http), time, "category.update", AdminAudit.Describe("Category", category.Id, category.Name, changed));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "Category info updated");
     }
 
     private static async Task<IResult> ReorderAsync(HttpContext http, HomePortDb db, TimeProvider time)

@@ -210,6 +210,35 @@ public sealed class TabsCompatTests : IClassFixture<HomePortFactory>
         (await SendAsync(client, request)).AssertError(HttpStatusCode.Unauthorized, "Not authorized for current Route: /api/v2/tabs");
     }
 
+    [Theory]
+    [InlineData("https://localhost")]
+    [InlineData("http://localhost:8080")]
+    [InlineData("null")]
+    public async Task The_origin_must_match_scheme_host_and_port(string origin)
+    {
+        using var client = await CoAdminAsync();
+        var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/tabs", UriKind.Relative))
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string> { ["name"] = Unique("origin"), ["url"] = "https://x.test", ["image"] = "i" }),
+        };
+        request.Headers.Add("Origin", origin);
+
+        (await SendAsync(client, request)).AssertError(HttpStatusCode.Unauthorized, "Not authorized for current Route: /api/v2/tabs");
+    }
+
+    [Fact]
+    public async Task A_new_category_never_adopts_orphaned_tabs()
+    {
+        using var client = await CoAdminAsync();
+        var orphan = await AddTabAsync(t => t.CategoryId = 90000);
+        var name = Unique("Fresh");
+
+        (await PostAsync(client, "/api/v2/categories", new { category = name, image = "i" })).AssertSuccess("Category added");
+
+        var key = await _factory.QueryAsync(db => db.Categories.Where(c => c.Name == name).Select(c => c.CategoryId).SingleAsync());
+        Assert.True(key > orphan.CategoryId);
+    }
+
     [Fact]
     public async Task Form_posts_from_the_same_origin_work()
     {
@@ -230,7 +259,9 @@ public sealed class TabsCompatTests : IClassFixture<HomePortFactory>
     {
         using var client = await CoAdminAsync();
         var name = Unique("Media");
-        var highestKey = await _factory.QueryAsync(db => db.Categories.MaxAsync(c => (int?)c.CategoryId)) ?? 0;
+        var highestKey = await _factory.QueryAsync(async db => Math.Max(
+            await db.Categories.MaxAsync(c => (int?)c.CategoryId) ?? 0,
+            await db.Tabs.MaxAsync(t => (int?)t.CategoryId) ?? 0));
 
         (await PostAsync(client, "/api/v2/categories", new { image = "i" })).AssertError(HttpStatusCode.UnprocessableEntity, "Category name was not supplied");
         (await PostAsync(client, "/api/v2/categories", new { category = name })).AssertError(HttpStatusCode.UnprocessableEntity, "Category image was not supplied");

@@ -11,12 +11,16 @@ internal static class CategoryRules
 
     public const string UnsortedName = "Unsorted";
 
-    /// <summary>A category with the next free key and last in order. Keys start at 1; 0 is kept for Unsorted.</summary>
+    /// <summary>
+    /// A category with the next free key and last in order. Keys start at 1; 0 is kept for Unsorted. Keys tabs still
+    /// point at count as used, so a new category never adopts the orphaned tabs of a deleted one.
+    /// </summary>
     public static async Task<Category> NewAsync(HomePortDb db, CancellationToken cancellationToken)
     {
         var order = await db.Categories.MaxAsync(c => (int?)c.Order, cancellationToken) ?? 0;
-        var key = await db.Categories.MaxAsync(c => (int?)c.CategoryId, cancellationToken) ?? 0;
-        return new Category { Name = string.Empty, Order = order + 1, CategoryId = key + 1 };
+        var categoryKey = await db.Categories.MaxAsync(c => (int?)c.CategoryId, cancellationToken) ?? 0;
+        var tabKey = await db.Tabs.MaxAsync(t => (int?)t.CategoryId, cancellationToken) ?? 0;
+        return new Category { Name = string.Empty, Order = order + 1, CategoryId = Math.Max(categoryKey, tabKey) + 1 };
     }
 
     public static async Task<AdminError?> CheckNameAsync(HomePortDb db, string? name, int categoryRowId, CancellationToken cancellationToken)

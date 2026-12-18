@@ -38,8 +38,13 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
         var missing = await GetAsync(client, "/api/v2/users/999999");
 
         list.AssertSuccess(null);
-        Assert.False(list.Data.TryGetProperty("groups", out _));
+        Assert.Equal(JsonValueKind.Array, list.Data.ValueKind);
+        var ids = list.Data.EnumerateArray().Select(u => u.GetProperty("id").GetInt32()).ToList();
+        Assert.Contains(other.Id, ids);
+        Assert.Equal(ids.Order(), ids);
+        Assert.Equal(one.Data.GetRawText(), list.Data.EnumerateArray().Single(u => u.GetProperty("id").GetInt32() == other.Id).GetRawText());
         Assert.True(withGroups.Data.TryGetProperty("groups", out _));
+        Assert.Equal(JsonValueKind.Array, withGroups.Data.GetProperty("users").ValueKind);
         Assert.Equal(
             ["id", "username", "email", "group", "group_id", "locked", "image", "register_date", "auth_service"],
             one.Data.EnumerateObject().Select(p => p.Name));
@@ -210,6 +215,44 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
 
         await _factory.UpdateAsync(db => db.Users.Where(u => u.GroupId == expectedId).ExecuteDeleteAsync());
         (await DeleteAsync(client, $"/api/v2/groups/{expectedId}")).AssertSuccess(null, HttpStatusCode.NoContent);
+    }
+
+    [Fact]
+    public async Task Nobody_locks_themself_not_even_the_only_admin()
+    {
+        using var factory = new HomePortFactory();
+        var admin = await factory.AddUserAsync("sole-admin", GroupLevels.Admin);
+        using var client = await factory.SignedInClientAsync(admin);
+
+        (await PutAsync(client, $"/api/v2/users/{admin.Id}", new { locked = 1 })).AssertError(HttpStatusCode.Conflict, "Cannot disable or lock your own user");
+
+        Assert.False(await factory.QueryAsync(db => db.Users.Where(u => u.Id == admin.Id).Select(u => u.Locked).SingleAsync()));
+    }
+
+    [Fact]
+    public async Task Changing_your_own_password_ends_your_other_sessions_only()
+    {
+        var user = await _factory.AddUserAsync(Unique("pw"), GroupLevels.User);
+        using var current = await _factory.SignedInClientAsync(user);
+        using var other = await _factory.SignedInClientAsync(user);
+
+        (await PutAsync(current, $"/api/v2/users/{user.Id}", new { password = "a-new-password" })).AssertSuccess("User info updated");
+
+        (await PutAsync(current, $"/api/v2/users/{user.Id}", new { image = "x" })).AssertSuccess("User info updated");
+        (await PutAsync(other, $"/api/v2/users/{user.Id}", new { image = "y" })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        Assert.Equal(1, await _factory.QueryAsync(db => db.Sessions.CountAsync(s => s.UserId == user.Id && !s.Revoked)));
+    }
+
+    [Fact]
+    public async Task An_admin_setting_a_password_ends_all_of_that_users_sessions()
+    {
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("adm"), GroupLevels.Admin));
+        var user = await _factory.AddUserAsync(Unique("pw"), GroupLevels.User);
+        using var session = await _factory.SignedInClientAsync(user);
+
+        (await PutAsync(admin, $"/api/v2/users/{user.Id}", new { password = "a-new-password" })).AssertSuccess("User info updated");
+
+        Assert.Equal(0, await _factory.QueryAsync(db => db.Sessions.CountAsync(s => s.UserId == user.Id && !s.Revoked)));
     }
 
     private Task<int> GroupOfAsync(int userId) => _factory.QueryAsync(db => db.Users.Where(u => u.Id == userId).Select(u => u.GroupId).SingleAsync());

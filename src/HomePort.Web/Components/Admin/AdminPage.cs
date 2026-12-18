@@ -48,8 +48,8 @@ public abstract class AdminPage : ComponentBase
     }
 
     /// <summary>
-    /// Runs a change as the caller (as they are in the database now), shows its error or <paramref name="success"/>,
-    /// and reloads the page's data. Returns the error, or null when it worked.
+    /// Runs a change as the caller (as they are in the database now) in one transaction (see <see cref="AdminWrite"/>),
+    /// shows its error or <paramref name="success"/>, and reloads the page's data. Returns the error, or null when it worked.
     /// </summary>
     private protected async Task<AdminError?> ChangeAsync(Func<HomePortDb, CurrentUser, Task<AdminError?>> change, string success)
     {
@@ -57,8 +57,11 @@ public abstract class AdminPage : ComponentBase
         await using (var scope = Scopes.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-            var caller = await RefreshCallerAsync(db);
-            error = caller is null ? AdminError.NotAuthorized : await change(db, caller);
+            error = await AdminWrite.RunAsync(db, async () =>
+                await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is { } caller
+                    ? await change(db, caller)
+                    : AdminError.NotAuthorized,
+                CancellationToken.None);
         }
 
         if (error is null)
@@ -78,16 +81,20 @@ public abstract class AdminPage : ComponentBase
     private protected async Task<bool> ConfirmAsync(string title, string message, string yes = "Delete") =>
         await Dialogs.ShowMessageBoxAsync(title, message, yesText: yes, cancelText: "Cancel") == true;
 
-    private async Task<CurrentUser?> RefreshCallerAsync(HomePortDb db)
+    /// <summary>
+    /// The caller as they are now, or null when their session was revoked or expired, they were locked or disabled, or
+    /// they're no longer a co-admin. A page stays open for as long as its connection, so this runs before every change.
+    /// </summary>
+    internal static async Task<CurrentUser?> ResolveCallerAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken)
     {
-        if (Caller.Id is not { } id)
+        if (caller.SessionId is not { } sessionId ||
+            await Sessions.FindActiveAsync(db, sessionId, now, cancellationToken) is not { } session ||
+            session.UserId != caller.Id ||
+            !GroupLevels.Allows(session.GroupId, GroupLevels.CoAdmin))
         {
             return null;
         }
 
-        var user = await db.Users.FindAsync(id);
-        return user is null || user.Disabled || user.Locked || !GroupLevels.Allows(user.GroupId, GroupLevels.CoAdmin)
-            ? null
-            : Caller with { Username = user.Username, GroupId = user.GroupId };
+        return caller with { Username = session.Username, GroupId = session.GroupId };
     }
 }

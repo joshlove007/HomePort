@@ -42,38 +42,41 @@ internal static class GroupsCompatEndpoints
         var body = await CompatBody.ReadAsync(http.Request);
         var name = body.Text("group")?.Trim();
         var image = body.Text("image")?.Trim();
-        var error = await GroupRules.CheckNameAsync(db, name, null, cancellationToken) ?? GroupRules.CheckImage(image);
-        if (error is not null)
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
-            return error.ToCompatResult();
-        }
+            if ((await GroupRules.CheckNameAsync(db, name, null, cancellationToken) ?? GroupRules.CheckImage(image)) is { } invalid)
+            {
+                return invalid;
+            }
 
-        // Any group_id sent is ignored, as in Organizr.
-        if (await GroupRules.NextIdAsync(db, cancellationToken) is not { } id)
-        {
-            return OrganizrResponse.Error("No group levels are left", StatusCodes.Status409Conflict);
-        }
+            // Any group_id sent is ignored, as in Organizr.
+            if (await GroupRules.NextIdAsync(db, cancellationToken) is not { } id)
+            {
+                return new AdminError(StatusCodes.Status409Conflict, "No group levels are left");
+            }
 
-        var group = new Group { Id = id, Name = name!, Image = image };
-        if (body.Flag("default"))
-        {
-            await GroupRules.MakeDefaultAsync(db, group, cancellationToken);
-        }
+            var group = new Group { Id = id, Name = name!, Image = image };
+            if (body.Flag("default"))
+            {
+                await GroupRules.MakeDefaultAsync(db, group, cancellationToken);
+            }
 
-        db.Groups.Add(group);
-        AdminAudit.Add(db, CurrentUser.From(http), time, "group.create", AdminAudit.Describe("Group", group.Id, group.Name));
-        await db.SaveChangesAsync(cancellationToken);
-        return OrganizrResponse.Success(message: "Group added");
+            db.Groups.Add(group);
+            AdminAudit.Add(db, CurrentUser.From(http), time, "group.create", AdminAudit.Describe("Group", group.Id, group.Name));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "Group added");
     }
 
     private static async Task<IResult> UpdateAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
     {
         var cancellationToken = http.RequestAborted;
-        var group = await db.Groups.FirstOrDefaultAsync(g => g.Id == id, cancellationToken);
-        if (group is null)
+        // Organizr's message really says "category" here.
+        var notFound = new AdminError(StatusCodes.Status404NotFound, "No category info found");
+        if (!await db.Groups.AnyAsync(g => g.Id == id, cancellationToken))
         {
-            // Organizr's message really says "category" here.
-            return OrganizrResponse.Error("No category info found", StatusCodes.Status404NotFound);
+            return notFound.ToCompatResult();
         }
 
         var body = await CompatBody.ReadAsync(http.Request);
@@ -87,65 +90,79 @@ internal static class GroupsCompatEndpoints
             return OrganizrResponse.Error("Cannot change group_id", StatusCodes.Status409Conflict);
         }
 
-        var changed = new List<string>();
-        if (body.Has("group"))
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
-            var name = body.Text("group")?.Trim();
-            if (await GroupRules.CheckNameAsync(db, name, group.Id, cancellationToken) is { } error)
+            var group = await db.Groups.FirstOrDefaultAsync(g => g.Id == id, cancellationToken);
+            if (group is null)
             {
-                return error.ToCompatResult();
+                return notFound;
             }
 
-            group.Name = name!;
-            changed.Add("group");
-        }
-
-        if (body.Has("image"))
-        {
-            var image = body.Text("image")?.Trim();
-            if (GroupRules.CheckImage(image) is { } error)
+            var changed = new List<string>();
+            if (body.Has("group"))
             {
-                return error.ToCompatResult();
+                var name = body.Text("group")?.Trim();
+                if (await GroupRules.CheckNameAsync(db, name, group.Id, cancellationToken) is { } invalid)
+                {
+                    return invalid;
+                }
+
+                group.Name = name!;
+                changed.Add("group");
             }
 
-            group.Image = image;
-            changed.Add("image");
-        }
-
-        // There is always exactly one default group: it moves by making another group the default, never by clearing it.
-        if (body.Has("default") && body.Flag("default") && !group.IsDefault)
-        {
-            if (GroupRules.CheckDefault(group) is { } error)
+            if (body.Has("image"))
             {
-                return error.ToCompatResult();
+                var image = body.Text("image")?.Trim();
+                if (GroupRules.CheckImage(image) is { } invalid)
+                {
+                    return invalid;
+                }
+
+                group.Image = image;
+                changed.Add("image");
             }
 
-            await GroupRules.MakeDefaultAsync(db, group, cancellationToken);
-            changed.Add("default");
-        }
+            // There is always exactly one default group: it moves by making another group the default, never by clearing it.
+            if (body.Has("default") && body.Flag("default") && !group.IsDefault)
+            {
+                if (GroupRules.CheckDefault(group) is { } invalid)
+                {
+                    return invalid;
+                }
 
-        AdminAudit.Add(db, CurrentUser.From(http), time, "group.update", AdminAudit.Describe("Group", group.Id, group.Name, changed));
-        await db.SaveChangesAsync(cancellationToken);
-        return OrganizrResponse.Success(message: "Group info updated");
+                await GroupRules.MakeDefaultAsync(db, group, cancellationToken);
+                changed.Add("default");
+            }
+
+            AdminAudit.Add(db, CurrentUser.From(http), time, "group.update", AdminAudit.Describe("Group", group.Id, group.Name, changed));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "Group info updated");
     }
 
     private static async Task<IResult> DeleteAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
     {
         var cancellationToken = http.RequestAborted;
-        var group = await db.Groups.FirstOrDefaultAsync(g => g.Id == id, cancellationToken);
-        if (group is null)
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
-            return OrganizrResponse.Error("id not found", StatusCodes.Status404NotFound);
-        }
+            var group = await db.Groups.FirstOrDefaultAsync(g => g.Id == id, cancellationToken);
+            if (group is null)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "id not found");
+            }
 
-        if (await GroupRules.CheckDeleteAsync(db, group, cancellationToken) is { } error)
-        {
-            return error.ToCompatResult();
-        }
+            if (await GroupRules.CheckDeleteAsync(db, group, cancellationToken) is { } refused)
+            {
+                return refused;
+            }
 
-        db.Groups.Remove(group);
-        AdminAudit.Add(db, CurrentUser.From(http), time, "group.delete", AdminAudit.Describe("Group", group.Id, group.Name));
-        await db.SaveChangesAsync(cancellationToken);
-        return OrganizrResponse.Success(message: "Group deleted", statusCode: StatusCodes.Status204NoContent);
+            db.Groups.Remove(group);
+            AdminAudit.Add(db, CurrentUser.From(http), time, "group.delete", AdminAudit.Describe("Group", group.Id, group.Name));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "Group deleted", statusCode: StatusCodes.Status204NoContent);
     }
 }

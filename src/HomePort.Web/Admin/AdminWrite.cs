@@ -1,0 +1,27 @@
+using System.Data;
+using HomePort.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Admin;
+
+/// <summary>Runs an admin change (its checks and its writes) as one database transaction.</summary>
+internal static class AdminWrite
+{
+    /// <summary>
+    /// Runs <paramref name="change"/> in a transaction and commits it only when it returns no error. Serializable makes
+    /// SQLite start with <c>BEGIN IMMEDIATE</c>, which takes the write lock before the first read, so the checks inside
+    /// (one default, the last admin) see exactly the data the change is saved against: a second writer waits for this
+    /// one instead of acting on a stale read.
+    /// </summary>
+    public static async Task<AdminError?> RunAsync(HomePortDb db, Func<Task<AdminError?>> change, CancellationToken cancellationToken)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        var error = await change();
+        if (error is null)
+        {
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        return error;
+    }
+}

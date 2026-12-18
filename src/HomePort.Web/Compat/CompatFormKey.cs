@@ -26,9 +26,12 @@ internal static class CompatFormKey
             return false;
         }
 
+        // Origin is scheme://host[:port]; all three have to match the request, so http://portal can't post to https://portal.
         var origin = request.Headers.Origin.ToString();
         return origin.Length == 0 ||
                (Uri.TryCreate(origin, UriKind.Absolute, out var uri) &&
-                string.Equals(uri.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase));
+                string.Equals(uri.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(uri.Host, request.Host.Host, StringComparison.OrdinalIgnoreCase) &&
+                uri.Port == (request.Host.Port ?? (request.IsHttps ? 443 : 80)));
     }
 }

@@ -33,9 +33,10 @@ internal static class UsersCompatEndpoints
     private static async Task<IResult> ListAsync(HttpContext http, HomePortDb db)
     {
         var users = await UserRowsAsync(db, http.RequestAborted);
+        // A bare array, as real Organizr answers (the spec's {"users": [...]} only holds with includeGroups).
         if (!http.Request.Query.ContainsKey("includeGroups"))
         {
-            return OrganizrResponse.Success(new { users });
+            return OrganizrResponse.Success(users);
         }
 
         var groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(http.RequestAborted);
@@ -81,13 +82,13 @@ internal static class UsersCompatEndpoints
             return OrganizrResponse.NotAuthorized();
         }
 
-        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
-        if (user is null)
+        var notFound = new AdminError(StatusCodes.Status404NotFound, "User was not found");
+        if (await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) is not { } target)
         {
-            return OrganizrResponse.Error("User was not found", StatusCodes.Status404NotFound);
+            return notFound.ToCompatResult();
         }
 
-        if (UserRules.CheckCanManage(caller, user) is { } notAdmin)
+        if (UserRules.CheckCanManage(caller, target) is { } notAdmin)
         {
             return notAdmin.ToCompatResult();
         }
@@ -98,22 +99,31 @@ internal static class UsersCompatEndpoints
             return OrganizrResponse.Error("no data was sent", StatusCodes.Status422UnprocessableEntity);
         }
 
-        var changed = new List<string>();
-        var error = await ApplyAsync(db, caller, body, user, changed, cancellationToken);
-        if (error is not null)
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
-            return error.ToCompatResult();
-        }
+            // Checked again inside the transaction, so the last-admin guard sees what gets saved.
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
+            if (user is null)
+            {
+                return notFound;
+            }
 
-        // Someone else setting a password ends the user's sessions, like a reset should.
-        if (changed.Contains("password") && caller.Id != user.Id)
-        {
-            await UserRules.RevokeSessionsAsync(db, user.Id, cancellationToken);
-        }
+            var changed = new List<string>();
+            if ((UserRules.CheckCanManage(caller, user) ?? await ApplyAsync(db, caller, body, user, changed, cancellationToken)) is { } invalid)
+            {
+                return invalid;
+            }
 
-        AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
-        await db.SaveChangesAsync(cancellationToken);
-        return OrganizrResponse.Success(message: "User info updated");
+            if (changed.Contains("password"))
+            {
+                await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, cancellationToken);
+            }
+
+            AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "User info updated");
     }
 
     /// <summary>The PUT rules, in the spec's order. Nothing is saved when one fails.</summary>
@@ -184,7 +194,7 @@ internal static class UsersCompatEndpoints
         if (body.Has("locked"))
         {
             var locked = body.Flag("locked");
-            if (locked && !user.Locked && caller.Id != user.Id && await UserRules.CheckDisableAsync(db, caller, user, cancellationToken) is { } error)
+            if (locked && !user.Locked && await UserRules.CheckDisableAsync(db, caller, user, cancellationToken) is { } error)
             {
                 return error;
             }
@@ -207,20 +217,24 @@ internal static class UsersCompatEndpoints
             return OrganizrResponse.Error("Cannot delete your own user", StatusCodes.Status409Conflict);
         }
 
-        var user = await db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
-        if (user is null)
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
-            return OrganizrResponse.Error("id not found", StatusCodes.Status404NotFound);
-        }
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Id == id, cancellationToken);
+            if (user is null)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "id not found");
+            }
 
-        if (await UserRules.CheckDeleteAsync(db, caller, user, cancellationToken) is { } error)
-        {
-            return error.ToCompatResult();
-        }
+            if (await UserRules.CheckDeleteAsync(db, caller, user, cancellationToken) is { } refused)
+            {
+                return refused;
+            }
 
-        await UserRules.DeleteAsync(db, user, cancellationToken);
-        AdminAudit.Add(db, caller, time, "user.delete", AdminAudit.Describe("User", id, user.Username));
-        await db.SaveChangesAsync(cancellationToken);
-        return OrganizrResponse.Success(message: "User deleted", statusCode: StatusCodes.Status204NoContent);
+            await UserRules.DeleteAsync(db, user, cancellationToken);
+            AdminAudit.Add(db, caller, time, "user.delete", AdminAudit.Describe("User", id, user.Username));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "User deleted", statusCode: StatusCodes.Status204NoContent);
     }
 }

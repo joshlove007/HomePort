@@ -137,20 +137,22 @@ else
             return error;
         }
 
-        await TabRules.ClearOtherDefaultsAsync(db, tab, CancellationToken.None);
         IEnumerable<string>? changed = null;
         if (isNew)
         {
+            await TabRules.ClearOtherDefaultsAsync(db, tab, CancellationToken.None);
             db.Tabs.Add(tab);
         }
         else
         {
+            // Only once the tab is known to still exist does it take the default from the others (same transaction).
             var existing = await db.Tabs.FindAsync(tab.Id);
             if (existing is null)
             {
                 return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
             }
 
+            await TabRules.ClearOtherDefaultsAsync(db, tab, CancellationToken.None);
             var entry = db.Entry(existing);
             entry.CurrentValues.SetValues(tab);
             changed = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name).ToList();

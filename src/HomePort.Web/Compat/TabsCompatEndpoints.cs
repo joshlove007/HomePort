@@ -56,41 +56,48 @@ internal static class TabsCompatEndpoints
             return OrganizrResponse.Error("no data was sent", StatusCodes.Status422UnprocessableEntity);
         }
 
-        var tab = await TabRules.NewAsync(db, cancellationToken);
-        if (body.Has("id"))
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
-            if (!body.TryInt("id", out var id) || id <= 0)
+            var tab = await TabRules.NewAsync(db, cancellationToken);
+            if (body.Has("id"))
             {
-                return AdminError.Invalid("id").ToCompatResult();
+                if (!body.TryInt("id", out var id) || id <= 0)
+                {
+                    return AdminError.Invalid("id");
+                }
+
+                if (await db.Tabs.AnyAsync(t => t.Id == id, cancellationToken))
+                {
+                    return new AdminError(StatusCodes.Status409Conflict, $"Tab id: {id} is already taken");
+                }
+
+                tab.Id = id;
             }
 
-            if (await db.Tabs.AnyAsync(t => t.Id == id, cancellationToken))
+            if ((Apply(body, tab, out _) ?? await TabRules.ValidateAsync(db, tab, cancellationToken)) is { } invalid)
             {
-                return OrganizrResponse.Error($"Tab id: {id} is already taken", StatusCodes.Status409Conflict);
+                return invalid;
             }
 
-            tab.Id = id;
-        }
-
-        var error = Apply(body, tab, out _) ?? await TabRules.ValidateAsync(db, tab, cancellationToken);
+            await TabRules.ClearOtherDefaultsAsync(db, tab, cancellationToken);
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(cancellationToken);
+            AdminAudit.Add(db, CurrentUser.From(http), time, "tab.create", AdminAudit.Describe("Tab", tab.Id, tab.Name));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
         if (error is not null)
         {
             return error.ToCompatResult();
         }
 
-        await TabRules.ClearOtherDefaultsAsync(db, tab, cancellationToken);
-        db.Tabs.Add(tab);
-        await db.SaveChangesAsync(cancellationToken);
-        AdminAudit.Add(db, CurrentUser.From(http), time, "tab.create", AdminAudit.Describe("Tab", tab.Id, tab.Name));
-        await db.SaveChangesAsync(cancellationToken);
         return OrganizrResponse.Success(message: "Tab added");
     }
 
     private static async Task<IResult> UpdateAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
     {
         var cancellationToken = http.RequestAborted;
-        var tab = await db.Tabs.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
-        if (tab is null)
+        if (!await db.Tabs.AnyAsync(t => t.Id == id, cancellationToken))
         {
             return OrganizrResponse.Error("No tab info found", StatusCodes.Status404NotFound);
         }
@@ -101,20 +108,31 @@ internal static class TabsCompatEndpoints
             return OrganizrResponse.Error("no data was sent", StatusCodes.Status422UnprocessableEntity);
         }
 
-        var error = Apply(body, tab, out var changed)
-            ?? (body.Has("name") ? await TabRules.CheckNameAsync(db, tab.Name, tab.Id, cancellationToken) : null)
-            ?? (body.Has("url") || body.Has("url_local") ? TabRules.CheckUrls(tab) : null)
-            ?? (body.Has("image") ? TabRules.CheckImage(tab.Image) : null)
-            ?? TabRules.CheckRange(tab);
-        if (error is not null)
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
-            return error.ToCompatResult();
-        }
+            // Read again inside the transaction: the tab may have gone meanwhile.
+            var tab = await db.Tabs.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+            if (tab is null)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
+            }
 
-        await TabRules.ClearOtherDefaultsAsync(db, tab, cancellationToken);
-        AdminAudit.Add(db, CurrentUser.From(http), time, "tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, changed));
-        await db.SaveChangesAsync(cancellationToken);
-        return OrganizrResponse.Success(message: "Tab info updated");
+            var invalid = Apply(body, tab, out var changed)
+                ?? (body.Has("name") ? await TabRules.CheckNameAsync(db, tab.Name, tab.Id, cancellationToken) : null)
+                ?? (body.Has("url") || body.Has("url_local") ? TabRules.CheckUrls(tab) : null)
+                ?? (body.Has("image") ? TabRules.CheckImage(tab.Image) : null)
+                ?? TabRules.CheckRange(tab);
+            if (invalid is not null)
+            {
+                return invalid;
+            }
+
+            await TabRules.ClearOtherDefaultsAsync(db, tab, cancellationToken);
+            AdminAudit.Add(db, CurrentUser.From(http), time, "tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, changed));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "Tab info updated");
     }
 
     private static async Task<IResult> ReorderAsync(HttpContext http, HomePortDb db, TimeProvider time)

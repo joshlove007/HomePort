@@ -209,9 +209,17 @@ internal static class UserRules
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    /// <summary>"Sign out everywhere": revokes every active session of the user. Returns how many.</summary>
-    public static Task<int> RevokeSessionsAsync(HomePortDb db, int userId, CancellationToken cancellationToken) =>
-        db.Sessions.Where(s => s.UserId == userId && !s.Revoked).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+    /// <summary>"Sign out everywhere": revokes every active session of the user, except <paramref name="keepSessionId"/>. Returns how many.</summary>
+    public static Task<int> RevokeSessionsAsync(HomePortDb db, int userId, CancellationToken cancellationToken, string? keepSessionId = null) =>
+        db.Sessions.Where(s => s.UserId == userId && !s.Revoked && s.Id != keepSessionId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+
+    /// <summary>
+    /// After a password change every other session of the user ends: all of them when someone else set it, all but the
+    /// caller's current one when the user changed their own.
+    /// </summary>
+    public static Task<int> RevokeSessionsAfterPasswordChangeAsync(HomePortDb db, CurrentUser caller, int userId, CancellationToken cancellationToken) =>
+        RevokeSessionsAsync(db, userId, cancellationToken, caller.Id == userId ? caller.SessionId : null);
 
     /// <summary>ASP.NET Core Identity's PBKDF2 format, what HomePort's own sign-in verifies.</summary>
     public static string HashPassword(User user, string password) => Hasher.HashPassword(user, password);

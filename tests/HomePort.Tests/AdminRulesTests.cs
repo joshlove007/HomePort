@@ -1,7 +1,10 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Icons;
 using HomePort.Web.Users;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests;
@@ -44,6 +47,44 @@ public sealed class AdminRulesTests
         Assert.Equal("Cannot change your own group_id", (await UserRules.CheckGroupChangeAsync(db, self, admin, GroupLevels.CoAdmin, ct))?.Message);
     }
 
+    [Fact]
+    public async Task An_open_admin_page_stops_working_once_its_session_is_revoked_or_expired()
+    {
+        using var factory = new HomePortFactory();
+        var admin = await factory.AddUserAsync("page-admin", GroupLevels.CoAdmin);
+        using var client = await factory.SignedInClientAsync(admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var session = db.Sessions.Single(s => s.UserId == admin.Id);
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.CoAdmin, session.Id);
+        var now = DateTime.UtcNow;
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.Equal(caller, await AdminPage.ResolveCallerAsync(db, caller, now, ct));
+        Assert.Null(await AdminPage.ResolveCallerAsync(db, caller, session.Expires.AddSeconds(1), ct));
+        Assert.Null(await AdminPage.ResolveCallerAsync(db, caller with { SessionId = null }, now, ct));
+
+        await UserRules.RevokeSessionsAsync(db, admin.Id, ct);
+        Assert.Null(await AdminPage.ResolveCallerAsync(db, caller, now, ct));
+    }
+
+    [Fact]
+    public async Task A_refused_change_rolls_back_everything_it_wrote()
+    {
+        using var factory = new HomePortFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var ct = TestContext.Current.CancellationToken;
+
+        var error = await AdminWrite.RunAsync(db, async () =>
+        {
+            await db.Groups.Where(g => g.IsDefault).ExecuteUpdateAsync(s => s.SetProperty(g => g.IsDefault, false), ct);
+            return new AdminError(409, "refused");
+        }, ct);
+
+        Assert.Equal("refused", error?.Message);
+        Assert.Equal(GroupLevels.User, db.Groups.AsNoTracking().Single(g => g.IsDefault).Id);
+    }
     [Theory]
     [InlineData(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0 }, ".png")]
     [InlineData(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }, ".jpg")]
