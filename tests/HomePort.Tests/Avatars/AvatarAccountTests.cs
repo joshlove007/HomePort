@@ -1,5 +1,7 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Auth;
@@ -171,6 +173,29 @@ public sealed partial class AvatarAccountTests : IClassFixture<AvatarFixture>
         Assert.Contains(AvatarEndpoints.RemovePath, html, StringComparison.Ordinal);
         var hub = await client.GetStringAsync(new Uri("/account", UriKind.Relative), Cancel);
         Assert.Contains($"href=\"{AvatarEndpoints.PagePath}\"", hub, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Uploading_or_removing_the_picture_issues_the_compat_cookie_again()
+    {
+        var user = await _fixture.AddUserAsync("cookie.uploader");
+        using var client = await _fixture.Factory.SignedInClientAsync(user);
+
+        using var uploaded = await UploadAsync(client, AvatarFixture.Png);
+        var image = await _fixture.ImageOfAsync(user.Id);
+        Assert.NotNull(image);
+        Assert.Equal(image, CompatImage(uploaded).GetString());
+
+        using var removed = await PostAsync(client, AvatarEndpoints.RemovePath, []);
+        Assert.Equal(JsonValueKind.Null, CompatImage(removed).ValueKind);
+    }
+
+    private static JsonElement CompatImage(HttpResponseMessage response)
+    {
+        var token = SigninFixture.FindCookie(response, CompatKeys.CookiePrefix)?.Value;
+        Assert.NotNull(token);
+        using var payload = JsonDocument.Parse(Base64Url.DecodeFromChars(token.Split('.')[1]));
+        return payload.RootElement.GetProperty("image").Clone();
     }
 
     private static Task<HttpResponseMessage> UploadAsync(HttpClient client, byte[] bytes)
