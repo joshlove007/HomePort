@@ -1,0 +1,9 @@
+@page "/admin/homepage/sonarr"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Sonarr", Group = "Homepage", Order = 50)]
+
+<PageTitle>Sonarr · Homepage · Admin · HomePort</PageTitle>
+
+<ArrSettingsEditor App="ArrApp.Sonarr" />

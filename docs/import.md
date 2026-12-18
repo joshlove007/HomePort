@@ -346,6 +346,34 @@ directory with a publicly trusted certificate needs no upload. With one uploaded
 | `socksEnabled` | bool | `qBittorrentSocksEnabled` | `false` |
 | `socksGroupId` | int | `qBittorrentSocksAuth` | `999` |
 
+#### `homepage.sonarr`, `homepage.radarr`, `homepage.lidarr`
+
+`url` may list several servers, comma separated; the API key secret then holds one key per URL, in the same order (as
+Organizr keeps them). They pair up by position, so an empty place (`,secondKey`) means no key for that server, which
+then isn't called. `<app>Icon`, `<app>CalendarLink`, `<app>FrameTarget` and `<app>Socks*` stay in the unmapped bag.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `sonarrURL`, `radarrURL`, `lidarrURL` | empty |
+| `unmonitored` | bool | `sonarrUnmonitored`, `radarrUnmonitored` (Lidarr has none) | `false` |
+| `physicalRelease` | bool | `radarrPhysicalRelease` (Radarr only) | `true` |
+| `digitalRelease` | bool | `radarrDigitalRelease` (Radarr only) | `false` |
+| `cinemaRelease` | bool | `radarrCinemaRelease` (Radarr only) | `false` |
+| `disableCertCheck` | bool | `<app>DisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `<app>UseCustomCertificate` | `false` |
+| `queueRefreshMs` | int | `homepageSonarrQueueRefresh`, `homepageRadarrQueueRefresh` (Lidarr has none) | `60000` |
+
+`calendarRefreshMs` (the upcoming card's refresh, default `60000`) is HomePort's own and has no Organizr key.
+
+#### `homepage.calendar`
+
+The calendar window, shared by every app that feeds a calendar.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `pastDays` | int | `calendarStart` | `14` |
+| `futureDays` | int | `calendarEnd` | `14` |
+
 #### `homepage.sabnzbd`
 
 | Property | Type | From | Organizr default |
@@ -586,6 +614,16 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `pihole` | `homepagePiholeEnabled` | `homepagePiholeAuth` | `homepageOrderPihole` (20) |
 | `adguard` | `homepageAdGuardEnabled` | `homepageAdGuardAuth` | `homepageOrderAdguard` (42) |
 | `bookmarks` | `homepageBookmarksEnabled` | `homepageBookmarksAuth` | `homepageOrderBookmarks` (40) |
+| `sonarr` | `homepageSonarrEnabled` | `homepageSonarrAuth` | none (see below) |
+| `radarr` | `homepageRadarrEnabled` | `homepageRadarrAuth` | none (see below) |
+| `lidarr` | `homepageLidarrEnabled` | `homepageLidarrAuth` | none (see below) |
+| `sonarrqueue` | `homepageSonarrQueueEnabled` | `homepageSonarrQueueAuth` | `homepageOrderSonarrQueue` (26) |
+| `radarrqueue` | `homepageRadarrQueueEnabled` | `homepageRadarrQueueAuth` | `homepageOrderRadarrQueue` (27) |
+
+Organizr shows Sonarr's, Radarr's and Lidarr's calendars inside its calendar item, so those three have no order key of
+their own: a new row goes to position 14 (the calendar's default) and an existing one keeps its place. In HomePort
+each is a card of upcoming episodes, movies or albums. Lidarr's queue card (`lidarrqueue`) is HomePort's own, so the
+importer never creates it.
 | `healthchecks` | `homepageHealthChecksEnabled` | `homepageHealthChecksAuth` | `homepageOrderhealthchecks` (17) |
 | `netdata` | `homepageNetdataEnabled` | `homepageNetdataAuth` | `homepageOrderNetdata` (25) |
 | `uptimekuma` | `homepageUptimeKumaEnabled` | `homepageUptimeKumaAuth` | `homepageOrderUptimeKuma` (44) |
@@ -611,6 +649,7 @@ secrets are skipped).
 | `homepage.plex.machineId` | `plexID` |
 | `homepage.unifi.password` | `unifiPassword` |
 | `homepage.qbittorrent.password` | `qBittorrentPassword` |
+| `homepage.sonarr.token`, `homepage.radarr.token`, `homepage.lidarr.token` | `sonarrToken`, `radarrToken`, `lidarrToken` (one key per URL, comma separated) |
 | `homepage.sabnzbd.apiKey` | `sabnzbdToken` |
 | `homepage.nzbget.password` | `nzbgetPassword` |
 | `homepage.transmission.password` | `transmissionPassword` |
@@ -682,6 +721,9 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   file (`apiKeyFile`, `fallbackPasswordFile`), which the config can't replace, those changes are refused outright:
   make them on the admin page. Every change is in the audit log as `config.update`,
   with key names only.
+- Sonarr, Radarr and Lidarr follow the same rule: changing `sonarrURL`, `radarrURL` or `lidarrURL` (or loosening
+  their certificate check) needs `sonarrToken`, `radarrToken` or `lidarrToken` sent again or cleared. A list of several
+  URLs is compared entry by entry, in order, each normalized like the client does.
 - Josh's NAS rotation script works as it did: `PUT /api/v2/config` with the API key and
   `{"oidcEntraClientSecret": "...", "oidcEntraClientSecretExpires": "YYYY-MM-DD"}` replaces the secret
   `oidc.entra.clientSecret` and the expiry the admin warnings read. A client secret file set on the provider still wins

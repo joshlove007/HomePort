@@ -1,0 +1,9 @@
+@attribute [HomepageWidget("sonarr", "Sonarr", Order = 14, RefreshSeconds = 60, EnabledKey = "homepageSonarrEnabled",
+    RefreshSetting = "calendarRefreshMs", SettingsPage = "/admin/homepage/sonarr", Description = "Upcoming episodes from Sonarr's calendar.")]
+@inherits ArrCalendarWidget
+
+<ArrCalendarMarkup App="App" />
+
+@code {
+    public override ArrApp App => ArrApp.Sonarr;
+}

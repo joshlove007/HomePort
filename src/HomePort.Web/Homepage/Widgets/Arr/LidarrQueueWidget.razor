@@ -1,0 +1,10 @@
+@attribute [HomepageWidget("lidarrqueue", "Lidarr queue", Order = 28, RefreshSeconds = 60, EnabledKey = "homepageLidarrQueueEnabled",
+    SettingsSection = "homepage.lidarr", RefreshSetting = "queueRefreshMs", SettingsPage = "/admin/homepage/lidarr",
+    Description = "Albums Lidarr is downloading. HomePort's own: Organizr has no Lidarr queue item.")]
+@inherits ArrQueueWidget
+
+<ArrQueueMarkup App="App" />
+
+@code {
+    public override ArrApp App => ArrApp.Lidarr;
+}

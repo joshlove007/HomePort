@@ -1,0 +1,9 @@
+@attribute [HomepageWidget("radarr", "Radarr", Order = 14, RefreshSeconds = 60, EnabledKey = "homepageRadarrEnabled",
+    RefreshSetting = "calendarRefreshMs", SettingsPage = "/admin/homepage/radarr", Description = "Upcoming movie releases from Radarr's calendar.")]
+@inherits ArrCalendarWidget
+
+<ArrCalendarMarkup App="App" />
+
+@code {
+    public override ArrApp App => ArrApp.Radarr;
+}

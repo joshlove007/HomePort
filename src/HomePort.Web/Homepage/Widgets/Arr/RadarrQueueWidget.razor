@@ -1,0 +1,10 @@
+@attribute [HomepageWidget("radarrqueue", "Radarr queue", Order = 27, RefreshSeconds = 60, EnabledKey = "homepageRadarrQueueEnabled",
+    SettingsSection = "homepage.radarr", RefreshSetting = "queueRefreshMs", SettingsPage = "/admin/homepage/radarr",
+    Description = "Movies Radarr is downloading.")]
+@inherits ArrQueueWidget
+
+<ArrQueueMarkup App="App" />
+
+@code {
+    public override ArrApp App => ArrApp.Radarr;
+}

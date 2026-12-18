@@ -28,7 +28,17 @@ public sealed record SecretRule(string Name, string Key);
 public sealed record OrderKey(string Key, int Default);
 
 /// <summary>A homepage widget: HomePort's type, Organizr's enabled and group keys and its order keys (the lowest wins).</summary>
-public sealed record WidgetRule(string Type, string EnabledKey, string GroupKey, params OrderKey[] OrderKeys);
+public sealed record WidgetRule(string Type, string EnabledKey, string GroupKey, params OrderKey[] OrderKeys)
+{
+    /// <summary>
+    /// The position of a widget Organizr has no order key for (the apps that feed Organizr's calendar); such a widget
+    /// keeps whatever position it has in HomePort.
+    /// </summary>
+    public int Position { get; init; }
+
+    /// <summary>Where the widget goes when nothing says otherwise.</summary>
+    public int DefaultOrder => OrderKeys.Length > 0 ? OrderKeys.Min(key => key.Default) : Position;
+}
 
 /// <summary>
 /// The mapping from Organizr's config keys to HomePort settings sections, secrets and homepage widgets. The importer
@@ -173,6 +183,26 @@ public static partial class SettingsMap
         new("homepage.qbittorrent", "socksEnabled", "qBittorrentSocksEnabled", Flag, false),
         new("homepage.qbittorrent", "socksGroupId", "qBittorrentSocksAuth", Number, 999),
 
+        // Sonarr, Radarr, Lidarr (several servers: comma-separated URLs, one API key per URL in the token secret).
+        new("homepage.sonarr", "url", "sonarrURL", Text, ""),
+        new("homepage.sonarr", "unmonitored", "sonarrUnmonitored", Flag, false),
+        new("homepage.sonarr", "disableCertCheck", "sonarrDisableCertCheck", Flag, false),
+        new("homepage.sonarr", "useCustomCertificate", "sonarrUseCustomCertificate", Flag, false),
+        new("homepage.sonarr", "queueRefreshMs", "homepageSonarrQueueRefresh", Number, 60000),
+        new("homepage.radarr", "url", "radarrURL", Text, ""),
+        new("homepage.radarr", "unmonitored", "radarrUnmonitored", Flag, false),
+        new("homepage.radarr", "physicalRelease", "radarrPhysicalRelease", Flag, true),
+        new("homepage.radarr", "digitalRelease", "radarrDigitalRelease", Flag, false),
+        new("homepage.radarr", "cinemaRelease", "radarrCinemaRelease", Flag, false),
+        new("homepage.radarr", "disableCertCheck", "radarrDisableCertCheck", Flag, false),
+        new("homepage.radarr", "useCustomCertificate", "radarrUseCustomCertificate", Flag, false),
+        new("homepage.radarr", "queueRefreshMs", "homepageRadarrQueueRefresh", Number, 60000),
+        new("homepage.lidarr", "url", "lidarrURL", Text, ""),
+        new("homepage.lidarr", "disableCertCheck", "lidarrDisableCertCheck", Flag, false),
+        new("homepage.lidarr", "useCustomCertificate", "lidarrUseCustomCertificate", Flag, false),
+        new("homepage.calendar", "pastDays", "calendarStart", Number, 14),
+        new("homepage.calendar", "futureDays", "calendarEnd", Number, 14),
+
         new("homepage.sabnzbd", "url", "sabnzbdURL", Text, ""),
         new("homepage.sabnzbd", "combine", "sabnzbdCombine", Flag, false),
         new("homepage.sabnzbd", "disableCertCheck", "sabnzbdDisableCertCheck", Flag, false),
@@ -284,6 +314,9 @@ public static partial class SettingsMap
         new("homepage.plex.machineId", "plexID"),
         new("homepage.unifi.password", "unifiPassword"),
         new("homepage.qbittorrent.password", "qBittorrentPassword"),
+        new("homepage.sonarr.token", "sonarrToken"),
+        new("homepage.radarr.token", "radarrToken"),
+        new("homepage.lidarr.token", "lidarrToken"),
         new("homepage.sabnzbd.apiKey", "sabnzbdToken"),
         new("homepage.nzbget.password", "nzbgetPassword"),
         new("homepage.transmission.password", "transmissionPassword"),
@@ -311,6 +344,12 @@ public static partial class SettingsMap
         new("pihole", "homepagePiholeEnabled", "homepagePiholeAuth", new OrderKey("homepageOrderPihole", 20)),
         new("adguard", "homepageAdGuardEnabled", "homepageAdGuardAuth", new OrderKey("homepageOrderAdguard", 42)),
         new("bookmarks", "homepageBookmarksEnabled", "homepageBookmarksAuth", new OrderKey("homepageOrderBookmarks", 40)),
+        // Organizr shows these three inside its calendar item, so they have no order key of their own.
+        new("sonarr", "homepageSonarrEnabled", "homepageSonarrAuth") { Position = 14 },
+        new("radarr", "homepageRadarrEnabled", "homepageRadarrAuth") { Position = 14 },
+        new("lidarr", "homepageLidarrEnabled", "homepageLidarrAuth") { Position = 14 },
+        new("sonarrqueue", "homepageSonarrQueueEnabled", "homepageSonarrQueueAuth", new OrderKey("homepageOrderSonarrQueue", 26)),
+        new("radarrqueue", "homepageRadarrQueueEnabled", "homepageRadarrQueueAuth", new OrderKey("homepageOrderRadarrQueue", 27)),
         .. MonitorWidgets(),
     ];
 }
