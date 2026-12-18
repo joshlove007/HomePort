@@ -248,12 +248,18 @@ public sealed class GateRulesTests
     }
 
     [Fact]
-    public void Portal_cookies_are_dropped_unless_the_app_needs_them_and_the_gates_own_always_are()
+    public void Only_homeports_own_credentials_are_dropped_and_the_organizr_cookie_only_on_request()
     {
-        string[] headers = ["homeport_session=a; organizr_token_x=b; app=1", "jellyfin_credentials=c; connect.sid=d; homeport_gate=e; homeport_gate_state=f; other=2"];
+        string[] headers =
+        [
+            "homeport_session=a; organizr_token_x=b; app=1; .AspNetCore.Antiforgery.abc=g; .AspNetCore.Antiforgery.other=h",
+            "jellyfin_credentials=c; connect.sid=d; mpt=m; homeport_gate=e; homeport_gate_state=f; homeport_theme=t",
+        ];
 
-        Assert.Equal("app=1; other=2", GateTransforms.KeptCookies(headers, passPortalCookies: false));
-        Assert.Equal("homeport_session=a; organizr_token_x=b; app=1; jellyfin_credentials=c; connect.sid=d; other=2", GateTransforms.KeptCookies(headers, passPortalCookies: true));
+        Assert.Equal("app=1; .AspNetCore.Antiforgery.other=h; jellyfin_credentials=c; connect.sid=d; mpt=m; homeport_theme=t",
+            GateTransforms.KeptCookies(headers, passCompatCookie: false, ".AspNetCore.Antiforgery.abc"));
+        Assert.Equal("organizr_token_x=b; app=1; .AspNetCore.Antiforgery.other=h; jellyfin_credentials=c; connect.sid=d; mpt=m; homeport_theme=t",
+            GateTransforms.KeptCookies(headers, passCompatCookie: true, ".AspNetCore.Antiforgery.abc"));
     }
 
     [Fact]

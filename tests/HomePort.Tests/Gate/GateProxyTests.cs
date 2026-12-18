@@ -4,9 +4,11 @@ using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace HomePort.Tests.Gate;
 
@@ -91,21 +93,23 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     private HomePortFactory Factory => fixture.Factory;
 
     [Fact]
-    public async Task An_allowed_user_reaches_the_app_named_in_remote_headers_without_portal_cookies_or_spoofed_headers()
+    public async Task An_allowed_user_reaches_the_app_named_in_remote_headers_without_homeport_credentials_or_spoofed_headers()
     {
         var user = await AddUserAsync("allowed", GroupLevels.User, "allowed@example.test");
         var session = await SessionCookieAsync(user);
         var compatName = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetCookieNameAsync(Cancel));
+        var antiforgery = Factory.Services.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name;
 
         using var response = await SendAsync("sonarr.example.com", "/calendar?week=2",
-            $"{session}; app_session=keep-me; {compatName}=x; jellyfin_credentials=y; connect.sid=z; homeport_theme=dark",
+            $"{session}; app_session=keep-me; {compatName}=x; jellyfin_credentials=y; {antiforgery}=a; connect.sid=z; mpt=p; " +
+            $"{GateHandshake.HostCookie}=h; {GateHandshake.StateCookie}=s; homeport_theme=dark",
             headers: [("Remote-User", "evil"), ("Remote-Groups", "Admin"), ("X-HomePort-User", "evil"), ("X-Forwarded-User", "evil"), ("X-Real-IP", "1.2.3.4"), ("Forwarded", "for=1.2.3.4")]);
         var echo = await EchoAsync(response);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("/calendar", echo.GetProperty("path").GetString());
         Assert.Equal("?week=2", echo.GetProperty("query").GetString());
-        Assert.Equal("app_session=keep-me", EchoHeader(echo, "cookie"));
+        Assert.Equal("app_session=keep-me; jellyfin_credentials=y; connect.sid=z; mpt=p; homeport_theme=dark", EchoHeader(echo, "cookie"));
         Assert.Equal(user.Username, EchoHeader(echo, "remote-user"));
         Assert.Equal("allowed@example.test", EchoHeader(echo, "remote-email"));
         Assert.Equal("User", EchoHeader(echo, "remote-groups"));
@@ -267,14 +271,15 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     }
 
     [Fact]
-    public async Task Apps_that_need_portal_cookies_get_them_and_preserve_host_can_be_off()
+    public async Task Apps_that_read_the_organizr_cookie_can_get_it_and_preserve_host_can_be_off()
     {
         var session = await SessionCookieAsync(await AddUserAsync("sso", GroupLevels.User));
+        var compatName = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetCookieNameAsync(Cancel));
 
-        using var sso = await SendAsync("sso.example.com", "/", $"{session}; jellyfin_credentials=y; {GateHandshake.HostCookie}=z");
+        using var sso = await SendAsync("sso.example.com", "/", $"{session}; {compatName}=c; jellyfin_credentials=y; {GateHandshake.HostCookie}=z");
         using var rewritten = await SendAsync("rewrite.example.com", "/", session);
 
-        Assert.Equal($"{session}; jellyfin_credentials=y", EchoHeader(await EchoAsync(sso), "cookie"));
+        Assert.Equal($"{compatName}=c; jellyfin_credentials=y", EchoHeader(await EchoAsync(sso), "cookie"));
         Assert.Equal(new Uri(fixture.Backend.Url).Authority, EchoHeader(await EchoAsync(rewritten), "host"));
         Assert.Equal("rewrite.example.com", EchoHeader(await EchoAsync(rewritten), "x-forwarded-host"));
     }

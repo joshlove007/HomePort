@@ -117,7 +117,7 @@
                     }
                     <MudSwitch T="bool" @bind-Value="_form.PreserveHost" Label="Send the public host name to the app" />
                     <MudSwitch T="bool" @bind-Value="_form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
-                    <MudSwitch T="bool" @bind-Value="_form.PassPortalCookies" Label="Pass HomePort's own cookies to the app (only for apps that need them)" />
+                    <MudSwitch T="bool" @bind-Value="_form.PassPortalCookies" Label="Pass the Organizr-compatible cookie (organizr_token_...) to the app (only for apps that read it)" />
                     <MudSwitch T="bool" @bind-Value="_form.Enabled" Color="Color.Primary" Label="Enabled" />
                     <MudSwitch T="bool" @bind-Value="_form.Maintenance" Color="Color.Warning" Label="Maintenance (show a maintenance page)" />
                     @if (_form.Maintenance)

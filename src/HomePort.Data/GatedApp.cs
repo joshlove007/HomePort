@@ -57,7 +57,7 @@ public sealed class GatedApp
     /// <summary>Sends the public host name to the backend instead of the backend's own.</summary>
     public bool PreserveHost { get; set; } = true;
 
-    /// <summary>Passes HomePort's own cookies (session, compat, SSO) to the backend. Off unless the app needs them.</summary>
+    /// <summary>Passes the Organizr-compatible <c>organizr_token_*</c> cookie to the backend, for Organizr-era apps that read it. Off by default.</summary>
     public bool PassPortalCookies { get; set; }
 
     /// <summary>Uses a cookie of the app's own host, set through a redirect handshake, instead of the shared portal session.</summary>

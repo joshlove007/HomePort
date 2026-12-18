@@ -35,7 +35,7 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 | Paths that need sign-in | For `paths` mode, such as `/admin`. |
 | Send the public host name | On by default (`Host: sonarr.example.com`); off sends the backend's own. |
 | Host-only cookie | See [below](#host-only-cookie). |
-| Pass HomePort's cookies | Off by default; see [Headers and cookies](#headers-and-cookies). |
+| Pass the Organizr cookie | Off by default; see [Headers and cookies](#headers-and-cookies). |
 | Enabled, Maintenance | A disabled app is HomePort's again; maintenance shows a 503 page with your message. |
 
 ### Modes
@@ -73,9 +73,11 @@ On the way to the app HomePort:
 - sets `Remote-User`, `Remote-Email` and `Remote-Groups` (the group's name) for an allowed, signed-in person, encoded as
   in [forward auth](forward-auth.md); guests let in by `lan` or `paths` get none;
 - sets `X-Forwarded-For` (the client), `-Proto`, `-Host` and `X-Real-IP`, replacing whatever came in;
-- drops HomePort's own cookies (`homeport_*`, `organizr_token_*`, `jellyfin_credentials`, `connect.sid`) unless the app
-  has **Pass HomePort's cookies** on. The gate's own cookies never go. Note that an app which uses a `connect.sid`
-  session of its own (Seerr, other Express apps) needs that switch on.
+- drops HomePort's own credentials: the HomePort session cookie (`homeport_session`), the gate's handshake and
+  host cookies (`homeport_gate_state`, `homeport_gate`) and HomePort's antiforgery cookie, always; and the
+  Organizr-compatible `organizr_token_<uuid>` unless the app has **Pass the Organizr cookie** on (for Organizr-era apps
+  that read it). Every other cookie passes, including the SSO cookies HomePort sets so the apps can sign people in
+  (`connect.sid` for Seerr, `jellyfin_credentials` for Jellyfin, `mpt` for Plex) and the apps' own cookies.
 
 On the way back, gated responses get `Cache-Control: private, no-cache` (unless the app said `no-store`), so a browser
 checks access again before reusing them; open `paths` pages keep the app's own caching. HomePort's own security

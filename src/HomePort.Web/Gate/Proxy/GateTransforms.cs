@@ -1,5 +1,6 @@
 using HomePort.Web.Auth;
-using HomePort.Web.Sso.Jellyfin;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Yarp.ReverseProxy.Transforms;
 using Yarp.ReverseProxy.Transforms.Builder;
@@ -7,7 +8,7 @@ using Yarp.ReverseProxy.Transforms.Builder;
 namespace HomePort.Web.Gate.Proxy;
 
 /// <summary>
-/// What the gate changes on the way to and from an app, for every gate route: drops HomePort's own cookies and any
+/// What the gate changes on the way to and from an app, for every gate route: drops HomePort's own credential cookies and any
 /// identity headers the browser sent, names the allowed user in <c>Remote-User</c>, <c>Remote-Email</c> and
 /// <c>Remote-Groups</c> (encoded like forward auth), passes the real client address, and keeps gated responses out of
 /// shared caches. <c>X-Forwarded-For/-Proto/-Host</c> come from YARP's own transform (set, never appended).
@@ -62,7 +63,8 @@ internal sealed class GateTransforms : ITransformProvider
 
         headers.Remove(HeaderNames.Cookie);
         var route = GateMiddleware.Route(http);
-        if (KeptCookies(http.Request.Headers.Cookie, route?.PassPortalCookies == true) is { Length: > 0 } cookies)
+        var antiforgery = http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name;
+        if (KeptCookies(http.Request.Headers.Cookie, route?.PassPortalCookies == true, antiforgery) is { Length: > 0 } cookies)
         {
             headers.TryAddWithoutValidation(HeaderNames.Cookie, cookies);
         }
@@ -90,10 +92,12 @@ internal sealed class GateTransforms : ITransformProvider
     }
 
     /// <summary>
-    /// The request's cookies without HomePort's own: the session, the Organizr-compatible token, the SSO cookies it sets
-    /// for other apps, and the gate's host cookie. With <paramref name="passPortalCookies"/> only the gate's cookie goes.
+    /// The request's cookies without HomePort's own credentials: the session cookie, the Organizr-compatible token
+    /// (unless <paramref name="passCompatCookie"/>, for Organizr-era apps that read it), the gate's handshake and host
+    /// cookies, and the antiforgery cookie (<paramref name="antiforgeryCookie"/>). Everything else passes, including the
+    /// SSO cookies HomePort sets for the apps (<c>connect.sid</c>, <c>jellyfin_credentials</c>, <c>mpt</c>).
     /// </summary>
-    internal static string KeptCookies(IEnumerable<string?> cookieHeaders, bool passPortalCookies)
+    internal static string KeptCookies(IEnumerable<string?> cookieHeaders, bool passCompatCookie, string? antiforgeryCookie)
     {
         var kept = new List<string>();
         foreach (var header in cookieHeaders)
@@ -101,8 +105,9 @@ internal sealed class GateTransforms : ITransformProvider
             foreach (var pair in (header ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 var name = pair.Split('=', 2)[0].Trim();
-                if (name == GateHandshake.HostCookie || name == GateHandshake.StateCookie ||
-                    (!passPortalCookies && IsPortalCookie(name)))
+                if (name is AuthSetup.CookieName or GateHandshake.HostCookie or GateHandshake.StateCookie ||
+                    name == antiforgeryCookie ||
+                    (!passCompatCookie && name.StartsWith(CompatKeys.CookiePrefix, StringComparison.Ordinal)))
                 {
                     continue;
                 }
@@ -113,11 +118,4 @@ internal sealed class GateTransforms : ITransformProvider
 
         return string.Join("; ", kept);
     }
-
-    private static bool IsPortalCookie(string name) =>
-        name.StartsWith("homeport_", StringComparison.Ordinal) ||
-        name.StartsWith(CompatKeys.CookiePrefix, StringComparison.Ordinal) ||
-        name == AuthSetup.CookieName ||
-        name == JellyfinSso.CredentialsCookie ||
-        name == HomePort.Integrations.Seerr.SeerrClient.SessionCookie;
 }
