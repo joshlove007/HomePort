@@ -3,6 +3,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.UniFi;
+using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.Unifi;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
@@ -318,6 +319,36 @@ public sealed class UnifiTests
         controller.Down = true;
         time.Advance(TimeSpan.FromSeconds(11));
         Assert.Equal(UnifiOutcome.Unreachable, (await Health()).Outcome);
+    }
+
+    [Theory]
+    [InlineData(true, false, false, true, false)]
+    [InlineData(true, true, false, false, false)]
+    [InlineData(false, true, false, false, false)]
+    [InlineData(true, false, true, true, false)]
+    [InlineData(false, false, false, true, true)]
+    [InlineData(false, true, true, false, true)]
+    [InlineData(false, false, true, false, true)]
+    public void Only_a_less_strict_certificate_check_counts_as_weaker(bool disableBefore, bool customBefore, bool disableAfter, bool customAfter, bool weakens) =>
+        Assert.Equal(weakens, CertificateCheck.Weakens((disableBefore, customBefore), (disableAfter, customAfter)));
+
+    [Fact]
+    public async Task Turning_the_uploaded_ca_on_after_no_check_keeps_the_password()
+    {
+        using var factory = new HomePortFactory();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var settings = new SettingsStore(db, TimeProvider.System);
+        var secrets = new SecretStore(db, scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>(), TimeProvider.System, NullLogger<SecretStore>.Instance);
+        var noCheck = new UnifiForm("https://unifi.test:8443", "hp-viewer", "first-pass", "default", DisableCertCheck: true, UseCustomCertificate: false);
+        Assert.Null(await UnifiRules.SaveAsync(settings, secrets, noCheck, Cancel));
+
+        var customCa = noCheck with { Password = SecretStore.Masked, DisableCertCheck = false, UseCustomCertificate = true };
+        Assert.Equal("first-pass", (await UnifiRules.ForTestAsync(db, settings, secrets, customCa, Cancel)).Password);
+        Assert.Null(await UnifiRules.SaveAsync(settings, secrets, customCa, Cancel));
+
+        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.SaveAsync(settings, secrets, customCa with { DisableCertCheck = true }, Cancel))?.Message);
+        Assert.Equal("first-pass", await secrets.GetAsync(UnifiSettings.PasswordSecret, Cancel));
     }
 
     [Fact]

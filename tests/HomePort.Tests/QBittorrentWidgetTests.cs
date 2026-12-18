@@ -376,6 +376,24 @@ public sealed class QBittorrentWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task Tightening_the_certificate_check_keeps_the_stored_password()
+    {
+        await SetUpAsync(Settings(s => s.DisableCertCheck = true));
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
+
+        // No check, then the uploaded CA, then the normal check: each one stricter.
+        Assert.True((await QBittorrentAdmin.TestAsync(scope.ServiceProvider, Settings(s => s.UseCustomCertificate = true), SecretStore.Masked, Cancel)).Ok);
+        Assert.Null(await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(s => s.UseCustomCertificate = true), SecretStore.Masked, Cancel));
+        Assert.Null(await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(), SecretStore.Masked, Cancel));
+
+        Assert.Equal(QBittorrentAdmin.ReenterPassword,
+            (await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(s => s.UseCustomCertificate = true), SecretStore.Masked, Cancel))?.Message);
+        Assert.Equal(FakeQBittorrent.Password, await secrets.GetAsync(QBittorrentSettings.PasswordSecret, Cancel));
+    }
+
+    [Fact]
     public async Task The_admin_test_uses_the_form_and_the_stored_password()
     {
         await SetUpAsync();

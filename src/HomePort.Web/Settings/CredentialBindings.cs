@@ -44,14 +44,15 @@ internal static class CredentialBindings
         var url = Text(after("url"));
         return url.Trim().Length > 0 && (
             !SameUrl(Text(before("url")), url) ||
-            Loosened(before("disableCertCheck"), after("disableCertCheck")) ||
-            Loosened(before("useCustomCertificate"), after("useCustomCertificate")));
+            Homepage.CertificateCheck.Weakens(
+                (IsOn(before("disableCertCheck")), IsOn(before("useCustomCertificate"))),
+                (IsOn(after("disableCertCheck")), IsOn(after("useCustomCertificate")))));
     }
 
     /// <summary>The config key a secret is sent and read as.</summary>
     public static string KeyOf(string secretName) => Array.Find(SettingsMap.Secrets, rule => rule.Name == secretName)?.Key ?? secretName;
 
-    private static bool Loosened(JsonNode? before, JsonNode? after) => SettingsMap.Scalar(after) is true && SettingsMap.Scalar(before) is not true;
+    private static bool IsOn(JsonNode? value) => SettingsMap.Scalar(value) is true;
 
     private static bool SameUrl(string before, string after) =>
         IntegrationServer.TryNormalize(before, out var old) && IntegrationServer.TryNormalize(after, out var next)

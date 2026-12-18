@@ -114,8 +114,7 @@ internal static class UnifiRules
     public static bool NeedsPasswordAgain(UnifiSettings stored, UnifiForm form) =>
         !string.IsNullOrWhiteSpace(form.Url) && (
             !SameUrl(stored.Url, form.Url) ||
-            (form.DisableCertCheck && !stored.DisableCertCheck) ||
-            (form.UseCustomCertificate && !stored.UseCustomCertificate));
+            CertificateCheck.Weakens((stored.DisableCertCheck, stored.UseCustomCertificate), (form.DisableCertCheck, form.UseCustomCertificate)));
 
     /// <summary>The sites in a classic controller's <c>/api/self/sites</c> answer.</summary>
     public static IReadOnlyList<UnifiSite> Sites(JsonElement? body)
