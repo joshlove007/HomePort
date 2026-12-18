@@ -255,5 +255,38 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
         Assert.Equal(0, await _factory.QueryAsync(db => db.Sessions.CountAsync(s => s.UserId == user.Id && !s.Revoked)));
     }
 
+    [Fact]
+    public async Task Concurrent_creates_with_the_same_email_make_one_user()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("co"), GroupLevels.CoAdmin));
+        var email = $"{Unique("race")}@example.test";
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 4).Select(i =>
+            PostAsync(client, "/api/v2/users", new { username = Unique($"racer{i}"), password = "a-good-password", email })));
+
+        Assert.Single(results, r => r.Status == HttpStatusCode.OK);
+        Assert.All(results.Where(r => r.Status != HttpStatusCode.OK), r => Assert.Equal(HttpStatusCode.Conflict, r.Status));
+        Assert.Equal(1, await _factory.QueryAsync(db => db.Users.CountAsync(u => u.Email == email)));
+    }
+
+    [Fact]
+    public async Task Two_admins_cant_lock_each_other_out()
+    {
+        using var factory = new HomePortFactory();
+        var first = await factory.AddUserAsync("first-admin", GroupLevels.Admin);
+        var second = await factory.AddUserAsync("second-admin", GroupLevels.Admin);
+        using var firstClient = await factory.SignedInClientAsync(first);
+        using var secondClient = await factory.SignedInClientAsync(second);
+
+        (await PutAsync(firstClient, $"/api/v2/users/{second.Id}", new { locked = 1 })).AssertSuccess("User info updated");
+        // The locked admin is signed out, and even acting for them the guard counts no other usable admin.
+        (await PutAsync(secondClient, $"/api/v2/users/{first.Id}", new { locked = 1 })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        var refused = await factory.QueryAsync(async db => await Web.Users.UserRules.CheckDisableAsync(
+            db, new Web.Auth.CurrentUser(second.Id, second.Username, GroupLevels.Admin, null), (await db.Users.FindAsync(first.Id))!, TestContext.Current.CancellationToken));
+
+        Assert.Equal("Cannot disable or lock the last admin", refused?.Message);
+        Assert.False(await factory.QueryAsync(db => db.Users.Where(u => u.Id == first.Id).Select(u => u.Locked).SingleAsync()));
+    }
+
     private Task<int> GroupOfAsync(int userId) => _factory.QueryAsync(db => db.Users.Where(u => u.Id == userId).Select(u => u.GroupId).SingleAsync());
 }

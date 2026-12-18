@@ -237,7 +237,8 @@ internal static class UserRules
     private static AdminError InvalidEmail(string email) =>
         new(StatusCodes.Status409Conflict, "Email is not a valid email", new Dictionary<string, string> { ["email"] = email });
 
+    // Locked and disabled admins can't sign in, so they don't count as remaining admins.
     private static async Task<bool> IsLastAdminAsync(HomePortDb db, User target, CancellationToken cancellationToken) =>
         target.GroupId == GroupLevels.Admin &&
-        !await db.Users.AnyAsync(u => u.Id != target.Id && u.GroupId == GroupLevels.Admin && !u.Disabled, cancellationToken);
+        !await db.Users.AnyAsync(u => u.Id != target.Id && u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked, cancellationToken);
 }

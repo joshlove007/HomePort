@@ -85,6 +85,36 @@ public sealed class AdminRulesTests
         Assert.Equal("refused", error?.Message);
         Assert.Equal(GroupLevels.User, db.Groups.AsNoTracking().Single(g => g.IsDefault).Id);
     }
+    [Fact]
+    public async Task Icon_uploads_need_an_active_co_admin_session()
+    {
+        using var factory = new HomePortFactory();
+        var admin = await factory.AddUserAsync("uploader", GroupLevels.CoAdmin);
+        using var client = await factory.SignedInClientAsync(admin);
+        var options = factory.Services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>();
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.CoAdmin, db.Sessions.Single(s => s.UserId == admin.Id).Id);
+        var ct = TestContext.Current.CancellationToken;
+        byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1];
+
+        using (var upload = new MemoryStream(png))
+        {
+            var (reference, error) = await AdminPage.UploadIconAsync(db, caller, DateTime.UtcNow, options, upload, ct);
+            Assert.Null(error);
+            Assert.NotNull(reference);
+        }
+
+        await UserRules.RevokeSessionsAsync(db, admin.Id, ct);
+        using (var upload = new MemoryStream(png))
+        {
+            var (reference, error) = await AdminPage.UploadIconAsync(db, caller, DateTime.UtcNow, options, upload, ct);
+            Assert.Null(reference);
+            Assert.Equal("Not Authorized", error?.Message);
+        }
+
+        Assert.Single(Directory.GetFiles(IconFiles.Folder(options)));
+    }
     [Theory]
     [InlineData(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0 }, ".png")]
     [InlineData(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }, ".jpg")]

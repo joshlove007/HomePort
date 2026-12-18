@@ -60,17 +60,22 @@ internal static class UsersCompatEndpoints
     {
         var cancellationToken = http.RequestAborted;
         var body = await CompatBody.ReadAsync(http.Request);
-        var (user, error) = await UserRules.CreateAsync(db, body.Text("username"), body.Text("password"), body.Text("email"), emailRequired: true, time, cancellationToken);
-        if (error is not null)
+        // One write transaction, so two requests for the same name or email can't both pass the uniqueness check.
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
-            return error.ToCompatResult();
-        }
+            var (user, invalid) = await UserRules.CreateAsync(db, body.Text("username"), body.Text("password"), body.Text("email"), emailRequired: true, time, cancellationToken);
+            if (invalid is not null)
+            {
+                return invalid;
+            }
 
-        db.Users.Add(user!);
-        await db.SaveChangesAsync(cancellationToken);
-        AdminAudit.Add(db, CurrentUser.From(http), time, "user.create", AdminAudit.Describe("User", user!.Id, user.Username));
-        await db.SaveChangesAsync(cancellationToken);
-        return OrganizrResponse.Success(message: "User created");
+            db.Users.Add(user!);
+            await db.SaveChangesAsync(cancellationToken);
+            AdminAudit.Add(db, CurrentUser.From(http), time, "user.create", AdminAudit.Describe("User", user!.Id, user.Username));
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+        return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "User created");
     }
 
     private static async Task<IResult> UpdateAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)

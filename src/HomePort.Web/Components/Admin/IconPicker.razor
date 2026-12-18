@@ -2,6 +2,8 @@
 @using HomePort.Web.Icons
 @using HomePort.Web.Tabs
 @inject HomePortOptions Options
+@inject IServiceScopeFactory Scopes
+@inject TimeProvider Time
 
 @* An icon reference: a URL typed in, an uploaded image, or an app logo from dashboard-icons by name. *@
 <MudStack Spacing="2">
@@ -36,6 +38,9 @@
 </MudStack>
 
 @code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
     [Parameter]
     public string? Value { get; set; }
 
@@ -85,19 +90,24 @@
             return;
         }
 
-        string? url = null;
-        if (file.Size <= IconFiles.MaxBytes)
-        {
-            await using var stream = file.OpenReadStream(IconFiles.MaxBytes);
-            url = await IconFiles.SaveAsync(Options, stream, CancellationToken.None);
-        }
-
-        if (url is null)
+        if (file.Size > IconFiles.MaxBytes)
         {
             _problem = "Upload a PNG, JPEG, GIF, WebP or ICO image of at most 1 MB.";
             return;
         }
 
-        await SetAsync(url);
+        // Same check as every admin change: the session must still be active and the caller still a co-admin.
+        var caller = CurrentUser.From((await AuthenticationState).User);
+        await using var scope = Scopes.CreateAsyncScope();
+        await using var stream = file.OpenReadStream(IconFiles.MaxBytes);
+        var (reference, error) = await AdminPage.UploadIconAsync(
+            scope.ServiceProvider.GetRequiredService<HomePortDb>(), caller, Time.GetUtcNow().UtcDateTime, Options, stream, CancellationToken.None);
+        if (error is not null)
+        {
+            _problem = error.Message;
+            return;
+        }
+
+        await SetAsync(reference);
     }
 }

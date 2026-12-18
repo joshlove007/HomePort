@@ -1,6 +1,8 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Hosting;
+using HomePort.Web.Icons;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using MudBlazor;
@@ -96,5 +98,22 @@ public abstract class AdminPage : ComponentBase
         }
 
         return caller with { Username = session.Username, GroupId = session.GroupId };
+    }
+
+    /// <summary>
+    /// Stores an uploaded icon (see <see cref="IconFiles.SaveAsync"/>), but only after the same session and level check
+    /// every change gets, so nothing is written for a caller who may no longer administer.
+    /// </summary>
+    internal static async Task<(string? Reference, AdminError? Error)> UploadIconAsync(
+        HomePortDb db, CurrentUser caller, DateTime now, HomePortOptions options, Stream upload, CancellationToken cancellationToken)
+    {
+        if (await ResolveCallerAsync(db, caller, now, cancellationToken) is null)
+        {
+            return (null, AdminError.NotAuthorized);
+        }
+
+        return await IconFiles.SaveAsync(options, upload, cancellationToken) is { } reference
+            ? (reference, null)
+            : (null, new AdminError(StatusCodes.Status422UnprocessableEntity, "Upload a PNG, JPEG, GIF, WebP or ICO image of at most 1 MB."));
     }
 }
