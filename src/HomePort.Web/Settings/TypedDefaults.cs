@@ -1,10 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using HomePort.Integrations.Deluge;
-using HomePort.Integrations.Nzbget;
+using HomePort.Integrations.Ombi;
 using HomePort.Integrations.AdGuard;
 using HomePort.Integrations.Pihole;
 using HomePort.Integrations.QBittorrent;
+using HomePort.Integrations.Seerr;
+using HomePort.Integrations.Deluge;
+using HomePort.Integrations.Nzbget;
 using HomePort.Integrations.Sabnzbd;
 using HomePort.Integrations.Transmission;
 using HomePort.Integrations.HealthChecks;
@@ -66,6 +68,8 @@ internal static class TypedDefaults
             [AdGuardSettings.Section] = Typed(new AdGuardSettings()),
             [JellyfinSsoSettings.Section] = Typed(new JellyfinSsoSettings()),
             [SeerrSsoSettings.Section] = Typed(new SeerrSsoSettings()),
+            [OmbiSettings.Section] = Typed(new OmbiSettings()),
+            [OverseerrSettings.Section] = Typed(new OverseerrSettings()),
         };
         foreach (var preset in OidcPresets.All)
         {

@@ -28,6 +28,7 @@ internal static class CredentialBindings
         new("homepage.qbittorrent", ["homepage.qbittorrent.password"], [], IntegrationAddress),
         new("homepage.unifi", ["homepage.unifi.password"], [], IntegrationAddress),
         new("homepage.plex", ["homepage.plex.token"], [], IntegrationAddress),
+        new("homepage.ombi", ["homepage.ombi.apiKey"], [], IntegrationAddress),
         new("homepage.emby", ["homepage.emby.apiKey"], [], IntegrationAddress),
         new("homepage.sonarr", ["homepage.sonarr.token"], [], ArrAddresses),
         new("homepage.radarr", ["homepage.radarr.token"], [], ArrAddresses),

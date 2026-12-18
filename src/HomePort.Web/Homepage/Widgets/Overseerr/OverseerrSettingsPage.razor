@@ -1,0 +1,160 @@
+@page "/admin/homepage/overseerr"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Seerr requests", Group = "Homepage", Order = 60)]
+@inherits AdminPage
+@using HomePort.Integrations.Seerr
+@using HomePort.Web.Admin
+@using HomePort.Web.Sso.Seerr
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Seerr requests · Homepage · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Seerr requests</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    Movie and series requests from Seerr (or Overseerr) on the homepage, with a search to request more and approve,
+    decline and delete buttons for Co-Admins and Admins. Switch the card on and choose who sees it under
+    <MudLink Href="/admin/homepage">Homepage widgets</MudLink>.
+</MudText>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudCard Outlined="true" Class="mb-4">
+        <MudCardContent>
+            <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+            <MudText Class="mt-2">
+                Seerr's address and API key are the ones single sign-on uses (Organizr shares them too). Admins set them on
+                <MudLink Href="/admin/sso/seerr">Seerr single sign-on</MudLink>.
+            </MudText>
+            <MudText Class="mt-2 mud-text-secondary">
+                URL: @(string.IsNullOrWhiteSpace(_url) ? "not set" : _url) · API key: @(_hasKey ? "set" : "not set")
+            </MudText>
+
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Requests</MudText>
+            <MudSelect T="int" @bind-Value="_form.RequestGroupId" Label="Who may search and request" Class="mt-2"
+                       HelperText="Requests are made as the person's own Seerr account (same Plex email, or Plex or Jellyfin user name), so Seerr's permissions and quotas apply.">
+                @foreach (var (id, name) in GroupChoices())
+                {
+                    <MudSelectItem T="int" Value="id">@name</MudSelectItem>
+                }
+            </MudSelect>
+            <MudSwitch @bind-Value="_form.LimitUser" Color="Color.Primary" Class="mt-4" Label="Show people only their own requests (Co-Admins and Admins see everyone's)" />
+            <MudSelect T="string" @bind-Value="_form.TvDefault" Label="A series request asks for" Class="mt-2">
+                <MudSelectItem T="string" Value="@("all")">Every season</MudSelectItem>
+                <MudSelectItem T="string" Value="@("first")">The first season</MudSelectItem>
+                <MudSelectItem T="string" Value="@("last")">The latest season</MudSelectItem>
+            </MudSelect>
+            <MudSwitch @bind-Value="_form.Prefer4k" Color="Color.Primary" Class="mt-4" Label="Request in 4K when Seerr has a 4K server" />
+            <MudNumericField T="int" @bind-Value="_form.Limit" Label="Requests listed" Min="1" Max="Requests.RequestOptions.MaxLimit" Class="mt-2" HideSpinButtons="true" />
+
+            <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mt-4">Show</MudText>
+            <MudSwitch @bind-Value="_form.DefaultFilterAvailable" Color="Color.Primary" Label="Available" />
+            <MudSwitch @bind-Value="_form.DefaultFilterUnavailable" Color="Color.Primary" Label="Not available yet" />
+            <MudSwitch @bind-Value="_form.DefaultFilterApproved" Color="Color.Primary" Label="Approved" />
+            <MudSwitch @bind-Value="_form.DefaultFilterUnapproved" Color="Color.Primary" Label="Waiting for approval" />
+            <MudSwitch @bind-Value="_form.DefaultFilterDenied" Color="Color.Primary" Label="Declined" />
+
+            <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
+                             HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+        </MudCardContent>
+        <MudCardActions>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" Class="ml-2">Test connection</MudButton>
+        </MudCardActions>
+    </MudCard>
+
+    @if (_test is { } test)
+    {
+        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)">@test.Message</MudAlert>
+    }
+}
+
+@code {
+    private OverseerrSettings? _form;
+    private string? _url;
+    private bool _hasKey;
+    private int _refreshSeconds;
+    private List<Group> _groups = [];
+    private (bool Ok, string Message)? _test;
+    private bool _busy;
+
+    private protected override async Task LoadAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var store = services.GetRequiredService<SettingsStore>();
+        _form = await store.GetAsync<OverseerrSettings>(OverseerrSettings.Section);
+        var sso = await store.GetAsync<SeerrSsoSettings>(SeerrSsoSettings.Section);
+        _url = sso.Url;
+        _hasKey = !string.IsNullOrWhiteSpace(sso.ApiKeyFile) || await services.GetRequiredService<SecretStore>().ExistsAsync(SeerrSsoSettings.ApiKeySecret);
+        _refreshSeconds = _form.RefreshMs / 1000;
+        _groups = await services.GetRequiredService<HomePortDb>().Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
+    }
+
+    private IEnumerable<(int Id, string Name)> GroupChoices()
+    {
+        foreach (var group in _groups.Where(g => g.Id != GroupLevels.Guest))
+        {
+            yield return (group.Id, group.Id == GroupLevels.Admin ? group.Name : $"{group.Name} and above");
+        }
+
+        yield return (GroupLevels.AnySignedIn, "Anyone signed in");
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            _form!.RefreshMs = _refreshSeconds * 1000;
+            AdminError? error;
+            await using (var scope = Scopes.CreateAsyncScope())
+            {
+                error = await OverseerrAdmin.SaveAsync(scope.ServiceProvider, Caller, _form, CancellationToken.None);
+            }
+
+            if (error is null)
+            {
+                Snackbar.Add("Seerr requests settings saved", Severity.Success);
+                await LoadAsync();
+            }
+            else
+            {
+                Snackbar.Add(error.Message, Severity.Error);
+            }
+        }
+        catch (Exception)
+        {
+            // An exception here would end the page's connection; nothing about it is shown.
+            Snackbar.Add("Something went wrong. Reload the page and try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        _test = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            _test = await OverseerrAdmin.TestAsync(scope.ServiceProvider, Caller, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            _test = (false, "The test couldn't run. Reload the page and try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

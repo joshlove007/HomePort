@@ -346,6 +346,35 @@ directory with a publicly trusted certificate needs no upload. With one uploaded
 | `socksEnabled` | bool | `qBittorrentSocksEnabled` | `false` |
 | `socksGroupId` | int | `qBittorrentSocksAuth` | `999` |
 
+#### `homepage.ombi`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `ombiURL` | empty |
+| `alias` | bool | `ombiAlias` | `false` |
+| `disableCertCheck` | bool | `ombiDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `ombiUseCustomCertificate` | `false` |
+| `requestGroupId` | int | `homepageOmbiRequestAuth` | `1` |
+| `limitUser` | bool | `ombiLimitUser` | `false` |
+| `refreshMs` | int | `ombiRefresh` | `600000` |
+| `tvDefault` | string | `ombiTvDefault` | `all` |
+| `limit` | int | `ombiLimit` | `50` |
+| `defaultFilterAvailable`, `defaultFilterUnavailable`, `defaultFilterApproved`, `defaultFilterUnapproved`, `defaultFilterDenied` | bool | `ombiDefaultFilterAvailable`, ... `ombiDefaultFilterDenied` | `true` |
+
+#### `homepage.overseerr`
+
+Seerr's (Overseerr's) URL, API key and certificate options are in `sso.seerr`: Organizr uses one `overseerrURL` and
+`overseerrToken` for single sign-on and the request widget, and so does HomePort.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `requestGroupId` | int | `homepageOverseerrRequestAuth` | `1` |
+| `limitUser` | bool | `overseerrLimitUser` | `false` |
+| `refreshMs` | int | `overseerrRefresh` | `600000` |
+| `tvDefault` | string | `overseerrTvDefault` | `all` |
+| `prefer4k` | bool | `overseerrPrefer4K` | `false` |
+| `limit` | int | `overseerrLimit` | `50` |
+| `defaultFilterAvailable`, `defaultFilterUnavailable`, `defaultFilterApproved`, `defaultFilterUnapproved`, `defaultFilterDenied` | bool | `overseerrDefaultFilterAvailable`, ... `overseerrDefaultFilterDenied` | `true` |
 #### `homepage.jellyfin`
 
 Organizr has one `jellyfinURL`, `jellyfinToken` and pair of `jellyfin*Cert*` keys for single sign-on and the
@@ -655,6 +684,8 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `pihole` | `homepagePiholeEnabled` | `homepagePiholeAuth` | `homepageOrderPihole` (20) |
 | `adguard` | `homepageAdGuardEnabled` | `homepageAdGuardAuth` | `homepageOrderAdguard` (42) |
 | `bookmarks` | `homepageBookmarksEnabled` | `homepageBookmarksAuth` | `homepageOrderBookmarks` (40) |
+| `ombi` | `homepageOmbiEnabled` | `homepageOmbiAuth` | `homepageOrderombi` (13) |
+| `overseerr` | `homepageOverseerrEnabled` | `homepageOverseerrAuth` | `homepageOrderoverseerr` (39) |
 | `sonarr` | `homepageSonarrEnabled` | `homepageSonarrAuth` | none (see below) |
 | `radarr` | `homepageRadarrEnabled` | `homepageRadarrAuth` | none (see below) |
 | `lidarr` | `homepageLidarrEnabled` | `homepageLidarrAuth` | none (see below) |
@@ -690,6 +721,7 @@ secrets are skipped).
 | `homepage.plex.machineId` | `plexID` |
 | `homepage.unifi.password` | `unifiPassword` |
 | `homepage.qbittorrent.password` | `qBittorrentPassword` |
+| `homepage.ombi.apiKey` | `ombiToken` |
 | `homepage.emby.apiKey` | `embyToken` |
 | `homepage.sonarr.token`, `homepage.radarr.token`, `homepage.lidarr.token` | `sonarrToken`, `radarrToken`, `lidarrToken` (one key per URL, comma separated) |
 | `homepage.sabnzbd.apiKey` | `sabnzbdToken` |
@@ -748,10 +780,10 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).
   Like the settings pages, a stored credential only follows its app's URL while the URL stays the same and the
   certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `tautulliURL`, `piholeURL`,
-  `adguardURL`, `embyURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL` or `healthChecksURL` (any URL in its list)
-  (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA) needs
+  `adguardURL`, `ombiURL`, `embyURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL` or `healthChecksURL` (any URL in
+  its list) (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA) needs
   `qBittorrentPassword`, `unifiPassword`, `plexToken`, `tautulliApikey`, `piholeToken`, `adGuardPassword`,
-  `embyToken`, `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken` and
+  `ombiToken`, `embyToken`, `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken` and
   `healthChecksToken` (whichever are stored) sent again or cleared in the same request,
   else it's refused with 422, for Admins and the API key too. The download clients follow the same rule: `sabnzbdURL`
   with `sabnzbdToken`, `nzbgetURL` with `nzbgetPassword`, `transmissionURL` with `transmissionPassword` and

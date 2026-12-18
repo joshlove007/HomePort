@@ -12,6 +12,12 @@ public sealed record SeerrCaller(Uri BaseUrl, string? ClientIp = null, string? A
 {
     public SeerrCsrf Csrf { get; init; } = new();
 
+    /// <summary>
+    /// The Seerr account (its numeric id) an API-key call acts as, sent as <c>X-API-User</c>; Seerr then applies that
+    /// account's permissions, quotas and auto-approval. Null acts as Seerr's first (admin) account.
+    /// </summary>
+    public int? ActAsUserId { get; init; }
+
     public override string ToString() => $"SeerrCaller {{ BaseUrl = {BaseUrl} }}";
 }
 
@@ -66,7 +72,7 @@ public sealed record SeerrPublicSettings(int? MediaServerType, bool Initialized)
 /// <see cref="SeerrSession"/>. Non-success answers throw <see cref="IntegrationException"/>; transport problems
 /// <see cref="HttpRequestException"/>.
 /// </summary>
-public sealed class SeerrClient(HttpClient http)
+public sealed partial class SeerrClient(HttpClient http)
 {
     public const string App = "Seerr";
     public const string SessionCookie = "connect.sid";
@@ -195,7 +201,7 @@ public sealed class SeerrClient(HttpClient http)
         {
             var status = (int)response.StatusCode;
             response.Dispose();
-            throw new IntegrationException(App, $"{method.Method} /api/v1/{path}", status);
+            throw new IntegrationException(App, $"{method.Method} /api/v1/{path.Split('?')[0]}", status);
         }
 
         return response;
@@ -218,6 +224,10 @@ public sealed class SeerrClient(HttpClient http)
             }
 
             request.Headers.TryAddWithoutValidation("X-Api-Key", caller.ApiKey);
+            if (caller.ActAsUserId is { } actAs)
+            {
+                request.Headers.TryAddWithoutValidation("X-API-User", actAs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
         }
 
         var csrf = caller.Csrf;

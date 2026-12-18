@@ -1,0 +1,7 @@
+@attribute [HomepageWidget(TypeId, "Ombi requests", Order = 13, RefreshSeconds = 600, EnabledKey = "homepageOmbiEnabled",
+    SettingsPage = "/admin/homepage/ombi", Script = "js/widgets/requests.js",
+    Description = "Movie and series requests from Ombi: the list, a search to request more, and approve, decline and delete for Co-Admins.")]
+@inherits HomepageWidgetComponent
+@using HomePort.Web.Homepage.Widgets.Requests
+
+<RequestsCard Title="Ombi requests" />
