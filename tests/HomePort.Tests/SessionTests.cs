@@ -232,6 +232,73 @@ public sealed class SessionTests : IClassFixture<HomePortFactory>
         }
     }
 
+    [Fact]
+    public async Task A_flush_waits_for_the_one_already_writing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var updates = new HoldFirstSessionUpdate();
+        using var factory = new HomePortFactory { ConfigureServices = services => services.ConfigureDbContext<HomePortDb>(o => o.AddInterceptors(updates)) };
+        var user = await factory.AddUserAsync("touch-wait", GroupLevels.User);
+        var now = DateTime.UtcNow;
+        var stale = now.AddMinutes(-10);
+        string[] ids = ["wait-a", "wait-b"];
+        await factory.UpdateAsync(async db =>
+        {
+            db.Sessions.AddRange(ids.Select(id => new Session { Id = id, UserId = user.Id, Created = stale, LastSeen = stale, Expires = now.AddDays(1) }));
+            await db.SaveChangesAsync(ct);
+        });
+        // Its own instance, not the hosted one, so no background flush runs in between.
+        using var touches = new SessionTouches(factory.Services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, NullLogger<SessionTouches>.Instance);
+
+        touches.Touch("wait-a", stale, now);
+        var first = touches.FlushAsync(ct);
+        // The first flush has taken its batch and is about to write it.
+        await updates.Holding.Task.WaitAsync(ct);
+        touches.Touch("wait-b", stale, now);
+        var second = touches.FlushAsync(ct);
+
+        // Waiting for the first, so it hasn't taken (let alone written) the new note.
+        Assert.False(second.IsCompleted);
+        Assert.Equal(["wait-a"], updates.Started);
+
+        updates.Release.SetResult();
+        Assert.Equal(1, await first);
+        Assert.Equal(1, await second);
+        Assert.Equal(["wait-a", "wait-b"], updates.Started);
+    }
+
+    /// <summary>Holds the first UPDATE of a session until <see cref="Release"/>, and records which sessions were updated, in order.</summary>
+    private sealed class HoldFirstSessionUpdate : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        private int _held;
+
+        public TaskCompletionSource Holding { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public System.Collections.Concurrent.ConcurrentQueue<string> Started { get; } = new();
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> NonQueryExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            var session = command.CommandText.StartsWith("UPDATE", StringComparison.Ordinal)
+                ? command.Parameters.Cast<System.Data.Common.DbParameter>().Select(p => p.Value as string).FirstOrDefault(v => v?.StartsWith("wait-", StringComparison.Ordinal) == true)
+                : null;
+            if (session is not null)
+            {
+                Started.Enqueue(session);
+                if (Interlocked.Exchange(ref _held, 1) == 0)
+                {
+                    Holding.SetResult();
+                    await Release.Task.WaitAsync(cancellationToken);
+                }
+            }
+
+            return result;
+        }
+    }
+
     private static async Task AssertSentToSignInAsync(HttpClient client)
     {
         using var response = await GetAdminAsync(client);
