@@ -124,8 +124,8 @@ internal sealed class OidcSignInPageSettings
     public const string LayoutSsoFirst = "sso_first";
     public const string LayoutSsoOnly = "sso_only";
 
-    /// <summary><see cref="LayoutClassic"/>, <see cref="LayoutSsoFirst"/> or <see cref="LayoutSsoOnly"/>.</summary>
-    public string Layout { get; set; } = LayoutClassic;
+    /// <summary><see cref="LayoutClassic"/>, <see cref="LayoutSsoFirst"/> or <see cref="LayoutSsoOnly"/>. The default is the sign-in page's own (<c>SigninSettings</c>).</summary>
+    public string Layout { get; set; } = LayoutSsoFirst;
 
     /// <summary>How long an SSO session lasts.</summary>
     public int RememberMeDays { get; set; } = 7;

@@ -1,0 +1,90 @@
+@attribute [HomepageWidget(TypeId, "qBittorrent", Order = 4, RefreshSeconds = 60, EnabledKey = "homepageqBittorrentEnabled",
+    SettingsPage = "/admin/homepage/qbittorrent", Description = "Transfer speeds and the torrent queue from qBittorrent.")]
+@inherits HomepageWidgetComponent
+@using HomePort.Integrations
+@using HomePort.Integrations.QBittorrent
+@using Microsoft.Extensions.DependencyInjection.Extensions
+
+@* Filled in by homepage.js from LoadAsync's JSON (see QBittorrentCard). The list spans the whole row on wide screens
+   and becomes one column on a phone. *@
+<div class="hp-widget-wide">
+    <style>
+        .hp-widget-qbittorrent [hidden] { display: none !important; }
+        .hp-widget-qbittorrent .hp-qbt-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem 1rem; }
+        .hp-widget-qbittorrent .hp-qbt-head .hp-widget-title { margin: 0; }
+        .hp-widget-qbittorrent .hp-qbt-speeds { display: flex; gap: 1rem; margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+        .hp-widget-qbittorrent .hp-qbt-summary { margin: .25rem 0 0; font-size: .85rem; }
+        .hp-widget-qbittorrent .hp-qbt-list { list-style: none; margin: .75rem 0 0; padding: 0; display: grid; gap: .5rem .75rem;
+            grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+        .hp-widget-qbittorrent .hp-qbt-item { min-width: 0; padding: .6rem .75rem; border: 1px solid var(--hp-border);
+            border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); }
+        .hp-widget-qbittorrent .hp-qbt-row { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+        .hp-widget-qbittorrent .hp-qbt-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+        .hp-widget-qbittorrent .hp-qbt-percent { flex: none; color: var(--hp-muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+        .hp-widget-qbittorrent .hp-qbt-item .hp-bar { margin: .4rem 0; }
+        .hp-widget-qbittorrent .hp-qbt-meta { display: flex; flex-wrap: wrap; gap: .15rem .75rem; color: var(--hp-muted); font-size: .8rem;
+            font-variant-numeric: tabular-nums; }
+        .hp-widget-qbittorrent .hp-qbt-state { color: var(--hp-text); font-weight: 600; }
+        .hp-widget-qbittorrent .hp-qbt-category { padding: 0 .4rem; border: 1px solid var(--hp-border); border-radius: 999px; }
+        .hp-widget-qbittorrent .hp-qbt-done .hp-bar > span { background: var(--hp-teal); }
+        .hp-widget-qbittorrent .hp-qbt-paused .hp-bar > span { background: var(--hp-muted); }
+        .hp-widget-qbittorrent .hp-qbt-error { border-color: #dc2626; }
+        .hp-widget-qbittorrent .hp-qbt-error .hp-bar > span { background: #dc2626; }
+    </style>
+
+    <header class="hp-qbt-head">
+        <h2 class="hp-widget-title" data-hp-text="title">qBittorrent</h2>
+        <p class="hp-qbt-speeds" data-hp-show="ok" hidden>
+            <span><span aria-hidden="true">↓</span><span class="hp-visually-hidden">Download</span> <span data-hp-text="download"></span></span>
+            <span><span aria-hidden="true">↑</span><span class="hp-visually-hidden">Upload</span> <span data-hp-text="upload"></span></span>
+        </p>
+    </header>
+    <p class="hp-muted hp-qbt-summary" data-hp-text="summary" data-hp-show="summary" hidden></p>
+    <p class="hp-widget-error" data-hp-text="problem" data-hp-show="problem" role="status" hidden></p>
+
+    <ul class="hp-qbt-list" data-hp-list="torrents" aria-label="Torrents">
+        <template>
+            <li class="hp-qbt-item" data-hp-class="hp-qbt-error:error; hp-qbt-paused:paused; hp-qbt-done:done">
+                <div class="hp-qbt-row">
+                    <span class="hp-qbt-name" data-hp-text="name" data-hp-attr="title:name"></span>
+                    <span class="hp-qbt-percent" data-hp-text="percentText"></span>
+                </div>
+                <div class="hp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" data-hp-attr="aria-valuenow:percent; aria-valuetext:percentText">
+                    <span data-hp-percent="percent"></span>
+                </div>
+                <div class="hp-qbt-meta">
+                    <span class="hp-qbt-state" data-hp-text="state"></span>
+                    <span data-hp-show="down"><span aria-hidden="true">↓</span><span class="hp-visually-hidden">Download</span> <span data-hp-text="down"></span></span>
+                    <span data-hp-show="up"><span aria-hidden="true">↑</span><span class="hp-visually-hidden">Upload</span> <span data-hp-text="up"></span></span>
+                    <span data-hp-show="eta">ETA <span data-hp-text="eta"></span></span>
+                    <span data-hp-text="size"></span>
+                    <span>Ratio <span data-hp-text="ratio"></span></span>
+                    <span class="hp-qbt-category" data-hp-text="category" data-hp-show="category"></span>
+                </div>
+            </li>
+        </template>
+    </ul>
+    <p class="hp-muted" data-hp-text="more" data-hp-show="more" hidden></p>
+    <p class="hp-muted" data-hp-show="empty" hidden>No torrents to show.</p>
+</div>
+
+@code {
+    public const string TypeId = "qbittorrent";
+
+    public override async Task<object?> LoadAsync(HomepageWidgetContext context)
+    {
+        var (settings, queue) = await QBittorrentSource.LoadSavedAsync(context.Services, context.Aborted);
+        return QBittorrentCard.Build(queue, settings);
+    }
+
+    public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context) =>
+        string.IsNullOrWhiteSpace((await context.GetSettingsAsync<QBittorrentSettings>()).Url) ? "qBittorrentURL" : null;
+
+    public override void AddServices(WebApplicationBuilder builder)
+    {
+        builder.Services.AddIntegrationClient(QBittorrentSource.ClientName);
+        builder.Services.TryAddSingleton<QBittorrentSessions>();
+    }
+
+    public override void MapCompat(RouteGroupBuilder api) => QBittorrentCompat.Map(api);
+}

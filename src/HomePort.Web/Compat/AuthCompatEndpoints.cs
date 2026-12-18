@@ -19,8 +19,10 @@ internal static class AuthCompatEndpoints
 
     public static RouteGroupBuilder MapAuthCompat(this RouteGroupBuilder api)
     {
-        api.MapPost("/login", LoginAsync);
-        api.MapGet("/logout", LogoutAsync);
+        // Another site's page must not be able to sign its visitor in to an account of its choosing (login CSRF), nor
+        // sign them out with a link or an image.
+        api.MapPost("/login", LoginAsync).RequireCompatFormKey();
+        api.MapGet("/logout", LogoutAsync).RequireCompatFormKey();
         api.MapGet("/token/me", async (HttpContext http, CancellationToken cancellationToken) =>
             OrganizrResponse.Success(await CompatUserObject.ForCallerAsync(http, cancellationToken)));
         api.MapPost("/token/validate", ValidateAsync);
@@ -30,12 +32,6 @@ internal static class AuthCompatEndpoints
 
     private static async Task<IResult> LoginAsync(HttpContext http, PasswordSignIn signIn, CancellationToken cancellationToken)
     {
-        // Another site's page must not be able to sign its visitor in to an account of its choosing (login CSRF).
-        if (!CompatFormKey.IsSameOrigin(http.Request))
-        {
-            return OrganizrResponse.Error($"Not authorized for current Route: {http.Request.PathBase}{http.Request.Path}", StatusCodes.Status401Unauthorized);
-        }
-
         var body = await CompatRequest.ReadAsync(http, cancellationToken);
         var settings = await signIn.GetSettingsAsync(cancellationToken);
         var attempts = int.TryParse(body.GetValueOrDefault("loginAttempts"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var count) ? count : 0;
@@ -96,12 +92,6 @@ internal static class AuthCompatEndpoints
 
     private static async Task<IResult> LogoutAsync(HttpContext http, CancellationToken cancellationToken)
     {
-        // A GET, so another site could trigger it with an image or link; only HomePort's own pages and scripts may.
-        if (!CompatFormKey.IsSameOrigin(http.Request))
-        {
-            return OrganizrResponse.Error($"Not authorized for current Route: {http.Request.PathBase}{http.Request.Path}", StatusCodes.Status401Unauthorized);
-        }
-
         // Runs the signing-out hooks too, which clear the compat cookie and any SSO cookies features set.
         await Sessions.EndAsync(http);
 
