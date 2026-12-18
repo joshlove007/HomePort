@@ -188,8 +188,55 @@ public sealed class SigninUnitTests
             clock.Advance(TimeSpan.FromSeconds(1));
         }
 
-        Assert.True(throttle.TrackedCount <= 10);
+        // Ten junk keys at most, plus the known account, which is never evicted.
+        Assert.True(throttle.TrackedCount <= 11);
         Assert.True(throttle.IsLockedOut(null, victim));
+    }
+
+    [Fact]
+    public void Flooding_junk_names_never_resets_a_known_accounts_failures()
+    {
+        var clock = new ManualClock();
+        var throttle = new SignInThrottle(clock, maxTracked: 10);
+        var settings = new SigninSettings { MaxLoginAttempts = 3, LockoutMs = 60_000 };
+        var account = SignInThrottle.AccountKey(7);
+        throttle.RecordFailure("10.9.0.1", account, settings);
+        throttle.RecordFailure("10.9.0.2", account, settings);
+
+        for (var i = 0; i < 500; i++)
+        {
+            throttle.RecordFailure("10.8." + (i / 250) + "." + (i % 250), SignInThrottle.AccountKey("junk-" + i), settings);
+        }
+
+        Assert.Equal(2, throttle.FailureCount(account));
+        Assert.False(throttle.IsLockedOut(null, account));
+        Assert.True(throttle.RecordFailure("10.9.0.3", account, settings));
+        Assert.True(throttle.IsLockedOut(null, account));
+    }
+
+    [Fact]
+    public void A_table_full_of_lockouts_refuses_new_names_instead_of_not_counting_them()
+    {
+        var clock = new ManualClock();
+        var throttle = new SignInThrottle(clock, maxTracked: 3);
+        var settings = new SigninSettings { MaxLoginAttempts = 1, LockoutMs = (int)TimeSpan.FromMinutes(5).TotalMilliseconds };
+        foreach (var name in new[] { "a", "b", "c" })
+        {
+            throttle.RecordFailure(null, SignInThrottle.AccountKey(name), settings);
+        }
+
+        var newcomer = SignInThrottle.AccountKey("newcomer");
+        var refusedBefore = throttle.IsLockedOut(null, newcomer);
+        var countedAsLocked = throttle.RecordFailure(null, newcomer, settings);
+        var knownAccountStillCounted = throttle.RecordFailure(null, SignInThrottle.AccountKey(3), new SigninSettings { MaxLoginAttempts = 5 });
+        clock.Advance(TimeSpan.FromMinutes(6));
+
+        Assert.True(refusedBefore);
+        Assert.True(countedAsLocked);
+        Assert.False(knownAccountStillCounted);
+        Assert.Equal(1, throttle.FailureCount(SignInThrottle.AccountKey(3)));
+        // Once the lockouts end there is room again.
+        Assert.False(throttle.IsLockedOut(null, newcomer));
     }
 
     [Fact]
