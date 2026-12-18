@@ -246,6 +246,13 @@
   }
 }
 
+/* Very narrow phones: the labelled Portal link already leads home, so drop the logo link to keep every action on screen. */
+@media (max-width: 379.98px) {
+  .hp-admin .hp-brand {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hp-admin *,
   .hp-admin *::before,
