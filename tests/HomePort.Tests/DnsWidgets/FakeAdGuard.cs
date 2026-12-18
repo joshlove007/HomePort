@@ -29,6 +29,12 @@ internal sealed class FakeAdGuard : HttpMessageHandler
 
     public bool FilteringFails { get; set; }
 
+    /// <summary>The filtering status call can't connect.</summary>
+    public bool FilteringDown { get; set; }
+
+    /// <summary>The filtering status body never finishes arriving.</summary>
+    public bool StallFiltering { get; set; }
+
     public string? RawStats { get; set; }
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -48,6 +54,8 @@ internal sealed class FakeAdGuard : HttpMessageHandler
         return Task.FromResult(request.RequestUri.AbsolutePath switch
         {
             "/control/stats" => Json(RawStats ?? Stats),
+            "/control/filtering/status" when FilteringDown => throw new HttpRequestException(ErrorDetail),
+            "/control/filtering/status" when StallFiltering => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) },
             "/control/filtering/status" when FilteringFails => new HttpResponseMessage(HttpStatusCode.InternalServerError),
             "/control/filtering/status" => Json(Filtering),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),

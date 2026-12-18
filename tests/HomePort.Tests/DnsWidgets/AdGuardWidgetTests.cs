@@ -129,6 +129,8 @@ public sealed class AdGuardWidgetTests : IDisposable
             data.GetProperty("lines").EnumerateArray().Select(l => (l.GetProperty("label").GetString(), l.GetProperty("value").GetString())));
         Assert.Equal("Filtering on · 51,234 rules", data.GetProperty("filtering").GetString());
         Assert.False(data.GetProperty("showDomains").GetBoolean());
+        Assert.Empty(data.GetProperty("topBlocked").EnumerateArray());
+        Assert.Empty(data.GetProperty("topQueried").EnumerateArray());
         AssertNoSecrets(body);
 
         await SetUpAsync(Settings(s => { s.QueriesToggle = false; s.ProcessingToggle = false; s.PercentToggle = false; s.DomainListToggle = true; }));
@@ -167,6 +169,51 @@ public sealed class AdGuardWidgetTests : IDisposable
         crossSite.Headers.Add("Origin", "https://evil.example");
         (await CompatCalls.SendAsync(user, crossSite)).AssertError(HttpStatusCode.Unauthorized, $"Not authorized for current Route: {StatsPath}");
         Assert.Equal(before, _adguard.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_filtering_status_that_cant_be_had_leaves_the_numbers_on_the_card()
+    {
+        _adguard.FilteringDown = true;
+        await SetUpAsync();
+        using var user = await UserAsync();
+
+        var (status, body) = await GetAsync(user, DataPath);
+        var compat = await CompatCalls.GetAsync(user, StatsPath);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        var data = JsonElement.Parse(body);
+        Assert.Equal("20.0%", data.GetProperty("percentText").GetString());
+        Assert.Equal(JsonValueKind.Null, data.GetProperty("filtering").ValueKind);
+        compat.AssertSuccess(null);
+        Assert.Equal(JsonValueKind.Null, compat.Data.GetProperty("content").GetProperty("filtering").GetProperty("enabled").ValueKind);
+
+        // A filtering status that never finishes arriving is cut off by the deadline, the numbers stay.
+        _adguard.FilteringDown = false;
+        _adguard.StallFiltering = true;
+        using var http = new HttpClient(_adguard, disposeHandler: false) { BaseAddress = new Uri(FakeAdGuard.BaseUrl + "/"), Timeout = TimeSpan.FromSeconds(1) };
+        var result = await new AdGuardConnections(TimeProvider.System).GetStatsAsync(
+            new AdGuardClient(http), IntegrationServer.Create(FakeAdGuard.BaseUrl)!, new AdGuardCredentials(FakeAdGuard.Username, FakeAdGuard.Password), false, Cancel);
+
+        Assert.Equal(AdGuardOutcome.Ok, result.Outcome);
+        Assert.Equal((12345L, (bool?)null), (result.Stats!.Queries, result.Stats.FilteringEnabled));
+    }
+
+    [Fact]
+    public async Task The_domain_lists_are_hidden_by_a_scoped_rule_the_grid_cant_override()
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Homepage", Type = TabType.Internal, Url = "api/v2/page/homepage", Enabled = true, IsDefault = true, GroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await SetUpAsync();
+        using var user = await UserAsync();
+
+        var page = await user.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        Assert.Contains(".hp-widget-adguard [hidden] { display: none !important; }", page, StringComparison.Ordinal);
+        Assert.Contains("class=\"hp-dns-lists\" data-hp-show=\"showDomains\" hidden", page, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -66,8 +66,9 @@ internal static class AdGuardCard
             },
             filteringOff = stats?.FilteringEnabled == false,
             showDomains = stats is not null && settings.DomainListToggle,
-            topBlocked = Domains(stats?.TopBlocked),
-            topQueried = Domains(stats?.TopQueried),
+            // Only sent when the card shows them.
+            topBlocked = Domains(settings.DomainListToggle ? stats?.TopBlocked : null),
+            topQueried = Domains(settings.DomainListToggle ? stats?.TopQueried : null),
         };
     }
 

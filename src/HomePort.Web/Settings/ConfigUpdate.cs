@@ -83,7 +83,7 @@ internal static class ConfigUpdate
         var services = http.RequestServices;
         var db = services.GetRequiredService<HomePortDb>();
         var time = services.GetRequiredService<TimeProvider>();
-        return await AdminWrite.RunAsync(db, async () =>
+        var saved = await AdminWrite.RunAsync(db, async () =>
         {
             var now = time.GetUtcNow().UtcDateTime;
             if (await plan.ApplyAsync(db, services.GetRequiredService<SecretStore>(), now, cancellationToken) is { } error)
@@ -99,6 +99,14 @@ internal static class ConfigUpdate
 
             return null;
         }, cancellationToken);
+
+        // Committed: Pi-holes no longer configured as saved get their cached sessions logged out.
+        if (saved is null && plan.Changed.Any(key => key is "piholeURL" or "piholeToken"))
+        {
+            await Homepage.Widgets.Pihole.PiholeSource.ReconcileAsync(services, cancellationToken);
+        }
+
+        return saved;
     }
 
     /// <summary>A JSON body value as text: null is empty, objects and arrays are their JSON.</summary>

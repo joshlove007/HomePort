@@ -8,6 +8,7 @@
 @* Filled in by homepage.js from LoadAsync's JSON (see PiholeCard): one block per Pi-hole, or one for all of them
    combined. The Pi-hole sessions never leave the server. *@
 <style>
+    .hp-widget-pihole [hidden] { display: none !important; }
     .hp-widget-pihole .hp-dns-blocks { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); }
     .hp-widget-pihole .hp-dns-block { min-width: 0; padding: .6rem .75rem; border: 1px solid var(--hp-border);
         border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); }

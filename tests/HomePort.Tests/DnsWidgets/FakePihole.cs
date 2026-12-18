@@ -49,6 +49,12 @@ internal sealed class FakePihole : HttpMessageHandler
     /// <summary>The summary body never finishes arriving.</summary>
     public bool StallSummary { get; set; }
 
+    /// <summary>The top domains call can't connect.</summary>
+    public bool TopDown { get; set; }
+
+    /// <summary>The top domains body never finishes arriving.</summary>
+    public bool StallTop { get; set; }
+
     /// <summary>Sign-ins work, but every other call is refused with 401 as if the session weren't valid.</summary>
     public bool RejectSessions { get; set; }
 
@@ -78,6 +84,8 @@ internal sealed class FakePihole : HttpMessageHandler
         {
             "/api/stats/summary" when StallSummary => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) },
             "/api/stats/summary" => Json(HttpStatusCode.OK, RawSummary ?? Summary(host)),
+            "/api/stats/top_domains" when TopDown => throw new HttpRequestException(ErrorDetail),
+            "/api/stats/top_domains" when StallTop => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) },
             "/api/stats/top_domains" when uri.Query.Contains("blocked=true", StringComparison.Ordinal) => Json(HttpStatusCode.OK, TopBlocked(host)),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
@@ -126,36 +134,36 @@ internal sealed class FakePihole : HttpMessageHandler
 
     private static HttpResponseMessage Json(HttpStatusCode status, string json) =>
         new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+}
 
-    /// <summary>A body that never ends: reads wait until they're cancelled.</summary>
-    private sealed class StallingStream : Stream
+/// <summary>A body that never ends: reads wait until they're cancelled.</summary>
+internal sealed class StallingStream : Stream
+{
+    public override bool CanRead => true;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => false;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position { get => 0; set => throw new NotSupportedException(); }
+
+    public override void Flush()
     {
-        public override bool CanRead => true;
-
-        public override bool CanSeek => false;
-
-        public override bool CanWrite => false;
-
-        public override long Length => throw new NotSupportedException();
-
-        public override long Position { get => 0; set => throw new NotSupportedException(); }
-
-        public override void Flush()
-        {
-        }
-
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            await Task.Delay(Timeout.Infinite, cancellationToken);
-            return 0;
-        }
-
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-
-        public override void SetLength(long value) => throw new NotSupportedException();
-
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
+
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        await Task.Delay(Timeout.Infinite, cancellationToken);
+        return 0;
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }

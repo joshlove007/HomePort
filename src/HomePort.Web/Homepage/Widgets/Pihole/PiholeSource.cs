@@ -43,6 +43,31 @@ internal static class PiholeSource
         PiholeClient Client(IntegrationServer server) => clients.Create<PiholeClient>(ClientName, server);
     }
 
+    /// <summary>
+    /// After the saved Pi-hole settings changed (and were committed): logs out and forgets the cached sessions of every
+    /// Pi-hole that's no longer configured as saved. Best effort: a failure here never undoes or fails the save.
+    /// </summary>
+    public static async Task ReconcileAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        if (services.GetService<PiholeConnections>() is not { } connections)
+        {
+            return;
+        }
+
+        try
+        {
+            var (settings, token) = await ReadSavedAsync(services, cancellationToken);
+            var servers = settings.Servers() ?? [];
+            var passwords = PiholeSettings.Passwords(token, servers.Count);
+            var clients = services.GetRequiredService<IntegrationClients>();
+            await connections.RetainAsync(server => clients.Create<PiholeClient>(ClientName, server), servers.Select((server, i) => (server, passwords[i])));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // The sessions expire on the Pi-holes anyway.
+        }
+    }
+
     /// <summary>How a Pi-hole is named on the card: host, and port when it isn't the scheme's default.</summary>
     public static string Name(IntegrationServer server) =>
         server.BaseUri.IsDefaultPort ? server.BaseUri.Host : $"{server.BaseUri.Host}:{server.BaseUri.Port}";

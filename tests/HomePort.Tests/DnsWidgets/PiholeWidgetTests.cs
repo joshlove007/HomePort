@@ -267,11 +267,12 @@ public sealed class PiholeWidgetTests : IDisposable
         _pihole.ExpireSessions();
         clock.Advance(PiholeConnections.ResultLifetime);
         Assert.Equal(PiholeOutcome.Ok, (await connections.GetStatsAsync(clients, server, FakePihole.Password, true, false, Cancel)).Outcome);
-        Assert.Equal(2, _pihole.Logins);
+        // The forgotten session is ended there too, in case Pi-hole still counts it.
+        Assert.Equal((2, 1), (_pihole.Logins, _pihole.Logouts));
 
         // A new password for the same Pi-hole: the old configuration's session is ended there.
         Assert.Equal(PiholeOutcome.CredentialsRejected, (await connections.GetStatsAsync(clients, server, "new-synthetic-password", true, false, Cancel)).Outcome);
-        Assert.Equal((1, 0), (_pihole.Logouts, _pihole.OpenSessions));
+        Assert.Equal((2, 0), (_pihole.Logouts, _pihole.OpenSessions));
         Assert.Equal(1, connections.Count);
     }
 
@@ -310,6 +311,61 @@ public sealed class PiholeWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task A_top_list_that_cant_be_had_leaves_the_numbers_on_the_card()
+    {
+        _pihole.TopDown = true;
+        await SetUpAsync();
+        using var user = await UserAsync();
+
+        var (status, body) = await GetAsync(user, DataPath);
+        var compat = await CompatCalls.GetAsync(user, StatsPath);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        var block = Assert.Single(JsonElement.Parse(body).GetProperty("blocks").EnumerateArray());
+        Assert.Equal("46.2%", block.GetProperty("percentText").GetString());
+        Assert.Empty(block.GetProperty("top").EnumerateArray());
+        compat.AssertSuccess(null);
+        Assert.DoesNotContain(_factory.Logs.Entries, e => e.Message.Contains("leaky-detail", StringComparison.Ordinal));
+
+        // A top list that never finishes arriving is cut off by the deadline, the numbers stay.
+        _pihole.TopDown = false;
+        _pihole.StallTop = true;
+        var (connections, clients, server) = Direct(new ManualClock(DateTimeOffset.UnixEpoch), TimeSpan.FromSeconds(1));
+        var result = await connections.GetStatsAsync(clients, server, FakePihole.Password, true, false, Cancel);
+
+        Assert.Equal(PiholeOutcome.Ok, result.Outcome);
+        Assert.Equal(7497, result.Stats!.Total);
+        Assert.Empty(result.Stats.TopBlocked);
+    }
+
+    [Fact]
+    public async Task Saving_other_pi_holes_logs_out_the_sessions_of_the_old_ones()
+    {
+        await SetUpAsync();
+        var admin = await CallerAsync(GroupLevels.Admin);
+        var coAdmin = await CallerAsync(GroupLevels.CoAdmin);
+        using var user = await UserAsync();
+        using var adminClient = await UserAsync(GroupLevels.Admin);
+        var connections = _factory.Services.GetRequiredService<PiholeConnections>();
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(user, DataPath)).Status);
+        Assert.Equal(1, _pihole.OpenSessions);
+
+        // A change that keeps the Pi-hole as it is keeps its session.
+        Assert.Null(await InScopeAsync(s => PiholeAdmin.SaveAsync(s, coAdmin, new PiholeForm(Settings(x => x.Combine = true), SecretStore.Masked), Cancel)));
+        Assert.Equal((1, 0), (_pihole.OpenSessions, _pihole.Logouts));
+
+        // The settings page: another Pi-hole.
+        Assert.Null(await InScopeAsync(s => PiholeAdmin.SaveAsync(s, admin, new PiholeForm(Settings(x => x.Url = FakePihole.SecondUrl), FakePihole.SecondPassword), Cancel)));
+        Assert.Equal((0, 1, 0), (_pihole.OpenSessions, _pihole.Logouts, connections.Count));
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(user, DataPath)).Status);
+        Assert.Equal(1, _pihole.OpenSessions);
+
+        // The config API: the list cleared.
+        (await CompatCalls.PutAsync(adminClient, "/api/v2/config", new System.Text.Json.Nodes.JsonObject { ["piholeURL"] = "" })).AssertSuccess("Config items updated");
+        Assert.Equal((0, 2, 0), (_pihole.OpenSessions, _pihole.Logouts, connections.Count));
+    }
+
+    [Fact]
     public async Task A_session_pi_hole_refuses_right_after_sign_in_is_logged_out_and_not_signed_in_again_at_once()
     {
         var clock = new ManualClock(DateTimeOffset.UnixEpoch);
@@ -328,14 +384,14 @@ public sealed class PiholeWidgetTests : IDisposable
         Assert.Equal(PiholeOutcome.CredentialsRejected, (await connections.GetStatsAsync(clients, server, FakePihole.Password, false, true, Cancel)).Outcome);
         Assert.Equal((2, 2, 0), (_pihole.Logins, _pihole.Logouts, _pihole.OpenSessions));
 
-        // A reused session that stops working: the second sign-in's session is ended as well.
+        // A reused session that stops working: it's ended, and so is the second sign-in's session.
         _pihole.RejectSessions = false;
         clock.Advance(PiholeConnections.RefusedLoginPause);
         Assert.Equal(PiholeOutcome.Ok, (await connections.GetStatsAsync(clients, server, FakePihole.Password, false, false, Cancel)).Outcome);
         _pihole.RejectSessions = true;
         clock.Advance(PiholeConnections.ResultLifetime);
         Assert.Equal(PiholeOutcome.CredentialsRejected, (await connections.GetStatsAsync(clients, server, FakePihole.Password, false, false, Cancel)).Outcome);
-        Assert.Equal((4, 3), (_pihole.Logins, _pihole.Logouts));
+        Assert.Equal((4, 4, 0), (_pihole.Logins, _pihole.Logouts, _pihole.OpenSessions));
         clock.Advance(PiholeConnections.ResultLifetime);
         await connections.GetStatsAsync(clients, server, FakePihole.Password, false, false, Cancel);
         Assert.Equal(4, _pihole.Logins);

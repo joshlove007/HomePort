@@ -120,9 +120,10 @@ public sealed class AdGuardConnections(TimeProvider time)
 
             entry.RefusedUntil = default;
 
-            // Whether filtering is on is extra: when that call fails, the card still has its numbers.
-            var filtering = await client.GetFilteringStatusAsync(credentials, cancellationToken);
-            var parsed = AdGuardStats.From(stats.Body!.Value, filtering.IsSuccess ? filtering.Body : null);
+            // Whether filtering is on is extra: when that call fails in any way (error status, unreadable body, timeout,
+            // connection), the card still has its numbers.
+            var filtering = await FilteringAsync(client, credentials, cancellationToken);
+            var parsed = AdGuardStats.From(stats.Body!.Value, filtering);
             return parsed is null ? new AdGuardResult(AdGuardOutcome.RequestFailed) : new AdGuardResult(AdGuardOutcome.Ok, parsed);
         }
         catch (Exception exception) when (IsTransport(exception) && !cancellationToken.IsCancellationRequested)
@@ -133,6 +134,20 @@ public sealed class AdGuardConnections(TimeProvider time)
         {
             // Anything else AdGuard Home's answers cause is a failed request, cached like any other, never a crash.
             return new AdGuardResult(AdGuardOutcome.RequestFailed);
+        }
+    }
+
+    /// <summary>The filtering status, or null when it couldn't be had. Only the caller going away is passed on.</summary>
+    private static async Task<System.Text.Json.JsonElement?> FilteringAsync(AdGuardClient client, AdGuardCredentials? credentials, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var filtering = await client.GetFilteringStatusAsync(credentials, cancellationToken);
+            return filtering.IsSuccess ? filtering.Body : null;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            return null;
         }
     }
 

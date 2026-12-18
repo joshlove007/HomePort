@@ -33,7 +33,7 @@ internal static class PiholeAdmin
         var time = services.GetRequiredService<TimeProvider>();
         var store = services.GetRequiredService<SettingsStore>();
         var secrets = services.GetRequiredService<SecretStore>();
-        return await AdminWrite.RunAsync(db, async () =>
+        var error = await AdminWrite.RunAsync(db, async () =>
         {
             if (await AdminPage.ResolveCallerAsync(db, opener, time.GetUtcNow().UtcDateTime, cancellationToken) is not { } caller)
             {
@@ -65,6 +65,13 @@ internal static class PiholeAdmin
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
+        if (error is null)
+        {
+            // Committed: sessions of Pi-holes that are no longer configured are logged out.
+            await PiholeSource.ReconcileAsync(services, cancellationToken);
+        }
+
+        return error;
     }
 
     /// <summary>

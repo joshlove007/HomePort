@@ -118,8 +118,43 @@ public sealed class PiholeConnections(TimeProvider time)
         }
         finally
         {
-            Unpin(entry);
+            if (Unpin(entry))
+            {
+                // Retired by RetainAsync while this call used it: its session ends now that nobody does.
+                await LogoutAsync(clients, [entry]);
+            }
         }
+    }
+
+    /// <summary>
+    /// After the saved settings changed: drops every cached entry that isn't one of the <paramref name="configured"/>
+    /// Pi-holes (address, certificate options and password as saved) and logs out its session, so a Pi-hole that was
+    /// removed, moved or given a new password doesn't keep a seat taken. An entry still in use is logged out as soon
+    /// as its last call is done.
+    /// </summary>
+    public async Task RetainAsync(Func<IntegrationServer, PiholeClient> clients, IEnumerable<(IntegrationServer Server, string? Password)> configured)
+    {
+        ArgumentNullException.ThrowIfNull(clients);
+        ArgumentNullException.ThrowIfNull(configured);
+        var keep = configured.Select(c => Key(c.Server, c.Password)).ToHashSet(StringComparer.Ordinal);
+        var dropped = new List<Entry>();
+        lock (_lock)
+        {
+            foreach (var (key, entry) in _entries.Where(pair => !keep.Contains(pair.Key)).ToList())
+            {
+                _entries.Remove(key);
+                if (entry.Users == 0)
+                {
+                    dropped.Add(entry);
+                }
+                else
+                {
+                    entry.Retired = true;
+                }
+            }
+        }
+
+        await LogoutAsync(clients, dropped);
     }
 
     private async Task<PiholeResult> RunAsync(PiholeClient client, string? password, Entry entry, bool topBlocked, CancellationToken cancellationToken)
@@ -135,8 +170,11 @@ public sealed class PiholeConnections(TimeProvider time)
             var summary = await client.GetSummaryAsync(entry.Sid, cancellationToken);
             if (summary.Status == HttpStatusCode.Unauthorized && reused && password is not null)
             {
-                // Pi-hole forgot the session (restart, expiry): sign in again, once.
+                // Pi-hole no longer takes the session (restart, expiry): end it there in case it still holds a seat, and
+                // sign in again, once.
+                var stale = entry.Sid!;
                 entry.Sid = null;
+                await LogoutAsync(client, stale);
                 if (await SignInAsync(client, password, entry, cancellationToken) is { } again)
                 {
                     return again;
@@ -169,9 +207,10 @@ public sealed class PiholeConnections(TimeProvider time)
                 return new PiholeResult(PiholeOutcome.RequestFailed);
             }
 
-            // The top list is extra: when it fails, the card still has its numbers.
-            var top = topBlocked ? await client.GetTopBlockedAsync(entry.Sid, TopBlockedCount, cancellationToken) : null;
-            var stats = PiholeStats.From(summary.Body!.Value, top?.IsSuccess == true ? top.Body : null, TopBlockedCount);
+            // The top list is extra: when it fails in any way (error status, unreadable body, timeout, connection), the
+            // card still has its numbers.
+            var top = topBlocked ? await TopBlockedAsync(client, entry.Sid, cancellationToken) : null;
+            var stats = PiholeStats.From(summary.Body!.Value, top, TopBlockedCount);
             return stats is null ? new PiholeResult(PiholeOutcome.RequestFailed) : new PiholeResult(PiholeOutcome.Ok, stats);
         }
         catch (Exception exception) when (IsTransport(exception) && !cancellationToken.IsCancellationRequested)
@@ -182,6 +221,20 @@ public sealed class PiholeConnections(TimeProvider time)
         {
             // Anything else Pi-hole's answers cause is a failed request, cached like any other, never a crash.
             return new PiholeResult(PiholeOutcome.RequestFailed);
+        }
+    }
+
+    /// <summary>The most blocked domains, or null when they couldn't be had. Only the caller going away is passed on.</summary>
+    private static async Task<System.Text.Json.JsonElement?> TopBlockedAsync(PiholeClient client, string? sid, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var top = await client.GetTopBlockedAsync(sid, TopBlockedCount, cancellationToken);
+            return top.IsSuccess ? top.Body : null;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            return null;
         }
     }
 
@@ -285,11 +338,13 @@ public sealed class PiholeConnections(TimeProvider time)
         }
     }
 
-    private void Unpin(Entry entry)
+    /// <summary>Releases this call's pin; true when the entry was retired and this was its last call.</summary>
+    private bool Unpin(Entry entry)
     {
         lock (_lock)
         {
             entry.Users--;
+            return entry.Retired && entry.Users == 0;
         }
     }
 
@@ -322,5 +377,8 @@ public sealed class PiholeConnections(TimeProvider time)
 
         /// <summary>Calls running or waiting for this Pi-hole; only touched under the lock.</summary>
         public int Users { get; set; }
+
+        /// <summary>No longer configured: dropped from the cache, logged out after its last call. Only touched under the lock.</summary>
+        public bool Retired { get; set; }
     }
 }
