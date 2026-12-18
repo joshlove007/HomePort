@@ -67,7 +67,7 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
         if (useSsl || settings.UseStartTls)
         {
             // On Linux OpenLDAP reads the CA from its folder; Windows checks in managed code and needs no folder.
-            trust = authority?.GetTrust(withDirectory: !OperatingSystem.IsWindows()) ?? LdapTrust.None;
+            trust = authority?.GetConnectionTrust() ?? LdapTrust.None;
             if (trust.State == LdapTrustState.Error)
             {
                 // Never quietly fall back to weaker trust than the admin configured.
