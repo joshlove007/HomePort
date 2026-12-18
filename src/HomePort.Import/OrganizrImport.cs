@@ -60,17 +60,28 @@ public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, T
 
             if (apply)
             {
-                db.AuditLog.Add(new AuditEntry
+                // Images are staged first and moved into place only after the commit, so a failed apply leaves the
+                // images folders exactly as they were (nothing there is ever replaced, see ImageMapper).
+                var staging = OwnerOnlyDirectory.Create(Path.Combine(dataPath, WorkFolderName, $"staging-{Guid.NewGuid():N}"));
+                try
                 {
-                    Time = run.Now,
-                    UserId = options.ActorUserId,
-                    Username = options.ActorUsername,
-                    Action = "import.organizr",
-                    Detail = Summary(report),
-                });
-                await db.SaveChangesAsync(cancellationToken);
-                images.CopyFiles();
-                await transaction.CommitAsync(cancellationToken);
+                    images.Stage(staging);
+                    db.AuditLog.Add(new AuditEntry
+                    {
+                        Time = run.Now,
+                        UserId = options.ActorUserId,
+                        Username = options.ActorUsername,
+                        Action = "import.organizr",
+                        Detail = Summary(report),
+                    });
+                    await db.SaveChangesAsync(cancellationToken);
+                    await transaction.CommitAsync(cancellationToken);
+                    images.MoveStagedIntoPlace();
+                }
+                finally
+                {
+                    OwnerOnlyDirectory.Delete(staging);
+                }
             }
             else
             {
@@ -176,6 +187,9 @@ public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, T
     private sealed record Run(OrganizrConfig Config, OrganizrSnapshot Snapshot, ImageMapper Images, ImportReport Report, ImportOptions Options, DateTime Now)
     {
         public string OrganizrHash => Loose.Text(Config.Values.GetValueOrDefault("organizrHash"))!;
+
+        /// <summary>The Organizr install's <c>uuid</c>: which installation the rows come from.</summary>
+        public string SourceUuid => Loose.Text(Config.Values.GetValueOrDefault("uuid"))!;
 
         /// <summary>Users written by this run. Only their sessions may be imported.</summary>
         public HashSet<int> ImportedUserIds { get; } = [];

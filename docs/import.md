@@ -42,7 +42,8 @@ first (safe even while Organizr is running) and the folder is deleted afterwards
 
 Every run, dry or not, does the whole import inside one database transaction. A dry run rolls it back, so its
 report shows exactly what applying would do, conflicts included. Applying commits it in one go (and writes an
-`import.organizr` audit entry). The report lists:
+`import.organizr` audit entry). Image files are copied to a staging folder first and moved into place only after the
+commit, so a failed apply leaves the image folders as they were. The report lists:
 
 - counts per kind: read, new, updated, skipped;
 - what maps where (Organizr table or config key to HomePort table, setting or secret);
@@ -63,7 +64,7 @@ before the switch.
 | Organizr | HomePort | Notes |
 | --- | --- | --- |
 | `groups` | `Groups` | `group_id` becomes the id. Exactly one default group is kept (the least privileged if several were flagged). Name clashes get the next free number: `Family (2)`, `Family (3)`, ... (also for categories and tabs). |
-| `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. If the id belongs to a different HomePort account (not imported before, or imported under another name), that account's sessions, SSO links and `users.<id>.*` secrets are removed, whatever the session option, its HomePort-only state (disabled flag, last sign-in) is reset, and the report says so. Re-importing the same person keeps that state. Names are compared like the database does (ASCII letters without case, so `Änne` and `änne` are two people). |
+| `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. Each imported user gets a provenance record (an `ExternalLogin` with provider `organizr-import`, issuer = the Organizr install's `uuid`, subject = its Organizr id; not a sign-in method). If the id belongs to a different HomePort account (not imported, or imported from another Organizr install, whatever its name), that account's sessions, SSO links and `users.<id>.*` secrets are removed, whatever the session option, its HomePort-only state (disabled flag, last sign-in) is reset, and the report says so. Re-importing the same person keeps that state. Names are compared like the database does (ASCII letters without case, so `Änne` and `änne` are two people). |
 | `categories` | `Categories` | `category_id` kept (tabs refer to it); the row id is HomePort's own. Exactly one default category. Names are HTML-decoded. |
 | `tabs` | `Tabs` | `id`, order, group range, type, ping and timeout kept. A missing category becomes 0 (Unsorted). Type 3 becomes new window. Only one start-up tab is kept. |
 | `BOOKMARK-categories`, `BOOKMARK-tabs` | `BookmarkCategories`, `Bookmarks` | Only when `BOOKMARK-enabled` is on. |
@@ -104,7 +105,7 @@ Icon references (`image` columns of tabs, categories, groups, bookmarks and user
 | `fontawesome::<name>`, `materialize::<name>` and other `<set>::<name>` | unchanged |
 | `plugins/images/tabs/<x>.png` (Organizr's bundled tab icons) | `dashboard-icons::<x>` (lowercase, no extension; [homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons)) |
 | `data/userTabs/<file>` (your uploads) | copied to `<data folder>/images/tabs/<name>`, reference `images/tabs/<name>` |
-| `plugins/images/userAvatars/<file>?v=...` (synced avatars) | copied to `<data folder>/images/avatars/<name>`, reference `images/avatars/<name>` |
+| `plugins/images/userAvatars/<file>?v=...` (synced avatars) | copied to `<data folder>/images/avatars/<name>`, reference `images/avatars/<name>`, served at `/images/avatars/<name>` to signed-in users |
 | any other relative path (Organizr's bundled images) | left empty, listed in one warning |
 
 Organizr's bundled image files are never copied. A reference with `.`, `..` or empty path segments is never followed
@@ -113,8 +114,9 @@ Organizr's bundled image files are never copied. A reference with `.`, `..` or e
 looked up under the web root (command line) or among the images uploaded in the wizard, by file name (case-sensitive,
 as on Organizr's server). Only image file types are copied (png, jpg, jpeg, gif, webp, svg, ico). `<name>` is the file
 name with anything but ASCII letters, digits, `-` and `_` replaced by `-`; names that would clash without regard to
-case get `-2`, `-3`, ... (`App.png` and `app.png` become `App.png` and `app-2.png`). Whatever serves `images/` should send SVGs with a restrictive `Content-Security-Policy`, since an SVG can
-carry script.
+case get `-2`, `-3`, ... (`App.png` and `app.png` become `App.png` and `app-2.png`). A file already in HomePort's image
+folder is never overwritten: if it holds the same bytes (an earlier import) it's reused, so re-imports keep their
+names; otherwise the image gets the next free name and the report says so. Both image routes send SVGs with a restrictive `Content-Security-Policy`, since an SVG can carry script.
 
 ## Settings
 

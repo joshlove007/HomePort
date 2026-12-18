@@ -32,6 +32,12 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
 
     // Source path -> HomePort reference, so a file used by several rows is copied once.
     private readonly Dictionary<string, string> _references = new(StringComparer.Ordinal);
+
+    // Staged path -> target path, between Stage and MoveStagedIntoPlace.
+    private readonly Dictionary<string, string> _staged = new(StringComparer.Ordinal);
+
+    // Image folder -> the files already in it.
+    private readonly Dictionary<string, Dictionary<string, string>> _filesOnDisk = new(StringComparer.Ordinal);
     private readonly List<string> _bundled = [];
     private bool _notedIconFonts;
 
@@ -122,21 +128,45 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
         }
     }
 
-    /// <summary>Copies the files found by <see cref="Map"/>. Failures are reported, not thrown.</summary>
-    public void CopyFiles()
+    /// <summary>
+    /// Copies the files found by <see cref="Map"/> into <paramref name="stagingFolder"/>, nothing in the images folders
+    /// yet: <see cref="MoveStagedIntoPlace"/> does that once the database commit has succeeded. Failures are reported.
+    /// </summary>
+    public void Stage(string stagingFolder)
     {
         foreach (var (target, source) in _copies)
         {
+            var staged = Path.Combine(stagingFolder, Path.GetRelativePath(dataPath, target));
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(source, target, overwrite: true);
+                Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
+                File.Copy(source, staged, overwrite: false);
+                _staged[staged] = target;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
                 report.Warn($"Couldn't copy image {Path.GetFileName(target)}: {exception.Message}");
             }
         }
+    }
+
+    /// <summary>Moves the staged files to their places. Targets never exist (see <see cref="Copy"/>), so nothing is replaced.</summary>
+    public void MoveStagedIntoPlace()
+    {
+        foreach (var (staged, target) in _staged)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Move(staged, target, overwrite: false);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                report.Warn($"Couldn't put image {Path.GetFileName(target)} in place: {exception.Message}");
+            }
+        }
+
+        _staged.Clear();
     }
 
     private string? Copy(string path, string sourceFolder, string folder, string owner)
@@ -154,15 +184,49 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
             return null;
         }
 
-        if (_references.TryGetValue(source, out var existing))
+        if (_references.TryGetValue(source, out var reference))
         {
-            return existing;
+            return reference;
         }
 
-        var target = TargetName(fileName, name => _copies.ContainsKey(Path.Combine(dataPath, folder, name)));
-        _copies[Path.Combine(dataPath, folder, target)] = source;
+        // Never overwrite a file HomePort already has: a name is free when nothing uses it (compared without case,
+        // the data folder may be on a case-insensitive file system) or the file there is this very image, from an
+        // earlier import. So re-imports keep their names and other images are left alone.
+        var onDisk = FilesIn(folder);
+        var target = TargetName(fileName, name =>
+            _copies.ContainsKey(Path.Combine(dataPath, folder, name)) ||
+            (onDisk.TryGetValue(name, out var existing) && !(Path.GetFileName(existing) == name && SameContent(existing, source))));
+        var wanted = TargetName(fileName, _ => false);
+        if (target != wanted && onDisk.ContainsKey(wanted))
+        {
+            report.Warn($"{owner}: HomePort already has a different {folder}/{wanted}, so this image is imported as {target}.");
+        }
+
+        if (!onDisk.ContainsKey(target))
+        {
+            _copies[Path.Combine(dataPath, folder, target)] = source;
+        }
+
         return _references[source] = $"{folder}/{target}";
     }
+
+    /// <summary>The files already in one of HomePort's image folders, by name without case.</summary>
+    private Dictionary<string, string> FilesIn(string folder)
+    {
+        if (!_filesOnDisk.TryGetValue(folder, out var files))
+        {
+            var path = Path.Combine(dataPath, folder);
+            files = (Directory.Exists(path) ? Directory.GetFiles(path) : [])
+                .GroupBy(file => Path.GetFileName(file), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+            _filesOnDisk[folder] = files;
+        }
+
+        return files;
+    }
+
+    private static bool SameContent(string a, string b) =>
+        new FileInfo(a).Length == new FileInfo(b).Length && File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b));
 
     /// <summary>
     /// A file name HomePort serves (ASCII letters, digits, '-' and '_', starting with a letter or digit) that no other

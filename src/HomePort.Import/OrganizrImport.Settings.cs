@@ -75,13 +75,19 @@ public sealed partial class OrganizrImport
         MapLdapBackend(run, sections["ldap"]);
         WarnAboutWeakSettings(run, sections);
 
+        var count = run.Report.Count("Settings sections");
         foreach (var (name, values) in sections)
         {
-            await MergeSectionAsync(name, values, run.Now, cancellationToken);
+            count.Read++;
+            if (await MergeSectionAsync(name, values, run.Now, cancellationToken))
+            {
+                count.Created++;
+            }
+            else
+            {
+                count.Updated++;
+            }
         }
-
-        run.Report.Count("Settings sections").Read = sections.Count;
-        run.Report.Count("Settings sections").Created = sections.Count;
     }
 
     private static void MapLdapBackend(Run run, JsonObject ldap)
@@ -201,7 +207,8 @@ public sealed partial class OrganizrImport
     }
 
     /// <summary>Sets the imported properties on a settings section, keeping any others already there.</summary>
-    private async Task MergeSectionAsync(string name, JsonObject values, DateTime now, CancellationToken cancellationToken)
+    /// <returns>True when the section didn't exist yet.</returns>
+    private async Task<bool> MergeSectionAsync(string name, JsonObject values, DateTime now, CancellationToken cancellationToken)
     {
         var row = await db.Settings.FindAsync([name], cancellationToken);
         var merged = row is null ? [] : ParseObject(row.Json);
@@ -221,6 +228,7 @@ public sealed partial class OrganizrImport
         }
 
         await db.SaveChangesAsync(cancellationToken);
+        return row is null;
     }
 
     private static JsonObject ParseObject(string json)

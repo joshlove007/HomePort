@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using HomePort.Data;
@@ -10,6 +11,12 @@ public sealed partial class OrganizrImport
 {
     /// <summary><see cref="User.AuthSource"/> of imported accounts. Their <see cref="User.PasswordHash"/> may be an Organizr bcrypt hash (<see cref="IsBcryptHash"/>).</summary>
     public const string ImportedAuthSource = "import";
+
+    /// <summary>
+    /// <see cref="ExternalLogin.Provider"/> of the record saying where an imported user came from: issuer = the Organizr
+    /// install's <c>uuid</c>, subject = the user's Organizr id. Not a sign-in method.
+    /// </summary>
+    public const string ImportProvenanceProvider = "organizr-import";
 
     /// <summary>
     /// Organizr's PHP <c>password_hash</c> output (<c>$2y$10$...</c>, 60 characters, data-model.md §4). HomePort's own
@@ -104,6 +111,13 @@ public sealed partial class OrganizrImport
         var defaultGroup = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
         var userSecrets = new List<(string Name, string Value)>();
         var replaced = new List<(int Id, string OldName, string NewName)>();
+        var fromThisInstall = (await db.ExternalLogins.AsNoTracking()
+                .Where(l => l.Provider == ImportProvenanceProvider && l.Issuer == run.SourceUuid)
+                .Select(l => new { l.UserId, l.Subject })
+                .ToListAsync(cancellationToken))
+            .Where(l => l.Subject == l.UserId.ToString(CultureInfo.InvariantCulture))
+            .Select(l => l.UserId)
+            .ToHashSet();
         var bcryptCount = 0;
 
         foreach (var row in run.Snapshot.Read("users"))
@@ -153,8 +167,9 @@ public sealed partial class OrganizrImport
             }
             else
             {
-                // Someone else's row: whatever let them in (sessions, SSO links, their secrets) must not carry over to the new owner.
-                if (user.AuthSource != ImportedAuthSource || !SameName(user.Username, username))
+                // Someone else's row (a HomePort account, or one imported from another Organizr install): whatever let
+                // them in (sessions, SSO links, their secrets) must not carry over to the new owner.
+                if (user.AuthSource != ImportedAuthSource || !fromThisInstall.Contains(userId))
                 {
                     replaced.Add((userId, user.Username, username));
                     // HomePort-only state belonged to the old owner; a re-import of the same person keeps it.
@@ -199,6 +214,20 @@ public sealed partial class OrganizrImport
         {
             await RevokeAccessAsync(run, id, oldName, newName, cancellationToken);
         }
+
+        foreach (var userId in run.ImportedUserIds.Where(id => !fromThisInstall.Contains(id)))
+        {
+            db.ExternalLogins.Add(new ExternalLogin
+            {
+                Provider = ImportProvenanceProvider,
+                Issuer = run.SourceUuid,
+                Subject = userId.ToString(CultureInfo.InvariantCulture),
+                UserId = userId,
+                Linked = run.Now,
+            });
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
 
         if (bcryptCount > 0)
         {

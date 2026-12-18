@@ -199,6 +199,9 @@ public sealed class OrganizrImportTests
 
         Assert.Equal((0, 3), (second.Count("Users").Created, second.Count("Users").Updated));
         Assert.Equal((0, 5), (second.Count("Tabs").Created, second.Count("Tabs").Updated));
+        var sections = second.Count("Settings sections");
+        Assert.Equal((0, sections.Read), (sections.Created, sections.Updated));
+        Assert.True(sections.Read > 10);
         Assert.DoesNotContain(second.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
         await factory.UpdateAsync(async db =>
         {
@@ -295,7 +298,7 @@ public sealed class OrganizrImportTests
             admin.Disabled = true;
             await db.SaveChangesAsync(Cancel);
             Assert.Empty(await db.Sessions.Where(s => s.UserId == 1).ToListAsync(Cancel));
-            Assert.Empty(await db.ExternalLogins.ToListAsync(Cancel));
+            Assert.Empty(await db.ExternalLogins.Where(l => l.Provider == "entra").ToListAsync(Cancel));
             Assert.Empty(await db.Secrets.Where(s => s.Name.StartsWith("users.1.")).ToListAsync(Cancel));
         });
         Assert.Contains(report.Warnings, w => w.Message.StartsWith("HomePort account 'local-admin' (id 1) is replaced by Organizr's user 'admin'; its 1 session(s), 1 SSO link(s) and 1 stored secret(s) were removed", StringComparison.Ordinal));
@@ -490,7 +493,9 @@ public sealed class OrganizrImportTests
         Assert.Equal("images/tabs/App.png", images.Map("data/userTabs/App.png", "tab 'Upper again'"));
         Assert.Equal(2, images.PendingCopies);
 
-        images.CopyFiles();
+        images.Stage(Directory.CreateDirectory(Path.Combine(uploads.Path, "staging")).FullName);
+        Assert.False(Directory.Exists(Path.Combine(uploads.Path, "images")));
+        images.MoveStagedIntoPlace();
         Assert.Equal([2], File.ReadAllBytes(Path.Combine(uploads.Path, "images", "tabs", "app-2.png")));
     }
 
@@ -541,6 +546,110 @@ public sealed class OrganizrImportTests
         Assert.Equal(2, report.Count("Categories").Created);
         await factory.UpdateAsync(async db =>
             Assert.Equal([0, 3, 10], await db.Categories.OrderBy(c => c.CategoryId).Select(c => c.CategoryId).ToListAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Ids_imported_from_another_organizr_install_belong_to_someone_else()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.Equal("11111111-2222-3333-4444-555555555555", (await db.ExternalLogins.SingleAsync(l => l.UserId == 2, Cancel)).Issuer);
+            db.Sessions.Add(new Session { Id = "alice-session", UserId = 2, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
+            await db.SaveChangesAsync(Cancel);
+        });
+        organizr.EditConfig("'uuid' => '11111111-2222-3333-4444-555555555555'", "'uuid' => '99999999-8888-7777-6666-555555555555'");
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("HomePort account 'alice' (id 2) is replaced by Organizr's user 'alice'", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.Empty(await db.Sessions.ToListAsync(Cancel));
+            Assert.Equal("99999999-8888-7777-6666-555555555555", (await db.ExternalLogins.SingleAsync(l => l.UserId == 2, Cancel)).Issuer);
+        });
+    }
+
+    [Fact]
+    public async Task Images_already_in_homeport_are_never_overwritten_and_reimports_keep_their_names()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        var tabs = Directory.CreateDirectory(Path.Combine(factory.DataPath, "images", "tabs")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(tabs, "myapp.png"), [9, 9, 9], Cancel);
+
+        var first = await RunAsync(factory, organizr, apply: true);
+        var second = await RunAsync(factory, organizr, apply: true);
+
+        Assert.Equal([9, 9, 9], await File.ReadAllBytesAsync(Path.Combine(tabs, "myapp.png"), Cancel));
+        Assert.Equal([0x89, 0x50, 0x4E, 0x47], await File.ReadAllBytesAsync(Path.Combine(tabs, "myapp-2.png"), Cancel));
+        Assert.Equal(["myapp-2.png", "myapp.png"], Directory.GetFiles(tabs).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Contains(first.Warnings, w => w.Message.Contains("HomePort already has a different images/tabs/myapp.png", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db => Assert.Equal("images/tabs/myapp-2.png", (await db.Tabs.SingleAsync(t => t.Id == 3, Cancel)).Image));
+    }
+
+    [Fact]
+    public async Task A_failed_apply_leaves_the_image_folders_untouched()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        // Fails the last write before the commit, after the images were staged.
+        await factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync(
+            "CREATE TRIGGER fail_import BEFORE INSERT ON AuditLog BEGIN SELECT RAISE(ABORT, 'forced failure'); END;", Cancel));
+
+        await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(factory, organizr, apply: true));
+
+        Assert.False(Directory.Exists(Path.Combine(factory.DataPath, "images")));
+        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(factory.DataPath, OrganizrImport.WorkFolderName)));
+        await factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Imported_avatars_show_in_the_portal_for_signed_in_users_only()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        User alice = null!;
+        await factory.UpdateAsync(async db =>
+        {
+            // The fixture's alice has the lock screen engaged, and locked accounts can't hold a session.
+            alice = await db.Users.SingleAsync(u => u.Id == 2, Cancel);
+            alice.Locked = false;
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        using var client = await factory.SignedInClientAsync(alice);
+        var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+        using var image = await client.GetAsync(new Uri("/images/avatars/abc123.png", UriKind.Relative), Cancel);
+        using var anonymous = await factory.AnonymousClient().GetAsync(new Uri("/images/avatars/abc123.png", UriKind.Relative), Cancel);
+
+        Assert.Contains("src=\"/images/avatars/abc123.png\"", html, StringComparison.Ordinal);
+        Assert.Equal(System.Net.HttpStatusCode.OK, image.StatusCode);
+        Assert.Equal("image/png", image.Content.Headers.ContentType?.MediaType);
+        Assert.NotEqual(System.Net.HttpStatusCode.OK, anonymous.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_imported_settings_tab_opens_the_admin_area()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        User admin = null!;
+        await factory.UpdateAsync(async db => admin = await db.Users.SingleAsync(u => u.Id == 1, Cancel));
+
+        using var client = await factory.SignedInClientAsync(admin);
+        var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        Assert.Matches(new System.Text.RegularExpressions.Regex(
+            "<a class=\"hp-tablink\" href=\"/admin\">(?:(?!</a>).)*<span class=\"hp-tablink-name\">Settings</span>",
+            System.Text.RegularExpressions.RegexOptions.Singleline), html);
+        Assert.Equal(HomePort.Web.Tabs.TabKind.Homepage, HomePort.Web.Tabs.PortalMenu.KindOf(TabType.Internal, OrganizrImport.InternalPages["api/v2/page/homepage"]));
+        Assert.Equal(HomePort.Web.Tabs.TabKind.AdminSettings, HomePort.Web.Tabs.PortalMenu.KindOf(TabType.Internal, OrganizrImport.InternalPages["api/v2/page/settings"]));
+        Assert.Equal(HomePort.Web.Tabs.TabKind.Bookmarks, HomePort.Web.Tabs.PortalMenu.KindOf(TabType.Internal, OrganizrImport.InternalPages["api/v2/plugins/bookmark/page"]));
     }
 
     private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)

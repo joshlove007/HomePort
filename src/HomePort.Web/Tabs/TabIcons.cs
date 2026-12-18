@@ -21,6 +21,9 @@ internal static class TabIcons
     /// <summary>Where uploaded tab images are served from (files in <c>&lt;DataPath&gt;/images/tabs</c>).</summary>
     public const string UploadPath = "/images/tabs/";
 
+    /// <summary>Where imported avatars are served from (files in <c>&lt;DataPath&gt;/images/avatars</c>, signed-in users only).</summary>
+    public const string AvatarPath = "/images/avatars/";
+
     private static readonly string[] UploadFolders = ["images/tabs/", "data/userTabs/"];
     private const string BundledFolder = "plugins/images/tabs/";
 
