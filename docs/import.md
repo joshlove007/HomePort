@@ -52,7 +52,8 @@ report shows exactly what applying would do, conflicts included. Applying commit
 - the names (never the values) of the secrets stored, and the config keys kept in the unmapped bag.
 
 If the import fails for any reason, the transaction rolls back and nothing is written. Unexpected errors are shown
-with a fixed message (the wizard logs the details; the command prints no stack trace).
+with a fixed message (the wizard logs the details; the command writes no log output at all, only the
+report or that message).
 
 Running the import again updates rows by their Organizr ids instead of duplicating them, so it can be repeated right
 before the switch.

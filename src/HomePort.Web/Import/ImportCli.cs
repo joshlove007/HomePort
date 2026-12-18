@@ -37,12 +37,23 @@ internal static class ImportCli
             return 2;
         }
 
+        return await RunHostAsync(command, output);
+    }
+
+    /// <summary>
+    /// Starts HomePort's services (data folder, keys, database) without the web server and runs the command.
+    /// <paramref name="configure"/> lets tests point it at their own data folder.
+    /// </summary>
+    internal static async Task<int> RunHostAsync(Command command, TextWriter output, Action<WebApplicationBuilder>? configure = null)
+    {
         try
         {
             var builder = WebApplication.CreateBuilder();
-            builder.Logging.SetMinimumLevel(LogLevel.Warning);
-            // An unexpected failure is reported with a fixed message; its exception (a stack trace) isn't printed.
-            builder.Logging.AddFilter(typeof(ImportRunner).FullName, LogLevel.None);
+            // No log output at all: EF Core and the importer log failures with SQL, exception text and stack traces, which
+            // could hold imported data, and appsettings' per-category levels would override a minimum level. The console
+            // shows only the report or a fixed message.
+            builder.Logging.ClearProviders();
+            configure?.Invoke(builder);
             var options = builder.AddHomePortHosting();
             builder.AddHomePortData(options.ResolvedDataPath);
             await using var app = builder.Build();
