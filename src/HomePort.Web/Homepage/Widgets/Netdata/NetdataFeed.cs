@@ -23,6 +23,12 @@ internal static partial class NetdataFeed
 
     public static readonly TimeSpan FailureCacheFor = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// The request's snapshot of the settings and slots (<see cref="HomepageWidgetContext.SnapshotAsync"/>): what the gate
+    /// checked is what the card and the compat route query.
+    /// </summary>
+    public static Task<(NetdataSettings Settings, IReadOnlyList<NetdataChartSettings> Charts)> ReadSavedAsync(HomepageWidgetContext context) =>
+        context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
     /// <summary>The settings and every slot section, read as one snapshot (<see cref="SettingsSnapshot"/>).</summary>
     public static Task<(NetdataSettings Settings, IReadOnlyList<NetdataChartSettings> Charts)> ReadSavedAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
@@ -45,9 +51,10 @@ internal static partial class NetdataFeed
         [.. charts.Select((chart, i) => new NetdataSlot(i + 1, chart, NetdataMetrics.Find(chart.Data, settings.Custom))).Where(slot => slot.Settings.Enabled)];
 
     /// <summary>The saved settings, their enabled slots and a reading for them, from the shared cache or one fetch for everyone.</summary>
-    public static async Task<(IReadOnlyList<NetdataSlot> Slots, NetdataReading Reading)> LoadSavedAsync(IServiceProvider services, CancellationToken cancellationToken)
+    public static async Task<(IReadOnlyList<NetdataSlot> Slots, NetdataReading Reading)> LoadSavedAsync(HomepageWidgetContext context)
     {
-        var (settings, charts) = await ReadSavedAsync(services, cancellationToken);
+        var (services, cancellationToken) = (context.Services, context.Aborted);
+        var (settings, charts) = await ReadSavedAsync(context);
         var slots = Slots(settings, charts);
         // The gate checked the URL already; a change in between counts as not reachable.
         if (settings.Server() is not { } server)

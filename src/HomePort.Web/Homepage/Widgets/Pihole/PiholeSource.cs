@@ -21,6 +21,13 @@ internal static class PiholeSource
             await services.GetRequiredService<SecretStore>().GetAsync(PiholeSettings.TokenSecret, cancellationToken)
         ), cancellationToken);
 
+    /// <summary>
+    /// The request's snapshot of the saved settings and password (<see cref="HomepageWidgetContext.SnapshotAsync"/>): what
+    /// the gate checked is what the card and the compat route ask the Pi-holes with.
+    /// </summary>
+    public static Task<(PiholeSettings Settings, string? Token)> ReadSavedAsync(HomepageWidgetContext context) =>
+        context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
+
     /// <summary>Organizr's not_empty check for the item.</summary>
     public static string? MissingSetting(PiholeSettings settings) => PiholeSettings.Entries(settings.Url).Count == 0 ? "piholeURL" : null;
 

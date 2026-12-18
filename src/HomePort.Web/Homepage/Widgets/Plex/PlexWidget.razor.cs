@@ -16,11 +16,10 @@ public sealed partial class PlexWidget
     /// <summary>Organizr's not_empty check: <c>plexURL</c>, <c>plexToken</c>, <c>plexID</c>.</summary>
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context)
     {
-        var settings = await context.GetSettingsAsync<PlexSettings>();
-        var secrets = context.Services.GetRequiredService<SecretStore>();
-        return IntegrationServer.Create(settings.Url) is null ? "plexURL"
-            : string.IsNullOrEmpty(await secrets.GetAsync(PlexSettings.TokenSecret, context.Aborted)) ? "plexToken"
-            : string.IsNullOrEmpty(await secrets.GetAsync(PlexSettings.MachineIdSecret, context.Aborted)) ? "plexID"
+        var saved = await PlexSource.ReadSavedAsync(context);
+        return IntegrationServer.Create(saved.Settings.Url) is null ? "plexURL"
+            : string.IsNullOrEmpty(saved.Token) ? "plexToken"
+            : string.IsNullOrEmpty(saved.MachineId) ? "plexID"
             : null;
     }
 
@@ -53,21 +52,20 @@ public sealed partial class PlexWidget
     /// <summary>The server (normalized URL and machine id): artwork cached from a previous server is never served for this one.</summary>
     public override async Task<string?> ImageCacheScopeAsync(HomepageWidgetContext context)
     {
-        var settings = await context.GetSettingsAsync<PlexSettings>();
-        var machineId = await context.Services.GetRequiredService<SecretStore>().GetAsync(PlexSettings.MachineIdSecret, context.Aborted);
-        return $"{IntegrationServer.Create(settings.Url)?.BaseUri}\n{machineId}";
+        var saved = await PlexSource.ReadSavedAsync(context);
+        return $"{IntegrationServer.Create(saved.Settings.Url)?.BaseUri}\n{saved.MachineId}";
     }
 
     /// <summary>The server, when the caller may have this image; null when they may not.</summary>
     private static async Task<PlexSource?> OpenAllowedAsync(HomepageImageRequest request, HomepageWidgetContext context)
     {
-        var settings = await context.GetSettingsAsync<PlexSettings>();
-        if (!PlexClient.IsImagePath(request.Image) || !PlexAccess.AllowsAny(settings, context.CallerGroupId))
+        var saved = await PlexSource.ReadSavedAsync(context);
+        if (!PlexClient.IsImagePath(request.Image) || !PlexAccess.AllowsAny(saved.Settings, context.CallerGroupId))
         {
             return null;
         }
 
-        var source = await PlexSource.OpenAsync(context.Services, settings, context.Aborted);
+        var source = PlexSource.Open(context.Services, saved);
         return await context.Services.GetRequiredService<PlexImageAccess>().AllowsAsync(source, request.Image, context.CallerGroupId, context.Aborted)
             ? source
             : null;

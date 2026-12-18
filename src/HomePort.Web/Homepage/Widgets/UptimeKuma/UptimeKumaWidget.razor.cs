@@ -10,13 +10,13 @@ public sealed partial class UptimeKumaWidget
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
-        var (settings, reading) = await UptimeKumaFeed.LoadSavedAsync(context.Services, context.Aborted);
+        var (settings, reading) = await UptimeKumaFeed.LoadSavedAsync(context);
         return UptimeKumaCard.Build(reading, settings);
     }
 
     /// <summary>Only the URL is required: an Uptime Kuma without API keys or authentication serves its metrics openly.</summary>
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context) =>
-        (await context.GetSettingsAsync<UptimeKumaSettings>()).Server() is null ? "uptimeKumaURL" : null;
+        (await UptimeKumaFeed.ReadSavedAsync(context)).Settings.Server() is null ? "uptimeKumaURL" : null;
 
     public override void AddServices(WebApplicationBuilder builder)
     {

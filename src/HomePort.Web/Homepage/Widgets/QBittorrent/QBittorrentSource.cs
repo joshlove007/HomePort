@@ -19,6 +19,13 @@ internal static class QBittorrentSource
         ), cancellationToken);
 
     /// <summary>
+    /// The request's snapshot of the saved settings and password (<see cref="HomepageWidgetContext.SnapshotAsync"/>): what
+    /// the gate checked is what the card and the compat route load with.
+    /// </summary>
+    public static Task<(QBittorrentSettings Settings, string? Password)> ReadSavedAsync(HomepageWidgetContext context) =>
+        context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
+
+    /// <summary>
     /// Signs in (or reuses the session <paramref name="sessions"/> keeps) and reads the queue. A URL that isn't a usable
     /// http(s) URL, or qBittorrent being unreachable, throws <see cref="HttpRequestException"/>.
     /// </summary>
@@ -30,11 +37,11 @@ internal static class QBittorrentSource
         return sessions.LoadQueueAsync(client, settings, password, cancellationToken);
     }
 
-    /// <summary>The queue with the saved settings and the shared session.</summary>
-    public static async Task<(QBittorrentSettings Settings, QBittorrentSnapshot Queue)> LoadSavedAsync(IServiceProvider services, CancellationToken cancellationToken)
+    /// <summary>The queue with the request's snapshot of the saved settings and the shared session.</summary>
+    public static async Task<(QBittorrentSettings Settings, QBittorrentSnapshot Queue)> LoadSavedAsync(HomepageWidgetContext context)
     {
-        var (settings, password) = await ReadSavedAsync(services, cancellationToken);
-        var queue = await LoadAsync(services, services.GetRequiredService<QBittorrentSessions>(), settings, password, cancellationToken);
+        var (settings, password) = await ReadSavedAsync(context);
+        var queue = await LoadAsync(context.Services, context.Services.GetRequiredService<QBittorrentSessions>(), settings, password, context.Aborted);
         return (settings, queue);
     }
 }

@@ -44,6 +44,9 @@ internal static class PlexAccess
         settings.ShowStreamNames && GroupLevels.Allows(callerGroupId, settings.ShowStreamNamesGroupId);
 }
 
+/// <summary>The saved Plex settings, token and machine id, read together (<see cref="PlexSource.ReadSavedAsync(IServiceProvider, CancellationToken)"/>).</summary>
+internal sealed record PlexSaved(PlexSettings Settings, string? Token, string? MachineId);
+
 /// <summary>A configured Plex server ready to call: its settings, client, token and machine id.</summary>
 internal sealed record PlexSource(PlexSettings Settings, PlexClient Client, string Token, string MachineId)
 {
@@ -57,22 +60,39 @@ internal sealed record PlexSource(PlexSettings Settings, PlexClient Client, stri
 
     public const int MaxPlaylistItems = 50;
 
+    /// <summary>The saved settings, token and machine id, read as one snapshot (<see cref="SettingsSnapshot"/>) that has ended when this returns.</summary>
+    public static Task<PlexSaved> ReadSavedAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+        SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
+        {
+            var secrets = services.GetRequiredService<SecretStore>();
+            return new PlexSaved(
+                await services.GetRequiredService<SettingsStore>().GetAsync<PlexSettings>(PlexSettings.Section, cancellationToken),
+                await secrets.GetAsync(PlexSettings.TokenSecret, cancellationToken),
+                await secrets.GetAsync(PlexSettings.MachineIdSecret, cancellationToken));
+        }, cancellationToken);
+
     /// <summary>
-    /// Opens the configured server. Throws <see cref="HttpRequestException"/> when it isn't usable (no URL, or the
-    /// token can't be read), which the routes answer like an unreachable server. Requests get the shared fixed timeout,
-    /// not one derived from a block's refresh interval.
+    /// The request's snapshot (<see cref="HomepageWidgetContext.SnapshotAsync"/>): the block rules the gate checked, the
+    /// server and the token every route then uses all come from this one read.
     /// </summary>
-    public static async Task<PlexSource> OpenAsync(IServiceProvider services, PlexSettings settings, CancellationToken cancellationToken)
+    public static Task<PlexSaved> ReadSavedAsync(HomepageWidgetContext context) =>
+        context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
+
+    /// <summary>
+    /// Opens the server <paramref name="saved"/> describes. Throws <see cref="HttpRequestException"/> when it isn't usable
+    /// (no URL, or the token can't be read), which the routes answer like an unreachable server. Requests get the shared
+    /// fixed timeout, not one derived from a block's refresh interval.
+    /// </summary>
+    public static PlexSource Open(IServiceProvider services, PlexSaved saved)
     {
-        var secrets = services.GetRequiredService<SecretStore>();
+        var settings = saved.Settings;
         var server = IntegrationServer.Create(settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate);
-        if (server is null || await secrets.GetAsync(PlexSettings.TokenSecret, cancellationToken) is not { Length: > 0 } token)
+        if (server is null || saved.Token is not { Length: > 0 } token)
         {
             throw new HttpRequestException("Plex isn't set up.");
         }
 
-        var machineId = await secrets.GetAsync(PlexSettings.MachineIdSecret, cancellationToken) ?? string.Empty;
-        return new PlexSource(settings, services.GetRequiredService<IntegrationClients>().Create<PlexClient>(ClientName, server), token, machineId);
+        return new PlexSource(settings, services.GetRequiredService<IntegrationClients>().Create<PlexClient>(ClientName, server), token, saved.MachineId ?? string.Empty);
     }
 
     public PlexView ViewFor(int callerGroupId, TimeProvider time) =>
