@@ -47,7 +47,8 @@ public sealed class OidcAdminActionsTests : IDisposable
     public async Task Only_admins_change_providers_certificates_and_other_peoples_links()
     {
         await _test.ConfigureAsync();
-        var coAdmin = await CallerAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin));
+        // The co-admin has a password too, so their own link isn't their last way in.
+        var coAdmin = await CallerAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin, change: u => u.PasswordHash = LocalPasswords.Hash(u, "Co-admin-pass-1")));
         var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
         var someone = await _test.AddUserAsync("someone", GroupLevels.User);
         var links = await _test.WithDbAsync(async db =>
@@ -75,6 +76,42 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.Equal(("evil", "new-secret"), await ProviderAsync());
         Assert.Null(await OidcAdminActions.RemoveLinkAsync(scopes, admin, links.Theirs, Ct));
         Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task Removing_your_own_last_way_to_sign_in_is_refused()
+    {
+        await _test.ConfigureAsync();
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User);
+        var caller = await CallerAsync(alice);
+        var (keycloak, synology) = await _test.WithDbAsync(async db =>
+        {
+            var usable = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow };
+            // Synology isn't switched on, so this link doesn't get her in.
+            var off = new ExternalLogin { Provider = "synology", Issuer = "https://nas.example.test", Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow };
+            db.ExternalLogins.AddRange(usable, off);
+            await db.SaveChangesAsync(Ct);
+            return (usable.Id, off.Id);
+        });
+
+        Assert.Equal(OidcAdminActions.LastSignInMethod, await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
+        Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, synology, Ct));
+        Assert.Equal(OidcAdminActions.LastSignInMethod, await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
+
+        // A password is another way in; an Admin may also leave someone else without one, like disabling the account.
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == alice.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, LocalPasswords.Hash(alice, "Alice-pass-1")), Ct));
+        Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
+
+        var bob = await _test.AddUserAsync("bob", GroupLevels.User);
+        var bobsLink = await _test.WithDbAsync(async db =>
+        {
+            var link = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "bob", UserId = bob.Id, Linked = DateTime.UtcNow };
+            db.ExternalLogins.Add(link);
+            await db.SaveChangesAsync(Ct);
+            return link.Id;
+        });
+        Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin)), bobsLink, Ct));
     }
 
     [Fact]
