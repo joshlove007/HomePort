@@ -251,7 +251,10 @@ internal static partial class OidcFlow
         return Results.Redirect(pending.ReturnUrl ?? BaseUrl(http));
     }
 
-    /// <summary>Entra with a certificate signs a client assertion; otherwise the secret goes in the form (<c>client_secret_post</c>) if there is one.</summary>
+    /// <summary>
+    /// Entra with a certificate signs a client assertion; a public client sends nothing (PKCE alone); otherwise the secret
+    /// goes in the form (<c>client_secret_post</c>) if there is one.
+    /// </summary>
     private static async Task AddClientAuthenticationAsync(HttpContext http, OidcPreset preset, OidcProviderSettings provider, OidcDiscovery discovery, Dictionary<string, string> form)
     {
         if (preset.IsEntra && provider.UsesCertificate)
@@ -261,6 +264,11 @@ internal static partial class OidcFlow
                 "HomePort's Entra ID certificate hasn't been created yet. Create it in the single sign-on settings and upload it to the app registration.");
             form["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
             form["client_assertion"] = certificates.CreateClientAssertion(certificate, form["client_id"], discovery.TokenEndpoint!);
+            return;
+        }
+
+        if (provider.IsPublicClient)
+        {
             return;
         }
 

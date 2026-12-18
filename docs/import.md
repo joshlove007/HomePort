@@ -474,9 +474,13 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).
   Like the settings pages, a stored credential only follows its app's URL while the URL stays the same and the
   certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `jellyfinURL` or `overseerrURL`
-  (or turning a check off) needs `qBittorrentPassword`, `unifiPassword`, `plexToken`, `jellyfinToken`,
+  (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA)
+  needs `qBittorrentPassword`, `unifiPassword`, `plexToken`, `jellyfinToken`,
   `overseerrToken` and `overseerrFallbackPassword` (whichever are stored) sent again or cleared in the same request,
-  else it's refused with 422, for Admins and the API key too. While Jellyfin's or Seerr's credential is read from a
+  else it's refused with 422, for Admins and the API key too. A URL counts as unchanged only when the app's client
+  reaches the same address with it: the homepage widgets ignore spaces and trailing slashes, Jellyfin and Seerr don't
+  (`/media server/` and `/mediaserver/`, or `/seerr/` and `/seerr//`, are different). Turning a check back on, even
+  against the uploaded CA, is tightening and needs nothing. While Jellyfin's or Seerr's credential is read from a
   file (`apiKeyFile`, `fallbackPasswordFile`), which the config can't replace, those changes are refused outright:
   make them on the admin page. Every change is in the audit log as `config.update`,
   with key names only.

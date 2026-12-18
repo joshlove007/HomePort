@@ -23,12 +23,13 @@ internal sealed class LaunchConfig(IReadOnlyDictionary<string, JsonNode?> values
 
     public string Text(string key) => Convert.ToString(SettingsMap.Scalar(Value(key)), CultureInfo.InvariantCulture) ?? string.Empty;
 
+    // As loosely as the importer reads Organizr's booleans (Loose.Bool): "TRUE" and " Yes " count too.
     public bool Flag(string key) => SettingsMap.Scalar(Value(key)) switch
     {
         bool flag => flag,
         long number => number != 0,
         double number => number != 0,
-        string text => text.Trim() is "1" or "true" or "on" or "yes",
+        string text => text.Trim().ToLowerInvariant() is "1" or "true" or "on" or "yes",
         _ => false,
     };
 

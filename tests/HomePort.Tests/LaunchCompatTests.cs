@@ -36,6 +36,20 @@ public sealed class LaunchCompatTests : IClassFixture<HomePortFactory>
 
     private static List<string> TabNames(JsonElement data) => [.. data.GetProperty("tabs").EnumerateArray().Select(t => t.GetProperty("name").GetString()!)];
 
+    [Theory]
+    [InlineData("TRUE", true)]
+    [InlineData(" Yes ", true)]
+    [InlineData("On", true)]
+    [InlineData("1", true)]
+    [InlineData("FALSE", false)]
+    [InlineData("nope", false)]
+    public void Launch_flags_read_boolean_strings_in_any_case(string stored, bool expected)
+    {
+        var config = new HomePort.Web.Settings.LaunchConfig(new Dictionary<string, System.Text.Json.Nodes.JsonNode?> { ["ssoPlex"] = stored }, CurrentUser.Guest);
+
+        Assert.Equal(expected, config.Flag("ssoPlex"));
+    }
+
     [Fact]
     public async Task Config_and_launch_answers_are_never_cached()
     {
