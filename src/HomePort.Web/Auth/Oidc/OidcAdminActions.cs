@@ -186,7 +186,7 @@ internal static class OidcAdminActions
     private static DateTime Now(IServiceProvider services) => services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
 
     private static bool KnownClientAuth(string providerId, string? clientAuth) =>
-        clientAuth is OidcProviderSettings.AuthSecret or OidcProviderSettings.AuthNone ||
+        clientAuth is OidcProviderSettings.AuthNotChosen or OidcProviderSettings.AuthSecret or OidcProviderSettings.AuthNone ||
         (clientAuth == OidcProviderSettings.AuthCertificate && OidcPresets.Find(providerId)?.IsEntra == true);
     private static bool GrantsAdminGroups(OidcSettings settings) =>
         (settings.DefaultGroupId is { } group && GroupLevels.Allows(group, GroupLevels.CoAdmin)) ||

@@ -19,39 +19,80 @@ internal sealed record ForwardAuthIdentity(int? UserId, string Username, string?
 /// Sessions forward auth checked in the last few seconds. A reverse proxy asks about every request a browser makes
 /// (pages, scripts, images), so without this each would cost a database query. Each entry remembers the
 /// <see cref="ForwardAuthGeneration"/> it was read under and is ignored once that changed, so signing out, revoking
-/// sessions, locking, disabling or deleting a user, or changing their group or security stamp applies at once, and
-/// within <see cref="SharedGenerationLifetime"/> when the admin or import command did it. Only a change made outside
-/// HomePort (directly in the database) waits up to <see cref="Lifetime"/>. Only valid sessions are kept, and never more
-/// than <see cref="MaxEntries"/>, so callers can't fill it with made-up cookies.
+/// sessions, locking, disabling or deleting a user, or changing their group or security stamp applies at once, also
+/// when the admin or import command did it (they publish a new shared stamp, checked on every decision through
+/// <see cref="DatabaseVersion"/>). Only a change made outside HomePort (directly in the database) waits up to
+/// <see cref="Lifetime"/>. Only valid sessions are kept, and never more than <see cref="MaxEntries"/>, so callers can't
+/// fill it with made-up cookies.
 /// </summary>
 internal sealed class ForwardAuthCache(TimeProvider time)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(5);
 
-    /// <summary>How long the shared stamp the admin and import commands publish (<see cref="AccessGeneration.SharedSection"/>) is reused.</summary>
-    public static readonly TimeSpan SharedGenerationLifetime = TimeSpan.FromSeconds(1);
-
     public const int MaxEntries = 10_000;
 
     private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private readonly Lock _sharedLock = new();
     private CachedText? _cookieName;
-    private CachedText? _shared;
+    private SharedStamp? _shared;
+    private SharedRead? _reading;
 
     /// <summary>
-    /// The generation to read sessions under: this process's <see cref="AccessGeneration.Current"/> and the shared stamp,
-    /// read with <paramref name="readShared"/> at most every <see cref="SharedGenerationLifetime"/>. Take it before reading.
+    /// The generation to read sessions under: this process's <see cref="AccessGeneration.Current"/> and the shared stamp.
+    /// The stamp is read again with <paramref name="readShared"/> only when <paramref name="databaseVersion"/> (see
+    /// <see cref="DatabaseVersion"/>, read just before) differs from the version it was last read under; requests
+    /// arriving meanwhile with the same version wait for that one read. Take it before reading the session.
     /// </summary>
-    public async Task<ForwardAuthGeneration> GenerationAsync(Func<Task<string?>> readShared)
+    public async Task<ForwardAuthGeneration> GenerationAsync(long databaseVersion, Func<Task<string?>> readShared)
     {
         var local = AccessGeneration.Current;
-        var now = time.GetUtcNow();
-        if (_shared is not { } shared || shared.Expires <= now)
+        if (_shared is { } shared && shared.Version == databaseVersion)
         {
-            shared = new CachedText(now + SharedGenerationLifetime, await readShared() ?? string.Empty);
-            _shared = shared;
+            return new ForwardAuthGeneration(local, shared.Value);
         }
 
-        return new ForwardAuthGeneration(local, shared.Value);
+        Task<string> read;
+        lock (_sharedLock)
+        {
+            // A read that finished after the check above published the stamp and stopped being in flight.
+            if (_shared is { } published && published.Version == databaseVersion)
+            {
+                return new ForwardAuthGeneration(local, published.Value);
+            }
+
+            if (_reading is not { } reading || reading.Version != databaseVersion)
+            {
+                reading = new SharedRead(databaseVersion, ReadSharedAsync(databaseVersion, readShared));
+                _reading = reading;
+            }
+
+            read = reading.Task;
+        }
+
+        return new ForwardAuthGeneration(local, await read);
+    }
+
+    private async Task<string> ReadSharedAsync(long databaseVersion, Func<Task<string?>> readShared)
+    {
+        // Runs the rest on the thread pool, so the read never happens while the caller holds the lock.
+        await Task.Yield();
+        try
+        {
+            var value = await readShared() ?? string.Empty;
+            _shared = new SharedStamp(databaseVersion, value);
+            return value;
+        }
+        finally
+        {
+            lock (_sharedLock)
+            {
+                // A failed read isn't shared with later requests; a finished one is in _shared.
+                if (_reading?.Version == databaseVersion)
+                {
+                    _reading = null;
+                }
+            }
+        }
     }
 
     /// <summary>The identity cached under <paramref name="key"/>, if it's recent and was read under <paramref name="generation"/>.</summary>
@@ -106,6 +147,10 @@ internal sealed class ForwardAuthCache(TimeProvider time)
 
     // A class, so readers on other threads always see a whole value.
     private sealed record CachedText(DateTimeOffset Expires, string Value);
+
+    private sealed record SharedStamp(long Version, string Value);
+
+    private sealed record SharedRead(long Version, Task<string> Task);
 
     private sealed record Entry(DateTimeOffset Expires, ForwardAuthGeneration Generation, ForwardAuthIdentity Identity);
 }

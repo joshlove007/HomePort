@@ -113,8 +113,10 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
   `ExecuteUpdate`/`ExecuteDelete` (revoking sessions, for example) calls `db.AccessChanged()` afterwards.
   `AccessGeneration` only lives in one process, so the `admin` and `import` commands, which run beside the web app,
   call `AccessGeneration.PublishAsync` when they're done: if they changed access, it writes a new random stamp to the
-  `accessGeneration` settings row, which forward auth reads at most once a second and treats as part of the
-  generation. A command's revocation therefore reaches forward auth within a second.
+  `accessGeneration` settings row, which forward auth treats as part of the generation. Forward auth reads
+  `PRAGMA data_version` on a connection of its own (`Gate/DatabaseVersion`) on every check and reads the row again
+  (one read shared by every check waiting) only when that moved. A command's revocation therefore reaches forward auth
+  on its next check.
 - People see and end their own sessions at `/account/sessions`; admins and co-admins see anyone's from the users page
   (`Users/Sessions/`). Session ids never reach the browser: pages name a session by `SessionConsole.Handle(id)` and
   only match it against the owner's own sessions.
@@ -188,8 +190,12 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 - The tab shell is `Components/Portal/Home.razor` (`/`, `/tab/{name}` and `/#<name>`) in `PortalLayout`; the rules
   behind it (visibility, URL variables, icon references) live in `Tabs/`. `wwwroot/js/portal.js` switches panes
   without reloading iframes. Tab icons are image URLs, uploads in `<DataPath>/images/tabs` (served at
-  `/images/tabs/<file>`) or dashboard-icons names such as `plex`. Guests at `/` with no tab of their own are sent to
-  the sign-in page.
+  `/images/tabs/<file>`) or dashboard-icons names such as `plex`.
+- Deep links: `/tab/<name>` and Organizr's `/#<name>` open that tab; a tab the caller can't see sends a guest to
+  `/signin?rd=/tab/<name>` (back to the tab after signing in) and is a 404 for someone signed in. Guests at `/` with
+  no tab of their own get a small `no-store` page instead of a redirect, because only the browser knows the `#<name>`:
+  portal.js sends `/#<name>` on to `/tab/<name>` (always a site-relative path, the name URL-encoded) and anything else
+  to `/signin`; without JavaScript a `<noscript>` refresh goes to `/signin`.
 - Tabs are reached through the sidebar or the app launcher (the 9-dot button, `Components/Portal/AppLauncher.razor`).
   The `portal` section's `navigationStyle` (`sidebar`, the default, or `launcher`: no sidebar, content full width) is
   the default, set on *Admin > Portal > Menu*; signed-in people can pick their own on `/account`, stored in their own
@@ -350,7 +356,9 @@ How it fits together:
   failure as Organizr's envelope via `failure.ToCompatResult()`; pass `HomepageGateRule`s for sub-blocks with their
   own switch and group), `LoadImageAsync`, `CanServeCachedImageAsync` and `ImageCacheScopeAsync` (artwork for the image proxy, below). Hooks run on a fresh instance,
   outside rendering, so use `context.Services` rather than `[Inject]` in them. `context.GetSettingsAsync<T>()` reads
-  the widget's settings section.
+  the widget's settings section. A widget that sends a credential reads its settings and secrets with
+  `context.SnapshotAsync(...)` in `MissingSettingAsync` (and any gate rule) and again when it loads: the gate runs in one
+  read snapshot, and later calls in the request return the same values, so the data is loaded from what was authorized.
 - **Settings page.** Add `Widgets/<Name>/<Name>SettingsPage.razor` with `@layout AdminLayout`,
   `@rendermode InteractiveServer`, `@attribute [RequireGroup(GroupLevels.CoAdmin)]`,
   `@attribute [AdminNav("<Name>", Icon = Icons.Material.Filled.<Icon>, Group = "Homepage", Order = <n>)]` and `@inherits AdminPage`, and point the
@@ -427,9 +435,10 @@ it applies pending migrations.
 - Name a feature's secrets `<section>.<name>` after its settings section, for example `ldap.bindPassword` or
   `plex.token`.
 - Secret fields are write-only in the UI and API: they can be replaced, never read back. Show `***Secure***`
-  (`SecretStore.Masked`) when a value is stored. When a form or API call sends `***Secure***` back, keep the stored
-  value; an empty string clears it; anything else replaces it. `SecretStore.ApplyAsync(name, submitted)` does exactly
-  that.
+  (`SecretStore.Masked`) when a value is stored. When a form or API call sends `***Secure***` back (spaces around it
+  ignored), keep the stored value; an empty string clears it; anything else replaces it. `SecretStore.ApplyAsync(name, submitted)`
+  does exactly that; decide "keep the stored secret" (and "type it again for a new URL") with `SecretStore.KeepsStored`,
+  never with your own comparison, so the check and the save always agree.
 - Never log a secret value, never put one in an exception message, an audit entry, an export or a diagnostics page.
 - The Data Protection keys in `<DataPath>/keys` are what make the stored secrets readable. Back them up with the
   database; without them every stored secret has to be entered again.

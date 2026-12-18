@@ -122,7 +122,7 @@ internal static class OmbiAdmin
         }
     }
 
-    internal static bool KeepsKey(string? key) => key is null || key == SecretStore.Masked;
+    internal static bool KeepsKey(string? key) => SecretStore.KeepsStored(key);
 
     /// <summary>Same normalized URL and a certificate check at least as strict: where the stored key may go.</summary>
     internal static bool MayKeepKey(OmbiSettings saved, OmbiSettings next) =>

@@ -23,7 +23,7 @@ internal static class UnifiCompat
     private static async Task<IResult> GetDataAsync(HttpContext http, CancellationToken cancellationToken)
     {
         http.Response.Headers.CacheControl = "private, no-cache";
-        var (_, failure) = await HomepageGate.CheckCompatAsync(http, "unifi");
+        var (context, failure) = await HomepageGate.CheckCompatAsync(http, "unifi");
         if (failure is not null)
         {
             return failure.ToCompatResult();
@@ -35,7 +35,7 @@ internal static class UnifiCompat
             return NotThisRoute(http);
         }
 
-        var (settings, password) = await UnifiConnect.LoadSavedAsync(http.RequestServices, cancellationToken);
+        var (settings, password) = await UnifiConnect.LoadSavedAsync(context!);
         if (UnifiConnect.MissingSetting(settings, password) is { } missing)
         {
             return OrganizrResponse.Error($"{missing} was not supplied", StatusCodes.Status422UnprocessableEntity);
@@ -76,14 +76,18 @@ internal static class UnifiCompat
     private static async Task<(UnifiSettings Settings, string? Password, IResult? Failure)> CheckTestAsync(HttpContext http, CancellationToken cancellationToken)
     {
         http.Response.Headers.CacheControl = "no-store";
+        // The item's group, the settings and the password from one snapshot, so the check and the call belong together.
         var db = http.RequestServices.GetRequiredService<HomePortDb>();
-        var item = await HomepageGate.FindItemAsync(db, "unifi", cancellationToken);
+        var (item, settings, password) = await SettingsSnapshot.ReadAsync(db, async () =>
+        {
+            var (saved, stored) = await UnifiConnect.LoadSavedAsync(http.RequestServices, cancellationToken);
+            return (await HomepageGate.FindItemAsync(db, "unifi", cancellationToken), saved, stored);
+        }, cancellationToken);
         if (!GroupLevels.Allows(CompatCaller.From(http).GroupId, item?.RequiredGroupId ?? GroupLevels.CoAdmin))
         {
             return (new UnifiSettings(), null, OrganizrResponse.Error(HomepageGate.NotApprovedMessage, StatusCodes.Status401Unauthorized));
         }
 
-        var (settings, password) = await UnifiConnect.LoadSavedAsync(http.RequestServices, cancellationToken);
         return UnifiConnect.MissingSetting(settings, password) is { } missing
             ? (settings, null, OrganizrResponse.Error($"{missing} was not supplied", StatusCodes.Status422UnprocessableEntity))
             : (settings, password, null);

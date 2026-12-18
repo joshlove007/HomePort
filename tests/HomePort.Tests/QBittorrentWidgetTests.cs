@@ -5,6 +5,7 @@ using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.QBittorrent;
 using HomePort.Web.Admin;
+using HomePort.Web.Auth;
 using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.QBittorrent;
 using Microsoft.EntityFrameworkCore;
@@ -64,6 +65,17 @@ public sealed class QBittorrentWidgetTests : IDisposable
 
     private async Task<HttpClient> UserAsync(int groupId = GroupLevels.User) =>
         await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("qbt"), groupId));
+
+    /// <summary>A signed-in caller as an open settings page knows them (with their session).</summary>
+    private async Task<CurrentUser> CallerAsync(int groupId)
+    {
+        var user = await _factory.AddUserAsync(CompatCalls.Unique("qbt-admin"), groupId);
+        (await _factory.SignedInClientAsync(user)).Dispose();
+        var session = await _factory.QueryAsync(db => db.Sessions.SingleAsync(s => s.UserId == user.Id, Cancel));
+        return new CurrentUser(user.Id, user.Username, groupId, session.Id);
+    }
+
+    private Task<CurrentUser> AdminAsync() => CallerAsync(GroupLevels.Admin);
 
     private static async Task<(HttpStatusCode Status, string Body)> GetAsync(HttpClient client, string path)
     {
@@ -353,26 +365,53 @@ public sealed class QBittorrentWidgetTests : IDisposable
     {
         await SetUpAsync(Settings(s => { s.SocksEnabled = true; s.SocksGroupId = 3; }));
         await using var scope = _factory.Services.CreateAsyncScope();
+        var admin = await AdminAsync();
         var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
         var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
 
-        Assert.Null(await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(s => s.HideSeeding = true), SecretStore.Masked, Cancel));
+        Assert.Null(await QBittorrentAdmin.SaveAsync(scope.ServiceProvider, admin, Settings(s => s.HideSeeding = true), SecretStore.Masked, Cancel));
         Assert.Equal(QBittorrentAdmin.ReenterPassword,
-            (await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(s => s.Url = "http://elsewhere.test"), SecretStore.Masked, Cancel))?.Message);
+            (await QBittorrentAdmin.SaveAsync(scope.ServiceProvider, admin, Settings(s => s.Url = "http://elsewhere.test"), SecretStore.Masked, Cancel))?.Message);
         Assert.Equal(QBittorrentAdmin.ReenterPassword,
-            (await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(s => s.DisableCertCheck = true), null, Cancel))?.Message);
+            (await QBittorrentAdmin.SaveAsync(scope.ServiceProvider, admin, Settings(s => s.DisableCertCheck = true), null, Cancel))?.Message);
         Assert.Equal(QBittorrentAdmin.ReenterPassword,
-            (await QBittorrentAdmin.TestAsync(scope.ServiceProvider, Settings(s => s.Url = "http://elsewhere.test"), SecretStore.Masked, Cancel)).Message);
+            (await QBittorrentAdmin.TestAsync(scope.ServiceProvider, admin, Settings(s => s.Url = "http://elsewhere.test"), SecretStore.Masked, Cancel)).Message);
         Assert.Empty(_qbt.Requests);
 
-        Assert.NotNull(await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(s => s.SortOrder = "eta&limit=1"), SecretStore.Masked, Cancel));
-        Assert.NotNull(await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(s => s.RefreshMs = 1000), SecretStore.Masked, Cancel));
-        Assert.NotNull(await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(s => s.Url = "ftp://qbt.test"), "new-synthetic", Cancel));
+        Assert.NotNull(await QBittorrentAdmin.SaveAsync(scope.ServiceProvider, admin, Settings(s => s.SortOrder = "eta&limit=1"), SecretStore.Masked, Cancel));
+        Assert.NotNull(await QBittorrentAdmin.SaveAsync(scope.ServiceProvider, admin, Settings(s => s.RefreshMs = 1000), SecretStore.Masked, Cancel));
+        Assert.NotNull(await QBittorrentAdmin.SaveAsync(scope.ServiceProvider, admin, Settings(s => s.Url = "ftp://qbt.test"), "new-synthetic", Cancel));
 
-        Assert.Null(await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(s => s.Url = "http://elsewhere.test"), "new-synthetic", Cancel));
+        Assert.Null(await QBittorrentAdmin.SaveAsync(scope.ServiceProvider, admin, Settings(s => s.Url = "http://elsewhere.test"), "new-synthetic", Cancel));
         var saved = await settings.GetAsync<QBittorrentSettings>(QBittorrentSettings.Section, Cancel);
         Assert.Equal(("http://elsewhere.test", true, 3, false), (saved.Url, saved.SocksEnabled, saved.SocksGroupId, saved.HideSeeding));
         Assert.Equal("new-synthetic", await secrets.GetAsync(QBittorrentSettings.PasswordSecret, Cancel));
+    }
+
+    [Fact]
+    public async Task Co_admins_change_the_card_options_but_not_the_connection_or_the_password()
+    {
+        await SetUpAsync();
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var coAdmin = await CallerAsync(GroupLevels.CoAdmin);
+        var attempt = Settings(s =>
+        {
+            (s.Url, s.Username, s.ApiVersion) = ("http://attacker.test", "other", QBittorrentSettings.LegacyApi);
+            (s.DisableCertCheck, s.UseCustomCertificate) = (true, true);
+            (s.HideSeeding, s.SortOrder) = (true, "name");
+        });
+
+        Assert.Null(await QBittorrentAdmin.SaveAsync(scope.ServiceProvider, coAdmin, attempt, "stolen-synthetic", Cancel));
+        var (test, message) = await QBittorrentAdmin.TestAsync(scope.ServiceProvider, coAdmin, attempt, SecretStore.Masked, Cancel);
+
+        var saved = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<QBittorrentSettings>(QBittorrentSettings.Section, Cancel);
+        Assert.Equal((FakeQBittorrent.BaseUrl, FakeQBittorrent.Username, QBittorrentSettings.CurrentApi, false, false),
+            (saved.Url, saved.Username, saved.ApiVersion, saved.DisableCertCheck, saved.UseCustomCertificate));
+        Assert.Equal((true, "name"), (saved.HideSeeding, saved.SortOrder));
+        Assert.Equal(FakeQBittorrent.Password, await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(QBittorrentSettings.PasswordSecret, Cancel));
+        Assert.Equal((false, QBittorrentAdmin.OnlyAdminsTest), (test, message));
+        Assert.Empty(_qbt.Requests);
+        Assert.Equal("qBittorrent settings", Assert.Single(await _factory.AuditAsync("homepage.update")).Detail);
     }
 
     [Fact]
@@ -380,16 +419,17 @@ public sealed class QBittorrentWidgetTests : IDisposable
     {
         await SetUpAsync(Settings(s => s.DisableCertCheck = true));
         await using var scope = _factory.Services.CreateAsyncScope();
+        var admin = await AdminAsync();
         var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
         var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
 
         // No check, then the uploaded CA, then the normal check: each one stricter.
-        Assert.True((await QBittorrentAdmin.TestAsync(scope.ServiceProvider, Settings(s => s.UseCustomCertificate = true), SecretStore.Masked, Cancel)).Ok);
-        Assert.Null(await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(s => s.UseCustomCertificate = true), SecretStore.Masked, Cancel));
-        Assert.Null(await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(), SecretStore.Masked, Cancel));
+        Assert.True((await QBittorrentAdmin.TestAsync(scope.ServiceProvider, admin, Settings(s => s.UseCustomCertificate = true), SecretStore.Masked, Cancel)).Ok);
+        Assert.Null(await QBittorrentAdmin.SaveAsync(scope.ServiceProvider, admin, Settings(s => s.UseCustomCertificate = true), SecretStore.Masked, Cancel));
+        Assert.Null(await QBittorrentAdmin.SaveAsync(scope.ServiceProvider, admin, Settings(), SecretStore.Masked, Cancel));
 
         Assert.Equal(QBittorrentAdmin.ReenterPassword,
-            (await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(s => s.UseCustomCertificate = true), SecretStore.Masked, Cancel))?.Message);
+            (await QBittorrentAdmin.SaveAsync(scope.ServiceProvider, admin, Settings(s => s.UseCustomCertificate = true), SecretStore.Masked, Cancel))?.Message);
         Assert.Equal(FakeQBittorrent.Password, await secrets.GetAsync(QBittorrentSettings.PasswordSecret, Cancel));
     }
 
@@ -398,9 +438,10 @@ public sealed class QBittorrentWidgetTests : IDisposable
     {
         await SetUpAsync();
         await using var scope = _factory.Services.CreateAsyncScope();
+        var admin = await AdminAsync();
 
-        var ok = await QBittorrentAdmin.TestAsync(scope.ServiceProvider, Settings(s => s.HideSeeding = true), SecretStore.Masked, Cancel);
-        var refused = await QBittorrentAdmin.TestAsync(scope.ServiceProvider, Settings(), "wrong-synthetic-password", Cancel);
+        var ok = await QBittorrentAdmin.TestAsync(scope.ServiceProvider, admin, Settings(s => s.HideSeeding = true), SecretStore.Masked, Cancel);
+        var refused = await QBittorrentAdmin.TestAsync(scope.ServiceProvider, admin, Settings(), "wrong-synthetic-password", Cancel);
 
         Assert.Equal((true, "Connected. qBittorrent has 8 torrent(s)."), ok);
         Assert.False(refused.Ok);
@@ -442,9 +483,10 @@ public sealed class QBittorrentWidgetTests : IDisposable
             writes++;
         };
         await using var scope = _factory.Services.CreateAsyncScope();
+        var admin = await AdminAsync();
         using var user = await UserAsync();
 
-        var test = await QBittorrentAdmin.TestAsync(scope.ServiceProvider, Settings(), SecretStore.Masked, Cancel);
+        var test = await QBittorrentAdmin.TestAsync(scope.ServiceProvider, admin, Settings(), SecretStore.Masked, Cancel);
         var card = await GetAsync(user, DataPath);
 
         Assert.True(test.Ok, test.Message);
@@ -500,8 +542,11 @@ public sealed class QBittorrentWidgetTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Contains("Web UI URL", page, StringComparison.Ordinal);
+        Assert.Contains("Only admins can change the connection", page, StringComparison.Ordinal);
         AssertNoSecrets(page);
         Assert.Equal(HttpStatusCode.Forbidden, (await GetAsync(user, "/admin/homepage/qbittorrent")).Status);
+        using var admin = await UserAsync(GroupLevels.Admin);
+        Assert.DoesNotContain("Only admins can change the connection", (await GetAsync(admin, "/admin/homepage/qbittorrent")).Body, StringComparison.Ordinal);
         Assert.Equal("Homepage", Assert.Single(HomePort.Web.Components.Admin.AdminNav.Items, i => i.Href == "/admin/homepage/qbittorrent").Group);
     }
 

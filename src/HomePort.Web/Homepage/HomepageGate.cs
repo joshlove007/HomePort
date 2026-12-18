@@ -29,21 +29,43 @@ internal static class HomepageGate
         HttpContext http, string type, IReadOnlyList<HomepageGateRule>? rules = null) =>
         CheckAsync(http, Widget(http, type), CompatAccess.GroupOf(http), rules);
 
+    /// <summary><see cref="CheckCompatAsync(HttpContext, string, IReadOnlyList{HomepageGateRule}?)"/> with sub-block rules from the request's snapshot.</summary>
+    public static Task<(HomepageWidgetContext? Context, HomepageGateFailure? Failure)> CheckCompatAsync(
+        HttpContext http, string type, Func<HomepageWidgetContext, Task<IReadOnlyList<HomepageGateRule>>> rules) =>
+        CheckAsync(http, Widget(http, type), CompatAccess.GroupOf(http), rules);
+
     /// <summary>The gate for <paramref name="widget"/>; on success the context its hooks run with.</summary>
+    public static Task<(HomepageWidgetContext? Context, HomepageGateFailure? Failure)> CheckAsync(
+        HttpContext http, HomepageWidgetInfo widget, int callerGroupId, IReadOnlyList<HomepageGateRule>? rules = null) =>
+        CheckAsync(http, widget, callerGroupId, _ => Task.FromResult(rules ?? []));
+
+    /// <summary>
+    /// The gate for <paramref name="widget"/>, with sub-block rules worked out from the request's context (typically from
+    /// <see cref="HomepageWidgetContext.SnapshotAsync"/>). The item, the rules and the setup check are read in one
+    /// <see cref="SettingsSnapshot"/>, so what a widget reads through its context's snapshot is what the gate checked.
+    /// </summary>
     public static async Task<(HomepageWidgetContext? Context, HomepageGateFailure? Failure)> CheckAsync(
-        HttpContext http, HomepageWidgetInfo widget, int callerGroupId, IReadOnlyList<HomepageGateRule>? rules = null)
+        HttpContext http, HomepageWidgetInfo widget, int callerGroupId, Func<HomepageWidgetContext, Task<IReadOnlyList<HomepageGateRule>>> rules)
     {
         var db = http.RequestServices.GetRequiredService<HomePortDb>();
-        var item = await FindItemAsync(db, widget.Type, http.RequestAborted);
-        if (Check(item, widget.EnabledKey, callerGroupId, rules) is { } failure)
+        return await SettingsSnapshot.ReadAsync(db, async () =>
         {
-            return (null, failure);
-        }
+            var item = await FindItemAsync(db, widget.Type, http.RequestAborted);
+            if (item is not { Enabled: true })
+            {
+                return (null, Disabled(widget.EnabledKey));
+            }
 
-        var context = new HomepageWidgetContext(http, item!, widget.SettingsSection, callerGroupId);
-        return await widget.Create().MissingSettingAsync(context) is { } missing
-            ? (null, new HomepageGateFailure(StatusCodes.Status422UnprocessableEntity, $"{missing} was not supplied"))
-            : (context, null);
+            var context = new HomepageWidgetContext(http, item, widget.SettingsSection, callerGroupId);
+            if (Check(item, widget.EnabledKey, callerGroupId, await rules(context)) is { } failure)
+            {
+                return (null, failure);
+            }
+
+            return await widget.Create().MissingSettingAsync(context) is { } missing
+                ? ((HomepageWidgetContext?)null, new HomepageGateFailure(StatusCodes.Status422UnprocessableEntity, $"{missing} was not supplied"))
+                : (context, (HomepageGateFailure?)null);
+        }, http.RequestAborted);
     }
 
     /// <summary>The enabled and group checks, all switches first, then all groups, as Organizr runs them.</summary>

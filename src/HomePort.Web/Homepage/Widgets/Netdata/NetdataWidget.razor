@@ -15,7 +15,7 @@
     .hp-widget-netdata .hp-nd-line svg { height: 3rem; }
     .hp-widget-netdata .hp-nd-track { fill: none; stroke: var(--hp-border); stroke-width: 8; }
     .hp-widget-netdata .hp-nd-arc { fill: none; stroke-width: 8; stroke-linecap: round; }
-    .hp-widget-netdata .hp-nd-polyline { fill: none; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+    .hp-widget-netdata .hp-nd-polyline { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
     .hp-widget-netdata .hp-nd-value { margin-top: .15rem; color: var(--hp-text); font-weight: 600; font-variant-numeric: tabular-nums; }
     .hp-widget-netdata .hp-nd-title { color: var(--hp-muted); font-size: .8rem; overflow-wrap: anywhere; }
     .hp-widget-netdata .hp-nd-problem { color: var(--hp-muted); font-size: .8rem; }
@@ -43,7 +43,7 @@
             </div>
             <div class="hp-nd-line" data-hp-show="line" aria-hidden="true">
                 <svg viewBox="0 0 100 40" preserveAspectRatio="none" focusable="false">
-                    <polyline class="hp-nd-polyline" stroke="currentColor" data-hp-attr="points:points; stroke:colour" />
+                    <path class="hp-nd-polyline" stroke="currentColor" data-hp-attr="d:points; stroke:colour" />
                 </svg>
             </div>
             <div class="hp-nd-value" data-hp-text="value" data-hp-show="value"></div>

@@ -34,7 +34,7 @@ public sealed class PortalNavigationTests : IClassFixture<HomePortFactory>
     private static int Count(string html, string value) => Regex.Count(html, Regex.Escape(value));
 
     [Fact]
-    public async Task Signed_out_home_page_sends_guests_to_sign_in_until_a_tab_is_theirs_and_then_offers_one_sign_in_button()
+    public async Task Signed_out_home_page_hands_guests_to_sign_in_until_a_tab_is_theirs_and_then_offers_one_sign_in_button()
     {
         // A database of its own: the rule depends on there being no guest tabs at all.
         using var factory = new HomePortFactory();
@@ -48,8 +48,15 @@ public sealed class PortalNavigationTests : IClassFixture<HomePortFactory>
 
         using var empty = await guest.GetAsync(new Uri("/", UriKind.Relative), Ct);
 
-        Assert.Equal(HttpStatusCode.Redirect, empty.StatusCode);
-        Assert.Equal("/signin", empty.Headers.Location!.PathAndQuery);
+        // A page, not a 302, so portal.js can still send a #<name> deep link to /tab/<name> before signing in.
+        var emptyHtml = await empty.Content.ReadAsStringAsync(Ct);
+        Assert.Equal(HttpStatusCode.OK, empty.StatusCode);
+        Assert.Contains("no-store", empty.Headers.CacheControl!.ToString(), StringComparison.Ordinal);
+        Assert.Contains("data-hp-signin-redirect=\"/signin\"", emptyHtml, StringComparison.Ordinal);
+        Assert.Contains("<noscript><meta http-equiv=\"refresh\" content=\"0; url=/signin\" /></noscript>", emptyHtml, StringComparison.Ordinal);
+        Assert.Contains("js/portal", emptyHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("hp-hero", emptyHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-hp-shell", emptyHtml, StringComparison.Ordinal);
         using var member = await factory.SignedInClientAsync(await factory.AddUserAsync("member", GroupLevels.User));
         Assert.Contains("data-hp-tab=\"Members Only\"", await member.GetStringAsync(new Uri("/", UriKind.Relative), Ct), StringComparison.Ordinal);
 

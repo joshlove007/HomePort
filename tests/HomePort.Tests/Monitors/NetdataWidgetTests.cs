@@ -5,6 +5,7 @@ using HomePort.Data;
 using HomePort.Integrations.Netdata;
 using HomePort.Web.Auth;
 using HomePort.Web.Homepage.Widgets.Netdata;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Monitors;
@@ -94,7 +95,7 @@ public sealed class NetdataWidgetTests : IDisposable
         // Netdata's kilobits: 2500 kbit/s; the line runs oldest to newest against the window's peak.
         var net = charts[2];
         Assert.Equal(("2.5 Mbit/s", true, NetdataCard.DefaultColour), (net.GetProperty("value").GetString(), net.GetProperty("line").GetBoolean(), net.GetProperty("colour").GetString()));
-        Assert.Equal("0,30.8 50,2 100,20", net.GetProperty("points").GetString());
+        Assert.Equal("M 0,30.8 L 50,2 L 100,20", net.GetProperty("points").GetString());
 
         Assert.Equal("No data.", charts[3].GetProperty("problem").GetString());
         Assert.Equal("Unknown data: check this chart's settings.", charts[4].GetProperty("problem").GetString());
@@ -125,6 +126,37 @@ public sealed class NetdataWidgetTests : IDisposable
             slots[0].GetProperty("value").GetDouble(), slots[0].GetProperty("units").GetString(), slots[0].GetProperty("max").GetDouble(), slots[0].GetProperty("percent").GetDouble()));
         Assert.Equal(JsonValueKind.Null, slots[1].GetProperty("value").ValueKind);
         Assert.Equal("/api/v1/data?chart=net.eth0&dimensions=received%7Csent&after=-120&before=0&points=24&group=average&format=array&options=abs", Assert.Single(_app.Upstream.Paths));
+    }
+
+    [Fact]
+    public async Task Points_without_data_keep_their_place_and_an_empty_newest_one_is_no_current_value()
+    {
+        _app.Upstream.Respond = request =>
+            System.Web.HttpUtility.ParseQueryString(request.RequestUri!.Query)["chart"] switch
+            {
+                "system.cpu" => FakeUpstream.Json("[null, 50, 40]"),
+                _ => FakeUpstream.Json("[2500, null, 5000, 1000]"),
+            };
+        await SetUpAsync(charts: [Chart("cpu", "gauge"), Chart("net-out", "line")]);
+        using var user = await _app.UserAsync();
+
+        var (status, body) = await MonitorTestApp.CardAsync(user, Type);
+        var compat = await CompatCalls.GetAsync(user, CompatPath);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        var charts = JsonElement.Parse(body).GetProperty("charts").EnumerateArray().ToList();
+        // The older 50% isn't shown as the CPU's current value.
+        Assert.Equal((JsonValueKind.Null, "No current value.", string.Empty), (charts[0].GetProperty("value").ValueKind,
+            charts[0].GetProperty("problem").GetString(), charts[0].GetProperty("arc").GetString()));
+        // Oldest first: 1000, 5000, a gap, then 2500 alone (a dot), at their own times.
+        Assert.Equal("2.5 Mbit/s", charts[1].GetProperty("value").GetString());
+        Assert.Equal("M 0,30.8 L 33.33,2 M 100,20 L 100,20", charts[1].GetProperty("points").GetString());
+
+        compat.AssertSuccess(null);
+        var cpu = compat.Data[0];
+        Assert.Equal((JsonValueKind.Null, JsonValueKind.Null, 100.0), (cpu.GetProperty("value").ValueKind, cpu.GetProperty("percent").ValueKind, cpu.GetProperty("max").GetDouble()));
+        Assert.Equal((2500.0, 5000.0, 50.0), (compat.Data[1].GetProperty("value").GetDouble(), compat.Data[1].GetProperty("max").GetDouble(),
+            compat.Data[1].GetProperty("percent").GetDouble()));
     }
 
     [Fact]
@@ -187,8 +219,8 @@ public sealed class NetdataWidgetTests : IDisposable
         Assert.Equal("M 50 10 A 40 40 0 1 1 10 50", NetdataGraphics.Ring(0.75));
         Assert.StartsWith("M 50 10 A 40 40 0 1 1 49.97", NetdataGraphics.Ring(1), StringComparison.Ordinal);
         Assert.Equal(string.Empty, NetdataGraphics.Ring(double.NaN));
-        Assert.Equal("0,2 100,2", NetdataGraphics.Line([5], 1));
-        Assert.Equal("0,38 100,38", NetdataGraphics.Line([-3, 0], 0));
+        Assert.Equal("M 0,2 L 100,2", NetdataGraphics.Line([5], 1));
+        Assert.Equal("M 0,38 L 100,38", NetdataGraphics.Line([-3, 0], 0));
     }
 
     [Fact]
@@ -219,6 +251,33 @@ public sealed class NetdataWidgetTests : IDisposable
 
         var test = await NetdataAdmin.TestAsync(services, admin, saved, "", slots, Cancel);
         Assert.Equal((true, "Connected. 1 of 2 chart(s) returned data."), test);
+    }
+
+    [Theory]
+    [InlineData("""{"1": {"url": "http://netdata.lan", "title": "Organizr shape"}}""")]
+    [InlineData("""{"wan": {"chart": "net.eth0"}, "wan": {"chart": "net.eth1"}}""")]
+    public async Task The_settings_page_keeps_an_imported_custom_value_it_doesnt_understand_while_unchanged(string imported)
+    {
+        await _app.AddItemAsync(Type);
+        await _app.SaveAsync(NetdataSettings.Section, new NetdataSettings { Url = "http://netdata.test", Custom = (JsonObject)JsonNode.Parse(imported)! });
+        await using var scope = _app.Factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomePortDb>();
+        var store = services.GetRequiredService<SettingsStore>();
+        var time = services.GetRequiredService<TimeProvider>();
+        var admin = new CurrentUser(1, "admin", GroupLevels.Admin, null);
+        var slots = Enumerable.Range(1, NetdataChartSettings.Slots).Select(_ => Chart("cpu")).ToList();
+        var stored = await store.GetAsync<NetdataSettings>(NetdataSettings.Section, Cancel);
+        // What the page shows, as a browser sends it back (line breaks as \n).
+        var shown = NetdataAdmin.CustomText(stored.Custom).ReplaceLineEndings("\n");
+
+        Assert.Null(await NetdataAdmin.SaveAsync(db, store, time, admin, new NetdataSettings { Url = "http://netdata.test", RefreshMs = 30_000 }, shown, slots, Cancel));
+
+        var saved = await services.GetRequiredService<HomePortDb>().Settings.AsNoTracking().SingleAsync(s => s.Name == NetdataSettings.Section, Cancel);
+        Assert.Contains(JsonNode.Parse(imported)!.ToJsonString(), saved.Json, StringComparison.Ordinal);
+        Assert.Equal(30_000, (await store.GetAsync<NetdataSettings>(NetdataSettings.Section, Cancel)).RefreshMs);
+        // Changed, it has to be charts HomePort can query.
+        Assert.NotNull(await NetdataAdmin.SaveAsync(db, store, time, admin, new NetdataSettings { Url = "http://netdata.test" }, shown + "x", slots, Cancel));
     }
 
     [Fact]

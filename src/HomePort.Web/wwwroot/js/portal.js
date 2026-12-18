@@ -99,6 +99,12 @@
     };
     window.addEventListener('hashchange', openFromHash);
     openFromHash();
+    // A guest with no tabs at /: a #<name> went to /tab/<name> above (which asks them to sign in and comes back);
+    // otherwise on to the sign-in page. Only a site-relative path is followed.
+    const signIn = document.querySelector('[data-hp-signin-redirect]')?.dataset.hpSigninRedirect;
+    if (!hashName() && signIn && signIn.startsWith('/') && !signIn.startsWith('//')) {
+      location.replace(signIn);
+    }
     return;
   }
 

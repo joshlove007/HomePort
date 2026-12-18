@@ -11,7 +11,7 @@ dotnet HomePort.Web.dll admin <command>        # outside Docker, with HomePort__
 
 HomePort can keep running while you use it: every change is one database transaction, and sessions and groups are
 read from the database on every request, so the web app sees the change at once. Forward auth, which remembers
-sessions for a few seconds, hears about a command's changes within a second.
+sessions for a few seconds, hears about a command's changes on its next check.
 
 ## Commands
 
@@ -69,7 +69,8 @@ Each one checks again on the server that you're still a signed-in Admin. Nobody 
 in, here or on the single sign-on pages: set a password or link another sign-in first. A single sign-on link only
 counts as a way in while sign-in would accept it: its provider is switched on with a client id and discovery URL, the
 credential it signs in with is readable (for Entra ID with a certificate, the certificate; for a client with a secret,
-the stored secret or its file; a provider set to *public client* on its page needs neither), and the provider's discovery document, which HomePort
+the stored secret or its file; a provider set to *public client* on its page needs neither, and so does one whose
+mode no Admin has chosen yet while it has no secret stored and no secret file), and the provider's discovery document, which HomePort
 reads (or takes from sign-in's cache) just before the check, names the issuer the link was made with. A secret file is
 also read just before the check (never while the database is locked for the change) and only counts if the provider
 still names that same file. A provider whose
@@ -96,7 +97,12 @@ two-factor sign-in for it at `/account/security`, and set up the directory or si
 
 If sign-in is set to the directory only (`external`), HomePort never checks local passwords, so the new password can't
 be used; the command says so. Give the account a way in with `admin link-ldap <user>` (then sign in with its directory
-password) or `admin link-oidc <user> <provider> <subject>`, or have an Admin who can sign in switch the mode to `both`.
+password; only while sign-in uses a working directory, so the command offers it only then) or
+`admin link-oidc <user> <provider> <subject>` (only with a provider that's switched on and works), or have an Admin who
+can sign in switch the mode to `both`. A provider that updates groups at every sign-in moves the account to whatever its
+group mappings give, Admins included, so for a recovery account use one that keeps HomePort's groups or whose mappings
+make that identity an Admin. Quote a user name with spaces for the shell (`'Jane Doe'`); the commands HomePort prints
+are quoted already.
 
 **Moving from Organizr?** Don't create Admins first: the import keeps Organizr's user ids, so it replaces any HomePort
 account with the same id (its password, two-factor sign-in, sessions and links go). Import first and follow the

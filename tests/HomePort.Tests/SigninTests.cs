@@ -639,6 +639,25 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task The_sign_in_page_says_an_unusable_totp_secret_only_takes_recovery_codes()
+    {
+        await UseSettingsAsync();
+        await AddTwoFactorUserAsync("malformed-2fa-page", "not base32: 0189!", ["ppppp-qqqqq"]);
+        using var client = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+
+        using var step1 = await SigninFixture.PostSignInPageAsync(client, ip, string.Empty, "signin", ("Username", "malformed-2fa-page"), ("Password", "Correct-horse-1"));
+        var html = await step1.Content.ReadAsStringAsync(Cancel);
+        using var totp = await SigninFixture.PostFormAsync(client, ip, new Uri("/signin", UriKind.Relative), html, "signin-2fa", ("PendingKey", PendingKey().Match(html).Groups[1].Value), ("Code", "123456"));
+        var totpHtml = await totp.Content.ReadAsStringAsync(Cancel);
+        using var recovered = await SigninFixture.PostFormAsync(client, ip, new Uri("/signin", UriKind.Relative), totpHtml, "signin-2fa", ("PendingKey", PendingKey().Match(totpHtml).Groups[1].Value), ("Code", "ppppp-qqqqq"));
+
+        Assert.Equal(HttpStatusCode.OK, totp.StatusCode);
+        Assert.Contains("Codes from your authenticator app can't be checked for this account. Enter one of your recovery codes", WebUtility.HtmlDecode(totpHtml), StringComparison.Ordinal);
+        Assert.NotNull(SigninFixture.FindCookie(recovered, AuthSetup.CookieName));
+    }
+
+    [Fact]
     public async Task A_late_confirmation_asks_to_start_again_instead_of_failing()
     {
         await UseSettingsAsync();

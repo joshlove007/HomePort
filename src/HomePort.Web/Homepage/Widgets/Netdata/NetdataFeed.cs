@@ -10,9 +10,10 @@ internal sealed record NetdataSlot(int Number, NetdataChartSettings Settings, Ne
 
 /// <summary>
 /// One reading of every slot's metric, shared by every viewer for a few seconds (<see cref="UpstreamCache{T}"/>).
-/// <see cref="Series"/> is in slot order, each newest first, null where the slot has no metric or its query failed.
+/// <see cref="Series"/> is in slot order, each newest first with null for a point without data, and null where the slot
+/// has no metric or its query failed.
 /// </summary>
-internal sealed record NetdataReading(UpstreamOutcome Outcome, IReadOnlyList<IReadOnlyList<double>?> Series);
+internal sealed record NetdataReading(UpstreamOutcome Outcome, IReadOnlyList<IReadOnlyList<double?>?> Series);
 
 /// <summary>Reads the enabled charts with the saved settings, for the card, the compat route and the settings page.</summary>
 internal static partial class NetdataFeed
@@ -23,6 +24,12 @@ internal static partial class NetdataFeed
 
     public static readonly TimeSpan FailureCacheFor = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// The request's snapshot of the settings and slots (<see cref="HomepageWidgetContext.SnapshotAsync"/>): what the gate
+    /// checked is what the card and the compat route query.
+    /// </summary>
+    public static Task<(NetdataSettings Settings, IReadOnlyList<NetdataChartSettings> Charts)> ReadSavedAsync(HomepageWidgetContext context) =>
+        context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
     /// <summary>The settings and every slot section, read as one snapshot (<see cref="SettingsSnapshot"/>).</summary>
     public static Task<(NetdataSettings Settings, IReadOnlyList<NetdataChartSettings> Charts)> ReadSavedAsync(IServiceProvider services, CancellationToken cancellationToken)
     {
@@ -45,14 +52,15 @@ internal static partial class NetdataFeed
         [.. charts.Select((chart, i) => new NetdataSlot(i + 1, chart, NetdataMetrics.Find(chart.Data, settings.Custom))).Where(slot => slot.Settings.Enabled)];
 
     /// <summary>The saved settings, their enabled slots and a reading for them, from the shared cache or one fetch for everyone.</summary>
-    public static async Task<(IReadOnlyList<NetdataSlot> Slots, NetdataReading Reading)> LoadSavedAsync(IServiceProvider services, CancellationToken cancellationToken)
+    public static async Task<(IReadOnlyList<NetdataSlot> Slots, NetdataReading Reading)> LoadSavedAsync(HomepageWidgetContext context)
     {
-        var (settings, charts) = await ReadSavedAsync(services, cancellationToken);
+        var (services, cancellationToken) = (context.Services, context.Aborted);
+        var (settings, charts) = await ReadSavedAsync(context);
         var slots = Slots(settings, charts);
         // The gate checked the URL already; a change in between counts as not reachable.
         if (settings.Server() is not { } server)
         {
-            return (slots, new NetdataReading(UpstreamOutcome.Unreachable, [.. slots.Select(_ => (IReadOnlyList<double>?)null)]));
+            return (slots, new NetdataReading(UpstreamOutcome.Unreachable, [.. slots.Select(_ => (IReadOnlyList<double?>?)null)]));
         }
 
         var metrics = slots.Select(slot => slot.Metric).ToList();
@@ -80,13 +88,13 @@ internal static partial class NetdataFeed
         if (queried.Count > 0 && queried.TrueForAll(result => result.Values is null))
         {
             var outcome = queried.Find(result => result.Status is not null) is { Status: { } status } ? Upstream.Failure(status) : UpstreamOutcome.Unreachable;
-            return new NetdataReading(outcome, [.. results.Select(_ => (IReadOnlyList<double>?)null)]);
+            return new NetdataReading(outcome, [.. results.Select(_ => (IReadOnlyList<double?>?)null)]);
         }
 
         return new NetdataReading(UpstreamOutcome.Ok, [.. results.Select(result => result.Values)]);
     }
 
-    private static async Task<(bool Queried, HttpStatusCode? Status, IReadOnlyList<double>? Values)> QueryAsync(
+    private static async Task<(bool Queried, HttpStatusCode? Status, IReadOnlyList<double?>? Values)> QueryAsync(
         NetdataClient client, NetdataMetric? metric, ILogger? logger, CancellationToken cancellationToken)
     {
         if (metric is null)
@@ -114,7 +122,7 @@ internal static partial class NetdataFeed
     private static NetdataReading Failed(ILogger logger, Exception exception, int slots)
     {
         LogFailed(logger, exception.GetType().Name);
-        return new NetdataReading(Upstream.OutcomeOf(exception), [.. Enumerable.Repeat((IReadOnlyList<double>?)null, slots)]);
+        return new NetdataReading(Upstream.OutcomeOf(exception), [.. Enumerable.Repeat((IReadOnlyList<double?>?)null, slots)]);
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Netdata couldn't be read ({Error}).")]

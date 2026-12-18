@@ -59,13 +59,13 @@
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
-        var (settings, token) = await PiholeSource.ReadSavedAsync(context.Services, context.Aborted);
+        var (settings, token) = await PiholeSource.ReadSavedAsync(context);
         var results = await PiholeSource.LoadAsync(context.Services, settings, token, fresh: false, context.Aborted);
         return PiholeCard.Build(settings, results);
     }
 
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context) =>
-        PiholeSource.MissingSetting(await context.GetSettingsAsync<PiholeSettings>());
+        PiholeSource.MissingSetting((await PiholeSource.ReadSavedAsync(context)).Settings);
 
     public override void AddServices(WebApplicationBuilder builder)
     {
