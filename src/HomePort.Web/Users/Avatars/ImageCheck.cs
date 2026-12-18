@@ -22,7 +22,7 @@ internal static class ImageCheck
         _ => false,
     };
 
-    // PNG: IHDR first, a palette before the data when the image needs one, at least one IDAT, then IEND.
+    // PNG: IHDR first, a palette before the data when the image needs one, IDAT chunks with some data, then IEND.
     private static bool IsPng(ReadOnlySpan<byte> bytes)
     {
         if (!bytes.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
@@ -74,7 +74,8 @@ internal static class ImageCheck
                     return false;
                 }
 
-                sawData = true;
+                // An empty IDAT is allowed, but some IDAT must hold the compressed image.
+                sawData |= data.Length > 0;
             }
             else if (type.SequenceEqual("IEND"u8))
             {
@@ -188,8 +189,10 @@ internal static class ImageCheck
         segment[5] > 0 && segment.Length == 6 + (3 * segment[5]);
 
     // Moves to the next marker after a scan: 0xFF00 is an escaped data byte and restart markers belong to the scan.
+    // The scan must hold some data; fill bytes and restart markers alone don't count.
     private static bool SkipEntropyCodedData(ReadOnlySpan<byte> bytes, ref int position)
     {
+        var sawData = false;
         while (true)
         {
             var next = bytes[position..].IndexOf((byte)0xFF);
@@ -198,10 +201,12 @@ internal static class ImageCheck
                 return false;
             }
 
+            sawData |= next > 0;
             position += next;
             var following = bytes[position + 1];
             if (following is 0x00 or (>= 0xD0 and <= 0xD7))
             {
+                sawData |= following == 0x00;
                 position += 2;
             }
             else if (following == 0xFF)
@@ -210,7 +215,7 @@ internal static class ImageCheck
             }
             else
             {
-                return true;
+                return sawData;
             }
         }
     }
@@ -235,7 +240,7 @@ internal static class ImageCheck
                 case 0x21:
                     // The extension's label, then its data.
                     position++;
-                    if (!SkipGifSubBlocks(bytes, ref position))
+                    if (!SkipGifSubBlocks(bytes, ref position, out _))
                     {
                         return false;
                     }
@@ -256,7 +261,7 @@ internal static class ImageCheck
                     }
 
                     position++;
-                    if (!SkipGifSubBlocks(bytes, ref position))
+                    if (!SkipGifSubBlocks(bytes, ref position, out var hasData) || !hasData)
                     {
                         return false;
                     }
@@ -273,8 +278,9 @@ internal static class ImageCheck
 
     private static int GifColorTableBytes(byte flags) => (flags & 0x80) != 0 ? 3 << ((flags & 0x07) + 1) : 0;
 
-    private static bool SkipGifSubBlocks(ReadOnlySpan<byte> bytes, ref int position)
+    private static bool SkipGifSubBlocks(ReadOnlySpan<byte> bytes, ref int position, out bool hasData)
     {
+        hasData = false;
         while (position < bytes.Length)
         {
             var size = bytes[position++];
@@ -283,6 +289,7 @@ internal static class ImageCheck
                 return true;
             }
 
+            hasData = true;
             position += size;
         }
 
@@ -352,15 +359,16 @@ internal static class ImageCheck
         return sawImage;
     }
 
-    // A key frame: its tag, the start code 9D 01 2A, then a width and height of at least one pixel.
+    // A key frame: its tag, the start code 9D 01 2A, then a width and height of at least one pixel, and a first
+    // partition that isn't empty and fits in the chunk.
     private static bool IsVp8(ReadOnlySpan<byte> data) =>
         data.Length >= 10 && (data[0] & 1) == 0 && data[3] == 0x9D && data[4] == 0x01 && data[5] == 0x2A &&
         (BinaryPrimitives.ReadUInt16LittleEndian(data[6..]) & 0x3FFF) > 0 && (BinaryPrimitives.ReadUInt16LittleEndian(data[8..]) & 0x3FFF) > 0 &&
-        (uint)((data[0] | (data[1] << 8) | (data[2] << 16)) >> 5) <= (uint)(data.Length - 10);
+        (uint)((data[0] | (data[1] << 8) | (data[2] << 16)) >> 5) is var firstPartition && firstPartition > 0 && firstPartition <= (uint)(data.Length - 10);
 
-    // The signature byte, then 14-bit width and height, an alpha bit and a version that must be 0.
+    // The signature byte, then 14-bit width and height, an alpha bit and a version that must be 0, then the image's bits.
     private static bool IsVp8L(ReadOnlySpan<byte> data) =>
-        data.Length >= 5 && data[0] == 0x2F && BinaryPrimitives.ReadUInt32LittleEndian(data[1..]) >> 29 == 0;
+        data.Length > 5 && data[0] == 0x2F && BinaryPrimitives.ReadUInt32LittleEndian(data[1..]) >> 29 == 0;
 
     private static uint Crc32(ReadOnlySpan<byte> bytes)
     {
