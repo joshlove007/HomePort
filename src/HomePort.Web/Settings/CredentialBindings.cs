@@ -29,6 +29,9 @@ internal static class CredentialBindings
         new("homepage.uptimekuma", ["homepage.uptimekuma.apiKey"], [], IntegrationAddress),
         // A comma-separated list of URLs, one key each: compared entry by entry (SameAddressList).
         new("homepage.healthchecks", ["homepage.healthchecks.apiKey"], [], IntegrationAddress),
+        // A Pi-hole URL list only counts as unchanged when it's exactly the same text.
+        new("homepage.pihole", ["homepage.pihole.token"], [], url => url.Contains(',', StringComparison.Ordinal) ? null : IntegrationAddress(url)),
+        new("homepage.adguard", ["homepage.adguard.password"], [], IntegrationAddress),
         new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"], SsoAddress),
         new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress),
     ];
