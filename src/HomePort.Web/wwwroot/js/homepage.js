@@ -11,8 +11,28 @@
 //   data-hp-list="path"         one copy of the child <template>'s first element per item, bound to that item
 //
 // After each load the region gets an "hp:data" event (detail = the JSON) for widgets with their own script.
+//
+// Cards (.hp-widget, drawn by HomepageView) also get the shared chrome: the status dot, "Updated 2m ago", the refresh
+// button, the skeleton until the first load and a problem panel with Retry. The panel says what went wrong in plain
+// words chosen here from the status code; it never shows text from the response, so nothing an app said (or a URL
+// with a token in it) can end up on the page. The page header's greeting uses the browser's own clock.
 (() => {
   'use strict';
+
+  // The greeting: "Good afternoon, Josh" and today's date, in the visitor's local time and language.
+  document.querySelectorAll('[data-hp-greeting]:not([data-hp-ready])').forEach(heading => {
+    heading.setAttribute('data-hp-ready', '');
+    const now = new Date();
+    const hour = now.getHours();
+    const part = hour >= 5 && hour < 12 ? 'Good morning' : hour >= 12 && hour < 18 ? 'Good afternoon' : 'Good evening';
+    const name = heading.dataset.hpName;
+    heading.textContent = name ? `${part}, ${name}` : part;
+    const date = heading.parentElement?.querySelector('[data-hp-today]');
+    if (date) {
+      date.textContent = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+      date.setAttribute('datetime', `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`);
+    }
+  });
 
   // Each region is set up once, even if this script ends up on the page more than once.
   const regions = [...document.querySelectorAll('[data-hp-src]:not([data-hp-ready])')];
@@ -136,6 +156,107 @@
     }
   };
 
+  // --- Card chrome ------------------------------------------------------------------------------------------------
+  const requestTimeout = 45000;
+  const statusLabels = { loading: 'Loading', ok: 'Up to date', warn: "Couldn't refresh", error: 'Needs attention' };
+
+  class LoadError extends Error {
+    constructor(status) {
+      super(`HTTP ${status}`);
+      this.status = status;
+    }
+  }
+
+  const isCard = region => region.classList.contains('hp-widget');
+
+  // A chrome element of this card, not one inside a nested card.
+  const part = (card, name) => [...card.querySelectorAll(`[data-hp-${name}]`)].find(element => element.closest('.hp-widget') === card);
+
+  const titleOf = region => {
+    const card = region.closest('.hp-widget');
+    return (card && (part(card, 'name')?.textContent.trim() || card.dataset.hpTitle)) || 'This app';
+  };
+
+  // Plain words for what went wrong. "warn" is temporary (the app is down, the network blipped): amber, and the card
+  // keeps trying. "error" needs someone to act (switched off, not set up, no access): red, and it stops retrying.
+  const cause = (status, title) => {
+    switch (true) {
+      case status === -1: return { severity: 'warn', text: `${title} is taking too long to answer. It may be busy.` };
+      case status === 0: return { severity: 'warn', text: "Can't reach HomePort right now. Check your connection, then try again." };
+      case status === 401: return { severity: 'error', text: 'Your session has ended. Sign in again to see this.' };
+      case status === 403: return { severity: 'error', text: "You don't have access to this widget any more." };
+      case status === 409: return { severity: 'error', text: `${title} has been switched off.` };
+      case status === 422: return { severity: 'error', text: `${title} isn't set up yet.` };
+      case status === 429: return { severity: 'warn', text: 'HomePort is busy. It will try again shortly.' };
+      case status >= 500: return { severity: 'warn', text: `Can't reach ${title} right now. It may be offline or restarting.` };
+      default: return { severity: 'warn', text: `${title} couldn't load.` };
+    }
+  };
+
+  const setStatus = (card, status) => {
+    const dot = part(card, 'status');
+    if (dot) {
+      dot.dataset.status = status;
+      dot.setAttribute('aria-label', statusLabels[status]);
+      dot.title = statusLabels[status];
+    }
+  };
+
+  const relative = ms => {
+    const seconds = Math.round(ms / 1000);
+    if (seconds < 45) {
+      return 'just now';
+    }
+
+    const minutes = Math.round(seconds / 60);
+    if (minutes < 60) {
+      return `${minutes}m ago`;
+    }
+
+    const hours = Math.round(minutes / 60);
+    return hours < 24 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
+  };
+
+  const showUpdated = card => {
+    const element = part(card, 'updated');
+    const at = Number(card.dataset.hpUpdatedAt);
+    if (element && at > 0) {
+      element.textContent = `Updated ${relative(Date.now() - at)}`;
+      element.title = new Date(at).toLocaleString();
+      element.setAttribute('datetime', new Date(at).toISOString());
+    }
+  };
+
+  // A widget's own heading (which may carry a custom title from its settings) becomes the header row's name.
+  const syncTitle = card => {
+    const own = [...card.querySelectorAll('.hp-widget-title')].find(element => element.closest('.hp-widget') === card);
+    const text = own && !own.hidden ? own.textContent.trim() : '';
+    const name = part(card, 'name');
+    const title = text || card.dataset.hpTitle || '';
+    if (name && title) {
+      name.textContent = title;
+      card.setAttribute('aria-label', title);
+      part(card, 'refresh')?.setAttribute('aria-label', `Refresh ${title}`);
+    }
+  };
+
+  const showProblem = (card, problem) => {
+    const panel = part(card, 'problem');
+    if (!panel) {
+      return;
+    }
+
+    panel.hidden = !problem;
+    if (problem) {
+      panel.dataset.severity = problem.severity;
+      const text = part(card, 'problem-text');
+      if (text) {
+        text.textContent = problem.text;
+      }
+    }
+  };
+
+  // Inline error line of a region inside a card (Plex's now playing...): plain words too.
   const showError = (region, message) => {
     region.dataset.hpState = message ? 'error' : 'ready';
     const target = [...region.querySelectorAll('[data-hp-error]')].find(element => scopeOf(element) === region);
@@ -145,17 +266,38 @@
     }
   };
 
+  const loaded = card => {
+    const first = !card.hasAttribute('data-hp-loaded');
+    card.setAttribute('data-hp-loaded', '');
+    card.dataset.hpState = 'ready';
+    card.dataset.hpUpdatedAt = String(Date.now());
+    setStatus(card, 'ok');
+    showUpdated(card);
+    showProblem(card, null);
+    syncTitle(card);
+    if (first) {
+      // Regions inside the card were hidden behind the skeleton until now.
+      loadStale();
+    }
+  };
+
+  const failed = (card, problem) => {
+    card.dataset.hpState = 'error';
+    setStatus(card, problem.severity);
+    showProblem(card, problem);
+  };
+
   // --- Loading and refreshing ---------------------------------------------------------------------------------
   // A card only refreshes while it can be seen (its tab is open and the browser tab is in front); one that came due
-  // while hidden loads as soon as it's visible again.
-  const state = new Map(regions.map(region => [region, { timer: 0, busy: false, stale: false }]));
+  // while hidden loads as soon as it's visible again. A card with a problem someone has to fix waits for Retry.
+  const state = new Map(regions.map(region => [region, { timer: 0, busy: false, stale: false, blocked: false }]));
   const visible = region => !document.hidden && region.getClientRects().length > 0;
 
   const schedule = region => {
     const interval = Number(region.dataset.hpInterval);
     const entry = state.get(region);
     clearTimeout(entry.timer);
-    if (interval > 0) {
+    if (interval > 0 && !entry.blocked) {
       entry.timer = setTimeout(() => (visible(region) ? load(region) : (entry.stale = true)), Math.max(interval, minimumInterval));
     }
   };
@@ -168,25 +310,66 @@
 
     entry.busy = true;
     entry.stale = false;
+    const card = isCard(region);
+    region.setAttribute('aria-busy', 'true');
+    if (card && !region.hasAttribute('data-hp-loaded')) {
+      region.dataset.hpState = 'loading';
+      setStatus(region, 'loading');
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), requestTimeout);
     try {
-      const response = await fetch(region.dataset.hpSrc, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'X-HomePort-Homepage': '1' } });
+      const response = await fetch(region.dataset.hpSrc, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { Accept: 'application/json', 'X-HomePort-Homepage': '1' },
+        signal: controller.signal,
+      });
       const data = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error(data && typeof data.error === 'string' ? data.error : `Couldn't load this (${response.status}).`);
+        throw new LoadError(response.status);
       }
 
+      entry.blocked = false;
       bind(region, data);
-      showError(region, null);
+      if (card) {
+        loaded(region);
+      } else {
+        showError(region, null);
+      }
+
       region.dispatchEvent(new CustomEvent('hp:data', { bubbles: true, detail: data }));
     } catch (error) {
-      showError(region, error instanceof Error && error.message ? error.message : "Couldn't load this.");
+      const status = error instanceof LoadError ? error.status : error?.name === 'AbortError' ? -1 : 0;
+      const problem = cause(status, titleOf(region));
+      entry.blocked = problem.severity === 'error';
+      if (card) {
+        failed(region, problem);
+      } else {
+        showError(region, problem.text);
+      }
     } finally {
+      clearTimeout(timeout);
+      region.removeAttribute('aria-busy');
       entry.busy = false;
       schedule(region);
     }
   };
 
   const loadStale = () => regions.filter(region => state.get(region).stale && visible(region)).forEach(load);
+
+  // Refresh and Retry: the card and every region inside it, now.
+  document.addEventListener('click', event => {
+    const button = event.target instanceof Element ? event.target.closest('[data-hp-refresh], [data-hp-retry]') : null;
+    const card = button?.closest('.hp-widget[data-hp-src]');
+    if (!card || !state.has(card)) {
+      return;
+    }
+
+    load(card);
+    regions.filter(region => region !== card && card.contains(region) && visible(region)).forEach(load);
+  });
 
   document.addEventListener('visibilitychange', loadStale);
   if ('IntersectionObserver' in window) {
@@ -197,6 +380,9 @@
     });
     regions.forEach(region => observer.observe(region));
   }
+
+  const cards = regions.filter(isCard);
+  setInterval(() => cards.forEach(showUpdated), 30000);
 
   regions.forEach(region => (visible(region) ? load(region) : (state.get(region).stale = true)));
 })();

@@ -1,39 +1,95 @@
 @using HomePort.Web.Homepage
-@* The Homepage tab's content: the caller's widgets as cards, in the configured order. Each card loads and refreshes its
-   own data from /homepage/data/<type> (homepage.js); there's no live connection. *@
+@* The Homepage tab's content: the page header (the Welcome widget) and the caller's widgets as cards, in the configured
+   order. Every card gets the same chrome from here (logo, name, status, "updated", refresh, skeleton, problem panel);
+   the widget only renders its body. Each card loads and refreshes its own data from /homepage/data/<type>
+   (homepage.js); there's no live connection. Co-Admins and up also see dashed ghost cards for widgets that are switched
+   on but can't show yet. *@
 @if (_first)
 {
     <link rel="stylesheet" href="@Assets["css/homepage.css"]" />
 }
-@if (_cards.Count == 0)
-{
-    <section class="hp-card hp-internal-page">
-        <h2>Homepage</h2>
-        <p class="hp-muted">Nothing to show here yet.</p>
-    </section>
-}
-else
-{
-    <div class="hp-homepage">
-        @foreach (var view in _cards)
-        {
-            var card = view.Card;
-            <article class="hp-widget hp-widget-@card.Type" aria-label="@card.Title" data-hp-widget="@card.Type"
-                     data-hp-src="@card.DataUrl" data-hp-interval="@card.RefreshMs" data-hp-state="loading">
-                <DynamicComponent Type="view.Widget.Component" Parameters="@(new Dictionary<string, object?> { [nameof(HomepageWidgetComponent.Card)] = card })" />
-                <p class="hp-widget-error" data-hp-error role="status" hidden></p>
-            </article>
-        }
-    </div>
-    @if (_first)
+<div class="hp-home">
+    @if (_header is { } header)
     {
-        @* Once per page, deferred so it runs after every homepage pane on the page is parsed. *@
-        @foreach (var script in _cards.Select(view => view.Widget.Attribute.Script).OfType<string>().Distinct(StringComparer.Ordinal))
-        {
-            <script src="@Assets[script]" defer></script>
-        }
-        <script src="@Assets["js/homepage.js"]" defer></script>
+        <DynamicComponent Type="header.Widget.Component" Parameters="Parameters(header.Card)" />
     }
+
+    @if (_cards.Count == 0)
+    {
+        <section class="hp-home-empty">
+            @HomePortHeader.Svg(Icons.Material.Outlined.Dashboard)
+            <p>Nothing to show here yet.</p>
+            @if (_canFix)
+            {
+                <a class="hp-button" href="@HomepageCards.AdminPage">Add widgets</a>
+            }
+        </section>
+    }
+    else
+    {
+        <div class="hp-homepage">
+            @foreach (var view in _cards)
+            {
+                var card = view.Card;
+                if (view.Ghost is { } ghost)
+                {
+                    <article class="hp-widget hp-widget-ghost" aria-label="@($"{card.Title}, only admins see this")" data-hp-ghost="@card.Type">
+                        <header class="hp-widget-head">
+                            <span class="hp-icon-tile"><TabIconView Icon="view.Widget.Icon" /></span>
+                            <h2 class="hp-widget-name">@card.Title</h2>
+                            <span class="hp-chip">Only admins see this</span>
+                        </header>
+                        <p class="hp-widget-ghost-reason">@ghost.Reason</p>
+                        <div class="hp-widget-actions">
+                            <a class="hp-widget-action" href="@view.Widget.SettingsLink">@ghost.Action</a>
+                        </div>
+                    </article>
+                    continue;
+                }
+
+                <article class="hp-widget hp-widget-@card.Type" aria-label="@card.Title" data-hp-widget="@card.Type" data-hp-title="@card.Title"
+                         data-hp-src="@card.DataUrl" data-hp-interval="@card.RefreshMs" data-hp-state="loading">
+                    <header class="hp-widget-head">
+                        <span class="hp-icon-tile"><TabIconView Icon="view.Widget.Icon" /></span>
+                        <h2 class="hp-widget-name" data-hp-name>@card.Title</h2>
+                        <span class="hp-widget-meta">
+                            <span class="hp-status-dot" data-hp-status data-status="loading" role="img" aria-label="Loading" title="Loading"></span>
+                            <time class="hp-widget-updated" data-hp-updated></time>
+                        </span>
+                        <button type="button" class="hp-icon-button hp-widget-refresh" data-hp-refresh aria-label="Refresh @card.Title" title="Refresh">
+                            @HomePortHeader.Svg(Icons.Material.Rounded.Refresh)
+                        </button>
+                    </header>
+                    <div class="hp-skeleton" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+                    <div class="hp-widget-problem" data-hp-problem data-severity="warn" role="status" hidden>
+                        @HomePortHeader.Svg(Icons.Material.Rounded.WarningAmber)
+                        <div>
+                            <p class="hp-widget-problem-text" data-hp-problem-text></p>
+                            <div class="hp-widget-actions">
+                                <button type="button" class="hp-widget-action" data-hp-retry>Retry</button>
+                                @if (_canFix)
+                                {
+                                    <a class="hp-widget-link" href="@view.Widget.SettingsLink">Fix in settings</a>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                    <div class="hp-widget-body">
+                        <DynamicComponent Type="view.Widget.Component" Parameters="Parameters(card)" />
+                    </div>
+                </article>
+            }
+        </div>
+    }
+</div>
+@if (_first && (_header is not null || _cards.Count > 0))
+{
+    @* Once per page, deferred so it runs after every homepage pane on the page is parsed. *@
+    @foreach (var script in _cards.Where(view => view.Ghost is null).Select(view => view.Widget.Attribute.Script).OfType<string>().Distinct(StringComparer.Ordinal))
+    {
+        <script src="@Assets[script]" defer></script>
+    }
+    <script src="@Assets["js/homepage.js"]" defer></script>
 }
 
 @code {
@@ -42,7 +98,9 @@ else
 
     private static readonly object RenderedKey = new();
 
+    private HomepageCardView? _header;
     private IReadOnlyList<HomepageCardView> _cards = [];
+    private bool _canFix;
 
     // Two homepage tabs mean two panes; the stylesheet and scripts only go in the first.
     private bool _first;
@@ -50,6 +108,11 @@ else
     protected override async Task OnInitializedAsync()
     {
         _first = HttpContext.Items.TryAdd(RenderedKey, true);
-        _cards = await HomepageCards.ForCallerAsync(HttpContext);
+        _canFix = CurrentUser.From(HttpContext).Meets(GroupLevels.CoAdmin);
+        var all = await HomepageCards.ForCallerAsync(HttpContext);
+        _header = all.FirstOrDefault(view => view.Widget.Attribute.PageHeader && view.Ghost is null);
+        _cards = [.. all.Where(view => !view.Widget.Attribute.PageHeader)];
     }
+
+    private static Dictionary<string, object?> Parameters(HomepageCard card) => new() { [nameof(HomepageWidgetComponent.Card)] = card };
 }
