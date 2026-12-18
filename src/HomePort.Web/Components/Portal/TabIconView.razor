@@ -1,0 +1,14 @@
+@* A tab or category icon. Images that fail to load are swapped for the generic icon by portal.js. *@
+@if (Icon.Text is { } letters)
+{
+    <span class="hp-icon hp-icon-text" aria-hidden="true">@letters</span>
+}
+else
+{
+    <img class="hp-icon" src="@Icon.Url" alt="" width="20" height="20" loading="lazy" referrerpolicy="no-referrer" data-fallback="@TabIcon.FallbackUrl" />
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public TabIcon Icon { get; set; } = TabIcon.Fallback;
+}
