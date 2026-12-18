@@ -72,6 +72,9 @@
                     <MudIconButton Icon="@Icons.Material.Filled.Password" aria-label="@($"Reset the password of {context.Username}")" Disabled="!manageable" OnClick="() => ResetPasswordAsync(context)" />
                 </MudTooltip>
             }
+            <MudTooltip Text="Sessions">
+                <MudIconButton Icon="@Icons.Material.Filled.Devices" aria-label="@($"Sessions of {context.Username}")" Href="@($"/admin/users/{context.Id}/sessions")" />
+            </MudTooltip>
             <MudTooltip Text="Sign out everywhere">
                 <MudIconButton Icon="@Icons.Material.Filled.Logout" aria-label="@($"Sign {context.Username} out everywhere")" Disabled="!manageable" OnClick="() => SignOutEverywhereAsync(context)" />
             </MudTooltip>

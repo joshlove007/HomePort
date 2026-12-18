@@ -1,0 +1,120 @@
+@page "/admin/users/{UserId:int}/sessions"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.Users
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Sessions · Admin · HomePort</PageTitle>
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudIconButton Icon="@Icons.Material.Filled.ArrowBack" Href="/admin/users" aria-label="Back to users" />
+    <MudText Typo="Typo.h5" HtmlTag="h1">Sessions@(_user is null ? null : $" of {_user.Username}")</MudText>
+    <MudSpacer />
+    @if (_user is not null)
+    {
+        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Logout" Disabled="!_canRevoke" OnClick="SignOutEverywhereAsync">
+            Sign out everywhere
+        </MudButton>
+    }
+</MudStack>
+
+@if (_loaded && _user is null)
+{
+    <MudAlert Severity="Severity.Warning">User was not found.</MudAlert>
+}
+else
+{
+    @if (_user is not null && !_canRevoke)
+    {
+        <MudAlert Severity="Severity.Info" Class="mb-4">Only an admin can sign out admins and co-admins. You can see their sessions.</MudAlert>
+    }
+
+    <MudTable T="SessionRow" Items="_sessions" Loading="!_loaded" Hover="true" Outlined="true" Elevation="0" Dense="true">
+        <HeaderContent>
+            <MudTh>Device</MudTh>
+            <MudTh>Network</MudTh>
+            <MudTh>Signed in</MudTh>
+            <MudTh>Last seen</MudTh>
+            <MudTh>Expires</MudTh>
+            <MudTh></MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="Device">
+                @context.Device
+                @if (context.Current)
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="ml-1">This session</MudChip>
+                }
+                @if (context.Imported)
+                {
+                    <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Outlined" Class="ml-1">Imported from Organizr</MudChip>
+                }
+            </MudTd>
+            <MudTd DataLabel="Network">@context.Network</MudTd>
+            <MudTd DataLabel="Signed in">@When(context.Created)@(context.Method is { } method ? $" ({method})" : null)</MudTd>
+            <MudTd DataLabel="Last seen">@When(context.LastSeen)</MudTd>
+            <MudTd DataLabel="Expires">@When(context.Expires)</MudTd>
+            <MudTd Style="text-align: right">
+                <MudTooltip Text="@(context.Current ? "Sign out from the user menu to end this session" : "Sign out this session")">
+                    <MudIconButton Icon="@Icons.Material.Filled.Logout" aria-label="@($"Sign out the session on {context.Device}")"
+                                   Disabled="!_canRevoke || context.Current" OnClick="() => RevokeAsync(context)" />
+                </MudTooltip>
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent>
+            <MudText>No active sessions.</MudText>
+        </NoRecordsContent>
+    </MudTable>
+}
+
+@code {
+    [Parameter]
+    public int UserId { get; set; }
+
+    private User? _user;
+    private List<SessionRow> _sessions = [];
+    private bool _canRevoke;
+    private bool _loaded;
+
+    private protected override async Task LoadAsync()
+    {
+        (_user, _sessions) = await ReadAsync(async db =>
+        {
+            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == UserId);
+            var sessions = user is null ? [] : await SessionConsole.ListAsync(db, user.Id, Caller.SessionId, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
+            return (user, sessions);
+        });
+        _canRevoke = _user is not null && SessionConsole.CheckCanRevoke(Caller, _user) is null;
+        _loaded = true;
+    }
+
+    private async Task RevokeAsync(SessionRow session)
+    {
+        if (!await ConfirmAsync("Sign out this session", $"End {_user?.Username}'s session on {session.Device}? That device will have to sign in again.", yes: "Sign out"))
+        {
+            return;
+        }
+
+        await ChangeAsync(
+            (db, caller) => SessionActions.RevokeForUserAsync(db, caller, UserId, session.Handle, Time, CancellationToken.None),
+            $"Signed out the session on {session.Device}");
+    }
+
+    private async Task SignOutEverywhereAsync()
+    {
+        if (!await ConfirmAsync("Sign out everywhere", UserId == Caller.Id
+                ? "End all of your sessions, this one included?"
+                : $"End all of {_user?.Username}'s sessions? They'll have to sign in again.", yes: "Sign out"))
+        {
+            return;
+        }
+
+        await ChangeAsync(
+            (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, UserId, Time, CancellationToken.None),
+            $"Signed {_user?.Username} out everywhere");
+    }
+
+    private static string When(DateTime time) => time.ToString("yyyy-MM-dd HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture);
+}
