@@ -47,6 +47,9 @@ public sealed class AuditTests
     [InlineData("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl", "c2lnbmF0dXJl")]
     [InlineData("key 0123456789abcdef0123456789abcdef", "0123456789abcdef")]
     [InlineData("3f2b8c1e-7d4a-4e5f-9a6b-1c2d3e4f5a6b", "7d4a-4e5f")]
+    [InlineData("password=Xy7'q9Lm!zz", "q9Lm")]
+    [InlineData("token=ab}cd9Lm", "cd9Lm")]
+    [InlineData("password=Xy7\"q9Lm", "q9Lm")]
     public void Secret_looking_values_are_masked(string value, string secret)
     {
         var redacted = AuditRedaction.Redact(value);
@@ -62,6 +65,9 @@ public sealed class AuditTests
     [InlineData("Signed in with entra")]
     [InlineData("12 tab(s)")]
     [InlineData("the stored TOTP secret can't be decrypted; an admin must reset two-factor sign-in")]
+    [InlineData("Tab 3 'Auth': url, name")]
+    [InlineData("User 7 'Plex Token': email, password")]
+    [InlineData("Category 2 'API Key': name")]
     public void Ordinary_details_are_left_alone(string value) => Assert.Equal(value, AuditRedaction.Redact(value));
 
     [Fact]

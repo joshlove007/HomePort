@@ -32,8 +32,11 @@ internal static partial class AuditRedaction
     private static partial Regex UrlCredentials();
 
     // password=..., token: ..., X-Api-Key: ..., ?apikey=...&, {"password":"..."}, Authorization: Basic ...
+    // A quote around the name only counts as a JSON key ("password":), never a lone quote ('Auth': is a tab name).
+    // (?(q)") rather than \k<q>: in .NET a backreference to a group that didn't match fails instead of matching nothing.
+    // Only the value's first character excludes quotes, so password=Xy7'q9 is masked whole.
     [GeneratedRegex(
-        """(?<name>\b(?:pass(?:word|wd)?|pwd|secret|client[_-]?secret|(?:access[_-]?|refresh[_-]?|id[_-]?)?token|api[_-]?key|key|auth(?:orization)?|cookie|credentials?)\b)(?<separator>["']?\s*[:=]\s*)(?<value>(?:basic|bearer|digest|negotiate)\s+[^\s,;&"'}]+|"[^"]*"|'[^']*'|[^\s,;&"'}]+)""",
+        """(?<name>(?<q>")?\b(?:pass(?:word|wd)?|pwd|secret|client[_-]?secret|(?:access[_-]?|refresh[_-]?|id[_-]?)?token|api[_-]?key|key|auth(?:orization)?|cookie|credentials?)\b(?(q)"))(?<separator>\s*[:=]\s*)(?<value>(?:basic|bearer|digest|negotiate)\s+[^\s,;&]+|"[^"]*"|'[^']*'|[^\s,;&"'][^\s,;&]*)""",
         RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex NamedValue();
 
