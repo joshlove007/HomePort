@@ -150,7 +150,7 @@ public sealed class HomepageTests
             Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
         }
 
-        using (var forbidden = await SendDataAsync(user, path))
+        using (var forbidden = await user.GetHomepageDataAsync(path, Cancel))
         {
             Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
             Assert.Equal(HomepageGate.NotApprovedMessage, (await ReadJsonAsync(forbidden)).GetProperty("error").GetString());
@@ -163,7 +163,7 @@ public sealed class HomepageTests
             Assert.Contains(HomepageEndpoints.RequestHeader, (await ReadJsonAsync(noHeader)).GetProperty("error").GetString(), StringComparison.Ordinal);
         }
 
-        using (var allowed = await SendDataAsync(power, path))
+        using (var allowed = await power.GetHomepageDataAsync(path, Cancel))
         {
             Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
             Assert.Equal("no-store", allowed.Headers.CacheControl?.ToString());
@@ -177,13 +177,13 @@ public sealed class HomepageTests
             db.HomepageItems.Single().Enabled = false;
             await db.SaveChangesAsync();
         });
-        using (var disabled = await SendDataAsync(power, path))
+        using (var disabled = await power.GetHomepageDataAsync(path, Cancel))
         {
             Assert.Equal(HttpStatusCode.Conflict, disabled.StatusCode);
             Assert.Equal("homepageWelcomeEnabled module is not enabled", (await ReadJsonAsync(disabled)).GetProperty("error").GetString());
         }
 
-        using var unknown = await SendDataAsync(power, new Uri("/homepage/data/nope", UriKind.Relative));
+        using var unknown = await power.GetHomepageDataAsync(new Uri("/homepage/data/nope", UriKind.Relative), Cancel);
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
     }
 
@@ -198,7 +198,7 @@ public sealed class HomepageTests
         });
         using var guest = factory.AnonymousClient();
 
-        using (var data = await SendDataAsync(guest, new Uri("/homepage/data/test-broken", UriKind.Relative)))
+        using (var data = await guest.GetHomepageDataAsync(new Uri("/homepage/data/test-broken", UriKind.Relative), Cancel))
         {
             Assert.Equal(HttpStatusCode.BadGateway, data.StatusCode);
             Assert.Equal("Test broken couldn't be reached.", (await ReadJsonAsync(data)).GetProperty("error").GetString());
@@ -238,17 +238,11 @@ public sealed class HomepageTests
             Assert.Contains(HomepageEndpoints.RequestHeader, (await ReadJsonAsync(noHeader)).GetProperty("error").GetString(), StringComparison.Ordinal);
         }
 
-        using var withHeader = await SendDataAsync(guest, path);
+        using var withHeader = await guest.GetHomepageDataAsync(path, Cancel);
         Assert.Equal(HttpStatusCode.OK, withHeader.StatusCode);
         Assert.True((await ReadJsonAsync(withHeader)).GetProperty("playing").GetBoolean());
     }
 
-    private static async Task<HttpResponseMessage> SendDataAsync(HttpClient client, Uri path)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
-        request.Headers.Add(HomepageEndpoints.RequestHeader, "1");
-        return await client.SendAsync(request, Cancel);
-    }
 
     [Fact]
     public async Task A_widget_that_is_not_set_up_is_hidden_and_answers_422()

@@ -26,7 +26,7 @@ internal static class BookmarksCompatEndpoints
         // A group filter runs before the endpoints' own filters, so "plugin off" wins over the level check.
         var plugin = api.MapGroup("/plugins/bookmark").AddEndpointFilter(RequirePluginAsync);
 
-        plugin.MapGet("/page", PageAsync);
+        plugin.MapGet("/page", PageAsync).WithWidgetErrors(BookmarksWidget.WidgetType);
         plugin.MapGet("/setup/tab", SetupTabAsync).RequireCompatGroup(GroupLevels.CoAdmin).RequireSameOrigin();
         plugin.MapGet("/setup/category", SetupCategoryAsync).RequireCompatGroup(GroupLevels.CoAdmin).RequireSameOrigin();
 
