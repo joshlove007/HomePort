@@ -76,23 +76,35 @@ internal sealed partial class PasswordSignIn(
         if (directory.UsedForSignIn && await ldap.SignInAsync(name, password, cancellationToken) is { } person)
         {
             var issuer = DirectoryIssuer(directory);
-            if (local is null)
+            var subject = DirectorySubject(name);
+            var linkedTo = await db.ExternalLogins
+                .Where(l => l.Provider == LdapMethod && l.Issuer == issuer && l.Subject == subject)
+                .Select(l => (int?)l.UserId)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (local is null && linkedTo is null)
             {
-                var created = await CreateDirectoryUserAsync(name, issuer, person, cancellationToken);
+                var created = await CreateDirectoryUserAsync(name, password, issuer, subject, person, cancellationToken);
                 return await AcceptAsync(new PasswordCheck(SignInStatus.Success, created, LdapMethod, Created: true), cancellationToken);
             }
 
-            if (await MayUseDirectoryAsync(local, issuer, cancellationToken))
+            // The name the directory accepted belongs to the account it's linked to, never to another one that merely
+            // shares it (as a user name or email); admin accounts additionally need exactly this link.
+            if (local is not null && (linkedTo is null || linkedTo == local.Id) && (local.GroupId > GroupLevels.CoAdmin || IsLinkedAdmin(local, linkedTo)))
             {
-                await LinkDirectoryAsync(local, issuer, name, cancellationToken);
+                if (linkedTo is null)
+                {
+                    db.ExternalLogins.Add(NewLink(local.Id, issuer, subject));
+                }
+
+                SyncDirectoryPassword(local, password);
                 return local.Disabled
                     ? await FailAsync(ip, account, local, settings, cancellationToken)
                     : await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
             }
 
-            // An admin account isn't taken over by whatever directory is configured; only its own password works.
-            LogDirectoryTakeoverRefused(logger, local.Id);
-            Audit(local, "signin.directory-refused", "the directory accepted this name, but the admin account isn't linked to this directory");
+            LogDirectoryMatchRefused(logger, local?.Id, linkedTo);
+            Audit(local, "signin.directory-refused", "the directory accepted this name, but it isn't linked to this account");
         }
 
         // "external" means the directory only, even when it's switched off or has no servers: fail closed.
@@ -247,30 +259,33 @@ internal sealed partial class PasswordSignIn(
         return issuer.Length > 500 ? issuer[..500] : issuer;
     }
 
-    /// <summary>
-    /// Whether a directory sign-in may sign in to <paramref name="user"/>. Ordinary accounts may (Organizr matches by
-    /// name); Admin and Co-Admin accounts only when they are directory accounts already linked to this directory.
-    /// </summary>
-    private async Task<bool> MayUseDirectoryAsync(User user, string issuer, CancellationToken cancellationToken) =>
-        user.GroupId > GroupLevels.CoAdmin ||
-        (user.AuthSource == LdapMethod &&
-         await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == LdapMethod && l.Issuer == issuer, cancellationToken));
+    /// <summary>The name the directory accepted, as stored in a directory link (<see cref="ExternalLogin.Subject"/>).</summary>
+    internal static string DirectorySubject(string normalizedName) => normalizedName.Length > 200 ? normalizedName[..200] : normalizedName;
 
-    /// <summary>Records which directory name signed in to which account. The local password hash is never touched.</summary>
-    private async Task LinkDirectoryAsync(User user, string issuer, string name, CancellationToken cancellationToken)
+    /// <summary>
+    /// An Admin or Co-Admin account is only reached through the directory when it is a directory account and exactly
+    /// this directory name (same directory, same subject) is linked to it.
+    /// </summary>
+    private static bool IsLinkedAdmin(User user, int? linkedTo) => user.AuthSource == LdapMethod && linkedTo == user.Id;
+
+    /// <summary>
+    /// Keeps an ordinary account's local password in line with the directory's, so <c>both</c> keeps working while the
+    /// directory is down (docs/spec/auth-and-sso.md §2.1). Admin and Co-Admin hashes are never written from a directory
+    /// sign-in (§9): admins keep their own local password.
+    /// </summary>
+    private static void SyncDirectoryPassword(User user, string password)
     {
-        var subject = name.Length > 200 ? name[..200] : name;
-        if (!await db.ExternalLogins.AnyAsync(l => l.Provider == LdapMethod && l.Issuer == issuer && l.Subject == subject, cancellationToken))
+        if (user.GroupId > GroupLevels.CoAdmin && (!LocalPasswords.Verify(user, password, out var needsRehash) || needsRehash))
         {
-            db.ExternalLogins.Add(new ExternalLogin { Provider = LdapMethod, Issuer = issuer, Subject = subject, UserId = user.Id, Linked = time.GetUtcNow().UtcDateTime });
+            user.PasswordHash = LocalPasswords.Hash(user, password);
         }
     }
 
-    /// <summary>
-    /// A new account for someone the directory accepted, in the default group, linked to this directory. It has no local
-    /// password: the directory is the only way in.
-    /// </summary>
-    private async Task<User> CreateDirectoryUserAsync(string name, string issuer, LdapPerson person, CancellationToken cancellationToken)
+    private ExternalLogin NewLink(int userId, string issuer, string subject) =>
+        new() { Provider = LdapMethod, Issuer = issuer, Subject = subject, UserId = userId, Linked = time.GetUtcNow().UtcDateTime };
+
+    /// <summary>A new account for someone the directory accepted, in the default group, linked to this directory.</summary>
+    private async Task<User> CreateDirectoryUserAsync(string name, string password, string issuer, string subject, LdapPerson person, CancellationToken cancellationToken)
     {
         var defaultGroup = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
         var user = new User
@@ -281,9 +296,10 @@ internal sealed partial class PasswordSignIn(
             Created = time.GetUtcNow().UtcDateTime,
             AuthSource = LdapMethod,
         };
+        SyncDirectoryPassword(user, password);
         db.Users.Add(user);
         await db.SaveChangesAsync(cancellationToken);
-        await LinkDirectoryAsync(user, issuer, name, cancellationToken);
+        db.ExternalLogins.Add(NewLink(user.Id, issuer, subject));
         Audit(user, "user.create", "from the LDAP directory at sign-in");
         LogCreatedFromDirectory(logger, user.Id);
         return user;
@@ -329,6 +345,6 @@ internal sealed partial class PasswordSignIn(
     [LoggerMessage(EventId = 403, Level = LogLevel.Warning, Message = "User {UserId} has two-factor sign-in but its TOTP secret can't be decrypted (were the Data Protection keys replaced?). Only recovery codes work until an admin resets it.")]
     private static partial void LogUnreadableTotpSecret(ILogger logger, int userId);
 
-    [LoggerMessage(EventId = 404, Level = LogLevel.Warning, Message = "The directory accepted a sign-in as admin account {UserId}, which isn't linked to this directory; refused")]
-    private static partial void LogDirectoryTakeoverRefused(ILogger logger, int userId);
+    [LoggerMessage(EventId = 404, Level = LogLevel.Warning, Message = "The directory accepted a sign-in that matches account {UserId} but is linked to {LinkedUserId} (or the account is an admin without this directory link); refused")]
+    private static partial void LogDirectoryMatchRefused(ILogger logger, int? userId, int? linkedUserId);
 }

@@ -158,7 +158,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         Assert.Equal("new.person@corp.test", user.Email);
         Assert.Equal(GroupLevels.User, user.GroupId);
         Assert.Equal("ldap", user.AuthSource);
-        Assert.Null(user.PasswordHash);
+        Assert.True(LocalPasswords.Verify(user, "Dir-pass-1", out _));
         Assert.True(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == "ldap" && l.Subject == "newperson", Cancel)));
         // New directory accounts get the remembered lifetime even without "remember".
         var session = await SessionOfAsync(user.Id);
@@ -167,11 +167,10 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
-    public async Task Directory_sign_ins_never_change_the_local_password_and_both_falls_back_to_it()
+    public async Task Directory_sign_ins_refresh_an_ordinary_users_local_password_so_both_survives_an_outage()
     {
         await UseLdapAsync(LdapSettings.Both);
         var user = await _fixture.AddUserAsync("dirsync", "Old-pass-1");
-        var hashBefore = user.PasswordHash;
         _fixture.Ldap.Accounts["dirsync@corp.test"] = "New-pass-2";
 
         using var viaDirectory = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "dirsync"), ("password", "New-pass-2"));
@@ -180,9 +179,49 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         using var oldPassword = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "dirsync"), ("password", "Old-pass-1"));
 
         Assert.Equal(HttpStatusCode.OK, viaDirectory.StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, whileDown.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, oldPassword.StatusCode);
-        Assert.Equal(hashBefore, (await _fixture.ReloadAsync(user.Id)).PasswordHash);
+        Assert.Equal(HttpStatusCode.OK, whileDown.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, oldPassword.StatusCode);
+        Assert.True(LocalPasswords.Verify(await _fixture.ReloadAsync(user.Id), "New-pass-2", out _));
+    }
+
+    [Fact]
+    public async Task A_name_linked_to_one_directory_account_never_signs_in_to_another()
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        var directory = new LdapSettings { Enabled = true, Mode = LdapSettings.Both, Hosts = ["ldaps://dc.corp.test"], BaseDn = "DC=corp,DC=test", UserSuffix = "@corp.test" };
+        var owner = await _fixture.AddUserAsync("link-owner", null);
+        var bystander = await _fixture.AddUserAsync("shared-name", "Bystander-pass-1");
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "ldap", Issuer = PasswordSignIn.DirectoryIssuer(directory), Subject = "shared-name", UserId = owner.Id, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+        _fixture.Ldap.Accounts["shared-name@corp.test"] = "Directory-pass-1";
+
+        using var response = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "shared-name"), ("password", "Directory-pass-1"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(bystander.PasswordHash, (await _fixture.ReloadAsync(bystander.Id)).PasswordHash);
+    }
+
+    [Fact]
+    public async Task Typing_an_admins_email_as_another_directory_user_does_not_reach_the_admin()
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        _fixture.Ldap.Accounts["jdoe@corp.test"] = "Jdoe-pass-1";
+        _fixture.Ldap.People["jdoe"] = new LdapPerson("john@corp.com", "John Doe", null);
+        using var first = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "jdoe"), ("password", "Jdoe-pass-1"));
+        await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Username == "jdoe").ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.Admin), Cancel));
+        // Someone else whose directory sign-in name happens to be the admin's email address.
+        _fixture.Ldap.Accounts["john@corp.com@corp.test"] = "Other-pass-1";
+
+        using var other = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "john@corp.com"), ("password", "Other-pass-1"));
+        using var owner = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "jdoe"), ("password", "Jdoe-pass-1"));
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, other.StatusCode);
+        Assert.Null(SigninFixture.FindCookie(other, AuthSetup.CookieName));
+        Assert.Equal(HttpStatusCode.OK, owner.StatusCode);
     }
 
     [Theory]
@@ -214,13 +253,18 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         _fixture.Ldap.Accounts["promoted@corp.test"] = "Dir-pass-1";
         using var first = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "promoted"), ("password", "Dir-pass-1"));
         await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Username == "promoted").ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.Admin), Cancel));
+        // The directory password changes; as an admin now, the local copy must not follow it.
+        _fixture.Ldap.Accounts["promoted@corp.test"] = "Dir-pass-2";
 
-        using var sameDirectory = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "promoted"), ("password", "Dir-pass-1"));
+        using var sameDirectory = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "promoted"), ("password", "Dir-pass-2"));
+        var admin = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.AsNoTracking().SingleAsync(u => u.Username == "promoted", Cancel));
         await _fixture.SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Mode = LdapSettings.External, Hosts = ["ldaps://rogue.example.test"], UserSuffix = "@corp.test" });
-        using var otherDirectory = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "promoted"), ("password", "Dir-pass-1"));
+        using var otherDirectory = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "promoted"), ("password", "Dir-pass-2"));
 
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         Assert.Equal(HttpStatusCode.OK, sameDirectory.StatusCode);
+        Assert.True(LocalPasswords.Verify(admin, "Dir-pass-1", out _));
+        Assert.False(LocalPasswords.Verify(admin, "Dir-pass-2", out _));
         Assert.Equal(HttpStatusCode.Unauthorized, otherDirectory.StatusCode);
     }
 
