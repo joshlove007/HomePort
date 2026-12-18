@@ -1,0 +1,142 @@
+@page "/admin/forward-auth"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Forward auth", Icon = Icons.Material.Filled.Security, Group = "Settings", Order = 30)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.Gate
+@inject HomePort.Web.Hosting.HomePortOptions Options
+
+<PageTitle>Forward auth · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Forward auth</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    A reverse proxy (nginx, Traefik, Caddy) can ask HomePort whether the browser behind a request may open an app.
+    See docs/forward-auth.md for proxy examples.
+</MudText>
+
+@if (_hosts is not null)
+{
+    <MudStack Spacing="4">
+        <MudCard Outlined="true">
+            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Endpoints</MudText></MudCardHeader>
+            <MudCardContent>
+                <MudText Class="mb-2"><code>/auth/check?group=4</code> answers 200, 401 when nobody is signed in (with an <code>X-HomePort-Signin</code> link to send them to), or 403 when they're signed in but their group isn't allowed. Add <code>&amp;redirect=1</code> to get a redirect instead of the 401.</MudText>
+                <MudText Class="mb-2"><code>/api/v2/auth/4</code> is the Organizr-compatible form for an existing nginx gate: 200 or 401.</MudText>
+                <MudText Class="mb-2">The group is the highest level allowed: 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, 998 anyone signed in, 999 everyone.</MudText>
+                <MudText Class="mud-text-secondary">
+                    Proxies HomePort trusts to forward client addresses and the original URL:
+                    <code>@string.Join(", ", Options.TrustedProxyNetworks.Count > 0 ? [.. Options.TrustedProxyNetworks] : HomePort.Web.Hosting.HomePortOptions.DefaultTrustedProxyNetworks)</code>.
+                    Sign-in links use <code>@(string.IsNullOrWhiteSpace(Options.PublicUrl) ? "the address the proxy called HomePort by (set HomePort__PublicUrl to fix it)" : Options.PublicUrl)</code>.
+                </MudText>
+            </MudCardContent>
+        </MudCard>
+
+        <MudCard Outlined="true">
+            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Protected hosts</MudText></MudCardHeader>
+            <MudCardContent>
+                <MudTextField T="string" Label="Hosts behind forward auth" @bind-Value="_hosts" Lines="4"
+                              HelperText="One per line or comma separated, for example sonarr.example.com or *.example.com. After signing in, people are only sent back to these hosts (and HomePort)." />
+            </MudCardContent>
+        </MudCard>
+
+        <MudCard Outlined="true">
+            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Organizr's Traefik mode</MudText></MudCardHeader>
+            <MudCardContent>
+                <MudSwitch T="bool" @bind-Value="_redirect" Color="Color.Primary" Label="Denials of /api/v2/auth carry a Location header to the portal" />
+                <MudTextField T="string" Label="Portal URL in that header (optional)" @bind-Value="_redirectUrl" HelperText="https://homepage.example.com; HomePort's own address when empty." />
+            </MudCardContent>
+        </MudCard>
+
+        <MudCard Outlined="true">
+            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Allow and deny lists</MudText></MudCardHeader>
+            <MudCardContent>
+                <MudTextField T="string" Label="Host names the lists may look up in DNS" @bind-Value="_resolvable" Lines="3"
+                              HelperText="Only if your proxy config puts host names (not addresses) in /api/v2/auth allow or deny lists, for example nas.example.com. Any other name in a list is never looked up and matches nobody. Answers are kept 5 minutes; when a lookup fails, a deny list denies and an allow list doesn't allow." />
+            </MudCardContent>
+        </MudCard>
+
+        <div>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+        </div>
+    </MudStack>
+}
+
+@code {
+    private string? _hosts;
+    private bool _redirect;
+    private string? _resolvable;
+    private string? _redirectUrl;
+    private bool _busy;
+
+    private protected override async Task LoadAsync()
+    {
+        var (gate, redirect) = await ReadAsync(async db =>
+        {
+            var settings = new SettingsStore(db, Time);
+            return (await settings.GetAsync<GateSettings>(GateSettings.Section), await settings.GetAsync<ForwardAuthRedirectSettings>(ForwardAuthRedirectSettings.Section));
+        });
+        _hosts = string.Join(Environment.NewLine, gate.Hosts);
+        _redirect = redirect.ForwardAuthRedirect;
+        _resolvable = string.Join(Environment.NewLine, gate.ResolvableHostNames);
+        _redirectUrl = redirect.ForwardAuthRedirectUrl;
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            await ChangeAsync((db, caller) => SaveSettingsAsync(db, caller, Time, _hosts, _redirect, _redirectUrl, _resolvable), "Saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// Saves the protected hosts, the redirect settings and the names lists may look up. Admins only: the hosts decide
+    /// where the sign-in page may send people, and the names make HomePort query DNS for callers. Runs inside
+    /// <see cref="AdminPage.ChangeAsync"/>, so <paramref name="caller"/> was just re-read.
+    /// </summary>
+    internal static async Task<AdminError?> SaveSettingsAsync(HomePortDb db, CurrentUser caller, TimeProvider time, string? hostsText, bool redirect, string? redirectUrl, string? resolvableText)
+    {
+        if (caller.GroupId != GroupLevels.Admin)
+        {
+            return AdminError.NotAuthorized;
+        }
+
+        var (hosts, invalid) = GateSettings.Parse(hostsText, wildcards: true, GateSettings.MaxHosts);
+        if (invalid is not null)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Not a host name: {invalid}");
+        }
+
+        var (resolvable, invalidName) = GateSettings.Parse(resolvableText, wildcards: false, GateSettings.MaxResolvableHostNames);
+        if (invalidName is not null)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Not a host name to look up: {invalidName}");
+        }
+
+        redirectUrl = redirectUrl?.Trim();
+        if (!string.IsNullOrEmpty(redirectUrl) &&
+            (!Uri.TryCreate(redirectUrl, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(url.UserInfo)))
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, "The portal URL must be an http(s) address.");
+        }
+
+        var settings = new SettingsStore(db, time);
+        var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
+        var redirectSettings = await settings.GetAsync<ForwardAuthRedirectSettings>(ForwardAuthRedirectSettings.Section);
+        gate.Hosts = hosts;
+        gate.ResolvableHostNames = resolvable;
+        redirectSettings.ForwardAuthRedirect = redirect;
+        redirectSettings.ForwardAuthRedirectUrl = redirectUrl ?? string.Empty;
+
+        AdminAudit.Add(db, caller, time, "gate.settings", $"Forward auth: {hosts.Count} protected host(s), redirect {(redirect ? "on" : "off")}, {resolvable.Count} list host name(s) to look up");
+        await settings.SaveAsync(GateSettings.Section, gate);
+        await settings.SaveAsync(ForwardAuthRedirectSettings.Section, redirectSettings);
+        return null;
+    }
+}

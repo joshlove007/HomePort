@@ -49,6 +49,10 @@ public static class KnownDivergences
     public static Divergence TrustedProxiesOnly { get; } = new(
         "§9.3", "auth-and-sso.md §9.3", "X-Forwarded-* only counts from trusted proxies. The harness calls HomePort from loopback, which is trusted.");
 
+    public static Divergence NoForwardAuthCookies { get; } = new(
+        "no-forward-auth-cookies", "compatibility.md §A.10", "Forward auth never sets a cookie: a stale session cookie makes the caller a guest but isn't deleted there.")
+    { IgnoredCookies = ["organizr_token_*"] };
+
     public static Divergence ServerSideRateLimit { get; } = new(
         "§9.4", "auth-and-sso.md §9.4", "Sign-in is rate limited on the server too; the 403 lockout contract stays.");
 

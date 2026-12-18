@@ -243,6 +243,7 @@ internal static class UserRules
         var sessions = db.Sessions.Where(s => s.UserId == userId && !s.Revoked && s.Id != keepSessionId);
         var count = await sessions.CountAsync(s => s.Expires > now, cancellationToken);
         await sessions.ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+        db.AccessChanged();
         if (transaction is not null)
         {
             await transaction.CommitAsync(cancellationToken);

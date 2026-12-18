@@ -113,15 +113,15 @@ public sealed class ForwardAuthCases(ParityEnvironment env)
     }
 
     [ParityFact]
-    public async Task Case23_garbage_cookie_is_a_guest_and_gets_deleted()
+    public async Task Case23_garbage_cookie_is_a_guest()
     {
         var cookie = $"organizr_token_{env.Install.Uuid}";
         var request = ParityRequest.Get("/api/v2/auth/999") with { Cookie = $"{cookie}=garbage" };
 
-        var result = await env.AssertSameAsync(request, Identity with { Divergences = [KnownDivergences.VerifiedSignatures] });
+        var result = await env.AssertSameAsync(request, Identity with { Divergences = [KnownDivergences.VerifiedSignatures, KnownDivergences.NoForwardAuthCookies] });
 
         Assert.Equal("Guest", result.HomePort.Header("X-Organizr-User"));
-        Assert.Contains(result.HomePort.Cookies, c => c.Name == cookie && c.IsDeletion(result.HomePort.Date));
+        Assert.Empty(result.HomePort.Cookies);
     }
 
     [ParityFact]
@@ -144,9 +144,10 @@ public sealed class ForwardAuthCases(ParityEnvironment env)
         var (homePortLogout, homePortAfter) = answers[env.HomePort.Name];
         var (forkLogout, forkAfter) = answers[env.Fork.Name];
         ParityAssert.Same(ParityRequest.Get("/api/v2/logout"), forkLogout, homePortLogout, ParityRules.Default);
-        ParityAssert.Same(ParityRequest.Get("/api/v2/auth/4"), forkAfter, homePortAfter, Identity);
+        ParityAssert.Same(ParityRequest.Get("/api/v2/auth/4"), forkAfter, homePortAfter, Identity with { Divergences = [KnownDivergences.NoForwardAuthCookies] });
         Assert.Equal(200, homePortLogout.Status);
         Assert.Equal(401, homePortAfter.Status);
+        Assert.Empty(homePortAfter.Cookies);
     }
 
     private static Dictionary<string, string> FromClient() => new() { ["X-Forwarded-For"] = ClientIp, ["X-Real-IP"] = ClientIp };
