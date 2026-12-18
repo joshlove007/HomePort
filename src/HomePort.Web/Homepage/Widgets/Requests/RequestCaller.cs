@@ -6,15 +6,19 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Homepage.Widgets.Requests;
 
-/// <summary>An account in Seerr or Ombi, as far as matching it to a HomePort user goes. <see cref="Key"/> is the app's id for it.</summary>
+/// <summary>
+/// An account in Seerr or Ombi, as far as matching it to a HomePort user goes. <see cref="Key"/> is the app's id for it.
+/// <see cref="Email"/> and <see cref="Names"/> must be values the app's own users can't set for themselves (else anyone
+/// could claim someone else's account): leave out whatever the app lets them edit.
+/// </summary>
 internal sealed record RequestAccount(string Key, string? Email, IReadOnlyList<string> Names);
 
 /// <summary>
 /// Who is asking the request widgets for something. Co-Admins and Admins (and the API key) manage requests and see
 /// everyone's; everybody else is only matched to their own account in the app by names HomePort vouches for
 /// (<see cref="User.IdentifiersTrusted"/>: set by the directory, the importer, an Admin or an identity provider),
-/// never by a name they typed in themselves. No trusted names means no account: such a caller sees no one's requests
-/// when the list is limited to their own and can't request.
+/// never by a name they typed in themselves, against names the app's users can't change either. No trusted names
+/// means no account: such a caller sees no one's requests when the list is limited to their own and can't request.
 /// </summary>
 internal sealed record RequestCaller(CurrentUser User, string? Username, string? Email)
 {

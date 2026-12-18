@@ -4,8 +4,22 @@ using static HomePort.Integrations.UntrustedJson;
 
 namespace HomePort.Integrations.Seerr;
 
-/// <summary>A Seerr account, as far as finding a HomePort user's account goes: its email and the names it signs in with.</summary>
-public sealed record SeerrUser(int Id, string? Email, string? DisplayName, IReadOnlyList<string> Names);
+/// <summary>
+/// A Seerr account, as far as finding a HomePort user's account goes. <see cref="Names"/> are only the names Seerr
+/// takes from the media server it signs the account in with (<c>plexUsername</c>, <c>jellyfinUsername</c>), never
+/// <c>username</c>, which every account can set for itself. <see cref="UserType"/> is Seerr's: 1 Plex, 2 local,
+/// 3 Jellyfin, 4 Emby.
+/// </summary>
+public sealed record SeerrUser(int Id, string? Email, string? DisplayName, int UserType, IReadOnlyList<string> Names)
+{
+    public const int PlexUser = 1;
+
+    /// <summary>
+    /// The email, when the account can't set it itself: Seerr only lets Plex accounts keep the address plex.tv gives
+    /// them; local, Jellyfin and Emby accounts can change theirs to anything not yet taken.
+    /// </summary>
+    public string? VerifiedEmail => UserType == PlexUser ? Email : null;
+}
 
 /// <summary>One media request. <see cref="Status"/> is Seerr's request status, <see cref="MediaStatus"/> the title's availability.</summary>
 public sealed record SeerrRequest(
@@ -66,11 +80,13 @@ public sealed partial class SeerrClient
         ParseRequest(await GetJsonAsync(caller, Invariant($"request/{id}"), cancellationToken));
 
     /// <summary>
-    /// Requests a title for <paramref name="userId"/> (null: the API key's own account). <paramref name="seasons"/> is
-    /// ignored for movies; for series an empty list means every season.
+    /// Requests a title acting as Seerr account <paramref name="actAs"/> (<c>X-API-User</c>), so Seerr applies that
+    /// account's permissions, quotas and auto-approval; null acts as the API key's own (admin) account. Seerr decides
+    /// whether a request starts approved from the account making the call, so the account is never named in the body.
+    /// <paramref name="seasons"/> is ignored for movies; for series an empty list means every season.
     /// </summary>
     public async Task CreateRequestAsync(
-        SeerrCaller caller, string mediaType, int tmdbId, IReadOnlyList<int>? seasons, bool is4k, int? userId, CancellationToken cancellationToken)
+        SeerrCaller caller, string mediaType, int tmdbId, IReadOnlyList<int>? seasons, bool is4k, int? actAs, CancellationToken cancellationToken)
     {
         var body = new Dictionary<string, object?> { ["mediaType"] = mediaType, ["mediaId"] = tmdbId, ["is4k"] = is4k };
         if (mediaType == "tv")
@@ -78,12 +94,7 @@ public sealed partial class SeerrClient
             body["seasons"] = seasons is { Count: > 0 } ? seasons : (object)"all";
         }
 
-        if (userId is { } user)
-        {
-            body["userId"] = user;
-        }
-
-        using var response = await SendAsync(caller, HttpMethod.Post, "request", body, cancellationToken);
+        using var response = await SendAsync(caller with { ActAsUserId = actAs }, HttpMethod.Post, "request", body, cancellationToken);
     }
 
     /// <summary>Approves or declines a pending request.</summary>
@@ -181,8 +192,8 @@ public sealed partial class SeerrClient
             return null;
         }
 
-        string[] names = [.. new[] { Text(node, "username", 200), Text(node, "plexUsername", 200), Text(node, "jellyfinUsername", 200) }.OfType<string>()];
-        return new SeerrUser(id, Text(node, "email", 320), Text(node, "displayName", 200), names);
+        string[] names = [.. new[] { Text(node, "plexUsername", 200), Text(node, "jellyfinUsername", 200) }.OfType<string>()];
+        return new SeerrUser(id, Text(node, "email", 320), Text(node, "displayName", 200), Int(node, "userType") ?? 0, names);
     }
 
     private static string? Year(string? date) => date is { Length: >= 4 } && date[..4].All(char.IsAsciiDigit) ? date[..4] : null;

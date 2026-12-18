@@ -12,6 +12,12 @@ public sealed record SeerrCaller(Uri BaseUrl, string? ClientIp = null, string? A
 {
     public SeerrCsrf Csrf { get; init; } = new();
 
+    /// <summary>
+    /// The Seerr account (its numeric id) an API-key call acts as, sent as <c>X-API-User</c>; Seerr then applies that
+    /// account's permissions, quotas and auto-approval. Null acts as Seerr's first (admin) account.
+    /// </summary>
+    public int? ActAsUserId { get; init; }
+
     public override string ToString() => $"SeerrCaller {{ BaseUrl = {BaseUrl} }}";
 }
 
@@ -218,6 +224,10 @@ public sealed partial class SeerrClient(HttpClient http)
             }
 
             request.Headers.TryAddWithoutValidation("X-Api-Key", caller.ApiKey);
+            if (caller.ActAsUserId is { } actAs)
+            {
+                request.Headers.TryAddWithoutValidation("X-API-User", actAs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
         }
 
         var csrf = caller.Csrf;

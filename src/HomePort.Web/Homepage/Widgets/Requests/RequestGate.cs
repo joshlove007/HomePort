@@ -92,9 +92,12 @@ internal static class RequestGate
         return parts.Length is > 0 and <= 100 && seasons.All(n => n >= 0) ? [.. seasons.Distinct()] : null;
     }
 
-    /// <summary>A search as typed: trimmed, 2 to <see cref="MaxQueryLength"/> characters without control characters; null otherwise.</summary>
+    /// <summary>
+    /// A search as typed: trimmed, 2 to <see cref="MaxQueryLength"/> characters without control characters and not only
+    /// dots (which an app that takes the search in its URL path would read as a path step); null otherwise.
+    /// </summary>
     public static string? Query(string? value) =>
-        value?.Trim() is { Length: >= 2 and <= MaxQueryLength } query && !query.Any(char.IsControl) ? query : null;
+        value?.Trim() is { Length: >= 2 and <= MaxQueryLength } query && !query.Any(char.IsControl) && !query.All(c => c == '.') ? query : null;
 
     /// <summary>The card's JSON body (<c>{"type", "id", "action"}</c>, at most 4 KB); empty when it isn't one.</summary>
     public static async Task<Dictionary<string, string?>> ReadBodyAsync(HttpRequest request)

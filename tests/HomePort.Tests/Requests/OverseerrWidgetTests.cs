@@ -60,11 +60,14 @@ public sealed class OverseerrWidgetTests : IDisposable
         }
     }
 
-    /// <summary>A signed-in client; with <paramref name="email"/>, an account whose identifiers HomePort vouches for.</summary>
-    private async Task<HttpClient> UserAsync(int groupId = GroupLevels.User, string? email = null)
+    /// <summary>
+    /// A signed-in client; with <paramref name="email"/> or <paramref name="username"/>, an account whose identifiers
+    /// HomePort vouches for.
+    /// </summary>
+    private async Task<HttpClient> UserAsync(int groupId = GroupLevels.User, string? email = null, string? username = null)
     {
-        var user = await _factory.AddUserAsync(CompatCalls.Unique("seerr"), groupId);
-        if (email is not null)
+        var user = await _factory.AddUserAsync(username ?? CompatCalls.Unique("seerr"), groupId);
+        if (email is not null || username is not null)
         {
             await _factory.UpdateAsync(async db =>
             {
@@ -242,7 +245,7 @@ public sealed class OverseerrWidgetTests : IDisposable
     [Fact]
     public async Task Ambiguous_accounts_are_no_match()
     {
-        _seerr.Users.Add(FakeSeerr.User(4, "other@example.test", "Another Alice", ("jellyfinUsername", "alice")));
+        _seerr.Users.Add(FakeSeerr.User(4, "other@example.test", "Another Alice", FakeSeerr.Jellyfin, ("jellyfinUsername", "alice")));
         await SetUpAsync(new OverseerrSettings { LimitUser = true });
         await using var scope = _factory.Services.CreateAsyncScope();
         var connection = OverseerrSource.Connect(scope.ServiceProvider, new SeerrSsoSettings { Url = FakeSeerr.BaseUrl }, FakeSeerr.ApiKey, new OverseerrSettings());
@@ -254,9 +257,33 @@ public sealed class OverseerrWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task Only_what_seerr_accounts_cant_set_themselves_matches()
+    {
+        // Local and Jellyfin accounts set their own email and username in Seerr: these claim Carol's address and name,
+        // and Alice's name, which must neither match them nor make Alice's real (Plex) account ambiguous.
+        _seerr.Users.Add(FakeSeerr.User(5, "carol@example.test", "Carol?", FakeSeerr.Local, ("username", "carol")));
+        _seerr.Users.Add(FakeSeerr.User(6, "dave@example.test", "Dave?", FakeSeerr.Jellyfin, ("username", "alice"), ("jellyfinUsername", "mallory")));
+        await SetUpAsync();
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var connection = OverseerrSource.Connect(scope.ServiceProvider, new SeerrSsoSettings { Url = FakeSeerr.BaseUrl }, FakeSeerr.ApiKey, new OverseerrSettings());
+        RequestCaller Caller(string name, string? email) => new(new CurrentUser(9, name, GroupLevels.User, null), name, email);
+
+        Assert.Null(await OverseerrSource.AccountAsync(connection, Caller("carol", "carol@example.test"), Cancel));
+        Assert.Null(await OverseerrSource.AccountAsync(connection, Caller("dave", "dave@example.test"), Cancel));
+        Assert.Equal(2, await OverseerrSource.AccountAsync(connection, Caller("alice", null), Cancel));
+        Assert.Equal(6, await OverseerrSource.AccountAsync(connection, Caller("mallory", null), Cancel));
+        Assert.Equal(3, await OverseerrSource.AccountAsync(connection, Caller("bob", "nobody@example.test"), Cancel));
+
+        using var carol = await UserAsync(email: "carol@example.test", username: "carol");
+        var request = await PostAsync(carol, OverseerrEndpoints.RequestPath, new { type = "movie", id = "400" });
+        Assert.Equal(HttpStatusCode.Forbidden, request.Status);
+        Assert.Empty(_seerr.Created);
+    }
+
+    [Fact]
     public async Task Searching_and_requesting_go_to_seerr_as_the_callers_own_account()
     {
-        await SetUpAsync(new OverseerrSettings { RequestGroupId = GroupLevels.User, TvDefault = "last" });
+        await SetUpAsync(new OverseerrSettings { RequestGroupId = GroupLevels.User, TvDefault = "last", Prefer4k = true });
         using var alice = await UserAsync(email: "alice@example.test");
 
         var (status, body) = await GetAsync(alice, OverseerrEndpoints.SearchPath + "?q=synthetic");
@@ -270,7 +297,13 @@ public sealed class OverseerrWidgetTests : IDisposable
         var movie = await PostAsync(alice, OverseerrEndpoints.RequestPath, new { type = "movie", id = "400" });
         Assert.Equal(HttpStatusCode.OK, movie.Status);
         var sent = JsonElement.Parse(_seerr.Bodies["POST /api/v1/request"]);
-        Assert.Equal(("movie", 400, 2, false), (sent.GetProperty("mediaType").GetString(), sent.GetProperty("mediaId").GetInt32(), sent.GetProperty("userId").GetInt32(), sent.GetProperty("is4k").GetBoolean()));
+        Assert.Equal(("movie", 400, false), (sent.GetProperty("mediaType").GetString(), sent.GetProperty("mediaId").GetInt32(), sent.GetProperty("is4k").GetBoolean()));
+        Assert.False(sent.TryGetProperty("userId", out _));
+        // Made as Alice's own account (X-API-User), so Seerr leaves it waiting for approval as it would for her.
+        Assert.Equal((2, 1), Assert.Single(_seerr.Created));
+        // Looking up accounts, titles and 4K servers stays the API key's own business.
+        Assert.Contains("GET /api/v1/service/radarr", _seerr.Calls);
+        Assert.Equal(["POST /api/v1/request"], _seerr.ActedAs);
 
         Assert.Equal(HttpStatusCode.OK, (await PostAsync(alice, OverseerrEndpoints.RequestPath, new { type = "tv", id = 200 })).Status);
         sent = JsonElement.Parse(_seerr.Bodies["POST /api/v1/request"]);
@@ -279,6 +312,18 @@ public sealed class OverseerrWidgetTests : IDisposable
         var again = await PostAsync(alice, OverseerrEndpoints.RequestPath, new { type = "movie", id = 999 });
         Assert.Equal(HttpStatusCode.Conflict, again.Status);
         Assert.Equal(2, (await _factory.AuditAsync("homepage.request.create")).Count);
+    }
+
+    [Fact]
+    public async Task Search_text_stays_in_the_query_string_and_dot_only_searches_are_refused()
+    {
+        await SetUpAsync();
+        using var alice = await UserAsync(email: "alice@example.test");
+
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(alice, OverseerrEndpoints.SearchPath + "?q=" + Uri.EscapeDataString("a/../b&x=1"))).Status);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await GetAsync(alice, OverseerrEndpoints.SearchPath + "?q=..")).Status);
+
+        Assert.Equal(["GET /api/v1/search?query=a%2F..%2Fb%26x%3D1&page=1"], _seerr.Calls.Where(c => c.Contains("search", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -314,6 +359,8 @@ public sealed class OverseerrWidgetTests : IDisposable
         result.AssertSuccess("Requested");
         var sent = JsonElement.Parse(_seerr.Bodies["POST /api/v1/request"]);
         Assert.False(sent.TryGetProperty("userId", out _));
+        Assert.Equal((FakeSeerr.AdminId, 2), Assert.Single(_seerr.Created));
+        Assert.Empty(_seerr.ActedAs);
         Assert.True(sent.GetProperty("is4k").GetBoolean());
         Assert.Equal([1, 2], sent.GetProperty("seasons").EnumerateArray().Select(s => s.GetInt32()));
         (await CompatCalls.PostAsync(coAdmin, ListPath + "/tv/200/x", new { })).AssertError(HttpStatusCode.UnprocessableEntity, "seasons is invalid");

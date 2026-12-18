@@ -16,9 +16,9 @@ internal static class OmbiSource
     /// <summary>Ombi lists every request in one answer, so this is larger than most widgets need.</summary>
     public const int MaxResponseBytes = 8 * 1024 * 1024;
 
-    public const string Unlinked = "Your HomePort account isn't linked to an Ombi account (same email or user name), so your requests can't be shown here.";
+    public const string Unlinked = "Your HomePort account isn't linked to an Ombi account with the same user name, so your requests can't be shown here.";
 
-    public const string CantRequest = "Your HomePort account isn't linked to an Ombi account (same email or user name), so you can't request from here.";
+    public const string CantRequest = "Your HomePort account isn't linked to an Ombi account with the same user name, so you can't request from here.";
 
     /// <summary>The saved settings and API key, read as one snapshot that has ended when this returns.</summary>
     public static Task<(OmbiSettings Settings, string? ApiKey)> ReadSavedAsync(IServiceProvider services, CancellationToken cancellationToken) =>
@@ -83,16 +83,20 @@ internal static class OmbiSource
         return (visible.Skip(skip).Take(take).ToList(), visible.Count, false);
     }
 
-    /// <summary>The caller's Ombi account, matched by the names HomePort vouches for; null when there's no single match.</summary>
+    /// <summary>
+    /// The caller's Ombi account, matched by the user name HomePort vouches for against Ombi's user name (which only an
+    /// Ombi admin or the media server sets). Never by email: Ombi lets every account change its own address. Null when
+    /// there's no single match.
+    /// </summary>
     public static async Task<OmbiUser?> AccountAsync(OmbiConnection connection, RequestCaller who, CancellationToken cancellationToken)
     {
-        if (who.Username is null && who.Email is null)
+        if (who.Username is null)
         {
             return null;
         }
 
         var users = await connection.Client.GetUsersAsync(connection.ApiKey, cancellationToken);
-        var match = who.Match(users.Select(u => new RequestAccount(u.UserName, u.Email, [u.UserName])));
+        var match = who.Match(users.Select(u => new RequestAccount(u.UserName, null, [u.UserName])));
         return match is null ? null : users.First(u => u.UserName == match.Key);
     }
 

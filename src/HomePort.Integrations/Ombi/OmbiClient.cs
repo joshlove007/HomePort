@@ -74,7 +74,7 @@ public sealed class OmbiClient(HttpClient http)
     public async Task<IReadOnlyList<OmbiSearchResult>> SearchAsync(string apiKey, string type, string query, CancellationToken cancellationToken)
     {
         var tv = type == "tv";
-        var node = await SendAsync(HttpMethod.Get, $"api/v1/Search/{Kind(type)}/{Uri.EscapeDataString(query)}", apiKey, null, null, cancellationToken);
+        var node = await SendAsync(HttpMethod.Get, $"api/v1/Search/{Kind(type)}/{PathSegment(query)}", apiKey, null, null, cancellationToken);
         return [.. Objects(node)
             .Select(result => Int(result, "id") is { } id && id > 0 && Text(result, "title", MaxTitle) is { } title
                 ? new OmbiSearchResult(tv ? "tv" : "movie", id, title, Year(Text(result, tv ? "firstAired" : "releaseDate", 40)), Bool(result, "requested"), Bool(result, "available"))
@@ -147,6 +147,17 @@ public sealed class OmbiClient(HttpClient http)
         value.Length > 0 && value.All(c => c is >= ' ' and < (char)127)
             ? value
             : throw new IntegrationException($"The Ombi {what} can't be sent in a header.");
+
+    /// <summary>
+    /// Search text as one path segment. <see cref="Uri.EscapeDataString"/> escapes <c>/</c> but not dots, and
+    /// <see cref="Uri"/> turns an escaped dot back into a dot, so a segment of only dots would still be a path step
+    /// (<c>..</c> would turn <c>Search/movie/..</c> into <c>Search/</c>). Text of nothing but dots (or nothing) isn't
+    /// sent at all; anything else stays inside the one segment.
+    /// </summary>
+    internal static string PathSegment(string text) =>
+        text.Trim().Length > 0 && !text.Trim().All(c => c == '.')
+            ? Uri.EscapeDataString(text)
+            : throw new IntegrationException("That search can't be sent to Ombi.");
 
     private static string Kind(string type) => type == "tv" ? "tv" : "movie";
 

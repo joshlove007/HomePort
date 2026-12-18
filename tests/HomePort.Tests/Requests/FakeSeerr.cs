@@ -23,6 +23,19 @@ internal sealed class FakeSeerr : HttpMessageHandler
 
     public Dictionary<string, string> Bodies { get; } = [];
 
+    public const int Plex = 1;
+    public const int Local = 2;
+    public const int Jellyfin = 3;
+
+    /// <summary>Seerr's first account, the one an API-key call acts as without <c>X-API-User</c>; only it auto-approves here.</summary>
+    public const int AdminId = 1;
+
+    /// <summary>Each request made: the account the call acted as and the status Seerr gave it (1 pending, 2 approved).</summary>
+    public List<(int ActingUser, int Status)> Created { get; } = [];
+
+    /// <summary>The calls (method and path) that carried <c>X-API-User</c>.</summary>
+    public List<string> ActedAs { get; } = [];
+
     public bool Down { get; set; }
 
     public bool Stall { get; set; }
@@ -36,9 +49,9 @@ internal sealed class FakeSeerr : HttpMessageHandler
 
     public JsonArray Users { get; set; } =
     [
-        User(1, "owner@example.test", "Owner Person", ("username", "owner")),
-        User(2, "alice@example.test", "Alice A", ("plexUsername", "alice")),
-        User(3, "bob@example.test", "Bob B", ("jellyfinUsername", "bob")),
+        User(1, "owner@example.test", "Owner Person", Plex, ("plexUsername", "owner")),
+        User(2, "alice@example.test", "Alice A", Plex, ("plexUsername", "alice")),
+        User(3, "bob@example.test", "Bob B", Jellyfin, ("jellyfinUsername", "bob")),
     ];
 
     public JsonArray RequestList { get; set; } =
@@ -73,6 +86,10 @@ internal sealed class FakeSeerr : HttpMessageHandler
         lock (Calls)
         {
             Calls.Add($"{request.Method} {request.RequestUri.PathAndQuery}");
+            if (request.Headers.Contains("X-API-User"))
+            {
+                ActedAs.Add($"{request.Method} {path}");
+            }
         }
 
         if (request.Content is not null)
@@ -105,9 +122,7 @@ internal sealed class FakeSeerr : HttpMessageHandler
         {
             ("GET", ["request"]) => Json(RawRequests ?? ListBody(query)),
             ("GET", ["request", var id]) => Find(id) is { } found ? Json(found.ToJsonString()) : NotFound(),
-            ("POST", ["request"]) => Bodies["POST /api/v1/request"].Contains("\"mediaId\":999", StringComparison.Ordinal)
-                ? new HttpResponseMessage(HttpStatusCode.Conflict)
-                : Json("""{"id":99,"status":1}""", HttpStatusCode.Created),
+            ("POST", ["request"]) => Create(request),
             ("POST", ["request", var id, "approve" or "decline"]) => Find(id) is not null ? Json("{}") : NotFound(),
             ("DELETE", ["request", var id]) => Find(id) is not null ? new HttpResponseMessage(HttpStatusCode.NoContent) : NotFound(),
             ("POST", ["media", _, _]) => Json("{}"),
@@ -123,6 +138,32 @@ internal sealed class FakeSeerr : HttpMessageHandler
             ("GET", ["service", _]) => Json(Has4k ? """[{"id":0,"is4k":false},{"id":1,"is4k":true}]""" : """[{"id":0,"is4k":false}]"""),
             _ => NotFound(),
         };
+    }
+
+    /// <summary>
+    /// Like Seerr: the call acts as <c>X-API-User</c> (else the first account), and whether the request starts approved
+    /// depends on that acting account, never on a <c>userId</c> in the body.
+    /// </summary>
+    private HttpResponseMessage Create(HttpRequestMessage request)
+    {
+        if (Bodies["POST /api/v1/request"].Contains("\"mediaId\":999", StringComparison.Ordinal))
+        {
+            return new HttpResponseMessage(HttpStatusCode.Conflict);
+        }
+
+        var actor = request.Headers.TryGetValues("X-API-User", out var users) ? int.Parse(users.Single(), System.Globalization.CultureInfo.InvariantCulture) : AdminId;
+        if (!Users.Any(u => (int)u!["id"]! == actor))
+        {
+            return new HttpResponseMessage(HttpStatusCode.Forbidden);
+        }
+
+        var status = actor == AdminId ? 2 : 1;
+        lock (Calls)
+        {
+            Created.Add((actor, status));
+        }
+
+        return Json($$"""{"id":99,"status":{{status}}}""", HttpStatusCode.Created);
     }
 
     private string ListBody(System.Collections.Specialized.NameValueCollection query)
@@ -155,9 +196,9 @@ internal sealed class FakeSeerr : HttpMessageHandler
         _ => NotFound(),
     };
 
-    public static JsonObject User(int id, string email, string displayName, params (string Field, string Value)[] names)
+    public static JsonObject User(int id, string email, string displayName, int userType, params (string Field, string Value)[] names)
     {
-        var user = new JsonObject { ["id"] = id, ["email"] = email, ["displayName"] = displayName, ["plexToken"] = "synthetic-plex-token-of-" + id };
+        var user = new JsonObject { ["id"] = id, ["email"] = email, ["displayName"] = displayName, ["userType"] = userType, ["plexToken"] = "synthetic-plex-token-of-" + id };
         foreach (var (field, value) in names)
         {
             user[field] = value;
@@ -176,9 +217,9 @@ internal sealed class FakeSeerr : HttpMessageHandler
         ["media"] = new JsonObject { ["id"] = mediaId, ["tmdbId"] = tmdbId, ["mediaType"] = type, ["status"] = mediaStatus },
         ["requestedBy"] = requestedBy switch
         {
-            1 => User(1, "owner@example.test", "Owner Person", ("username", "owner")),
-            2 => User(2, "alice@example.test", "Alice A", ("plexUsername", "alice")),
-            _ => User(3, "bob@example.test", "Bob B", ("jellyfinUsername", "bob")),
+            1 => User(1, "owner@example.test", "Owner Person", Plex, ("plexUsername", "owner")),
+            2 => User(2, "alice@example.test", "Alice A", Plex, ("plexUsername", "alice")),
+            _ => User(3, "bob@example.test", "Bob B", Jellyfin, ("jellyfinUsername", "bob")),
         },
         ["seasons"] = type == "tv" ? new JsonArray(new JsonObject { ["seasonNumber"] = 1 }) : new JsonArray(),
     };

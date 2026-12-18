@@ -61,10 +61,11 @@ public sealed class OmbiWidgetTests : IDisposable
         }
     }
 
-    private async Task<(HttpClient Client, CurrentUser Caller)> UserAsync(int groupId = GroupLevels.User, string? email = null)
+    /// <summary>A signed-in client and caller; with <paramref name="username"/>, an account whose identifiers HomePort vouches for.</summary>
+    private async Task<(HttpClient Client, CurrentUser Caller)> UserAsync(int groupId = GroupLevels.User, string? username = null, string? email = null)
     {
-        var user = await _factory.AddUserAsync(CompatCalls.Unique("ombi"), groupId);
-        if (email is not null)
+        var user = await _factory.AddUserAsync(username ?? CompatCalls.Unique("ombi"), groupId);
+        if (username is not null)
         {
             await _factory.UpdateAsync(async db =>
             {
@@ -142,7 +143,7 @@ public sealed class OmbiWidgetTests : IDisposable
     public async Task A_limited_list_shows_only_the_callers_own_requests_and_fails_closed()
     {
         await SetUpAsync(Settings(s => s.LimitUser = true));
-        var (alice, _) = await UserAsync(email: "alice@example.test");
+        var (alice, _) = await UserAsync(username: "alice");
         var (stranger, _) = await UserAsync();
         using (alice)
         using (stranger)
@@ -161,7 +162,7 @@ public sealed class OmbiWidgetTests : IDisposable
     public async Task Requests_are_made_as_the_callers_ombi_account()
     {
         await SetUpAsync(Settings(s => s.TvDefault = "first"));
-        var (alice, _) = await UserAsync(email: "alice@example.test");
+        var (alice, _) = await UserAsync(username: "alice");
         var (stranger, _) = await UserAsync();
         using (alice)
         using (stranger)
@@ -190,10 +191,56 @@ public sealed class OmbiWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task An_email_an_ombi_account_set_itself_never_matches()
+    {
+        // Ombi lets an account change its own email: Mallory set Carol's, which must not make it Carol's account.
+        _ombi.Users.Add(new System.Text.Json.Nodes.JsonObject { ["id"] = "u3", ["userName"] = "mallory", ["emailAddress"] = "carol@example.test" });
+        await SetUpAsync(Settings(s => s.LimitUser = true));
+        var (carol, _) = await UserAsync(username: "carol", email: "carol@example.test");
+        using (carol)
+        {
+            var (_, body) = await GetAsync(carol, DataPath);
+            Assert.Equal(OmbiSource.Unlinked, JsonElement.Parse(body).GetProperty("notice").GetString());
+            Assert.Equal(HttpStatusCode.Forbidden, (await OverseerrWidgetTests.PostAsync(carol, OmbiEndpoints.RequestPath, new { type = "movie", id = "400" })).Status);
+            Assert.Empty(_ombi.Changes);
+        }
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData(" . ")]
+    public async Task Dot_only_searches_never_become_path_steps(string query)
+    {
+        await SetUpAsync();
+        var (alice, _) = await UserAsync(username: "alice");
+        using (alice)
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, (await GetAsync(alice, OmbiEndpoints.SearchPath + "?q=" + Uri.EscapeDataString(query))).Status);
+        }
+
+        using var http = new HttpClient(_ombi, disposeHandler: false) { BaseAddress = new Uri(FakeOmbi.BaseUrl + "/") };
+        await Assert.ThrowsAsync<HomePort.Integrations.IntegrationException>(() => new OmbiClient(http).SearchAsync(FakeOmbi.ApiKey, "movie", query, Cancel));
+        Assert.DoesNotContain(_ombi.Calls, c => c.Contains("Search", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Dots_in_a_search_stay_inside_one_path_segment()
+    {
+        await SetUpAsync();
+        var (alice, _) = await UserAsync(username: "alice");
+        using (alice)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await GetAsync(alice, OmbiEndpoints.SearchPath + "?q=" + Uri.EscapeDataString("../x.y"))).Status);
+        }
+
+        Assert.Equal(["GET /api/v1/Search/movie/..%2Fx.y", "GET /api/v1/Search/tv/..%2Fx.y"], _ombi.Calls.Where(c => c.Contains("Search", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task Co_admins_manage_movie_and_series_requests_through_ombis_own_calls()
     {
         await SetUpAsync();
-        var (user, _) = await UserAsync(email: "alice@example.test");
+        var (user, _) = await UserAsync(username: "alice");
         var (coAdmin, _) = await UserAsync(GroupLevels.CoAdmin);
         using (user)
         using (coAdmin)

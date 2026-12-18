@@ -26,9 +26,9 @@ internal static class OverseerrSource
     /// <summary>The most Seerr accounts read to find a caller's own.</summary>
     public const int MaxUsers = 1000;
 
-    public const string Unlinked = "Your HomePort account isn't linked to a Seerr account (same email or user name), so your requests can't be shown here.";
+    public const string Unlinked = "Your HomePort account isn't linked to a Seerr account (same Plex email, or Plex or Jellyfin user name), so your requests can't be shown here.";
 
-    public const string CantRequest = "Your HomePort account isn't linked to a Seerr account (same email or user name), so you can't request from here.";
+    public const string CantRequest = "Your HomePort account isn't linked to a Seerr account (same Plex email, or Plex or Jellyfin user name), so you can't request from here.";
 
     /// <summary>The saved connection, API key and options, read as one snapshot that has ended when this returns.</summary>
     public static Task<(SeerrSsoSettings Sso, string? ApiKey, OverseerrSettings Options)> ReadSavedAsync(IServiceProvider services, CancellationToken cancellationToken) =>
@@ -96,7 +96,11 @@ internal static class OverseerrSource
         return (requests, own is null ? page.Total : requests.Count, false);
     }
 
-    /// <summary>The caller's Seerr account id, matched by the names HomePort vouches for; null when there's no single match.</summary>
+    /// <summary>
+    /// The caller's Seerr account id, matched by the names HomePort vouches for against what the account can't set
+    /// itself: a Plex account's email, and the Plex or Jellyfin user name Seerr signs it in with (never Seerr's own
+    /// <c>username</c>). Null when there's no single match.
+    /// </summary>
     public static async Task<int?> AccountAsync(OverseerrConnection connection, RequestCaller who, CancellationToken cancellationToken)
     {
         if (who.Username is null && who.Email is null)
@@ -105,7 +109,7 @@ internal static class OverseerrSource
         }
 
         var users = await connection.Client.GetUsersAsync(connection.Caller, MaxUsers, cancellationToken);
-        var accounts = users.Select(u => new RequestAccount(u.Id.ToString(CultureInfo.InvariantCulture), u.Email, u.Names));
+        var accounts = users.Select(u => new RequestAccount(u.Id.ToString(CultureInfo.InvariantCulture), u.VerifiedEmail, u.Names));
         return who.Match(accounts) is { } match ? int.Parse(match.Key, CultureInfo.InvariantCulture) : null;
     }
 
