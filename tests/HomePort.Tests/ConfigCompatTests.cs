@@ -429,6 +429,86 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
         Assert.True(config.GetProperty("unifiDisableCertCheck").GetBoolean());
     }
     [Fact]
+    public async Task Whole_numbers_stay_whole_numbers_so_flags_sent_as_1_read_true()
+    {
+        using var client = await SignedInAsync(GroupLevels.Admin);
+
+        (await PutAsync(client, "/api/v2/config", new { ssoOmbi = 1 })).AssertSuccess("Config items updated");
+        var launch = (await GetAsync(client, "/api/v2/launch")).Data;
+
+        Assert.IsType<long>(SettingsMap.Scalar(JsonNode.Parse("1")));
+        Assert.IsType<double>(SettingsMap.Scalar(JsonNode.Parse("1.5")));
+        Assert.True(launch.GetProperty("settings").GetProperty("sso").GetProperty("ombi").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Imported_raw_values_saved_back_unchanged_write_nothing()
+    {
+        using var factory = new HomePortFactory();
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        await factory.UpdateAsync(async db =>
+        {
+            // As the importer keeps them: verbatim, not normalised the way a PUT would.
+            db.Settings.Add(new SettingsSection
+            {
+                Name = SettingsMap.UnmappedSection,
+                Json = """{"dbLocation":"data\\db","ssoOmbi":"true","nothing":null,"homepageOrderSonarr":"7"}""",
+            });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await AssertSaveBackChangesNothingAsync(factory, client);
+    }
+
+    [Fact]
+    public async Task Sending_the_stored_secret_again_writes_nothing()
+    {
+        using var client = _factory.AnonymousClient();
+        var apiKey = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(Cancel));
+        var rotation = new { oidcSynologyClientSecret = "synthetic-same-secret", oidcSynologyClientSecretExpires = "2028-02-29" };
+        (await PutWithKeyAsync(client, apiKey, rotation)).AssertSuccess("Config items updated");
+        var row = await _factory.QueryAsync(db => db.Secrets.AsNoTracking().SingleAsync(s => s.Name == "oidc.synology.clientSecret", Cancel));
+        var audits = (await _factory.AuditAsync("config.update")).Count;
+
+        (await PutWithKeyAsync(client, apiKey, rotation)).AssertSuccess("Config items updated");
+
+        var again = await _factory.QueryAsync(db => db.Secrets.AsNoTracking().SingleAsync(s => s.Name == "oidc.synology.clientSecret", Cancel));
+        Assert.Equal((row.ProtectedValue, row.Updated), (again.ProtectedValue, again.Updated));
+        Assert.Equal(audits, (await _factory.AuditAsync("config.update")).Count);
+    }
+
+    [Fact]
+    public async Task A_default_group_left_unset_stays_distinct_from_an_explicit_group()
+    {
+        using var factory = new HomePortFactory();
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        async Task<int?> StoredAsync()
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            return (await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcSettings>(OidcSettings.Section, Cancel)).DefaultGroupId;
+        }
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(OidcSettings.Section, new OidcSettings { DefaultGroupId = null }, Cancel);
+        }
+
+        // null ("the group flagged default") reads empty, and survives a save-back.
+        Assert.Equal(string.Empty, (await GetAsync(client, "/api/v2/config/oidcDefaultGroupId")).Data.GetString());
+        await AssertSaveBackChangesNothingAsync(factory, client);
+        Assert.Null(await StoredAsync());
+
+        // An explicit 4 is stored as 4, though 4 is also the class's default.
+        (await PutAsync(client, "/api/v2/config", new { oidcDefaultGroupId = "4" })).AssertSuccess("Config items updated");
+        Assert.Equal(GroupLevels.User, await StoredAsync());
+        Assert.Equal(4, (await GetAsync(client, "/api/v2/config/oidcDefaultGroupId")).Data.GetInt32());
+
+        (await PutAsync(client, "/api/v2/config", new { oidcDefaultGroupId = "" })).AssertSuccess("Config items updated");
+        Assert.Null(await StoredAsync());
+        Assert.Equal(string.Empty, (await GetAsync(client, "/api/v2/config/oidcDefaultGroupId")).Data.GetString());
+    }
+
+    [Fact]
     public void Every_mapped_default_survives_a_round_trip_through_the_map()
     {
         foreach (var rule in SettingsMap.Settings.Where(r => r.Default is not null))

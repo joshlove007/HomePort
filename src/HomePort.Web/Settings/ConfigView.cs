@@ -32,9 +32,9 @@ internal static class ConfigView
 
         foreach (var rule in SettingsMap.Settings)
         {
-            if (Effective(rule, SectionOf(sections, rule.Section)) is { } value)
+            if (ConfigValue(rule, SectionOf(sections, rule.Section)) is { } value)
             {
-                config[rule.Key] = SettingsMap.ToConfigValue(rule, value);
+                config[rule.Key] = value;
             }
         }
 
@@ -49,10 +49,24 @@ internal static class ConfigView
     }
 
     /// <summary>
+    /// <paramref name="rule"/>'s key as the config reads it, or null when it's left out. A number the settings class keeps
+    /// nullable reads empty while it's null ("not set", for example <c>oidcDefaultGroupId</c>: the group flagged default).
+    /// </summary>
+    internal static JsonNode? ConfigValue(SettingRule rule, JsonObject section)
+    {
+        if (TypedDefaults.IsNullableNumber(rule.Section, rule.Property) && section.TryGetPropertyValue(rule.Property, out var stored) && stored is null)
+        {
+            return string.Empty;
+        }
+
+        return Effective(rule, section) is { } value ? SettingsMap.ToConfigValue(rule, value) : null;
+    }
+
+    /// <summary>
     /// What HomePort runs with for <paramref name="rule"/>, in stored form: the saved property, else the typed settings
     /// class's default (<see cref="TypedDefaults"/>), else Organizr's default; null when there's none (the key is left out).
     /// </summary>
-    internal static JsonNode? Effective(SettingRule rule, JsonObject section)
+    private static JsonNode? Effective(SettingRule rule, JsonObject section)
     {
         if (section.TryGetPropertyValue(rule.Property, out var stored))
         {

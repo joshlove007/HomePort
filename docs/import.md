@@ -429,8 +429,9 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
 - **Every secret reads `***Secure***`** when one is stored and empty when not. Organizr returns its ciphertext and
   API tokens in clear; HomePort never sends a secret back (a deliberate divergence).
 - `PUT /api/v2/config` writes each key where the tables above say. `***Secure***` leaves a secret as it is and `""`
-  clears it, so a script can read the config and save it back; a key sent back at the value it reads isn't written at all, so a
-  read-then-save changes nothing. Password keys go to the secret store as sent; they are
+  clears it, so a script can read the config and save it back; a key sent back at the value it reads (or a secret sent again as stored) isn't written at all, so a
+  read-then-save changes nothing. A number HomePort keeps unset reads empty and is unset again by sending `""`:
+  `oidcDefaultGroupId` empty means "the group flagged default". Password keys go to the secret store as sent; they are
   never encrypted Organizr's way. Any other key goes to the unmapped bag, or to the secret store as `unmapped.<key>`
   (the whole value, as JSON when it's an object) when its name looks like a secret, when anything inside its value
   does, or when it's kept there already; it's never in both. A bag value with a secret-looking property inside reads

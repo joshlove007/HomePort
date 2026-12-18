@@ -27,6 +27,7 @@ internal sealed class LaunchConfig(IReadOnlyDictionary<string, JsonNode?> values
     {
         bool flag => flag,
         long number => number != 0,
+        double number => number != 0,
         string text => text.Trim() is "1" or "true" or "on" or "yes",
         _ => false,
     };

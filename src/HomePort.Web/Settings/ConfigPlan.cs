@@ -15,7 +15,7 @@ namespace HomePort.Web.Settings;
 /// </summary>
 internal sealed class ConfigPlan
 {
-    private readonly List<(SettingRule Rule, JsonNode Value)> _settings = [];
+    private readonly List<(SettingRule Rule, JsonNode? Value)> _settings = [];
     private readonly List<(string Key, string Name, string Value)> _secrets = [];
     private readonly Dictionary<WidgetRule, WidgetChange> _widgets = [];
     private readonly Dictionary<string, JsonNode?> _unmapped = new(StringComparer.Ordinal);
@@ -106,6 +106,13 @@ internal sealed class ConfigPlan
 
     private AdminError? AddSetting(SettingRule rule, JsonNode? value)
     {
+        // A nullable number sent empty means "not set" (null), which isn't the same as its default.
+        if (TypedDefaults.IsNullableNumber(rule.Section, rule.Property) && ConfigUpdate.Text(value).Trim().Length == 0)
+        {
+            _settings.Add((rule, null));
+            return null;
+        }
+
         var setting = SettingsMap.ToSetting(rule, ConfigUpdate.Raw(value), out var valid);
         if (!valid || (setting is JsonObject mappings && !GroupMappings(mappings)))
         {
@@ -253,9 +260,9 @@ internal sealed class ConfigPlan
 
         foreach (var (rule, value) in _settings)
         {
-            // Compared as the config reads, so null and "" (or 7 and "7") count as the same value.
-            var current = ConfigView.Effective(rule, Section(rule.Section));
-            if (current is null || !Same(SettingsMap.ToConfigValue(rule, current), SettingsMap.ToConfigValue(rule, value)))
+            // Compared as the config reads, so "" and a null text (or 7 and "7") count as the same value.
+            var current = ConfigView.ConfigValue(rule, Section(rule.Section));
+            if (!Same(current, value is null ? string.Empty : SettingsMap.ToConfigValue(rule, value)))
             {
                 Change(rule.Section)[rule.Property] = value;
                 Changed.Add(rule.Key);
@@ -307,6 +314,10 @@ internal sealed class ConfigPlan
                     Changed.Add(key);
                 }
             }
+            else if (bag.TryGetPropertyValue(key, out var existing) && JsonNode.DeepEquals(existing, value))
+            {
+                // Sent back exactly as stored (an imported "true" or "data\\db" included): nothing to normalise or write.
+            }
             else if (Unmapped(key, value) is var normalised && !Same(ConfigView.Unmapped(key, bag), normalised))
             {
                 Change(SettingsMap.UnmappedSection)[key] = normalised;
@@ -331,8 +342,11 @@ internal sealed class ConfigPlan
         await db.SaveChangesAsync(cancellationToken);
         foreach (var (key, name, value) in secretChanges)
         {
-            // Clearing a secret that isn't there changes nothing.
-            if (value.Length > 0 || storedSecrets.Contains(name))
+            // Clearing a secret that isn't there, or sending the one stored, changes nothing (no re-encryption, no audit).
+            var unchanged = storedSecrets.Contains(name)
+                ? value.Length > 0 && await secrets.GetAsync(name, cancellationToken) == value
+                : value.Length == 0;
+            if (!unchanged)
             {
                 await secrets.ApplyAsync(name, value, cancellationToken);
                 Changed.Add(key);
