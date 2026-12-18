@@ -1,0 +1,186 @@
+using System.Net;
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using Microsoft.Extensions.DependencyInjection;
+using static HomePort.Tests.CompatCalls;
+
+namespace HomePort.Tests;
+
+public sealed class LaunchCompatTests : IClassFixture<HomePortFactory>
+{
+    private readonly HomePortFactory _factory;
+
+    public LaunchCompatTests(HomePortFactory factory) => _factory = factory;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private async Task<Tab> AddTabAsync(string name, int groupId, int order, string url = "https://app.example.test")
+    {
+        var tab = new Tab { Name = name, Url = url, Image = "dashboard-icons::plex", Enabled = true, GroupId = groupId, Order = order };
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Cancel);
+        });
+        return tab;
+    }
+
+    private async Task<T> WithScopeAsync<T>(Func<IServiceProvider, Task<T>> action)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        return await action(scope.ServiceProvider);
+    }
+
+    private static List<string> TabNames(JsonElement data) => [.. data.GetProperty("tabs").EnumerateArray().Select(t => t.GetProperty("name").GetString()!)];
+
+    [Fact]
+    public async Task Ping_status_and_the_root_redirect()
+    {
+        using var client = _factory.AnonymousClient();
+        await _factory.AddUserAsync(Unique("someone"), GroupLevels.User);
+
+        var ping = await GetAsync(client, "/api/v2/ping");
+        var status = await GetAsync(client, "/api/v2/status");
+        using var root = await client.GetAsync(new Uri("/api/v2", UriKind.Relative), Cancel);
+        using var rootSlash = await client.GetAsync(new Uri("/api/v2/", UriKind.Relative), Cancel);
+
+        ping.AssertSuccess(null);
+        Assert.Equal("pong", ping.Data.GetString());
+        status.AssertSuccess(null);
+        Assert.Equal("launch", status.Data.GetProperty("action").GetString());
+        Assert.False(status.Data.TryGetProperty("php", out _));
+        foreach (var response in new[] { root, rootSlash })
+        {
+            Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+            Assert.Equal("/api/v2/status", response.Headers.Location?.OriginalString);
+        }
+    }
+
+    [Fact]
+    public async Task Before_any_account_exists_status_asks_for_the_wizard()
+    {
+        using var factory = new HomePortFactory();
+        using var client = factory.AnonymousClient();
+
+        var status = await GetAsync(client, "/api/v2/status");
+        var launch = await GetAsync(client, "/api/v2/launch");
+
+        Assert.Equal("wizard", status.Data.GetProperty("action").GetString());
+        Assert.Equal(JsonValueKind.False, launch.Data.GetProperty("tabs").ValueKind);
+        Assert.Equal("wizard", launch.Data.GetProperty("status").GetProperty("status").GetString());
+    }
+
+    [Fact]
+    public async Task Launch_shows_each_caller_only_their_tabs_with_url_variables()
+    {
+        var prefix = Unique("L");
+        var everyone = await AddTabAsync(prefix + "-everyone", GroupLevels.Guest, 1);
+        var users = await AddTabAsync(prefix + "-users", GroupLevels.User, 2, "https://{domain}/u/{username_lower}?g={group_id}");
+        var admins = await AddTabAsync(prefix + "-admins", GroupLevels.CoAdmin, 3);
+        var username = Unique("Alice");
+        using var alice = await _factory.SignedInClientAsync(await _factory.AddUserAsync(username, GroupLevels.User));
+        using var guest = _factory.AnonymousClient();
+
+        var asAlice = await GetAsync(alice, "/api/v2/launch");
+        var asGuest = await GetAsync(guest, "/api/v2/launch");
+
+        asAlice.AssertSuccess(null);
+        // unsortedTabs "top" (the default) sends the highest order first.
+        Assert.Equal([users.Name, everyone.Name], TabNames(asAlice.Data).Where(n => n.StartsWith(prefix, StringComparison.Ordinal)));
+        Assert.Equal([everyone.Name], TabNames(asGuest.Data).Where(n => n.StartsWith(prefix, StringComparison.Ordinal)));
+        Assert.DoesNotContain(admins.Name, TabNames(asAlice.Data));
+        var aliceTab = asAlice.Data.GetProperty("tabs").EnumerateArray().Single(t => t.GetProperty("name").GetString() == users.Name);
+        Assert.Equal($"https://localhost/u/{username.ToLowerInvariant()}?g=4", aliceTab.GetProperty("url").GetString());
+
+        Assert.Equal(4, asAlice.Data.GetProperty("user").GetProperty("groupID").GetInt32());
+        Assert.Equal(username, asAlice.Data.GetProperty("user").GetProperty("username").GetString());
+        Assert.Equal(GroupLevels.Guest, asGuest.Data.GetProperty("user").GetProperty("groupID").GetInt32());
+        Assert.Equal(JsonValueKind.Array, asGuest.Data.GetProperty("categories").ValueKind);
+        foreach (var member in new[] { "branch", "theme", "style", "version", "settings", "plugins", "appearance", "status", "sso", "warnings" })
+        {
+            Assert.True(asGuest.Data.TryGetProperty(member, out _), member);
+        }
+
+        Assert.False(asGuest.Data.GetProperty("status").TryGetProperty("userConfigPath", out _));
+    }
+
+    [Fact]
+    public async Task Unsorted_tabs_at_the_bottom_come_lowest_order_first()
+    {
+        var prefix = Unique("B");
+        var first = await AddTabAsync(prefix + "-1", GroupLevels.Guest, 10);
+        var second = await AddTabAsync(prefix + "-2", GroupLevels.Guest, 20);
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        using var guest = _factory.AnonymousClient();
+
+        (await PutAsync(admin, "/api/v2/config", new { unsortedTabs = "bottom" })).AssertSuccess("Config items updated");
+        var bottom = TabNames((await GetAsync(guest, "/api/v2/launch")).Data);
+        (await PutAsync(admin, "/api/v2/config", new { unsortedTabs = "top" })).AssertSuccess("Config items updated");
+
+        Assert.Equal([first.Name, second.Name], bottom.Where(n => n.StartsWith(prefix, StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Only_admins_learn_when_client_secrets_expire()
+    {
+        await WithScopeAsync(async s =>
+        {
+            await s.GetRequiredService<SettingsStore>().SaveAsync("oidc.entra", new OidcProviderSettings { Enabled = true, ClientId = "synthetic-client", ClientSecretExpires = "2030-05-01" }, Cancel);
+            return true;
+        });
+        using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("co"), GroupLevels.CoAdmin));
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("user"), GroupLevels.User));
+
+        var forCoAdmin = (await GetAsync(coAdmin, "/api/v2/launch")).Data.GetProperty("settings").GetProperty("misc").GetProperty("oidcSecretExpiry");
+        var forUser = (await GetAsync(user, "/api/v2/launch")).Data.GetProperty("settings").GetProperty("misc").GetProperty("oidcSecretExpiry");
+
+        Assert.Equal("2030-05-01", forCoAdmin.GetProperty("entra").GetProperty("expires").GetString());
+        Assert.Empty(forUser.EnumerateObject());
+    }
+
+    [Fact]
+    public async Task Sso_values_echo_the_callers_own_cookies_and_no_secret_is_sent()
+    {
+        await WithScopeAsync(async s =>
+        {
+            await s.GetRequiredService<SecretStore>().SetAsync("homepage.plex.token", "synthetic-plex-token-9", Cancel);
+            await s.GetRequiredService<SecretStore>().SetAsync(CompatKeys.HashSecret, "synthetic-install-hash-9", Cancel);
+            return true;
+        });
+        using var client = _factory.AnonymousClient();
+        var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/v2/launch", UriKind.Relative));
+        request.Headers.Add("Cookie", "mpt=synthetic-mpt; user-abc-def=%7B%7D");
+
+        using var response = await client.SendAsync(request, Cancel);
+        var text = await response.Content.ReadAsStringAsync(Cancel);
+        var data = JsonElement.Parse(text).GetProperty("response").GetProperty("data");
+        var sso = data.GetProperty("sso");
+
+        Assert.Equal("synthetic-mpt", sso.GetProperty("myPlexAccessToken").GetString());
+        Assert.Equal(JsonValueKind.False, sso.GetProperty("jellyfin_credentials").ValueKind);
+        Assert.Equal(JsonValueKind.False, sso.GetProperty("id_token").ValueKind);
+        Assert.Equal(JsonValueKind.False, sso.GetProperty("komga_token").ValueKind);
+        Assert.True(sso.TryGetProperty("user-abc-def", out _));
+        Assert.True(data.GetProperty("settings").GetProperty("sso").GetProperty("plex").GetProperty("token").GetBoolean());
+        Assert.DoesNotContain("synthetic-plex-token", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("synthetic-install-hash", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("***Secure***", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_api_key_launches_as_admin()
+    {
+        var prefix = Unique("K");
+        var adminTab = await AddTabAsync(prefix + "-admin", GroupLevels.Admin, 1);
+        await _factory.AddUserAsync(Unique("someone"), GroupLevels.User);
+        var key = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(Cancel));
+        using var client = _factory.AnonymousClient();
+
+        var data = (await GetAsync(client, "/api/v2/launch?apikey=" + key)).Data;
+
+        Assert.Contains(adminTab.Name, TabNames(data));
+        Assert.Equal(0, data.GetProperty("user").GetProperty("groupID").GetInt32());
+    }
+}

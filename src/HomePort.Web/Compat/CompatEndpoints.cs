@@ -20,6 +20,7 @@ internal static class CompatEndpoints
         api.MapUsersCompat();
         api.MapGroupsCompat();
         api.MapConfigCompat();
+        api.MapLaunchCompat();
 
         // Anything under /api/v2 that no compat route matched, any method. Fallbacks run after every other route.
         api.MapFallback("{**path}", (HttpContext context) =>
