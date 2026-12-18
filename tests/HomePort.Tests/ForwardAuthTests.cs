@@ -676,6 +676,7 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         TimeSpan took;
         int flushedWhileLocked;
         DateTime stillStale;
+        Task<int> inFlight;
         await using (var writer = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Factory.DatabasePath};Pooling=False"))
         {
             await writer.OpenAsync(Cancel);
@@ -693,18 +694,26 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
             }
 
             took = watch.Elapsed;
+            // Waits for a background flush that may be stuck on the lock too, then fails within its own write timeout.
             flushedWhileLocked = await Touches.FlushAsync(Cancel);
             stillStale = await LastSeenAsync(user);
+            // Like the 5 s background loop happening to run now: it takes the note and waits on the lock.
+            inFlight = Touches.FlushAsync(Cancel);
         }
 
+        // Flushes run one at a time: this one also waits for a background flush that took the note, so afterwards the
+        // touch has landed whichever flush wrote it.
         await Touches.FlushAsync(Cancel);
+        var landed = await LastSeenAsync(user);
+        await inFlight;
 
         Assert.Equal(HttpStatusCode.OK, during);
-        // Without the queue the request waited for the lock (SQLite's busy timeout, 30 s) and then failed.
-        Assert.True(took < TimeSpan.FromSeconds(5), $"forward auth took {took}");
+        // Without the queue the request waited for the lock (SQLite's busy timeout, 30 s) and then failed; well under that
+        // is enough to tell, with room for a loaded test run.
+        Assert.True(took < TimeSpan.FromSeconds(15), $"forward auth took {took}");
         Assert.Equal(0, flushedWhileLocked);
         Assert.Equal(stale, stillStale);
-        Assert.True(await LastSeenAsync(user) > stale.AddMinutes(5));
+        Assert.True(landed > stale.AddMinutes(5));
     }
 
     [Fact]

@@ -24,6 +24,10 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
     public const int MaxPending = 10_000;
 
     private readonly ConcurrentDictionary<string, DateTime> _pending = new(StringComparer.Ordinal);
+
+    // Never disposed: the worker's final flush can still run after the host disposed this service, and a semaphore that
+    // never hands out its wait handle holds nothing the garbage collector can't take care of.
+    private readonly SemaphoreSlim _flushing = new(1, 1);
     private long _written;
 
     /// <summary>Sessions updated so far (for tests).</summary>
@@ -43,8 +47,25 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
         Note(sessionId, now);
     }
 
-    /// <summary>Writes what's noted so far. Returns the number of sessions updated.</summary>
+    /// <summary>
+    /// Writes what's noted so far. Returns the number of sessions updated. Flushes run one at a time, so once this
+    /// returns, everything noted before it was called has been written or is noted again for the next try (a flush
+    /// already running, say the background one, is waited for rather than skipped).
+    /// </summary>
     internal async Task<int> FlushAsync(CancellationToken cancellationToken)
+    {
+        await _flushing.WaitAsync(cancellationToken);
+        try
+        {
+            return await FlushPendingAsync(cancellationToken);
+        }
+        finally
+        {
+            _flushing.Release();
+        }
+    }
+
+    private async Task<int> FlushPendingAsync(CancellationToken cancellationToken)
     {
         if (_pending.IsEmpty)
         {
@@ -61,34 +82,43 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
         }
 
         var written = 0;
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-        db.Database.SetCommandTimeout(WriteTimeout);
-        for (var i = 0; i < batch.Count; i++)
+        var attempted = 0;
+        try
         {
-            var (id, seen) = batch[i];
-            var stale = seen - Precision;
-            try
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            db.Database.SetCommandTimeout(WriteTimeout);
+            for (; attempted < batch.Count; attempted++)
             {
-                // Also refuses to move "last seen" backwards or to write again within the precision.
-                written += await db.Sessions
-                    .Where(s => s.Id == id && s.LastSeen <= stale)
-                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeen, seen), cancellationToken);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-            {
-                var error = exception.GetType().Name;
-                LogWriteFailed(logger, error, batch.Count - i);
-                foreach (var (laterId, laterSeen) in batch.Skip(i))
+                var (id, seen) = batch[attempted];
+                var stale = seen - Precision;
+                try
                 {
-                    Note(laterId, laterSeen);
+                    // Also refuses to move "last seen" backwards or to write again within the precision.
+                    written += await db.Sessions
+                        .Where(s => s.Id == id && s.LastSeen <= stale)
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeen, seen), cancellationToken);
                 }
-
-                break;
+                catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    var error = exception.GetType().Name;
+                    LogWriteFailed(logger, error, batch.Count - attempted);
+                    break;
+                }
             }
         }
+        finally
+        {
+            // Whatever wasn't written (a failure, or cancellation when HomePort stops) is noted again, so the next flush,
+            // the final one at shutdown included, still has it. Writing one twice is harmless: see the condition above.
+            foreach (var (id, seen) in batch.Skip(attempted))
+            {
+                Note(id, seen);
+            }
 
-        Interlocked.Add(ref _written, written);
+            Interlocked.Add(ref _written, written);
+        }
+
         return written;
     }
 
