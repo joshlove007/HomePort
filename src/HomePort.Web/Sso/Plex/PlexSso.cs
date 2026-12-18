@@ -90,25 +90,36 @@ internal static class PlexSso
     /// already checked it), never the continue page itself.
     /// </summary>
     public static string ContinueTarget(string? returnUrl) =>
-        returnUrl is not null && ReturnUrls.IsLocalPath(returnUrl) && !returnUrl.StartsWith(ContinuePath, StringComparison.OrdinalIgnoreCase)
+        returnUrl is not null && ReturnUrls.IsLocalPath(returnUrl) && !IsContinuePage(returnUrl)
             ? returnUrl
             : "/";
 
     // The sign-in flows decide the redirect after the hooks run, so rewrite it as the response starts. Blazor makes the
-    // Location absolute on this host; the sign-in continue page already shows a portal page, so it's left alone.
+    // Location absolute on this host. Only a redirect to exactly the continue page itself is left alone: anything else,
+    // /signin/continue included (it redirects local targets without rendering a page), goes through it.
     private static void RouteRedirectThroughContinue(HttpContext http) =>
         http.Response.OnStarting(() =>
         {
             var response = http.Response;
             if (response.StatusCode is >= 300 and < 400 && LocalPathOf(http, response.Headers.Location.ToString()) is { } path &&
-                !path.StartsWith(ContinuePath, StringComparison.OrdinalIgnoreCase) &&
-                !path.StartsWith(Components.Portal.SignInContinue.Path, StringComparison.OrdinalIgnoreCase))
+                !IsContinuePage(path))
             {
                 response.Headers.Location = $"{ContinuePath}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(path)}";
             }
 
             return Task.CompletedTask;
         });
+
+    /// <summary>
+    /// True only when <paramref name="localPath"/>'s path (before any query or fragment) is exactly
+    /// <see cref="ContinuePath"/>: dot segments, encoded characters or extra segments don't count.
+    /// </summary>
+    internal static bool IsContinuePage(string localPath)
+    {
+        var end = localPath.IndexOfAny(['?', '#']);
+        var path = end < 0 ? localPath : localPath[..end];
+        return string.Equals(path, ContinuePath, StringComparison.OrdinalIgnoreCase);
+    }
 
     private static string? LocalPathOf(HttpContext http, string location)
     {

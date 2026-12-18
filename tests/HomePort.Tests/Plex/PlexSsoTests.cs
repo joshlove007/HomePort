@@ -446,15 +446,67 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
         Assert.Equal("/sso/plex/continue?rd=%2Fplex%2Fweb%2F", PathOf(switched));
         Assert.Null(SigninFixture.FindCookie(switched, "mpt"));
         Assert.Contains(SigninFixture.SetCookies(switched), IsMptDeletion);
+
+        // OIDC redirects to the return path as given: one that only starts like the continue page still goes through it.
+        using var lookalike = await OidcSignInAsync(test, client, "/sso/plex/continue/../../../plex/web/");
+        Assert.Equal("/sso/plex/continue?rd=" + Uri.EscapeDataString("/sso/plex/continue/../../../plex/web/"), PathOf(lookalike));
     }
 
-    private static async Task<HttpResponseMessage> OidcSignInAsync(OidcTestApp test, HttpClient client)
+    private static async Task<HttpResponseMessage> OidcSignInAsync(OidcTestApp test, HttpClient client, string returnUrl = "/plex/web/")
     {
-        using var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize?rd=%2Fplex%2Fweb%2F", UriKind.Relative), Ct);
+        using var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize?rd=" + Uri.EscapeDataString(returnUrl), UriKind.Relative), Ct);
         var authorizeUrl = start.Headers.Location!;
         var code = test.Idp.Approve(authorizeUrl);
         var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
         return await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={code}&state={state}", UriKind.Relative), Ct);
+    }
+
+    [Fact]
+    public async Task A_user_deleted_while_plex_tv_is_asked_gets_no_token_stored()
+    {
+        await EnableAsync(true);
+        var user = await Factory.AddUserAsync("plex-deleted-midway", GroupLevels.User);
+        using var client = await Factory.SignedInClientAsync(user);
+        using var link = await PostAsync(client, PlexSso.LinkPath);
+        PlexTv.Approve(PlexTv.LastPinId, Token);
+        PlexTv.DuringNextCheck(() => Factory.UpdateAsync(async db => await UserRules.DeleteAsync(db, (await db.Users.FindAsync([user.Id], Ct))!, Ct)));
+
+        using var callback = await client.GetAsync(new Uri(PlexSso.CallbackPath, UriKind.Relative), Ct);
+
+        Assert.StartsWith(AuthSetup.SignInPath, PathOf(callback), StringComparison.Ordinal);
+        Assert.False(await HasTokenAsync(user.Id));
+        Assert.False(await WithScopeAsync(s => s.GetRequiredService<HomePortDb>().AuditLog.AnyAsync(a => a.UserId == user.Id && a.Action == "user.plex.link", Ct)));
+    }
+
+    [Theory]
+    [InlineData("/sso/plex/continue", true)]
+    [InlineData("/sso/plex/continue?rd=%2Fplex%2Fweb%2F", true)]
+    [InlineData("/sso/plex/continue/../../../plex/web/", false)]
+    [InlineData("/sso/plex/continue%2F..%2F..%2Fplex", false)]
+    [InlineData("/sso/plex/continue/", false)]
+    [InlineData("/sso/plex/continuex", false)]
+    [InlineData("/signin/continue?rd=%2Fplex%2Fweb%2F", false)]
+    public void Only_exactly_the_continue_page_is_exempt(string path, bool exempt) =>
+        Assert.Equal(exempt, PlexSso.IsContinuePage(path));
+
+    [Theory]
+    [InlineData("/sso/plex/continue/../../../plex/web/")]
+    [InlineData("/signin/continue?rd=%2Fplex%2Fweb%2F")]
+    public async Task Return_urls_that_only_look_like_a_continue_page_still_go_through_it(string returnUrl)
+    {
+        await EnableAsync(true);
+        var name = "plex-lookalike-" + Guid.NewGuid().ToString("N")[..8];
+        var user = await AddPasswordUserAsync(name, "correct horse battery");
+        await StoreTokenAsync(user.Id);
+        using var client = Factory.AnonymousClient();
+
+        using var signIn = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), "?rd=" + Uri.EscapeDataString(returnUrl), "signin", ("Username", name), ("Password", "correct horse battery"));
+
+        Assert.Equal(HttpStatusCode.Redirect, signIn.StatusCode);
+        var location = PathOf(signIn);
+        Assert.StartsWith(PlexSso.ContinuePath + "?rd=", location, StringComparison.Ordinal);
+        Assert.True(PlexSso.IsContinuePage(location));
+        Assert.Equal(Token, SigninFixture.FindCookie(signIn, "mpt")?.Value);
     }
 
     private static string PathOf(HttpResponseMessage response) =>

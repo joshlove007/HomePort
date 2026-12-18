@@ -23,6 +23,11 @@ internal sealed class FakePlexTv : HttpMessageHandler
 
     public ConcurrentQueue<(HttpMethod Method, Uri Url, string? ClientId, string? Product)> Requests { get; } = new();
 
+    private Func<Task>? _duringCheck;
+
+    /// <summary>Runs once, while the next PIN check is "in flight" (for example to delete the user meanwhile).</summary>
+    public void DuringNextCheck(Func<Task> action) => _duringCheck = action;
+
     public long LastPinId => Interlocked.Read(ref _lastId);
 
     public void Approve(long pinId, string token) => _pins[pinId] = (_pins[pinId].Code, token);
@@ -53,6 +58,11 @@ internal sealed class FakePlexTv : HttpMessageHandler
         if (CheckAnswer is { } answer)
         {
             return answer();
+        }
+
+        if (Interlocked.Exchange(ref _duringCheck, null) is { } during)
+        {
+            await during();
         }
 
         if (request.Method == HttpMethod.Get && url.AbsolutePath.StartsWith("/api/v2/pins/", StringComparison.Ordinal) &&

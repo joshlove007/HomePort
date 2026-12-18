@@ -58,7 +58,11 @@ the script hands over the new token, or removes one it stored for an earlier per
 before Plex Web loads, and then goes on to that path. With Plex SSO off the portal script only removes what it stored.
 A HomePort that never had Plex SSO configured never stored a token, so its sign-ins go straight on. It
 only ever continues to a path on HomePort (anything else goes to `/`); the sign-in flows check the return URL as before.
-Returns to other hosts already pass through `/signin/continue`, also a portal page.
+Every return goes through it, `/signin/continue` included (that page redirects local targets without rendering);
+only a redirect to exactly `/sso/plex/continue` is left as it is.
+
+The link callback re-checks the session and stores the token in one serialized transaction, so an account deleted
+while plex.tv was being asked never gets `users.<id>.plexToken` back.
 
 The sign-in hook deletes an `mpt` the browser still has before it looks anything up, so a failing lookup can't leave an
 earlier person's token in place.

@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Integrations.PlexTv;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.EntityFrameworkCore;
@@ -109,17 +110,29 @@ internal static partial class PlexSsoEndpoints
         }
 
         PlexPendingPin.Clear(http);
-        // plex.tv was asked over the network: the session may have ended, or the account been locked, meanwhile.
-        if (await Sessions.FindActiveAsync(db, pending.SessionId, time.GetUtcNow().UtcDateTime, cancellationToken) is not { } session ||
-            session.UserId != pending.UserId)
+        // plex.tv was asked over the network: the session may have ended, or the account been locked or deleted,
+        // meanwhile. The check and the write are one serialized transaction (BEGIN IMMEDIATE), so a user deleted in
+        // between can't get users.<id>.plexToken back.
+        var userId = pending.UserId;
+        var refused = await AdminWrite.RunAsync(db, async () =>
+        {
+            if (await Sessions.FindActiveAsync(db, pending.SessionId, time.GetUtcNow().UtcDateTime, cancellationToken) is not { } session ||
+                session.UserId != userId)
+            {
+                return AdminError.NotAuthorized;
+            }
+
+            // The audit entry is saved with the secret, in the same SaveChanges.
+            db.AuditLog.Add(new AuditEntry { Time = time.GetUtcNow().UtcDateTime, UserId = userId, Username = session.Username, Action = "user.plex.link" });
+            await secrets.SetAsync(PlexSsoSettings.TokenSecretName(userId), status.AuthToken!, cancellationToken);
+            return null;
+        }, cancellationToken);
+        if (refused is not null)
         {
             return ToSignIn();
         }
 
-        // The audit entry is saved with the secret, in the same SaveChanges.
-        db.AuditLog.Add(new AuditEntry { Time = time.GetUtcNow().UtcDateTime, UserId = session.UserId, Username = session.Username, Action = "user.plex.link" });
-        await secrets.SetAsync(PlexSsoSettings.TokenSecretName(session.UserId), status.AuthToken!, cancellationToken);
-        await PlexSso.SetCookieAsync(http, session.UserId, cancellationToken);
+        await PlexSso.SetCookieAsync(http, userId, cancellationToken);
         return Back("linked");
     }
 
