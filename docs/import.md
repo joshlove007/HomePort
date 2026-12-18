@@ -345,6 +345,42 @@ directory with a publicly trusted certificate needs no upload. With one uploaded
 | `socksEnabled` | bool | `qBittorrentSocksEnabled` | `false` |
 | `socksGroupId` | int | `qBittorrentSocksAuth` | `999` |
 
+#### `homepage.jellyfin`
+
+Organizr has one `jellyfinURL`, `jellyfinToken` and pair of `jellyfin*Cert*` keys for single sign-on and the
+homepage, so the importer stores them once, in `sso.jellyfin` (and the secret `sso.jellyfin.apiKey`), and the
+Jellyfin widget reaches Jellyfin with those (an `apiKeyFile` there counts too). Nothing is copied into this section.
+Refresh intervals (`homepageStreamRefresh`, `homepageRecentRefresh`), `homepageRecentLimit`, `cacheImageSize` and the
+`homepageShowStreamNames*` keys are shared by Plex, Emby and Jellyfin in Organizr, so all three read them from
+`homepage.plex`. `libraryUser` (whose libraries the card shows; empty = the first administrator) is HomePort's own.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `streams` | bool | `homepageJellyfinStreams` | `false` |
+| `streamsGroupId` | int | `homepageJellyStreamsAuth` | `1` |
+| `recent` | bool | `homepageJellyfinRecent` | `false` |
+| `recentGroupId` | int | `homepageJellyfinRecentAuth` | `1` |
+| `link` | string | `homepageJellyfinLink` | (left out when missing; empty = HomePort's own link) |
+| `tabUrl` | string | `jellyfinTabURL` | (left out when missing) |
+| `tabName` | string | `jellyfinTabName` | empty |
+
+#### `homepage.emby`
+
+The shared keys and `libraryUser` work as for `homepage.jellyfin`.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `embyURL` | empty |
+| `disableCertCheck` | bool | `embyDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `embyUseCustomCertificate` | `false` |
+| `streams` | bool | `homepageEmbyStreams` | `false` |
+| `streamsGroupId` | int | `homepageEmbyStreamsAuth` | `1` |
+| `recent` | bool | `homepageEmbyRecent` | `false` |
+| `recentGroupId` | int | `homepageEmbyRecentAuth` | `1` |
+| `link` | string | `homepageEmbyLink` | (left out when missing; empty = HomePort's own link) |
+| `tabUrl` | string | `embyTabURL` | empty |
+| `tabName` | string | `embyTabName` | empty |
+
 #### `bookmarks`
 
 | Property | Type | From | Organizr default |
@@ -406,6 +442,8 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `speedtest` | `homepageSpeedtestEnabled` | `homepageSpeedtestAuth` | `homepageOrderSpeedtest` (24) |
 | `unifi` | `homepageUnifiEnabled` | `homepageUnifiAuth` | `homepageOrderunifi` (19) |
 | `qbittorrent` | `homepageqBittorrentEnabled` | `homepageqBittorrentAuth` | `homepageOrderqBittorrent` (4) |
+| `emby` | `homepageEmbyEnabled` | `homepageEmbyAuth` | `homepageOrderembynowplaying` (11), `homepageOrderembyrecent` (12) |
+| `jellyfin` | `homepageJellyfinEnabled` | `homepageJellyfinAuth` | `homepageOrderjellyfinnowplaying` (29), `homepageOrderjellyfinrecent` (30) |
 | `bookmarks` | `homepageBookmarksEnabled` | `homepageBookmarksAuth` | `homepageOrderBookmarks` (40) |
 
 ## Secrets
@@ -422,13 +460,14 @@ secrets are skipped).
 | `ldap.bindPassword` | `ldapBindPassword` |
 | `oidc.entra.clientSecret` | `oidcEntraClientSecret` |
 | `oidc.synology.clientSecret` | `oidcSynologyClientSecret` |
-| `sso.jellyfin.apiKey` | `jellyfinToken` |
+| `sso.jellyfin.apiKey` | `jellyfinToken` (also the Jellyfin homepage widget's key) |
 | `sso.seerr.apiKey` | `overseerrToken` |
 | `sso.seerr.fallbackPassword` | `overseerrFallbackPassword` |
 | `homepage.plex.token` | `plexToken` |
 | `homepage.plex.machineId` | `plexID` |
 | `homepage.unifi.password` | `unifiPassword` |
 | `homepage.qbittorrent.password` | `qBittorrentPassword` |
+| `homepage.emby.apiKey` | `embyToken` |
 | `compat.organizrHash` | `organizrHash` (signs and verifies Organizr-compatible session tokens) |
 | `compat.apiKey` | `organizrAPI` (the global API key scripts and the gate may send) |
 | `users.<id>.totpSecret`, `users.<id>.plexToken` | `users.auth_service`, `users.plex_token` |
@@ -473,9 +512,9 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   `sandbox`, ...), bookmarks and speedtest settings, the homepage widget keys, the sign-in page's wording and the SSO
   auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).
   Like the settings pages, a stored credential only follows its app's URL while the URL stays the same and the
-  certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `jellyfinURL` or `overseerrURL`
+  certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `embyURL`, `jellyfinURL` or `overseerrURL`
   (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA)
-  needs `qBittorrentPassword`, `unifiPassword`, `plexToken`, `jellyfinToken`,
+  needs `qBittorrentPassword`, `unifiPassword`, `plexToken`, `embyToken`, `jellyfinToken`,
   `overseerrToken` and `overseerrFallbackPassword` (whichever are stored) sent again or cleared in the same request,
   else it's refused with 422, for Admins and the API key too. A URL counts as unchanged only when the app's client
   reaches the same address with it: the homepage widgets ignore spaces and trailing slashes, Jellyfin and Seerr don't
