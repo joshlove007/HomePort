@@ -281,7 +281,9 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   content. So it can't be used to map the network, every way of getting no answer (timeout, refusal, an address it
   won't contact, a redirect elsewhere) gives the same message, each person gets 6 checks a minute (429 after that;
   the editor shares the limit, `Tabs/FrameCheckGate.cs`), and every check is audited as `tab.framecheck` with the
-  host, port and verdict.
+  host, port and verdict. The frame check is the one outside call that doesn't use a typed client from
+  `IHttpClientFactory`: each check builds its own `SocketsHttpHandler` (from `FrameCheckSettings`) so its certificate
+  callback can record a refusal for that check alone, and disposes it afterwards. The rate limit keeps that cheap.
 - When a check finds a saved tab can't be framed, `Tabs/TabFrameHints.cs` keeps it in the settings section
   `tabs.frameHints` (tab id → a short hash of the `Url` checked; a passing check removes it, one that couldn't tell
   leaves it; ids of deleted tabs are dropped on every save, both deletes forget their tab, and every change
