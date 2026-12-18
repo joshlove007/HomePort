@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
+using Microsoft.Extensions.Options;
 
 namespace HomePort.Integrations;
 
@@ -7,7 +8,8 @@ namespace HomePort.Integrations;
 /// Makes the HTTP client for one call to an app, with the TLS mode, base address and timeout its settings ask for.
 /// Resolve it from the request's services (it's transient) so typed clients get scoped dependencies too.
 /// </summary>
-public sealed class IntegrationClients(IHttpClientFactory factory, IServiceProvider services, CustomCertificateAuthority authority)
+public sealed class IntegrationClients(
+    IHttpClientFactory factory, IServiceProvider services, CustomCertificateAuthority authority, IOptions<IntegrationHttpOptions> options)
 {
     /// <summary>A typed client (its constructor takes an <see cref="HttpClient"/>) for the app registered as <paramref name="name"/>.</summary>
     public TClient Create<TClient>(string name, IntegrationServer server) =>
@@ -29,7 +31,7 @@ public sealed class IntegrationClients(IHttpClientFactory factory, IServiceProvi
         ArgumentNullException.ThrowIfNull(server);
         var http = factory.CreateClient(IntegrationHttp.ClientName(name, tls));
         http.BaseAddress = server.BaseUri;
-        http.Timeout = IntegrationHttp.ClampTimeout(server.Timeout);
+        http.Timeout = IntegrationHttp.ClampTimeout(server.Timeout ?? options.Value.RequestTimeout);
         http.MaxResponseContentBufferSize = IntegrationHttp.MaxResponseBytes;
         return http;
     }

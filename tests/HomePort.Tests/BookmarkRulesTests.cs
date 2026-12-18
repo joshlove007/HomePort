@@ -52,6 +52,9 @@ public sealed class BookmarkRulesTests
     [InlineData("javascript:alert(1)", false)]
     [InlineData("<img src=x onerror=alert(1)>", false)]
     [InlineData("images/tabs/../../keys.png", false)]
+    [InlineData("https://", false)]
+    [InlineData("http://exa mple.test/icon.png", false)]
+    [InlineData("url::https:///icon.png", false)]
     [InlineData("", false)]
     public void Icon_references_must_be_something_the_portal_can_show(string reference, bool valid) =>
         Assert.Equal(valid, BookmarkRules.IsIconReference(reference));
@@ -77,6 +80,37 @@ public sealed class BookmarkRulesTests
         Assert.Equal(["Home", "Work"], sections.Select(s => s.Name));
         Assert.Null(Assert.Single(sections[0].Bookmarks).Url);
         Assert.Equal("https://docs.test", Assert.Single(sections[1].Bookmarks).Url);
+    }
+
+    [Fact]
+    public void A_broken_http_icon_address_shows_the_generic_icon()
+    {
+        var section = Assert.Single(BookmarkPage.Arrange(
+            [new BookmarkCategory { Id = 1, CategoryId = 1, Name = "Work" }],
+            [
+                new Bookmark { Id = 1, Name = "Broken", Url = "https://a.test", Image = "http://exa mple.test/x.png", CategoryId = 1 },
+                new Bookmark { Id = 2, Name = "Fine", Url = "https://b.test", Image = "https://cdn.example.test/x.png", CategoryId = 1 },
+            ]));
+
+        Assert.Equal([TabIcon.FallbackUrl, "https://cdn.example.test/x.png"], section.Bookmarks.Select(b => b.Icon.Url));
+    }
+
+    [Fact]
+    public async Task Setup_gives_unsorted_a_key_no_orphaned_bookmark_uses()
+    {
+        using var factory = new HomePortFactory();
+        await factory.UpdateAsync(async db =>
+        {
+            // Bookmarks left over from deleted categories 0 and 4.
+            db.Bookmarks.Add(new Bookmark { Name = "Orphan", Url = "https://orphan.test", Image = "plex", CategoryId = 0 });
+            db.Bookmarks.Add(new Bookmark { Name = "Other orphan", Url = "https://other.test", Image = "plex", CategoryId = 4 });
+            await db.SaveChangesAsync(Cancel);
+
+            Assert.True(await BookmarkRules.EnsureCategoryAsync(db, Cancel));
+        });
+
+        var unsorted = await factory.QueryAsync(db => db.BookmarkCategories.SingleAsync(Cancel));
+        Assert.Equal((BookmarkRules.UnsortedName, 5), (unsorted.Name, unsorted.CategoryId));
     }
 
     [Fact]

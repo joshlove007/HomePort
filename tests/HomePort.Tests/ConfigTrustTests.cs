@@ -193,7 +193,9 @@ public sealed class ConfigTrustTests : IDisposable
             .AssertError(HttpStatusCode.UnprocessableEntity, "Send unifiPassword again: with these changes it would go to another address or with a weaker certificate check.");
 
         (await PutWithKeyAsync(client, apiKey, new JsonObject { ["unifiDisableCertCheck"] = true, ["unifiPassword"] = "synthetic-unifi" })).AssertSuccess("Config items updated");
-        (await PutWithKeyAsync(client, apiKey, new JsonObject { ["unifiDisableCertCheck"] = false })).AssertSuccess("Config items updated");
+        // From no check to the uploaded CA is stricter, not looser.
+        (await PutWithKeyAsync(client, apiKey, new JsonObject { ["unifiDisableCertCheck"] = false, ["unifiUseCustomCertificate"] = true })).AssertSuccess("Config items updated");
+        (await PutWithKeyAsync(client, apiKey, new JsonObject { ["unifiUseCustomCertificate"] = false })).AssertSuccess("Config items updated");
         (await PutWithKeyAsync(client, apiKey, new JsonObject { ["unifiURL"] = "" })).AssertSuccess("Config items updated");
         Assert.Equal("synthetic-unifi", await SecretAsync("homepage.unifi.password"));
     }

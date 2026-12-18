@@ -14,6 +14,75 @@
   const DOWNLOAD_CHUNKS = 100; // MiB per download request, the server's maximum
   const UPLOAD_BYTES = 4 * 1024 * 1024;
 
+  // Only one test at a time in this browser: two would share the link and each measure about half of it. The running
+  // test holds a lock in localStorage (shared by every card and tab of this origin) and renews it while it runs; a tab
+  // that closes or crashes without releasing it only blocks others until it expires.
+  const LOCK_KEY = 'homeport.speedtest.running';
+  const LOCK_TTL_MS = 30000;
+  const LOCK_RENEW_MS = 5000;
+  let pageLock = null; // owner id of the test running in this page, also when localStorage isn't available
+
+  function readLock() {
+    try {
+      const held = JSON.parse(localStorage.getItem(LOCK_KEY) || 'null');
+      return held && typeof held.owner === 'string' && Number.isFinite(held.expires) ? held : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeLock(owner) {
+    try {
+      localStorage.setItem(LOCK_KEY, JSON.stringify({ owner, expires: Date.now() + LOCK_TTL_MS }));
+    } catch {
+      // Storage disabled or full: the lock then only covers this page.
+    }
+  }
+
+  // Returns a release function, or null when another card or tab is testing.
+  function acquireLock() {
+    if (pageLock) {
+      return null;
+    }
+
+    const held = readLock();
+    if (held && held.expires > Date.now()) {
+      return null;
+    }
+
+    const owner = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+    writeLock(owner);
+    // Two tabs starting in the same moment: whoever wrote last wins, the other backs off.
+    const check = readLock();
+    if (check && check.owner !== owner) {
+      return null;
+    }
+
+    pageLock = owner;
+    const renew = setInterval(() => {
+      const current = readLock();
+      if (!current || current.owner === owner) {
+        writeLock(owner);
+      }
+    }, LOCK_RENEW_MS);
+    const release = () => {
+      clearInterval(renew);
+      window.removeEventListener('pagehide', release);
+      if (pageLock === owner) {
+        pageLock = null;
+      }
+      try {
+        if (readLock()?.owner === owner) {
+          localStorage.removeItem(LOCK_KEY);
+        }
+      } catch {
+        // Nothing to release.
+      }
+    };
+    window.addEventListener('pagehide', release);
+    return release;
+  }
+
   // Each [data-speedtest] card gets its own state; data-st-ready makes sure a card is only set up once, even if
   // this script runs again.
   function setup(root) {
@@ -247,6 +316,12 @@
     }
 
     async function run() {
+      const release = acquireLock();
+      if (!release) {
+        show('status', 'A test is already running in this browser. Try again when it has finished.');
+        return;
+      }
+
       const controller = new AbortController();
       const signal = controller.signal;
       current = { controller };
@@ -282,6 +357,7 @@
       } catch (error) {
         show('status', error.name === 'AbortError' ? 'Stopped.' : `The test failed. ${error.message}`);
       } finally {
+        release();
         current = null;
         startButton.textContent = 'Start';
       }

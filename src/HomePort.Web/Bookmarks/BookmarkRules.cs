@@ -43,8 +43,22 @@ internal static partial class BookmarkRules
     }
 
     /// <summary>
-    /// An icon HomePort can show (an http(s) image, an upload, a dashboard-icons name, see <see cref="TabIcons"/>) or an
-    /// icon-set reference such as Organizr's <c>fontawesome::book</c>, which shows the generic icon.
+    /// What a bookmark's icon reference shows (see <see cref="TabIcons.Resolve"/>), with one more check: an http(s)
+    /// image address must be a whole one (<see cref="IsWebUrl"/>), or the generic icon is shown instead.
+    /// </summary>
+    public static TabIcon ResolveIcon(string? reference)
+    {
+        var icon = TabIcons.Resolve(reference);
+        return icon.Url is { } url &&
+               (url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) &&
+               !IsWebUrl(url)
+            ? TabIcon.Fallback
+            : icon;
+    }
+
+    /// <summary>
+    /// An icon HomePort can show (an http(s) image, an upload, a dashboard-icons name, see <see cref="ResolveIcon"/>) or
+    /// an icon-set reference such as Organizr's <c>fontawesome::book</c>, which shows the generic icon.
     /// </summary>
     public static bool IsIconReference(string? reference)
     {
@@ -56,7 +70,7 @@ internal static partial class BookmarkRules
 
         try
         {
-            return !ReferenceEquals(TabIcons.Resolve(reference), TabIcon.Fallback) || IconSetReference().IsMatch(reference);
+            return !ReferenceEquals(ResolveIcon(reference), TabIcon.Fallback) || IconSetReference().IsMatch(reference);
         }
         catch (ArgumentException)
         {
@@ -246,7 +260,9 @@ internal static partial class BookmarkRules
             return false;
         }
 
-        db.BookmarkCategories.Add(new BookmarkCategory { Name = UnsortedName, CategoryId = 0, Order = 1, IsDefault = true });
+        // Key 0 as usual, unless bookmarks of a deleted category still point at it: those stay orphaned.
+        var key = await db.Bookmarks.AnyAsync(b => b.CategoryId == 0, cancellationToken) ? (await NewCategoryAsync(db, cancellationToken)).CategoryId : 0;
+        db.BookmarkCategories.Add(new BookmarkCategory { Name = UnsortedName, CategoryId = key, Order = 1, IsDefault = true });
         await db.SaveChangesAsync(cancellationToken);
         return true;
     }

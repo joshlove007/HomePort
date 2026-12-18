@@ -47,7 +47,7 @@ internal static partial class PlexEndpoints
             return new { streams = false, items = Array.Empty<PlexItem>(), showNames = false };
         }
 
-        var source = await PlexSource.OpenAsync(context.Services, settings, settings.StreamRefreshMs, context.Aborted);
+        var source = await PlexSource.OpenAsync(context.Services, settings, context.Aborted);
         var view = source.ViewFor(context.CallerGroupId, context.Services.GetRequiredService<TimeProvider>());
         return new { streams = true, items = await source.StreamsAsync(view, context.Aborted), showNames = view.ShowUser };
     }
@@ -71,8 +71,7 @@ internal static partial class PlexEndpoints
 
         try
         {
-            var refreshMs = block == PlexBlock.Recent ? settings.RecentRefreshMs : 0;
-            var source = await PlexSource.OpenAsync(http.RequestServices, settings, refreshMs, http.RequestAborted);
+            var source = await PlexSource.OpenAsync(http.RequestServices, settings, http.RequestAborted);
             var view = source.ViewFor(context!.CallerGroupId, http.RequestServices.GetRequiredService<TimeProvider>());
             if (block == PlexBlock.Recent)
             {
@@ -103,7 +102,7 @@ internal static partial class PlexEndpoints
     internal static async Task<IResult> CompatListAsync(HttpContext http, SettingsStore store, PlexBlock block)
     {
         var settings = await ReadSettingsAsync(store, http);
-        var (source, view, failure) = await OpenCompatAsync(http, settings, [PlexAccess.Rule(settings, block)], block == PlexBlock.Streams ? settings.StreamRefreshMs : settings.RecentRefreshMs);
+        var (source, view, failure) = await OpenCompatAsync(http, settings, [PlexAccess.Rule(settings, block)]);
         if (failure is not null)
         {
             return failure;
@@ -129,7 +128,7 @@ internal static partial class PlexEndpoints
     internal static async Task<IResult> CompatPlaylistsAsync(HttpContext http, SettingsStore store)
     {
         var settings = await ReadSettingsAsync(store, http);
-        var (source, view, failure) = await OpenCompatAsync(http, settings, [PlexAccess.Rule(settings, PlexBlock.Playlists)], 0);
+        var (source, view, failure) = await OpenCompatAsync(http, settings, [PlexAccess.Rule(settings, PlexBlock.Playlists)]);
         if (failure is not null)
         {
             return failure;
@@ -172,7 +171,7 @@ internal static partial class PlexEndpoints
     internal static async Task<IResult> CompatMetadataAsync(HttpContext http, SettingsStore store)
     {
         var settings = await ReadSettingsAsync(store, http);
-        var (source, view, failure) = await OpenCompatAsync(http, settings, [], 0);
+        var (source, view, failure) = await OpenCompatAsync(http, settings, []);
         if (failure is not null)
         {
             return failure;
@@ -207,7 +206,7 @@ internal static partial class PlexEndpoints
 
     /// <summary>The cross-site check and the gate for a compat route, then the server to call.</summary>
     private static async Task<(PlexSource? Source, PlexView? View, IResult? Failure)> OpenCompatAsync(
-        HttpContext http, PlexSettings settings, HomepageGateRule[] rules, int refreshMs)
+        HttpContext http, PlexSettings settings, HomepageGateRule[] rules)
     {
         http.Response.Headers.CacheControl = "no-store";
         if (HttpMethods.IsGet(http.Request.Method) && !CompatFormKey.IsSameOrigin(http.Request))
@@ -223,7 +222,7 @@ internal static partial class PlexEndpoints
 
         try
         {
-            var source = await PlexSource.OpenAsync(http.RequestServices, settings, refreshMs, http.RequestAborted);
+            var source = await PlexSource.OpenAsync(http.RequestServices, settings, http.RequestAborted);
             return (source, source.ViewFor(context!.CallerGroupId, http.RequestServices.GetRequiredService<TimeProvider>()), null);
         }
         catch (HttpRequestException exception)

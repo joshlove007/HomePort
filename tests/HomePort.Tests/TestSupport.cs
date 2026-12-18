@@ -189,7 +189,10 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
     }
 }
 
-/// <summary>Collects log entries in memory so tests can assert on them.</summary>
+/// <summary>
+/// Collects log entries in memory so tests can assert on them. An entry's message ends with the logged exception, its
+/// message and stack included, so assertions that a secret never reaches the log cover exceptions too.
+/// </summary>
 public sealed class ListLoggerProvider : ILoggerProvider
 {
     private readonly ConcurrentQueue<(LogLevel Level, string Category, string Message)> _entries = new();
@@ -210,7 +213,7 @@ public sealed class ListLoggerProvider : ILoggerProvider
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            owner._entries.Enqueue((logLevel, category, formatter(state, exception)));
+            owner._entries.Enqueue((logLevel, category, exception is null ? formatter(state, exception) : $"{formatter(state, exception)}{Environment.NewLine}{exception}"));
     }
 }
 
