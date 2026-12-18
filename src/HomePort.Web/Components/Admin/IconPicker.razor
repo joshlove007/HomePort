@@ -1,12 +1,13 @@
 @using HomePort.Web.Hosting
 @using HomePort.Web.Icons
+@using HomePort.Web.Tabs
 @inject HomePortOptions Options
 
 @* An icon reference: a URL typed in, an uploaded image, or an app logo from dashboard-icons by name. *@
 <MudStack Spacing="2">
     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
         <MudAvatar Rounded="true" Variant="Variant.Outlined" Size="Size.Large">
-            @if (IconFiles.PreviewUrl(Value) is { } preview)
+            @if (TabIcons.Resolve(Value).Url is { } preview)
             {
                 <MudImage Src="@preview" Alt="" ObjectFit="ObjectFit.Contain" Width="40" Height="40" />
             }

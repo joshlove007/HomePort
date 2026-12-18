@@ -8,7 +8,7 @@ namespace HomePort.Web.Icons;
 /// The icon references the admin pages write for tabs, categories and groups, in the formats the portal reads:
 /// an absolute http(s) image URL, <c>dashboard-icons::&lt;name&gt;</c> for a homarr-labs/dashboard-icons logo
 /// (Apache-2.0), or <c>images/tabs/&lt;file&gt;</c> for an upload kept in <c>&lt;data path&gt;/images/tabs</c>
-/// (the portal serves that folder).
+/// (served by <see cref="Tabs.TabsEndpoints"/>). <see cref="Tabs.TabIcons.Resolve"/> turns any of them into an image URL.
 /// </summary>
 internal static partial class IconFiles
 {
@@ -18,9 +18,6 @@ internal static partial class IconFiles
 
     public const long MaxBytes = 1024 * 1024;
 
-    /// <summary>The public jsDelivr CDN of dashboard-icons (see its README, "Direct Links").</summary>
-    public const string DashboardIconsBase = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/";
-
     public static string Folder(HomePortOptions options) => Path.Combine(options.ResolvedDataPath, "images", "tabs");
 
     /// <summary><c>dashboard-icons::plex</c> for the name <c>plex</c>; null when it isn't a valid icon name (lower case letters, digits, dashes).</summary>
@@ -28,32 +25,6 @@ internal static partial class IconFiles
     {
         name = name?.Trim().ToLowerInvariant();
         return name is not null && DashboardIconName().IsMatch(name) ? DashboardIconsPrefix + name : null;
-    }
-
-    /// <summary>
-    /// Where a browser can load the icon for a preview: http(s) URLs as they are, dashboard-icons logos (also bare
-    /// names) from the CDN, uploads from <c>/images/tabs/</c>. Null for anything else (for example Organizr font icons).
-    /// </summary>
-    public static string? PreviewUrl(string? reference)
-    {
-        reference = reference?.Trim();
-        if (string.IsNullOrEmpty(reference))
-        {
-            return null;
-        }
-
-        if (reference.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || reference.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
-        {
-            return reference;
-        }
-
-        if (reference.StartsWith(UploadReferencePrefix, StringComparison.Ordinal))
-        {
-            return "/" + reference;
-        }
-
-        var name = reference.StartsWith(DashboardIconsPrefix, StringComparison.Ordinal) ? reference[DashboardIconsPrefix.Length..] : reference;
-        return DashboardIconName().IsMatch(name) ? $"{DashboardIconsBase}svg/{name}.svg" : null;
     }
 
     /// <summary>

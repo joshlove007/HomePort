@@ -12,14 +12,14 @@ namespace HomePort.Web.Compat;
 /// </summary>
 internal static class CompatRows
 {
-    public static object Tab(Tab tab, TabUrlVariables? variables = null) => new
+    public static object Tab(Tab tab, TabUrlContext? variables = null) => new
     {
         id = tab.Id,
         order = tab.Order,
         category_id = tab.CategoryId,
         name = Escape(tab.Name),
-        url = variables is null ? tab.Url : variables.Apply(tab.Url),
-        url_local = variables is null ? tab.LocalUrl : variables.Apply(tab.LocalUrl),
+        url = variables is null ? tab.Url : TabUrls.Substitute(tab.Url, variables),
+        url_local = variables is null ? tab.LocalUrl : TabUrls.Substitute(tab.LocalUrl, variables),
         @default = Bit(tab.IsDefault),
         enabled = Bit(tab.Enabled),
         group_id = tab.GroupId,

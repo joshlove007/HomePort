@@ -94,17 +94,24 @@ public sealed class AdminRulesTests
         Assert.Equal(extension, IconFiles.Sniff(bytes));
 
     [Fact]
-    public async Task Uploads_land_in_images_tabs_with_a_random_name()
+    public async Task Uploads_are_served_by_the_portal_at_the_url_their_reference_resolves_to()
     {
         using var factory = new HomePortFactory();
         var options = factory.Services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>();
-        using var png = new MemoryStream([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3]);
+        byte[] image = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+        using var png = new MemoryStream(image);
         using var svg = new MemoryStream("<svg onload=alert(1)>"u8.ToArray());
 
         var reference = await IconFiles.SaveAsync(options, png, TestContext.Current.CancellationToken);
+        var url = HomePort.Web.Tabs.TabIcons.Resolve(reference).Url;
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync("viewer", GroupLevels.User));
+        using var response = await client.GetAsync(new Uri(url!, UriKind.Relative), TestContext.Current.CancellationToken);
 
         Assert.Matches("^images/tabs/[0-9a-f]{32}\\.png$", reference);
-        Assert.True(File.Exists(Path.Combine(factory.DataPath, "images", "tabs", Path.GetFileName(reference!))));
+        Assert.Equal("/" + reference, url);
+        Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("image/png", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(image, await response.Content.ReadAsByteArrayAsync(TestContext.Current.CancellationToken));
         Assert.Null(await IconFiles.SaveAsync(options, svg, TestContext.Current.CancellationToken));
     }
 
@@ -115,13 +122,4 @@ public sealed class AdminRulesTests
     [InlineData("", null)]
     public void Dashboard_icon_names_become_references(string name, string? reference) =>
         Assert.Equal(reference, IconFiles.DashboardIconReference(name));
-
-    [Theory]
-    [InlineData("https://example.test/a.png", "https://example.test/a.png")]
-    [InlineData("dashboard-icons::plex", "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/plex.svg")]
-    [InlineData("plex", "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/plex.svg")]
-    [InlineData("images/tabs/a.png", "/images/tabs/a.png")]
-    [InlineData("fontawesome::fa-home", null)]
-    public void Previews_resolve_every_reference_format(string reference, string? url) =>
-        Assert.Equal(url, IconFiles.PreviewUrl(reference));
 }

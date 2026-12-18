@@ -4,7 +4,7 @@
 @attribute [AdminNav("Groups", Icon = Icons.Material.Filled.Groups, Group = "People", Order = 40)]
 @inherits AdminPage
 @using HomePort.Web.Admin
-@using HomePort.Web.Icons
+@using HomePort.Web.Tabs
 @using HomePort.Web.Users
 @using Microsoft.EntityFrameworkCore
 
@@ -30,7 +30,7 @@
         <MudTd DataLabel="Level">@context.Id</MudTd>
         <MudTd DataLabel="Name">
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                @if (IconFiles.PreviewUrl(context.Image) is { } preview)
+                @if (TabIcons.Resolve(context.Image).Url is { } preview)
                 {
                     <MudImage Src="@preview" Alt="" ObjectFit="ObjectFit.Contain" Width="24" Height="24" />
                 }

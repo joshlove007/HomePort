@@ -128,13 +128,8 @@ internal sealed class PortalMenu
         var tabs = await db.Tabs.AsNoTracking().Where(t => t.Enabled).ToListAsync(cancellationToken);
         var categories = await db.Categories.AsNoTracking().ToListAsync(cancellationToken);
 
-        var variables = new TabUrlContext(
-            http.Request.Host.Value ?? string.Empty,
-            user?.Username ?? caller.Username ?? string.Empty,
-            user?.Email ?? string.Empty,
-            groupName ?? string.Empty,
-            caller.GroupId,
-            http.Request.Cookies[KomgaCookie] ?? string.Empty);
+        var variables = TabUrlContext.For(http, user, groupName);
+
 
         var visible = TabVisibility.Visible(tabs, caller.GroupId)
             .Select(tab => ToMenuTab(tab, variables))

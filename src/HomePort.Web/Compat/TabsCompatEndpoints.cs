@@ -24,7 +24,10 @@ internal static class TabsCompatEndpoints
     internal static async Task<IResult> ListAsync(HttpContext http, HomePortDb db)
     {
         var cancellationToken = http.RequestAborted;
-        var variables = await TabUrlVariables.ForAsync(http, db, cancellationToken);
+        var caller = CurrentUser.From(http);
+        var user = caller.Id is { } userId ? await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, cancellationToken) : null;
+        var groupName = await db.Groups.Where(g => g.Id == caller.GroupId).Select(g => g.Name).FirstOrDefaultAsync(cancellationToken);
+        var variables = TabUrlContext.For(http, user, groupName);
         var tabs = await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).ToListAsync(cancellationToken);
         var categories = await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(cancellationToken);
         var groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(cancellationToken);

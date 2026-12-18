@@ -4,7 +4,6 @@
 @attribute [AdminNav("Categories", Icon = Icons.Material.Filled.Folder, Group = "Portal", Order = 20)]
 @inherits AdminPage
 @using HomePort.Web.Admin
-@using HomePort.Web.Icons
 @using HomePort.Web.Tabs
 @using Microsoft.EntityFrameworkCore
 
@@ -37,7 +36,7 @@ else
             <MudPaper Outlined="true" Class="d-flex align-center gap-3 pa-2" aria-label="@context.Name">
                 <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" />
                 <MudAvatar Rounded="true" Size="Size.Small" Variant="Variant.Outlined">
-                    @if (IconFiles.PreviewUrl(context.Image) is { } preview)
+                    @if (TabIcons.Resolve(context.Image).Url is { } preview)
                     {
                         <MudImage Src="@preview" Alt="" ObjectFit="ObjectFit.Contain" Width="24" Height="24" />
                     }
