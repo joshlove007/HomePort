@@ -22,10 +22,10 @@ sessions for a few seconds, hears about a command's changes within a second.
 | `set-password <user>` | Sets the account's HomePort password, read from standard input (never from the command line). At least 8 characters. Ends all of the account's sessions. Works for any account, imported, directory and single sign-on ones included; the account keeps its origin. |
 | `reset-2fa <user>` | Turns off two-factor sign-in (the TOTP secret and recovery codes go). The person signs in with their password alone and can set it up again. |
 | `link-ldap <user>` | Makes the account a directory account linked to the configured LDAP directory under its own user name, exactly as the importer does. Sign-in only lets the directory into an Admin or Co-Admin account that has this link. Refused when another account already holds that name in the directory. |
-| `link-oidc <user> <provider> <subject> [--issuer <issuer>]` | Links a single sign-on identity to the account, as if its owner had linked it from their profile. `<provider>` is `entra`, `synology`, `authentik`, `keycloak`, `pocketid`, `zitadel`, `google` or `generic`. |
-| `unlink <user> <provider> [--force]` | Removes the account's link for that provider, or its directory link with `ldap`. Refused when it's the account's last way to sign in, unless you add `--force`. Removing a single sign-on link also stops automatic linking by the account's name and email (see below). The importer's record of where the account came from (`organizr-import`) is never removed. |
+| `link-oidc <user> <provider> <subject> [--issuer <issuer>]` | Links a single sign-on identity to the account, as if its owner had linked it from their profile. `<provider>` is `entra`, `synology`, `authentik`, `keycloak`, `pocketid`, `zitadel`, `google` or `generic`. For an Admin or Co-Admin it warns when the provider updates groups at every sign-in: signing in with it can then move the account out of its group, so don't rely on it for a recovery account. |
+| `unlink <user> <provider> [--force]` | Removes the account's link for that provider, or its directory link with `ldap`. Refused when it's the account's last way to sign in, unless you add `--force`; the refusal suggests what to do instead (a password, the directory link while sign-in uses the directory, resetting two-factor sign-in that can't be completed, or checking the other sign-in method). Removing a single sign-on link also stops automatic linking by the account's name and email (see below). The importer's record of where the account came from (`organizr-import`) is never removed. |
 
-`<user>` is the HomePort user name (letters compare without regard to case). The exit code is 0 when the command did
+`<user>` is the HomePort user name (letters compare without regard to case). Commands the output suggests quote it for a POSIX shell when it needs that, so they can be pasted as they are; for a name with control characters (possible in imported accounts) no command is printed: an Admin can reset its password or two-factor sign-in from the Users page instead. The exit code is 0 when the command did
 what it says, 1 when it was refused or failed (the reason is printed, nothing is changed), 2 for a usage error.
 
 Every command, refused ones too, leaves an entry in the audit log under the name `command line`: `user.password-reset`,
@@ -69,8 +69,10 @@ Each one checks again on the server that you're still a signed-in Admin. Nobody 
 in, here or on the single sign-on pages: set a password or link another sign-in first. A single sign-on link only
 counts as a way in while sign-in would accept it: its provider is switched on with a client id and discovery URL, the
 credential it signs in with is readable (for Entra ID with a certificate, the certificate; for a client with a secret,
-the stored secret or its file; a public client needs neither), and the provider's discovery document, which HomePort
-reads (or takes from sign-in's cache) just before the check, names the issuer the link was made with. A provider whose
+the stored secret or its file; a provider set to *public client* on its page needs neither), and the provider's discovery document, which HomePort
+reads (or takes from sign-in's cache) just before the check, names the issuer the link was made with. A secret file is
+also read just before the check (never while the database is locked for the change) and only counts if the provider
+still names that same file. A provider whose
 document can't be read doesn't count. A password or directory link only counts while the account's two-factor
 sign-in, if it's on, can be completed: its secret is readable or a recovery code is left.
 

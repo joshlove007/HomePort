@@ -176,14 +176,19 @@ Check from a browser: `https://homeport-test.josh-nas.com/healthz` says `Healthy
 - **Entra without a client secret.** The Entra provider page can make a certificate instead (kept in `/config/keys`,
   valid two years); upload the public `.cer` to the app registration under *Certificates & secrets*. Then there's no
   client secret to store at all.
+- **Public clients.** A provider whose client is registered as public (PKCE only, no secret) is set to *Nothing: a
+  public client* under *HomePort proves itself with*. HomePort then never sends a client secret to it. Any other
+  provider is treated as a confidential client: while its secret (stored or in its file) can't be read, its links
+  don't count as a way in when someone removes another sign-in method.
 
 ## 7. Import from Organizr
 
-A fresh HomePort has no accounts. The way in is the import: it brings over Organizr's users (with their passwords),
-groups, tabs, categories, homepage and sign-in settings, and it refuses to finish if that would leave no Admin who
-can sign in. The import page in the UI needs an Admin, so the first import runs from the command line. Afterwards
-the [admin command](#first-admin-sign-in) makes sure an imported Admin can actually sign in. The details of what's
-imported, and the report, are in [import.md](import.md).
+A fresh HomePort has no accounts. Coming from Organizr, the way in is the import: it brings over Organizr's users
+(with their passwords), groups, tabs, categories, homepage and sign-in settings, and it refuses to finish if that would
+leave no Admin who can sign in. The import page in the UI needs an Admin, so the first import runs from the command
+line. Afterwards the [admin command](#first-admin-sign-in) makes sure an imported Admin can actually sign in. The
+details of what's imported, and the report, are in [import.md](import.md). With nothing to import, create the first
+Admin with the admin command instead ([A fresh install](#a-fresh-install-without-organizr)) and skip this section.
 
 **Never point it at the live files.** Work from copies:
 
@@ -277,8 +282,19 @@ commands and details: [admin-cli.md](admin-cli.md).
 3. Sign in on the test host in a private window. If the sign-in page sends you straight to a provider, open
    `/signin#local` for the password form. Run `list-admins` again to confirm.
 
-The admin command has no "create user": the first Admin comes from the import. Without an Organizr install to
-import there is no way to create one yet.
+### A fresh install without Organizr
+
+With nothing to import, create the first Admin with `create-admin` (a local account in the Admin group; the password
+is asked twice and not echoed, never put it on the command line):
+
+```bash
+sudo docker exec -it homeport dotnet HomePort.Web.dll admin create-admin <user> --email <email>
+```
+
+It prints the next steps: sign in at `/signin?local=1` (the password form, even when single sign-on redirects
+automatically), turn on two-factor sign-in at `/account/security`, then set up the directory or single sign-on. Don't
+create Admins before an Organizr import: the import keeps Organizr's user ids and replaces any account with the same
+id. Details: [admin-cli.md](admin-cli.md#a-fresh-install).
 
 ## 8. Cutover
 

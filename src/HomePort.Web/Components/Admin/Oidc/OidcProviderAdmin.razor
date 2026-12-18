@@ -41,18 +41,19 @@ else if (_provider is not null)
             <MudTextField @bind-Value="_provider.ClientId" Label="Client id" Class="mt-4" />
             <MudTextField Value="@RedirectUri" Label="Redirect URI to register at the provider" ReadOnly="true" Class="mt-4" />
 
-            @if (_preset.IsEntra)
-            {
-                <MudSelect T="string" @bind-Value="_provider.ClientAuth" Label="HomePort proves itself with" Class="mt-4">
+            <MudSelect T="string" @bind-Value="_provider.ClientAuth" Label="HomePort proves itself with" Class="mt-4">
+                @if (_preset.IsEntra)
+                {
                     <MudSelectItem Value="@OidcProviderSettings.AuthCertificate">A certificate HomePort makes (recommended: no secret to leak, valid two years)</MudSelectItem>
-                    <MudSelectItem Value="@OidcProviderSettings.AuthSecret">A client secret</MudSelectItem>
-                </MudSelect>
-            }
+                }
+                <MudSelectItem Value="@OidcProviderSettings.AuthSecret">A client secret (a confidential client)</MudSelectItem>
+                <MudSelectItem Value="@OidcProviderSettings.AuthNone">Nothing: a public client that uses PKCE alone</MudSelectItem>
+            </MudSelect>
 
-            @if (!_preset.IsEntra || !_provider.UsesCertificate)
+            @if (!(_preset.IsEntra && _provider.UsesCertificate) && !_provider.IsPublicClient)
             {
                 <MudTextField @bind-Value="_secret" Label="Client secret" InputType="InputType.Password" Class="mt-4"
-                              HelperText="Write-only. Leave as is to keep the stored secret, clear it to remove it. Public clients that only use PKCE need none." />
+                              HelperText="Write-only. Leave as is to keep the stored secret, clear it to remove it." />
                 <MudTextField @bind-Value="_provider.ClientSecretFile" Label="Or read the secret from a file" Placeholder="file:/run/secrets/oidc_client_secret" Class="mt-4" />
                 <MudDatePicker @bind-Date="_secretExpires" Label="Client secret expires" Editable="true" Clearable="true" Class="mt-4"
                                HelperText="Admins are warned 30 days before." />
@@ -207,6 +208,11 @@ else if (_provider is not null)
         _isAdmin = await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None);
         await using var scope = Scopes.CreateAsyncScope();
         _provider = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
+        if (!_preset.IsEntra && _provider.UsesCertificate)
+        {
+            // Only Entra signs with HomePort's certificate; sign-in treats anything else as a client secret.
+            _provider.ClientAuth = OidcProviderSettings.AuthSecret;
+        }
         _mappings = GroupMapper.Format(_provider.GroupMappings ?? []);
         _scopes = string.Join(",", _provider.Scopes);
         _secretExpires = _provider.ClientSecretExpiryDate?.ToDateTime(TimeOnly.MinValue);
@@ -246,7 +252,7 @@ else if (_provider is not null)
         {
             _provider.ClientSecretFile = fileReference;
             _provider.GroupMappings = mappings;
-            _provider.ClientSecretExpires = _secretExpires is { } date ? DateOnly.FromDateTime(date).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : string.Empty;
+            _provider.ClientSecretExpires = _secretExpires is { } date && !_provider.IsPublicClient ? DateOnly.FromDateTime(date).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : string.Empty;
             _provider.Scopes = [.. (_scopes ?? string.Empty).Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
             _provider.ClientId = _provider.ClientId.Trim();
             _provider.TenantId = _provider.TenantId.Trim();

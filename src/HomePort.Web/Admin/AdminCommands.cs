@@ -29,9 +29,11 @@ internal static class AdminCommands
     internal static Command? Parse(string[] args) => args switch
     {
         ["list-admins"] => new("list-admins"),
-        // A name starting with "-" is a misplaced option (create-admin --email x), never a user name.
+        // A name starting with "-" is a misplaced option (create-admin --email x), never a user name. An email may start
+        // with one (-alice@example.com is valid), so only a value that isn't an email is taken for an option there.
         ["create-admin", var user] when !user.StartsWith('-') => new("create-admin", user),
-        ["create-admin", var user, "--email", var email] when !user.StartsWith('-') && !email.StartsWith('-') => new("create-admin", user, Email: email),
+        ["create-admin", var user, "--email", var email] when !user.StartsWith('-') && (!email.StartsWith('-') || UserRules.IsValidEmail(email.Trim())) =>
+            new("create-admin", user, Email: email),
         ["set-password", var user] => new("set-password", user),
         ["reset-2fa", var user] => new("reset-2fa", user),
         ["link-ldap", var user] => new("link-ldap", user),
@@ -45,16 +47,16 @@ internal static class AdminCommands
     /// <summary>Runs <paramref name="command"/>, prints what happened and returns the exit code (0 done, 1 refused).</summary>
     public static async Task<int> RunAsync(Command command, IServiceProvider services, TextReader input, TextWriter output)
     {
-        // Whether a single sign-on link still gets someone in depends on the provider's discovery document; read it the
-        // way sign-in does first (this is a separate process with its own cache).
-        if (command.Name is "list-admins" or "unlink")
-        {
-            await SignInMethods.LoadDiscoveryAsync(services.GetRequiredService<IServiceScopeFactory>(), CancellationToken.None);
-        }
+        // Whether a single sign-on link still gets someone in depends on the provider's discovery document and client
+        // secret file; read them the way sign-in does first (this is a separate process with its own cache), before any
+        // write transaction.
+        var files = command.Name is "list-admins" or "unlink"
+            ? await SignInMethods.PrepareAsync(services.GetRequiredService<IServiceScopeFactory>(), CancellationToken.None)
+            : SecretFiles.None;
 
         if (command.Name == "list-admins")
         {
-            await ListAdminsAsync(services, output);
+            await ListAdminsAsync(services, files, output);
             return 0;
         }
 
@@ -100,7 +102,7 @@ internal static class AdminCommands
                         $"Two-factor sign-in is off for {user.Username}. They sign in with their password alone until they set it up again."),
                     "link-ldap" => await LinkDirectoryAsync(scope, user),
                     "link-oidc" => await LinkOidcAsync(scope, db, user, command, issuer!),
-                    _ => await UnlinkAsync(scope, user, command),
+                    _ => await UnlinkAsync(scope, user, command, files),
                 };
             return outcome.Error;
         }, CancellationToken.None));
@@ -114,7 +116,7 @@ internal static class AdminCommands
         return 0;
     }
 
-    private static async Task ListAdminsAsync(IServiceProvider services, TextWriter output)
+    private static async Task ListAdminsAsync(IServiceProvider services, SecretFiles files, TextWriter output)
     {
         var lines = await InScopeAsync(services, async (scope, db) =>
         {
@@ -133,19 +135,19 @@ internal static class AdminCommands
             var usable = 0;
             foreach (var admin in admins)
             {
-                var canSignIn = !admin.Disabled && !admin.Locked && await SignInMethods.HasAnyAsync(scope, admin, [], CancellationToken.None);
+                var canSignIn = !admin.Disabled && !admin.Locked && await SignInMethods.HasAnyAsync(scope, admin, [], files, CancellationToken.None);
                 usable += canSignIn && admin.GroupId == GroupLevels.Admin ? 1 : 0;
                 var own = links.Where(l => l.UserId == admin.Id && l.Provider != HomePort.Import.OrganizrImport.ImportProvenanceProvider).Select(l => l.Provider).Order(StringComparer.Ordinal).ToList();
                 var flags = string.Concat(admin.Disabled ? ", disabled" : string.Empty, admin.Locked ? ", locked" : string.Empty);
                 result.Add(string.Create(CultureInfo.InvariantCulture,
-                    $"{admin.Username} (id {admin.Id}, {(admin.GroupId == GroupLevels.Admin ? "Admin" : "Co-Admin")}{flags}): from {admin.AuthSource}, " +
+                    $"{Printable(admin.Username)} (id {admin.Id}, {(admin.GroupId == GroupLevels.Admin ? "Admin" : "Co-Admin")}{flags}): from {admin.AuthSource}, " +
                     $"password {YesNo(!string.IsNullOrEmpty(admin.PasswordHash))}, two-factor {YesNo(twoFactor.Contains(admin.Id))}, " +
                     $"links {(own.Count == 0 ? "none" : string.Join(", ", own))}, can sign in {YesNo(canSignIn)}"));
             }
 
             if (usable == 0)
             {
-                result.Add("No Admin can sign in right now. Use create-admin, set-password or link-ldap (see docs/admin-cli.md).");
+                result.Add($"No Admin can sign in right now. Use {OneOf(["create-admin", .. WaysIn(ldap)])} (see docs/admin-cli.md).");
             }
 
             AdminAudit.Add(db, Caller, scope.GetRequiredService<TimeProvider>(), "admin-cli.list-admins", $"{admins.Count.ToString(CultureInfo.InvariantCulture)} account(s) listed");
@@ -211,7 +213,8 @@ internal static class AdminCommands
             return Outcome.Refused(error.Message.Contains("already taken", StringComparison.Ordinal) ? Taken(username, email) : error.Message);
         }
 
-        var others = await db.Users.Where(u => u.GroupId == GroupLevels.Admin).OrderBy(u => u.Username).Select(u => u.Username).ToListAsync();
+        var others = (await db.Users.Where(u => u.GroupId == GroupLevels.Admin).OrderBy(u => u.Username).Select(u => u.Username).ToListAsync())
+            .Select(Printable).ToList();
         user!.GroupId = GroupLevels.Admin;
         db.Users.Add(user);
         await db.SaveChangesAsync();
@@ -228,16 +231,20 @@ internal static class AdminCommands
         }
 
         var ldap = await scope.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section);
-        var publicUrl = scope.GetService<HomePort.Web.Hosting.HomePortOptions>()?.PublicUrl;
-        // ?local=1 shows the password form and skips any automatic redirect to single sign-on.
-        var signIn = string.IsNullOrWhiteSpace(publicUrl) ? "/signin?local=1 on HomePort" : publicUrl.Trim().TrimEnd('/') + "/signin?local=1";
+        var signIn = SignInLink(scope.GetService<HomePort.Web.Hosting.HomePortOptions>()?.PublicUrl);
         lines.Add("Next steps:");
         if (ldap.Mode == LdapSettings.External)
         {
-            // Directory-only sign-in never checks a HomePort password, so this one can't be used to sign in.
+            // Directory-only sign-in never checks a HomePort password, so this one can't be used to sign in. The name has no
+            // control characters (checked before it was created), so it can always be quoted.
+            var quoted = Quote(user.Username) ?? throw new InvalidOperationException("A new account's name has control characters.");
             lines.Add("  1. Sign-in is set to the directory only (external), so this password can't be used. Give the account a way in:");
-            lines.Add($"     admin link-ldap {user.Username}   (then sign in with its directory password), or");
-            lines.Add($"     admin link-oidc {user.Username} <provider> <subject>   (then sign in with single sign-on).");
+            if (ldap.UsedForSignIn)
+            {
+                lines.Add($"     admin link-ldap {quoted}   (then sign in with its directory password), or");
+            }
+
+            lines.Add($"     admin link-oidc {quoted} <provider> <subject>   (then sign in with single sign-on).");
             lines.Add("     Or have an Admin who can sign in switch the mode to both at /admin/signin.");
         }
         else
@@ -251,6 +258,15 @@ internal static class AdminCommands
                   "password, two-factor sign-in and sessions included. Follow the cutover steps in docs/import.md and docs/admin-cli.md rather than creating Admins first.");
         return new Outcome(string.Join(Environment.NewLine, lines));
     }
+
+    /// <summary>
+    /// Where the new Admin signs in: the sign-in page under PublicUrl's path (a query or fragment in it is dropped), with
+    /// <c>?local=1</c>, which shows the password form and skips any automatic redirect to single sign-on.
+    /// </summary>
+    internal static string SignInLink(string? publicUrl) =>
+        Uri.TryCreate(publicUrl?.Trim(), UriKind.Absolute, out var url) && url.Scheme is "http" or "https"
+            ? url.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/signin?local=1"
+            : "/signin?local=1 on HomePort";
 
     private static string Taken(string username, string? email) =>
         email is null
@@ -375,12 +391,13 @@ internal static class AdminCommands
         {
             AdminAudit.Add(db, Caller, time, "user.sso-link", $"{AdminAudit.Describe("User", user.Id, user.Username)}: {preset.Id} ({issuer}) was already linked");
             await db.SaveChangesAsync();
-            return new Outcome($"{user.Username} is already linked to that {name} identity.");
+            return new Outcome($"{Printable(user.Username)} is already linked to that {name} identity." + DemotionWarning(user, config, preset.Id, name) + BlockedNote(user));
         }
 
         if (await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == preset.Id))
         {
-            return Outcome.Refused($"{user.Username} is already linked to a different {name} identity. Remove it first: admin unlink {user.Username} {preset.Id}");
+            return Outcome.Refused($"{Printable(user.Username)} is already linked to a different {name} identity. Remove it first: " +
+                                   (Quote(user.Username) is { } quoted ? $"admin unlink {quoted} {preset.Id}" : NameNeedsRenaming));
         }
 
         db.ExternalLogins.Add(new ExternalLogin { Provider = preset.Id, Issuer = issuer, Subject = subject, UserId = user.Id, Linked = time.GetUtcNow().UtcDateTime });
@@ -394,12 +411,23 @@ internal static class AdminCommands
             message += Environment.NewLine + $"Note: {name} isn't switched on yet, so nobody signs in with it until it is.";
         }
 
-        return new Outcome(message + BlockedNote(user));
+        return new Outcome(message + DemotionWarning(user, config, preset.Id, name) + BlockedNote(user));
     }
 
-    private static async Task<Outcome> UnlinkAsync(IServiceProvider scope, User user, Command command)
+    /// <summary>
+    /// For an Admin or Co-Admin linked to a provider that updates groups at every sign-in: OidcAccounts applies its group
+    /// mapping then, Admins included (only the last active Admin is kept), so a recovery account can lose its group.
+    /// </summary>
+    private static string DemotionWarning(User user, OidcConfig config, string providerId, string name) =>
+        user.GroupId <= GroupLevels.CoAdmin && config.GetProvider(providerId).ShouldUpdateGroups(config.Global)
+            ? Environment.NewLine + $"Warning: {name} updates groups at every sign-in, so signing in with it can move {Printable(user.Username)} out of the " +
+              $"{(user.GroupId == GroupLevels.Admin ? "Admin" : "Co-Admin")} group, to whatever its group mappings give. For a recovery account, " +
+              $"sign in another way, or turn off updating groups for {name} at /admin/oidc first."
+            : string.Empty;
+
+    private static async Task<Outcome> UnlinkAsync(IServiceProvider scope, User user, Command command, SecretFiles files)
     {
-        var (removal, refused) = await UserSignIns.RemoveLinksAsync(scope, Caller, user.Id, command.Provider, CancellationToken.None);
+        var (removal, refused) = await UserSignIns.RemoveLinksAsync(scope, Caller, user.Id, command.Provider, files, CancellationToken.None);
         if (refused is not null)
         {
             return Outcome.Refused(refused.Message);
@@ -412,7 +440,18 @@ internal static class AdminCommands
 
         if (!removal.CanStillSignIn && !command.Force)
         {
-            return Outcome.Refused($"That's {user.Username}'s last way to sign in, so nothing was removed. Set a password first (set-password), or add --force.");
+            var ldap = await scope.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section);
+            var refusal = $"That's {Printable(user.Username)}'s last way to sign in, so nothing was removed. ";
+            if (Quote(user.Username) is not { } name)
+            {
+                return Outcome.Refused(refusal + NameNeedsRenaming + " Or add --force.");
+            }
+
+            var ways = WaysIn(ldap);
+            return Outcome.Refused(refusal +
+                                   (ways.Count > 0 ? $"Give the account another way in first ({OneOf([.. ways.Select(way => $"admin {way} {name}")])}), " : string.Empty) +
+                                   $"reset its two-factor sign-in if it can't be completed any more (admin reset-2fa {name}), " +
+                                   "or check that its other sign-in method still works (admin list-admins). Or add --force.");
         }
 
         return new Outcome($"Removed {user.Username}'s {command.Provider} link." +
@@ -430,13 +469,36 @@ internal static class AdminCommands
 
     private static string YesNo(bool value) => value ? "yes" : "no";
 
+    /// <summary>The commands that give an account a way in with these sign-in settings: a password unless only the directory is checked, the directory link while sign-in uses it.</summary>
+    private static List<string> WaysIn(LdapSettings ldap) =>
+        [.. new[] { ldap.Mode != LdapSettings.External ? "set-password" : null, ldap.UsedForSignIn ? "link-ldap" : null }.OfType<string>()];
+
+    private static string OneOf(IReadOnlyList<string> items) =>
+        items.Count == 1 ? items[0] : string.Join(", ", items.Take(items.Count - 1)) + " or " + items[^1];
+
+    /// <summary>A name from the database as the terminal shows it: control characters (escape sequences, line breaks) become <c>?</c>.</summary>
+    private static string Printable(string value) => new([.. value.Select(c => char.IsControl(c) ? '?' : c)]);
+
+    /// <summary>Said instead of a command for a name <see cref="Quote"/> can't put in one.</summary>
+    internal const string NameNeedsRenaming = "This account's name contains control characters, so no command is printed for it; an Admin can reset its password or two-factor sign-in from the Users page instead.";
+
+    /// <summary>
+    /// The exact user name as one word for a POSIX shell, for the commands printed here: as it is when that's safe, else
+    /// in single quotes. Null when it has control characters: those can't be shown safely, and a command with them
+    /// replaced could name a different account, so callers print <see cref="NameNeedsRenaming"/> instead.
+    /// </summary>
+    internal static string? Quote(string value) =>
+        value.Length == 0 || value.Any(char.IsControl) ? null
+        : value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or '@' or '+' or ',' or ':' or '/') ? value
+        : "'" + value.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+
     /// <summary>Prints why, and records the refusal in a transaction of its own (the command's was rolled back).</summary>
     private static async Task<int> RefuseAsync(IServiceProvider services, Command command, TextWriter output, string message)
     {
         await InScopeAsync(services, async (scope, db) =>
         {
             // What was typed, without control characters (a refused name may hold a line break).
-            var who = command.User is null ? string.Empty : " " + new string([.. command.User.Select(c => char.IsControl(c) ? '?' : c)]);
+            var who = command.User is null ? string.Empty : " " + Printable(command.User);
             AdminAudit.Add(db, Caller, scope.GetRequiredService<TimeProvider>(), "admin-cli.refused", $"{command.Name}{who}: {message}");
             return await db.SaveChangesAsync();
         });

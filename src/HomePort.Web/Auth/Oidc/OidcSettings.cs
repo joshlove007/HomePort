@@ -56,6 +56,7 @@ internal sealed class OidcProviderSettings
 
     public const string AuthSecret = "secret";
     public const string AuthCertificate = "certificate";
+    public const string AuthNone = "none";
 
     public bool Enabled { get; set; }
 
@@ -90,7 +91,11 @@ internal sealed class OidcProviderSettings
     /// </summary>
     public bool TrustUsernames { get; set; }
 
-    /// <summary>HomePort's own: how it proves itself at the token endpoint, <see cref="AuthSecret"/> or, for Entra, <see cref="AuthCertificate"/>.</summary>
+    /// <summary>
+    /// HomePort's own: how it proves itself at the token endpoint, <see cref="AuthSecret"/> (a confidential client),
+    /// <see cref="AuthNone"/> (a public client that proves itself with PKCE alone and never sends a secret) or, for
+    /// Entra, <see cref="AuthCertificate"/>. Only an Admin chooses it, on the provider's page.
+    /// </summary>
     public string ClientAuth { get; set; } = AuthSecret;
 
     /// <summary>HomePort's own: a <c>file:/run/secrets/...</c> reference to read the client secret from instead of storing it.</summary>
@@ -98,6 +103,9 @@ internal sealed class OidcProviderSettings
 
     [JsonIgnore]
     public bool UsesCertificate => ClientAuth == AuthCertificate;
+
+    [JsonIgnore]
+    public bool IsPublicClient => ClientAuth == AuthNone;
 
     [JsonIgnore]
     public DateOnly? ClientSecretExpiryDate =>
