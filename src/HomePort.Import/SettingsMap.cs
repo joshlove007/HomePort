@@ -192,6 +192,21 @@ public static partial class SettingsMap
         new("homepage.emby", "link", "homepageEmbyLink", Text, null),
         new("homepage.emby", "tabUrl", "embyTabURL", Text, ""),
         new("homepage.emby", "tabName", "embyTabName", Text, ""),
+        new("homepage.pihole", "url", "piholeURL", Text, ""),
+        new("homepage.pihole", "combine", "homepagePiholeCombine", Flag, false),
+        new("homepage.pihole", "headerToggle", "piholeHeaderToggle", Flag, true),
+        new("homepage.pihole", "refreshMs", "homepagePiholeRefresh", Number, 10000),
+
+        new("homepage.adguard", "url", "adguardURL", Text, ""),
+        new("homepage.adguard", "username", "adGuardUsername", Text, ""),
+        new("homepage.adguard", "combine", "homepageAdGuardCombine", Flag, false),
+        new("homepage.adguard", "queriesToggle", "adguardQueriesToggle", Flag, true),
+        new("homepage.adguard", "queriesBlockedToggle", "adguardQueriesBlockedToggle", Flag, true),
+        new("homepage.adguard", "percentToggle", "adguardPercentToggle", Flag, true),
+        new("homepage.adguard", "processingToggle", "adguardProcessingToggle", Flag, true),
+        new("homepage.adguard", "domainListToggle", "adguardDomainListToggle", Flag, false),
+        new("homepage.adguard", "headerToggle", "adguardHeaderToggle", Flag, true),
+        new("homepage.adguard", "refreshMs", "homepageAdGuardRefresh", Number, 10000),
 
         new("bookmarks", "pluginEnabled", "BOOKMARK-enabled", Flag, false),
         new("bookmarks", "header", "homepageBookmarksHeader", Text, null),
@@ -233,6 +248,8 @@ public static partial class SettingsMap
         new("homepage.unifi.password", "unifiPassword"),
         new("homepage.qbittorrent.password", "qBittorrentPassword"),
         new("homepage.emby.apiKey", "embyToken"),
+        new("homepage.pihole.token", "piholeToken"),
+        new("homepage.adguard.password", "adGuardPassword"),
         new("compat.organizrHash", "organizrHash"),
         new("compat.apiKey", "organizrAPI"),
     ];
@@ -246,6 +263,8 @@ public static partial class SettingsMap
         new("qbittorrent", "homepageqBittorrentEnabled", "homepageqBittorrentAuth", new OrderKey("homepageOrderqBittorrent", 4)),
         new("emby", "homepageEmbyEnabled", "homepageEmbyAuth", new("homepageOrderembynowplaying", 11), new("homepageOrderembyrecent", 12)),
         new("jellyfin", "homepageJellyfinEnabled", "homepageJellyfinAuth", new("homepageOrderjellyfinnowplaying", 29), new("homepageOrderjellyfinrecent", 30)),
+        new("pihole", "homepagePiholeEnabled", "homepagePiholeAuth", new OrderKey("homepageOrderPihole", 20)),
+        new("adguard", "homepageAdGuardEnabled", "homepageAdGuardAuth", new OrderKey("homepageOrderAdguard", 42)),
         new("bookmarks", "homepageBookmarksEnabled", "homepageBookmarksAuth", new OrderKey("homepageOrderBookmarks", 40)),
     ];
 }
