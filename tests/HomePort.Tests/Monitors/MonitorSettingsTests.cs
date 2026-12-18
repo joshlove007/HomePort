@@ -172,4 +172,36 @@ public sealed class MonitorSettingsTests
         var slot = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<NetdataChartSettings>(NetdataChartSettings.SectionFor(1), Cancel);
         Assert.Equal((true, "cpu", true), (slot.Enabled, slot.Data, slot.Lg));
     }
+
+    [Fact]
+    public async Task Netdata_custom_charts_are_checked_as_charts_not_group_mappings()
+    {
+        using var factory = new HomePortFactory();
+        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync(CompatCalls.Unique("cfg"), GroupLevels.Admin));
+        const string Wan = """{"wan":{"chart":"net.eth0","dimensions":"received","max":1000}}""";
+
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { netdataCustom = Wan })).AssertSuccess("Config items updated");
+        var read = (await CompatCalls.GetAsync(admin, "/api/v2/config/netdataCustom")).Data.GetString();
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { netdataCustom = read })).AssertSuccess("Config items updated");
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { netdataCustom = """{"x":{"chart":"a b"}}""" }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "netdataCustom is invalid");
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { netdataCustom = """{"x":4}""" }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "netdataCustom is invalid");
+        // Group mappings are still group ids.
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { oidcGroupMappings = Wan })).AssertError(HttpStatusCode.UnprocessableEntity, "oidcGroupMappings is invalid");
+
+        // An imported value HomePort doesn't read as charts can still be saved back unchanged.
+        await factory.UpdateAsync(async db =>
+        {
+            var row = await db.Settings.SingleAsync(s => s.Name == NetdataSettings.Section, Cancel);
+            row.Json = """{"custom":{"organizr-style":{"url":"/api/v1/data?chart=x"}}}""";
+            await db.SaveChangesAsync(Cancel);
+        });
+        var imported = (await CompatCalls.GetAsync(admin, "/api/v2/config/netdataCustom")).Data.GetString();
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { netdataCustom = imported, homepageNetdataRefresh = 20000 })).AssertSuccess("Config items updated");
+        await using var scope = factory.Services.CreateAsyncScope();
+        var saved = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<NetdataSettings>(NetdataSettings.Section, Cancel);
+        Assert.Equal(20_000, saved.RefreshMs);
+        Assert.True(saved.Custom.ContainsKey("organizr-style"));
+    }
 }

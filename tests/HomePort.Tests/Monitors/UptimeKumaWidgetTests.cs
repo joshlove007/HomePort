@@ -290,6 +290,42 @@ public sealed class UptimeKumaWidgetTests : IDisposable
         _app.AssertNotLogged(ApiKey);
     }
 
+    [Fact]
+    public void Monitors_without_an_id_are_told_apart_by_their_full_labels()
+    {
+        var shared = "https://example.test/" + new string('a', 300);
+        var text = string.Join('\n',
+            $"monitor_status{{monitor_name=\"Web\",monitor_type=\"http\",monitor_url=\"{shared}/one\"}} 1",
+            $"monitor_status{{monitor_name=\"Web\",monitor_type=\"http\",monitor_url=\"{shared}/two\"}} 0",
+            // A separator inside a value can't make two different label sets look the same.
+            "monitor_status{monitor_name=\"A\\nB\",monitor_type=\"\"} 1",
+            "monitor_status{monitor_name=\"A\",monitor_type=\"B\\n\"} 0");
+
+        var monitors = UptimeKumaClient.Monitors(text)!;
+
+        Assert.Equal([1, 0, 1, 0], monitors.Select(m => m.Status ?? -1));
+    }
+
+    [Fact]
+    public async Task Compact_tiles_tell_statuses_apart_by_symbol_and_title_not_only_colour()
+    {
+        await SetUpAsync();
+        using var user = await _app.UserAsync();
+        await _app.Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Homepage", Type = TabType.Internal, Url = "api/v2/page/homepage", Enabled = true, IsDefault = true, GroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var monitors = JsonElement.Parse((await MonitorTestApp.CardAsync(user, Type)).Body).GetProperty("monitors").EnumerateArray().ToList();
+        var page = await user.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        Assert.Equal(4, monitors.Select(m => m.GetProperty("symbol").GetString()).Distinct().Count());
+        Assert.Equal("NAS \"main\": Down", monitors[0].GetProperty("label").GetString());
+        Assert.Contains("data-hp-text=\"symbol\"", page, StringComparison.Ordinal);
+        Assert.Contains("data-hp-attr=\"title:label\"", page, StringComparison.Ordinal);
+    }
+
     private static void AssertNoSecrets(string text)
     {
         Assert.DoesNotContain(ApiKey, text, StringComparison.Ordinal);

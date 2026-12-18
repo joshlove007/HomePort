@@ -84,12 +84,17 @@ public sealed class UptimeKumaClient(HttpClient http)
 
     private static int? StatusOf(double value) => value is 0 or 1 or 2 or 3 ? (int)value : null;
 
-    /// <summary>A monitor's id when Uptime Kuma sends one, else everything that tells two monitors apart.</summary>
+    /// <summary>
+    /// A monitor's id when Uptime Kuma sends one, else everything that tells two monitors apart, in full (the parser
+    /// already bounds each label), so two monitors that only differ late in a long URL stay two monitors.
+    /// </summary>
     private static string Identity(IReadOnlyDictionary<string, string> labels) =>
         labels.TryGetValue("monitor_id", out var id)
             ? "id:" + id
-            : string.Join('\n', IdentityLabels.Select(name => Label(labels, name)));
+            // Length-prefixed, so values holding the separator can't make two monitors look the same.
+            : string.Concat(IdentityLabels.Select(name => labels.TryGetValue(name, out var value) ? $"{value.Length}:{value};" : "-;"));
 
+    /// <summary>A label for display, cut to 200 characters.</summary>
     private static string Label(IReadOnlyDictionary<string, string> labels, string name)
     {
         var value = labels.TryGetValue(name, out var text) ? text : string.Empty;

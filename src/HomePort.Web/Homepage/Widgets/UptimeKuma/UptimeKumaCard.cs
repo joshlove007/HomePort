@@ -48,16 +48,32 @@ internal static class UptimeKumaCard
         },
     };
 
-    private static object Row(UptimeKumaMonitor monitor, bool showLatency) => new
+    private static object Row(UptimeKumaMonitor monitor, bool showLatency)
     {
-        name = string.IsNullOrWhiteSpace(monitor.Name) ? "(unnamed)" : monitor.Name,
-        type = monitor.Type,
-        status = StatusText(monitor.Status),
-        latency = showLatency && monitor.ResponseTimeMs is { } ms ? Milliseconds(ms) : null,
-        up = monitor.Status == 1,
-        down = monitor.Status == 0,
-        pending = monitor.Status == 2,
-        maintenance = monitor.Status == 3,
+        var name = string.IsNullOrWhiteSpace(monitor.Name) ? "(unnamed)" : monitor.Name;
+        return new
+        {
+            name,
+            type = monitor.Type,
+            status = StatusText(monitor.Status),
+            symbol = Symbol(monitor.Status),
+            label = $"{name}: {StatusText(monitor.Status)}",
+            latency = showLatency && monitor.ResponseTimeMs is { } ms ? Milliseconds(ms) : null,
+            up = monitor.Status == 1,
+            down = monitor.Status == 0,
+            pending = monitor.Status == 2,
+            maintenance = monitor.Status == 3,
+        };
+    }
+
+    /// <summary>A shape per status, so the tiles don't tell them apart by colour alone.</summary>
+    internal static string Symbol(int? status) => status switch
+    {
+        0 => "✕",
+        1 => "✓",
+        2 => "!",
+        3 => "‖",
+        _ => "?",
     };
 
     private static string Summary(IReadOnlyList<UptimeKumaMonitor> monitors)

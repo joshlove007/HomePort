@@ -84,6 +84,20 @@ public static partial class NetdataMetrics
         return metrics;
     }
 
+    /// <summary>Whether every entry of <paramref name="custom"/> is a chart HomePort can query, and there are at most <see cref="MaxCustom"/>.</summary>
+    public static bool AllValid(JsonObject? custom)
+    {
+        try
+        {
+            return custom is not null && custom.Count <= MaxCustom && Custom(custom).Count == custom.Count;
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+            // A repeated property name throws when the object is first read.
+            return false;
+        }
+    }
+
     /// <summary>Whether a chart id is safe to query (letters, digits, <c>._-</c>, as Netdata's ids are).</summary>
     public static bool IsChart(string? chart) => chart is not null && ChartPattern().IsMatch(chart);
 

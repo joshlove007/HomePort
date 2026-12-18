@@ -151,9 +151,7 @@ internal static class NetdataAdmin
 
         try
         {
-            return JsonNode.Parse(json) is JsonObject custom && custom.Count <= NetdataMetrics.MaxCustom && NetdataMetrics.Custom(custom).Count == custom.Count
-                ? custom
-                : null;
+            return JsonNode.Parse(json) is JsonObject custom && NetdataMetrics.AllValid(custom) ? custom : null;
         }
         catch (Exception exception) when (exception is JsonException or ArgumentException or InvalidOperationException)
         {
