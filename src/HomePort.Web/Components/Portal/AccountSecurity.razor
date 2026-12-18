@@ -1,5 +1,6 @@
 @page "/account/security"
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
+@attribute [AccountLink("Sign-in security", "Two-factor sign-in with an authenticator app", Order = 10)]
 @using Microsoft.AspNetCore.DataProtection
 @using Microsoft.EntityFrameworkCore
 @using QRCoder
