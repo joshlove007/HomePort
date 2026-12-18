@@ -192,6 +192,7 @@ public static partial class SettingsMap
         new("homepage.emby", "link", "homepageEmbyLink", Text, null),
         new("homepage.emby", "tabUrl", "embyTabURL", Text, ""),
         new("homepage.emby", "tabName", "embyTabName", Text, ""),
+        .. MonitorSettings(),
         new("homepage.pihole", "url", "piholeURL", Text, ""),
         new("homepage.pihole", "combine", "homepagePiholeCombine", Flag, false),
         new("homepage.pihole", "headerToggle", "piholeHeaderToggle", Flag, true),
@@ -248,6 +249,7 @@ public static partial class SettingsMap
         new("homepage.unifi.password", "unifiPassword"),
         new("homepage.qbittorrent.password", "qBittorrentPassword"),
         new("homepage.emby.apiKey", "embyToken"),
+        .. MonitorSecrets(),
         new("homepage.pihole.token", "piholeToken"),
         new("homepage.adguard.password", "adGuardPassword"),
         new("compat.organizrHash", "organizrHash"),
@@ -266,5 +268,6 @@ public static partial class SettingsMap
         new("pihole", "homepagePiholeEnabled", "homepagePiholeAuth", new OrderKey("homepageOrderPihole", 20)),
         new("adguard", "homepageAdGuardEnabled", "homepageAdGuardAuth", new OrderKey("homepageOrderAdguard", 42)),
         new("bookmarks", "homepageBookmarksEnabled", "homepageBookmarksAuth", new OrderKey("homepageOrderBookmarks", 40)),
+        .. MonitorWidgets(),
     ];
 }

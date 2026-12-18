@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using HomePort.Import;
 using HomePort.Integrations;
+using HomePort.Integrations.HealthChecks;
 using HomePort.Web.Sso;
 
 namespace HomePort.Web.Settings;
@@ -26,6 +27,9 @@ internal static class CredentialBindings
         new("homepage.unifi", ["homepage.unifi.password"], [], IntegrationAddress),
         new("homepage.plex", ["homepage.plex.token"], [], IntegrationAddress),
         new("homepage.emby", ["homepage.emby.apiKey"], [], IntegrationAddress),
+        new("homepage.uptimekuma", ["homepage.uptimekuma.apiKey"], [], IntegrationAddress),
+        // A comma-separated list of URLs, one key each: compared entry by entry (SameAddressList).
+        new("homepage.healthchecks", ["homepage.healthchecks.apiKey"], [], IntegrationAddress),
         // A Pi-hole URL list only counts as unchanged when it's exactly the same text.
         new("homepage.pihole", ["homepage.pihole.token"], [], url => url.Contains(',', StringComparison.Ordinal) ? null : IntegrationAddress(url)),
         new("homepage.adguard", ["homepage.adguard.password"], [], IntegrationAddress),
@@ -62,9 +66,31 @@ internal static class CredentialBindings
 
     /// <summary>Whether both URLs reach the same address the way the binding's client reads them; unusable ones must match exactly.</summary>
     private static bool SameAddress(Binding binding, string before, string after) =>
-        binding.Address(before) is { } old && binding.Address(after) is { } next
+        binding.Section == HealthChecksSettings.Section ? SameAddressList(before, after)
+        : binding.Address(before) is { } old && binding.Address(after) is { } next
             ? string.Equals(old.AbsoluteUri, next.AbsoluteUri, StringComparison.Ordinal)
             : string.Equals(before, after, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Healthchecks' URL list, as its client reads it: the same number of URLs, each reaching the same address in the
+    /// same order (the n-th key goes to the n-th URL). Never normalized as one URL: <see cref="Uri"/> would resolve
+    /// <c>..</c> across the commas, so <c>http://a/p,http://evil/../q</c> would pass for <c>http://a/p,http://q</c>.
+    /// Any entry that isn't a usable URL means the whole text must match exactly.
+    /// </summary>
+    private static bool SameAddressList(string before, string after)
+    {
+        var old = HealthChecksSettings.SplitList(before).Take(HealthChecksSettings.MaxInstances).ToList();
+        var next = HealthChecksSettings.SplitList(after).Take(HealthChecksSettings.MaxInstances).ToList();
+        var oldUris = old.Select(url => IntegrationServer.TryNormalize(url, out var uri) ? uri : null).ToList();
+        var nextUris = next.Select(url => IntegrationServer.TryNormalize(url, out var uri) ? uri : null).ToList();
+        if (oldUris.Contains(null) || nextUris.Contains(null))
+        {
+            return string.Equals(before, after, StringComparison.Ordinal);
+        }
+
+        return oldUris.Count == nextUris.Count &&
+            oldUris.Zip(nextUris).All(pair => string.Equals(pair.First!.AbsoluteUri, pair.Second!.AbsoluteUri, StringComparison.Ordinal));
+    }
 
     /// <summary>Homepage widgets: <see cref="IntegrationServer"/> drops spaces and trailing slashes.</summary>
     private static Uri? IntegrationAddress(string url) => IntegrationServer.TryNormalize(url, out var uri) ? uri : null;
