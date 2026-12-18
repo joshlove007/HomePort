@@ -16,11 +16,14 @@ internal sealed class GateSettings
     /// <summary>Host names (<c>sonarr.example.com</c>) or wildcards (<c>*.example.com</c>, <c>.example.com</c>).</summary>
     public List<string> Hosts { get; set; } = [];
 
+    public const int MaxResolvableHostNames = 50;
+
     /// <summary>
-    /// Look up host-name entries of <c>/api/v2/auth</c> allow and deny lists in DNS, as Organizr does. Off by default:
-    /// the lists are part of the request, so anyone could make HomePort look up names of their choosing.
+    /// The host names that <c>/api/v2/auth</c> allow and deny lists may look up in DNS, as Organizr does for every name.
+    /// The lists are part of the request, so only names an admin put here are ever looked up; any other name matches
+    /// nobody.
     /// </summary>
-    public bool ResolveListHostNames { get; set; }
+    public List<string> ResolvableHostNames { get; set; } = [];
 
     /// <summary>Properties other code (the built-in gate, a newer version) wrote, kept when this section is saved again.</summary>
     [JsonExtensionData]
@@ -28,15 +31,17 @@ internal sealed class GateSettings
 
     /// <summary>
     /// Cleans an admin's list (comma, space or line separated): lower case, duplicates dropped. Also returns the first
-    /// entry that isn't a host name or a wildcard under a domain of at least two labels, or null when all are fine.
+    /// entry that isn't a host name (or, with <paramref name="wildcards"/>, a wildcard under a domain of at least two
+    /// labels), or a note that there are more than <paramref name="max"/>, or null when all is fine.
     /// </summary>
-    public static (List<string> Hosts, string? Invalid) Parse(string? text)
+    public static (List<string> Hosts, string? Invalid) Parse(string? text, bool wildcards, int max)
     {
         var hosts = new List<string>();
         foreach (var raw in (text ?? string.Empty).Split([',', '\n', '\r', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var host = raw.ToLowerInvariant().TrimEnd('.');
-            if (!IsValid(host))
+            // Without wildcards it's a name for list lookups, which (like Organizr) only looks up entries not starting with a digit.
+            if (wildcards ? !IsValid(host) : host.StartsWith('*') || host.StartsWith('.') || char.IsAsciiDigit(host[0]) || !IsValid(host))
             {
                 return (hosts, raw);
             }
@@ -47,7 +52,7 @@ internal sealed class GateSettings
             }
         }
 
-        return hosts.Count > MaxHosts ? (hosts, $"more than {MaxHosts} hosts") : (hosts, null);
+        return hosts.Count > max ? (hosts, $"more than {max} names") : (hosts, null);
     }
 
     private static bool IsValid(string host)

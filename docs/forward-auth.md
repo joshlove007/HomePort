@@ -11,8 +11,8 @@ There are two endpoints:
 | `/auth/check?group=N` | New setups (nginx `auth_request`, Traefik `forwardAuth`, Caddy `forward_auth`) | `200` allowed, `401` not signed in (with a sign-in link), `403` signed in but not allowed |
 | `/api/v2/auth/N` | An existing Organizr gate, unchanged | `200` allowed, `401` anything else |
 
-Both accept any HTTP method, need no request body, never set a cookie and contact no other service (DNS only if you
-turn on host-name lookups for allow and deny lists). The built-in gate (HomePort proxying the apps itself) comes later.
+Both accept any HTTP method, need no request body, never set a cookie and contact no other service (DNS only for
+host names an admin allowed in allow and deny lists). The built-in gate (HomePort proxying the apps itself) comes later.
 
 ## Before you start
 
@@ -141,15 +141,14 @@ The Organizr forward-auth endpoint as docs/spec/api/auth.md describes it, so an 
   `Remote-User`, `Remote-Email`, `Remote-Groups` for signed-in people). Anything else: `401`.
 - Allow and deny lists: `{type}` is `whitelist`/`white`/`w`/`wl`/`allow` or `blacklist`/`black`/`b`/`bl`/`deny`,
   `{ips}` a comma list; `?whitelist=` and `?blacklist=` work on every form. Entries are matched exactly against the
-  client address. Host-name entries match nothing unless an admin turns on *Look up host names in allow and deny lists*
-  (Admin > Settings > Forward auth, setting `gate.resolveListHostNames`, off by default). Then they are looked up (A
-  records) and the answer is kept for 5 minutes (10 seconds for a name DNS says doesn't exist; timeouts and errors aren't
-  kept), for at most 1,000 names. After that the old answer is still used while one lookup refreshes it in the
-  background, until it is twice that age. Requests asking about the same name at once share one lookup, and at most 4
-  lookups run at a time across all requests. When HomePort can't tell (a name it has no usable answer for and can't look
-  up now: lookups busy, timed out or failed, or the cache full of current names, which are never pushed out) a deny list
-  treats the name as listed and an allow list as not listed, so a failing lookup denies rather than lets anyone through.
-  Each request looks up at most 4 names it has never seen, so a longer new list is filled in over the next few requests.
+  client address. A host name in a list is only looked up (A records) when an admin listed it under *Host names the lists
+  may look up in DNS* (Admin > Settings > Forward auth, setting `gate.resolvableHostNames`, empty by default, at most
+  50). Any other host name is never looked up and matches nobody, on allow and deny lists alike. A listed name's answer
+  is kept for 5 minutes (10 seconds when DNS says it doesn't exist; timeouts and errors aren't kept); after that the old
+  answer is still used while one lookup refreshes it in the background, until it is 10 minutes old. Requests asking
+  about the same name at once share one lookup, which times out after 2 seconds. When a listed name has no usable
+  answer (the lookup timed out or failed), a deny list treats it as listed and an allow list as not listed, so a failing
+  lookup denies rather than lets anyone through.
 - "Traefik mode" (Admin > Settings > Forward auth, imported from Organizr's `traefikAuthEnable`, or a request header
   `X-Forwarded-Server: traefik`): a denial is an empty `401` with `Location: <portal>?return=<original URL>`.
 
@@ -181,9 +180,9 @@ and APIs of HomePort itself see such changes at once.
   entry that proxy added (the last one), not the first: the first can be written by the browser and would let anyone
   match an allow list. `Client-IP`, `X-Forwarded`, `Forwarded-For` and `Forwarded` are not read. With a single proxy
   that sets `X-Forwarded-For`, like the organizr-gate, the result is the same.
-- Host names in allow and deny lists aren't looked up unless an admin turns it on. The lists are part of the request
-  URL, which anyone can send through the proxy, so looking them up by default would let strangers make HomePort query
-  DNS for names of their choosing.
+- Organizr looks up every host name in an allow or deny list; HomePort only the ones an admin listed. The lists are
+  part of the request URL, which anyone can send through the proxy, so looking up whatever they contain would let
+  strangers make HomePort query DNS for names of their choosing.
 - No cookies are set on these answers (Organizr may delete a stale session cookie or set `organizr_user_uuid` there;
   nginx discards both anyway).
 - HomePort is always set up, so it never answers "Organizr is not setup".

@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Compat;
@@ -73,13 +74,14 @@ internal static class ForwardAuthEndpoints
             ["uuid"] = http.Request.Cookies["organizr_user_uuid"] is { Length: > 0 } uuid ? uuid : "n/a",
         };
 
-        var lookups = await ListLookupsAsync(http, allow, deny, cancellationToken);
-        if (await ClientLists.ContainsAsync(allow, clientIp, lookups, unknownIsListed: false, cancellationToken))
+        var resolvable = await ResolvableNamesAsync(http, allow, deny, cancellationToken);
+        var lookups = http.RequestServices.GetRequiredService<HostNameLookups>();
+        if (await ClientLists.ContainsAsync(allow, clientIp, resolvable, lookups, unknownIsListed: false, cancellationToken))
         {
             return OrganizrResponse.Success(data, "User is whitelisted");
         }
 
-        if (await ClientLists.ContainsAsync(deny, clientIp, lookups, unknownIsListed: true, cancellationToken))
+        if (await ClientLists.ContainsAsync(deny, clientIp, resolvable, lookups, unknownIsListed: true, cancellationToken))
         {
             return OrganizrResponse.Error("User is blacklisted", StatusCodes.Status401Unauthorized, data);
         }
@@ -115,18 +117,18 @@ internal static class ForwardAuthEndpoints
     }
 
     /// <summary>
-    /// The DNS lookups for host-name list entries, or null (they match nothing) unless an admin turned on
-    /// <see cref="GateSettings.ResolveListHostNames"/>. Settings are only read when a list has a host name at all.
+    /// The host names list entries may look up (<see cref="GateSettings.ResolvableHostNames"/>). Settings are only read
+    /// when a list has a host name at all.
     /// </summary>
-    private static async Task<HostNameLookups?> ListLookupsAsync(HttpContext http, List<string> allow, List<string> deny, CancellationToken cancellationToken)
+    private static async Task<IReadOnlySet<string>> ResolvableNamesAsync(HttpContext http, List<string> allow, List<string> deny, CancellationToken cancellationToken)
     {
         if (!allow.Concat(deny).Any(ClientLists.IsHostName))
         {
-            return null;
+            return FrozenSet<string>.Empty;
         }
 
         var gate = await http.RequestServices.GetRequiredService<SettingsStore>().GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-        return gate.ResolveListHostNames ? http.RequestServices.GetRequiredService<HostNameLookups>() : null;
+        return gate.ResolvableHostNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     private static async Task<IResult> NativeCheckAsync(HttpContext http, CancellationToken cancellationToken)
