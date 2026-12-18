@@ -524,7 +524,7 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   with key names only.
 - Sonarr, Radarr and Lidarr follow the same rule: changing `sonarrURL`, `radarrURL` or `lidarrURL` (or loosening
   their certificate check) needs `sonarrToken`, `radarrToken` or `lidarrToken` sent again or cleared. A list of several
-  URLs counts as unchanged only when it's the same text.
+  URLs is compared entry by entry, in order, each normalized like the client does.
 - Josh's NAS rotation script works as it did: `PUT /api/v2/config` with the API key and
   `{"oidcEntraClientSecret": "...", "oidcEntraClientSecretExpires": "YYYY-MM-DD"}` replaces the secret
   `oidc.entra.clientSecret` and the expiry the admin warnings read. A client secret file set on the provider still wins

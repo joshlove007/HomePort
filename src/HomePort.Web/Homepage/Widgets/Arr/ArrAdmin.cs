@@ -3,6 +3,8 @@ using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.Arr;
 using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Components.Admin;
 
 namespace HomePort.Web.Homepage.Widgets.Arr;
 
@@ -16,14 +18,17 @@ internal sealed record ArrForm(
     bool CinemaRelease, bool DigitalRelease, bool PhysicalRelease, int PastDays, int FutureDays);
 
 /// <summary>
-/// The *arr settings pages' rules, testable without a browser. A stored API key is only ever sent to the servers it
-/// was saved for, with at least as strict a certificate check: changing the URLs or weakening the check needs the key
-/// typed again, so nobody can point HomePort somewhere else and collect it.
+/// The *arr settings pages' rules, testable without a browser. Each action re-reads the caller first. Where HomePort
+/// sends the API key (URLs, certificate checks), the key itself and the connection test are admin-only. A stored key is
+/// only ever sent to the servers it was saved for, with at least as strict a certificate check: changing the URLs or
+/// weakening the check needs the key typed again, so nobody can point HomePort somewhere else and collect it.
 /// </summary>
 internal static class ArrAdmin
 {
     public const int MaxUrlLength = 2000;
     public const int MaxTokenLength = 2000;
+
+    public const string OnlyAdminsTest = "Only admins can test the connection.";
 
     public const string ReenterToken = "Enter the API key again when you change the URL or weaken the certificate check.";
 
@@ -32,61 +37,95 @@ internal static class ArrAdmin
         settings.CinemaRelease, settings.DigitalRelease, settings.PhysicalRelease, window.PastDays, window.FutureDays);
 
     /// <summary>
-    /// Saves the app's section (other properties in it, such as the refresh intervals, stay as they are), the shared
-    /// calendar window and the API key (as <see cref="SecretStore.ApplyAsync"/> takes it).
+    /// Saves the form in one transaction as the caller is now (<see cref="AdminPage.ResolveCallerAsync"/>), with an audit
+    /// entry. Admins save everything: the URLs, certificate options and API key (as <see cref="SecretStore.ApplyAsync"/>
+    /// takes it), and the card options. Co-admins only change the card options (unmonitored, release types, the calendar
+    /// window); where the key goes and the key itself stay as stored, so a co-admin can't send it to a server of their own.
+    /// Other properties in the section, such as the refresh intervals, stay as they are.
     /// </summary>
-    public static async Task<AdminError?> SaveAsync(ArrApp app, SettingsStore settings, SecretStore secrets, ArrForm form, CancellationToken cancellationToken)
+    public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser opener, ArrApp app, ArrForm form, CancellationToken cancellationToken)
     {
-        if (Validate(app, form) is { } invalid)
+        var db = services.GetRequiredService<HomePortDb>();
+        var time = services.GetRequiredService<TimeProvider>();
+        var settings = services.GetRequiredService<SettingsStore>();
+        var secrets = services.GetRequiredService<SecretStore>();
+        return await AdminWrite.RunAsync(db, async () =>
         {
-            return invalid;
-        }
+            if (await AdminPage.ResolveCallerAsync(db, opener, time.GetUtcNow().UtcDateTime, cancellationToken) is not { } caller)
+            {
+                return AdminError.NotAuthorized;
+            }
 
-        var saved = await settings.GetAsync<ArrSettings>(app.Section, cancellationToken);
-        if (KeepsToken(form.Token) && !string.IsNullOrWhiteSpace(form.Url) && !MayKeepToken(saved, form) &&
-            await secrets.ExistsAsync(app.TokenSecret, cancellationToken))
-        {
-            return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterToken);
-        }
+            var isAdmin = caller.GroupId == GroupLevels.Admin;
+            if (((isAdmin ? ValidateConnection(app, form) : null) ?? ValidateWindow(form)) is { } invalid)
+            {
+                return invalid;
+            }
 
-        var section = await settings.GetAsync<Dictionary<string, JsonNode?>>(app.Section, cancellationToken);
-        section["url"] = string.Join(',', ArrSettings.SplitList(form.Url));
-        section["disableCertCheck"] = form.DisableCertCheck;
-        section["useCustomCertificate"] = form.UseCustomCertificate;
-        if (app.HasUnmonitored)
-        {
-            section["unmonitored"] = form.Unmonitored;
-        }
+            var saved = await settings.GetAsync<ArrSettings>(app.Section, cancellationToken);
+            if (isAdmin && KeepsToken(form.Token) && !string.IsNullOrWhiteSpace(form.Url) && !MayKeepToken(saved, form) &&
+                await secrets.ExistsAsync(app.TokenSecret, cancellationToken))
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterToken);
+            }
 
-        if (app.HasReleaseTypes)
-        {
-            section["cinemaRelease"] = form.CinemaRelease;
-            section["digitalRelease"] = form.DigitalRelease;
-            section["physicalRelease"] = form.PhysicalRelease;
-        }
+            var section = await settings.GetAsync<Dictionary<string, JsonNode?>>(app.Section, cancellationToken);
+            if (isAdmin)
+            {
+                section["url"] = string.Join(',', ArrSettings.SplitList(form.Url));
+                section["disableCertCheck"] = form.DisableCertCheck;
+                section["useCustomCertificate"] = form.UseCustomCertificate;
+            }
 
-        await settings.SaveAsync(app.Section, section, cancellationToken);
+            if (app.HasUnmonitored)
+            {
+                section["unmonitored"] = form.Unmonitored;
+            }
 
-        var window = await settings.GetAsync<Dictionary<string, JsonNode?>>(CalendarWindowSettings.Section, cancellationToken);
-        window["pastDays"] = form.PastDays;
-        window["futureDays"] = form.FutureDays;
-        await settings.SaveAsync(CalendarWindowSettings.Section, window, cancellationToken);
+            if (app.HasReleaseTypes)
+            {
+                section["cinemaRelease"] = form.CinemaRelease;
+                section["digitalRelease"] = form.DigitalRelease;
+                section["physicalRelease"] = form.PhysicalRelease;
+            }
 
-        await secrets.ApplyAsync(app.TokenSecret, KeepsToken(form.Token) ? form.Token : string.Join(',', ArrSettings.SplitList(form.Token)), cancellationToken);
-        return null;
+            await settings.SaveAsync(app.Section, section, cancellationToken);
+
+            var window = await settings.GetAsync<Dictionary<string, JsonNode?>>(CalendarWindowSettings.Section, cancellationToken);
+            window["pastDays"] = form.PastDays;
+            window["futureDays"] = form.FutureDays;
+            await settings.SaveAsync(CalendarWindowSettings.Section, window, cancellationToken);
+
+            var keyChanged = isAdmin && !KeepsToken(form.Token);
+            if (keyChanged)
+            {
+                await secrets.ApplyAsync(app.TokenSecret, string.Join(',', ArrSettings.SplitList(form.Token)), cancellationToken);
+            }
+
+            AdminAudit.Add(db, caller, time, "homepage.update", keyChanged ? $"{app.Name} settings and API key" : $"{app.Name} settings");
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
     }
 
     /// <summary>
-    /// Tries <paramref name="form"/> (saved or not) against every server it lists. The API key is the one typed, or the
-    /// stored one while the connection is still the saved one. Returns a message for people, never an exception's text.
+    /// Admin only, since it calls whatever URL is typed: tries <paramref name="form"/> (saved or not) against every
+    /// server it lists. The API key is the one typed, or the stored one while the connection is still the saved one.
+    /// Returns a message for people, never an exception's text.
     /// </summary>
-    public static async Task<(bool Ok, string Message)> TestAsync(IServiceProvider services, ArrApp app, ArrForm form, CancellationToken cancellationToken)
+    public static async Task<(bool Ok, string Message)> TestAsync(IServiceProvider services, CurrentUser opener, ArrApp app, ArrForm form, CancellationToken cancellationToken)
     {
-        if (Validate(app, form) is { } invalid)
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        var caller = await AdminPage.ResolveCallerAsync(services.GetRequiredService<HomePortDb>(), opener, now, cancellationToken);
+        if (caller is not { GroupId: GroupLevels.Admin })
+        {
+            return (false, caller is null ? AdminError.NotAuthorized.Message : OnlyAdminsTest);
+        }
+
+        if ((ValidateConnection(app, form) ?? ValidateWindow(form)) is { } invalid)
         {
             return (false, invalid.Message);
         }
-
         if (ArrSettings.SplitList(form.Url).Count == 0)
         {
             return (false, $"Enter the {app.Name} URL first.");
@@ -133,7 +172,8 @@ internal static class ArrAdmin
         });
     }
 
-    internal static AdminError? Validate(ArrApp app, ArrForm form)
+    /// <summary>The URLs and API keys: what only admins change.</summary>
+    internal static AdminError? ValidateConnection(ArrApp app, ArrForm form)
     {
         var urls = ArrSettings.SplitList(form.Url);
         if ((form.Url?.Length ?? 0) > MaxUrlLength || urls.Any(url => !IntegrationServer.TryNormalize(url, out _)))
@@ -160,10 +200,13 @@ internal static class ArrAdmin
             }
         }
 
-        return form.PastDays is < 0 or > CalendarWindowSettings.MaxDays || form.FutureDays is < 0 or > CalendarWindowSettings.MaxDays
+        return null;
+    }
+
+    internal static AdminError? ValidateWindow(ArrForm form) =>
+        form.PastDays is < 0 or > CalendarWindowSettings.MaxDays || form.FutureDays is < 0 or > CalendarWindowSettings.MaxDays
             ? new AdminError(StatusCodes.Status422UnprocessableEntity, $"The calendar covers 0 to {CalendarWindowSettings.MaxDays} days either way.")
             : null;
-    }
 
     internal static bool KeepsToken(string? token) => token is null || token == SecretStore.Masked;
 

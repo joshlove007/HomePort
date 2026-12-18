@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using HomePort.Import;
 using HomePort.Integrations;
+using HomePort.Integrations.Arr;
 using HomePort.Web.Sso;
 
 namespace HomePort.Web.Settings;
@@ -16,19 +17,18 @@ internal static class CredentialBindings
     /// <summary>
     /// A section whose <c>url</c> its <see cref="Secrets"/> are sent to. <see cref="Files"/> are the section's own
     /// properties that point the same credentials at a file (<c>file:/run/secrets/...</c>), which win at runtime.
-    /// <see cref="Address"/> is the address its client actually sends to for a configured URL (null when unusable).
+    /// <see cref="Address"/> is where its client actually sends for a configured URL, as comparable text (null when unusable).
     /// </summary>
-    internal sealed record Binding(string Section, string[] Secrets, string[] Files, Func<string, Uri?> Address);
+    internal sealed record Binding(string Section, string[] Secrets, string[] Files, Func<string, string?> Address);
 
     public static IReadOnlyList<Binding> All { get; } =
     [
         new("homepage.qbittorrent", ["homepage.qbittorrent.password"], [], IntegrationAddress),
         new("homepage.unifi", ["homepage.unifi.password"], [], IntegrationAddress),
         new("homepage.plex", ["homepage.plex.token"], [], IntegrationAddress),
-        // A list of several servers doesn't normalize to one address, so it only counts as unchanged when it's identical.
-        new("homepage.sonarr", ["homepage.sonarr.token"], [], IntegrationAddress),
-        new("homepage.radarr", ["homepage.radarr.token"], [], IntegrationAddress),
-        new("homepage.lidarr", ["homepage.lidarr.token"], [], IntegrationAddress),
+        new("homepage.sonarr", ["homepage.sonarr.token"], [], ArrAddresses),
+        new("homepage.radarr", ["homepage.radarr.token"], [], ArrAddresses),
+        new("homepage.lidarr", ["homepage.lidarr.token"], [], ArrAddresses),
         new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"], SsoAddress),
         new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress),
     ];
@@ -63,18 +63,41 @@ internal static class CredentialBindings
     /// <summary>Whether both URLs reach the same address the way the binding's client reads them; unusable ones must match exactly.</summary>
     private static bool SameAddress(Binding binding, string before, string after) =>
         binding.Address(before) is { } old && binding.Address(after) is { } next
-            ? string.Equals(old.AbsoluteUri, next.AbsoluteUri, StringComparison.Ordinal)
+            ? string.Equals(old, next, StringComparison.Ordinal)
             : string.Equals(before, after, StringComparison.Ordinal);
 
     /// <summary>Homepage widgets: <see cref="IntegrationServer"/> drops spaces and trailing slashes.</summary>
-    private static Uri? IntegrationAddress(string url) => IntegrationServer.TryNormalize(url, out var uri) ? uri : null;
+    private static string? IntegrationAddress(string url) => IntegrationServer.TryNormalize(url, out var uri) ? uri.AbsoluteUri : null;
+
+    /// <summary>
+    /// Sonarr, Radarr, Lidarr: a comma-separated list that the client splits and normalizes entry by entry, each server
+    /// getting the key in the same position. Normalizing the whole list as one URL would be wrong: dot segments collapse
+    /// across the commas (<c>http://a/p/,http://evil/../q</c> reads like <c>http://a/p/,http://q</c>). Null when an entry
+    /// is unusable, so the list then has to match exactly.
+    /// </summary>
+    private static string? ArrAddresses(string urls)
+    {
+        var addresses = new List<string>();
+        foreach (var url in ArrSettings.SplitList(urls))
+        {
+            if (!IntegrationServer.TryNormalize(url, out var uri))
+            {
+                return null;
+            }
+
+            addresses.Add(uri.AbsoluteUri);
+        }
+
+        // Normalized URLs never hold a line break, so joining with one can't make two different lists read alike.
+        return string.Join('\n', addresses);
+    }
 
     /// <summary>
     /// Jellyfin and Seerr: their clients send to <see cref="SsoUrls.Parse"/>'s address plus one trailing slash, which keeps
     /// spaces inside the path and doubled slashes, so <c>/media server/</c> and <c>/mediaserver/</c> differ.
     /// </summary>
-    private static Uri? SsoAddress(string url) =>
-        SsoUrls.Parse(url) is { } uri ? (uri.AbsoluteUri.EndsWith('/') ? uri : new Uri(uri.AbsoluteUri + "/")) : null;
+    private static string? SsoAddress(string url) =>
+        SsoUrls.Parse(url) is { } uri ? (uri.AbsoluteUri.EndsWith('/') ? uri.AbsoluteUri : uri.AbsoluteUri + "/") : null;
 
     private static string Text(JsonNode? value) => SettingsMap.Scalar(value) as string ?? string.Empty;
 }

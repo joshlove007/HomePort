@@ -24,12 +24,16 @@ else
     <MudCard Outlined="true" Class="mb-4">
         <MudCardContent>
             <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-            <MudTextField T="string" @bind-Value="_url" Label="URL" Placeholder="@Placeholder" Class="mt-2" MaxLength="ArrAdmin.MaxUrlLength"
+            @if (!_isAdmin)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">Only admins can change the URL, the API key and the certificate options, or test the connection.</MudAlert>
+            }
+            <MudTextField T="string" @bind-Value="_url" Label="URL" Placeholder="@Placeholder" Class="mt-2" MaxLength="ArrAdmin.MaxUrlLength" Disabled="!_isAdmin"
                           HelperText="The address HomePort's server uses, with any URL base. Several servers: separate the URLs with commas." />
-            <MudTextField T="string" @bind-Value="_token" Label="API key" InputType="InputType.Password" Class="mt-4" MaxLength="ArrAdmin.MaxTokenLength"
+            <MudTextField T="string" @bind-Value="_token" Label="API key" InputType="InputType.Password" Class="mt-4" MaxLength="ArrAdmin.MaxTokenLength" Disabled="!_isAdmin"
                           HelperText="Write-only. Leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check. Several servers: one key per URL, in the same order." autocomplete="new-password" />
-            <MudSwitch T="bool" @bind-Value="_disableCertCheck" Color="Color.Warning" Class="mt-4" Label="Don't check the HTTPS certificate" />
-            <MudSwitch T="bool" @bind-Value="_useCustomCertificate" Color="Color.Primary" Label="Check the HTTPS certificate against the custom CA uploaded under Homepage widgets" />
+            <MudSwitch T="bool" @bind-Value="_disableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+            <MudSwitch T="bool" @bind-Value="_useCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin" Label="Check the HTTPS certificate against the custom CA uploaded under Homepage widgets" />
 
             <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Calendar</MudText>
             @if (App.HasUnmonitored)
@@ -55,7 +59,7 @@ else
         </MudCardContent>
         <MudCardActions Class="gap-2 px-4 pb-4">
             <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin">Test connection</MudButton>
         </MudCardActions>
     </MudCard>
 
@@ -83,6 +87,7 @@ else
     private int _futureDays;
     private (bool Ok, string Message)? _test;
     private bool _busy;
+    private bool _isAdmin;
 
     private string Placeholder => App.Kind switch
     {
@@ -101,6 +106,7 @@ else
                 await store.GetAsync<CalendarWindowSettings>(CalendarWindowSettings.Section),
                 await Secrets(db).ExistsAsync(App.TokenSecret));
         });
+        _isAdmin = await ReadAsync(db => AdminPage.ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is { GroupId: GroupLevels.Admin };
         (_url, _token, _disableCertCheck, _useCustomCertificate, _unmonitored) = (_form.Url, _form.Token, _form.DisableCertCheck, _form.UseCustomCertificate, _form.Unmonitored);
         (_cinemaRelease, _digitalRelease, _physicalRelease, _pastDays, _futureDays) = (_form.CinemaRelease, _form.DigitalRelease, _form.PhysicalRelease, _form.PastDays, _form.FutureDays);
     }
@@ -114,19 +120,21 @@ else
         _busy = true;
         try
         {
-            var form = Form();
-            await ChangeAsync(async (db, caller) =>
+            AdminError? error;
+            await using (var scope = ScopeFactory.CreateAsyncScope())
             {
-                if (await ArrAdmin.SaveAsync(App, new SettingsStore(db, Time), Secrets(db), form, CancellationToken.None) is { } error)
-                {
-                    return error;
-                }
+                error = await ArrAdmin.SaveAsync(scope.ServiceProvider, Caller, App, Form(), CancellationToken.None);
+            }
 
-                var detail = ArrAdmin.KeepsToken(form.Token) ? $"{App.Name} settings" : $"{App.Name} settings and API key";
-                AdminAudit.Add(db, caller, Time, "homepage.update", detail);
-                await db.SaveChangesAsync();
-                return null;
-            }, $"{App.Name} settings saved");
+            if (error is null)
+            {
+                Snackbar.Add($"{App.Name} settings saved", Severity.Success);
+                await LoadAsync();
+            }
+            else
+            {
+                Snackbar.Add(error.Message, Severity.Error);
+            }
         }
         catch (Exception)
         {
@@ -145,16 +153,9 @@ else
         _test = null;
         try
         {
-            // A fresh scope per test; the caller is checked again first, as for every change.
+            // A fresh scope per test; ArrAdmin checks the caller again first, as for every change.
             await using var scope = ScopeFactory.CreateAsyncScope();
-            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-            if (await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is null)
-            {
-                _test = (false, AdminError.NotAuthorized.Message);
-                return;
-            }
-
-            _test = await ArrAdmin.TestAsync(scope.ServiceProvider, App, Form(), CancellationToken.None);
+            _test = await ArrAdmin.TestAsync(scope.ServiceProvider, Caller, App, Form(), CancellationToken.None);
         }
         catch (Exception)
         {

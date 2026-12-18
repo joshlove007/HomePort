@@ -99,12 +99,23 @@ internal static partial class ArrSource
             (client, apiKey, ct) => client.GetCalendarAsync(app.Kind, apiKey, start, end, unmonitored, ct),
             (index, body) => ArrCalendar.Events(app, settings, index, body).Where(window.Contains),
             token), cancellationToken);
-        var sorted = result.Items
-            .OrderBy(calendarEvent => calendarEvent.StartsAt(window.Zone))
+        return (window, result with { Items = NearestToToday(result.Items, window, MaxEvents) });
+    }
+
+    /// <summary>
+    /// The events sorted by start, at most <paramref name="max"/> of them, keeping those nearest today: today and later
+    /// first, then the most recent past ones, so a long look back never pushes what's coming off the list.
+    /// </summary>
+    internal static List<CalendarEvent> NearestToToday(IEnumerable<CalendarEvent> events, CalendarWindow window, int max)
+    {
+        var zone = window.Zone;
+        var sorted = events
+            .OrderBy(calendarEvent => calendarEvent.StartsAt(zone))
             .ThenBy(calendarEvent => calendarEvent.Title, StringComparer.OrdinalIgnoreCase)
-            .Take(MaxEvents)
             .ToList();
-        return (window, result with { Items = sorted });
+        var upcoming = sorted.Where(calendarEvent => calendarEvent.Day(zone) >= window.Today).Take(max).ToList();
+        var past = sorted.Where(calendarEvent => calendarEvent.Day(zone) < window.Today).TakeLast(max - upcoming.Count);
+        return [.. past, .. upcoming];
     }
 
     /// <summary>The download queue, merged over the servers, shared through <see cref="ArrFeed"/>.</summary>
@@ -173,7 +184,8 @@ internal static partial class ArrSource
                 return (ArrOutcome.BadAnswer, []);
             }
 
-            return (ArrOutcome.Ok, read(server.Index, body).Take(Math.Max(MaxEvents, MaxQueueItems)).ToList());
+            // No cap per server: the merged list is capped once, after sorting. Each body is already bounded in size.
+            return (ArrOutcome.Ok, read(server.Index, body).ToList());
         }
         catch (Exception exception)
         {

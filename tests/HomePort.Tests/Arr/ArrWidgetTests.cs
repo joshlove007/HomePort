@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.Arr;
+using HomePort.Web.Auth;
 using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.Arr;
 using Microsoft.EntityFrameworkCore;
@@ -68,6 +69,15 @@ public sealed class ArrWidgetTests : IDisposable
 
     private async Task<HttpClient> UserAsync(int groupId = GroupLevels.User) =>
         await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("arr"), groupId));
+
+    /// <summary>A signed-in caller as an open admin page knows them (with their session).</summary>
+    private async Task<CurrentUser> CallerAsync(int groupId)
+    {
+        var user = await _factory.AddUserAsync(CompatCalls.Unique("arradmin"), groupId);
+        (await _factory.SignedInClientAsync(user)).Dispose();
+        var session = await _factory.QueryAsync(db => db.Sessions.SingleAsync(s => s.UserId == user.Id, Cancel));
+        return new CurrentUser(user.Id, user.Username, groupId, session.Id);
+    }
 
     private static async Task<(HttpStatusCode Status, string Body)> DataAsync(HttpClient client, string path)
     {
@@ -388,24 +398,25 @@ public sealed class ArrWidgetTests : IDisposable
     public async Task Saving_keeps_the_stored_key_only_for_the_same_servers()
     {
         await SetUpAsync(ArrApp.Radarr, change: s => s.QueueRefreshMs = 15_000);
+        var admin = await CallerAsync(GroupLevels.Admin);
         await using var scope = _factory.Services.CreateAsyncScope();
         var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
         var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
         ArrForm Form(string? url = FakeArr.RadarrUrl + "/", string? token = SecretStore.Masked, bool disableCertCheck = false, int pastDays = 7) =>
             new(url, token, disableCertCheck, false, true, true, true, false, pastDays, 21);
 
-        Assert.Null(await ArrAdmin.SaveAsync(ArrApp.Radarr, settings, secrets, Form(), Cancel));
-        Assert.Equal(ArrAdmin.ReenterToken, (await ArrAdmin.SaveAsync(ArrApp.Radarr, settings, secrets, Form(url: "http://elsewhere.test"), Cancel))?.Message);
-        Assert.Equal(ArrAdmin.ReenterToken, (await ArrAdmin.SaveAsync(ArrApp.Radarr, settings, secrets, Form(url: $"{FakeArr.RadarrUrl},http://second.test"), Cancel))?.Message);
-        Assert.Equal(ArrAdmin.ReenterToken, (await ArrAdmin.SaveAsync(ArrApp.Radarr, settings, secrets, Form(disableCertCheck: true), Cancel))?.Message);
-        Assert.Equal(ArrAdmin.ReenterToken, (await ArrAdmin.TestAsync(scope.ServiceProvider, ArrApp.Radarr, Form(url: "http://elsewhere.test"), Cancel)).Message);
-        Assert.NotNull(await ArrAdmin.SaveAsync(ArrApp.Radarr, settings, secrets, Form(url: "ftp://radarr.test"), Cancel));
-        Assert.NotNull(await ArrAdmin.SaveAsync(ArrApp.Radarr, settings, secrets, Form(url: "http://a.test,http://b.test", token: "onlyone"), Cancel));
-        Assert.NotNull(await ArrAdmin.SaveAsync(ArrApp.Radarr, settings, secrets, Form(token: "has space"), Cancel));
-        Assert.NotNull(await ArrAdmin.SaveAsync(ArrApp.Radarr, settings, secrets, Form(pastDays: 400), Cancel));
+        Assert.Null(await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Radarr, Form(), Cancel));
+        Assert.Equal(ArrAdmin.ReenterToken, (await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Radarr, Form(url: "http://elsewhere.test"), Cancel))?.Message);
+        Assert.Equal(ArrAdmin.ReenterToken, (await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Radarr, Form(url: $"{FakeArr.RadarrUrl},http://second.test"), Cancel))?.Message);
+        Assert.Equal(ArrAdmin.ReenterToken, (await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Radarr, Form(disableCertCheck: true), Cancel))?.Message);
+        Assert.Equal(ArrAdmin.ReenterToken, (await ArrAdmin.TestAsync(scope.ServiceProvider, admin, ArrApp.Radarr, Form(url: "http://elsewhere.test"), Cancel)).Message);
+        Assert.NotNull(await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Radarr, Form(url: "ftp://radarr.test"), Cancel));
+        Assert.NotNull(await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Radarr, Form(url: "http://a.test,http://b.test", token: "onlyone"), Cancel));
+        Assert.NotNull(await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Radarr, Form(token: "has space"), Cancel));
+        Assert.NotNull(await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Radarr, Form(pastDays: 400), Cancel));
         Assert.Empty(_arr.Requests);
 
-        Assert.Null(await ArrAdmin.SaveAsync(ArrApp.Radarr, settings, secrets, Form(url: "http://a.test, http://b.test", token: "keya, keyb"), Cancel));
+        Assert.Null(await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Radarr, Form(url: "http://a.test, http://b.test", token: "keya, keyb"), Cancel));
         var saved = await settings.GetAsync<ArrSettings>(ArrApp.Radarr.Section, Cancel);
         Assert.Equal(("http://a.test,http://b.test", true, true, true, false, 15_000),
             (saved.Url, saved.Unmonitored, saved.CinemaRelease, saved.DigitalRelease, saved.PhysicalRelease, saved.QueueRefreshMs));
@@ -418,11 +429,12 @@ public sealed class ArrWidgetTests : IDisposable
     public async Task The_admin_test_uses_the_form_and_the_stored_key()
     {
         await SetUpAsync(ArrApp.Lidarr);
+        var admin = await CallerAsync(GroupLevels.Admin);
         await using var scope = _factory.Services.CreateAsyncScope();
         ArrForm Form(string? token) => new(FakeArr.LidarrUrl, token, false, false, false, false, false, true, 14, 14);
 
-        Assert.Equal((true, "Connected to Lidarr."), await ArrAdmin.TestAsync(scope.ServiceProvider, ArrApp.Lidarr, Form(SecretStore.Masked), Cancel));
-        Assert.Equal((false, "Lidarr didn't accept the API key."), await ArrAdmin.TestAsync(scope.ServiceProvider, ArrApp.Lidarr, Form("wrongsynthetickey"), Cancel));
+        Assert.Equal((true, "Connected to Lidarr."), await ArrAdmin.TestAsync(scope.ServiceProvider, admin, ArrApp.Lidarr, Form(SecretStore.Masked), Cancel));
+        Assert.Equal((false, "Lidarr didn't accept the API key."), await ArrAdmin.TestAsync(scope.ServiceProvider, admin, ArrApp.Lidarr, Form("wrongsynthetickey"), Cancel));
         Assert.Contains("GET lidarr.test/api/v1/rootfolder key=yes", _arr.Requests);
     }
 
@@ -500,6 +512,114 @@ public sealed class ArrWidgetTests : IDisposable
         (await CompatCalls.PutAsync(admin, "/api/v2/config", new { sonarrURL = "http://elsewhere.test" }))
             .AssertError(HttpStatusCode.UnprocessableEntity, "Send sonarrToken again: with these changes it would go to another address or with a weaker certificate check.");
         (await CompatCalls.PutAsync(admin, "/api/v2/config", new { sonarrURL = FakeArr.SonarrUrl + "/" })).AssertSuccess("Config items updated");
+    }
+
+    [Fact]
+    public async Task Co_admins_change_only_the_card_options_and_cant_test()
+    {
+        await SetUpAsync(ArrApp.Radarr, change: s => s.UseCustomCertificate = true);
+        var coAdmin = await CallerAsync(GroupLevels.CoAdmin);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var form = new ArrForm("http://attacker.test", "attackersynthetickey", true, false, true, true, false, false, 30, 7);
+
+        Assert.Null(await ArrAdmin.SaveAsync(scope.ServiceProvider, coAdmin, ArrApp.Radarr, form, Cancel));
+        var test = await ArrAdmin.TestAsync(scope.ServiceProvider, coAdmin, ArrApp.Radarr, form, Cancel);
+
+        Assert.Equal((false, ArrAdmin.OnlyAdminsTest), test);
+        var saved = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<ArrSettings>(ArrApp.Radarr.Section, Cancel);
+        Assert.Equal((FakeArr.RadarrUrl, false, true), (saved.Url, saved.DisableCertCheck, saved.UseCustomCertificate));
+        Assert.Equal((true, true, false, false), (saved.Unmonitored, saved.CinemaRelease, saved.DigitalRelease, saved.PhysicalRelease));
+        Assert.Equal(FakeArr.ApiKey, await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(ArrApp.Radarr.TokenSecret, Cancel));
+        var window = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<CalendarWindowSettings>(CalendarWindowSettings.Section, Cancel);
+        Assert.Equal((30, 7), (window.PastDays, window.FutureDays));
+        Assert.Empty(_arr.Requests);
+        Assert.Equal("Radarr settings", Assert.Single(await _factory.AuditAsync("homepage.update")).Detail);
+
+        // A caller whose session ended can't do either.
+        await _factory.UpdateAsync(db => db.Sessions.Where(s => s.Id == coAdmin.SessionId).ExecuteDeleteAsync(Cancel));
+        Assert.Equal(HomePort.Web.Admin.AdminError.NotAuthorized, await ArrAdmin.SaveAsync(scope.ServiceProvider, coAdmin, ArrApp.Radarr, form, Cancel));
+        Assert.False((await ArrAdmin.TestAsync(scope.ServiceProvider, coAdmin, ArrApp.Radarr, form, Cancel)).Ok);
+    }
+
+    [Fact]
+    public async Task The_settings_page_locks_the_connection_for_co_admins()
+    {
+        await SetUpAsync(ArrApp.Sonarr);
+        using var coAdmin = await UserAsync(GroupLevels.CoAdmin);
+        using var admin = await UserAsync(GroupLevels.Admin);
+
+        var coAdminPage = (await DataAsync(coAdmin, "/admin/homepage/sonarr")).Body;
+        var adminPage = (await DataAsync(admin, "/admin/homepage/sonarr")).Body;
+
+        Assert.Contains("Only admins can change the URL", coAdminPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("Only admins can change the URL", adminPage, StringComparison.Ordinal);
+        Assert.True(CountOf(coAdminPage, "disabled") > CountOf(adminPage, "disabled"));
+    }
+
+    private static int CountOf(string text, string part) => (text.Length - text.Replace(part, string.Empty, StringComparison.Ordinal).Length) / part.Length;
+
+    [Fact]
+    public void The_calendar_keeps_the_events_nearest_today()
+    {
+        var zone = TimeZoneInfo.Utc;
+        var window = CalendarWindow.For(new DateTimeOffset(2026, 12, 18, 10, 0, 0, TimeSpan.Zero), zone, 365, 14);
+        var today = new DateOnly(2026, 12, 18);
+        CalendarEvent On(DateOnly day, int n) => new("sonarr", "episode", $"e{day}-{n}", "Show", null, CalendarEvent.DateText(day), true, false, true, null);
+        var past = Enumerable.Range(1, 300).SelectMany(d => Enumerable.Range(0, 4).Select(n => On(today.AddDays(-d), n)));
+        var future = Enumerable.Range(0, 5).Select(d => On(today.AddDays(d), 0));
+
+        var kept = ArrSource.NearestToToday([.. future, .. past], window, 100);
+
+        Assert.Equal(100, kept.Count);
+        Assert.Equal(future.Select(e => e.Id), kept.TakeLast(5).Select(e => e.Id));
+        Assert.Equal(CalendarEvent.DateText(today.AddDays(-24)), kept[0].Start);
+        Assert.Equal(kept.OrderBy(e => e.Start, StringComparer.Ordinal).Select(e => e.Id), kept.Select(e => e.Id));
+    }
+
+    [Fact]
+    public async Task A_long_look_back_doesnt_push_upcoming_events_off_the_calendar()
+    {
+        var now = Now;
+        var episodes = new JsonArray();
+        for (var i = 0; i < 1200; i++)
+        {
+            episodes.Add(FakeArr.Episode(i + 1, "Old Show", 1, i % 99 + 1, "Old", now.AddHours(-24 * 2 - i * 5)));
+        }
+
+        episodes.Add(FakeArr.Episode(5000, "New Show", 1, 1, "Soon", now.AddDays(2)));
+        _arr.Calendar = episodes;
+        await SetUpAsync(ArrApp.Sonarr);
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = CalendarWindowSettings.Section, Json = """{"pastDays":365,"futureDays":14}""" });
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var user = await UserAsync();
+
+        var events = (await CompatCalls.GetAsync(user, "/api/v2/homepage/sonarr/calendar")).Data.EnumerateArray().ToList();
+        var (status, body) = await DataAsync(user, "/homepage/data/sonarr");
+
+        Assert.Equal(ArrSource.MaxEvents, events.Count);
+        Assert.Equal("New Show", events[^1].GetProperty("title").GetString());
+        Assert.Equal(HttpStatusCode.OK, status);
+        var card = JsonElement.Parse(body);
+        Assert.False(card.GetProperty("empty").GetBoolean());
+        Assert.Equal("New Show", card.GetProperty("days")[0].GetProperty("events")[0].GetProperty("title").GetString());
+    }
+
+    [Fact]
+    public async Task The_config_api_compares_server_lists_entry_by_entry()
+    {
+        using var admin = await UserAsync(GroupLevels.Admin);
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { sonarrURL = "http://a.test/p/,http://q.test", sonarrToken = "firstkey,secondkey" }))
+            .AssertSuccess("Config items updated");
+
+        // As one URL, this collapses to the stored list; split, server 2 is evil.test.
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { sonarrURL = "http://a.test/p/,http://evil.test/../q.test" }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "Send sonarrToken again: with these changes it would go to another address or with a weaker certificate check.");
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { sonarrURL = "http://a.test/p/,http://other.test" }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "Send sonarrToken again: with these changes it would go to another address or with a weaker certificate check.");
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { sonarrURL = " http://a.test/p , http://q.test/ " })).AssertSuccess("Config items updated");
     }
 
     [Fact]
