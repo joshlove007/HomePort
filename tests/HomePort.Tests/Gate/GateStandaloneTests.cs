@@ -456,6 +456,8 @@ public sealed class GateRulesTests
     [InlineData("http://127.1.2.3/", true)]
     [InlineData("http://localhost/", true)]
     [InlineData("http://app.localhost/", true)]
+    [InlineData("http://localhost./", true)]
+    [InlineData("http://app.localhost./", true)]
     [InlineData("http://[::1]/", true)]
     [InlineData("http://[fe80::1]/", true)]
     [InlineData("http://169.254.169.254/", true)]

@@ -185,7 +185,7 @@ internal static class GateRules
 
     internal static bool IsLocal(Uri url)
     {
-        var host = url.IdnHost.Trim('[', ']');
+        var host = url.IdnHost.Trim('[', ']').TrimEnd('.');
         if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
         {
             return true;
