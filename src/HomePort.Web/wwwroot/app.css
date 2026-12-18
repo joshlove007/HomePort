@@ -5,6 +5,8 @@
   --hp-teal: #0d9488;
   --hp-navy: #0f172a;
   --hp-gradient: linear-gradient(135deg, var(--hp-blue), var(--hp-teal));
+  /* Buttons use a slightly deeper teal so white labels keep WCAG AA contrast (4.5:1) across the whole gradient. */
+  --hp-action-gradient: linear-gradient(135deg, var(--hp-blue), #0f766e);
   --hp-font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
   --hp-heading-font: "Sora", var(--hp-font);
   --hp-radius: 12px;
@@ -140,7 +142,7 @@ h1:focus {
 .hp-button,
 .mud-button-filled.mud-button-filled-primary:not(:disabled) {
   color: #fff;
-  background: var(--hp-gradient);
+  background: var(--hp-action-gradient);
 }
 
 .hp-button {
@@ -153,7 +155,7 @@ h1:focus {
 
 .hp-button:hover,
 .mud-button-filled.mud-button-filled-primary:not(:disabled):hover {
-  filter: brightness(1.08);
+  filter: brightness(.92);
 }
 
 @media (max-width: 700px) {
@@ -183,6 +185,10 @@ h1:focus {
 }
 
 #blazor-error-ui .dismiss {
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
   position: absolute;
   right: .75rem;
