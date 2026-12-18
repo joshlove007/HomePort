@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace HomePort.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261218072901_AddSignInSecurity : Migration
+public partial class _20261218083344_AddSignInSecurity : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -17,6 +17,7 @@ public partial class _20261218072901_AddSignInSecurity : Migration
             maxLength: 64,
             nullable: false,
             defaultValue: "");
+
         // Existing accounts need their own random stamp, not the empty default.
         migrationBuilder.Sql("UPDATE Users SET SecurityStamp = lower(hex(randomblob(16))) WHERE SecurityStamp = '';");
 

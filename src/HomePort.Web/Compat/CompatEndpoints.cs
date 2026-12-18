@@ -14,6 +14,7 @@ internal static class CompatEndpoints
         var api = app.MapGroup(BasePath);
         api.MapAuthCompat();
         api.MapLdapTestCompat();
+        api.MapOidcCompat();
         api.MapTabsCompat();
         api.MapCategoriesCompat();
         api.MapUsersCompat();

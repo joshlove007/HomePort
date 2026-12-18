@@ -11,8 +11,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261218072901_AddSignInSecurity")]
-partial class _20261218072901_AddSignInSecurity
+[Migration("20261218083344_AddSignInSecurity")]
+partial class _20261218083344_AddSignInSecurity
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -194,7 +194,8 @@ partial class _20261218072901_AddSignInSecurity
 
                 b.HasKey("Id");
 
-                b.HasIndex("UserId");
+                b.HasIndex("UserId", "Provider")
+                    .IsUnique();
 
                 b.HasIndex("Provider", "Issuer", "Subject")
                     .IsUnique();

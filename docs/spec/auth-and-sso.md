@@ -458,6 +458,12 @@ where listed in settings.md.
    configured tenant or issuer, and **never automatically for admin accounts (group <= 1)**: an admin
    links SSO from their profile after signing in another way, or another admin approves it. A
    username or email change at the IdP must never move a link to a different HomePort user.
+   Automatic linking also only targets accounts whose username and email come from a trusted source
+   (the directory or an import, `AuthSource` `ldap` or `import`), never local accounts, whose owners
+   can edit them without proof. A user who changes their own username or email becomes `local` and
+   loses automatic linking, and so does an account whose username or email a Co-Admin changes; only a
+   full Admin (group 0) editing someone else's account keeps its source. Local accounts link SSO
+   explicitly from their profile after signing in.
 8. **Imported sessions are not trusted by default.** The importer does not carry over Organizr's
    `tokens` unless the admin explicitly opts in (and the import report recommends against it when the
    old host may have been compromised). Opted-in sessions keep their original expiry, are never

@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
 using HomePort.Web.Components;
 using HomePort.Web.Hosting;
@@ -24,6 +25,7 @@ var options = builder.AddHomePortHosting();
 builder.AddHomePortData(options.ResolvedDataPath);
 builder.AddHomePortAuth(options);
 builder.AddHomePortSignin();
+builder.AddHomePortOidc();
 builder.AddHomePortUi();
 
 var app = builder.Build();
@@ -37,6 +39,7 @@ app.UseAntiforgery();
 
 app.MapHealthChecks("/healthz");
 app.MapCompatEndpoints();
+app.MapOidcEndpoints();
 app.MapSignOutEndpoints();
 app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();

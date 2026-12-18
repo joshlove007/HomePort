@@ -1,0 +1,549 @@
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Auth.Oidc;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Oidc;
+
+public sealed class OidcSignInTests : IDisposable
+{
+    private readonly OidcTestApp _test = new();
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public void Dispose() => _test.Dispose();
+
+    [Fact]
+    public async Task Authorize_redirects_to_the_provider_with_pkce_state_and_nonce()
+    {
+        await _test.ConfigureAsync();
+        using var client = _test.Client();
+
+        var url = await OidcTestApp.StartAsync(client);
+        var query = QueryHelpers.ParseQuery(url.Query);
+
+        Assert.StartsWith(FakeIdp.Issuer + "/authorize?", url.ToString(), StringComparison.Ordinal);
+        Assert.Equal("http://localhost/api/v2/oidc/keycloak/callback", query["redirect_uri"].ToString());
+        Assert.Equal("openid profile email", query["scope"].ToString());
+        Assert.Matches("^[0-9a-f]{32}$", query["state"].ToString());
+        Assert.Matches("^[0-9a-f]{32}$", query["nonce"].ToString());
+        Assert.Matches("^[A-Za-z0-9_-]{43}$", query["code_challenge"].ToString());
+    }
+
+    [Fact]
+    public async Task A_first_sign_in_creates_the_user_links_the_subject_and_starts_a_session()
+    {
+        await _test.ConfigureAsync();
+        _test.Idp.Claims["picture"] = "https://idp.test/alice.png";
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("http://localhost/", response.Headers.Location!.ToString());
+        Assert.Equal(FakeIdp.ClientSecret, _test.Idp.LastTokenForm["client_secret"]);
+        var user = await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Username == "alice", Ct));
+        Assert.Equal("alice@example.test", user.Email);
+        Assert.Equal(GroupLevels.User, user.GroupId);
+        Assert.Equal("oidc", user.AuthSource);
+        Assert.Null(user.PasswordHash);
+        var link = await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(Ct));
+        Assert.Equal(("keycloak", FakeIdp.Issuer, "sub-alice", user.Id), (link.Provider, link.Issuer, link.Subject, link.UserId));
+        Assert.True(await _test.WithDbAsync(db => db.Sessions.AnyAsync(s => s.UserId == user.Id && !s.Revoked, Ct)));
+
+        var signIn = Assert.Single(_test.SignIns);
+        Assert.Equal("oidc:keycloak", signIn.Method);
+        Assert.Null(signIn.Password);
+        Assert.False(signIn.ProviderTokens.ContainsKey("graph"));
+        Assert.Equal("https://idp.test/alice.png", signIn.ProviderTokens["picture"]);
+        Assert.DoesNotContain(_test.Logs.Entries, e => e.Message.Contains(FakeIdp.ClientSecret, StringComparison.Ordinal) || e.Message.Contains(FakeIdp.AccessToken, StringComparison.Ordinal));
+
+        // The session is real: a signed-in user who isn't an admin is refused (403), not sent to sign in.
+        using var admin = await client.GetAsync(new Uri("/admin", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.Forbidden, admin.StatusCode);
+    }
+
+    [Fact]
+    public async Task Userinfo_claims_win_over_the_id_token_but_not_for_the_subject()
+    {
+        await _test.ConfigureAsync();
+        _test.Idp.UserInfo = new() { ["sub"] = "sub-alice", ["preferred_username"] = "alice.userinfo", ["iss"] = "https://evil.test" };
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.True(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Username == "alice.userinfo", Ct)));
+        Assert.Equal(FakeIdp.Issuer, (await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(Ct))).Issuer);
+    }
+
+    [Fact]
+    public async Task A_token_signed_with_an_unknown_key_is_rejected()
+    {
+        await _test.ConfigureAsync();
+        _test.Idp.SignWithWrongKey = true;
+
+        var html = await FailedSignInAsync();
+
+        Assert.Contains("signature is invalid", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_token_for_another_client_is_rejected()
+    {
+        await _test.ConfigureAsync();
+        _test.Idp.Audience = "some-other-app";
+
+        var html = await FailedSignInAsync();
+
+        Assert.Contains("different client id", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_nonce_mismatch_is_rejected()
+    {
+        await _test.ConfigureAsync();
+        _test.Idp.NonceOverride = "0123456789abcdef0123456789abcdef";
+
+        var html = await FailedSignInAsync();
+
+        Assert.Contains("Invalid nonce", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_state_is_single_use()
+    {
+        await _test.ConfigureAsync();
+        using var client = _test.Client();
+        var authorizeUrl = await OidcTestApp.StartAsync(client);
+        var callback = new Uri($"/api/v2/oidc/keycloak/callback?code={_test.Idp.Approve(authorizeUrl)}&state={QueryHelpers.ParseQuery(authorizeUrl.Query)["state"]}", UriKind.Relative);
+
+        using (var first = await client.GetAsync(callback, Ct))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+        }
+
+        using var again = await client.GetAsync(callback, Ct);
+        Assert.Contains("already used", await again.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_replayed_state_cookie_is_refused_even_with_a_fresh_code()
+    {
+        await _test.ConfigureAsync();
+        using var client = _test.App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        Uri authorizeUrl;
+        string stateCookie;
+        using (var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize", UriKind.Relative), Ct))
+        {
+            authorizeUrl = start.Headers.Location!;
+            stateCookie = start.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith(OidcPending.Cookie + "=", StringComparison.Ordinal)).Split(';')[0];
+        }
+
+        var state = QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
+        using (var first = await CallbackAsync(_test.Idp.Approve(authorizeUrl)))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+        }
+
+        // Someone who kept a copy of the cookie gets a new code for the same attempt and tries again.
+        using var replay = await CallbackAsync(_test.Idp.Approve(authorizeUrl));
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Contains("already used", await replay.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Single(_test.SignIns);
+
+        async Task<HttpResponseMessage> CallbackAsync(string code)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"/api/v2/oidc/keycloak/callback?code={code}&state={state}", UriKind.Relative));
+            request.Headers.Add("Cookie", stateCookie);
+            return await client.SendAsync(request, Ct);
+        }
+    }
+
+    [Fact]
+    public async Task A_late_callback_is_told_it_took_too_long()
+    {
+        await _test.ConfigureAsync();
+        using var client = _test.Client();
+        var authorizeUrl = await OidcTestApp.StartAsync(client);
+        var code = _test.Idp.Approve(authorizeUrl);
+        _test.Time.Offset = TimeSpan.FromMinutes(11);
+
+        using var late = await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={code}&state={QueryHelpers.ParseQuery(authorizeUrl.Query)["state"]}", UriKind.Relative), Ct);
+
+        Assert.Contains("took longer than 10 minutes", await late.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Empty(_test.SignIns);
+    }
+
+    [Fact]
+    public void Used_states_stay_refused_and_a_full_set_refuses_new_callbacks_until_entries_expire()
+    {
+        var time = new ShiftedTime();
+        var used = new OidcConsumedStates(time, capacity: 100);
+        var keepUntil = time.GetUtcNow() + OidcPending.Lifetime;
+
+        Assert.Equal(StateUse.Consumed, used.TryConsume("first", keepUntil));
+        Assert.Equal(StateUse.AlreadyUsed, used.TryConsume("first", keepUntil));
+        for (var i = 0; i < 99; i++)
+        {
+            Assert.Equal(StateUse.Consumed, used.TryConsume($"flood-{i}", keepUntil));
+        }
+
+        // Full: nothing unexpired is forgotten, so the first state stays refused and new callbacks wait.
+        Assert.Equal(StateUse.Full, used.TryConsume("one-too-many", keepUntil));
+        Assert.Equal(StateUse.AlreadyUsed, used.TryConsume("first", keepUntil));
+        Assert.Equal(100, used.Count);
+
+        // Once their cookies can't be accepted any more, they're swept and there's room again.
+        time.Offset = OidcPending.Lifetime + TimeSpan.FromMinutes(1);
+        Assert.Equal(StateUse.Consumed, used.TryConsume("later", time.GetUtcNow() + OidcPending.Lifetime));
+        Assert.Equal(1, used.Count);
+    }
+
+    [Fact]
+    public void States_that_expire_out_of_order_are_swept_before_refusing_as_full()
+    {
+        var time = new ShiftedTime();
+        var used = new OidcConsumedStates(time, capacity: 2);
+        var now = time.GetUtcNow();
+
+        // The first one lives longer than the second, so the oldest entry isn't the first to expire.
+        Assert.Equal(StateUse.Consumed, used.TryConsume("long", now + TimeSpan.FromMinutes(10)));
+        Assert.Equal(StateUse.Consumed, used.TryConsume("short", now + TimeSpan.FromMinutes(2)));
+        Assert.Equal(StateUse.Full, used.TryConsume("third", now + TimeSpan.FromMinutes(10)));
+
+        time.Offset = TimeSpan.FromMinutes(3);
+        Assert.Equal(StateUse.Consumed, used.TryConsume("third", time.GetUtcNow() + TimeSpan.FromMinutes(10)));
+        Assert.Equal(StateUse.AlreadyUsed, used.TryConsume("long", now + TimeSpan.FromMinutes(10)));
+        Assert.Equal(2, used.Count);
+    }
+
+    [Fact]
+    public async Task A_callback_is_refused_readably_while_too_many_sign_ins_are_remembered()
+    {
+        await _test.ConfigureAsync();
+        var used = _test.App.Services.GetRequiredService<OidcConsumedStates>();
+        var keepUntil = _test.Time.GetUtcNow() + OidcPending.Lifetime;
+        for (var i = 0; used.TryConsume($"filler-{i}", keepUntil) == StateUse.Consumed; i++)
+        {
+        }
+
+        var html = await FailedSignInAsync();
+
+        Assert.Contains("Too many sign-ins are in progress", html, StringComparison.Ordinal);
+        Assert.Empty(_test.SignIns);
+    }
+    [Fact]
+    public async Task An_audience_that_only_differs_by_a_trailing_slash_is_rejected()
+    {
+        await _test.ConfigureAsync();
+        _test.Idp.Audience = FakeIdp.ClientId + "/";
+
+        var html = await FailedSignInAsync();
+
+        Assert.Contains("different client id", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Provider_errors_are_explained()
+    {
+        await _test.ConfigureAsync();
+        _test.Idp.TokenError = (HttpStatusCode.Unauthorized, """{"error":"invalid_client","error_description":"AADSTS7000222: The provided client secret keys are expired.","error_codes":[7000222]}""");
+        var expired = await FailedSignInAsync();
+
+        using var client = _test.Client();
+        var authorizeUrl = await OidcTestApp.StartAsync(client);
+        var state = QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
+        using var consent = await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?state={state}&error=invalid_client&error_description=AADSTS65001%3A+The+user+or+administrator+has+not+consented", UriKind.Relative), Ct);
+        var consentHtml = await consent.Content.ReadAsStringAsync(Ct);
+
+        // Without this browser's state the provider's text isn't repeated, so a crafted link can't put words on the page.
+        using var other = _test.Client();
+        using var crafted = await other.GetAsync(new Uri("/api/v2/oidc/keycloak/callback?error=x&error_description=Call+555-0100+for+help", UriKind.Relative), Ct);
+        var craftedHtml = await crafted.Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("client secret has expired", expired, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, consent.StatusCode);
+        Assert.Contains("needs consent", consentHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("555-0100", craftedHtml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Entra_discovery_comes_from_the_tenant_unless_a_url_is_set()
+    {
+        var entra = OidcPresets.Find("entra")!;
+
+        Assert.Equal(
+            "https://login.microsoftonline.com/contoso.example/v2.0/.well-known/openid-configuration",
+            entra.DiscoveryUrlFor(new OidcProviderSettings { TenantId = "contoso.example" }));
+        Assert.Equal(FakeIdp.DiscoveryUrl, entra.DiscoveryUrlFor(new OidcProviderSettings { TenantId = "contoso.example", DiscoveryUrl = FakeIdp.DiscoveryUrl }));
+        Assert.Null(entra.DiscoveryUrlFor(new OidcProviderSettings()));
+    }
+
+    [Fact]
+    public async Task Entra_reads_groups_from_graph_on_overage_and_hands_the_access_token_to_hooks()
+    {
+        await _test.ConfigureAsync("entra", global: s => s.GroupMappings = new() { ["HomePort Power Users"] = GroupLevels.PowerUser });
+        _test.Idp.Claims = new()
+        {
+            ["sub"] = "pairwise-sub",
+            ["oid"] = "00000000-0000-0000-0000-0000000000a1",
+            ["preferred_username"] = "dana@example.test",
+            ["_claim_names"] = new Dictionary<string, string> { ["groups"] = "src1" },
+        };
+        _test.Idp.GraphGroups.Add(("11111111-0000-0000-0000-000000000001", "Everyone"));
+        _test.Idp.GraphGroups.Add(("22222222-0000-0000-0000-000000000002", "HomePort Power Users"));
+        _test.Idp.GraphPageSize = 1;
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client, "entra");
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        // Both pages, each as an advanced query: the group cast with $count=true and ConsistencyLevel: eventual.
+        Assert.Equal(2, _test.Idp.GraphRequests.Count);
+        Assert.All(_test.Idp.GraphRequests, request =>
+        {
+            Assert.Equal("/v1.0/me/transitiveMemberOf/microsoft.graph.group", request.Url.AbsolutePath);
+            Assert.Contains("$count=true", request.Url.Query, StringComparison.Ordinal);
+            Assert.Equal("eventual", request.ConsistencyLevel);
+        });
+        var user = await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Username == "dana@example.test", Ct));
+        Assert.Equal(GroupLevels.PowerUser, user.GroupId);
+        Assert.Equal("dana@example.test", user.Email);
+        Assert.Equal("00000000-0000-0000-0000-0000000000a1", (await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(Ct))).Subject);
+        Assert.Equal(FakeIdp.AccessToken, Assert.Single(_test.SignIns).ProviderTokens["graph"]);
+    }
+
+    [Theory]
+    [InlineData("failing page")]
+    [InlineData("malformed page")]
+    [InlineData("page limit")]
+    public async Task Entra_refuses_to_sign_in_on_partial_group_membership(string problem)
+    {
+        await _test.ConfigureAsync("entra", global: s => s.GroupMappings = new() { ["Group 1"] = GroupLevels.PowerUser });
+        _test.Idp.Claims = new() { ["sub"] = "s", ["oid"] = "o-dana", ["preferred_username"] = "dana@example.test", ["_claim_names"] = new Dictionary<string, string> { ["groups"] = "src1" } };
+        _test.Idp.GraphPageSize = 1;
+        for (var i = 0; i < (problem == "page limit" ? 11 : 3); i++)
+        {
+            _test.Idp.GraphGroups.Add(($"id-{i}", $"Group {i}"));
+        }
+
+        _test.Idp.GraphFailingPage = problem == "failing page" ? 1 : null;
+        _test.Idp.GraphMalformedPage = problem == "malformed page" ? 2 : null;
+
+        var html = await FailedSignInAsync("entra");
+
+        Assert.Contains("couldn&#x27;t be read in full from Microsoft Graph", html, StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task Update_on_login_never_demotes_the_last_active_admin()
+    {
+        await _test.ConfigureAsync(provider: p =>
+        {
+            p.GroupMappings = new() { ["staff"] = GroupLevels.User };
+            p.UpdateGroupsOnLogin = OidcProviderSettings.UpdateOn;
+        });
+        var admin = await _test.AddUserAsync("alice", GroupLevels.Admin);
+        await _test.AddUserAsync("disabled-admin", GroupLevels.Admin, change: u => u.Disabled = true);
+        await _test.WithDbAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "sub-alice", UserId = admin.Id, Linked = DateTime.UtcNow });
+            return await db.SaveChangesAsync(Ct);
+        });
+        _test.Idp.Claims["groups"] = new[] { "staff" };
+        using var client = _test.Client();
+
+        using (var kept = await _test.SignInAsync(client))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, kept.StatusCode);
+        }
+
+        Assert.Equal(GroupLevels.Admin, (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == admin.Id, Ct))).GroupId);
+        var audit = await _test.WithDbAsync(db => db.AuditLog.SingleAsync(a => a.Action == "oidc.lastAdminKept", Ct));
+        Assert.Contains("last active Admin", audit.Detail, StringComparison.Ordinal);
+        Assert.Contains(_test.Logs.Entries, e => e.Message.Contains("last active Admin", StringComparison.Ordinal));
+
+        // With another active Admin the mapping applies.
+        await _test.AddUserAsync("bob", GroupLevels.Admin);
+        using (var demoted = await _test.SignInAsync(client))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, demoted.StatusCode);
+        }
+
+        Assert.Equal(GroupLevels.User, (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == admin.Id, Ct))).GroupId);
+    }
+
+    [Fact]
+    public async Task Entra_signs_in_with_the_certificate_instead_of_a_secret()
+    {
+        await _test.ConfigureAsync("entra", provider: p => p.ClientAuth = OidcProviderSettings.AuthCertificate);
+        _test.Idp.ExpectedCertificate = _test.App.Services.GetRequiredService<EntraCertificate>().Create();
+        _test.Idp.Claims["oid"] = "00000000-0000-0000-0000-0000000000b2";
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client, "entra");
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.False(_test.Idp.LastTokenForm.ContainsKey("client_secret"));
+    }
+
+    [Fact]
+    public async Task Group_mappings_and_update_on_login_apply_to_linked_users()
+    {
+        await _test.ConfigureAsync(provider: p =>
+        {
+            p.GroupMappings = new() { ["Family"] = 5, ["Power"] = GroupLevels.PowerUser };
+            p.UpdateGroupsOnLogin = OidcProviderSettings.UpdateOn;
+        });
+        await _test.WithDbAsync(async db =>
+        {
+            db.Groups.Add(new Group { Id = 5, Name = "Family" });
+            return await db.SaveChangesAsync(Ct);
+        });
+        _test.Idp.Claims["groups"] = new[] { "/homeport/family", "corp\\power" };
+        using var client = _test.Client();
+
+        using (var first = await _test.SignInAsync(client))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+        }
+
+        Assert.Equal(5, (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Username == "alice", Ct))).GroupId);
+
+        // Mode "first" took the first claim; the next sign-in with a different group updates it.
+        _test.Idp.Claims["groups"] = new[] { "power@corp" };
+        using var second = await _test.SignInAsync(client);
+        Assert.Equal(GroupLevels.PowerUser, (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Username == "alice", Ct))).GroupId);
+    }
+
+    [Fact]
+    public async Task Admins_are_never_linked_automatically()
+    {
+        await _test.ConfigureAsync();
+        await _test.AddUserAsync("alice", GroupLevels.Admin, "alice@example.test");
+
+        var html = await FailedSignInAsync();
+
+        Assert.Contains("admin account is never linked", html, StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task After_the_first_link_only_the_subject_counts()
+    {
+        await _test.ConfigureAsync();
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test");
+        var carol = await _test.AddUserAsync("carol", GroupLevels.User, "carol@example.test");
+        using var client = _test.Client();
+        using (var first = await _test.SignInAsync(client))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+        }
+
+        // Alice is renamed to carol at the provider, email and all: she still signs in as alice.
+        _test.Idp.Claims = FakeIdp.Person("sub-alice", "carol", "carol@example.test");
+        using (var renamed = await _test.SignInAsync(client))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, renamed.StatusCode);
+        }
+
+        Assert.Equal([alice.Id, alice.Id], _test.SignIns.Select(s => s.User.Id));
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(l => l.UserId == carol.Id, Ct)));
+
+        // Someone else at the provider calling themselves alice can't take over the linked account.
+        _test.Idp.Claims = FakeIdp.Person("sub-mallory", "alice", "alice@example.test");
+        var html = await FailedSignInAsync();
+        Assert.Contains("already uses single sign-on", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Links_by_email_only_when_allowed()
+    {
+        await _test.ConfigureAsync(global: s => s.LinkExistingUsers = false);
+        var existing = await _test.AddUserAsync("alice.local", GroupLevels.User, "alice@example.test");
+        _test.Idp.Claims["email_verified"] = true;
+        using var client = _test.Client();
+
+        using (var off = await _test.SignInAsync(client))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, off.StatusCode);
+            Assert.NotEqual(existing.Id, Assert.Single(_test.SignIns).User.Id);
+        }
+
+        await _test.ConfigureAsync(global: s => s.LinkExistingUsers = true);
+        _test.Idp.Claims = FakeIdp.Person("sub-alice-2", "alice.sso", "alice@example.test");
+        _test.Idp.Claims["email_verified"] = true;
+        using var on = await _test.SignInAsync(client);
+        Assert.Equal(HttpStatusCode.Redirect, on.StatusCode);
+        Assert.Equal(existing.Id, _test.SignIns[^1].User.Id);
+    }
+
+    [Fact]
+    public async Task Only_the_first_single_sign_on_link_is_made_automatically()
+    {
+        await _test.ConfigureAsync();
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test");
+        // A directory link from LDAP sign-in isn't single sign-on and doesn't count.
+        await _test.WithDbAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "ldap", Issuer = "ldap://dc.example.test", Subject = "S-1-5-21-1", UserId = alice.Id, Linked = DateTime.UtcNow });
+            return await db.SaveChangesAsync(Ct);
+        });
+        using var client = _test.Client();
+        using (var first = await _test.SignInAsync(client))
+        {
+            Assert.Equal(alice.Id, Assert.Single(_test.SignIns).User.Id);
+        }
+
+        // Synology names the same person alice too, but the account already has its first link: no second one automatically.
+        await _test.ConfigureAsync("synology");
+        _test.Idp.Claims = new() { ["sub"] = "syno-alice", ["username"] = "alice" };
+        var html = await FailedSignInAsync("synology");
+
+        Assert.Contains("already uses single sign-on", html, StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(l => l.Provider == "synology", Ct)));
+    }
+
+    [Fact]
+    public async Task Without_auto_create_an_unknown_person_is_refused()
+    {
+        await _test.ConfigureAsync(global: s => s.AutoCreateUsers = false);
+
+        var html = await FailedSignInAsync();
+
+        Assert.Contains("Failed to create or link user", html, StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task Locked_and_disabled_accounts_are_refused()
+    {
+        await _test.ConfigureAsync();
+        await _test.AddUserAsync("alice", GroupLevels.User, change: u => u.Disabled = true);
+        await _test.AddUserAsync("bob", GroupLevels.User, change: u => u.Locked = true);
+
+        var disabled = await FailedSignInAsync();
+        _test.Idp.Claims = FakeIdp.Person("sub-bob", "bob", null);
+        var locked = await FailedSignInAsync();
+
+        Assert.Contains("disabled", disabled, StringComparison.Ordinal);
+        Assert.Contains("locked", locked, StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => db.Sessions.AnyAsync(Ct)));
+    }
+
+    /// <summary>Signs in expecting Organizr's failure page: HTML with status 200 and no session.</summary>
+    private async Task<string> FailedSignInAsync(string providerId = "keycloak")
+    {
+        using var client = _test.Client();
+        using var response = await _test.SignInAsync(client, providerId);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+        Assert.False(response.Headers.TryGetValues("Set-Cookie", out var cookies) && cookies.Any(c => c.StartsWith("homeport_session=", StringComparison.Ordinal)));
+        return await response.Content.ReadAsStringAsync(Ct);
+    }
+}
