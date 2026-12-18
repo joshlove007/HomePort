@@ -36,8 +36,8 @@ await app.MigrateHomePortDataAsync();
 
 app.UseHomePortHosting(options);
 app.UseAuthentication();
-app.UseAuthorization();
 app.UseHomePortSso();
+app.UseAuthorization();
 app.UseAntiforgery();
 
 app.MapHealthChecks("/healthz");

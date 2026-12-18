@@ -383,6 +383,33 @@ public sealed class SsoSignInTests : IClassFixture<SsoFixture>
     }
 
     [Fact]
+    public async Task Cookies_are_deleted_even_when_the_ended_session_asks_for_a_protected_page()
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync();
+        AcceptAnyJellyfinPassword("u-noah");
+        var user = await _app.AddUserAsync("noah", "alice-password", GroupLevels.CoAdmin);
+        using var browser = _app.Browser();
+        using (await PasswordSignInAsync(browser, "noah", "alice-password"))
+        {
+        }
+
+        await _app.Factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
+        // Authorization answers this one (a redirect to sign in) without running the endpoint.
+        using var response = await browser.GetAsync(new Uri("/admin/sso/jellyfin", UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var setCookies = SigninFixture.SetCookies(response).ToList();
+        foreach (var name in new[] { JellyfinSso.CredentialsCookie, SeerrSso.SessionCookie })
+        {
+            var deletions = CookiesNamed(setCookies, name);
+            Assert.Equal(2, deletions.Count);
+            Assert.All(deletions, c => Assert.True(IsDeletion(c), c));
+        }
+    }
+
+    [Fact]
     public async Task Turning_a_feature_off_deletes_only_its_cookie()
     {
         await _app.ResetAsync();
