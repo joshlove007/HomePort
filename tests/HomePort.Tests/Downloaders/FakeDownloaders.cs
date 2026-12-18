@@ -33,15 +33,27 @@ internal abstract class FakeDownloader : HttpMessageHandler
 
     public Func<HttpRequestMessage, bool>? DelayWhen { get; set; }
 
+    /// <summary>
+    /// When set, the answers <see cref="DelayWhen"/> picks wait until it completes, ignoring cancellation: an app that
+    /// never answers on a connection that never notices, so the attempt waiting for it outlives every caller.
+    /// </summary>
+    public TaskCompletionSource? Hold { get; set; }
+
     /// <summary>Requests received, counted when they arrive (before any delay).</summary>
     public int Calls => Volatile.Read(ref _calls);
 
     protected async Task ThrowIfDownAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _calls);
-        if (Delay > TimeSpan.Zero && (DelayWhen?.Invoke(request) ?? true))
+        var picked = DelayWhen?.Invoke(request) ?? true;
+        if (Delay > TimeSpan.Zero && picked)
         {
             await Task.Delay(Delay, cancellationToken);
+        }
+
+        if (Hold is { } hold && picked)
+        {
+            await hold.Task;
         }
 
         if (Down)
