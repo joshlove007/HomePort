@@ -190,6 +190,19 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 - Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor. The font is
   Inter, self-hosted (`wwwroot/fonts/InterVariable.woff2`, SIL OFL 1.1, license beside it); there is no second heading
   font. `.hp-stack` spaces its direct children evenly (`--hp-stack-space`, default 1rem).
+- **Empty states** look the same everywhere: `<EmptyState Icon="@Icons.Material.Outlined.Bookmarks" Text="No bookmarks
+  yet. …" />` (`Components/Layout/EmptyState.razor`, plain HTML so static and MudBlazor pages can both use it) draws a
+  48px muted icon, one sentence and an optional primary action (`<Action>`, a filled button). Leave the action out when
+  the same button is already in view just above. Not a blue info alert: those read as warnings.
+- **Motion** tokens live in `app.css`: `--hp-ease` (`cubic-bezier(.2, 0, 0, 1)`) and `--hp-motion-fast/-medium/-slow`
+  (120/160/200ms). Menus and popovers (the launcher, the account menu, MudBlazor popovers) scale-fade from the corner
+  they hang from, categories open and close, the open tab fades in, the phone menu slides. Everything is inside
+  `prefers-reduced-motion: no-preference`; under `reduce`, transitions end at once and decorative animations stop
+  (progress indicators keep moving).
+- **Installable**: `wwwroot/manifest.webmanifest` (linked from `App.razor`, `display: standalone`, `start_url` `/`)
+  with icons in `wwwroot/pwa/` made from `homeport-logo.svg` (192 and 512, a 512 maskable one with the logo inside
+  the safe zone, and a 180px `apple-touch-icon`). There is deliberately no service worker: Chromium no longer needs
+  one to install, and HomePort's pages and sessions must never be cached for offline use.
 - The sign-in pages (`/signin` with its two-factor step, `/signin/continue`, `/sso/plex/continue`) use
   `Components/Layout/SignInLayout.razor`: no header or menu, the brand above one card, a System / Light / Dark switch
   (the same `homeport_theme` cookie), styles in `wwwroot/signin.css` and behavior in `wwwroot/signin.js`. The single sign-on
