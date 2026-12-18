@@ -1,0 +1,115 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Web.Homepage;
+using HomePort.Web.Hosting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests;
+
+public sealed class HomepageAdminTests : IDisposable
+{
+    private readonly HomePortFactory _factory = new() { TestServices = services => services.AddSingleton(TestArtWidget.Catalog()) };
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    public void Dispose() => _factory.Dispose();
+
+    private HomepageWidgets Widgets => _factory.Services.GetRequiredService<HomepageWidgets>();
+
+    [Fact]
+    public async Task The_admin_page_is_for_co_admins_and_in_the_homepage_menu_group()
+    {
+        using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("hp-co", GroupLevels.CoAdmin));
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("hp-plain", GroupLevels.User));
+
+        using var allowed = await coAdmin.GetAsync(new Uri("/admin/homepage", UriKind.Relative), Cancel);
+        using var denied = await user.GetAsync(new Uri("/admin/homepage", UriKind.Relative), Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        var html = await allowed.Content.ReadAsStringAsync(Cancel);
+        Assert.Contains("Custom certificate authority", html, StringComparison.Ordinal);
+        Assert.Contains("Welcome", html, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal("Homepage", Assert.Single(HomePort.Web.Components.Admin.AdminNav.Items, i => i.Href == "/admin/homepage").Group);
+    }
+
+    [Fact]
+    public async Task Reordering_numbers_the_widgets_and_creates_missing_items_switched_off()
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "welcome", Enabled = true, Order = 40 });
+            db.HomepageItems.Add(new HomepageItem { Type = "bookmarks", Enabled = true, Order = 1 });
+            await db.SaveChangesAsync();
+            await HomepageRules.ReorderAsync(db, Widgets, ["test-art", "welcome"], Cancel);
+        });
+
+        var items = await _factory.QueryAsync(db => db.HomepageItems.OrderBy(i => i.Order).ToListAsync(Cancel));
+        Assert.Equal(["test-art", "welcome", "bookmarks"], items.Select(i => i.Type));
+        Assert.Equal([1, 2, 3], items.Select(i => i.Order));
+        Assert.False(items[0].Enabled);
+        Assert.Equal(GroupLevels.User, items[0].RequiredGroupId);
+    }
+
+    [Fact]
+    public async Task Saving_an_item_checks_the_group()
+    {
+        var widget = Widgets.Find("welcome")!;
+        await _factory.UpdateAsync(async db =>
+        {
+            Assert.NotNull(await HomepageRules.SaveItemAsync(db, widget, true, 77, Cancel));
+            Assert.Null(await HomepageRules.SaveItemAsync(db, widget, true, GroupLevels.AnySignedIn, Cancel));
+            Assert.Null(await HomepageRules.SaveItemAsync(db, widget, true, GroupLevels.Guest, Cancel));
+        });
+
+        var item = Assert.Single(await _factory.QueryAsync(db => db.HomepageItems.ToListAsync(Cancel)));
+        Assert.Equal((true, GroupLevels.Guest), (item.Enabled, item.RequiredGroupId));
+    }
+
+    [Fact]
+    public async Task The_refresh_interval_is_written_into_the_widget_settings_without_touching_the_rest()
+    {
+        var widget = Widgets.Find("test-art")!;
+        await _factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            await settings.SaveAsync("homepage.test-art", new { url = "http://art.test", extra = new { nested = true } }, Cancel);
+
+            Assert.NotNull(await HomepageRules.SetRefreshAsync(settings, widget, 2, Cancel));
+            Assert.NotNull(await HomepageRules.SetRefreshAsync(settings, widget, -1, Cancel));
+            Assert.Null(await HomepageRules.SetRefreshAsync(settings, widget, 90, Cancel));
+            Assert.Equal(90_000, await HomepageCards.RefreshMsAsync(settings, widget, Cancel));
+            Assert.Equal("http://art.test", (await settings.GetAsync<TestArtWidget.Settings>("homepage.test-art", Cancel)).Url);
+
+            Assert.Null(await HomepageRules.SetRefreshAsync(settings, widget, null, Cancel));
+            Assert.Equal(60_000, await HomepageCards.RefreshMsAsync(settings, widget, Cancel));
+        });
+
+        var json = await _factory.QueryAsync(db => db.Settings.Where(s => s.Name == "homepage.test-art").Select(s => s.Json).SingleAsync(Cancel));
+        Assert.True(JsonElement.Parse(json).GetProperty("extra").GetProperty("nested").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Only_certificates_are_accepted_as_the_custom_ca()
+    {
+        var options = _factory.Services.GetRequiredService<HomePortOptions>();
+        using var key = ECDsa.Create();
+        using var ca = new CertificateRequest("CN=Test CA", key, HashAlgorithmName.SHA256).CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+
+        Assert.NotNull(await HomepageRules.SaveCustomCaAsync(options, Encoding.ASCII.GetBytes("not a certificate"), Cancel));
+        Assert.NotNull(await HomepageRules.SaveCustomCaAsync(options, Encoding.ASCII.GetBytes(ca.ExportCertificatePem() + "\n" + key.ExportPkcs8PrivateKeyPem()), Cancel));
+        Assert.False(File.Exists(HomepageSetup.CustomCaPath(options)));
+
+        Assert.Null(await HomepageRules.SaveCustomCaAsync(options, ca.Export(X509ContentType.Cert), Cancel));
+        Assert.StartsWith("-----BEGIN CERTIFICATE-----", await File.ReadAllTextAsync(HomepageSetup.CustomCaPath(options), Cancel), StringComparison.Ordinal);
+        Assert.True(_factory.Services.GetRequiredService<HomePort.Integrations.CustomCertificateAuthority>().IsAvailable);
+
+        HomepageRules.RemoveCustomCa(options);
+        Assert.False(File.Exists(HomepageSetup.CustomCaPath(options)));
+    }
+}
