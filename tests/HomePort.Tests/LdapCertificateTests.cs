@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using HomePort.Data;
+using HomePort.Integrations;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
 using Microsoft.EntityFrameworkCore;
@@ -76,17 +77,46 @@ public sealed class LdapCertificateTests
             new[] { LdapCertificateAuthority.SubjectHash(ca.SubjectName) + ".0", LdapCertificateAuthority.SubjectHash(intermediate.SubjectName) + ".0" }.Order(StringComparer.Ordinal),
             Directory.GetFiles(first).Select(Path.GetFileName).Order(StringComparer.Ordinal));
 
-        // A new upload replaces it: a new folder, the old one gone, and nothing else in the trust root.
+        // A new upload gets a new folder. The old one stays while this process runs (a bind may still be reading it) and
+        // goes when the next process prepares its folder.
         Assert.Equal((true, null), await authority.SaveAsync(other.RawData, Cancel));
         var second = authority.GetTrust(withDirectory: true).Directory;
         Assert.NotEqual(first, second);
+        Assert.True(Directory.Exists(first));
+        Assert.Equal(other.RawData, X509Certificate2.CreateFromPem(await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(second!)), Cancel)).RawData);
+        var restarted = new LdapCertificateAuthority(Path.Combine(data.Path, "certs"));
+        Assert.Equal(second, restarted.GetTrust(withDirectory: true).Directory);
         Assert.False(Directory.Exists(first));
         Assert.Equal([second], Directory.GetDirectories(Path.GetDirectoryName(second)!));
-        Assert.Equal(other.RawData, X509Certificate2.CreateFromPem(await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(second!)), Cancel)).RawData);
 
         authority.Remove();
         Assert.False(authority.IsUploaded);
         Assert.Equal(LdapTrust.None, authority.GetTrust(withDirectory: true));
+    }
+
+    [Fact]
+    public async Task An_upload_whose_pem_would_exceed_the_limit_is_refused_and_keeps_the_previous_ca()
+    {
+        using var data = new TempDirectory();
+        var authority = new LdapCertificateAuthority(Path.Combine(data.Path, "certs"));
+        using var ca = TestCertificates.CreateCa("CN=Corp Root CA");
+        Assert.Equal((true, null), await authority.SaveAsync(ca.RawData, Cancel));
+        var before = await File.ReadAllTextAsync(authority.FilePath, Cancel);
+
+        // About 55 KB as DER, about 75 KB as PEM.
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var request = new CertificateRequest("CN=Bulky CA", key, HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+        request.CertificateExtensions.Add(new X509Extension("1.3.6.1.4.1.55555.1", new byte[55 * 1024], false));
+        using var bulky = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+        Assert.True(bulky.RawData.Length < CustomCertificateAuthority.MaxFileBytes);
+
+        var (saved, error) = await authority.SaveAsync(bulky.RawData, Cancel);
+
+        Assert.False(saved);
+        Assert.NotNull(error);
+        Assert.Equal(before, await File.ReadAllTextAsync(authority.FilePath, Cancel));
+        Assert.Equal(LdapTrustState.Ready, authority.GetTrust().State);
     }
 
     [Fact]
@@ -229,7 +259,8 @@ internal static class TestCertificates
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
         request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
-        var (notBefore, notAfter) = (DateTimeOffset.UtcNow.AddDays(-30), DateTimeOffset.UtcNow.AddYears(5));
+        // An intermediate ends with its issuer (computing "now + 5 years" again could land a second after it).
+        var (notBefore, notAfter) = (DateTimeOffset.UtcNow.AddDays(-30), issuer is null ? DateTimeOffset.UtcNow.AddYears(5) : new DateTimeOffset(issuer.NotAfter));
         if (issuer is null)
         {
             return request.CreateSelfSigned(notBefore, notAfter);

@@ -26,6 +26,7 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
 
     private readonly Lock _lock = new();
     private (DateTime Written, long Length, X509Certificate2Collection Certificates, string? Directory)? _cached;
+    private bool _cleanedUp;
 
     /// <summary>Where the uploaded CA lives.</summary>
     public string FilePath => Path.Combine(certsDirectory, FileName);
@@ -119,11 +120,18 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
             return (false, "This certificate's name can't be read; upload the CA certificate as your directory's CA issued it.");
         }
 
+        // What's stored is PEM, about a third bigger than a DER upload, and must still be readable within the limit.
+        var pem = CustomCertificateAuthority.ToPem(certificates);
+        if (Encoding.ASCII.GetByteCount(pem) > CustomCertificateAuthority.MaxFileBytes)
+        {
+            return (false, "Upload a CA certificate (PEM or DER, at most 64 KB) without a private key.");
+        }
+
         Directory.CreateDirectory(certsDirectory);
         var temporary = $"{FilePath}.{Guid.NewGuid():N}.tmp";
         try
         {
-            await File.WriteAllTextAsync(temporary, CustomCertificateAuthority.ToPem(certificates), cancellationToken);
+            await File.WriteAllTextAsync(temporary, pem, cancellationToken);
             File.Move(temporary, FilePath, overwrite: true);
         }
         finally
@@ -305,7 +313,15 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
             }
         }
 
-        // Folders of earlier uploads are no longer used.
+        // Folders of earlier uploads go, but only the first time this process prepares one: until then no connection of
+        // this process can be using them, while later a bind may still be reading the previous folder when a new CA is
+        // uploaded. The few left behind meanwhile are removed at the next start.
+        if (_cleanedUp)
+        {
+            return target;
+        }
+
+        _cleanedUp = true;
         foreach (var old in Directory.EnumerateDirectories(TrustRoot).Where(path => !string.Equals(path, target, StringComparison.Ordinal)))
         {
             try

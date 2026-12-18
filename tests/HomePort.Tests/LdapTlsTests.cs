@@ -50,6 +50,29 @@ public sealed class LdapTlsTests(OpenLdapContainer server) : IClassFixture<OpenL
     }
 
     [LdapTlsFact]
+    public async Task With_several_servers_each_certificate_is_checked_against_the_server_it_came_from()
+    {
+        using var data = new TempDirectory();
+        var gateway = await GatewayTrustingAsync(data, server.Ca);
+        // Both entries reach the same server, whose certificate names only the second. The first must refuse it even
+        // though that name is configured too, and the sign-in then succeeds through the second.
+        var ldaps = new LdapSettings { Enabled = true, Hosts = [$"ldaps://{server.OtherAddress}:{server.LdapsPort}", $"ldaps://{server.Host}"], BaseDn = OpenLdapContainer.BaseDn };
+        var startTls = new LdapSettings { Enabled = true, Hosts = [$"ldap://{server.OtherAddress}:{server.LdapPort}", $"ldap://{server.Host}"], UseStartTls = true, BaseDn = OpenLdapContainer.BaseDn };
+        var onlyTheWrongName = new LdapSettings { Enabled = true, Hosts = [$"ldaps://{server.OtherAddress}:{server.LdapsPort}"], BaseDn = OpenLdapContainer.BaseDn };
+
+        var overLdaps = await BindAsync(gateway, ldaps);
+        var overStartTls = await BindAsync(gateway, startTls);
+        var refused = await BindAsync(gateway, onlyTheWrongName);
+
+        AssertBound(overLdaps);
+        AssertBound(overStartTls);
+        Assert.Equal(server.Host, overLdaps.Server);
+        Assert.Equal(server.Host, overStartTls.Server);
+        Assert.NotEqual(LdapBindStatus.Ok, refused.Status);
+        Assert.Equal(server.OtherAddress, refused.Server);
+    }
+
+    [LdapTlsFact]
     public async Task Turning_the_check_off_only_works_on_windows()
     {
         using var data = new TempDirectory();
