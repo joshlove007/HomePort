@@ -74,13 +74,17 @@ else
         <MudTd DataLabel="Jitter">@Number(context.JitterMs) ms</MudTd>
     </RowTemplate>
     <NoRecordsContent>
-        <MudText Class="mud-text-secondary">No results yet.</MudText>
+        <EmptyState Icon="@Icons.Material.Outlined.Speed" Text="No one has run a speed test yet." Action="@(_settings is { Enabled: true } ? RunTest : null)" />
     </NoRecordsContent>
 </MudTable>
 
 @code {
     private const int RecentLimit = 50;
     private const string TabName = "Speed test";
+
+    // The speed test is a portal page: a full page load, not the admin's interactive navigation.
+    private static readonly RenderFragment RunTest =
+        @<MudButton Variant="Variant.Filled" Color="Color.Primary" Href="@SpeedtestPage.Path" data-enhance-nav="false">Run a test</MudButton>;
 
     private SpeedtestSettings? _settings;
     private List<Group> _groups = [];

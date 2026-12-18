@@ -934,6 +934,35 @@ details[open] > .hp-icon-button,
   }
 }
 
+/* Empty states (Components/Layout/EmptyState.razor): a 48px muted icon, one sentence, optionally the primary action. */
+.hp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 32px 16px;
+  text-align: center;
+}
+
+.hp-empty-icon {
+  display: block;
+  width: 48px;
+  height: 48px;
+  color: var(--hp-muted);
+}
+
+.hp-empty-text {
+  max-width: 36rem;
+  margin: 0;
+  color: var(--hp-muted);
+  font-size: .9375rem;
+  line-height: 1.5;
+}
+
+.hp-empty-action {
+  margin-top: 4px;
+}
+
 /* Blazor's error bar (interactive pages) */
 #blazor-error-ui {
   background: #fef3c7;
