@@ -297,6 +297,23 @@ public sealed class GateRulesTests
         Assert.Equal(expected, GateHandshake.CookieName(http, GateHandshake.HostCookie));
     }
 
+    [Theory]
+    [InlineData("__Host-homeport_gate=v", "v")]
+    [InlineData("a=1; __Host-homeport_gate=v; b=2", "v")]
+    [InlineData("__HOST-homeport_gate=v", null)]
+    [InlineData("__Host-homeport_gate=v; __HOST-homeport_gate=w", null)]
+    [InlineData("__host-homeport_gate=w; __Host-homeport_gate=v", null)]
+    [InlineData("__Host-homeport_gate=v; __Host-homeport_gate=v", null)]
+    [InlineData("homeport_gate=v", null)]
+    [InlineData("", null)]
+    public void Gate_cookies_match_exactly_and_ambiguous_ones_count_as_absent(string cookieHeader, string? expected)
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Headers.Cookie = cookieHeader;
+
+        Assert.Equal(expected, GateHandshake.ReadCookie(http, "__Host-homeport_gate"));
+    }
+
     [Fact]
     public void A_slash_prefix_protects_everything() =>
         Assert.True(GateRules.IsProtectedPath(new PathString("/anything"), ["/"]));

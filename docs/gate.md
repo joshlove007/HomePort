@@ -99,7 +99,9 @@ app's own cookie goes through a short handshake:
 
 When HomePort's public URL is https, both cookies are named `__Host-homeport_gate_state` and `__Host-homeport_gate`
 (`Secure`, `Path=/`, no `Domain`). Browsers only accept a `__Host-` cookie from the host itself, so a page on a sibling
-subdomain can't plant one, and a cookie under the plain name is ignored. Only an http public URL uses the plain names.
+subdomain can't plant one, and a cookie under the plain name is ignored. The gate reads its cookies by their exact name
+(case-sensitive, so a planted `__HOST-homeport_gate` doesn't count), and treats two cookies whose names differ only in
+case as no cookie at all. Only an http public URL uses the plain names.
 
 The cookie names the session, so signing out or revoking the session ends it too. Return URLs never leave the app's
 host. `/.homeport/` on a gated host belongs to the gate.

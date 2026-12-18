@@ -109,7 +109,7 @@ internal static class GateHandshake
         var parts = Unprotect(http, CodePurpose, code)?.Split('|');
         if (parts is not [var nonce, var app, var state, var exp] ||
             app != route.Id.ToString(CultureInfo.InvariantCulture) ||
-            !http.Request.Cookies.TryGetValue(CookieName(http, StateCookie), out var expectedState) || state != expectedState ||
+            ReadCookie(http, CookieName(http, StateCookie)) is not { } expectedState || state != expectedState ||
             !long.TryParse(exp, NumberStyles.None, CultureInfo.InvariantCulture, out var expiresAt) || DateTimeOffset.FromUnixTimeSeconds(expiresAt) <= now)
         {
             await GatePages.HandshakeFailedAsync(http);
@@ -148,7 +148,7 @@ internal static class GateHandshake
     /// <summary>Who the host cookie names, if it's valid for this app and its session is still active; else a guest.</summary>
     public static async Task<ForwardAuthIdentity> ReadHostCookieAsync(HttpContext http, GateRoute route, CancellationToken cancellationToken)
     {
-        if (!http.Request.Cookies.TryGetValue(CookieName(http, HostCookie), out var cookie) ||
+        if (ReadCookie(http, CookieName(http, HostCookie)) is not { } cookie ||
             Unprotect(http, CookiePurpose, cookie)?.Split('|') is not [var app, var sessionId, var exp] ||
             app != route.Id.ToString(CultureInfo.InvariantCulture) ||
             !long.TryParse(exp, NumberStyles.None, CultureInfo.InvariantCulture, out var expiresAt))
@@ -171,6 +171,42 @@ internal static class GateHandshake
         ReturnUrls.IsLocalPath(uri.PathAndQuery)
             ? uri.PathAndQuery
             : "/";
+
+    /// <summary>
+    /// The value of the cookie named exactly <paramref name="name"/> (case-sensitive), read from the raw <c>Cookie</c>
+    /// header. <c>Request.Cookies</c> ignores case and keeps the last duplicate, so a sibling subdomain could plant
+    /// <c>__HOST-homeport_gate</c> (some browsers check the prefix case-sensitively) and override the real one. Null when
+    /// there is no exact match, or when more than one cookie has the name ignoring case: then nobody can tell which is real.
+    /// </summary>
+    internal static string? ReadCookie(HttpContext http, string name)
+    {
+        string? value = null;
+        var matches = 0;
+        foreach (var header in http.Request.Headers.Cookie)
+        {
+            foreach (var pair in (header ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var parts = pair.Split('=', 2);
+                var cookieName = parts[0].Trim();
+                if (!cookieName.Equals(name, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (++matches > 1)
+                {
+                    return null;
+                }
+
+                if (cookieName == name)
+                {
+                    value = parts.Length > 1 ? parts[1].Trim() : string.Empty;
+                }
+            }
+        }
+
+        return value;
+    }
 
     /// <summary><paramref name="name"/> with the <c>__Host-</c> prefix when HomePort's public URL is https.</summary>
     public static string CookieName(HttpContext http, string name) =>

@@ -320,6 +320,11 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         using var otherApp = await SendAsync("iso2.example.com", "/", $"{HostCookie}={hostCookie}");
         // A sibling subdomain can set a Domain cookie under the plain name, never under __Host-; the plain name means nothing here.
         using var planted = await SendAsync("iso.example.com", "/", $"{GateHandshake.HostCookie}={hostCookie}");
+        // Request.Cookies would match these ignoring case; only the exact name counts, and two candidates mean nobody.
+        using var otherCase = await SendAsync("iso.example.com", "/", $"__HOST-homeport_gate={hostCookie}");
+        using var caseDuplicate = await SendAsync("iso.example.com", "/", $"{HostCookie}={hostCookie}; __HOST-homeport_gate=planted");
+        using var plantedFirst = await SendAsync("iso.example.com", "/", $"__host-homeport_gate=planted; {HostCookie}={hostCookie}");
+        using var exactDuplicate = await SendAsync("iso.example.com", "/", $"{HostCookie}={hostCookie}; {HostCookie}={hostCookie}");
 
         Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
         Assert.Equal($"{GateFixture.PublicUrl}{GateHandshake.PortalPath}", handshake.GetLeftPart(UriPartial.Path));
@@ -340,6 +345,10 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         Assert.Null(EchoHeader(await EchoAsync(inside), "cookie"));
         Assert.Equal(HttpStatusCode.Unauthorized, otherApp.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, planted.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, otherCase.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, caseDuplicate.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, plantedFirst.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, exactDuplicate.StatusCode);
 
         // The host cookie ends with the session.
         await WithScopeAsync(s => HomePort.Web.Users.UserRules.RevokeSessionsAsync(s.GetRequiredService<HomePortDb>(), user.Id, fixture.Clock.GetUtcNow().UtcDateTime, Cancel));
@@ -354,7 +363,10 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
 
         var (code, state) = await NewCodeAsync(session);
         using var wrongState = await RedeemAsync("iso.example.com", code, "not-the-state");
-        using var plantedState = await SendAsync("iso.example.com", $"{GateMiddleware.HandshakePath}?code={Uri.EscapeDataString(code)}&rd=/", $"{GateHandshake.StateCookie}={state}");
+        var redeem = $"{GateMiddleware.HandshakePath}?code={Uri.EscapeDataString(code)}&rd=/";
+        using var plantedState = await SendAsync("iso.example.com", redeem, $"{GateHandshake.StateCookie}={state}");
+        using var otherCaseState = await SendAsync("iso.example.com", redeem, $"__HOST-homeport_gate_state={state}");
+        using var duplicateState = await SendAsync("iso.example.com", redeem, $"{StateCookie}={state}; __HOST-homeport_gate_state={state}");
         using var otherHost = await RedeemAsync("iso2.example.com", code, state);
         using var first = await RedeemAsync("iso.example.com", code, state);
         using var replay = await RedeemAsync("iso.example.com", code, state);
@@ -366,6 +378,8 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
 
         Assert.Equal(HttpStatusCode.BadRequest, wrongState.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, plantedState.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, otherCaseState.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, duplicateState.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, otherHost.StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, replay.StatusCode);
