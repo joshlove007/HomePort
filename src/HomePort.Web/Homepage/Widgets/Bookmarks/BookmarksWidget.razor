@@ -1,5 +1,5 @@
 @attribute [HomepageWidget(WidgetType, "Bookmarks", Order = 40, RefreshSeconds = 3600, SettingsSection = BookmarksSettings.Section,
-    EnabledKey = "homepageBookmarksEnabled", Script = "js/widgets/bookmarks.js",
+    EnabledKey = "homepageBookmarksEnabled", SettingsPage = BookmarksAdminPage.Route, Script = "js/widgets/bookmarks.js",
     Description = "The Bookmarks plugin's links, by category. Needs the plugin switched on.")]
 @inherits HomepageWidgetComponent
 @using HomePort.Web.Bookmarks

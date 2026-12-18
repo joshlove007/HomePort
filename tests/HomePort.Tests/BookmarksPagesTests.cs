@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Bookmarks;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Homepage;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -121,8 +122,24 @@ public sealed class BookmarksPagesTests : IDisposable
         Assert.NotNull(widget);
         Assert.Equal("bookmarks", widget.SettingsSection);
         Assert.Equal("homepageBookmarksEnabled", widget.EnabledKey);
+        Assert.Equal(BookmarksAdminPage.Route, widget.Attribute.SettingsPage);
         await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(BookmarksSettings.Section, new { refreshMs = 600_000 }, Cancel));
         Assert.Equal(600_000, await factory.QueryAsync(db => HomePort.Web.Homepage.HomepageCards.RefreshMsAsync(new SettingsStore(db, TimeProvider.System), widget, Cancel)));
+    }
+
+    [Fact]
+    public async Task The_admin_page_is_for_co_admins_under_plugins()
+    {
+        using var coAdmin = await ClientAsync("bm-admin", GroupLevels.CoAdmin);
+        using var user = await ClientAsync("bm-plain", GroupLevels.User);
+
+        using var allowed = await coAdmin.GetAsync(new Uri(BookmarksAdminPage.Route, UriKind.Relative), Cancel);
+        using var denied = await user.GetAsync(new Uri(BookmarksAdminPage.Route, UriKind.Relative), Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.Contains("Add bookmark", await allowed.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Equal("Plugins", Assert.Single(AdminNav.Items, i => i.Href == BookmarksAdminPage.Route).Group);
     }
 
     private static async Task AssertErrorAsync(HttpClient client, Uri path, HttpStatusCode status, string message)
