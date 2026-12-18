@@ -6,6 +6,7 @@ using HomePort.Web.Components;
 using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Import;
+using HomePort.Web.Plugins.Speedtest;
 using HomePort.Web.Sso.Plex;
 using HomePort.Web.Tabs;
 
@@ -49,6 +50,7 @@ app.MapPlexSsoEndpoints();
 app.MapSignOutEndpoints();
 app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();
+app.MapSpeedtestEndpoints();
 app.MapHomepageEndpoints();
 app.MapHomePortUi();
 
