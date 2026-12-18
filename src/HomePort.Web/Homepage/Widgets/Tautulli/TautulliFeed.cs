@@ -46,6 +46,24 @@ internal sealed record TautulliConnection(TautulliSettings Settings, Integration
         return From(settings, apiKey);
     }
 
+    /// <summary>
+    /// The request's snapshot of the saved settings and key (<see cref="HomepageWidgetContext.SnapshotAsync"/>): read
+    /// inside the gate by the widget's <c>MissingSettingAsync</c>, so what the gate checked is what Tautulli is asked with
+    /// and what decides which blocks are shown.
+    /// </summary>
+    public static Task<(TautulliSettings Settings, string? ApiKey)> ReadSavedAsync(HomepageWidgetContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
+    }
+
+    /// <summary>The connection from the request's snapshot, or null when it isn't set up.</summary>
+    public static async Task<TautulliConnection?> OpenSavedAsync(HomepageWidgetContext context)
+    {
+        var (settings, apiKey) = await ReadSavedAsync(context);
+        return From(settings, apiKey);
+    }
+
     public TautulliClient Client(IServiceProvider services) =>
         services.GetRequiredService<IntegrationClients>().Create<TautulliClient>(ClientName, Server);
 

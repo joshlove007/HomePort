@@ -414,16 +414,27 @@ public sealed class SpeedtestWidgetTests : IDisposable
     [Fact]
     public async Task A_tracker_that_stalls_after_the_headers_times_out_and_frees_the_feed()
     {
+        // Generous, so even a loaded machine sends the headers well before it; still far below the HTTP client's own
+        // timeout, which doesn't cover the body at all.
+        var fetchTimeout = TimeSpan.FromSeconds(5);
         var calls = 0;
+        var stalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         await using var tracker = builder.Build();
         tracker.MapGet("/api/speedtest/latest", async (HttpContext http) =>
         {
-            Interlocked.Increment(ref calls);
             http.Response.ContentType = "application/json";
+            if (Interlocked.Increment(ref calls) > 1)
+            {
+                await http.Response.WriteAsync(ForkBody(8, 321.5), http.RequestAborted);
+                return;
+            }
+
+            // The first call sends the headers and part of the body, then never finishes it.
             await http.Response.WriteAsync("{\"data\":", http.RequestAborted);
             await http.Response.Body.FlushAsync(http.RequestAborted);
+            stalled.TrySetResult();
             await Task.Delay(Timeout.Infinite, http.RequestAborted);
         });
         await tracker.StartAsync(Cancel);
@@ -431,9 +442,8 @@ public sealed class SpeedtestWidgetTests : IDisposable
 
         using var factory = new HomePortFactory
         {
-            // A short fetch timeout so the stall ends quickly (the HTTP client's own is 30 seconds).
             TestServices = services => services.AddSingleton(provider =>
-                new SpeedtestFeed(_clock, provider.GetRequiredService<ILogger<SpeedtestFeed>>()) { FetchTimeout = TimeSpan.FromSeconds(1) }),
+                new SpeedtestFeed(_clock, provider.GetRequiredService<ILogger<SpeedtestFeed>>()) { FetchTimeout = fetchTimeout }),
         };
         await factory.UpdateAsync(async db =>
         {
@@ -442,7 +452,8 @@ public sealed class SpeedtestWidgetTests : IDisposable
             await new SettingsStore(db, TimeProvider.System).SaveAsync(SpeedtestWidget.SettingsSection, new SpeedtestSettings { Url = url, RefreshMs = 1000 }, Cancel);
         });
         using var guest = factory.AnonymousClient();
-        guest.Timeout = TimeSpan.FromSeconds(15);
+        // Past the HTTP client's timeout, so a stall that only it (or nothing) ends fails the assertion below, not this.
+        guest.Timeout = IntegrationHttp.DefaultTimeout * 2;
 
         var watch = System.Diagnostics.Stopwatch.StartNew();
         using (var card = await guest.GetHomepageDataAsync(new Uri("/homepage/data/speedtest", UriKind.Relative), Cancel))
@@ -450,11 +461,13 @@ public sealed class SpeedtestWidgetTests : IDisposable
             Assert.Equal(HttpStatusCode.BadGateway, card.StatusCode);
         }
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"Took {watch.Elapsed}");
+        // It ended on the fetch's own timeout, after the headers had come: not the HTTP client's, and not never.
+        Assert.True(stalled.Task.IsCompleted);
+        Assert.True(watch.Elapsed < IntegrationHttp.DefaultTimeout, $"Took {watch.Elapsed}");
 
-        // The feed is free again: once the failure's cache runs out, the next viewer gets a fresh call, not a wait.
+        // The feed is free again: once the failure's cache runs out, the next viewer gets a fresh call and its answer.
         _clock.Advance(SpeedtestFeed.FailureCacheFor);
-        (await CompatCalls.GetAsync(guest, "/api/v2/homepage/speedtest/data")).AssertError(HttpStatusCode.InternalServerError, SpeedtestWidget.ConnectionError);
+        (await CompatCalls.GetAsync(guest, "/api/v2/homepage/speedtest/data")).AssertSuccess(null);
         Assert.Equal(2, calls);
 
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));

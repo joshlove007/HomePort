@@ -48,7 +48,46 @@ public sealed class DownloaderCooldownTests : IDisposable
     }
 
     [Fact]
-    public async Task The_pause_ends_and_working_credentials_skip_the_gate()
+    public async Task After_the_password_changes_in_the_app_concurrent_loads_send_the_old_one_once()
+    {
+        await SetUpAsync("transmission", valid: true);
+        using var user = await _app.UserAsync();
+        Assert.Equal(HttpStatusCode.OK, (await DownloaderTestApp.DataAsync(user, "transmission")).Status);
+        var before = _app.Transmission.Requests.Count;
+
+        _app.Transmission.AcceptedPassword = "changed-synthetic-password";
+        var cards = await Task.WhenAll(Enumerable.Range(0, Loads).Select(_ => DownloaderTestApp.DataAsync(user, "transmission")));
+
+        Assert.All(cards, card => Assert.False(JsonElement.Parse(card.Body).GetProperty("ok").GetBoolean()));
+        Assert.Equal(before + 1, _app.Transmission.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(DownloaderOutcome.Refused)]
+    [InlineData(DownloaderOutcome.Ok)]
+    public async Task A_late_answer_for_old_credentials_keeps_the_pause_of_the_new_ones(DownloaderOutcome late)
+    {
+        var sessions = new DownloaderSessions(new ManualClock(DateTimeOffset.UnixEpoch));
+        var old = new TaskCompletionSource<DownloaderSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        Task<DownloaderSnapshot> Refuse(CancellationToken token)
+        {
+            Interlocked.Increment(ref attempts);
+            return Task.FromResult(DownloaderSnapshot.Refused);
+        }
+
+        var stale = sessions.CheckedAsync("transmission", "old-key", _ => old.Task, DownloaderTestApp.Cancel);
+        Assert.Equal(DownloaderOutcome.Refused, (await sessions.CheckedAsync("transmission", "new-key", Refuse, DownloaderTestApp.Cancel)).Outcome);
+        old.SetResult(late == DownloaderOutcome.Ok ? new DownloaderSnapshot(DownloaderOutcome.Ok, []) : DownloaderSnapshot.Refused);
+        await stale;
+
+        Assert.True(sessions.IsPaused("transmission", "new-key"));
+        Assert.Equal(DownloaderOutcome.Refused, (await sessions.CheckedAsync("transmission", "new-key", Refuse, DownloaderTestApp.Cancel)).Outcome);
+        Assert.Equal(1, attempts);
+    }
+
+    [Fact]
+    public async Task The_pause_ends_and_working_credentials_are_remembered()
     {
         var clock = new ManualClock(DateTimeOffset.UnixEpoch);
         var sessions = new DownloaderSessions(clock);

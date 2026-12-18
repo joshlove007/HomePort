@@ -17,6 +17,7 @@ public sealed class OmbiWidgetTests : IDisposable
     private const string ListPath = "/api/v2/homepage/ombi/requests";
 
     private readonly FakeOmbi _ombi = new();
+    private readonly SaveAfterSectionRead _saveMeanwhile = new();
     private readonly HomePortFactory _factory;
 
     public OmbiWidgetTests()
@@ -25,6 +26,7 @@ public sealed class OmbiWidgetTests : IDisposable
         {
             TestServices = services =>
             {
+                services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(_saveMeanwhile));
                 foreach (var tls in Enum.GetValues<IntegrationTls>())
                 {
                     services.AddHttpClient(IntegrationHttp.ClientName(OmbiSource.ClientName, tls)).ConfigurePrimaryHttpMessageHandler(() => _ombi);
@@ -136,6 +138,61 @@ public sealed class OmbiWidgetTests : IDisposable
 
             Assert.Equal(["bob", "Ally", "Ally", "bob"], Rows(managerBody).Select(r => r.GetProperty("requestedBy").GetString()));
             AssertNoSecrets(managerBody);
+        }
+    }
+
+    [Fact]
+    public async Task Names_that_are_email_addresses_are_never_shown_but_still_match_and_request()
+    {
+        _ombi.RawMovies = """
+            [
+              {"id":21,"title":"Ombi Movie","theMovieDbId":100,"approved":false,"available":false,"denied":false,"requestedDate":"2026-12-02T10:00:00",
+               "releaseDate":"2021-01-01T00:00:00","requestedUser":{"userName":"carol@example.test","alias":"Carol C","email":"carol@example.test"}},
+              {"id":22,"title":"Old Ombi Movie","theMovieDbId":101,"approved":true,"available":true,"denied":false,"requestedDate":"2026-09-02T10:00:00",
+               "releaseDate":"2001-01-01T00:00:00","requestedUser":{"userName":"dave","alias":"dave@example.test","email":"dave@example.test"}}
+            ]
+            """;
+        _ombi.Users.Add(new System.Text.Json.Nodes.JsonObject { ["id"] = "u4", ["userName"] = "dave", ["alias"] = "dave@example.test", ["emailAddress"] = "dave@example.test" });
+        await SetUpAsync(Settings(s => s.LimitUser = true));
+        var (coAdmin, _) = await UserAsync(GroupLevels.CoAdmin);
+        var (dave, _) = await UserAsync(username: "dave");
+        using (coAdmin)
+        using (dave)
+        {
+            var (_, card) = await GetAsync(coAdmin, DataPath);
+            Assert.Equal(["bob", OmbiUser.Unnamed, "alice", "dave"], Rows(card).Select(r => r.GetProperty("requestedBy").GetString()));
+            AssertNoSecrets(card);
+
+            await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(OmbiSettings.Section, Settings(s => { s.LimitUser = true; s.Alias = true; }), Cancel));
+            var list = await CompatCalls.GetAsync(coAdmin, ListPath);
+            Assert.Equal(["bob", "Carol C", "Ally", "dave"], list.Data.GetProperty("content").EnumerateArray().Select(r => r.GetProperty("requestedUser").GetString()));
+            AssertNoSecrets(list.Data.GetRawText());
+
+            // Dave is still matched, and requests, by his Ombi user name.
+            Assert.Equal(["22"], Rows((await GetAsync(dave, DataPath)).Body).Select(r => r.GetProperty("id").GetString()));
+            Assert.Equal(HttpStatusCode.OK, (await OverseerrWidgetTests.PostAsync(dave, OmbiEndpoints.RequestPath, new { type = "movie", id = "400" })).Status);
+            Assert.Equal("dave", _ombi.Changes["POST /api/v1/Request/movie"].UserName);
+        }
+    }
+
+    [Fact]
+    public async Task A_search_is_allowed_and_sent_with_one_settings_snapshot()
+    {
+        await SetUpAsync();
+        var (alice, _) = await UserAsync(username: "alice");
+        using (alice)
+        {
+            // An admin saves another key right after the request read the widget's settings (and its request group).
+            _saveMeanwhile.Arm(OmbiSettings.Section, async () =>
+            {
+                await using var scope = _factory.Services.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(OmbiSettings.ApiKeySecret, "synthetic-moved-key", CancellationToken.None);
+            });
+
+            var (status, _) = await GetAsync(alice, OmbiEndpoints.SearchPath + "?q=ombi");
+            await _saveMeanwhile.Saved!;
+
+            Assert.Equal(HttpStatusCode.OK, status);
         }
     }
 

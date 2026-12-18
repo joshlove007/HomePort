@@ -85,6 +85,17 @@ internal static partial class ArrSource
             await settings.GetAsync<CalendarWindowSettings>(CalendarWindowSettings.Section, cancellationToken)), cancellationToken);
     }
 
+    /// <summary>
+    /// The request's snapshot of the saved settings, key(s) and window (<see cref="HomepageWidgetContext.SnapshotAsync"/>):
+    /// read inside the gate by the widgets' <c>MissingSettingAsync</c>, so what the gate checked is what the calendar and
+    /// the queue load with.
+    /// </summary>
+    public static Task<ArrSaved> ReadSavedAsync(HomepageWidgetContext context, ArrApp app)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return context.SnapshotAsync(() => ReadSavedAsync(context.Services, app, context.Aborted));
+    }
+
     /// <summary>Organizr's not_empty check: the URL, then the API key.</summary>
     public static string? MissingSetting(ArrApp app, ArrSettings settings, string? token) =>
         !ArrSettings.HasAny(settings.Url) ? app.UrlKey
@@ -108,9 +119,8 @@ internal static partial class ArrSource
     }
 
     /// <summary>The calendar in the saved window, merged over the servers and sorted by start, shared through <see cref="ArrFeed"/>.</summary>
-    public static async Task<(CalendarWindow Window, ArrResult<CalendarEvent> Result)> CalendarAsync(IServiceProvider services, ArrApp app, CancellationToken cancellationToken)
+    public static async Task<(CalendarWindow Window, ArrResult<CalendarEvent> Result)> CalendarAsync(IServiceProvider services, ArrApp app, ArrSaved saved, CancellationToken cancellationToken)
     {
-        var saved = await ReadSavedAsync(services, app, cancellationToken);
         var time = services.GetRequiredService<TimeProvider>();
         var window = CalendarWindow.For(time.GetUtcNow(), time.LocalTimeZone, saved.Window.PastDays, saved.Window.FutureDays);
         var settings = saved.Settings;
@@ -144,16 +154,16 @@ internal static partial class ArrSource
     }
 
     /// <summary>The download queue, merged over the servers, shared through <see cref="ArrFeed"/>.</summary>
-    public static async Task<ArrResult<ArrQueueItem>> QueueAsync(IServiceProvider services, ArrApp app, CancellationToken cancellationToken)
+    public static async Task<ArrResult<ArrQueueItem>> QueueAsync(IServiceProvider services, ArrApp app, ArrSaved saved, CancellationToken cancellationToken)
     {
-        var saved = await ReadSavedAsync(services, app, cancellationToken);
         var servers = Servers(saved.Settings, saved.Token);
         var result = await services.GetRequiredService<ArrFeed>().GetAsync($"{app.Id}.queue", Key(saved.Settings, saved.Token), token => ReadAsync(
             services, app, servers,
             (client, apiKey, ct) => client.GetQueueAsync(app.Kind, apiKey, ct),
             (index, body) => ArrQueue.Items(app, index, body),
             token), cancellationToken);
-        return result with { Items = [.. result.Items.Take(MaxQueueItems)] };
+        // Capped after counting: a server that sent no totalRecords is still counted with everything it sent.
+        return result with { Items = [.. result.Items.Take(MaxQueueItems)], Reported = result.Total };
     }
 
     /// <summary>A connection test of <paramref name="settings"/> (saved or not): one uncached call to every server.</summary>

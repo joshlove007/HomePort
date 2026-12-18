@@ -32,7 +32,7 @@ internal static class ArrCompat
     internal static async Task<IResult> CalendarAsync(HttpContext http, ArrApp app)
     {
         http.Response.Headers.CacheControl = "private, no-cache";
-        var (_, failure) = await HomepageGate.CheckCompatAsync(http, app.CalendarType);
+        var (context, failure) = await HomepageGate.CheckCompatAsync(http, app.CalendarType);
         if (failure is not null)
         {
             return failure.ToCompatResult();
@@ -44,14 +44,17 @@ internal static class ArrCompat
             return CompatFormKey.NotAuthorized(http.Request);
         }
 
-        var (_, result) = await ArrSource.CalendarAsync(http.RequestServices, app, http.RequestAborted);
+
+        var saved = await ArrSource.ReadSavedAsync(context!, app);
+
+        var (_, result) = await ArrSource.CalendarAsync(http.RequestServices, app, saved, http.RequestAborted);
         return result.AnyOk ? OrganizrResponse.Success(result.Items) : Failed(app, result.Failure);
     }
 
     internal static async Task<IResult> QueueAsync(HttpContext http, ArrApp app)
     {
         http.Response.Headers.CacheControl = "private, no-cache";
-        var (_, failure) = await HomepageGate.CheckCompatAsync(http, app.QueueType);
+        var (context, failure) = await HomepageGate.CheckCompatAsync(http, app.QueueType);
         if (failure is not null)
         {
             return failure.ToCompatResult();
@@ -62,7 +65,10 @@ internal static class ArrCompat
             return CompatFormKey.NotAuthorized(http.Request);
         }
 
-        var result = await ArrSource.QueueAsync(http.RequestServices, app, http.RequestAborted);
+
+        var saved = await ArrSource.ReadSavedAsync(context!, app);
+
+        var result = await ArrSource.QueueAsync(http.RequestServices, app, saved, http.RequestAborted);
         return result.AnyOk
             ? OrganizrResponse.Success(new Dictionary<string, object?>
             {
@@ -77,7 +83,10 @@ internal static class ArrCompat
             : Failed(app, result.Failure);
     }
 
-    /// <summary>Calls every saved server once, uncached, like Plex's test: 200, 422 when a server refuses or misanswers, 500 when one can't be reached.</summary>
+    /// <summary>
+    /// Calls every saved server once, uncached, like Plex's test: 200 when every server answered (and there was at least
+    /// one), 422 when a server refuses or misanswers or the URL list names no server, 500 when one can't be reached.
+    /// </summary>
     internal static async Task<IResult> TestAsync(HttpContext http, ArrApp app)
     {
         http.Response.Headers.CacheControl = "no-store";
@@ -88,7 +97,7 @@ internal static class ArrCompat
         }
 
         var result = await ArrSource.TestAsync(http.RequestServices, app, saved.Settings, saved.Token, http.RequestAborted);
-        return result.Failed == 0 ? OrganizrResponse.Success(message: TestSucceeded)
+        return result.AnyOk && result.Failed == 0 ? OrganizrResponse.Success(message: TestSucceeded)
             : result.Servers.Contains(ArrOutcome.Unreachable) ? OrganizrResponse.Error($"{app.Name} connection error", StatusCodes.Status500InternalServerError)
             : OrganizrResponse.Error(NotSetUpCorrectly, StatusCodes.Status422UnprocessableEntity);
     }
