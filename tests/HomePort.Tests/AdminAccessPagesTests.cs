@@ -77,6 +77,9 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     [InlineData("method=oidc:entra ip=192.0.2.7", "Microsoft · from 192.0.2.7")]
     [InlineData("ip=198.51.100.9", "from 198.51.100.9")]
     [InlineData("Signed in with entra", "Microsoft")]
+    [InlineData("Homepage widget 'x': enabled True, group ３", "Homepage widget 'x': turned on, group ３")]
+    [InlineData("Homepage widget 'x': enabled True, group 99999999999", "Homepage widget 'x': turned on, group 99999999999")]
+    [InlineData("Tab 3 'True group 4': enabled False", "Tab 'True group 4': turned off")]
     public void Details_read_without_ids_booleans_or_group_numbers(string detail, string words) =>
         Assert.Equal(words, AuditText.Detail(detail, new Dictionary<int, string> { [GroupLevels.User] = "User" }));
 

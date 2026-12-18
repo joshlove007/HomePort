@@ -263,13 +263,15 @@ else if (_provider is not null)
 
     private async Task SaveAsync()
     {
-        if (!GroupMappingRows.TryBuild(_mappingRows, out var mappings, out var error))
+        // Only Admins can save here; anyone else's form keeps the mappings as loaded.
+        var mappings = _provider!.GroupMappings;
+        if (_isAdmin && !GroupMappingRows.TryBuild(_mappingRows, out mappings, out var error))
         {
             Snackbar.Add(error, Severity.Error);
             return;
         }
 
-        var fileReference = _provider!.ClientSecretFile.Trim();
+        var fileReference = _provider.ClientSecretFile.Trim();
         if (fileReference.Length > 0 && !fileReference.StartsWith(SecretStore.FileReferencePrefix, StringComparison.Ordinal))
         {
             Snackbar.Add($"A secret file must look like {SecretStore.FileReferencePrefix}/run/secrets/name.", Severity.Error);

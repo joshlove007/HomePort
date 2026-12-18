@@ -10,24 +10,39 @@ public sealed class GroupMappingRow
 
     public int? GroupId { get; set; }
 
+    /// <summary>The stored key this row was loaded from, exactly as stored; null for a row added in the editor.</summary>
+    internal string? LoadedSource { get; init; }
+
+    internal int? LoadedGroupId { get; init; }
+
     public bool IsBlank => string.IsNullOrWhiteSpace(Source) && GroupId is null;
+
+    /// <summary>
+    /// Loaded and not edited. Such a row goes back exactly as stored and is never checked: whatever the config API or an
+    /// import accepted (keys differing only in case, blank or very long keys, spaces around them) stays as it was.
+    /// </summary>
+    public bool IsUntouched => LoadedSource is not null && Source == LoadedSource && GroupId == LoadedGroupId;
+
+    /// <summary>The key it's stored under: as loaded when untouched, else trimmed.</summary>
+    internal string Key => IsUntouched ? LoadedSource! : Source.Trim();
 }
 
 /// <summary>
 /// The table editor's rows and the stored mappings (<see cref="OidcSettings.GroupMappings"/>, the JSON object Organizr and
-/// the config API use) turned into each other. Order is kept both ways, which matters for "use the first match".
+/// the config API use) turned into each other. Order is kept both ways, which matters for "use the first match". Only
+/// rows an admin added or edited are checked and trimmed; loaded rows go back as they were.
 /// </summary>
 internal static class GroupMappingRows
 {
     public const int SourceLimit = 200;
 
     public static List<GroupMappingRow> From(IReadOnlyDictionary<string, int>? mappings) =>
-        [.. (mappings ?? new Dictionary<string, int>()).Select(m => new GroupMappingRow { Source = m.Key, GroupId = m.Value })];
+        [.. (mappings ?? new Dictionary<string, int>()).Select(m => new GroupMappingRow { Source = m.Key, GroupId = m.Value, LoadedSource = m.Key, LoadedGroupId = m.Value })];
 
-    /// <summary>What's wrong with <paramref name="row"/>, or null. Blank rows are fine: they're left out.</summary>
+    /// <summary>What's wrong with an added or edited <paramref name="row"/>, or null. Blank and untouched rows are fine.</summary>
     public static string? Problem(GroupMappingRow row, IReadOnlyList<GroupMappingRow> rows)
     {
-        if (row.IsBlank)
+        if (row.IsBlank || row.IsUntouched)
         {
             return null;
         }
@@ -48,12 +63,27 @@ internal static class GroupMappingRows
             return "Pick a HomePort group";
         }
 
-        // Sign-in compares groups case-insensitively, so "Family" and "family" are the same row (GroupMapper.Map).
-        var first = rows.First(r => string.Equals(r.Source.Trim(), source, StringComparison.OrdinalIgnoreCase));
-        return ReferenceEquals(first, row) ? null : "Already mapped above";
+        // Sign-in compares groups case-insensitively (GroupMapper.Map), so an edited "family" next to "Family" would be
+        // ignored. Untouched rows always stay, so a clash with one counts wherever it is; between edited rows the later one.
+        var before = true;
+        foreach (var other in rows)
+        {
+            if (ReferenceEquals(other, row))
+            {
+                before = false;
+                continue;
+            }
+
+            if (!other.IsBlank && (other.IsUntouched || before) && string.Equals(other.Key.Trim(), source, StringComparison.OrdinalIgnoreCase))
+            {
+                return "Already mapped";
+            }
+        }
+
+        return null;
     }
 
-    /// <summary>The mappings to store, or the first problem. Blank rows are skipped.</summary>
+    /// <summary>The mappings to store, or the first problem. Blank rows are skipped, untouched rows kept exactly.</summary>
     public static bool TryBuild(IReadOnlyList<GroupMappingRow> rows, out Dictionary<string, int> mappings, [NotNullWhen(false)] out string? error)
     {
         mappings = [];
@@ -69,7 +99,7 @@ internal static class GroupMappingRows
 
             if (!row.IsBlank)
             {
-                mappings[row.Source.Trim()] = row.GroupId!.Value;
+                mappings[row.Key] = row.GroupId!.Value;
             }
         }
 

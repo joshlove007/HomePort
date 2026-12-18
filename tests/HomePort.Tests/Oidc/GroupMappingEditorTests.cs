@@ -2,6 +2,7 @@ using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Components.Admin.Oidc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static HomePort.Tests.CompatCalls;
 
@@ -29,7 +30,7 @@ public sealed class GroupMappingEditorTests
     [Theory]
     [InlineData("Family", null, "Pick a HomePort group")]
     [InlineData("  ", 4, "Enter the identity provider's group name or id")]
-    [InlineData("family", 4, "Already mapped above")]
+    [InlineData("family", 4, "Already mapped")]
     public void Incomplete_or_repeated_rows_are_refused(string source, int? groupId, string problem)
     {
         List<GroupMappingRow> rows = [new() { Source = "Family", GroupId = 7 }, new() { Source = source, GroupId = groupId }];
@@ -38,6 +39,69 @@ public sealed class GroupMappingEditorTests
         Assert.False(GroupMappingRows.TryBuild(rows, out var built, out var error));
         Assert.Empty(built);
         Assert.Contains(problem, error, StringComparison.Ordinal);
+    }
+
+    // What the config API and the importer accept: keys differing only in case, blank, padded or very long.
+    private static readonly Dictionary<string, int> Legacy = new()
+    {
+        ["Family"] = GroupLevels.User,
+        ["family"] = GroupLevels.PowerUser,
+        [" Staff "] = GroupLevels.SuperUser,
+        [""] = GroupLevels.User,
+        [new string('g', 250)] = GroupLevels.PowerUser,
+    };
+
+    [Fact]
+    public void Loaded_rows_go_back_as_stored_and_only_edited_rows_are_checked()
+    {
+        var rows = GroupMappingRows.From(Legacy);
+        Assert.All(rows, row => Assert.Null(GroupMappingRows.Problem(row, rows)));
+        Assert.True(GroupMappingRows.TryBuild(rows, out var built, out _));
+        Assert.Equal(Legacy.ToList(), built.ToList());
+
+        rows.Add(new GroupMappingRow { Source = " staff", GroupId = GroupLevels.User });
+        Assert.Equal("Already mapped", GroupMappingRows.Problem(rows[^1], rows));
+
+        rows[^1].Source = " Kids ";
+        rows[2].GroupId = GroupLevels.User;
+        Assert.True(GroupMappingRows.TryBuild(rows, out built, out _));
+        Assert.Equal(["Family", "family", "Staff", "", new string('g', 250), "Kids"], built.Keys);
+    }
+
+    [Fact]
+    public async Task A_co_admin_saves_the_auto_redirect_whatever_mappings_are_stored()
+    {
+        using var test = new OidcTestApp();
+        await test.ConfigureAsync(global: g => (g.GroupMappings, g.GroupClaim) = (new(Legacy), " groups "));
+        var caller = await CallerAsync(test, await test.AddUserAsync("co", GroupLevels.CoAdmin));
+        var before = await StoredMappingsAsync(test);
+
+        var form = await GlobalAsync(test);
+        var rows = GroupMappingRows.From(form.GroupMappings);
+        rows.Add(new GroupMappingRow { Source = "Ignored", GroupId = GroupLevels.Admin });
+        Assert.Null(HomePort.Web.Components.Admin.Oidc.OidcAdmin.PrepareSave(form, rows, isAdmin: false));
+        (form.AutoRedirect, form.AutoRedirectProvider) = (true, "keycloak");
+
+        Assert.Null(await OidcAdminActions.SaveGlobalAsync(test.Scopes, caller, form, Ct));
+        Assert.True((await GlobalAsync(test)).AutoRedirect);
+        Assert.Equal(before, await StoredMappingsAsync(test));
+    }
+
+    [Fact]
+    public async Task An_admin_saving_another_setting_keeps_stored_mappings_byte_for_byte()
+    {
+        using var test = new OidcTestApp();
+        await test.ConfigureAsync(global: g => g.GroupMappings = new(Legacy));
+        var caller = await CallerAsync(test, await test.AddUserAsync("root", GroupLevels.Admin));
+        var before = await StoredMappingsAsync(test);
+
+        var form = await GlobalAsync(test);
+        Assert.Null(HomePort.Web.Components.Admin.Oidc.OidcAdmin.PrepareSave(form, GroupMappingRows.From(form.GroupMappings), isAdmin: true));
+        form.UpdateGroupsOnLogin = true;
+
+        Assert.Null(await OidcAdminActions.SaveGlobalAsync(test.Scopes, caller, form, Ct));
+        Assert.True((await GlobalAsync(test)).UpdateGroupsOnLogin);
+        Assert.Equal(before, await StoredMappingsAsync(test));
     }
 
     [Fact]
@@ -98,6 +162,9 @@ public sealed class GroupMappingEditorTests
         });
         return new CurrentUser(user.Id, user.Username, user.GroupId, sessionId);
     }
+
+    private static Task<string> StoredMappingsAsync(OidcTestApp test) => test.WithDbAsync(async db =>
+        System.Text.Json.Nodes.JsonNode.Parse(await db.Settings.Where(s => s.Name == OidcSettings.Section).Select(s => s.Json).SingleAsync(Ct))!["groupMappings"]!.ToJsonString());
 
     private static async Task<OidcSettings> GlobalAsync(OidcTestApp test)
     {

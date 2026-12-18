@@ -208,9 +208,30 @@ else
             .ToListAsync();
     }
 
+    /// <summary>
+    /// Gets the form ready to send, or says what's wrong. Only an Admin's form carries group changes: anyone else's sends
+    /// the claim and mappings back exactly as loaded, so the server sees no privilege change in them.
+    /// </summary>
+    internal static string? PrepareSave(OidcSettings settings, IReadOnlyList<GroupMappingRow> rows, bool isAdmin)
+    {
+        if (!isAdmin)
+        {
+            return null;
+        }
+
+        if (!GroupMappingRows.TryBuild(rows, out var mappings, out var error))
+        {
+            return error;
+        }
+
+        settings.GroupClaim = string.IsNullOrWhiteSpace(settings.GroupClaim) ? "groups" : settings.GroupClaim.Trim();
+        settings.GroupMappings = mappings;
+        return null;
+    }
+
     private async Task SaveAsync()
     {
-        if (!GroupMappingRows.TryBuild(_mappingRows, out var mappings, out var error))
+        if (PrepareSave(_settings!, _mappingRows, _isAdmin) is { } error)
         {
             Snackbar.Add(error, Severity.Error);
             return;
@@ -219,9 +240,7 @@ else
         _busy = true;
         try
         {
-            _settings!.GroupClaim = string.IsNullOrWhiteSpace(_settings.GroupClaim) ? "groups" : _settings.GroupClaim.Trim();
-            _settings.GroupMappings = mappings;
-            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings, CancellationToken.None) is { } refused)
+            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
             }

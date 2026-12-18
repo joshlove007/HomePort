@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using HomePort.Data;
 
@@ -161,15 +162,23 @@ internal static partial class AuditText
             return string.Empty;
         }
 
-        var text = IdBeforeName().Replace(detail, "$1 '$2'");
-        text = EnabledFlag().Replace(text, m => m.Groups[1].Value == "True" ? "turned on" : "turned off");
-        text = Flag().Replace(text, m => m.Groups[1].Value == "True" ? "on" : "off");
-        text = GroupLevel().Replace(text, m => "visible to " + Visibility(int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture), groupNames));
-        text = MethodAndAddress().Replace(text, m => $"{Method(m.Groups[1].Value)} · from {m.Groups[2].Value}");
-        text = SignInMethod().Replace(text, m => Method(m.Groups[1].Value));
-        text = ClientAddress().Replace(text, "from $1");
+        // Quoted parts are names ('True story', 'group 4'), which come from people, directories and identity providers:
+        // they stay exactly as written.
+        var parts = Quoted().Split(IdBeforeName().Replace(detail, "$1 '$2'"));
+        for (var i = 0; i < parts.Length; i += 2)
+        {
+            var text = EnabledFlag().Replace(parts[i], m => m.Groups[1].Value == "True" ? "turned on" : "turned off");
+            text = Flag().Replace(text, m => m.Groups[1].Value == "True" ? "on" : "off");
+            text = GroupLevel().Replace(text, m => int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var level)
+                ? "visible to " + Visibility(level, groupNames)
+                : m.Value);
+            text = MethodAndAddress().Replace(text, m => $"{Method(m.Groups[1].Value)} · from {m.Groups[2].Value}");
+            text = SignInMethod().Replace(text, m => Method(m.Groups[1].Value));
+            parts[i] = ClientAddress().Replace(text, "from $1");
+        }
+
         // "Signed in with entra" under "Signed in with single sign-on": the provider is what's left to say.
-        return SignedInWith().Replace(text, m => ProviderName(m.Groups[2].Value));
+        return SignedInWith().Replace(string.Concat(parts), m => ProviderName(m.Groups[2].Value));
     }
 
     // TODO: switch to the shared GroupLabels helper (Components/Admin/GroupLabels.cs) once it lands.
@@ -196,8 +205,12 @@ internal static partial class AuditText
     private static string Capitalise(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
     // "User 5 'bob'", "Bookmark category 12 'Media'", "Gated app 3 'app.example.com'".
-    [GeneratedRegex(@"\b([A-Z][a-z]+(?: [a-z]+)?) \d+ '([^']*)'")]
+    [GeneratedRegex(@"\b([A-Z][a-z]+(?: [a-z]+)?) [0-9]+ '([^']*)'")]
     private static partial Regex IdBeforeName();
+
+    // Split keeps the captured quotes, so they're the odd parts.
+    [GeneratedRegex(@"('[^']*')")]
+    private static partial Regex Quoted();
 
     [GeneratedRegex(@"\benabled (True|False)\b")]
     private static partial Regex EnabledFlag();
@@ -205,7 +218,7 @@ internal static partial class AuditText
     [GeneratedRegex(@"\b(True|False)\b")]
     private static partial Regex Flag();
 
-    [GeneratedRegex(@"\bgroup (\d+)\b")]
+    [GeneratedRegex(@"\bgroup ([0-9]+)\b")]
     private static partial Regex GroupLevel();
 
     [GeneratedRegex(@"\bmethod=(\S+)")]
