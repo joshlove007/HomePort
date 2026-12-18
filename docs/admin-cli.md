@@ -47,11 +47,13 @@ read -rs PW && printf '%s\n' "$PW" | docker exec -i homeport dotnet HomePort.Web
 - **Other providers:** the `sub` claim of the person's ID token. Many providers show it as the user's ID in their admin
   pages (Keycloak: *Users*, the user, *ID*).
 
-The issuer is worked out from the provider's discovery URL in HomePort's settings: OpenID Connect discovery documents
-live at `<issuer>/.well-known/openid-configuration`. It must equal the `iss` claim of the provider's tokens exactly.
-Pass `--issuer` when it can't be worked out, for example for an Entra tenant set up by its domain name instead of its
-tenant id (`--issuer https://login.microsoftonline.com/<tenant id>/v2.0`). A provider that isn't switched on yet can be
-linked; the command says so.
+The issuer stored with the link is the `issuer` of the provider's discovery document, fetched from the discovery URL in
+HomePort's settings the same way sign-in fetches it (HTTPS only; plain http just for this machine). Sign-in matches
+links on the tokens' `iss` claim, which the provider promises equals that value exactly, trailing slash and tenant id
+spelling included. When the document can't be fetched (no discovery URL, the provider unreachable from the server),
+the command refuses and asks for `--issuer`, which is stored exactly as you give it: the `iss` claim of the provider's
+tokens (for Entra ID `https://login.microsoftonline.com/<tenant id>/v2.0`, tenant id in lower case as Entra writes it).
+A provider that isn't switched on yet can be linked; the command says so.
 
 ## The same on the Users page
 

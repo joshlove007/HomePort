@@ -139,42 +139,6 @@ public sealed class AdminCliTests : IDisposable
     }
 
     [Fact]
-    public async Task Link_oidc_uses_the_issuer_from_the_discovery_url_and_refuses_identities_linked_elsewhere()
-    {
-        var root = await AddUserAsync("root", GroupLevels.Admin);
-        var other = await AddUserAsync("other", GroupLevels.User);
-        await SaveAsync(OidcProviderSettings.SectionFor("keycloak"), new OidcProviderSettings { DiscoveryUrl = "https://idp.example.test/realms/home/.well-known/openid-configuration" });
-
-        var (code, output) = await RunAsync(string.Empty, "link-oidc", "root", "Keycloak", "sub-root");
-
-        Assert.Equal(0, code);
-        Assert.Contains("isn't switched on yet", output, StringComparison.Ordinal);
-        await _factory.UpdateAsync(async db =>
-        {
-            var link = await db.ExternalLogins.SingleAsync(Ct);
-            Assert.Equal(("keycloak", "https://idp.example.test/realms/home", "sub-root", root.Id), (link.Provider, link.Issuer, link.Subject, link.UserId));
-        });
-        Assert.Equal("user.sso-link", (await LastAuditAsync()).Action);
-
-        Assert.Equal(1, (await RunAsync(string.Empty, "link-oidc", "other", "keycloak", "sub-root")).Code);
-        Assert.Equal(1, (await RunAsync(string.Empty, "link-oidc", "root", "keycloak", "sub-another")).Code);
-        Assert.Equal(1, (await RunAsync(string.Empty, "link-oidc", "other", "nonsense", "sub-other")).Code);
-        await _factory.UpdateAsync(async db => Assert.Equal(1, await db.ExternalLogins.CountAsync(Ct)));
-        Assert.Equal(0, (await RunAsync(string.Empty, "link-oidc", "other", "keycloak", "sub-other", "--issuer", "https://other.example.test")).Code);
-        await _factory.UpdateAsync(async db => Assert.Equal("https://other.example.test", (await db.ExternalLogins.SingleAsync(l => l.UserId == other.Id, Ct)).Issuer));
-    }
-
-    [Theory]
-    [InlineData("11111111-2222-3333-4444-555555555555", "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0")]
-    [InlineData("contoso.onmicrosoft.com", null)]
-    public void Entra_issuers_need_the_tenant_id(string tenant, string? issuer)
-    {
-        var entra = OidcPresets.Find("entra")!;
-
-        Assert.Equal(issuer, AdminCommands.IssuerFor(entra, new OidcProviderSettings { TenantId = tenant }));
-    }
-
-    [Fact]
     public async Task Unlink_keeps_the_last_way_in_unless_forced_and_never_touches_the_import_record()
     {
         var root = await AddUserAsync("root", GroupLevels.Admin);

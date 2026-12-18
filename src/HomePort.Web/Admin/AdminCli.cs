@@ -1,3 +1,4 @@
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Hosting;
 using HomePort.Data;
 
@@ -34,9 +35,8 @@ internal static class AdminCli
                      az ad user show --id alice@example.com --query id -o tsv
           Others     the "sub" claim of the person's ID token. Many providers show it as the user's ID in
                      their admin pages (Keycloak: Users > the user > ID).
-        The issuer is worked out from the provider's discovery URL in HomePort's settings (the part before
-        /.well-known/openid-configuration). It must equal the tokens' "iss" claim exactly; pass --issuer when it
-        doesn't (an Entra tenant set up by domain name instead of tenant id).
+        The issuer is read from the provider's discovery document (its "issuer"), as sign-in reads it. When HomePort
+        can't fetch it, pass --issuer with the tokens' "iss" claim; it's stored exactly as given.
         """;
 
     /// <returns>The process exit code, or null when <paramref name="args"/> isn't the admin command.</returns>
@@ -71,6 +71,8 @@ internal static class AdminCli
             configure?.Invoke(builder);
             var options = builder.AddHomePortHosting();
             builder.AddHomePortData(options.ResolvedDataPath);
+            // link-oidc reads the provider's discovery document, as sign-in does.
+            builder.Services.AddOidcHttp();
             await using var app = builder.Build();
             await app.MigrateHomePortDataAsync();
             return await AdminCommands.RunAsync(command, app.Services, input, output);

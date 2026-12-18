@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
@@ -47,16 +48,29 @@ internal static class AdminCommands
             return 0;
         }
 
-        // Asked before the write transaction starts (typing takes a while), and only for an account that exists.
+        // Asked before the write transaction starts (typing takes a while, and so may the identity provider), and only
+        // for an account that exists.
         string? password = null;
+        string? issuer = null;
+        if (command.Name is "set-password" or "link-oidc" &&
+            !await InScopeAsync(services, (_, db) => db.Users.AnyAsync(u => u.Username == command.User)))
+        {
+            return await RefuseAsync(services, command, output, NoSuchUser(command.User!));
+        }
+
         if (command.Name == "set-password")
         {
-            if (!await InScopeAsync(services, (_, db) => db.Users.AnyAsync(u => u.Username == command.User)))
+            password = await input.ReadLineAsync();
+        }
+        else if (command.Name == "link-oidc")
+        {
+            var (resolved, refusal) = await ResolveIssuerAsync(services, command);
+            if (refusal is not null)
             {
-                return await RefuseAsync(services, command, output, NoSuchUser(command.User!));
+                return await RefuseAsync(services, command, output, refusal);
             }
 
-            password = await input.ReadLineAsync();
+            issuer = resolved;
         }
 
         Outcome? outcome = null;
@@ -70,7 +84,7 @@ internal static class AdminCommands
                     "reset-2fa" => Done(await UserSignIns.ResetTwoFactorAsync(scope, Caller, user.Id, CancellationToken.None),
                         $"Two-factor sign-in is off for {user.Username}. They sign in with their password alone until they set it up again."),
                     "link-ldap" => await LinkDirectoryAsync(scope, user),
-                    "link-oidc" => await LinkOidcAsync(scope, db, user, command),
+                    "link-oidc" => await LinkOidcAsync(scope, db, user, command, issuer!),
                     _ => await UnlinkAsync(scope, user, command),
                 };
             return outcome.Error;
@@ -180,27 +194,65 @@ internal static class AdminCommands
         return new Outcome(message + BlockedNote(user));
     }
 
-    private static async Task<Outcome> LinkOidcAsync(IServiceProvider scope, HomePortDb db, User user, Command command)
+    /// <summary>
+    /// Checks the provider and subject, then gets the issuer to store: <c>--issuer</c> as given, else the <c>issuer</c> of
+    /// the provider's discovery document, fetched the way sign-in fetches it (HTTPS only, http just for this machine).
+    /// Sign-in matches links on the tokens' <c>iss</c>, which the provider says equals that value exactly, so nothing is
+    /// worked out from the URL. Runs before the write transaction: the provider may take a while to answer.
+    /// </summary>
+    private static async Task<(string? Issuer, string? Refusal)> ResolveIssuerAsync(IServiceProvider services, Command command)
     {
         if (OidcPresets.Find(command.Provider) is not { } preset)
         {
-            return Outcome.Refused($"There's no provider '{command.Provider}'. Use one of: {string.Join(", ", OidcPresets.All.Select(p => p.Id))}.");
+            return (null, $"There's no provider '{command.Provider}'. Use one of: {string.Join(", ", OidcPresets.All.Select(p => p.Id))}.");
         }
 
-        var subject = command.Subject!.Trim();
-        if (subject.Length is 0 or > 200)
+        if (command.Subject!.Trim().Length is 0 or > 200)
         {
-            return Outcome.Refused("The subject must be 1 to 200 characters.");
+            return (null, "The subject must be 1 to 200 characters.");
         }
 
+        if (command.Issuer is not null)
+        {
+            return command.Issuer.Length is > 0 and <= 500 ? (command.Issuer, null) : (null, "The issuer must be 1 to 500 characters.");
+        }
+
+        var provider = await InScopeAsync(services, async (scope, _) =>
+            (await OidcConfig.LoadAsync(scope.GetRequiredService<SettingsStore>(), CancellationToken.None)).GetProvider(preset.Id));
+        var name = preset.NameFor(provider);
+        var askForIssuer = $"Pass the issuer with --issuer: the \"iss\" claim of {name}'s tokens, exactly" +
+                           (preset.IsEntra ? " (https://login.microsoftonline.com/<tenant id>/v2.0 for Entra ID)." : ".");
+        if (preset.DiscoveryUrlFor(provider) is not { } discoveryUrl)
+        {
+            return (null, $"{name} has no discovery URL in HomePort's settings. {askForIssuer}");
+        }
+
+        string? issuer;
+        try
+        {
+            issuer = (await services.GetRequiredService<OidcHttp>().GetDiscoveryAsync(discoveryUrl, fresh: true, CancellationToken.None)).Issuer;
+        }
+        catch (OidcConfigurationException exception)
+        {
+            return (null, $"{exception.Message} {askForIssuer}");
+        }
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or TaskCanceledException or NotSupportedException)
+        {
+            return (null, $"{name}'s discovery document couldn't be read. {askForIssuer}");
+        }
+
+        // Entra's multi-tenant documents (common, organizations) name a placeholder, not a tenant.
+        return issuer is { Length: > 0 and <= 500 } && !issuer.Contains('{', StringComparison.Ordinal)
+            ? (issuer, null)
+            : (null, $"{name}'s discovery document names no usable issuer. {askForIssuer}");
+    }
+
+    private static async Task<Outcome> LinkOidcAsync(IServiceProvider scope, HomePortDb db, User user, Command command, string issuer)
+    {
+        var preset = OidcPresets.Find(command.Provider)!;
+        var subject = command.Subject!.Trim();
         var config = await OidcConfig.LoadAsync(scope.GetRequiredService<SettingsStore>(), CancellationToken.None);
         var name = preset.NameFor(config.GetProvider(preset.Id));
-        var issuer = string.IsNullOrWhiteSpace(command.Issuer) ? IssuerFor(preset, config.GetProvider(preset.Id)) : command.Issuer.Trim();
-        if (issuer is null or { Length: > 500 })
-        {
-            return Outcome.Refused($"Can't work out {name}'s issuer from its settings. Pass it with --issuer (the tokens' \"iss\" claim" +
-                                   (preset.IsEntra ? ", https://login.microsoftonline.com/<tenant id>/v2.0 for Entra ID)." : ")."));
-        }
 
         var holder = await db.ExternalLogins.FirstOrDefaultAsync(l => l.Provider == preset.Id && l.Issuer == issuer && l.Subject == subject);
         if (holder is not null && holder.UserId != user.Id)
@@ -255,29 +307,6 @@ internal static class AdminCommands
 
         return new Outcome($"Removed {user.Username}'s {command.Provider} link." +
                            (removal.CanStillSignIn ? string.Empty : Environment.NewLine + $"{user.Username} has no way to sign in now."));
-    }
-
-    /// <summary>
-    /// The issuer a provider's tokens carry, from its discovery URL: OpenID Connect Discovery puts the configuration at
-    /// <c>&lt;issuer&gt;/.well-known/openid-configuration</c>. Entra's tokens name the tenant by its id, so a discovery URL
-    /// using a domain name (or <c>common</c>) doesn't tell; then null.
-    /// </summary>
-    internal static string? IssuerFor(OidcPreset preset, OidcProviderSettings settings)
-    {
-        const string wellKnown = "/.well-known/openid-configuration";
-        var discovery = preset.DiscoveryUrlFor(settings);
-        if (discovery is null || !discovery.EndsWith(wellKnown, StringComparison.OrdinalIgnoreCase) ||
-            !Uri.TryCreate(discovery[..^wellKnown.Length], UriKind.Absolute, out var issuer) || issuer.Scheme != Uri.UriSchemeHttps)
-        {
-            return null;
-        }
-
-        if (preset.IsEntra && (issuer.Segments.Length < 2 || !Guid.TryParse(issuer.Segments[1].TrimEnd('/'), out _)))
-        {
-            return null;
-        }
-
-        return issuer.OriginalString;
     }
 
     private static Outcome Done(AdminError? error, string message) => error is null ? new Outcome(message) : Outcome.Refused(error.Message);
