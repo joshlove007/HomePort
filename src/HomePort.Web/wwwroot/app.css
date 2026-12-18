@@ -690,7 +690,9 @@ details[open] > .hp-icon-button,
   height: 18px;
 }
 
-.hp-icon-tile .hp-icon-text {
+/* The tile stays light in both themes, so text and font glyphs on it stay dark. */
+.hp-icon-tile .hp-icon-text,
+.hp-icon-tile .hp-glyph {
   background: none;
   color: #0f172a;
 }
