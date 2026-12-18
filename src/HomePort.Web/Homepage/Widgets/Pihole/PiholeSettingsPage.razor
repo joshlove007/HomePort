@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Pi-hole", Icon = Icons.Material.Filled.Dns, Group = "Homepage", Order = 50)]
+@attribute [AdminNav("Pi-hole", Icon = Icons.Material.Filled.Dns, Group = "Homepage", EditsRefresh = true, Order = 50)]
 @inherits AdminPage
 @using HomePort.Integrations
 @using HomePort.Integrations.Pihole
@@ -96,6 +96,7 @@ else
             if (error is null)
             {
                 Snackbar.Add("Pi-hole settings saved", Severity.Success);
+                Changes.Raise(this);
                 await LoadAsync();
             }
             else

@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("SABnzbd", Group = "Homepage", Order = 50)]
+@attribute [AdminNav("SABnzbd", Icon = Icons.Material.Filled.CloudDownload, Group = "Homepage", EditsRefresh = true, Order = 50)]
 @using HomePort.Web.Homepage.Widgets.Downloaders
 
 <PageTitle>SABnzbd · Homepage · Admin · HomePort</PageTitle>

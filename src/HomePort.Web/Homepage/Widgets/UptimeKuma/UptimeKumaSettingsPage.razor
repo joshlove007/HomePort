@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Uptime Kuma", Icon = Icons.Material.Filled.MonitorHeart, Group = "Homepage", Order = 44)]
+@attribute [AdminNav("Uptime Kuma", Icon = Icons.Material.Filled.MonitorHeart, Group = "Homepage", EditsRefresh = true, Order = 44)]
 @inherits AdminPage
 @using HomePort.Integrations.UptimeKuma
 @using HomePort.Web.Admin

@@ -129,6 +129,7 @@ else
             if (error is null)
             {
                 Snackbar.Add($"{App.Name} settings saved", Severity.Success);
+                Changes.Raise(this);
                 await LoadAsync();
             }
             else

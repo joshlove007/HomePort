@@ -86,7 +86,7 @@ public sealed partial class PageTests : IClassFixture<HomePortFactory>
         Assert.Contains("No access", await denied.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         var html = await allowed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
-        Assert.Contains("mud-card", html, StringComparison.Ordinal);
+        Assert.Contains("mud-layout", html, StringComparison.Ordinal);
         Assert.Contains("<!--Blazor:{", html, StringComparison.Ordinal);
     }
 
