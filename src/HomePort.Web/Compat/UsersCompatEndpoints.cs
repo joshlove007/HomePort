@@ -2,6 +2,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Users;
+using HomePort.Web.Users.Avatars;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Compat;
@@ -104,6 +105,7 @@ internal static class UsersCompatEndpoints
             return OrganizrResponse.Error("no data was sent", StatusCodes.Status422UnprocessableEntity);
         }
 
+        string? previousImage = null, newImage = null;
         var error = await AdminWrite.RunAsync(db, async () =>
         {
             // Checked again inside the transaction, so the last-admin guard sees what gets saved.
@@ -113,6 +115,7 @@ internal static class UsersCompatEndpoints
                 return notFound;
             }
 
+            previousImage = user.Image;
             var changed = new List<string>();
             if ((UserRules.CheckCanManage(caller, user) ?? await ApplyAsync(db, caller, body, user, changed, cancellationToken)) is { } invalid)
             {
@@ -126,8 +129,15 @@ internal static class UsersCompatEndpoints
 
             AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
             await db.SaveChangesAsync(cancellationToken);
+            newImage = user.Image;
             return null;
         }, cancellationToken);
+        if (error is null && previousImage != newImage)
+        {
+            // A replaced uploaded or synced picture would otherwise stay on disk.
+            await http.RequestServices.GetRequiredService<AvatarFiles>().DeleteIfUnusedAsync(db, previousImage, cancellationToken);
+        }
+
         return error?.ToCompatResult() ?? OrganizrResponse.Success(message: "User info updated");
     }
 

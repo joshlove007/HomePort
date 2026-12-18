@@ -31,7 +31,8 @@
         <MudTd DataLabel="User">
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
                 <MudAvatar Size="Size.Small">
-                    @if (context.Image is { } image && (image.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || image.StartsWith('/')))
+                    @* Synced, uploaded and imported pictures are stored as images/avatars/<file>: resolve them like the portal does. *@
+                    @if (HomePort.Web.Tabs.PortalMenu.AvatarUrl(context.Image) is { } image)
                     {
                         <MudImage Src="@image" Alt="" />
                     }

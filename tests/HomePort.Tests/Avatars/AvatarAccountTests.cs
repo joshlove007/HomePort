@@ -77,6 +77,73 @@ public sealed partial class AvatarAccountTests : IClassFixture<AvatarFixture>
     }
 
     [Fact]
+    public async Task Clearing_the_picture_through_the_compat_api_deletes_the_old_file()
+    {
+        var user = await _fixture.AddUserAsync("compat.clearer");
+        using var client = await _fixture.Factory.SignedInClientAsync(user);
+        using (await UploadAsync(client, AvatarFixture.Png))
+        {
+        }
+
+        var first = _fixture.FileFor(await _fixture.ImageOfAsync(user.Id));
+
+        (await CompatCalls.PutAsync(client, $"/api/v2/users/{user.Id}", new { image = "" })).AssertSuccess("User info updated");
+        using (await UploadAsync(client, AvatarFixture.Jpeg))
+        {
+        }
+
+        Assert.False(File.Exists(first));
+        Assert.True(File.Exists(_fixture.FileFor(await _fixture.ImageOfAsync(user.Id))));
+    }
+
+    [Fact]
+    public async Task The_sweep_deletes_old_files_nothing_refers_to()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_fixture.Factory.DataPath, "images", "avatars")).FullName;
+        var old = DateTime.UtcNow.AddHours(-2);
+        string Write(string name, DateTime written)
+        {
+            var path = Path.Combine(folder, name);
+            File.WriteAllBytes(path, AvatarFixture.Png);
+            File.SetLastWriteTimeUtc(path, written);
+            return path;
+        }
+
+        var orphan = Write("sweep-orphan.png", old);
+        var fresh = Write("sweep-fresh.png", DateTime.UtcNow);
+        var userFile = Write("sweep-user.png", old);
+        var tabFile = Write("sweep-tab.png", old);
+        var notAnImage = Write("sweep-notes.txt", old);
+        await _fixture.AddUserAsync("sweep.user", image: "images/avatars/sweep-user.png?v=0a0b0c0d");
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Sweep tab", Url = "https://x.test", Image = "/images/avatars/sweep-tab.png", Enabled = true });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var deleted = await _fixture.WithScopeAsync(s =>
+            s.GetRequiredService<AvatarFiles>().SweepOrphansAsync(s.GetRequiredService<HomePortDb>(), DateTime.UtcNow - AvatarRefreshService.SweepInterval, Cancel));
+
+        Assert.True(deleted >= 1);
+        Assert.False(File.Exists(orphan));
+        Assert.True(File.Exists(fresh));
+        Assert.True(File.Exists(userFile));
+        Assert.True(File.Exists(tabFile));
+        Assert.True(File.Exists(notAnImage));
+    }
+
+    [Fact]
+    public async Task The_admin_users_page_shows_stored_pictures()
+    {
+        await _fixture.AddUserAsync("listed.picture", image: "images/avatars/0a0b0c0d.png?v=12345678");
+        using var admin = await _fixture.Factory.SignedInClientAsync(await _fixture.Factory.AddUserAsync("users.page.admin", GroupLevels.Admin));
+
+        var html = await admin.GetStringAsync(new Uri("/admin/users", UriKind.Relative), Cancel);
+
+        Assert.Contains("/images/avatars/0a0b0c0d.png?v=12345678", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Posts_without_an_antiforgery_token_or_session_are_refused()
     {
         var user = await _fixture.AddUserAsync("forged");

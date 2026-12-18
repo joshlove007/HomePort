@@ -112,6 +112,48 @@ internal sealed class AvatarFiles(HomePortOptions options, IWebHostEnvironment e
         Delete(stored);
     }
 
+    /// <summary>
+    /// Deletes files in this folder that no image reference mentions (see <see cref="DeleteIfUnusedAsync"/>) and that
+    /// were last written before <paramref name="writtenBefore"/>, so a picture being stored right now is never taken.
+    /// Catches what a single cleanup can miss (deleted users, images changed elsewhere). Returns how many went.
+    /// </summary>
+    public async Task<int> SweepOrphansAsync(HomePortDb db, DateTime writtenBefore, CancellationToken cancellationToken)
+    {
+        if (!Directory.Exists(Folder))
+        {
+            return 0;
+        }
+
+        var candidates = new DirectoryInfo(Folder).EnumerateFiles()
+            .Where(file => TabIcons.IsUploadFileName(file.Name) && file.LastWriteTimeUtc < writtenBefore)
+            .Select(file => file.Name)
+            .ToList();
+        if (candidates.Count == 0)
+        {
+            return 0;
+        }
+
+        var references = new List<string?>();
+        references.AddRange(await db.Users.AsNoTracking().Where(x => x.Image!.Contains(ReferencePrefix)).Select(x => x.Image).ToListAsync(cancellationToken));
+        references.AddRange(await db.Groups.AsNoTracking().Where(x => x.Image!.Contains(ReferencePrefix)).Select(x => x.Image).ToListAsync(cancellationToken));
+        references.AddRange(await db.Tabs.AsNoTracking().Where(x => x.Image!.Contains(ReferencePrefix)).Select(x => x.Image).ToListAsync(cancellationToken));
+        references.AddRange(await db.Categories.AsNoTracking().Where(x => x.Image!.Contains(ReferencePrefix)).Select(x => x.Image).ToListAsync(cancellationToken));
+        references.AddRange(await db.Bookmarks.AsNoTracking().Where(x => x.Image!.Contains(ReferencePrefix)).Select(x => x.Image).ToListAsync(cancellationToken));
+
+        var deleted = 0;
+        foreach (var name in candidates)
+        {
+            var stored = ReferencePrefix + name;
+            if (!references.Any(reference => reference!.Contains(stored, StringComparison.Ordinal)))
+            {
+                Delete(stored);
+                deleted++;
+            }
+        }
+
+        return deleted;
+    }
+
     /// <summary>Removes a file this class wrote, for a picture that ended up unused. A file that's busy (being served on Windows) stays.</summary>
     public void Delete(string reference)
     {
