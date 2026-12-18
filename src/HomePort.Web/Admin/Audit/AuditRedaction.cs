@@ -37,12 +37,14 @@ internal static partial class AuditRedaction
     private static partial Regex CookieHeader();
 
     // password=..., token: ..., X-Api-Key: ..., ?apikey=...&, {"password":"..."}, Authorization: Basic ...
+    // The keyword may end a longer name after a dot, dash, underscore or camelCase hump (ldap.bindPassword, plexToken,
+    // client_secret), but not inside a word (monkey=).
     // A quote around the name only counts as a JSON key ("password":), never a lone quote ('Auth': is a tab name).
     // (?(q)") rather than \k<q>: in .NET a backreference to a group that didn't match fails instead of matching nothing.
     // A quoted value (backslash escapes allowed) counts only when no word character follows its closing quote. A quote
     // without such a closing quote (password="a b, key="a"b9) masks the rest of the line, since the value's end is unknown.
     [GeneratedRegex(
-        """(?<name>(?<q>")?\b(?:pass(?:word|wd)?|pwd|secret|client[_-]?secret|(?:access[_-]?|refresh[_-]?|id[_-]?)?token|api[_-]?key|key|auth(?:orization)?|cookie|credentials?)\b(?(q)"))(?<separator>\s*[:=]\s*)(?<value>(?:basic|bearer|digest|negotiate)\s+[^\s,;&]+|"(?:[^"\\]|\\.)*"(?!\w)|'(?:[^'\\]|\\.)*'(?!\w)|["'].*|[^\s,;&]+)""",
+        """(?<name>(?<q>")?(?<![\w.\-])(?:[\w.\-]*(?:[._\-]|(?-i:[a-z0-9](?=[A-Z]))))?(?:pass(?:word|wd)?|pwd|secret|client[_-]?secret|(?:access[_-]?|refresh[_-]?|id[_-]?)?token|api[_-]?key|key|auth(?:orization)?|cookie|credentials?)\b(?(q)"))(?<separator>\s*[:=]\s*)(?<value>(?:basic|bearer|digest|negotiate)\s+[^\s,;&]+|"(?:[^"\\]|\\.)*"(?!\w)|'(?:[^'\\]|\\.)*'(?!\w)|["'].*|[^\s,;&]+)""",
         RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex NamedValue();
 

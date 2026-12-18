@@ -37,7 +37,7 @@ internal sealed partial class AuditRetention(IServiceScopeFactory scopes, TimePr
         }
     }
 
-    /// <summary>Deletes what's past the retention period in batches and records how many in an <c>audit.prune</c> entry.</summary>
+    /// <summary>Deletes what's past the retention period in batches, each recorded in its own <c>audit.prune</c> entry.</summary>
     internal static async Task<int> PruneAsync(HomePortDb db, TimeProvider time, CancellationToken cancellationToken)
     {
         var days = (await new SettingsStore(db, time).GetAsync<AuditSettings>(AuditSettings.Section, cancellationToken)).RetentionDays;
@@ -52,16 +52,19 @@ internal sealed partial class AuditRetention(IServiceScopeFactory scopes, TimePr
         int deleted;
         do
         {
+            // Each batch commits together with its own audit.prune entry, so a run that stops halfway is recorded exactly.
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
             deleted = await PruneBatch(db, cutoff).ExecuteDeleteAsync(cancellationToken);
+            if (deleted > 0)
+            {
+                db.AuditLog.Add(new AuditEntry { Time = now, Action = "audit.prune", Detail = $"{deleted} entry(ies) older than {days} day(s)" });
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            await transaction.CommitAsync(cancellationToken);
             total += deleted;
         }
         while (deleted == BatchSize);
-
-        if (total > 0)
-        {
-            db.AuditLog.Add(new AuditEntry { Time = now, Action = "audit.prune", Detail = $"{total} entry(ies) older than {days} day(s)" });
-            await db.SaveChangesAsync(cancellationToken);
-        }
 
         return total;
     }

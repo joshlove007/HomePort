@@ -45,6 +45,13 @@ public sealed class AuditTests
     [InlineData("Cookie: session=abcdef1", "abcdef1")]
     [InlineData("https://admin:pa55word@nas.example.test/", "pa55word")]
     [InlineData("https://:pa55word@nas.example.test/", "pa55word")]
+    [InlineData("ldap.bindPassword=Short7!Key", "Short7!Key")]
+    [InlineData("clientSecret=a.b!c9", "a.b!c9")]
+    [InlineData("apiKey=x!y", "x!y")]
+    [InlineData("plexToken: t0k!", "t0k!")]
+    [InlineData("fallbackPassword=Pw!1", "Pw!1")]
+    [InlineData("{\"plexToken\":\"q1!\"}", "q1!")]
+    [InlineData("PLEX_TOKEN=zz!", "zz!")]
     [InlineData("Cookie: theme=dark; sid=a8L0p9", "a8L0p9")]
     [InlineData("Cookie: theme=dark; sid=a8L0p9", "theme=dark")]
     [InlineData("upstream said Set-Cookie: sid=x9Q; Path=/; HttpOnly", "x9Q")]
@@ -84,6 +91,8 @@ public sealed class AuditTests
     [InlineData("Tab 3 'Auth': url, name")]
     [InlineData("User 7 'Plex Token': email, password")]
     [InlineData("Category 2 'API Key': name")]
+    [InlineData("monkey=banana")]
+    [InlineData("Tab 4 'Plex': passwordHint")]
     public void Ordinary_details_are_left_alone(string value) => Assert.Equal(value, AuditRedaction.Redact(value));
 
     [Fact]
@@ -228,12 +237,40 @@ public sealed class AuditTests
 
         Assert.Equal(AuditRetention.BatchSize * 2 + 500, deleted);
         var left = await factory.QueryAsync(db => db.AuditLog.OrderBy(a => a.Id).ToListAsync(Cancel));
-        Assert.Equal(["test.recent", "audit.prune"], left.Select(a => a.Action));
-        Assert.Equal("2500 entry(ies) older than 30 day(s)", left[1].Detail);
+        Assert.Equal(["test.recent", "audit.prune", "audit.prune", "audit.prune"], left.Select(a => a.Action));
+        Assert.Equal(["1000 entry(ies) older than 30 day(s)", "1000 entry(ies) older than 30 day(s)", "500 entry(ies) older than 30 day(s)"], left.Skip(1).Select(a => a.Detail));
 
         // The 29-day-old entry goes once it passes 30 days.
         Assert.Equal(0, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now.AddHours(12)), Cancel)));
         Assert.Equal(1, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now.AddDays(2)), Cancel)));
+    }
+
+    [Fact]
+    public async Task A_prune_stopped_after_one_batch_records_exactly_that_batch()
+    {
+        using var factory = new HomePortFactory();
+        await SaveRetentionAsync(factory, 30);
+        await SeedAsync(factory, [.. Enumerable.Range(0, AuditRetention.BatchSize * 2 + 500).Select(_ => Entry(-31, null, null, "test.old"))]);
+        using var stop = new CancellationTokenSource();
+        var options = new DbContextOptionsBuilder<HomePortDb>()
+            .UseSqlite($"Data Source={factory.DatabasePath};Pooling=False")
+            .AddInterceptors(new CancelAfterCommit(stop))
+            .Options;
+
+        await using (var db = new HomePortDb(options))
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => AuditRetention.PruneAsync(db, new FixedClock(Now), stop.Token));
+        }
+
+        var left = await factory.QueryAsync(db => db.AuditLog.ToListAsync(Cancel));
+        Assert.Equal(AuditRetention.BatchSize + 500, left.Count(a => a.Action == "test.old"));
+        Assert.Equal($"{AuditRetention.BatchSize} entry(ies) older than 30 day(s)", Assert.Single(left, a => a.Action == "audit.prune").Detail);
+    }
+
+    private sealed class CancelAfterCommit(CancellationTokenSource stop) : Microsoft.EntityFrameworkCore.Diagnostics.DbTransactionInterceptor
+    {
+        public override Task TransactionCommittedAsync(System.Data.Common.DbTransaction transaction, Microsoft.EntityFrameworkCore.Diagnostics.TransactionEndEventData eventData, CancellationToken cancellationToken = default) =>
+            stop.CancelAsync();
     }
 
     [Fact]
