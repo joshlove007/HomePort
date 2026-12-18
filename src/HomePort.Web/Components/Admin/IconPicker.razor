@@ -1,3 +1,4 @@
+@using HomePort.Web.Components.Portal
 @using HomePort.Web.Hosting
 @using HomePort.Web.Icons
 @using HomePort.Web.Tabs
@@ -5,21 +6,22 @@
 @inject IServiceScopeFactory Scopes
 @inject TimeProvider Time
 
-@* An icon reference: a URL typed in, an uploaded image, or an app logo from dashboard-icons by name. *@
+@* An icon reference: a URL typed in, an uploaded image, an app logo from dashboard-icons by name, or an icon from one
+   of the bundled icon fonts (Font Awesome, Material Design Icons, ...), found by searching. *@
 <MudStack Spacing="2">
     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
         <MudAvatar Rounded="true" Variant="Variant.Outlined" Size="Size.Large">
-            @if (TabIcons.Resolve(Value).Url is { } preview)
-            {
-                <MudImage Src="@preview" Alt="" ObjectFit="ObjectFit.Contain" Width="40" Height="40" />
-            }
-            else
+            @if (string.IsNullOrWhiteSpace(Value))
             {
                 <MudIcon Icon="@Icons.Material.Outlined.Image" />
             }
+            else
+            {
+                <TabIconView Icon="TabIcons.Resolve(Value)" Class="hp-icon-preview" Label="Icon preview" />
+            }
         </MudAvatar>
         <MudTextField T="string" Label="@Label" Value="Value" ValueChanged="SetAsync" Immediate="false" Variant="Variant.Outlined"
-                      Required="Required" Clearable="true" HelperText="An image URL, an uploaded image or dashboard-icons::plex" />
+                      Required="Required" Clearable="true" HelperText="An image URL, an uploaded image, dashboard-icons::plex or fontawesome::gear" />
     </MudStack>
     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
         <MudTextField T="string" @bind-Value="_iconName" Label="dashboard-icons name" Placeholder="plex" Variant="Variant.Outlined"
@@ -31,6 +33,41 @@
             </CustomContent>
         </MudFileUpload>
     </MudStack>
+    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+        <MudTextField T="string" Value="_fontQuery" ValueChanged="SearchFontsAsync" Label="Search icon fonts" Placeholder="gear, home, account"
+                      Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 16rem" Immediate="true" DebounceInterval="250"
+                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" />
+        <MudSelect T="string" Value="_fontSet" ValueChanged="ChooseFontSetAsync" Label="Icon set" Variant="Variant.Outlined" Margin="Margin.Dense"
+                   Dense="true" Style="max-width: 14rem">
+            <MudSelectItem T="string" Value="@AllSets">All sets</MudSelectItem>
+            @foreach (var (name, label) in IconFonts.Sets)
+            {
+                <MudSelectItem T="string" Value="@name">@label</MudSelectItem>
+            }
+        </MudSelect>
+    </MudStack>
+    @if (_matches.Count > 0)
+    {
+        <div class="hp-icon-choices" role="group" aria-label="Matching icons">
+            @foreach (var match in _matches)
+            {
+                <MudTooltip Text="@match.Title">
+                    <MudButton Variant="@(match.Reference == Value ? Variant.Filled : Variant.Outlined)" Color="@(match.Reference == Value ? Color.Primary : Color.Default)"
+                               Class="hp-icon-choice" OnClick="@(() => SetAsync(match.Reference))" aria-label="@match.Title" aria-pressed="@(match.Reference == Value ? "true" : "false")">
+                        <TabIconView Icon="new TabIcon(TabIcon.FallbackUrl, null, match.Glyph)" />
+                    </MudButton>
+                </MudTooltip>
+            }
+        </div>
+        @if (_matches.Count == MaxMatches)
+        {
+            <MudText Typo="Typo.caption">Showing the first @MaxMatches matches. Type more of the name to narrow them down.</MudText>
+        }
+    }
+    else if (!string.IsNullOrWhiteSpace(_fontQuery))
+    {
+        <MudText Typo="Typo.caption">No icon font has an icon by that name.</MudText>
+    }
     @if (_problem is not null)
     {
         <MudText Typo="Typo.caption" Color="Color.Error">@_problem</MudText>
@@ -55,6 +92,25 @@
 
     private string? _iconName;
     private string? _problem;
+
+    private const string AllSets = "";
+    private const int MaxMatches = 48;
+    private string? _fontQuery;
+    private string _fontSet = AllSets;
+    private IReadOnlyList<IconFontMatch> _matches = [];
+
+    private Task SearchFontsAsync(string? query)
+    {
+        _fontQuery = query;
+        _matches = IconFonts.Search(_fontQuery, _fontSet, MaxMatches);
+        return Task.CompletedTask;
+    }
+
+    private Task ChooseFontSetAsync(string? set)
+    {
+        _fontSet = set ?? AllSets;
+        return SearchFontsAsync(_fontQuery);
+    }
 
     private async Task SetAsync(string? value)
     {
