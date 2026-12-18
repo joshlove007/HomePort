@@ -1,0 +1,152 @@
+# HomePort design proposal
+
+Status: **proposal, waiting for Josh's review.** Nothing beyond the scaffold is built yet.
+
+HomePort is an original homelab portal in C#: tabs, a homepage with widgets, users and groups, single sign-on and a
+forward-auth gate. It is compatible with Organizr where that matters (importing an existing install, the forward-auth
+endpoint and the endpoints the Jellyfin SSO plugin calls) and otherwise free to do things its own way. It is built from
+the behavior spec in [`docs/spec/`](spec) under the clean-room rules in [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## Goals
+
+1. Replace Josh's Organizr without anyone noticing, other than a nicer UI: same tabs, users, groups, SSO and gate.
+2. Code Josh can read: plain ASP.NET Core, short files, no layers for their own sake.
+3. No plaintext secrets anywhere, and as few stored secrets as possible.
+4. Make `organizr-gate` unnecessary, then use SHIP as the identity provider.
+
+## Projects
+
+Mirrors SHIP's layout (`src/`, `tests/`, central package versions, xunit v3).
+
+| Project | What lives there |
+| --- | --- |
+| `src/HomePort.Web` | The app. ASP.NET Core host, Blazor UI, HTTP endpoints, sign-in. Folders by feature: `Tabs/`, `Users/`, `Homepage/`, `Auth/`, `Gate/`, `Compat/` (Organizr-compatible endpoints), `Settings/`, `Hosting/`. |
+| `src/HomePort.Data` | The database: entity classes, `HomePortDb` (EF Core `DbContext`), migrations, and the secret protector. Used directly by the endpoints; no repository layer. |
+| `src/HomePort.Integrations` | One folder per third-party app (Plex, Speedtest, UniFi, qBittorrent, ...). Each is a small typed `HttpClient` written from that app's public API docs plus the widget's settings class. |
+| `src/HomePort.Import` | The Organizr importer: reads `organizr.db` and `config.php` and produces HomePort entities. The only code that knows Organizr's storage format. |
+| `tests/HomePort.Tests` | Unit and in-process tests (`WebApplicationFactory`). Runs in CI. |
+| `tests/HomePort.Parity` | Black-box parity tests: the same HTTP requests against a real Organizr container and HomePort, comparing status codes, headers, cookies and JSON shape. Opt-in, needs Docker. |
+
+Four source projects is the most it should need. A feature that is only a page and an endpoint stays inside
+`HomePort.Web`.
+
+## Data storage
+
+- **SQLite** at `/config/homeport.db` via **EF Core** (migrations run at startup, after an automatic backup copy of
+  the database). SQLite keeps it a single-file, single-container app like Organizr.
+- Tables, roughly: `Users`, `Groups`, `Categories`, `Tabs`, `HomepageItems` (widget type, order, size, settings JSON),
+  `Bookmarks`, `Settings` (one row per settings section, stored as JSON and bound to a plain C# class), `Secrets`,
+  `Sessions` (for revocation and "sign out everywhere"), `AuditLog`.
+- **Groups keep Organizr's numeric levels** (0 Admin, 1 Co-Admin, ... 999 Guest) so imported tab permissions and
+  `/api/v2/auth/<group>` thresholds mean exactly the same thing.
+- Bootstrap settings (data path, trusted proxies, cookie domain) come from environment variables
+  (`HomePort__...`), everything else is edited in the UI.
+
+## Secrets (the NAS incident rules)
+
+- **Fewer secrets first.** AD sign-in binds as the user who is signing in, so there's no LDAP service-account password.
+  Entra ID uses a **certificate credential** that HomePort generates and keeps in `/config/keys` (you upload only the
+  public cert to the app registration), so there's no client secret. Later, SHIP as the identity provider removes AD
+  from HomePort entirely.
+- **What must be stored** (integration API keys and tokens) goes in the `Secrets` table, encrypted with ASP.NET Core
+  Data Protection. Keys live in `/config/keys` (mode 700). A stolen database, backup or export is useless on its own.
+- **Or not stored at all:** any secret setting can instead point at a file, e.g. a Docker secret at
+  `/run/secrets/plex_token`.
+- Secret fields are write-only in the UI and API (you can replace a value, never read it back), never logged and never
+  included in exports or diagnostics.
+- Honest limit, same as SHIP's docs: root on the host can still read the keys. Encryption protects backups, exports
+  and file leaks, not a compromised host.
+
+## Authentication and sessions
+
+- **Sign-in backends:** local accounts, LDAP/AD (LDAPS, `System.DirectoryServices.Protocols`), "both" (Organizr's
+  behavior, as described in the spec), and OpenID Connect (Entra ID now, SHIP or any OIDC provider later) with the
+  standard ASP.NET Core OIDC handler. The sign-in page can be **SSO-first** (one big "Sign in with Microsoft" button,
+  password form behind a link), like Josh's fork.
+- **Passwords:** new and changed passwords use ASP.NET Core Identity's `PasswordHasher` (PBKDF2). Imported Organizr
+  hashes are verified in their original format on the user's next sign-in and then rehashed.
+- **Session:** a HomePort cookie (ASP.NET Core cookie authentication, encrypted by Data Protection) with a configurable
+  cookie domain (`.josh-nas.com`) so it works across subdomains. Server-side session rows allow revocation.
+- **Compatibility token:** where other software reads Organizr's own session cookie (the gate and the Jellyfin plugin),
+  HomePort also issues a cookie with the name, format and claims the spec describes, so those keep working unchanged.
+  It's signed with a key HomePort owns (or, after import, the key from your existing install if the spec says that's
+  needed for a seamless cutover).
+- **SSO into Plex, Jellyfin and Overseerr:** after sign-in HomePort obtains each app's token as described in the spec
+  and the apps' public API docs, and sets the cookies or storage those apps expect for the shared domain.
+- 2FA (TOTP) for local accounts, and rate limiting on every sign-in path.
+
+## Forward auth and the built-in gate
+
+- **Compatible endpoint:** `GET /api/v2/auth/{group}` returns 200 or 401 exactly as the spec says, reading the session
+  cookie, so `organizr-gate` keeps working on day one.
+- **Native endpoint:** `GET /auth/check?group=..` with the usual reverse-proxy conventions (Traefik/Caddy/nginx
+  `auth_request`): reads `X-Forwarded-Host`/`-Uri`, returns `Remote-User`, `Remote-Email`, `Remote-Groups` headers,
+  and a redirect to the sign-in page with a return URL.
+- **Built-in gate (replaces `organizr-gate`):** DSM's reverse proxy can't call an auth endpoint, which is why the nginx
+  container exists. HomePort can do that job itself with Microsoft's YARP reverse-proxy library: a table of
+  host → backend, mode (`gate`, `lan`, `paths`) and minimum group, edited in the admin UI, with a trusted-networks LAN
+  bypass. DSM then forwards those hosts to HomePort instead of nginx. Same behavior as `gate_conf.py`, one less
+  container.
+
+## UI
+
+- **Blazor (interactive server rendering) with MudBlazor**, sharing SHIP's theme, colors and fonts, so the two apps
+  look like siblings. Light and dark mode, mobile friendly.
+- The portal shell is a sidebar of tabs grouped by category. Iframe tabs stay loaded when you switch away (shown and
+  hidden by a few lines of JavaScript) so apps don't reload. New-window tabs open in a new window, the homepage tab
+  shows widgets.
+- Homepage widgets are cards that refresh on their own timer. Data is fetched server-side, so API keys never reach the
+  browser.
+- Admin pages for tabs, categories, users, groups, homepage, gate and settings, plus an import wizard.
+- Icons: MudBlazor's Material icons (Apache-2.0) and app logos from
+  [homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons) (Apache-2.0), plus uploads. The app
+  logos remain trademarks of their owners. Nothing from Organizr.
+- Like SHIP, it needs WebSockets passed through the reverse proxy.
+
+## Organizr importer
+
+- Upload `organizr.db` and `config.php` in the import wizard, or run
+  `dotnet HomePort.Web.dll import --db organizr.db --config config.php` against a copy.
+- `config.php` is **read with a small parser for the array literal it contains, never executed**.
+- **Dry run first:** a report of what will be created (tabs, categories, users, groups, homepage widgets and order,
+  bookmarks, SSO and LDAP settings), what can't be mapped, and which settings are weaker than HomePort's defaults.
+- Encrypted values in `config.php` are decrypted as the spec describes and immediately re-protected with HomePort's
+  keys; you can also choose to skip secrets and re-enter them.
+- Imported files are only read from a copy and deleted after import. Real data never goes into the repo or tests;
+  tests use a synthetic fixture database built from the spec.
+
+## Compatibility endpoints and parity testing
+
+- Organizr-compatible routes live in `HomePort.Web/Compat/`, one file per area, implemented only from `docs/spec/`.
+  They share one helper that builds Organizr's response envelope.
+- MVP set: forward auth, everything the Jellyfin SSO plugin calls, and the sign-in/session routes they depend on. The
+  rest of the ~224 routes follow in batches, ordered by how likely something external calls them.
+- Parity tests run a **separate, throwaway upstream Organizr container** (a different port, seeded with fake users),
+  never Josh's dev container on port 8091 or the NAS. Each test sends the same request to both apps and compares the
+  observable result.
+
+## SHIP integration
+
+- SHIP becomes HomePort's identity provider over OpenID Connect: users sign in at SHIP (AD password or Entra), and
+  HomePort gets their identity and AD groups as claims, mapped to HomePort groups. HomePort then holds no AD connection
+  at all. This needs SHIP to expose an OIDC endpoint, to be agreed with the SHIP project.
+- SHIP can still be shown as a HomePort tab, as today.
+
+## Build order
+
+1. **Foundation:** data model, local sign-in, groups, tabs, categories, the portal shell UI and admin pages, importer
+   with dry run. Prove it with your real export (on your machine, never committed).
+2. **Identity:** LDAP/AD and "both" mode, Entra OIDC, SSO-first sign-in page, cross-subdomain cookie,
+   `/api/v2/auth/<group>`, Jellyfin plugin endpoints, first parity tests.
+3. **Homepage:** Bookmarks, Plex, Speedtest, UniFi and qBittorrent widgets, the Speedtest plugin, SSO into Plex,
+   Jellyfin and Overseerr. This completes the MVP.
+4. **Gate:** built-in YARP gate and the native forward-auth endpoint; cutover plan from `organizr-gate`.
+5. **Everything else** in batches: remaining API routes, the other homepage integrations and plugins, until it's 1:1.
+6. **SHIP** as the identity provider.
+
+## Open questions
+
+- Blazor interactive server (like SHIP) is the default. It means a live connection per open browser, which is fine
+  for a homelab. OK?
+- Built-in YARP gate to retire `organizr-gate`: wanted, or keep nginx and only offer the forward-auth endpoints?
+- OK to run a separate throwaway Organizr container for parity tests?
