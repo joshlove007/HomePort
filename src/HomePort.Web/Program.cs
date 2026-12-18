@@ -6,6 +6,7 @@ using HomePort.Web.Components;
 using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Import;
+using HomePort.Web.Plugins.Speedtest;
 using HomePort.Web.Tabs;
 using HomePort.Web.Users.Avatars;
 
@@ -48,6 +49,7 @@ app.MapSignOutEndpoints();
 app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();
 app.MapAvatarEndpoints();
+app.MapSpeedtestEndpoints();
 app.MapHomepageEndpoints();
 app.MapHomePortUi();
 
