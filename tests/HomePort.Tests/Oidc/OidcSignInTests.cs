@@ -1,6 +1,7 @@
 using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -127,6 +128,50 @@ public sealed class OidcSignInTests : IDisposable
 
         using var again = await client.GetAsync(callback, Ct);
         Assert.Contains("already used", await again.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_replayed_state_cookie_is_refused_even_with_a_fresh_code()
+    {
+        await _test.ConfigureAsync();
+        using var client = _test.App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        Uri authorizeUrl;
+        string stateCookie;
+        using (var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize", UriKind.Relative), Ct))
+        {
+            authorizeUrl = start.Headers.Location!;
+            stateCookie = start.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith(OidcPending.Cookie + "=", StringComparison.Ordinal)).Split(';')[0];
+        }
+
+        var state = QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
+        using (var first = await CallbackAsync(_test.Idp.Approve(authorizeUrl)))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+        }
+
+        // Someone who kept a copy of the cookie gets a new code for the same attempt and tries again.
+        using var replay = await CallbackAsync(_test.Idp.Approve(authorizeUrl));
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Contains("already used", await replay.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Single(_test.SignIns);
+
+        async Task<HttpResponseMessage> CallbackAsync(string code)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"/api/v2/oidc/keycloak/callback?code={code}&state={state}", UriKind.Relative));
+            request.Headers.Add("Cookie", stateCookie);
+            return await client.SendAsync(request, Ct);
+        }
+    }
+
+    [Fact]
+    public async Task An_audience_that_only_differs_by_a_trailing_slash_is_rejected()
+    {
+        await _test.ConfigureAsync();
+        _test.Idp.Audience = FakeIdp.ClientId + "/";
+
+        var html = await FailedSignInAsync();
+
+        Assert.Contains("different client id", html, StringComparison.Ordinal);
     }
 
     [Fact]

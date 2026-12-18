@@ -174,9 +174,13 @@
                 return emailError;
             }
 
+            if (!string.Equals(email, user.Email, StringComparison.OrdinalIgnoreCase))
+            {
+                UserRules.NoteIdentifierChange(caller, user);
+            }
+
             user.Email = email;
             changed.Add("email");
-            UserRules.NoteIdentifierChange(caller, user);
         }
 
         if (form.GroupId != user.GroupId)

@@ -227,6 +227,22 @@ public sealed class OidcTrustTests : IDisposable
     }
 
     [Fact]
+    public async Task Sending_back_your_own_unchanged_username_and_email_keeps_automatic_linking()
+    {
+        await _test.ConfigureAsync();
+        var self = await _test.AddUserAsync("imp", GroupLevels.User, "imp@example.test");
+        using (var selfClient = await _test.SignedInClientAsync(self))
+        {
+            (await CompatCalls.PutAsync(selfClient, $"/api/v2/users/{self.Id}", new { username = " imp ", email = "imp@example.test" })).AssertSuccess("User info updated");
+        }
+
+        Assert.Equal("import", (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == self.Id, Ct))).AuthSource);
+        _test.Idp.Claims = new() { ["sub"] = "sub-imp", ["preferred_username"] = "imp" };
+        using var linked = await SignInAsync();
+        Assert.Equal(self.Id, _test.SignIns[^1].User.Id);
+    }
+
+    [Fact]
     public async Task A_different_userinfo_email_does_not_inherit_the_id_tokens_verification()
     {
         await _test.ConfigureAsync();

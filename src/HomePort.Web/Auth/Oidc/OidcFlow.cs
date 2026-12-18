@@ -91,12 +91,13 @@ internal static partial class OidcFlow
         var pending = OidcPending.Take(http);
         string code = query["code"].ToString(), state = query["state"].ToString();
         var stateMatches = pending?.Matches(providerId, state) == true;
+        var firstUse = stateMatches && pending!.TryConsume(http);
 
         if (!string.IsNullOrEmpty(query["error"]))
         {
             // Only show the provider's own words for a sign-in this browser started, so a crafted link can't put
             // arbitrary text on HomePort's page.
-            throw new OidcSignInException(stateMatches
+            throw new OidcSignInException(firstUse
                 ? OidcErrors.ForAuthorizeError(query["error"].ToString(), query["error_description"])
                 : OidcErrors.ForAuthorizeError(query["error"].ToString(), null));
         }
@@ -114,6 +115,11 @@ internal static partial class OidcFlow
         if (!stateMatches)
         {
             throw new OidcSignInException(OidcErrors.StateInvalid);
+        }
+
+        if (!firstUse)
+        {
+            throw new OidcSignInException(OidcErrors.StateUsed);
         }
 
         if (pending.IsExpired(Now(http)))

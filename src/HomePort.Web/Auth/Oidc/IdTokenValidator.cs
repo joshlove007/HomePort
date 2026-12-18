@@ -66,6 +66,8 @@ internal static class IdTokenValidator
         {
             ValidIssuer = discovery.Issuer,
             ValidAudience = clientId,
+            // Exactly HomePort's client id: "id/" is another audience.
+            IgnoreTrailingSlashWhenValidatingAudience = false,
             IssuerSigningKeys = keys,
             ValidAlgorithms = Algorithms,
             RequireSignedTokens = true,
