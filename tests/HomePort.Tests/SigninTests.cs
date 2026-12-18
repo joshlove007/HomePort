@@ -549,7 +549,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
-    public async Task The_account_page_sign_out_form_ends_the_session_and_clears_the_compat_cookie()
+    public async Task The_account_menu_sign_out_form_ends_the_session_and_clears_the_compat_cookie()
     {
         await UseSettingsAsync();
         var user = await _fixture.AddUserAsync("leaver", "Correct-horse-1");
@@ -561,7 +561,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         var form = SignOutForm().Match(page);
         using var response = await SigninFixture.PostFormAsync(client, ip, new Uri("/signout", UriKind.Relative), form.Value, "unused");
 
-        Assert.True(form.Success, "The account page has no sign-out form with an antiforgery token");
+        Assert.True(form.Success, "The account menu has no sign-out form with an antiforgery token");
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Contains(SigninFixture.SetCookies(response), c => c.StartsWith(CompatKeys.CookiePrefix, StringComparison.Ordinal) && c.Contains("expires=Thu, 01 Jan 1970", StringComparison.Ordinal));
         Assert.True((await SessionOfAsync(user.Id)).Revoked);
@@ -1216,7 +1216,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         ? new Regex("<input type=\"checkbox\" name=\"Remember\" value=\"true\" checked", RegexOptions.None, TimeSpan.FromSeconds(1))
         : new Regex("<input type=\"checkbox\" name=\"Remember\" value=\"true\" />", RegexOptions.None, TimeSpan.FromSeconds(1));
 
-    [GeneratedRegex("<form method=\"post\" action=\"/signout\" class=\"hp-signin-form\"[^>]*>.*?</form>", RegexOptions.Singleline)]
+    [GeneratedRegex("<form method=\"post\" action=\"/signout\"[^>]*>.*?</form>", RegexOptions.Singleline)]
     private static partial Regex SignOutForm();
 
     [GeneratedRegex("name=\"PendingKey\" value=\"([^\"]+)\"")]

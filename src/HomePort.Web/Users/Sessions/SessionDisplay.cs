@@ -33,6 +33,42 @@ internal static class SessionDisplay
         return $"{new IPAddress(bytes)}/{prefix}";
     }
 
+    /// <summary>
+    /// Where a session came from, for people rather than admins: "This computer" (loopback), "Your local network" (a
+    /// private, link-local or unique local address), otherwise its <see cref="Network"/>, so "::/48" never shows up.
+    /// </summary>
+    public static string Place(string? address)
+    {
+        if (!IPAddress.TryParse(address, out var ip))
+        {
+            return "Unknown network";
+        }
+
+        if (ip.IsIPv4MappedToIPv6)
+        {
+            ip = ip.MapToIPv4();
+        }
+
+        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.IPv6Any) || ip.Equals(IPAddress.Any))
+        {
+            return "This computer";
+        }
+
+        var bytes = ip.GetAddressBytes();
+        var local = ip.AddressFamily == AddressFamily.InterNetwork
+            ? bytes[0] == 10 || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31) || (bytes[0] == 192 && bytes[1] == 168) || (bytes[0] == 169 && bytes[1] == 254)
+            : ip.IsIPv6LinkLocal || ip.IsIPv6UniqueLocal || ip.IsIPv6SiteLocal;
+        return local ? "Your local network" : Network(address);
+    }
+
+    /// <summary>What sort of device a user agent is, for its icon: <c>phone</c>, <c>tablet</c>, <c>computer</c> or <c>other</c>.</summary>
+    public static string Kind(string? userAgent) =>
+        string.IsNullOrWhiteSpace(userAgent) ? "other"
+        : Has(userAgent, "iPad") || Has(userAgent, "Tablet") || (Has(userAgent, "Android") && !Has(userAgent, "Mobile")) ? "tablet"
+        : Has(userAgent, "iPhone") || Has(userAgent, "iPod") || Has(userAgent, "Android") || Has(userAgent, "Mobile") ? "phone"
+        : Has(userAgent, "Windows") || Has(userAgent, "Macintosh") || Has(userAgent, "CrOS") || Has(userAgent, "X11") || Has(userAgent, "Linux") ? "computer"
+        : "other";
+
     /// <summary>"Firefox on Windows", "Safari on iOS", or "Unknown device" for anything unrecognised.</summary>
     public static string Device(string? userAgent)
     {
