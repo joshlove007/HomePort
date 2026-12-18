@@ -22,10 +22,13 @@ internal static class SeerrConnectionTest
         {
             var status = await client.GetStatusAsync(caller, cancellationToken);
             checks.Add(new SsoCheck(true, $"Reached Seerr {status.Version}."));
-            var authType = await SeerrSso.AuthTypeAsync(client, caller, settings, cancellationToken);
+            var server = new SeerrServer(client, caller, settings);
+            var authType = await server.AuthTypeAsync(cancellationToken);
             checks.Add(new SsoCheck(true, authType == SeerrSsoSettings.AuthJellyfin
                 ? "People are signed in with their Jellyfin name and password, single sign-on users with Quick Connect."
-                : "People are signed in with their email address and password; single sign-on users aren't signed in."));
+                : (await server.PublicSettingsAsync(cancellationToken)).UsesPlex
+                    ? "Seerr uses Plex: people who linked their Plex account are signed in with it, others with their email address and password."
+                    : "People are signed in with their email address and password; single sign-on users aren't signed in."));
         }
         catch (Exception exception) when (SsoAdmin.IsAppFailure(exception, cancellationToken))
         {

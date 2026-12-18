@@ -205,7 +205,7 @@ internal sealed partial class PasswordSignIn(
     /// <summary>
     /// Checks a TOTP code (or one of the recovery codes, which is then used up) for <paramref name="user"/>. Each TOTP
     /// step and each recovery code works once, even for requests racing each other. A wrong code counts towards the
-    /// lockout like a wrong password. When the stored secret can't be decrypted, only recovery codes work.
+    /// lockout like a wrong password. When the stored secret can't be decrypted or isn't valid base32, only recovery codes work.
     /// A code is only used up while the account's security stamp is still <paramref name="expectedStamp"/> (the one the
     /// password was checked under), so a password reset or "sign out everywhere" committed meanwhile refuses it.
     /// </summary>
@@ -225,6 +225,13 @@ internal sealed partial class PasswordSignIn(
             // be checked, so it never falls back to the password alone. Recovery codes still work.
             LogUnreadableTotpSecret(logger, user.Id);
             Audit(user, "signin.2fa-unreadable", "the stored TOTP secret can't be decrypted; an admin must reset two-factor sign-in");
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        else if (!Totp.IsUsableSecret(secret))
+        {
+            // Decrypts, but isn't base32 (an odd import, say): same as unreadable, only recovery codes work.
+            LogMalformedTotpSecret(logger, user.Id);
+            Audit(user, "signin.2fa-malformed", "the stored TOTP secret isn't valid base32; an admin must reset two-factor sign-in");
             await db.SaveChangesAsync(cancellationToken);
         }
         else if (Totp.Match(secret, code, time.GetUtcNow(), user.TotpLastStep) is { } step && await ConsumeStepAsync(user, step, expectedStamp, cancellationToken))
@@ -583,6 +590,9 @@ internal sealed partial class PasswordSignIn(
 
     [LoggerMessage(EventId = 403, Level = LogLevel.Warning, Message = "User {UserId} has two-factor sign-in but its TOTP secret can't be decrypted (were the Data Protection keys replaced?). Only recovery codes work until an admin resets it.")]
     private static partial void LogUnreadableTotpSecret(ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 408, Level = LogLevel.Warning, Message = "User {UserId} has two-factor sign-in but its TOTP secret isn't valid base32. Only recovery codes work until an admin resets it.")]
+    private static partial void LogMalformedTotpSecret(ILogger logger, int userId);
 
     [LoggerMessage(EventId = 404, Level = LogLevel.Warning, Message = "The directory accepted a sign-in that matches account {UserId} but is linked to {LinkedUserId} (or the account is an admin without this directory link); refused")]
     private static partial void LogDirectoryMatchRefused(ILogger logger, int? userId, int? linkedUserId);

@@ -1,0 +1,141 @@
+using System.Collections.Concurrent;
+using HomePort.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Auth;
+
+/// <summary>
+/// Records that sessions were used ("last seen") off the request path. Writing needs SQLite's writer lock, which an
+/// import or another long write can hold for a while, so requests only note the session here (no waiting) and this
+/// service writes the notes every few seconds, one update per session, with a short timeout. A write that fails is
+/// logged at Debug and retried with the next batch; "last seen" is best-effort and never decides access.
+/// </summary>
+internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimeProvider time, ILogger<SessionTouches> logger) : BackgroundService
+{
+    /// <summary>"Last seen" is kept to about a minute, so most requests write nothing.</summary>
+    public static readonly TimeSpan Precision = TimeSpan.FromMinutes(1);
+
+    public static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
+
+    /// <summary>How long one write may wait for the database.</summary>
+    public static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>Only sessions that were just found valid are noted, but the list stays bounded anyway.</summary>
+    public const int MaxPending = 10_000;
+
+    private readonly ConcurrentDictionary<string, DateTime> _pending = new(StringComparer.Ordinal);
+    private long _written;
+
+    /// <summary>Sessions updated so far (for tests).</summary>
+    public long Written => Interlocked.Read(ref _written);
+
+    /// <summary>
+    /// Notes that <paramref name="sessionId"/> was used at <paramref name="now"/>, unless <paramref name="lastSeen"/>
+    /// (when known) is recent anyway. Never waits.
+    /// </summary>
+    public void Touch(string sessionId, DateTime? lastSeen, DateTime now)
+    {
+        if (lastSeen is { } seen && now - seen < Precision)
+        {
+            return;
+        }
+
+        Note(sessionId, now);
+    }
+
+    /// <summary>Writes what's noted so far. Returns the number of sessions updated.</summary>
+    internal async Task<int> FlushAsync(CancellationToken cancellationToken)
+    {
+        if (_pending.IsEmpty)
+        {
+            return 0;
+        }
+
+        var batch = new List<(string Id, DateTime Seen)>();
+        foreach (var id in _pending.Keys)
+        {
+            if (_pending.TryRemove(id, out var seen))
+            {
+                batch.Add((id, seen));
+            }
+        }
+
+        var written = 0;
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        db.Database.SetCommandTimeout(WriteTimeout);
+        for (var i = 0; i < batch.Count; i++)
+        {
+            var (id, seen) = batch[i];
+            var stale = seen - Precision;
+            try
+            {
+                // Also refuses to move "last seen" backwards or to write again within the precision.
+                written += await db.Sessions
+                    .Where(s => s.Id == id && s.LastSeen <= stale)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeen, seen), cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                var error = exception.GetType().Name;
+                LogWriteFailed(logger, error, batch.Count - i);
+                foreach (var (laterId, laterSeen) in batch.Skip(i))
+                {
+                    Note(laterId, laterSeen);
+                }
+
+                break;
+            }
+        }
+
+        Interlocked.Add(ref _written, written);
+        return written;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(Interval, time, stoppingToken);
+                await FlushAsync(stoppingToken);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception exception)
+            {
+                // Never stop the loop (or the host): "last seen" is best-effort.
+                var error = exception.GetType().Name;
+                LogWriteFailed(logger, error, _pending.Count);
+            }
+        }
+
+        try
+        {
+            // What's left when HomePort stops, still within the short write timeout.
+            await FlushAsync(CancellationToken.None);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            var error = exception.GetType().Name;
+            LogWriteFailed(logger, error, _pending.Count);
+        }
+    }
+
+    // Keeps the later time when a session is noted twice; a full list only takes sessions it already has.
+    private void Note(string sessionId, DateTime seen)
+    {
+        if (_pending.Count >= MaxPending && !_pending.ContainsKey(sessionId))
+        {
+            return;
+        }
+
+        _pending.AddOrUpdate(sessionId, seen, (_, noted) => noted > seen ? noted : seen);
+    }
+
+    [LoggerMessage(EventId = 420, Level = LogLevel.Debug, Message = "Couldn't record when {Count} session(s) were last seen ({Error}); trying again with the next batch")]
+    private static partial void LogWriteFailed(ILogger logger, string error, int count);
+}

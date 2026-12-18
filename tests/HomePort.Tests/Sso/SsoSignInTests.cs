@@ -4,6 +4,7 @@ using HomePort.Tests.Oidc;
 using HomePort.Web.Auth;
 using HomePort.Web.Sso;
 using HomePort.Web.Sso.Jellyfin;
+using HomePort.Web.Sso.Plex;
 using HomePort.Web.Sso.Seerr;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
@@ -494,5 +495,101 @@ public sealed class SsoSignInTests : IClassFixture<SsoFixture>
 
         Assert.Equal(2, CookiesNamed(setCookies, JellyfinSso.CredentialsCookie).Count(IsDeletion));
         Assert.Empty(CookiesNamed(setCookies, SeerrSso.SessionCookie));
+    }
+
+    private const string SamsPlexToken = "plex-token-of-sam";
+
+    // Seerr set up with Plex (publicSettings) whose Plex sign-in knows only Sam's token, as plex.tv would.
+    private async Task<User> SeerrWithPlexAsync(string username, string publicSettings = """{"mediaServerType":1,"initialized":true}""", Action<SeerrSsoSettings>? seerr = null)
+    {
+        await _app.ResetAsync();
+        var settings = new SeerrSsoSettings { Enabled = true, Url = SsoFixture.SeerrUrl };
+        seerr?.Invoke(settings);
+        await _app.SaveAsync(settings);
+        _app.Seerr.On("GET /api/v1/settings/public", _ => FakeApp.Json(publicSettings));
+        _app.Seerr.On("POST /api/v1/auth/plex", request => request.Body == $$"""{"authToken":"{{SamsPlexToken}}"}"""
+            ? SsoFixture.SeerrSession("s%3Aplex-session.sig")
+            : FakeApp.Status(HttpStatusCode.Forbidden));
+        var user = await _app.AddUserAsync(username, "sam-password", email: $"{username}@example.test");
+        await _app.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(PlexSsoSettings.TokenSecretName(user.Id), SamsPlexToken, Ct);
+            return true;
+        });
+        return user;
+    }
+
+    private Task<List<string>> SingleSignOnAsync(User user) => _app.WithScopeAsync(async services =>
+    {
+        var http = SsoFixture.HttpContextFor(services);
+        await SsoSignIn.SignedInAsync(new SignInEvent(http, user, "oidc:entra", null, new Dictionary<string, string>()), Ct);
+        return http.Response.Headers.SetCookie.Select(c => c!).ToList();
+    });
+
+    [Fact]
+    public async Task A_linked_plex_account_signs_people_in_to_a_plex_seerr_however_they_signed_in()
+    {
+        var sam = await SeerrWithPlexAsync("sam");
+        _app.EnableSeerrCsrf();
+        using var browser = _app.Browser();
+
+        using var response = await PasswordSignInAsync(browser, "sam", "sam-password");
+        var byPassword = CookiesNamed(SigninFixture.SetCookies(response), SeerrSso.SessionCookie);
+        var bySingleSignOn = CookiesNamed(await SingleSignOnAsync(sam), SeerrSso.SessionCookie);
+
+        Assert.Equal(2, byPassword.Count);
+        Assert.Equal(2, bySingleSignOn.Count);
+        Assert.All(byPassword.Concat(bySingleSignOn), c =>
+        {
+            Assert.Equal("s:plex-session.sig", Uri.UnescapeDataString(ValueOf(c)));
+            Assert.Contains("httponly", c, StringComparison.Ordinal);
+        });
+        var plexSignIns = _app.Seerr.Requests.Where(r => r.Route == "POST /api/v1/auth/plex").ToList();
+        Assert.Equal(2, plexSignIns.Count);
+        Assert.All(plexSignIns, r =>
+        {
+            Assert.Equal("_csrf=csrf-secret%2Fabc", r.Header("Cookie"));
+            Assert.Equal("csrf-token/xyz=", r.Header("X-XSRF-TOKEN"));
+        });
+        Assert.False(_app.Seerr.Called("POST /api/v1/auth/local"));
+        Assert.DoesNotContain(_app.Factory.Logs.Entries, e => e.Message.Contains(SamsPlexToken, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("tom-setup", SeerrSsoSettings.AuthLocal, """{"mediaServerType":1,"initialized":false}""", "POST /api/v1/auth/local")]
+    [InlineData("tom-unsaid", SeerrSsoSettings.AuthAuto, """{"mediaServerType":1}""", "POST /api/v1/auth/local")]
+    [InlineData("tom-jellyfin", SeerrSsoSettings.AuthJellyfin, """{"mediaServerType":1,"initialized":true}""", "POST /api/v1/auth/jellyfin")]
+    public async Task The_plex_token_only_goes_to_a_seerr_set_up_with_plex_and_signing_in_with_plex(string username, string authType, string publicSettings, string expected)
+    {
+        var tom = await SeerrWithPlexAsync(username, publicSettings, s => s.AuthType = authType);
+        using var browser = _app.Browser();
+
+        using var response = await PasswordSignInAsync(browser, username, "sam-password");
+        var bySingleSignOn = await SingleSignOnAsync(tom);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.False(_app.Seerr.Called("POST /api/v1/auth/plex"));
+        Assert.True(_app.Seerr.Called(expected));
+        Assert.Empty(CookiesNamed(bySingleSignOn, SeerrSso.SessionCookie));
+    }
+
+    [Fact]
+    public async Task A_plex_token_seerr_refuses_falls_back_to_the_fallback_account()
+    {
+        var uma = await SeerrWithPlexAsync("uma", seerr: s => s.FallbackUser = "requests@example.test");
+        await _app.WithScopeAsync(async services =>
+        {
+            var secrets = services.GetRequiredService<SecretStore>();
+            await secrets.SetAsync(SeerrSsoSettings.FallbackPasswordSecret, "fallback-password", Ct);
+            // Revoked at plex.tv since it was linked.
+            await secrets.SetAsync(PlexSsoSettings.TokenSecretName(uma.Id), "plex-token-revoked", Ct);
+            return true;
+        });
+
+        var cookies = CookiesNamed(await SingleSignOnAsync(uma), SeerrSso.SessionCookie);
+
+        Assert.True(_app.Seerr.Called("POST /api/v1/auth/plex"));
+        Assert.Contains("\"email\":\"requests@example.test\"", _app.Seerr.Single("POST /api/v1/auth/local").Body, StringComparison.Ordinal);
+        Assert.Equal("s:fallback-session.sig", Uri.UnescapeDataString(ValueOf(cookies[0])));
     }
 }

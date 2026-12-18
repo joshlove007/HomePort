@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using HomePort.Data;
 
 namespace HomePort.Web.Gate;
 
@@ -17,22 +18,44 @@ internal sealed record ForwardAuthIdentity(int? UserId, string Username, string?
 /// <summary>
 /// Sessions forward auth checked in the last few seconds. A reverse proxy asks about every request a browser makes
 /// (pages, scripts, images), so without this each would cost a database query. Each entry remembers the
-/// <see cref="Data.AccessGeneration"/> it was read under and is ignored once that changed, so signing out, revoking
-/// sessions, locking, disabling or deleting a user, or changing their group or security stamp applies at once. Only a
-/// change made outside HomePort (directly in the database) waits up to <see cref="Lifetime"/>. Only valid sessions are
-/// kept, and never more than <see cref="MaxEntries"/>, so callers can't fill it with made-up cookies.
+/// <see cref="ForwardAuthGeneration"/> it was read under and is ignored once that changed, so signing out, revoking
+/// sessions, locking, disabling or deleting a user, or changing their group or security stamp applies at once, and
+/// within <see cref="SharedGenerationLifetime"/> when the admin or import command did it. Only a change made outside
+/// HomePort (directly in the database) waits up to <see cref="Lifetime"/>. Only valid sessions are kept, and never more
+/// than <see cref="MaxEntries"/>, so callers can't fill it with made-up cookies.
 /// </summary>
 internal sealed class ForwardAuthCache(TimeProvider time)
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(5);
 
+    /// <summary>How long the shared stamp the admin and import commands publish (<see cref="AccessGeneration.SharedSection"/>) is reused.</summary>
+    public static readonly TimeSpan SharedGenerationLifetime = TimeSpan.FromSeconds(1);
+
     public const int MaxEntries = 10_000;
 
     private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
-    private CachedName? _cookieName;
+    private CachedText? _cookieName;
+    private CachedText? _shared;
+
+    /// <summary>
+    /// The generation to read sessions under: this process's <see cref="AccessGeneration.Current"/> and the shared stamp,
+    /// read with <paramref name="readShared"/> at most every <see cref="SharedGenerationLifetime"/>. Take it before reading.
+    /// </summary>
+    public async Task<ForwardAuthGeneration> GenerationAsync(Func<Task<string?>> readShared)
+    {
+        var local = AccessGeneration.Current;
+        var now = time.GetUtcNow();
+        if (_shared is not { } shared || shared.Expires <= now)
+        {
+            shared = new CachedText(now + SharedGenerationLifetime, await readShared() ?? string.Empty);
+            _shared = shared;
+        }
+
+        return new ForwardAuthGeneration(local, shared.Value);
+    }
 
     /// <summary>The identity cached under <paramref name="key"/>, if it's recent and was read under <paramref name="generation"/>.</summary>
-    public bool TryGet(string key, long generation, out ForwardAuthIdentity identity)
+    public bool TryGet(string key, ForwardAuthGeneration generation, out ForwardAuthIdentity identity)
     {
         if (_entries.TryGetValue(key, out var entry))
         {
@@ -53,7 +76,7 @@ internal sealed class ForwardAuthCache(TimeProvider time)
     /// Remembers <paramref name="identity"/>, read from the database under <paramref name="generation"/> (taken before the
     /// read), for <see cref="Lifetime"/> or until <paramref name="notAfter"/> (the session's or cookie's expiry) if sooner.
     /// </summary>
-    public void Add(string key, ForwardAuthIdentity identity, long generation, DateTimeOffset notAfter)
+    public void Add(string key, ForwardAuthIdentity identity, ForwardAuthGeneration generation, DateTimeOffset notAfter)
     {
         if (_entries.Count >= MaxEntries)
         {
@@ -71,18 +94,21 @@ internal sealed class ForwardAuthCache(TimeProvider time)
         var now = time.GetUtcNow();
         if (_cookieName is { } cached && cached.Expires > now)
         {
-            return cached.Name;
+            return cached.Value;
         }
 
         var name = await read();
-        _cookieName = new CachedName(now + Lifetime, name);
+        _cookieName = new CachedText(now + Lifetime, name);
         return name;
     }
 
     public int Count => _entries.Count;
 
     // A class, so readers on other threads always see a whole value.
-    private sealed record CachedName(DateTimeOffset Expires, string Name);
+    private sealed record CachedText(DateTimeOffset Expires, string Value);
 
-    private sealed record Entry(DateTimeOffset Expires, long Generation, ForwardAuthIdentity Identity);
+    private sealed record Entry(DateTimeOffset Expires, ForwardAuthGeneration Generation, ForwardAuthIdentity Identity);
 }
+
+/// <summary>What a forward-auth cache entry was read under: this process's access generation and the shared stamp.</summary>
+internal readonly record struct ForwardAuthGeneration(long Local, string Shared);

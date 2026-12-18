@@ -15,8 +15,6 @@ namespace HomePort.Web.Auth;
 /// </summary>
 internal static class Sessions
 {
-    private static readonly TimeSpan LastSeenPrecision = TimeSpan.FromMinutes(1);
-
     /// <summary>
     /// Records a new session for <paramref name="user"/> and issues the cookie. Sign-in flows call this after checking
     /// credentials, then <see cref="SignInHooks.RunSignedInAsync"/>.
@@ -84,17 +82,12 @@ internal static class Sessions
         }
 
         context.ReplacePrincipal(CreatePrincipal(active.UserId, active.Username, active.GroupId, sessionId!));
-        await TouchAsync(db, sessionId!, active, now, context.HttpContext.RequestAborted);
+        Touch(services, sessionId!, active, now);
     }
 
-    /// <summary>Records that the session was just used, at most once a minute so most requests don't write.</summary>
-    internal static async Task TouchAsync(HomePortDb db, string sessionId, ActiveSession active, DateTime now, CancellationToken cancellationToken)
-    {
-        if (now - active.LastSeen >= LastSeenPrecision)
-        {
-            await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeen, now), cancellationToken);
-        }
-    }
+    /// <summary>Notes that the session was just used (<see cref="SessionTouches"/> writes it later; this never waits).</summary>
+    internal static void Touch(IServiceProvider services, string sessionId, ActiveSession active, DateTime now) =>
+        services.GetRequiredService<SessionTouches>().Touch(sessionId, active.LastSeen, now);
 
     /// <summary>The session and its user's current group, or null when it's revoked, expired, unknown, or the user is locked or disabled.</summary>
     internal static async Task<ActiveSession?> FindActiveAsync(HomePortDb db, string sessionId, DateTime now, CancellationToken cancellationToken)

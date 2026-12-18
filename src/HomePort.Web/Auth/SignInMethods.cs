@@ -59,24 +59,7 @@ internal static class SignInMethods
         var name = PasswordSignIn.TotpSecretName(user.Id);
         return !await secrets.ExistsAsync(name, cancellationToken) ||
                !string.IsNullOrWhiteSpace(user.TotpRecoveryCodes) ||
-               IsUsableTotpSecret(await secrets.GetAsync(name, cancellationToken));
-    }
-
-    private static bool IsUsableTotpSecret(string? secret)
-    {
-        if (string.IsNullOrEmpty(secret))
-        {
-            return false;
-        }
-
-        try
-        {
-            return Totp.FromBase32(secret).Length > 0;
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
+               Totp.IsUsableSecret(await secrets.GetAsync(name, cancellationToken));
     }
 
     /// <summary>
