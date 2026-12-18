@@ -73,13 +73,13 @@ internal static class ForwardAuthEndpoints
             ["uuid"] = http.Request.Cookies["organizr_user_uuid"] is { Length: > 0 } uuid ? uuid : "n/a",
         };
 
-        var resolveNames = Hosting.TrustedProxy.IsDirectPeer(http);
-        if (await ClientLists.ContainsAsync(allow, clientIp, resolveNames, cancellationToken))
+        var lookups = await ListLookupsAsync(http, allow, deny, cancellationToken);
+        if (await ClientLists.ContainsAsync(allow, clientIp, lookups, cancellationToken))
         {
             return OrganizrResponse.Success(data, "User is whitelisted");
         }
 
-        if (await ClientLists.ContainsAsync(deny, clientIp, resolveNames, cancellationToken))
+        if (await ClientLists.ContainsAsync(deny, clientIp, lookups, cancellationToken))
         {
             return OrganizrResponse.Error("User is blacklisted", StatusCodes.Status401Unauthorized, data);
         }
@@ -112,6 +112,21 @@ internal static class ForwardAuthEndpoints
         }
 
         return OrganizrResponse.Error("User is not Authorized or User is locked", StatusCodes.Status401Unauthorized, data);
+    }
+
+    /// <summary>
+    /// The DNS lookups for host-name list entries, or null (they match nothing) unless an admin turned on
+    /// <see cref="GateSettings.ResolveListHostNames"/>. Settings are only read when a list has a host name at all.
+    /// </summary>
+    private static async Task<HostNameLookups?> ListLookupsAsync(HttpContext http, List<string> allow, List<string> deny, CancellationToken cancellationToken)
+    {
+        if (!allow.Concat(deny).Any(ClientLists.IsHostName))
+        {
+            return null;
+        }
+
+        var gate = await http.RequestServices.GetRequiredService<SettingsStore>().GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+        return gate.ResolveListHostNames ? http.RequestServices.GetRequiredService<HostNameLookups>() : null;
     }
 
     private static async Task<IResult> NativeCheckAsync(HttpContext http, CancellationToken cancellationToken)

@@ -20,10 +20,11 @@ public sealed class ForwardAuthFixture : IDisposable
 
     public ForwardAuthFixture()
     {
+        Lookups = new FakeHostNameLookups(Clock);
         Factory = new HomePortFactory
         {
             Settings = [("HomePort:PublicUrl", PublicUrl)],
-            ConfigureServices = services => services.AddSingleton<TimeProvider>(Clock),
+            ConfigureServices = services => services.AddSingleton<TimeProvider>(Clock).AddSingleton<HostNameLookups>(Lookups),
         };
         Client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
         using var scope = Factory.Services.CreateScope();
@@ -31,6 +32,8 @@ public sealed class ForwardAuthFixture : IDisposable
     }
 
     internal ManualClock Clock { get; } = new(DateTimeOffset.UtcNow);
+
+    internal FakeHostNameLookups Lookups { get; }
 
     public HomePortFactory Factory { get; }
 
@@ -51,6 +54,28 @@ internal sealed class ManualClock(DateTimeOffset start) : TimeProvider
     public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref _ticks), TimeSpan.Zero);
 
     public void Advance(TimeSpan by) => Interlocked.Add(ref _ticks, by.Ticks);
+}
+
+/// <summary>Answers host names from <see cref="Answers"/> instead of DNS and records every lookup.</summary>
+internal sealed class FakeHostNameLookups(TimeProvider time) : HostNameLookups(time)
+{
+    public System.Collections.Concurrent.ConcurrentDictionary<string, string> Answers { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public System.Collections.Concurrent.ConcurrentQueue<string> Calls { get; } = new();
+
+    /// <summary>When set, lookups of names starting with <c>slow</c> wait for it.</summary>
+    public TaskCompletionSource? Hold { get; set; }
+
+    protected override async Task<IPAddress[]> ResolveAsync(string name, CancellationToken cancellationToken)
+    {
+        Calls.Enqueue(name);
+        if (Hold is { } hold && name.StartsWith("slow", StringComparison.Ordinal))
+        {
+            await hold.Task.WaitAsync(cancellationToken);
+        }
+
+        return Answers.TryGetValue(name, out var address) ? [IPAddress.Parse(address)] : [];
+    }
 }
 
 public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture<ForwardAuthFixture>
@@ -277,14 +302,45 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     }
 
     [Fact]
-    public async Task Host_names_in_a_list_are_only_looked_up_for_a_trusted_proxy()
+    public async Task List_host_names_are_never_looked_up_unless_an_admin_turns_it_on()
     {
-        using var trusted = await SendAsync("/api/v2/auth/0/allow/localhost", from: Proxy, headers: [("X-Forwarded-For", "127.0.0.1")]);
-        using var untrusted = await SendAsync("/api/v2/auth/0/allow/localhost", from: "192.168.1.50");
+        var name = $"nas-{Guid.NewGuid():N}.example.test";
+        fixture.Lookups.Answers[name] = ClientIp;
+        var path = $"/api/v2/auth/0/allow/{name}";
+        (string, string)[] client = [("X-Forwarded-For", ClientIp)];
 
-        Assert.Equal(HttpStatusCode.OK, trusted.StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, untrusted.StatusCode);
+        using var off = await SendAsync(path, headers: client);
+        using var offBlocked = await SendAsync($"/api/v2/auth/999/deny/{name}", headers: client);
+        var callsWhileOff = fixture.Lookups.Calls.Count(n => n == name);
+        await SaveGateAsync(resolveListHostNames: true);
+        try
+        {
+            using var on = await SendAsync(path, headers: client);
+            using var again = await SendAsync(path, headers: client);
+            using var otherClient = await SendAsync(path, headers: [("X-Forwarded-For", "10.20.30.41")]);
+
+            Assert.Equal(HttpStatusCode.OK, on.StatusCode);
+            Assert.Equal("User is whitelisted", (await EnvelopeAsync(on)).GetProperty("message").GetString());
+            Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+            Assert.Equal(HttpStatusCode.Unauthorized, otherClient.StatusCode);
+            Assert.Equal(1, fixture.Lookups.Calls.Count(n => n == name));
+        }
+        finally
+        {
+            await SaveGateAsync(resolveListHostNames: false);
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, off.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, offBlocked.StatusCode);
+        Assert.Equal(0, callsWhileOff);
     }
+
+    private async Task SaveGateAsync(bool resolveListHostNames) =>
+        await WithScopeAsync(async s =>
+        {
+            await s.GetRequiredService<SettingsStore>().SaveAsync(GateSettings.Section, new GateSettings { Hosts = [ForwardAuthFixture.ProtectedHost], ResolveListHostNames = resolveListHostNames }, Cancel);
+            return true;
+        });
 
     [Fact]
     public async Task The_native_check_answers_200_with_remote_headers_or_403_for_signed_in_people()
@@ -418,7 +474,7 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         var coAdmin = await SaveAsync(new CurrentUser(admin.Id + 1000, "co", GroupLevels.CoAdmin, null), "evil.example", false, null);
         var invalid = await SaveAsync(Caller(admin), "sonarr.example.com, https://x/", false, null);
         var badUrl = await SaveAsync(Caller(admin), "sonarr.example.com", true, "javascript:alert(1)");
-        var saved = await SaveAsync(Caller(admin), "Sonarr.example.com\n*.apps.example.com", true, "https://portal.example.com/login");
+        var saved = await SaveAsync(Caller(admin), "Sonarr.example.com\n*.apps.example.com", true, "https://portal.example.com/login", resolveListHostNames: true);
 
         Assert.Equal(AdminError.NotAuthorized, coAdmin);
         Assert.Equal(StatusCodes.Status422UnprocessableEntity, invalid?.Status);
@@ -432,6 +488,7 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
                 await settings.GetAsync<CompatSettings>(CompatSettings.Section, Cancel));
         });
         Assert.Equal(["sonarr.example.com", "*.apps.example.com"], gate.Hosts);
+        Assert.True(gate.ResolveListHostNames);
         Assert.True(redirect.ForwardAuthRedirect);
         Assert.Equal("https://portal.example.com/login", redirect.ForwardAuthRedirectUrl);
         Assert.Equal(uuid, compat.Uuid);
@@ -454,11 +511,11 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
     }
 
-    private async Task<AdminError?> SaveAsync(CurrentUser caller, string hosts, bool redirect, string? url) =>
+    private async Task<AdminError?> SaveAsync(CurrentUser caller, string hosts, bool redirect, string? url, bool resolveListHostNames = false) =>
         await WithScopeAsync(async s =>
         {
             var db = s.GetRequiredService<HomePortDb>();
-            return await AdminWrite.RunAsync(db, () => ForwardAuthPage.SaveSettingsAsync(db, caller, TimeProvider.System, hosts, redirect, url), Cancel);
+            return await AdminWrite.RunAsync(db, () => ForwardAuthPage.SaveSettingsAsync(db, caller, TimeProvider.System, hosts, redirect, url, resolveListHostNames), Cancel);
         });
 
     private static CurrentUser Caller(User user) => new(user.Id, user.Username, user.GroupId, null);
@@ -556,6 +613,39 @@ public sealed class ForwardAuthUnitTests
         Assert.Equal("https://x", GateSettings.Parse("https://x").Invalid);
         Assert.Equal("a_b.example.com", GateSettings.Parse("a_b.example.com").Invalid);
         Assert.Equal("*", GateSettings.Parse("*").Invalid);
+    }
+
+    [Fact]
+    public async Task Host_name_lookups_are_cached_bounded_and_few_at_a_time()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var lookups = new FakeHostNameLookups(clock) { Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
+        lookups.Answers["nas.example.test"] = "10.0.0.5";
+
+        var slow = Enumerable.Range(0, HostNameLookups.MaxConcurrent).Select(i => lookups.MatchesAsync($"slow{i}.example.test", "10.0.0.5", cancel)).ToList();
+        var whileBusy = await lookups.MatchesAsync("nas.example.test", "10.0.0.5", cancel);
+        lookups.Hold.SetResult();
+        await Task.WhenAll(slow);
+        var first = await lookups.MatchesAsync("nas.example.test", "10.0.0.5", cancel);
+        var cached = await lookups.MatchesAsync("NAS.example.test", "10.0.0.5", cancel);
+        var otherClient = await lookups.MatchesAsync("nas.example.test", "10.0.0.6", cancel);
+        var callsBeforeExpiry = lookups.Calls.Count(n => n.Equals("nas.example.test", StringComparison.OrdinalIgnoreCase));
+        clock.Advance(HostNameLookups.Lifetime);
+        var afterExpiry = await lookups.MatchesAsync("nas.example.test", "10.0.0.5", cancel);
+        for (var i = 0; i <= HostNameLookups.MaxNames; i++)
+        {
+            await lookups.MatchesAsync($"n{i}.example.test", "10.0.0.5", cancel);
+        }
+
+        Assert.False(whileBusy);
+        Assert.True(first);
+        Assert.True(cached);
+        Assert.False(otherClient);
+        Assert.Equal(1, callsBeforeExpiry);
+        Assert.True(afterExpiry);
+        Assert.Equal(2, lookups.Calls.Count(n => n == "nas.example.test"));
+        Assert.True(lookups.Count <= HostNameLookups.MaxNames);
     }
 
     [Fact]

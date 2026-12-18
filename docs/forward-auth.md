@@ -11,8 +11,8 @@ There are two endpoints:
 | `/auth/check?group=N` | New setups (nginx `auth_request`, Traefik `forwardAuth`, Caddy `forward_auth`) | `200` allowed, `401` not signed in (with a sign-in link), `403` signed in but not allowed |
 | `/api/v2/auth/N` | An existing Organizr gate, unchanged | `200` allowed, `401` anything else |
 
-Both accept any HTTP method, need no request body, never set a cookie and never contact another service. The built-in
-gate (HomePort proxying the apps itself) comes later.
+Both accept any HTTP method, need no request body, never set a cookie and contact no other service (DNS only if you
+turn on host-name lookups for allow and deny lists). The built-in gate (HomePort proxying the apps itself) comes later.
 
 ## Before you start
 
@@ -141,7 +141,10 @@ The Organizr forward-auth endpoint as docs/spec/api/auth.md describes it, so an 
   `Remote-User`, `Remote-Email`, `Remote-Groups` for signed-in people). Anything else: `401`.
 - Allow and deny lists: `{type}` is `whitelist`/`white`/`w`/`wl`/`allow` or `blacklist`/`black`/`b`/`bl`/`deny`,
   `{ips}` a comma list; `?whitelist=` and `?blacklist=` work on every form. Entries are matched exactly against the
-  client address. Entries that are host names are looked up (A records) only for requests from a trusted proxy.
+  client address. Host-name entries match nothing unless an admin turns on *Look up host names in allow and deny lists*
+  (Admin > Settings > Forward auth, setting `gate.resolveListHostNames`, off by default). Then they are looked up (A
+  records) and the answer is kept for 5 minutes (at most 1,000 names), with at most 4 lookups running at a time across
+  all requests; when all 4 are busy, the name doesn't match.
 - "Traefik mode" (Admin > Settings > Forward auth, imported from Organizr's `traefikAuthEnable`, or a request header
   `X-Forwarded-Server: traefik`): a denial is an empty `401` with `Location: <portal>?return=<original URL>`.
 
@@ -173,6 +176,9 @@ and APIs of HomePort itself see such changes at once.
   entry that proxy added (the last one), not the first: the first can be written by the browser and would let anyone
   match an allow list. `Client-IP`, `X-Forwarded`, `Forwarded-For` and `Forwarded` are not read. With a single proxy
   that sets `X-Forwarded-For`, like the organizr-gate, the result is the same.
+- Host names in allow and deny lists aren't looked up unless an admin turns it on. The lists are part of the request
+  URL, which anyone can send through the proxy, so looking them up by default would let strangers make HomePort query
+  DNS for names of their choosing.
 - No cookies are set on these answers (Organizr may delete a stale session cookie or set `organizr_user_uuid` there;
   nginx discards both anyway).
 - HomePort is always set up, so it never answers "Organizr is not setup".

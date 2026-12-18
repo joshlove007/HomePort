@@ -16,6 +16,12 @@ internal sealed class GateSettings
     /// <summary>Host names (<c>sonarr.example.com</c>) or wildcards (<c>*.example.com</c>, <c>.example.com</c>).</summary>
     public List<string> Hosts { get; set; } = [];
 
+    /// <summary>
+    /// Look up host-name entries of <c>/api/v2/auth</c> allow and deny lists in DNS, as Organizr does. Off by default:
+    /// the lists are part of the request, so anyone could make HomePort look up names of their choosing.
+    /// </summary>
+    public bool ResolveListHostNames { get; set; }
+
     /// <summary>Properties other code (the built-in gate, a newer version) wrote, kept when this section is saved again.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Other { get; set; }

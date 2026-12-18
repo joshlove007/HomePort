@@ -48,6 +48,14 @@
             </MudCardContent>
         </MudCard>
 
+        <MudCard Outlined="true">
+            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Allow and deny lists</MudText></MudCardHeader>
+            <MudCardContent>
+                <MudSwitch T="bool" @bind-Value="_resolveNames" Color="Color.Primary" Label="Look up host names in /api/v2/auth allow and deny lists (DNS)" />
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">Leave this off unless your proxy config lists host names: the lists are part of the request, so anyone could make HomePort look up names. Answers are kept 5 minutes and only a few lookups run at once. Addresses in the lists work either way.</MudText>
+            </MudCardContent>
+        </MudCard>
+
         <div>
             <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
         </div>
@@ -57,6 +65,7 @@
 @code {
     private string? _hosts;
     private bool _redirect;
+    private bool _resolveNames;
     private string? _redirectUrl;
     private bool _busy;
 
@@ -69,6 +78,7 @@
         });
         _hosts = string.Join(Environment.NewLine, gate.Hosts);
         _redirect = redirect.ForwardAuthRedirect;
+        _resolveNames = gate.ResolveListHostNames;
         _redirectUrl = redirect.ForwardAuthRedirectUrl;
     }
 
@@ -77,7 +87,7 @@
         _busy = true;
         try
         {
-            await ChangeAsync((db, caller) => SaveSettingsAsync(db, caller, Time, _hosts, _redirect, _redirectUrl), "Saved");
+            await ChangeAsync((db, caller) => SaveSettingsAsync(db, caller, Time, _hosts, _redirect, _redirectUrl, _resolveNames), "Saved");
         }
         finally
         {
@@ -86,10 +96,11 @@
     }
 
     /// <summary>
-    /// Saves the protected hosts and the redirect settings. Admins only: the hosts decide where the sign-in page may send
-    /// people. Runs inside <see cref="AdminPage.ChangeAsync"/>, so <paramref name="caller"/> was just re-read.
+    /// Saves the protected hosts, the redirect settings and list host-name lookups. Admins only: the hosts decide where
+    /// the sign-in page may send people, and lookups make HomePort query DNS for callers. Runs inside
+    /// <see cref="AdminPage.ChangeAsync"/>, so <paramref name="caller"/> was just re-read.
     /// </summary>
-    internal static async Task<AdminError?> SaveSettingsAsync(HomePortDb db, CurrentUser caller, TimeProvider time, string? hostsText, bool redirect, string? redirectUrl)
+    internal static async Task<AdminError?> SaveSettingsAsync(HomePortDb db, CurrentUser caller, TimeProvider time, string? hostsText, bool redirect, string? redirectUrl, bool resolveListHostNames)
     {
         if (caller.GroupId != GroupLevels.Admin)
         {
@@ -113,10 +124,11 @@
         var gate = await settings.GetAsync<GateSettings>(GateSettings.Section);
         var redirectSettings = await settings.GetAsync<ForwardAuthRedirectSettings>(ForwardAuthRedirectSettings.Section);
         gate.Hosts = hosts;
+        gate.ResolveListHostNames = resolveListHostNames;
         redirectSettings.ForwardAuthRedirect = redirect;
         redirectSettings.ForwardAuthRedirectUrl = redirectUrl ?? string.Empty;
 
-        AdminAudit.Add(db, caller, time, "gate.settings", $"Forward auth: {hosts.Count} protected host(s), redirect {(redirect ? "on" : "off")}");
+        AdminAudit.Add(db, caller, time, "gate.settings", $"Forward auth: {hosts.Count} protected host(s), redirect {(redirect ? "on" : "off")}, list host names {(resolveListHostNames ? "looked up" : "not looked up")}");
         await settings.SaveAsync(GateSettings.Section, gate);
         await settings.SaveAsync(ForwardAuthRedirectSettings.Section, redirectSettings);
         return null;

@@ -1,11 +1,9 @@
-using System.Net;
-using System.Net.Sockets;
-
 namespace HomePort.Web.Gate;
 
 /// <summary>
 /// The allow and deny lists of <c>/api/v2/auth/{group}/{type}/{ips}</c> (docs/spec/api/auth.md): comma separated,
-/// exact string match against the client address, entries not starting with a digit resolved through DNS (A records).
+/// exact string match against the client address. Organizr also resolves entries not starting with a digit through DNS;
+/// HomePort only does when an admin turns it on (<see cref="HostNameLookups"/>).
 /// </summary>
 internal static class ClientLists
 {
@@ -14,7 +12,6 @@ internal static class ClientLists
 
     private const int MaxEntries = 50;
     private const int MaxLookups = 4;
-    private static readonly TimeSpan LookupTimeout = TimeSpan.FromSeconds(2);
 
     private static readonly HashSet<string> AllowWords = new(StringComparer.Ordinal) { "whitelist", "white", "w", "wl", "allow" };
     private static readonly HashSet<string> DenyWords = new(StringComparer.Ordinal) { "blacklist", "black", "b", "bl", "deny" };
@@ -43,43 +40,35 @@ internal static class ClientLists
     }
 
     /// <summary>
-    /// Whether <paramref name="clientIp"/> is on the list. Host names are only looked up for requests from a trusted
-    /// proxy (anyone else could make HomePort query names of their choosing), at most a few per request, each briefly.
+    /// Whether <paramref name="clientIp"/> is on the list. Host-name entries only match when <paramref name="lookups"/>
+    /// is given (an admin turned on <see cref="GateSettings.ResolveListHostNames"/>), at most a few per list; otherwise
+    /// they are compared as text like every other entry, which never equals an address.
     /// </summary>
-    public static async Task<bool> ContainsAsync(IReadOnlyList<string> entries, string clientIp, bool resolveNames, CancellationToken cancellationToken)
+    public static async Task<bool> ContainsAsync(IReadOnlyList<string> entries, string clientIp, HostNameLookups? lookups, CancellationToken cancellationToken)
     {
         if (entries.Contains(clientIp, StringComparer.Ordinal))
         {
             return true;
         }
 
-        if (!resolveNames)
+        if (lookups is null)
         {
             return false;
         }
 
         foreach (var name in entries.Where(IsHostName).Take(MaxLookups))
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(LookupTimeout);
-            try
+            if (await lookups.MatchesAsync(name, clientIp, cancellationToken))
             {
-                var addresses = await Dns.GetHostAddressesAsync(name, AddressFamily.InterNetwork, timeout.Token);
-                if (addresses.Any(address => address.ToString() == clientIp))
-                {
-                    return true;
-                }
-            }
-            catch (Exception exception) when (exception is SocketException or OperationCanceledException or ArgumentException && !cancellationToken.IsCancellationRequested)
-            {
-                // A name that doesn't resolve matches nobody.
+                return true;
             }
         }
 
         return false;
     }
 
-    private static bool IsHostName(string entry) =>
+    /// <summary>An entry Organizr would look up in DNS: it doesn't start with a digit and looks like a host name.</summary>
+    internal static bool IsHostName(string entry) =>
         entry.Length is > 0 and <= 253 &&
         !char.IsAsciiDigit(entry[0]) &&
         entry.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-');
