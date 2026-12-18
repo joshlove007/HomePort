@@ -43,6 +43,13 @@ else
                 <MudSwitch @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Sign people in to Jellyfin when they sign in to HomePort" />
                 <MudTextField @bind-Value="_settings.Url" Label="Jellyfin API URL" Placeholder="http://jellyfin:8096" Class="mt-4"
                               HelperText="Where HomePort reaches Jellyfin. People's passwords are sent here at sign-in, so prefer https unless it's on a private network." />
+                @if (SsoUrls.IsHttpsIpAddress(_settings.Url) && !_settings.DisableCertCheck)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
+                        This address is an IP address. HomePort still checks its certificate, so the certificate must name
+                        this IP address, unless you check it against the uploaded CA or turn the certificate check off below.
+                    </MudAlert>
+                }
                 <MudTextField @bind-Value="_settings.PublicUrl" Label="Public Jellyfin URL" Placeholder="https://jellyfin.example.com" Class="mt-4"
                               HelperText="The address browsers use. Leave empty to use the API URL." />
                 <MudTextField @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4"

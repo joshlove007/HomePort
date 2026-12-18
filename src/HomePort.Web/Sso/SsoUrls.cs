@@ -30,6 +30,10 @@ internal static class SsoUrls
             : null;
     }
 
+    /// <summary>True for an https address whose host is an IP address: its certificate must name that address to pass the check.</summary>
+    public static bool IsHttpsIpAddress(string? value) =>
+        Parse(value) is { } uri && uri.Scheme == Uri.UriSchemeHttps && uri.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6;
+
     /// <summary>Why <paramref name="value"/> can't be saved as an app address, or null when it can (empty is fine).</summary>
     public static string? Problem(string label, string? value) =>
         string.IsNullOrWhiteSpace(value) || Parse(value) is not null

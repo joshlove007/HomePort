@@ -47,6 +47,13 @@ else
                 <MudSwitch @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Sign people in to Seerr when they sign in to HomePort" />
                 <MudTextField @bind-Value="_settings.Url" Label="Seerr URL" Placeholder="http://seerr:5055" Class="mt-4"
                               HelperText="Where HomePort reaches Seerr. People's passwords are sent here at sign-in, so prefer https unless it's on a private network." />
+                @if (SsoUrls.IsHttpsIpAddress(_settings.Url) && !_settings.DisableCertCheck)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
+                        This address is an IP address. HomePort still checks its certificate, so the certificate must name
+                        this IP address, unless you check it against the uploaded CA or turn the certificate check off below.
+                    </MudAlert>
+                }
                 <MudSelect T="string" @bind-Value="_settings.AuthType" Label="Sign people in with" Class="mt-4">
                     <MudSelectItem Value="@SeerrSsoSettings.AuthAuto">Whatever Seerr uses (ask Seerr)</MudSelectItem>
                     <MudSelectItem Value="@SeerrSsoSettings.AuthJellyfin">Their Jellyfin name and password</MudSelectItem>

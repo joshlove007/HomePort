@@ -191,9 +191,15 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
     }
 
     [Theory]
-    [InlineData(true, IntegrationTls.CustomCa)]
-    [InlineData(false, IntegrationTls.Verify)]
-    public async Task Use_custom_certificate_checks_jellyfin_and_seerr_against_the_uploaded_ca(bool useCustomCertificate, IntegrationTls expected)
+    [InlineData("example.test", true, false, IntegrationTls.CustomCa)]
+    [InlineData("example.test", false, false, IntegrationTls.Verify)]
+    [InlineData("example.test", false, true, IntegrationTls.Skip)]
+    // Passwords go here, so an IP address is checked too unless the admin says otherwise (the shared default skips it).
+    [InlineData("192.168.1.10", false, false, IntegrationTls.Verify)]
+    [InlineData("192.168.1.10", true, false, IntegrationTls.CustomCa)]
+    [InlineData("192.168.1.10", false, true, IntegrationTls.Skip)]
+    [InlineData("[fd00::10]", false, false, IntegrationTls.Verify)]
+    public async Task Sso_clients_check_certificates_unless_the_admin_turned_the_check_off(string host, bool useCustomCertificate, bool disableCertCheck, IntegrationTls expected)
     {
         var apps = Enum.GetValues<IntegrationTls>().ToDictionary(tls => tls, _ => (Jellyfin: new FakeApp(), Seerr: new FakeApp()));
         foreach (var (jellyfin, seerr) in apps.Values)
@@ -216,8 +222,8 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
         WriteCustomCa(factory.DataPath);
         await using var scope = factory.Services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
-        await store.SaveAsync(JellyfinSsoSettings.Section, new JellyfinSsoSettings { Url = "https://jellyfin.example.test", UseCustomCertificate = useCustomCertificate }, Ct);
-        await store.SaveAsync(SeerrSsoSettings.Section, new SeerrSsoSettings { Url = "https://seerr.example.test", UseCustomCertificate = useCustomCertificate }, Ct);
+        await store.SaveAsync(JellyfinSsoSettings.Section, new JellyfinSsoSettings { Url = $"https://{host}:8920", UseCustomCertificate = useCustomCertificate, DisableCertCheck = disableCertCheck }, Ct);
+        await store.SaveAsync(SeerrSsoSettings.Section, new SeerrSsoSettings { Url = $"https://{host}:5055", UseCustomCertificate = useCustomCertificate, DisableCertCheck = disableCertCheck }, Ct);
 
         await JellyfinConnectionTest.RunAsync(scope.ServiceProvider, Ct);
         await SeerrConnectionTest.RunAsync(scope.ServiceProvider, Ct);
@@ -227,6 +233,21 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
             Assert.Equal(tls == expected, app.Jellyfin.Called("GET /System/Info/Public"));
             Assert.Equal(tls == expected, app.Seerr.Called("GET /api/v1/status"));
         }
+    }
+
+    [Theory]
+    [InlineData("https://192.168.1.10:8920", false, true)]
+    [InlineData("https://192.168.1.10:8920", true, false)]
+    [InlineData("https://jellyfin.example.test", false, false)]
+    public async Task The_jellyfin_page_explains_certificate_checks_for_an_ip_address(string url, bool disableCertCheck, bool hint)
+    {
+        await _app.ResetAsync();
+        await _app.SaveAsync(new JellyfinSsoSettings { Url = url, DisableCertCheck = disableCertCheck });
+        using var admin = await _app.SignedInBrowserAsync(await _app.AddUserAsync($"hint-admin-{url.Length}-{disableCertCheck}", groupId: GroupLevels.Admin));
+
+        var html = await admin.GetStringAsync(new Uri("/admin/sso/jellyfin", UriKind.Relative), Ct);
+
+        Assert.Equal(hint, html.Contains("the certificate must name", StringComparison.Ordinal));
     }
 
     // A synthetic CA where the homepage settings page stores the uploaded one.
