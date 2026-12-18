@@ -30,10 +30,7 @@
         <MudTd DataLabel="Level">@context.Id</MudTd>
         <MudTd DataLabel="Name">
             <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                @if (TabIcons.Resolve(context.Image).Url is { } preview)
-                {
-                    <MudImage Src="@preview" Alt="" ObjectFit="ObjectFit.Contain" Width="24" Height="24" />
-                }
+                <HomePort.Web.Components.Portal.TabIconView Icon="TabIcons.Resolve(context.Image)" />
                 <span>@context.Name</span>
                 @if (context.IsDefault)
                 {

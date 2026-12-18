@@ -687,6 +687,45 @@ public sealed class ArrWidgetTests : IDisposable
         Assert.Equal($"and {2L * int.MaxValue - 2} more", radarr.GetProperty("more").GetString());
     }
 
+    [Fact]
+    public async Task The_queue_counts_downloads_past_the_cap_when_no_server_reports_a_total()
+    {
+        _arr.Queue = new JsonArray([.. Enumerable.Range(1, 300).Select(i => (JsonNode)FakeArr.Download(i, $"Show {i}", 1, 1, "downloading", 10, 5, null))]);
+        await SetUpAsync(ArrApp.Sonarr, url: $"{FakeArr.SonarrUrl},http://sonarr2.test:8989", token: $"{FakeArr.ApiKey},{FakeArr.ApiKey}");
+        using var user = await UserAsync();
+
+        var card = JsonElement.Parse((await DataAsync(user, "/homepage/data/sonarrqueue")).Body);
+        var content = (await CompatCalls.GetAsync(user, "/api/v2/homepage/sonarr/queue")).Data.GetProperty("content");
+
+        Assert.Equal((ArrSource.MaxQueueItems, 600), (content.GetProperty("queueItems").GetArrayLength(), content.GetProperty("totalRecords").GetInt32()));
+        Assert.Equal($"and {600 - ArrCards.MaxCardDownloads} more", card.GetProperty("more").GetString());
+    }
+
+    [Fact]
+    public async Task The_compat_test_fails_when_the_url_list_names_no_server_it_calls()
+    {
+        await SetUpAsync(ArrApp.Sonarr, url: $",,,,,{FakeArr.SonarrUrl}", token: $",,,,,{FakeArr.ApiKey}");
+        using var coAdmin = await UserAsync(GroupLevels.CoAdmin);
+
+        (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/sonarr", new { })).AssertError(HttpStatusCode.UnprocessableEntity, ArrCompat.NotSetUpCorrectly);
+        Assert.Empty(_arr.Requests);
+    }
+
+    [Fact]
+    public void A_tracked_warning_or_error_is_said_in_words_not_only_by_colour()
+    {
+        ArrQueueItem Item(string status, string trackedStatus, string trackedState = "downloading") =>
+            new("sonarr", "sonarr-0-1", "Show", null, status, trackedStatus, trackedState, 10, 5, null, null, null, null);
+        var card = JsonSerializer.SerializeToElement(ArrCards.Queue(ArrApp.Sonarr, new ArrResult<ArrQueueItem>([ArrOutcome.Ok],
+        [
+            Item("downloading", "warning"), Item("downloading", "error"), Item("warning", "warning"), Item("failed", "error", "failed"), Item("downloading", "ok"),
+        ])), JsonSerializerOptions.Web);
+
+        var rows = card.GetProperty("items").EnumerateArray().Select(row => (row.GetProperty("state").GetString(), row.GetProperty("alert").GetString())).ToList();
+
+        Assert.Equal([("Downloading", "Warning"), ("Downloading", "Error"), ("Warning", null), ("Failed", null), ("Downloading", null)], rows);
+    }
+
     [Theory]
     [InlineData("null")]
     [InlineData("""{"error":"synthetic"}""")]

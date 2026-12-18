@@ -138,7 +138,9 @@ Blazor, with the render mode chosen per page:
 - Admin pages for tabs, categories, users, groups, homepage, gate and settings, plus an import wizard.
 - Icons: MudBlazor's Material icons (Apache-2.0) and app logos from
   [homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons) (Apache-2.0), plus uploads. The app
-  logos remain trademarks of their owners. Nothing from Organizr.
+  logos remain trademarks of their owners. Icon-font references (`fontawesome::cog`, `materialize::home`, ...) use
+  icon fonts bundled in `wwwroot/fonts/icons`: Font Awesome Free, Material Design Icons, Simple Line Icons, Themify
+  Icons and Weather Icons (licenses in `THIRD-PARTY-NOTICES.txt`). Nothing from Organizr.
 - Only the admin pages need WebSockets through the reverse proxy.
 
 ## Organizr importer

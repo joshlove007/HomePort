@@ -48,7 +48,7 @@ internal static partial class DownloaderCompat
 
         return await CallAsync(http, app, loggers, async () =>
         {
-            var (settings, queue) = await DownloaderSource.LoadSavedAsync(context!.Services, app, http.RequestAborted);
+            var (settings, queue) = await DownloaderSource.LoadSavedAsync(context!, app);
             if (queue.Outcome != DownloaderOutcome.Ok)
             {
                 return Failure(app, queue.Outcome);

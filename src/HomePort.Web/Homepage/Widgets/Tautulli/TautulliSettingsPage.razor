@@ -148,7 +148,7 @@ else
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
-        _form = await services.GetRequiredService<SettingsStore>().GetAsync<TautulliSettings>(TautulliSettings.Section);
+        _form = TautulliAdmin.FormOf(await services.GetRequiredService<SettingsStore>().GetAsync<TautulliSettings>(TautulliSettings.Section));
         _apiKey = await services.GetRequiredService<SecretStore>().ExistsAsync(TautulliSettings.ApiKeySecret) ? SecretStore.Masked : string.Empty;
         _refreshSeconds = _form.RefreshMs / 1000;
         _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();

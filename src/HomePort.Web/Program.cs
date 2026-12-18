@@ -69,6 +69,7 @@ app.MapCompatEndpoints();
 app.MapOidcEndpoints();
 app.MapPlexSsoEndpoints();
 app.MapSignOutEndpoints();
+app.MapSigninBackgroundEndpoints();
 app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();
 app.MapAuditEndpoints();

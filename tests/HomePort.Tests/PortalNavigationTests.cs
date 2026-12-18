@@ -99,7 +99,7 @@ public sealed class PortalNavigationTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task Guests_get_the_admin_default_and_users_their_own_choice()
     {
-        await SeedAsync(_factory, NewTab("Nav Guest Tab", GroupLevels.Guest));
+        await SeedAsync(_factory, NewTab("Nav Guest Tab", GroupLevels.Guest), NewTab("Nav Member Tab", GroupLevels.User, order: 2));
         var sticksToSidebar = await _factory.AddUserAsync("nav-sidebar", GroupLevels.User);
         var follows = await _factory.AddUserAsync("nav-follows", GroupLevels.User);
         await using var scope = _factory.Services.CreateAsyncScope();
@@ -123,6 +123,11 @@ public sealed class PortalNavigationTests : IClassFixture<HomePortFactory>
             Assert.DoesNotContain("id=\"hp-sidebar\"", guestAfter, StringComparison.Ordinal);
             Assert.DoesNotContain("data-hp-menu-toggle", guestAfter, StringComparison.Ordinal);
             Assert.Contains("id=\"hp-launcher\"", guestAfter, StringComparison.Ordinal);
+            // Without JavaScript the launcher can't open: the visible tabs are plain links instead.
+            var noScript = Between(guestAfter, "<noscript><nav class=\"hp-noscript-nav\"", "</noscript>");
+            Assert.Contains("href=\"/tab/Nav%20Guest%20Tab\" data-hp-tab=\"Nav Guest Tab\"", noScript, StringComparison.Ordinal);
+            Assert.DoesNotContain("Nav Member Tab", noScript, StringComparison.Ordinal);
+            Assert.DoesNotContain("hp-noscript-nav", guestBefore, StringComparison.Ordinal);
             Assert.Contains("data-nav=\"sidebar\"", sidebarHtml, StringComparison.Ordinal);
             Assert.Contains("id=\"hp-sidebar\"", sidebarHtml, StringComparison.Ordinal);
             Assert.Contains("data-nav=\"launcher\"", defaultHtml, StringComparison.Ordinal);
@@ -237,6 +242,13 @@ public sealed class PortalNavigationTests : IClassFixture<HomePortFactory>
         var html = await guest.GetStringAsync(new Uri("/tab/title%20tab", UriKind.Relative), Ct);
 
         Assert.Contains("<span class=\"hp-header-title\" data-hp-header-title>Title Tab</span>", html, StringComparison.Ordinal);
+    }
+
+    private static string Between(string html, string start, string end)
+    {
+        var from = html.IndexOf(start, StringComparison.Ordinal);
+        Assert.True(from >= 0, $"Missing {start}");
+        return html[from..html.IndexOf(end, from, StringComparison.Ordinal)];
     }
 
     // The launcher panel: it holds sections and lists, never another div.

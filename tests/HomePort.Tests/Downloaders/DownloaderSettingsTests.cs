@@ -100,6 +100,24 @@ public sealed class DownloaderSettingsTests : IDisposable
     }
 
     [Fact]
+    public async Task An_imported_url_list_saves_and_tests_unchanged_with_its_first_address()
+    {
+        await _app.SetUpAsync("sabnzbd", new SabnzbdSettings { Url = $"{FakeSabnzbd.BaseUrl}, http://sab2.test:8080" },
+            SabnzbdSettings.ApiKeySecret, $"{FakeSabnzbd.ApiKey},second-synthetic-key");
+        var admin = await CallerAsync(GroupLevels.Admin);
+        var app = SabnzbdWidget.App;
+
+        var form = DownloaderAdmin.FormOf(await StoredAsync(app));
+        var test = await InScopeAsync(s => DownloaderAdmin.TestAsync(s, app, admin, form, SecretStore.Masked, Cancel));
+
+        Assert.Equal(FakeSabnzbd.BaseUrl, form.Url);
+        Assert.True(test.Ok, test.Message);
+        Assert.Null((await SaveAsync(app, admin, form, SecretStore.Masked)).Error);
+        Assert.Equal(FakeSabnzbd.BaseUrl, (await StoredAsync(app)).Url);
+        Assert.Equal($"{FakeSabnzbd.ApiKey},second-synthetic-key", await SecretAsync(SabnzbdSettings.ApiKeySecret));
+    }
+
+    [Fact]
     public async Task Saving_keeps_the_imported_pass_through_settings_and_tightening_the_check_keeps_the_key()
     {
         await _app.SetUpAsync("sabnzbd", new SabnzbdSettings { Url = FakeSabnzbd.BaseUrl, DisableCertCheck = true, SocksEnabled = true, SocksGroupId = 3 },

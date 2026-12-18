@@ -15,6 +15,8 @@ COPY src/HomePort.Web/HomePort.Web.csproj src/HomePort.Web/
 RUN dotnet restore src/HomePort.Web/HomePort.Web.csproj -a "$TARGETARCH"
 
 COPY src/ src/
+# Licenses of the bundled icon fonts, copied next to HomePort.Web.dll.
+COPY THIRD-PARTY-NOTICES.txt ./
 RUN dotnet publish src/HomePort.Web/HomePort.Web.csproj -c Release -a "$TARGETARCH" --no-restore \
       -o /app -p:UseAppHost=false -p:SourceRevisionId="$VCS_REF" \
  && mkdir -p /config

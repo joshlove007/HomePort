@@ -3,6 +3,7 @@ using HomePort.Integrations;
 using HomePort.Integrations.Deluge;
 using HomePort.Integrations.Downloaders;
 using HomePort.Integrations.Nzbget;
+using HomePort.Integrations.Sabnzbd;
 using HomePort.Integrations.Transmission;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
@@ -155,6 +156,22 @@ internal static class DownloaderAdmin
                 ? $"{app.Title} didn't answer in time. Check the URL and try again."
                 : $"{app.Title} couldn't be reached. Check the URL and the certificate options.");
         }
+    }
+
+    /// <summary>
+    /// The settings page's form from the stored settings. An imported SABnzbd URL may be Organizr's comma-separated list,
+    /// which the page doesn't take; the form gets its first entry, the one the client uses (and the stored key is for),
+    /// so saving or testing it unchanged works.
+    /// </summary>
+    internal static DownloaderSettings FormOf(DownloaderSettings stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        if (stored is SabnzbdSettings)
+        {
+            stored.Url = SabnzbdSettings.FirstEntry(stored.Url);
+        }
+
+        return stored;
     }
 
     internal static AdminError? Validate(DownloaderApp app, DownloaderSettings settings, bool connection = true)

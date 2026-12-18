@@ -1,0 +1,50 @@
+@inherits LayoutComponentBase
+@using HomePort.Web.Sso.Plex
+@inject SigninBackground Background
+
+@* Sign-in and its follow-up steps: no header or menu, just the brand and the card in the middle of the page, on the
+   background photo an admin uploaded (Admin > Sign-in) or a quiet brand gradient. Light or dark follows the same
+   homeport_theme cookie as the portal, read here so the page never flashes the wrong colors. *@
+@* Blocking and first, as in the portal: on the way to Plex the token must be in place before Plex loads. *@
+<script src="@Assets["js/plex-sso.js"]" data-plex-sso="@_plexSso"></script>
+<HeadContent>
+    <link rel="stylesheet" href="@Assets["signin.css"]" />
+</HeadContent>
+<div class="hp-signin-page@(_backgroundUrl is null ? null : " hp-signin-photo")" data-theme="@_theme" data-enhance-nav="false"
+     style="@(_backgroundUrl is null ? null : $"--hp-signin-dim: {_dim};")">
+    @if (_backgroundUrl is not null)
+    {
+        <div class="hp-signin-backdrop" style="background-image: url('@_backgroundUrl')" aria-hidden="true"></div>
+    }
+    @((MarkupString)SignInChrome.ThemeSwitcher(_theme))
+    <main class="hp-signin-main">
+        @((MarkupString)SignInChrome.Brand(Assets["homeport-logo.svg"]))
+        @Body
+    </main>
+</div>
+<script src="@Assets["signin.js"]"></script>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private string? _theme;
+    private string? _plexSso;
+    private string? _backgroundUrl;
+    private string _dim = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _theme = SignInChrome.ThemeFrom(HttpContext.Request);
+        // While showing an error, don't touch the database again: it may be what failed.
+        if (HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is not null)
+        {
+            return;
+        }
+
+        _plexSso = await PlexSso.PortalFlagAsync(HttpContext);
+        var background = await Background.GetSettingsAsync(HttpContext.RequestAborted);
+        _backgroundUrl = Background.UrlFor(background);
+        _dim = (background.EffectiveDim / 100.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+    }
+}

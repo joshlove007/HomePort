@@ -22,6 +22,8 @@
                             <img class="hp-icon" alt="" width="20" height="20" loading="lazy" referrerpolicy="no-referrer" data-fallback="@TabIcon.FallbackUrl"
                                  data-hp-attr="src:icon" data-hp-show="icon" />
                             <span class="hp-icon hp-icon-text" aria-hidden="true" data-hp-text="iconText" data-hp-show="iconText" hidden></span>
+                            <span class="hp-icon hp-glyph" aria-hidden="true" data-hp-text="glyph.character" data-hp-show="glyph" hidden
+                                  data-hp-class="hp-glyph-fas:glyph.fas; hp-glyph-far:glyph.far; hp-glyph-fab:glyph.fab; hp-glyph-mdi:glyph.mdi; hp-glyph-sli:glyph.sli; hp-glyph-ti:glyph.ti; hp-glyph-wi:glyph.wi"></span>
                             <span class="hp-bookmark-name" data-hp-text="name"></span>
                         </a>
                     </li>
@@ -51,9 +53,14 @@
                 {
                     name = bookmark.Name,
                     url = bookmark.Url,
-                    // homepage.js only sets http(s) image addresses, so a data: icon shows the generic one.
-                    icon = bookmark.Icon.Url?.StartsWith("data:", StringComparison.OrdinalIgnoreCase) == true ? TabIcon.FallbackUrl : bookmark.Icon.Url,
+                    // homepage.js only sets http(s) image addresses, so a data: icon shows the generic one. Icon-font
+                    // glyphs go as the character plus a flag naming the font class the template lists.
+                    icon = bookmark.Icon.Glyph is not null ? null
+                        : bookmark.Icon.Url?.StartsWith("data:", StringComparison.OrdinalIgnoreCase) == true ? TabIcon.FallbackUrl : bookmark.Icon.Url,
                     iconText = bookmark.Icon.Text,
+                    glyph = bookmark.Icon.Glyph is { } glyph
+                        ? new Dictionary<string, object> { ["character"] = glyph.Character, [glyph.CssClass["hp-glyph-".Length..]] = true }
+                        : null,
                     colors = new
                     {
                         text = bookmark.Colors.Text,

@@ -190,10 +190,20 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 - Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor. The font is
   Inter, self-hosted (`wwwroot/fonts/InterVariable.woff2`, SIL OFL 1.1, license beside it); there is no second heading
   font. `.hp-stack` spaces its direct children evenly (`--hp-stack-space`, default 1rem).
+- The sign-in pages (`/signin` with its two-factor step, `/signin/continue`, `/sso/plex/continue`) use
+  `Components/Layout/SignInLayout.razor`: no header or menu, the brand above one card, a System / Light / Dark switch
+  (the same `homeport_theme` cookie), styles in `wwwroot/signin.css` and behavior in `wwwroot/signin.js`. The single sign-on
+  error page (`Auth/Oidc/OidcErrors.cs`) builds the same markup through `SignInChrome`. Each step has exactly one filled
+  (`hp-button`) action; everything else is outlined (`hp-signin-secondary`) or a link. Admins can upload a background
+  photo on `/admin/signin` (JPEG, PNG or WebP up to 8 MB, checked with `ImageCheck`); it's kept in
+  `<DataPath>/images/signin` under its content hash and served to everyone at `/signin/background/<hash>.<ext>`, cached
+  for a year (settings section `signin.background`: `file`, `dim`).
 - The tab shell is `Components/Portal/Home.razor` (`/`, `/tab/{name}` and `/#<name>`) in `PortalLayout`; the rules
   behind it (visibility, URL variables, icon references) live in `Tabs/`. `wwwroot/js/portal.js` switches panes
   without reloading iframes. Tab icons are image URLs, uploads in `<DataPath>/images/tabs` (served at
-  `/images/tabs/<file>`) or dashboard-icons names such as `plex`.
+  `/images/tabs/<file>`), dashboard-icons names such as `plex`, or icon-font references (below). Show an icon with
+  `<TabIconView Icon="TabIcons.Resolve(reference)" />`, not its `Url`: icon-font icons only have the generic image as
+  their `Url`.
 - Deep links: `/tab/<name>` and Organizr's `/#<name>` open that tab; a tab the caller can't see sends a guest to
   `/signin?rd=/tab/<name>` (back to the tab after signing in) and is a 404 for someone signed in. Guests at `/` with
   no tab of their own get a small `no-store` page instead of a redirect, because only the browser knows the `#<name>`:
@@ -228,6 +238,32 @@ exactly) so moving between the portal and admin feels like one app.
   `upload-`, which is how sync tells them apart); admins set the rules on `/admin/avatars`. While sync is on, an
   account SSO creates starts without a picture rather than with the bare `picture` URL, so a later sign-in with a
   changed URL still retries; with sync off it keeps the URL.
+
+### Icon fonts
+
+Organizr data names icons as `<set>::<name>` (docs/spec/api/tabs.md "Icon references"). HomePort bundles these fonts
+in `wwwroot/fonts/icons`, unmodified, with their licenses in `THIRD-PARTY-NOTICES.txt` (copied next to the app on
+publish):
+
+| Set | Font | License | Name examples |
+| --- | --- | --- | --- |
+| `fontawesome` | Font Awesome Free 7 (solid, regular, brands) | fonts SIL OFL 1.1, icons CC BY 4.0, code MIT | `cog`, `fa fa-cog`, `fas fa-users`, `far fa-bell`, `fab fa-github`, `fa-envelope-o` |
+| `materialize` | Material Design Icons 7 (Pictogrammers) | Apache-2.0 | `speedometer`, `mdi mdi-account-key` |
+| `simpleline` | Simple Line Icons 2 | MIT | `login`, `icon-login` |
+| `themify` | Themify Icons | SIL OFL 1.1 (code MIT) | `home`, `ti-home` |
+| `weathericon` | Weather Icons 2 | SIL OFL 1.1 (code MIT) | `day-sunny`, `wi wi-day-sunny` |
+
+- `Icons/IconFonts.cs` resolves a reference to a glyph: case doesn't matter, class-style names and modifiers
+  (`fa-fw`, `mdi-24px`) are fine, and Font Awesome 4/5 names and renamed Material Design icons find today's icon (`cog`
+  is `gear`, `home` is `house`, `envelope-o` the regular envelope). A name a set doesn't have shows the generic icon.
+- `TabIconView` renders the glyph as text in a `<span>` with the set's class from `wwwroot/css/icon-fonts.css`, so it
+  takes the text colour (light and dark alike) and sits in the same 20px box as image icons. The glyph and class come
+  from HomePort's own name lists, never from the stored name, so imported data can't add markup or CSS. A browser
+  downloads a font (20 to 400 KB) the first time a page shows one of its icons.
+- The name lists are `Icons/Fonts/<set>.txt` (embedded in the app). `Icons/Fonts/update-icon-fonts.py` downloads the
+  pinned releases (checked by SHA-256) and regenerates the fonts and the lists; bump the versions and hashes there and
+  the notices in `THIRD-PARTY-NOTICES.txt` together.
+- The admin icon picker searches the lists (`IconFonts.Search`) next to dashboard-icons names and uploads.
 
 ### Organizr-compatible routes
 

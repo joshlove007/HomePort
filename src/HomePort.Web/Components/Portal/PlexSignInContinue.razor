@@ -1,17 +1,19 @@
 @page "/sso/plex/continue"
+@layout SignInLayout
 @using HomePort.Web.Sso.Plex
 
 @* A sign-in that set the Plex token passes through here on its way to a HomePort path (for example /plex/web/), so the
-   portal layout's script copies the token into Plex Web's storage before Plex loads. The script then follows the link;
+   layout's script (js/plex-sso.js) copies the token into Plex Web's storage before Plex loads. The script then follows the link;
    without scripts the refresh does. *@
 <PageTitle>Signed in · HomePort</PageTitle>
 <HeadContent>
     <noscript><meta http-equiv="refresh" content="@($"0;url={_target}")" /></noscript>
 </HeadContent>
 
-<section class="hp-card hp-narrow">
+<section class="hp-card hp-signin">
     <h1>Signed in</h1>
-    <p><a href="@_target" data-hp-plex-continue>Continue</a></p>
+    <p class="hp-signin-intro">Taking you on…</p>
+    <a class="hp-button hp-signin-continue" href="@_target" data-hp-plex-continue>Continue</a>
 </section>
 
 @code {

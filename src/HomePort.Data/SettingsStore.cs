@@ -39,6 +39,11 @@ public sealed class SettingsStore(HomePortDb db, TimeProvider time)
         {
             row.Json = json;
             row.Updated = now;
+            // A long-lived context (a Blazor circuit) may already track this row; EF would then skip the UPDATE when
+            // the JSON equals what this context last saved, even if another context changed the row since.
+            var entry = db.Entry(row);
+            entry.Property(r => r.Json).IsModified = true;
+            entry.Property(r => r.Updated).IsModified = true;
         }
 
         await db.SaveChangesAsync(cancellationToken);
