@@ -14,8 +14,9 @@ LAN bypass is done in nginx (`satisfy any` / `allow` rules), not by the app. Hom
 2. **Any HTTP method** (nginx may forward the original method, including HEAD/POST/PUT); no request
    body needed (gates usually strip it with `proxy_pass_request_body off`).
 3. **Identity from the browser cookie** forwarded by nginx: `organizr_token_<uuid>` with the
-   **same `<uuid>`** as the Organizr install (import `uuid`), validated as in auth-and-sso.md §3 (imported
-   sessions must stay valid). API key (`Token` header / `apikey`) also accepted.
+   **same `<uuid>`** as the Organizr install (import `uuid`), validated as in auth-and-sso.md §3. Sessions
+   HomePort issued are always valid here; imported Organizr sessions only if the admin opted in
+   (auth-and-sso.md §9 item 8). API key (`Token` header / `apikey`) also accepted.
 4. **Status codes**: `200` = allow, `401` = deny (nginx treats any other status as a 500 error, so never
    answer 403/404/302 for a denial unless Traefik mode is on).
 5. **Group semantics**: allow iff caller group id <= `{group}` and the user is not locked; non-numeric
@@ -31,6 +32,12 @@ LAN bypass is done in nginx (`satisfy any` / `allow` rules), not by the app. Hom
 10. **Side effects tolerated by nginx**: Organizr may add `Set-Cookie` (fresh `organizr_user_uuid`,
     deletion of an invalid session cookie) to the sub-request response; nginx discards them. HomePort
     should avoid setting cookies on this route.
+11. **Josh's actual gate (read from its config on 2026-12-17)**: only the numeric path form is used, with
+    thresholds `0` (12 hosts), `3` (1 host) and `4` (4 hosts). The sub-request is sent with the browser's
+    `Cookie` header, `Host: homepage.<domain>`, `X-Real-IP` and `X-Forwarded-For` set to the client
+    address, `X-Forwarded-Proto: https`, and no request body. The gate does **not** read any
+    `X-Organizr-*` response header. On `401` it redirects the browser to the portal's root URL. LAN
+    clients (`192.168.0.0/24`) are allowed by nginx before the sub-request matters (`satisfy any`).
 
 ## B. Jellyfin "Organizr SSO" plugin (Josh's repo, GPL-3.0, separate program)
 

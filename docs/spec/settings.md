@@ -199,15 +199,15 @@ Patterns that repeat for most integrations (`<app>` = service prefix):
 | `oidcZitadelGroupClaim` | string | `urn:zitadel:iam:org:project:roles` | OIDC Zitadel: GroupClaim (see auth-and-sso.md §6.1). | Later |  |
 | `oidcZitadelGroupMappings` | string | '' | OIDC Zitadel: GroupMappings (see auth-and-sso.md §6.1). | Later |  |
 | `oidcZitadelUpdateGroupsOnLogin` | string | `global` | OIDC Zitadel: UpdateGroupsOnLogin (see auth-and-sso.md §6.1). | Later |  |
-| `oidcSynologyEnabled` | bool | `false` | OIDC Synology: Enabled (see auth-and-sso.md §6.1). | Later |  |
-| `oidcSynologyName` | string | `Synology` | OIDC Synology: Name (see auth-and-sso.md §6.1). | Later |  |
-| `oidcSynologyClientId` | string | '' | OIDC Synology: ClientId (see auth-and-sso.md §6.1). | Later |  |
-| `oidcSynologyClientSecret` | string | '' | OIDC Synology: ClientSecret (see auth-and-sso.md §6.1). | Later | clear |
-| `oidcSynologyDiscoveryUrl` | string | '' | OIDC Synology: DiscoveryUrl (see auth-and-sso.md §6.1). | Later |  |
-| `oidcSynologyScopes` | string | `openid,email,groups` | OIDC Synology: Scopes (see auth-and-sso.md §6.1). | Later |  |
-| `oidcSynologyGroupClaim` | string | '' | OIDC Synology: GroupClaim (see auth-and-sso.md §6.1). | Later |  |
-| `oidcSynologyGroupMappings` | string | '' | OIDC Synology: GroupMappings (see auth-and-sso.md §6.1). | Later |  |
-| `oidcSynologyUpdateGroupsOnLogin` | string | `global` | OIDC Synology: UpdateGroupsOnLogin (see auth-and-sso.md §6.1). | Later |  |
+| `oidcSynologyEnabled` | bool | `false` | OIDC Synology: Enabled (see auth-and-sso.md §6.1). | MVP |  |
+| `oidcSynologyName` | string | `Synology` | OIDC Synology: Name (see auth-and-sso.md §6.1). | MVP |  |
+| `oidcSynologyClientId` | string | '' | OIDC Synology: ClientId (see auth-and-sso.md §6.1). | MVP |  |
+| `oidcSynologyClientSecret` | string | '' | OIDC Synology: ClientSecret (see auth-and-sso.md §6.1). | MVP | clear |
+| `oidcSynologyDiscoveryUrl` | string | '' | OIDC Synology: DiscoveryUrl (see auth-and-sso.md §6.1). | MVP |  |
+| `oidcSynologyScopes` | string | `openid,email,groups` | OIDC Synology: Scopes (see auth-and-sso.md §6.1). | MVP |  |
+| `oidcSynologyGroupClaim` | string | '' | OIDC Synology: GroupClaim (see auth-and-sso.md §6.1). | MVP |  |
+| `oidcSynologyGroupMappings` | string | '' | OIDC Synology: GroupMappings (see auth-and-sso.md §6.1). | MVP |  |
+| `oidcSynologyUpdateGroupsOnLogin` | string | `global` | OIDC Synology: UpdateGroupsOnLogin (see auth-and-sso.md §6.1). | MVP |  |
 
 ## SSO to downstream apps
 

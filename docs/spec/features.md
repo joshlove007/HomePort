@@ -42,7 +42,7 @@ Tier: **MVP** = what Josh uses today and HomePort's first release must provide (
 | Self-service profile | User changes own username/email/password/avatar. | **MVP** |
 | Sessions list / revoke | User sees own sessions (from `/launch`/`/token/me`) and revokes one. | **MVP** |
 | Gravatar default avatars | New users get a Gravatar URL. | **MVP** |
-| Profile picture sync (fork) | From LDAP photo, Entra Graph photo or IdP `picture`; scheduled directory refresh. | Later |
+| Profile picture sync (fork) | From LDAP photo, Entra Graph photo or IdP `picture`; scheduled directory refresh. | **MVP** |
 | User import | Import users from Plex friends, Jellyfin, Emby. | Later |
 | Lock / unlock users | Admin or self lock flag. | Later |
 | Self-registration | Sign-up with a shared registration password. | Later |
@@ -85,7 +85,7 @@ Tier: **MVP** = what Josh uses today and HomePort's first release must provide (
 | Login page reset/register links (fork) | External self-service links. | **MVP** |
 | Client-secret expiry warning (fork) | Admin warning 30 days before `...ClientSecretExpires`. | **MVP** |
 | Provider connection test | Checks discovery document. | **MVP** |
-| Synology SSO Server provider (fork) | | Later |
+| Synology SSO Server provider (fork) | OIDC sign-in against Synology SSO Server (DSM). | **MVP** |
 | Authentik, Keycloak, PocketID, Zitadel providers | | Later |
 | Readable OIDC error page (fork) | Explains expired/rejected secrets. | **MVP** |
 
@@ -144,7 +144,7 @@ Tier: **MVP** = what Josh uses today and HomePort's first release must provide (
 | Image manager / icon picker | Upload/delete tab images, icon font catalogue. | Later |
 | Logs viewer, Slack/Discord log forwarding | | Later |
 | Backups (manual + cron) | Zip of DB/config. | Later |
-| Cron scheduler | Auto-update, auto-backup, avatar refresh, plugin jobs. | Later |
+| Cron scheduler | Auto-update, auto-backup, plugin jobs. The scheduled avatar refresh is the exception: it is **MVP** (see profile picture sync). | Later |
 | Self-update (git/Docker), update source (fork) | | Later (HomePort ships its own releases) |
 | Custom CA certificate upload | Trust private CAs for integrations. | Later |
 | SQLite journal mode switch | WAL/DELETE. | Later |
