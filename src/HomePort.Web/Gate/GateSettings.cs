@@ -39,7 +39,7 @@ internal sealed class GateSettings
         var hosts = new List<string>();
         foreach (var raw in (text ?? string.Empty).Split([',', '\n', '\r', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            var host = raw.ToLowerInvariant().TrimEnd('.');
+            var host = NormalizeHostName(raw);
             // Without wildcards it's a name for list lookups, which (like Organizr) only looks up entries not starting with a digit.
             if (host.Length == 0 || (wildcards ? !IsValid(host) : host.StartsWith('*') || host.StartsWith('.') || char.IsAsciiDigit(host[0]) || !IsValid(host)))
             {
@@ -54,6 +54,9 @@ internal sealed class GateSettings
 
         return hosts.Count > max ? (hosts, $"more than {max} names") : (hosts, null);
     }
+
+    /// <summary>The form host names are compared in: lower case, without a trailing dot (<c>NAS.example.com.</c> is <c>nas.example.com</c>).</summary>
+    public static string NormalizeHostName(string name) => name.Trim().ToLowerInvariant().TrimEnd('.');
 
     private static bool IsValid(string host)
     {

@@ -384,6 +384,30 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task A_listed_name_matches_with_a_trailing_dot_or_other_case()
+    {
+        var name = NewHostName("nas");
+        fixture.Lookups.Answers[name] = ClientIp;
+        (string, string)[] client = [("X-Forwarded-For", ClientIp)];
+        await SaveGateAsync(name);
+        try
+        {
+            using var allowed = await SendAsync($"/api/v2/auth/0/allow/{name.ToUpperInvariant()}.", headers: client);
+            using var denied = await SendAsync($"/api/v2/auth/999/deny/{name}.", headers: client);
+
+            Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+            Assert.Equal("User is whitelisted", (await EnvelopeAsync(allowed)).GetProperty("message").GetString());
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+            Assert.Equal("User is blacklisted", (await EnvelopeAsync(denied)).GetProperty("message").GetString());
+            Assert.Equal(1, fixture.Lookups.Calls.Count(n => n == name));
+        }
+        finally
+        {
+            await SaveGateAsync();
+        }
+    }
+
+    [Fact]
     public async Task A_listed_name_whose_lookup_fails_denies_on_a_deny_list_and_never_allows()
     {
         var name = NewHostName("timeout");

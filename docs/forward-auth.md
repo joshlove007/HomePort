@@ -73,9 +73,14 @@ server {
         auth_request /homeport-auth;
         auth_request_set $homeport_signin $upstream_http_x_homeport_signin;
         auth_request_set $homeport_user $upstream_http_remote_user;
+        auth_request_set $homeport_email $upstream_http_remote_email;
+        auth_request_set $homeport_groups $upstream_http_remote_groups;
         error_page 401 = @homeport_signin;
 
+        # Always set all three, so a browser can't send its own. An empty value (a guest) drops the header.
         proxy_set_header Remote-User $homeport_user;
+        proxy_set_header Remote-Email $homeport_email;
+        proxy_set_header Remote-Groups $homeport_groups;
         proxy_pass http://sonarr:8989;
     }
 
@@ -96,6 +101,10 @@ server {
 }
 ```
 
+Apps behind the proxy trust `Remote-User`, `Remote-Email` and `Remote-Groups`, so every example sets or removes all three
+on every request: otherwise a browser could send them itself, for example on a page that allows guests (`group=999`),
+where HomePort answers without them.
+
 Set `X-Forwarded-For` to `$remote_addr` (not `$proxy_add_x_forwarded_for`) so the browser can't add addresses of its
 own; HomePort uses the last entry either way.
 
@@ -108,10 +117,17 @@ http:
       forwardAuth:
         address: "http://homeport:8080/auth/check?group=4&redirect=1"
         authResponseHeaders: ["Remote-User", "Remote-Email", "Remote-Groups"]
+    # An empty value removes the header: drop whatever the browser sent before HomePort's answer is copied in.
+    homeport-clear:
+      headers:
+        customRequestHeaders:
+          Remote-User: ""
+          Remote-Email: ""
+          Remote-Groups: ""
   routers:
     sonarr:
       rule: "Host(`sonarr.example.com`)"
-      middlewares: ["homeport"]
+      middlewares: ["homeport-clear", "homeport"]
       service: sonarr
 ```
 
@@ -121,6 +137,10 @@ Traefik sends `X-Forwarded-Proto`, `-Host`, `-Uri` and `-For` itself and passes 
 
 ```caddyfile
 sonarr.example.com {
+    # Drop whatever the browser sent; forward_auth then copies HomePort's values in.
+    request_header -Remote-User
+    request_header -Remote-Email
+    request_header -Remote-Groups
     forward_auth homeport:8080 {
         uri /auth/check?group=4&redirect=1
         copy_headers Remote-User Remote-Email Remote-Groups

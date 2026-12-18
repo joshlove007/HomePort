@@ -57,7 +57,8 @@ internal static class ClientLists
             return true;
         }
 
-        var names = entries.Where(resolvable.Contains).ToList();
+        // Compared the way the admin's list was saved, so NAS.example.com. is the listed nas.example.com.
+        var names = entries.Select(GateSettings.NormalizeHostName).Where(resolvable.Contains).Distinct(StringComparer.Ordinal).ToList();
         if (names.Count == 0)
         {
             return false;
