@@ -153,7 +153,8 @@ internal static partial class ArrSource
             (client, apiKey, ct) => client.GetQueueAsync(app.Kind, apiKey, ct),
             (index, body) => ArrQueue.Items(app, index, body),
             token), cancellationToken);
-        return result with { Items = [.. result.Items.Take(MaxQueueItems)] };
+        // Capped after counting: a server that sent no totalRecords is still counted with everything it sent.
+        return result with { Items = [.. result.Items.Take(MaxQueueItems)], Reported = result.Total };
     }
 
     /// <summary>A connection test of <paramref name="settings"/> (saved or not): one uncached call to every server.</summary>
