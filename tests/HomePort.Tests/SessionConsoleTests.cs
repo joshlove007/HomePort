@@ -407,3 +407,52 @@ public sealed partial class SessionConsoleTests : IClassFixture<HomePortFactory>
     [GeneratedRegex("""<button[^>]*name="Revoke"[^>]*value="(?<value>[^"]+)"[^>]*>""")]
     private static partial Regex RevokeButton();
 }
+
+public sealed class UserPageLoadsTests
+{
+    [Fact]
+    public void An_address_change_during_the_first_load_still_loads_the_new_user()
+    {
+        var loads = new UserPageLoads();
+        loads.Started(1);
+
+        // The address moved to user 2 before user 1's data arrived.
+        Assert.True(loads.NeedsLoad(2));
+        loads.Started(2);
+        loads.Ended(1);
+        Assert.False(loads.Accept(1, addressUserId: 2));
+        Assert.Null(loads.LoadedFor);
+        loads.Ended(2);
+
+        Assert.True(loads.Accept(2, addressUserId: 2));
+        Assert.Equal(2, loads.LoadedFor);
+        Assert.False(loads.NeedsLoad(2));
+    }
+
+    [Fact]
+    public void Going_back_to_a_user_whose_load_is_running_waits_for_that_load()
+    {
+        var loads = new UserPageLoads();
+        loads.Started(1);
+        Assert.True(loads.NeedsLoad(2));
+        loads.Started(2);
+
+        // Back at user 1: its first load is still running, so no second one, and it is shown when it arrives.
+        Assert.False(loads.NeedsLoad(1));
+        loads.Ended(1);
+        Assert.True(loads.Accept(1, addressUserId: 1));
+        loads.Ended(2);
+        Assert.False(loads.Accept(2, addressUserId: 1));
+        Assert.Equal(1, loads.LoadedFor);
+    }
+
+    [Fact]
+    public void A_failed_load_can_be_retried()
+    {
+        var loads = new UserPageLoads();
+        loads.Started(3);
+        loads.Ended(3);
+
+        Assert.True(loads.NeedsLoad(3));
+    }
+}
