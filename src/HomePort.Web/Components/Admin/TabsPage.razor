@@ -4,83 +4,230 @@
 @attribute [AdminNav("Tabs", Icon = Icons.Material.Filled.Tab, Group = "Portal", Order = 20)]
 @inherits AdminPage
 @using HomePort.Web.Admin
+@using HomePort.Web.Components.Portal
 @using HomePort.Web.Tabs
 @using Microsoft.EntityFrameworkCore
 
 <PageTitle>Tabs · Admin · HomePort</PageTitle>
 
-<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+<div class="hp-page-head">
     <MudText Typo="Typo.h5" HtmlTag="h1">Tabs</MudText>
-    <MudSpacer />
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add tab</MudButton>
-</MudStack>
-<MudText Class="mud-text-secondary mb-4">The menu entries people see. Drag a row by its handle to change the order.</MudText>
+</div>
+<p class="hp-page-intro">The apps in the portal's menu, grouped by category. Click a tab to edit it; drag it by its handle to move it.</p>
 
 @if (_tabs is null)
 {
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    <div class="hp-list" aria-busy="true" aria-label="Loading tabs">
+        @for (var i = 0; i < 6; i++)
+        {
+            <div class="hp-list-skeleton">
+                <MudSkeleton SkeletonType="SkeletonType.Rectangle" Width="32px" Height="32px" />
+                <MudSkeleton Width="@($"{30 + i * 7 % 30}%")" />
+            </div>
+        }
+    </div>
 }
 else if (_tabs.Count == 0)
 {
-    <MudAlert Severity="Severity.Info">No tabs yet. Add one to fill the menu.</MudAlert>
+    <div class="hp-list">
+        <div class="hp-list-empty">
+            <MudIcon Icon="@Icons.Material.Outlined.Tab" />
+            <span>No tabs yet. Add your first app to fill the menu.</span>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add tab</MudButton>
+        </div>
+    </div>
 }
 else
 {
-    <MudDropContainer T="Tab" @ref="_container" Items="_tabs" ItemsSelector="@((_, _) => true)" ItemDropped="OnDroppedAsync" Class="d-flex flex-column">
-        <ChildContent>
-            <MudDropZone T="Tab" Identifier="tabs" AllowReorder="true" Class="d-flex flex-column gap-2" />
-        </ChildContent>
-        <ItemRenderer>
-            <MudPaper Outlined="true" Class="d-flex align-center gap-3 pa-2" aria-label="@context.Name">
-                <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" />
-                <MudAvatar Rounded="true" Size="Size.Small" Variant="Variant.Outlined">
-                    <HomePort.Web.Components.Portal.TabIconView Icon="TabIcons.Resolve(context.Image)" />
-                </MudAvatar>
-                <div class="flex-grow-1" style="min-width: 0">
-                    <MudText Typo="Typo.subtitle2">
-                        @context.Name
-                        @if (context.IsDefault)
+    <div class="hp-list-toolbar">
+        <MudTextField T="string" Value="_query" ValueChanged="q => _query = q" Immediate="true" DebounceInterval="150" Clearable="true"
+                      Placeholder="Search tabs" Variant="Variant.Outlined" Margin="Margin.Dense" Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search" Class="hp-list-search" aria-label="Search tabs" />
+        <span class="hp-list-count" role="status">@CountText</span>
+    </div>
+    @if (Searching && !_tabs.Any(Matches))
+    {
+        <div class="hp-list">
+            <div class="hp-list-empty">
+                <MudIcon Icon="@Icons.Material.Outlined.SearchOff" />
+                <span>No tab matches "@_query".</span>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="@($"hp-list hp-tab-list{(Searching ? " hp-list-searching" : null)}")">
+            <div class="hp-list-columns" aria-hidden="true">
+                <span></span><span></span><span>Name</span><span class="hp-list-col">Opens</span><span class="hp-list-col hp-col-who">Who sees it</span><span>On</span><span></span>
+            </div>
+            <MudDropContainer T="Tab" @ref="_container" Items="_tabs" ItemsSelector="@((tab, zone) => Zone(tab) == zone && Matches(tab))"
+                              ItemDisabled="_ => Searching" ItemDropped="OnDroppedAsync">
+                <ChildContent>
+                    @foreach (var group in Groups())
+                    {
+                        var count = _tabs.Count(t => Zone(t) == group.Zone);
+                        if (Searching && !_tabs.Any(t => Zone(t) == group.Zone && Matches(t)))
                         {
-                            <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined" Class="ml-2">Default</MudChip>
+                            continue;
                         }
-                    </MudText>
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary" Style="overflow-wrap: anywhere">@(context.Url ?? context.LocalUrl)</MudText>
-                </div>
-                <MudText Typo="Typo.body2" Style="width: 9rem" Class="d-none d-md-block">@CategoryName(context.CategoryId)</MudText>
-                <MudText Typo="Typo.body2" Style="width: 7rem" Class="d-none d-md-block">@TypeName(context.Type)</MudText>
-                <MudText Typo="Typo.body2" Style="width: 10rem" Class="d-none d-lg-block">@GroupRange(context)</MudText>
-                <MudTooltip Text="@(context.Enabled ? "Enabled" : "Disabled")">
-                    <MudSwitch T="bool" Value="context.Enabled" ValueChanged="enabled => SetEnabledAsync(context, enabled)" Color="Color.Primary"
-                               aria-label="@($"Enable {context.Name}")" />
-                </MudTooltip>
-                <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Name}")" OnClick="() => EditAsync(context)" />
-                <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Name}")" OnClick="() => DeleteAsync(context)" />
-            </MudPaper>
-        </ItemRenderer>
-    </MudDropContainer>
+
+                        <section class="hp-list-group" aria-label="@group.Name">
+                            <div class="hp-list-group-head" role="heading" aria-level="2">@group.Name <span>· @Count(count, "tab")</span></div>
+                            <MudDropZone T="Tab" Identifier="@group.Zone" AllowReorder="true" Class="hp-list-zone" />
+                        </section>
+                    }
+                </ChildContent>
+                <ItemRenderer>
+                    <div class="@($"hp-list-row{(context.Enabled ? null : " hp-list-row-off")}")" @onclick="() => EditAsync(context)">
+                        <span class="hp-list-handle" title="Drag to move">
+                            <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Size="Size.Small" />
+                        </span>
+                        <span class="hp-list-tile"><TabIconView Icon="TabIcons.Resolve(context.Image)" /></span>
+                        <div class="hp-list-main">
+                            <button type="button" class="hp-list-title" aria-label="@($"Edit {context.Name}")">
+                                <span class="hp-list-title-text">@context.Name</span>
+                                @if (context.IsDefault)
+                                {
+                                    <span class="hp-chip hp-chip-primary">Opens first</span>
+                                }
+                                @if (!context.Enabled)
+                                {
+                                    <span class="hp-chip">Off</span>
+                                }
+                            </button>
+                            <div class="hp-list-sub hp-list-sub-desktop" title="@Address(context)">@Address(context)</div>
+                            <div class="hp-list-sub hp-list-sub-mobile">@CategoryName(context.CategoryId) · @TypeName(context.Type)</div>
+                        </div>
+                        <span class="hp-list-col">@TypeName(context.Type)</span>
+                        <span class="hp-list-col hp-col-who" title="@Who(context)">@Who(context)</span>
+                        <span @onclick:stopPropagation="true">
+                            <MudTooltip Text="@(context.Enabled ? "In the menu" : "Hidden from everyone")">
+                                <MudSwitch T="bool" Value="context.Enabled" ValueChanged="enabled => SetEnabledAsync(context, enabled)" Color="Color.Primary"
+                                           aria-label="@($"{context.Name} enabled")" />
+                            </MudTooltip>
+                        </span>
+                        <span class="hp-list-actions" @onclick:stopPropagation="true">
+                            <MudMenu Icon="@Icons.Material.Filled.MoreVert" AriaLabel="@($"More for {context.Name}")" Dense="true"
+                                     AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
+                                <MudMenuItem Icon="@Icons.Material.Filled.Edit" OnClick="() => EditAsync(context)">Edit</MudMenuItem>
+                                @if (OpenHref(context) is { } href)
+                                {
+                                    <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" Href="@href" Target="_blank">Open in a new window</MudMenuItem>
+                                }
+                                @if (!context.IsDefault)
+                                {
+                                    <MudMenuItem Icon="@Icons.Material.Filled.Home" OnClick="() => MakeDefaultAsync(context)">Open first in the portal</MudMenuItem>
+                                }
+                                @if (!Searching)
+                                {
+                                    <MudMenuItem Icon="@Icons.Material.Filled.ArrowUpward" OnClick="() => MoveAsync(context, -1)">Move up</MudMenuItem>
+                                    <MudMenuItem Icon="@Icons.Material.Filled.ArrowDownward" OnClick="() => MoveAsync(context, 1)">Move down</MudMenuItem>
+                                }
+                                <MudDivider />
+                                <MudMenuItem Icon="@Icons.Material.Outlined.Delete" Class="hp-menu-danger" OnClick="() => DeleteAsync(context)">Delete…</MudMenuItem>
+                            </MudMenu>
+                        </span>
+                    </div>
+                </ItemRenderer>
+            </MudDropContainer>
+        </div>
+    }
 }
 
 @code {
+    private const string UnsortedZone = "unsorted";
+
+    /// <summary>Opens that tab's editor (<c>/admin/tabs?edit=12</c>), for the portal's "Edit tab" link.</summary>
+    [SupplyParameterFromQuery(Name = "edit")]
+    public int? EditId { get; set; }
+
     private MudDropContainer<Tab>? _container;
     private List<Tab>? _tabs;
     private List<Category> _categories = [];
     private List<Group> _groups = [];
+    private string? _query;
+    private int? _pendingEdit;
+
+    private sealed record TabGroup(string Zone, string Name);
+
+    private bool Searching => !string.IsNullOrWhiteSpace(_query);
+
+    private string CountText => Searching
+        ? $"{_tabs!.Count(Matches)} of {Count(_tabs!.Count, "tab")}"
+        : Count(_tabs!.Count, "tab");
+
+    protected override void OnInitialized() => _pendingEdit = EditId;
 
     private protected override async Task LoadAsync()
     {
         (_tabs, _categories, _groups) = await ReadAsync(async db => (
             await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).ToListAsync(),
-            await db.Categories.AsNoTracking().OrderBy(c => c.Order).ToListAsync(),
+            await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(),
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
         _container?.Refresh();
     }
 
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (_pendingEdit is not { } id || _tabs is null)
+        {
+            return;
+        }
+
+        _pendingEdit = null;
+        if (_tabs.FirstOrDefault(t => t.Id == id) is { } tab)
+        {
+            await EditAsync(tab);
+        }
+        else
+        {
+            Snackbar.Add("That tab doesn't exist any more.", Severity.Warning);
+        }
+    }
+
+    /// <summary>The categories in menu order, then Unsorted when some tab isn't in any of them.</summary>
+    private List<TabGroup> Groups()
+    {
+        List<TabGroup> groups = [.. _categories.Select(c => new TabGroup(Key(c.CategoryId), c.Name))];
+        if (_tabs?.Any(t => Zone(t) == UnsortedZone) == true)
+        {
+            groups.Add(new TabGroup(UnsortedZone, CategoryRules.UnsortedName));
+        }
+
+        return groups;
+    }
+
+    private static string Key(int categoryId) => categoryId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private string Zone(Tab tab) => _categories.Any(c => c.CategoryId == tab.CategoryId) ? Key(tab.CategoryId) : UnsortedZone;
+
+    private bool Matches(Tab tab) =>
+        !Searching ||
+        tab.Name.Contains(_query!.Trim(), StringComparison.OrdinalIgnoreCase) ||
+        (tab.Url?.Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase) ?? false) ||
+        CategoryName(tab.CategoryId).Contains(_query.Trim(), StringComparison.OrdinalIgnoreCase);
+
     private string CategoryName(int categoryId) =>
         _categories.FirstOrDefault(c => c.CategoryId == categoryId)?.Name ?? CategoryRules.UnsortedName;
 
-    private string GroupName(int groupId) => _groups.FirstOrDefault(g => g.Id == groupId)?.Name ?? $"Group {groupId}";
+    private string Who(Tab tab) => GroupLabels.DescribeRange(tab.GroupId, tab.GroupIdMax, _groups);
 
-    private string GroupRange(Tab tab) => tab.GroupIdMax == GroupLevels.Admin ? $"Up to {GroupName(tab.GroupId)}" : $"{GroupName(tab.GroupIdMax)} to {GroupName(tab.GroupId)}";
+    private static string Address(Tab tab) => tab.Type == TabType.Internal
+        ? $"HomePort page: {tab.Url ?? tab.LocalUrl}"
+        : tab.Url ?? tab.LocalUrl ?? string.Empty;
+
+    /// <summary>Where "Open in a new window" goes: an http(s) address or a HomePort page, never anything else.</summary>
+    private static string? OpenHref(Tab tab)
+    {
+        var url = tab.Url ?? tab.LocalUrl;
+        return url is null || url.Contains('{', StringComparison.Ordinal) ? null
+            : FrameCheck.IsCheckableUrl(url, out var uri) ? uri.AbsoluteUri
+            : url.StartsWith('/') && !url.StartsWith("//", StringComparison.Ordinal) ? url
+            : null;
+    }
+
+    private static string Count(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 
     internal static string TypeName(TabType type) => type switch
     {
@@ -91,7 +238,7 @@ else
 
     private async Task AddAsync()
     {
-        var tab = await ReadAsync(db => TabRules.NewAsync(db, CancellationToken.None));
+        var tab = await ReadAsync(db => TabRules.NewForEditorAsync(db, CancellationToken.None));
         await OpenDialogAsync(tab, isNew: true);
     }
 
@@ -118,7 +265,8 @@ else
             { d => d.Groups, _groups },
             { d => d.Save, async () => await SaveAsync(tab, isNew) is null },
         };
-        await Dialogs.ShowAsync<TabDialog>(isNew ? "Add tab" : "Edit tab", parameters, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+        await Dialogs.ShowAsync<TabDialog>(isNew ? "Add tab" : $"Edit {tab.Name}", parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true, CloseButton = true });
     }
 
     private Task<AdminError?> SaveAsync(Tab tab, bool isNew) => ChangeAsync(async (db, caller) =>
@@ -168,41 +316,111 @@ else
         AdminAudit.Add(db, caller, Time, "tab.update", AdminAudit.Describe("Tab", existing.Id, existing.Name, ["Enabled"]));
         await db.SaveChangesAsync();
         return null;
-    }, enabled ? $"{tab.Name} is enabled" : $"{tab.Name} is hidden");
+    }, enabled ? $"{tab.Name} is in the menu" : $"{tab.Name} is hidden");
+
+    private Task MakeDefaultAsync(Tab tab) => ChangeAsync(async (db, caller) =>
+    {
+        var existing = await db.Tabs.FindAsync(tab.Id);
+        if (existing is null)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
+        }
+
+        existing.IsDefault = true;
+        await TabRules.ClearOtherDefaultsAsync(db, existing, CancellationToken.None);
+        AdminAudit.Add(db, caller, Time, "tab.update", AdminAudit.Describe("Tab", existing.Id, existing.Name, ["IsDefault"]));
+        await db.SaveChangesAsync();
+        return null;
+    }, $"{tab.Name} opens first");
 
     private async Task DeleteAsync(Tab tab)
     {
-        if (!await ConfirmAsync("Delete tab", $"Delete {tab.Name}? This can't be undone."))
+        if (!await ConfirmAsync("Delete tab", $"Delete {tab.Name}? It disappears from everyone's menu. This can't be undone."))
         {
             return;
         }
 
-        await ChangeAsync(async (db, caller) =>
+        await ChangeInScopeAsync(async (services, caller) =>
         {
+            var db = services.GetRequiredService<HomePortDb>();
             var existing = await db.Tabs.FindAsync(tab.Id);
             if (existing is not null)
             {
                 db.Tabs.Remove(existing);
                 AdminAudit.Add(db, caller, Time, "tab.delete", AdminAudit.Describe("Tab", existing.Id, existing.Name));
                 await db.SaveChangesAsync();
+                await TabFrameHints.ForgetAsync(services.GetRequiredService<SettingsStore>(), existing.Id, CancellationToken.None);
             }
 
             return null;
         }, $"Deleted {tab.Name}");
     }
 
+    /// <summary>Each category's tabs in menu order, so a move can be worked out per category and flattened again.</summary>
+    private Dictionary<string, List<Tab>> TabsByZone() =>
+        Groups().ToDictionary(g => g.Zone, g => _tabs!.Where(t => Zone(t) == g.Zone).ToList());
+
+    private Task MoveAsync(Tab tab, int step)
+    {
+        var zones = TabsByZone();
+        var list = zones[Zone(tab)];
+        var index = list.FindIndex(t => t.Id == tab.Id);
+        var target = index + step;
+        if (index < 0 || target < 0 || target >= list.Count)
+        {
+            return Task.CompletedTask;
+        }
+
+        (list[index], list[target]) = (list[target], list[index]);
+        return SaveOrderAsync(zones, moved: null, newCategoryId: null);
+    }
+
     private async Task OnDroppedAsync(MudItemDropInfo<Tab> drop)
     {
-        if (_tabs is null || drop.Item is null)
+        if (_tabs is null || drop.Item is not { } item || drop.DropzoneIdentifier is not { } targetZone)
         {
             return;
         }
 
-        _tabs.Remove(drop.Item);
-        _tabs.Insert(Math.Clamp(drop.IndexInZone, 0, _tabs.Count), drop.Item);
-        var order = _tabs.Select(t => t.Id).ToList();
+        var zones = TabsByZone();
+        var fromZone = Zone(item);
+        if (!zones.TryGetValue(targetZone, out var target))
+        {
+            return;
+        }
+
+        zones[fromZone].RemoveAll(t => t.Id == item.Id);
+        target.Insert(Math.Clamp(drop.IndexInZone, 0, target.Count), item);
+        int? newCategory = fromZone == targetZone ? null : targetZone == UnsortedZone ? 0 : int.Parse(targetZone, System.Globalization.CultureInfo.InvariantCulture);
+        await SaveOrderAsync(zones, item, newCategory);
+    }
+
+    private async Task SaveOrderAsync(Dictionary<string, List<Tab>> zones, Tab? moved, int? newCategoryId)
+    {
+        var order = Groups().SelectMany(g => zones[g.Zone]).Select(t => t.Id).ToList();
+
+        // Show the new order at once; the reload after saving confirms it.
+        for (var i = 0; i < order.Count; i++)
+        {
+            _tabs!.First(t => t.Id == order[i]).Order = i + 1;
+        }
+
+        if (moved is not null && newCategoryId is { } category)
+        {
+            moved.CategoryId = category;
+        }
+
+        _tabs!.Sort((a, b) => a.Order.CompareTo(b.Order));
+        _container?.Refresh();
+
         await ChangeAsync(async (db, caller) =>
         {
+            if (moved is not null && newCategoryId is { } categoryId && await db.Tabs.FindAsync(moved.Id) is { } existing)
+            {
+                existing.CategoryId = categoryId;
+                AdminAudit.Add(db, caller, Time, "tab.update", AdminAudit.Describe("Tab", existing.Id, existing.Name, ["CategoryId"]));
+            }
+
             await TabRules.ReorderAsync(db, order, CancellationToken.None);
             AdminAudit.Add(db, caller, Time, "tab.reorder", $"{order.Count} tab(s)");
             await db.SaveChangesAsync();

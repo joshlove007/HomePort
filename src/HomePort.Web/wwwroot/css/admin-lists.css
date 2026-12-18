@@ -1,0 +1,351 @@
+/* Dense admin lists (Tabs, Categories, Groups; reusable by any admin list): 48px rows, sticky group headings, one
+   visible action per row and the rest in a kebab menu. Colours come from MudBlazor's palette, which follows the
+   shared light/dark choice (HomePortTheme.cs mirrors app.css). */
+
+.hp-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 4px;
+}
+
+.hp-page-head h1 {
+  flex: 1;
+  margin: 0;
+}
+
+.hp-page-intro {
+  max-width: 72ch;
+  margin: 0 0 16px;
+  color: var(--mud-palette-text-secondary);
+}
+
+.hp-list-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+
+.hp-list-search {
+  flex: 0 1 22rem;
+  min-width: 12rem;
+}
+
+.hp-list-count {
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+}
+
+.hp-list {
+  overflow: clip;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+  background: var(--mud-palette-surface);
+}
+
+/* Column labels above the rows (desktop only). */
+.hp-list-columns {
+  display: grid;
+  grid-template-columns: var(--hp-list-grid);
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--mud-palette-lines-default);
+  color: var(--mud-palette-text-secondary);
+  font-size: .75rem;
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+
+.hp-list-group + .hp-list-group {
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+/* Stays under the header while its rows scroll past. */
+.hp-list-group-head {
+  position: sticky;
+  top: var(--hp-header-height, 64px);
+  z-index: 2;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--mud-palette-lines-default);
+  background: var(--mud-palette-background-gray);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+
+.hp-list-group-head span {
+  color: var(--mud-palette-text-secondary);
+  font-weight: 400;
+}
+
+.hp-list-zone {
+  min-height: 12px;
+}
+
+.hp-list-row {
+  display: grid;
+  grid-template-columns: var(--hp-list-grid);
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 8px 0 12px;
+  border-bottom: 1px solid var(--mud-palette-lines-default);
+  cursor: pointer;
+}
+
+.hp-list-zone > :last-child .hp-list-row,
+.hp-list > .hp-list-row:last-child {
+  border-bottom: 0;
+}
+
+.hp-list-row:hover {
+  background: var(--mud-palette-action-default-hover);
+}
+
+.hp-list-row:focus-within {
+  background: var(--mud-palette-action-default-hover);
+}
+
+.hp-list-row-off .hp-list-title,
+.hp-list-row-off .hp-list-tile {
+  opacity: .6;
+}
+
+.hp-list-handle {
+  display: inline-flex;
+  color: var(--mud-palette-text-secondary);
+  cursor: grab;
+}
+
+.hp-list-searching .hp-list-handle {
+  visibility: hidden;
+}
+
+/* App logos on the neutral tile, as in the portal, so dark and monochrome logos stay visible. */
+.hp-list-tile {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--hp-icon-tile-border);
+  border-radius: 8px;
+  background: var(--hp-icon-tile);
+}
+
+.hp-list-tile .hp-glyph {
+  color: #0f172a;
+}
+
+.hp-list-tile-plain {
+  border: 0;
+  background: transparent;
+  color: var(--mud-palette-text-secondary);
+}
+
+.hp-list-main {
+  min-width: 0;
+}
+
+/* The name is a real button, so the row is reachable by keyboard; the row handles the click. */
+.hp-list-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--mud-palette-text-primary);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hp-list-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-list-title:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
+}
+
+/* One line, cut with an ellipsis (the full text is in the title tooltip); never broken mid-word. */
+.hp-list-sub {
+  overflow: hidden;
+  color: var(--mud-palette-text-secondary);
+  font-size: .75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-list-sub-mobile {
+  display: none;
+}
+
+.hp-list-col {
+  overflow: hidden;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-list-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.hp-chip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--mud-palette-lines-inputs);
+  border-radius: 999px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .6875rem;
+  font-weight: 600;
+}
+
+.hp-chip-primary {
+  border-color: transparent;
+  background: rgba(var(--mud-palette-primary-rgb), .12);
+  color: var(--mud-palette-primary);
+}
+
+/* Delete stays grey in the menu until it's pointed at; the confirm dialog says what it does. */
+.hp-menu-danger,
+.hp-menu-danger .mud-icon-root {
+  color: var(--mud-palette-text-secondary);
+}
+
+.hp-menu-danger:hover,
+.hp-menu-danger:focus-visible,
+.hp-menu-danger:hover .mud-icon-root,
+.hp-menu-danger:focus-visible .mud-icon-root {
+  color: var(--mud-palette-error);
+}
+
+.hp-list-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 40px 16px;
+  color: var(--mud-palette-text-secondary);
+  text-align: center;
+}
+
+.hp-list-empty .mud-icon-root {
+  width: 48px;
+  height: 48px;
+}
+
+.hp-list-skeleton {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 48px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+/* Tab editor sections. */
+.hp-dialog-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.hp-dialog-section-title {
+  margin: 0 0 8px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .75rem;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.hp-dialog-advanced .mud-expand-panel {
+  border-radius: 12px;
+}
+
+.hp-frame-check {
+  margin-top: 4px;
+}
+
+/* Tabs: handle, logo, name and address, opens, who sees it, switch, menu. */
+.hp-tab-list {
+  --hp-list-grid: 20px 32px minmax(0, 1fr) 8.5rem 11rem 52px 40px;
+}
+
+.hp-category-list {
+  --hp-list-grid: 20px 32px minmax(0, 1fr) 7rem 40px;
+}
+
+.hp-group-list {
+  --hp-list-grid: 32px minmax(0, 1fr) 7rem 7rem 40px;
+}
+
+@media (max-width: 959.98px) {
+  .hp-tab-list {
+    --hp-list-grid: 20px 32px minmax(0, 1fr) 8.5rem 52px 40px;
+  }
+
+  .hp-tab-list .hp-col-who {
+    display: none;
+  }
+}
+
+/* Phones: two lines per row (name, then category and how it opens), no columns, no drag handle. */
+@media (max-width: 599.98px) {
+  .hp-tab-list {
+    --hp-list-grid: 32px minmax(0, 1fr) 52px 40px;
+  }
+
+  .hp-category-list {
+    --hp-list-grid: 32px minmax(0, 1fr) 40px;
+  }
+
+  .hp-group-list {
+    --hp-list-grid: 32px minmax(0, 1fr) 40px;
+  }
+
+  .hp-list-columns,
+  .hp-list-handle,
+  .hp-list-row .hp-list-col {
+    display: none;
+  }
+
+  .hp-list-row {
+    min-height: 56px;
+    gap: 10px;
+  }
+
+  .hp-list-sub-desktop {
+    display: none;
+  }
+
+  .hp-list-sub-mobile {
+    display: block;
+  }
+
+  .hp-list-search {
+    flex-basis: 100%;
+  }
+}

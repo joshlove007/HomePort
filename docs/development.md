@@ -121,6 +121,22 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
   (`Users/Sessions/`). Session ids never reach the browser: pages name a session by `SessionConsole.Handle(id)` and
   only match it against the owner's own sessions.
 
+### Group labels
+
+The UI never shows group numbers ("Group 998", "User (4)", "level 4"). `Components/Admin/GroupLabels.cs` turns them
+into words; pass the `Group` rows the page read (any order):
+
+| Call | Gives | Use for |
+| --- | --- | --- |
+| `GroupLabels.Name(id, groups)` | `User`, `Guest`, `Anyone signed in` (998), `Removed group` | the group someone is in |
+| `GroupLabels.Describe(id, groups)` | `Users`, `Guests`, `Family` | the people in one group |
+| `GroupLabels.AndAbove(level, groups)` | `Admins only`, `Users and above`, `Anyone signed in`, `Everyone` | a single "level N" threshold (widgets, OIDC defaults) |
+| `GroupLabels.DescribeRange(groupId, groupIdMax, groups)` | `Users and above`, `Super Users to Users`, `Guests only`, `Nobody` | a tab's two columns |
+| `GroupLabels.Choices(groups)` | `(id, label)` per group but Guest "and above", then 998 and 999 | a "Who can see it" select |
+
+Only role words are made plural (`User` → `Users`, `Co-Admin` → `Co-Admins`); a custom name like `Family` or `Staff` is
+used as typed. A level that no longer has a group counts as the next group up ("Users and above" for a deleted 5).
+
 ### Sign-in hooks
 
 Sign-in methods and the things that happen around a sign-in (OIDC buttons, SSO cookies for Jellyfin/Seerr/Plex,
@@ -213,6 +229,31 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   The `portal` section's `navigationStyle` (`sidebar`, the default, or `launcher`: no sidebar, content full width) is
   the default, set on *Admin > Portal > Menu*; signed-in people can pick their own on `/account`, stored in their own
   section `portal.user.<id>` (`UserPortalSettings`). `PortalNavigation.Resolve` decides; guests get the default.
+- Admin lists (`wwwroot/css/admin-lists.css`, loaded by AdminLayout; Tabs, Categories and Groups use it, and any
+  admin list can): `.hp-page-head` + `.hp-page-intro`, a `.hp-list-toolbar` with a search box, then `.hp-list` of
+  48px `.hp-list-row`s laid out by a `--hp-list-grid` the page sets (`.hp-tab-list` and friends), sticky
+  `.hp-list-group-head`s, a logo on `.hp-list-tile`, the name as a `button.hp-list-title` (row click = edit, the button
+  makes it keyboard reachable), one line of `.hp-list-sub` cut with an ellipsis (full text in `title`), at most one
+  visible action (a switch), everything else in a kebab `MudMenu` with Delete last as `.hp-menu-danger` (grey until
+  pointed at, always confirmed). Below 600px rows drop the columns and show `.hp-list-sub-mobile` instead.
+- The tab editor (`Components/Admin/TabDialog.razor`) has Basics, Who sees it and Advanced; fields only say what's
+  missing once typed in and left, or on Add/Save. New tabs from the admin page start enabled
+  (`TabRules.NewForEditorAsync`; the compat routes keep the spec's disabled default). `/admin/tabs?edit=<id>` opens a
+  tab's editor (the portal's "Edit tab" link). Its "Check if this app can be shown inside HomePort" button runs
+  `Tabs/FrameCheck.cs`, also at `POST /api/tabs/frame-check` (JSON `{"url": "...", "tabId": 12}`, Co-Admin and up):
+  one GET of the address, headers only, within 5 seconds, no cookies or proxy, redirects followed only on the same
+  host (at most 3), and the connection refuses loopback, link-local (169.254.169.254 included), multicast and cloud
+  metadata addresses (private LAN addresses are fine). It reads `X-Frame-Options` and CSP `frame-ancestors` against
+  HomePort's origin, and an http:// app under an https:// portal is blocked as mixed content.
+- When a check finds a saved tab can't be framed, `Tabs/TabFrameHints.cs` keeps it in the settings section
+  `tabs.frameHints` (tab id → a short hash of the `Url` checked; a passing check removes it, one that couldn't tell
+  leaves it). The portal reads it with `var hints = await TabFrameHints.LoadAsync(settings, ct)` once per page and
+  `hints.IsBlocked(tab)` per tab, which is false as soon as the tab's `Url` changes; it sets
+  `data-frame-hint="blocked"` on that tab's pane.
+- The icon picker (`Components/Admin/IconPicker.razor`) is one control: a preview tile, one search over app logos and
+  icon fonts, Upload and an "Image address" field. Logo names come from `Icons/DashboardIcons/dashboard-icons.txt`
+  (homarr-labs/dashboard-icons, names only; `update-dashboard-icons.py` next to it refreshes them); leaving a tab's
+  name with no icon picks the logo of the same name (`DashboardIcons.Suggest`).
 
 ### Header
 
@@ -263,7 +304,7 @@ publish):
 - The name lists are `Icons/Fonts/<set>.txt` (embedded in the app). `Icons/Fonts/update-icon-fonts.py` downloads the
   pinned releases (checked by SHA-256) and regenerates the fonts and the lists; bump the versions and hashes there and
   the notices in `THIRD-PARTY-NOTICES.txt` together.
-- The admin icon picker searches the lists (`IconFonts.Search`) next to dashboard-icons names and uploads.
+- The admin icon picker searches the lists (`IconFonts.Search`) together with dashboard-icons names (`DashboardIcons.Search`), next to uploads.
 
 ### Organizr-compatible routes
 
