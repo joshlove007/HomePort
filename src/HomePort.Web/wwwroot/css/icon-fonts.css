@@ -1,0 +1,108 @@
+/* Icon fonts for icon references such as fontawesome::cog (Icons/IconFonts.cs). The page carries the glyph itself;
+   these rules only pick the font, so a browser downloads a font the first time a page shows one of its icons.
+   Font Awesome Free 7.3.1 by Fonticons, Inc. (fonts SIL OFL 1.1, icons CC BY 4.0), Material Design Icons 7.4.47 by
+   Pictogrammers (Apache-2.0), Simple Line Icons 2.5.5 by Sabbir Ahmed (MIT), Themify Icons by Themify (SIL OFL 1.1),
+   Weather Icons 2.0.10 by Erik Flowers and Lukas Bischoff (SIL OFL 1.1). See THIRD-PARTY-NOTICES.txt. */
+
+@font-face {
+  font-family: "HomePort FA Solid";
+  src: url("../fonts/icons/fa-solid-900.woff2") format("woff2");
+  font-weight: 900;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "HomePort FA Regular";
+  src: url("../fonts/icons/fa-regular-400.woff2") format("woff2");
+  font-display: block;
+}
+
+@font-face {
+  font-family: "HomePort FA Brands";
+  src: url("../fonts/icons/fa-brands-400.woff2") format("woff2");
+  font-display: block;
+}
+
+@font-face {
+  font-family: "HomePort MDI";
+  src: url("../fonts/icons/materialdesignicons-webfont.woff2") format("woff2");
+  font-display: block;
+}
+
+@font-face {
+  font-family: "HomePort Simple Line";
+  src: url("../fonts/icons/Simple-Line-Icons.woff2") format("woff2");
+  font-display: block;
+}
+
+@font-face {
+  font-family: "HomePort Themify";
+  src: url("../fonts/icons/themify.woff") format("woff");
+  font-display: block;
+}
+
+@font-face {
+  font-family: "HomePort Weather";
+  src: url("../fonts/icons/weathericons-regular-webfont.woff2") format("woff2");
+  font-display: block;
+}
+
+/* Same box as image icons (.hp-icon, 20px); the glyph takes the text colour, so it follows light and dark. The scale
+   evens out how much of its em box each font's icons fill (about 16px of ink in the 20px box). */
+.hp-glyph {
+  --hp-glyph-box: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--hp-glyph-box);
+  height: var(--hp-glyph-box);
+  flex-shrink: 0;
+  overflow: hidden;
+  color: inherit;
+  font-size: calc(var(--hp-glyph-box) * var(--hp-glyph-scale, .9));
+  font-style: normal;
+  font-weight: 400;
+  font-variant: normal;
+  line-height: 1;
+  letter-spacing: 0;
+  text-transform: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.hp-glyph-fas { font-family: "HomePort FA Solid"; font-weight: 900; --hp-glyph-scale: .8; }
+.hp-glyph-far { font-family: "HomePort FA Regular"; --hp-glyph-scale: .8; }
+.hp-glyph-fab { font-family: "HomePort FA Brands"; --hp-glyph-scale: .9; }
+.hp-glyph-mdi { font-family: "HomePort MDI"; --hp-glyph-scale: 1; }
+.hp-glyph-sli { font-family: "HomePort Simple Line"; --hp-glyph-scale: .8; }
+.hp-glyph-ti { font-family: "HomePort Themify"; --hp-glyph-scale: .85; }
+.hp-glyph-wi { font-family: "HomePort Weather"; --hp-glyph-scale: .7; }
+
+/* Larger preview and the search results of the admin icon picker (Components/Admin/IconPicker.razor). */
+.hp-icon.hp-icon-preview {
+  width: 40px;
+  height: 40px;
+}
+
+.hp-glyph.hp-icon-preview {
+  --hp-glyph-box: 40px;
+}
+
+.hp-icon-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 14rem;
+  overflow-y: auto;
+  padding: 2px;
+}
+
+.mud-button-root.hp-icon-choice {
+  min-width: 0;
+  padding: 6px;
+}
+
+/* Bookmark tiles put icons on a light badge whatever the tile's colours (css/bookmarks.css). */
+.hp-bookmark .hp-glyph {
+  color: #0f172a;
+}
