@@ -18,8 +18,8 @@ internal static partial class QBittorrentCompat
 
     public static void Map(RouteGroupBuilder api)
     {
-        api.MapGet("/homepage/qbittorrent/queue", GetQueueAsync);
-        api.MapPost("/test/qbittorrent", TestAsync).RequireCompatGroup(GroupLevels.CoAdmin).RequireCompatFormKey();
+        api.MapGet("/homepage/qbittorrent/queue", GetQueueAsync).WithWidgetErrors(QBittorrentWidget.TypeId);
+        api.MapPost("/test/qbittorrent", TestAsync).RequireCompatGroup(GroupLevels.CoAdmin).RequireCompatFormKey().WithWidgetErrors(QBittorrentWidget.TypeId);
     }
 
     /// <summary>
