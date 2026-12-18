@@ -164,10 +164,26 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     {
         await UseLdapAsync(LdapSettings.Both);
         _fixture.Ldap.Accounts["newcomer@corp.test"] = "Dir-pass-1";
+        Task<HttpResponseMessage> SignInAsync() =>
+            SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "newcomer"), ("password", "Dir-pass-1"));
 
-        var responses = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ =>
-            SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "newcomer"), ("password", "Dir-pass-1"))));
+        // The first sign-in looks the name up (no account yet), and while its directory bind is in flight three more race
+        // each other to create the account and its link; only then does the first one carry on. That's the interleaving
+        // that used to refuse the first one, so it happens every run rather than now and then.
+        HttpResponseMessage[] racers = [];
+        var first = 0;
+        _fixture.Ldap.DuringBind = async () =>
+        {
+            if (Interlocked.Exchange(ref first, 1) == 0)
+            {
+                racers = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => SignInAsync()));
+            }
+        };
 
+        var firstResponse = await SignInAsync();
+        HttpResponseMessage[] responses = [firstResponse, .. racers];
+
+        Assert.Equal(4, responses.Length);
         Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
         var users = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.Where(u => u.Username == "newcomer").Select(u => u.Id).ToListAsync(Cancel));
         var userId = Assert.Single(users);
