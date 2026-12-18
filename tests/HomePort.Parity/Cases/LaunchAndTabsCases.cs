@@ -118,8 +118,14 @@ public sealed class LaunchAndTabsCases(ParityEnvironment env)
         var request = ParityRequest.Put("/api/v2/tabs") with { WithApiKey = true, Json = $$"""[{"id":{{TabId("Archive")}},"order":9}]""" };
 
         var result = await env.AssertSameAsync(request);
+        var listed = await env.SendAsync(ParityRequest.Get("/api/v2/tabs") with { WithApiKey = true });
 
         Assert.Equal("Tab Order updated", result.HomePort.Value("response.message"));
+        foreach (var snapshot in new[] { listed.HomePort, listed.Baseline })
+        {
+            var archive = Assert.IsType<JsonArray>(snapshot.Node("response.data.tabs")).Single(t => t?["name"]?.ToString() == "Archive");
+            Assert.True(archive?["order"]?.ToString() == "9", $"{snapshot.Target}: Archive's order is {archive?["order"]}, expected 9.");
+        }
     }
 
     [ParityFact]

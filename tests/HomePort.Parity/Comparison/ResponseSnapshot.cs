@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 namespace HomePort.Parity;
 
 /// <summary>What one target answered: status, headers, cookies and the JSON body (if it was JSON).</summary>
-public sealed class ResponseSnapshot
+public sealed record ResponseSnapshot
 {
     public required string Target { get; init; }
 

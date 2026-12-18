@@ -54,6 +54,53 @@ public sealed class ParityComparerTests
     }
 
     [Fact]
+    public void Homeport_exposing_a_secret_field_or_hash_fails_even_with_the_divergence()
+    {
+        var baseline = Snapshot(200, """{"response":{"result":"success","message":null,"data":[{"username":"alice","password":"$2y$10$x"}]}}""");
+        var homePort = Snapshot(200, """{"response":{"result":"success","message":null,"data":[{"username":"alice","password":"$2y$10$x","note":"AQAAAAIAAYagAAAAEJ"}]}}""");
+
+        var differences = ParityComparer.Compare(baseline, homePort, new() { Divergences = [KnownDivergences.NoSecretsInApi] });
+
+        Assert.Contains("$.response.data[0].password: HomePort must never return this field (auth-and-sso.md §9.2)", differences);
+        Assert.Contains("$.response.data[0].note: HomePort returned what looks like a password hash or 2FA secret (auth-and-sso.md §9.2)", differences);
+    }
+
+    [Fact]
+    public void Allowed_status_skips_the_body_when_both_sides_answer_it_but_still_compares_cookies()
+    {
+        var baseline = Snapshot(401, """{"response":{"result":"error","message":"Not authorized for current Route: /api/v2/tabs","data":null}}""");
+        var homePort = Snapshot(401, null, "lockout=1; path=/") with { Body = "CSRF check failed", MediaType = "text/plain" };
+        var rules = new ParityRules { Divergences = [KnownDivergences.CsrfInsteadOfFormKey] };
+
+        Assert.NotEmpty(ParityComparer.Compare(baseline, homePort with { Cookies = [] }, ParityRules.Default));
+        Assert.Empty(ParityComparer.Compare(baseline, homePort with { Cookies = [] }, rules));
+        Assert.Equal(
+            ["cookie lockout: HomePort sent (domain=none, path=/, httponly=False, secure=False, samesite=none, lifetime=session), baseline didn't"],
+            ParityComparer.Compare(baseline, homePort, rules));
+    }
+
+    [Fact]
+    public void Strings_match_strings_whatever_they_hold_and_only_number_like_values_cross_kinds()
+    {
+        var baseline = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"uid":"12345","id":"7","name":"abc"}}}""");
+        var homePort = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"uid":"a1b2c","id":7,"name":5}}}""");
+
+        Assert.Equal(["$.response.data.name: string vs number"], ParityComparer.Compare(baseline, homePort, ParityRules.Default));
+    }
+
+    [Fact]
+    public void Owner_label_needs_the_same_process_id_and_start_time()
+    {
+        var owner = Docker.CurrentOwner;
+        var pid = owner.Split(':')[0];
+
+        Assert.True(Docker.IsOwnerAlive(owner));
+        Assert.False(Docker.IsOwnerAlive($"{pid}:1"));
+        Assert.False(Docker.IsOwnerAlive($"{int.MaxValue}:1"));
+        Assert.True(Docker.IsOwnerAlive("not-a-label"));
+    }
+
+    [Fact]
     public void Organizr_cookie_pair_matches_one_hardened_cookie_only_with_the_divergence()
     {
         var baseline = Snapshot(200, null,

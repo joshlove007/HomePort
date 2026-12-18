@@ -32,8 +32,8 @@ The first run builds the fork image (a minute or two); later runs reuse it and t
 
 ## What a run does
 
-1. **Removes leftovers** from earlier runs that were killed: containers labelled `homeport.parity` whose test process
-   no longer exists. Nothing else is touched.
+1. **Removes leftovers** from earlier runs that were killed: containers labelled `homeport.parity` whose owner (test process id
+   and start time, so a reused id doesn't count) no longer runs. Nothing else is touched.
 2. **Starts two Organizr containers**, published on `127.0.0.1` only, on a port Docker picks (the harness refuses 8091,
    Josh's dev container, and never talks to the NAS):
    - **Fork**: Josh's fork at the commit the spec pins, `2853c1385ac6cc0532756faa0af5b47e34636866`. The fork has no
@@ -80,8 +80,12 @@ Groups 0-4 and 999 plus `Family` (5). Categories `Unsorted` (0) and `Streaming` 
   are in the spec, so they are compared by default.
 - **JSON shape**: the same property names with the same kind of value, recursively. Values aren't compared (ids,
   times, tokens differ) except the paths a case lists in `SameValues`. JSON `null` matches anything. Arrays compare
-  their first elements. Numbers, numeric strings and booleans are one kind, because Organizr returns 0/1 columns as
-  stored ([spec/api/tabs.md](spec/api/tabs.md), "Value encoding notes").
+  their first elements. Values of the same JSON kind always match (two strings, whatever they hold); across kinds,
+  numbers, numeric strings and booleans are compatible, because Organizr returns 0/1 columns as stored
+  ([spec/api/tabs.md](spec/api/tabs.md), "Value encoding notes").
+- **Secrets**: HomePort's body must never hold a password, plex_token or similar field, a bcrypt or ASP.NET Core
+  Identity hash, or a `google::` 2FA secret, anywhere. This is checked on every comparison; no divergence relaxes it
+  (`§9.2` only lets the *baseline* have those fields).
 - **Headers** a case lists in `SameHeaders` (for example `X-Organizr-User`), by value.
 - **Cookies**: names, and for each name the distinct variants: set or deleted, domain (the request's own host counts as
   "request host"), path, `HttpOnly`, `Secure`, `SameSite`, and lifetime to within five minutes. Organizr sends each
@@ -110,7 +114,7 @@ Cases opt into these:
 | --- | --- | --- |
 | `§9.1` ... `§9.10` | auth-and-sso.md §9 | One entry per deliberate security divergence. `§9.2` lets HomePort leave out `password` and `plex_token`; `§9.10` lets it mark `organizr_token_<uuid>` HttpOnly/Secure/SameSite where Organizr doesn't. The others relax nothing: the case asserts HomePort's documented behaviour itself. |
 | `status-host-details` | api/misc.md | HomePort may leave out `php`, `php_user`, `userConfigPath`. |
-| `csrf-instead-of-form-key` | api/index.md FK column, §E #30 | HomePort may answer 401 or 403; the body isn't compared then. |
+| `csrf-instead-of-form-key` | api/index.md FK column, §E #30 | HomePort may answer 401 or 403; the body isn't compared then (even when Organizr also answers 401), cookies still are. |
 | `masked-config-secrets` | api/settings.md, §E #43 | HomePort returns `***Secure***` instead of ciphertext. |
 
 Add a divergence to `KnownDivergences` (with its spec section) rather than relaxing a single case.

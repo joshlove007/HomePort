@@ -19,15 +19,19 @@ public static class ParityComparer
         var divergences = rules.Divergences.Concat(KnownDivergences.Always).ToList();
         var differences = new List<string>();
 
+        // Never allowed, whatever the baseline sends and whatever divergence applies (auth-and-sso.md §9.2).
+        FindSecrets(homePort.Json, "$", differences);
+
+        if (divergences.Any(d => d.HomePortStatuses.Contains(homePort.Status)))
+        {
+            // A documented answer of HomePort's own (even when the baseline happens to use the same status): its body
+            // follows HomePort's rules, so only cookies are still compared.
+            CompareCookies(baseline, homePort, divergences, differences);
+            return differences;
+        }
+
         if (baseline.Status != homePort.Status)
         {
-            if (divergences.Any(d => d.HomePortStatuses.Contains(homePort.Status)))
-            {
-                // A documented different answer: the body belongs to that answer, so only cookies are still compared.
-                CompareCookies(baseline, homePort, divergences, differences);
-                return differences;
-            }
-
             differences.Add($"status: {baseline.Status} vs {homePort.Status}");
         }
 
@@ -85,8 +89,9 @@ public static class ParityComparer
 
     /// <summary>
     /// Same property names and value kinds. JSON null matches anything (volatile and nullable values). Arrays compare
-    /// their first elements when both have one. Numbers, numeric strings and booleans count as one kind, because Organizr
-    /// returns 0/1 columns as stored (api/tabs.md, "Value encoding notes").
+    /// their first elements when both have one. Values of the same JSON kind always match; across kinds, numbers, numeric
+    /// strings and booleans are compatible, because Organizr returns 0/1 columns as stored (api/tabs.md, "Value encoding
+    /// notes").
     /// </summary>
     internal static void CompareShape(JsonNode? baseline, JsonNode? homePort, string path, HashSet<string> ignored, List<string> differences)
     {
@@ -96,7 +101,7 @@ public static class ParityComparer
         }
 
         var (baselineKind, homePortKind) = (KindOf(baseline), KindOf(homePort));
-        if (baselineKind != homePortKind)
+        if (baselineKind != homePortKind && !(IsNumberLike(baseline) && IsNumberLike(homePort)))
         {
             differences.Add($"{path}: {baselineKind} vs {homePortKind}");
             return;
@@ -137,12 +142,55 @@ public static class ParityComparer
     internal static bool SameValue(JsonNode? baseline, JsonNode? homePort) =>
         JsonNode.DeepEquals(baseline, homePort) || (Scalar(baseline) is { } a && a == Scalar(homePort));
 
+    /// <summary>Reports every secret field or password-hash-looking value HomePort put anywhere in its body.</summary>
+    internal static void FindSecrets(JsonNode? node, string path, List<string> differences)
+    {
+        switch (node)
+        {
+            case JsonObject obj:
+                foreach (var (name, value) in obj)
+                {
+                    if (KnownDivergences.SecretFields.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        differences.Add($"{path}.{name}: HomePort must never return this field (auth-and-sso.md §9.2)");
+                    }
+                    else
+                    {
+                        FindSecrets(value, $"{path}.{name}", differences);
+                    }
+                }
+
+                break;
+            case JsonArray array:
+                for (var i = 0; i < array.Count; i++)
+                {
+                    FindSecrets(array[i], $"{path}[{i}]", differences);
+                }
+
+                break;
+            case JsonValue value when value.GetValueKind() == JsonValueKind.String
+                && KnownDivergences.SecretValuePrefixes.Any(p => value.GetValue<string>().StartsWith(p, StringComparison.Ordinal)):
+                differences.Add($"{path}: HomePort returned what looks like a password hash or 2FA secret (auth-and-sso.md §9.2)");
+                break;
+            default:
+                break;
+        }
+    }
+
     private static string KindOf(JsonNode node) => node.GetValueKind() switch
     {
         JsonValueKind.Object => "object",
         JsonValueKind.Array => "array",
-        JsonValueKind.String when !double.TryParse(node.GetValue<string>(), NumberStyles.Float, CultureInfo.InvariantCulture, out _) => "string",
-        _ => "scalar",
+        JsonValueKind.String => "string",
+        JsonValueKind.True or JsonValueKind.False => "boolean",
+        _ => "number",
+    };
+
+    private static bool IsNumberLike(JsonNode node) => node.GetValueKind() switch
+    {
+        JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False => true,
+        JsonValueKind.String => double.TryParse(node.GetValue<string>(), NumberStyles.Float, CultureInfo.InvariantCulture, out _),
+        _ => false,
     };
 
     // 1, "1" and true are the same value; so are 0, "0" and false.

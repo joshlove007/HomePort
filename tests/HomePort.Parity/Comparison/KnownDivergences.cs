@@ -28,9 +28,23 @@ public static class KnownDivergences
     public static Divergence VerifiedSignatures { get; } = new(
         "§9.1", "auth-and-sso.md §9.1", "HomePort verifies JWT signatures and OIDC ID tokens; a forged token is a guest, never a user.");
 
+    /// <summary>
+    /// Organizr returns these (user rows); HomePort leaves them out. The baseline side may have them; on HomePort's side
+    /// the comparer rejects any of <see cref="SecretFields"/> anywhere in the body, with or without this divergence.
+    /// </summary>
     public static Divergence NoSecretsInApi { get; } = new(
         "§9.2", "auth-and-sso.md §9.2, api/users-groups.md", "Password hashes, Plex tokens and 2FA secrets never leave HomePort.")
     { IgnoredFields = ["password", "plex_token"] };
+
+    /// <summary>Property names HomePort must never send (compared ignoring case). The user's own session token is allowed.</summary>
+    public static IReadOnlyList<string> SecretFields { get; } =
+        ["password", "password_hash", "passwordHash", "plex_token", "plexToken", "tfa_secret", "totp_secret"];
+
+    /// <summary>
+    /// String values HomePort must never send: bcrypt hashes, ASP.NET Core Identity v3 hashes and Organizr's
+    /// <c>google::&lt;secret&gt;</c> 2FA form.
+    /// </summary>
+    public static IReadOnlyList<string> SecretValuePrefixes { get; } = ["$2a$", "$2b$", "$2y$", "AQAAAAE", "AQAAAAI", "google::"];
 
     public static Divergence TrustedProxiesOnly { get; } = new(
         "§9.3", "auth-and-sso.md §9.3", "X-Forwarded-* only counts from trusted proxies. The harness calls HomePort from loopback, which is trusted.");
