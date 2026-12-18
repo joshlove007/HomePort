@@ -329,6 +329,43 @@ public sealed class OidcAdminActionsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_re_import_doesnt_undo_a_removed_link()
+    {
+        using var organizr = new OrganizrFixture();
+        await ImportAsync(organizr);
+        await _test.ConfigureAsync();
+        // Organizr's alice (id 2) matches the provider's alice by name and email, so her first sign-in links automatically.
+        using (var first = await _test.SignInAsync(_test.Client()))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+        }
+
+        Assert.True(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(l => l.UserId == 2 && l.Provider == "keycloak", Ct)));
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        Assert.Null(await HomePort.Web.Components.Admin.AdminPage.RunAsCallerAsync(_test.Scopes, admin, TimeProvider.System, async (services, current) =>
+            (await HomePort.Web.Users.UserSignIns.RemoveLinksAsync(services, current, 2, null, Ct)).Error));
+
+        await ImportAsync(organizr);
+        await _test.ConfigureAsync();
+        using (var again = await _test.SignInAsync(_test.Client()))
+        {
+            Assert.NotEqual(HttpStatusCode.Redirect, again.StatusCode);
+        }
+
+        Assert.Single(_test.SignIns);
+        Assert.False((await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == 2, Ct))).IdentifiersTrusted);
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(l => l.UserId == 2 && l.Provider == "keycloak", Ct)));
+    }
+
+    private async Task ImportAsync(OrganizrFixture organizr)
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var importer = ActivatorUtilities.CreateInstance<HomePort.Import.OrganizrImport>(scope.ServiceProvider);
+        var dataPath = scope.ServiceProvider.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>().ResolvedDataPath;
+        await importer.ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, dataPath, null, Ct);
+    }
+
+    [Fact]
     public async Task Co_admins_get_a_read_only_provider_page_without_subjects()
     {
         await _test.ConfigureAsync();

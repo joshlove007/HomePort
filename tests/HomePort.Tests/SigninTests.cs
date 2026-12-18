@@ -624,6 +624,21 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task A_malformed_totp_secret_falls_back_to_recovery_codes()
+    {
+        await UseSettingsAsync();
+        var user = await AddTwoFactorUserAsync("malformed-2fa", "not base32: 0189!", ["mmmmm-nnnnn"]);
+
+        using var totp = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "malformed-2fa"), ("password", "Correct-horse-1"), ("tfaCode", "123456"));
+        using var recovered = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "malformed-2fa"), ("password", "Correct-horse-1"), ("tfaCode", "mmmmm-nnnnn"));
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, totp.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+        Assert.Contains(_fixture.Factory.Logs.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains($"User {user.Id} has two-factor sign-in but its TOTP secret isn't valid base32", StringComparison.Ordinal));
+        Assert.DoesNotContain(_fixture.Factory.Logs.Entries, e => e.Message.Contains("not base32", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_late_confirmation_asks_to_start_again_instead_of_failing()
     {
         await UseSettingsAsync();

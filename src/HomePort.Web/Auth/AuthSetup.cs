@@ -61,6 +61,8 @@ internal static class AuthSetup
         builder.Services.AddSingleton<IAuthorizationHandler, GroupRequirementHandler>();
         builder.Services.AddScoped<AuthenticationStateProvider, SessionRevalidation>();
         builder.Services.AddCascadingAuthenticationState();
+        builder.Services.AddSingleton<SessionTouches>();
+        builder.Services.AddHostedService(services => services.GetRequiredService<SessionTouches>());
     }
 
     /// <summary>

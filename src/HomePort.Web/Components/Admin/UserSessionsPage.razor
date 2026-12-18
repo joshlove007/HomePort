@@ -20,7 +20,7 @@
     }
 </MudStack>
 
-@if (_loaded && _user is null)
+@if (Loaded && _user is null)
 {
     <MudAlert Severity="Severity.Warning">User was not found.</MudAlert>
 }
@@ -33,7 +33,7 @@ else
         </MudAlert>
     }
 
-    <MudTable T="SessionRow" Items="_sessions" Loading="!_loaded" Hover="true" Outlined="true" Elevation="0" Dense="true">
+    <MudTable T="SessionRow" Items="_sessions" Loading="!Loaded" Hover="true" Outlined="true" Elevation="0" Dense="true">
         <HeaderContent>
             <MudTh>Device</MudTh>
             <MudTh>Network</MudTh>
@@ -78,15 +78,15 @@ else
     private User? _user;
     private List<SessionRow> _sessions = [];
     private bool _canRevoke;
-    private bool _loaded;
-    private int? _loadedFor;
+    private readonly UserPageLoads _loads = new();
 
-    // The same page instance is reused when only the id in the address changes, so load again for the new user.
+    private bool Loaded => _loads.LoadedFor == UserId;
+
+    // The same page instance is reused when only the id in the address changes, even during the first load.
     protected override async Task OnParametersSetAsync()
     {
-        if (_loadedFor is { } loaded && loaded != UserId)
+        if (_loads.NeedsLoad(UserId))
         {
-            _loaded = false;
             await LoadAsync();
         }
     }
@@ -94,22 +94,30 @@ else
     private protected override async Task LoadAsync()
     {
         var userId = UserId;
-        var (user, sessions) = await ReadAsync(async db =>
+        _loads.Started(userId);
+        (User? User, List<SessionRow> Sessions) loaded;
+        try
         {
-            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
-            var sessions = user is null ? [] : await SessionConsole.ListAsync(db, user.Id, Caller.SessionId, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
-            return (user, sessions);
-        });
+            loaded = await ReadAsync(async db =>
+            {
+                var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
+                var sessions = user is null ? [] : await SessionConsole.ListAsync(db, user.Id, Caller.SessionId, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
+                return (user, sessions);
+            });
+        }
+        finally
+        {
+            _loads.Ended(userId);
+        }
 
-        // A newer load for another user started meanwhile; it shows that user instead.
-        if (userId != UserId)
+        // The address names another user by now; that user's own load shows them.
+        if (!_loads.Accept(userId, UserId))
         {
             return;
         }
 
-        (_user, _sessions, _loadedFor) = (user, sessions, userId);
+        (_user, _sessions) = loaded;
         _canRevoke = _user is not null && SessionConsole.CheckCanRevoke(Caller, _user) is null;
-        _loaded = true;
     }
 
     // Actions name the user the page shows (and whose sessions it listed), never the address's id directly.

@@ -88,3 +88,15 @@ Plex under HomePort's origin and trust the apps on the shared domain.
 | `mpt` lasts `rememberMeDays`. | `mpt` expires with the HomePort session. | The token shouldn't outlive the sign-in it belongs to. |
 | `mpt` always on the parent domain and the host. | Host-only unless `HomePort__CookieDomain` is set. | Same rule as every cookie HomePort shares (spec §9 item 10). |
 | `users.plex_token` updated at each Plex sign-in. | Changed only by linking, unlinking or an import. | There is no Plex sign-in to read it from. |
+
+## Seerr with a linked Plex account
+
+When Seerr SSO is on, Seerr uses Plex (its public settings say `mediaServerType` 1 and `initialized` true) and the
+sign-in setting is `auto` or `local`, someone with a linked Plex token is signed in to Seerr with Seerr's Plex sign-in
+(`POST /api/v1/auth/plex` with `{"authToken": <their token>}`, spec §7.3), whichever way they signed in to HomePort:
+password, LDAP or OpenID Connect. Seerr checks the token with plex.tv itself. If Seerr refuses it, the fallback account
+is used when one is set. People without a linked token get the password sign-in as before.
+
+The token goes only to the Seerr URL the admin configured, from HomePort's server, never to the browser. HomePort doesn't
+send it to a Seerr that hasn't finished its setup, because Seerr makes the first person who signs in with Plex there its
+admin.

@@ -1,18 +1,21 @@
 using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.Jellyfin;
+using HomePort.Integrations.PlexTv;
 using HomePort.Integrations.Seerr;
 using HomePort.Web.Auth;
 using HomePort.Web.Sso.Jellyfin;
+using HomePort.Web.Sso.Plex;
 
 namespace HomePort.Web.Sso.Seerr;
 
 /// <summary>
 /// Signs people in to Seerr (or Overseerr) when they sign in to HomePort and re-issues Seerr's <c>connect.sid</c>
 /// session cookie on the shared cookie domain, so Seerr on its own subdomain sees it (docs/spec/auth-and-sso.md §7.3).
-/// Password sign-ins use Seerr's Jellyfin or local sign-in with the person's password, then the fallback account if one
-/// is set. Single sign-on users of a Jellyfin-backed Seerr use Quick Connect, approved for their Jellyfin account
-/// with Jellyfin's API key; there is no fallback for them.
+/// Someone who linked their Plex account is signed in to a Seerr set up with Plex with their Plex token, whichever way
+/// they signed in to HomePort. Password sign-ins otherwise use Seerr's Jellyfin or local sign-in with the person's
+/// password. Either way the fallback account is next, if one is set. Single sign-on users of a Jellyfin-backed Seerr
+/// use Quick Connect, approved for their Jellyfin account with Jellyfin's API key; there is no fallback for them.
 /// </summary>
 internal static class SeerrSso
 {
@@ -31,13 +34,19 @@ internal static class SeerrSso
 
         var http = signIn.Http;
         var client = SsoHttp.SeerrFor(http.RequestServices, settings);
-        var caller = new SeerrCaller(url, SsoCookies.ClientIp(http));
+        var server = new SeerrServer(client, new SeerrCaller(url, SsoCookies.ClientIp(http)), settings);
         SeerrSession session;
         string how;
-        if (!string.IsNullOrEmpty(signIn.Password))
+        if (await PlexTokenAsync(http.RequestServices, signIn.User.Id, cancellationToken) is { } plexToken &&
+            await server.AuthTypeAsync(cancellationToken) == SeerrSsoSettings.AuthLocal &&
+            (await server.PublicSettingsAsync(cancellationToken)).UsesPlex)
         {
-            var authType = await AuthTypeAsync(client, caller, settings, cancellationToken);
-            (var signedIn, how) = await PasswordSignInAsync(client, caller, settings, authType, signIn, http.RequestServices, cancellationToken);
+            (session, how) = await PlexSignInAsync(server, plexToken, http.RequestServices, cancellationToken);
+        }
+        else if (!string.IsNullOrEmpty(signIn.Password))
+        {
+            var authType = await server.AuthTypeAsync(cancellationToken);
+            (var signedIn, how) = await PasswordSignInAsync(server, authType, signIn, http.RequestServices, cancellationToken);
             if (signedIn is null)
             {
                 return how;
@@ -47,9 +56,9 @@ internal static class SeerrSso
         }
         else if (JellyfinSso.IsSingleSignOn(signIn) && jellyfin.QuickConnectForOidc)
         {
-            if (await AuthTypeAsync(client, caller, settings, cancellationToken) != SeerrSsoSettings.AuthJellyfin)
+            if (await server.AuthTypeAsync(cancellationToken) != SeerrSsoSettings.AuthJellyfin)
             {
-                return "skipped: Seerr doesn't use Jellyfin, so single sign-on users can't be signed in without a password";
+                return "skipped: Seerr doesn't use Jellyfin, so single sign-on users can't be signed in without a password or a linked Plex account";
             }
 
             if (jellyfin.ApiUrl is not { } jellyfinUrl || await JellyfinSso.ApiKeyAsync(http.RequestServices, jellyfin, cancellationToken) is not { } apiKey)
@@ -64,19 +73,19 @@ internal static class SeerrSso
                 return "skipped: no enabled Jellyfin account has one of their trusted names";
             }
 
-            var started = await client.InitiateQuickConnectAsync(caller, cancellationToken);
+            var started = await client.InitiateQuickConnectAsync(server.Caller, cancellationToken);
             if (string.IsNullOrEmpty(started.Code) || string.IsNullOrEmpty(started.Secret))
             {
                 throw new IntegrationException(SeerrClient.App, "POST /api/v1/auth/jellyfin/quickconnect/initiate", null);
             }
 
             await jellyfinClient.AuthorizeQuickConnectAsync(admin, started.Code, user.Id!, cancellationToken);
-            session = await client.AuthenticateQuickConnectAsync(caller, started.Secret, cancellationToken);
+            session = await client.AuthenticateQuickConnectAsync(server.Caller, started.Secret, cancellationToken);
             how = "with Quick Connect";
         }
         else
         {
-            return "skipped: no password and no Quick Connect for this sign-in";
+            return "skipped: no password, linked Plex account or Quick Connect for this sign-in";
         }
 
         // HttpOnly, unlike Organizr: only Seerr's server reads it (docs/spec/auth-and-sso.md §9 item 12).
@@ -84,18 +93,30 @@ internal static class SeerrSso
         return how;
     }
 
-    /// <summary><c>local</c> or <c>jellyfin</c>; <c>auto</c> asks Seerr which media server it uses (Jellyfin and Emby mean <c>jellyfin</c>).</summary>
-    internal static async Task<string> AuthTypeAsync(SeerrClient client, SeerrCaller caller, SeerrSsoSettings settings, CancellationToken cancellationToken)
+    /// <summary>The person's linked Plex token (<c>users.&lt;id&gt;.plexToken</c>), or null when there is none HomePort could use.</summary>
+    private static async Task<string?> PlexTokenAsync(IServiceProvider services, int userId, CancellationToken cancellationToken)
     {
-        var configured = settings.AuthType?.Trim().ToLowerInvariant();
-        if (configured is SeerrSsoSettings.AuthLocal or SeerrSsoSettings.AuthJellyfin)
-        {
-            return configured;
-        }
+        var token = await services.GetRequiredService<SecretStore>().GetAsync(PlexSsoSettings.TokenSecretName(userId), cancellationToken);
+        return PlexTvClient.IsTokenShaped(token) ? token : null;
+    }
 
-        return await client.GetMediaServerTypeAsync(caller, cancellationToken) is SeerrClient.JellyfinServer or SeerrClient.EmbyServer
-            ? SeerrSsoSettings.AuthJellyfin
-            : SeerrSsoSettings.AuthLocal;
+    /// <summary>Seerr's Plex sign-in with the person's token, else the fallback account when one is set.</summary>
+    private static async Task<(SeerrSession Session, string How)> PlexSignInAsync(
+        SeerrServer server, string plexToken, IServiceProvider services, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await server.Client.SignInPlexAsync(server.Caller, plexToken, cancellationToken), "with their linked Plex account");
+        }
+        catch (IntegrationException) when (HasFallback(server.Settings))
+        {
+            if (await FallbackPasswordAsync(services, server.Settings, cancellationToken) is not { } fallbackPassword)
+            {
+                throw;
+            }
+
+            return (await server.Client.SignInLocalAsync(server.Caller, server.Settings.FallbackUser.Trim(), fallbackPassword, cancellationToken), "as the fallback account");
+        }
     }
 
     /// <summary>
@@ -103,8 +124,9 @@ internal static class SeerrSso
     /// tried; the text says why.
     /// </summary>
     private static async Task<(SeerrSession? Session, string How)> PasswordSignInAsync(
-        SeerrClient client, SeerrCaller caller, SeerrSsoSettings settings, string authType, SignInEvent signIn, IServiceProvider services, CancellationToken cancellationToken)
+        SeerrServer server, string authType, SignInEvent signIn, IServiceProvider services, CancellationToken cancellationToken)
     {
+        var (client, caller, settings) = (server.Client, server.Caller, server.Settings);
         IntegrationException? refused = null;
         try
         {

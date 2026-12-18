@@ -121,6 +121,8 @@ internal static class AvatarEndpoints
         await files.DeleteIfUnusedAsync(db, current!.Image, cancellationToken);
         db.AuditLog.Add(new AuditEntry { Time = time.GetUtcNow().UtcDateTime, UserId = current.Id, Username = current.Username, Action = action });
         await db.SaveChangesAsync(cancellationToken);
+        // The compat cookie carries the picture's URL, and the old file may be gone now.
+        await CompatSession.ReissueAsync(http, current.Id, cancellationToken);
         return Back(result);
     }
 

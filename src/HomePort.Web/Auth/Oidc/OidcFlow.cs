@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Hosting;
+using HomePort.Web.Users.Avatars;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace HomePort.Web.Auth.Oidc;
@@ -213,8 +214,12 @@ internal static partial class OidcFlow
             return Results.Redirect(pending.ReturnUrl ?? "/admin/oidc");
         }
 
+        // With picture sync on, the signed-in hook downloads the picture. A new account doesn't start with the bare claim
+        // URL: once the provider's URL changes, sync would take that for a picture somebody picked and never retry.
+        var avatars = await store.GetAsync<AvatarSettings>(AvatarSettings.Section, cancellationToken);
         var user = await OidcAccounts.FindOrCreateAsync(
-            db, settings, providerId, name, identity, mapped, provider.ShouldUpdateGroups(settings), now, services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken);
+            db, settings, providerId, name, avatars.Sync ? identity with { Picture = null } : identity, mapped, provider.ShouldUpdateGroups(settings), now,
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken);
         await AuditAsync(db, now, user.Id, user.Username, "signin.oidc", $"Signed in with {providerId}", cancellationToken);
 
         var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);
