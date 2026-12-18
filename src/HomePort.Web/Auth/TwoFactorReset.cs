@@ -27,9 +27,13 @@ internal static class TwoFactorReset
     /// <summary>Removes the user's TOTP secret, recovery codes and last used step, and records who did it. False when there's no such user.</summary>
     public static async Task<bool> ResetAsync(HomePortDb db, SecretStore secrets, TimeProvider time, int userId, CurrentUser admin, CancellationToken cancellationToken)
     {
+        var stamp = User.NewSecurityStamp();
         var changed = await db.Users
             .Where(u => u.Id == userId)
-            .ExecuteUpdateAsync(u => u.SetProperty(x => x.TotpRecoveryCodes, (string?)null).SetProperty(x => x.TotpLastStep, (long?)null), cancellationToken);
+            .ExecuteUpdateAsync(u => u
+                .SetProperty(x => x.TotpRecoveryCodes, (string?)null)
+                .SetProperty(x => x.TotpLastStep, (long?)null)
+                .SetProperty(x => x.SecurityStamp, stamp), cancellationToken);
         if (changed == 0)
         {
             return false;

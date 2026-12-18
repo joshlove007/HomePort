@@ -49,4 +49,16 @@ public sealed class User
     /// <summary>Where the account came from: <c>local</c>, <c>ldap</c>, <c>oidc</c> or <c>import</c>.</summary>
     [MaxLength(50)]
     public string AuthSource { get; set; } = "local";
+
+    /// <summary>
+    /// Changes whenever something about signing in to this account changes: its password, a "sign out everywhere",
+    /// two-factor sign-in turned on, off or reset, or the account locked or disabled. Anything issued earlier (a pending
+    /// two-factor challenge) is no longer valid. Use <see cref="RotateSecurityStamp"/> or <see cref="NewSecurityStamp"/>.
+    /// </summary>
+    [MaxLength(64)]
+    public string SecurityStamp { get; set; } = NewSecurityStamp();
+
+    public static string NewSecurityStamp() => Guid.NewGuid().ToString("N");
+
+    public void RotateSecurityStamp() => SecurityStamp = NewSecurityStamp();
 }

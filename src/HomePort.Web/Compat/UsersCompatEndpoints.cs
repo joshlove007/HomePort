@@ -188,6 +188,7 @@ internal static class UsersCompatEndpoints
             }
 
             user.PasswordHash = UserRules.HashPassword(user, password!);
+            user.RotateSecurityStamp();
             changed.Add("password");
         }
 
@@ -202,6 +203,11 @@ internal static class UsersCompatEndpoints
             if (locked && !user.Locked && await UserRules.CheckDisableAsync(db, caller, user, cancellationToken) is { } error)
             {
                 return error;
+            }
+
+            if (locked && !user.Locked)
+            {
+                user.RotateSecurityStamp();
             }
 
             user.Locked = locked;

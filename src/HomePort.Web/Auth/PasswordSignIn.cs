@@ -99,8 +99,10 @@ internal sealed partial class PasswordSignIn(
             return await FailAsync(ip, account, local, settings, cancellationToken);
         }
 
+        // One snapshot of the directory settings for the whole sign-in: the bind, the issuer of any link and the account
+        // checks all refer to the same directory, even if an admin changes the settings meanwhile.
         var directory = await settingsStore.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
-        if (directory.UsedForSignIn && await ldap.SignInAsync(name, password, cancellationToken) is { } person)
+        if (directory.UsedForSignIn && await ldap.SignInAsync(directory, name, password, cancellationToken) is { } person)
         {
             var issuer = DirectoryIssuer(directory);
             var subject = DirectorySubject(name);
@@ -112,8 +114,21 @@ internal sealed partial class PasswordSignIn(
                 {
                     if (local is null && linkedTo is null)
                     {
-                        var created = await CreateDirectoryUserAsync(name, password, issuer, subject, person, cancellationToken);
-                        return await AcceptAsync(new PasswordCheck(SignInStatus.Success, created, LdapMethod, Created: true), cancellationToken);
+                        var (created, outcome) = await CreateDirectoryUserAsync(name, password, issuer, subject, person, cancellationToken);
+                        if (created is not null)
+                        {
+                            return await AcceptAsync(new PasswordCheck(SignInStatus.Success, created, LdapMethod, Created: true), cancellationToken);
+                        }
+
+                        if (outcome == CreateOutcome.Collision)
+                        {
+                            break;
+                        }
+
+                        // Someone else created this name meanwhile: check theirs like any existing account.
+                        local = await FindUserAsync(name, cancellationToken);
+                        account = local is null ? account : SignInThrottle.AccountKey(local.Id);
+                        continue;
                     }
 
                     // The name the directory accepted belongs to the account it's linked to, never to another one that
@@ -344,9 +359,21 @@ internal sealed partial class PasswordSignIn(
     /// </summary>
     private static void SyncDirectoryPassword(User user, string password)
     {
-        if (user.GroupId > GroupLevels.CoAdmin && (!LocalPasswords.Verify(user, password, out var needsRehash) || needsRehash))
+        if (user.GroupId <= GroupLevels.CoAdmin)
+        {
+            return;
+        }
+
+        var same = LocalPasswords.Verify(user, password, out var needsRehash);
+        if (!same || needsRehash)
         {
             user.PasswordHash = LocalPasswords.Hash(user, password);
+        }
+
+        // A different password is a password change (see User.SecurityStamp); a rehash of the same one isn't.
+        if (!same && user.Id > 0)
+        {
+            user.RotateSecurityStamp();
         }
     }
 
@@ -359,17 +386,43 @@ internal sealed partial class PasswordSignIn(
             .Select(l => (int?)l.UserId)
             .FirstOrDefaultAsync(cancellationToken);
 
-    /// <summary>
-    /// A new account for someone the directory accepted, in the default group, linked to this directory. The account and
-    /// its link are saved together; a unique conflict (someone else just created either) throws <see cref="DbUpdateException"/>.
-    /// </summary>
-    private async Task<User> CreateDirectoryUserAsync(string name, string password, string issuer, string subject, LdapPerson person, CancellationToken cancellationToken)
+    private enum CreateOutcome
     {
+        Created,
+        Raced,
+        Collision,
+    }
+
+    /// <summary>
+    /// A new account for someone the directory accepted, in the default group, linked to this directory. Runs as one
+    /// serialized write (SQLite <c>BEGIN IMMEDIATE</c>): the checks see exactly what the account is saved against.
+    /// <see cref="CreateOutcome.Raced"/> when another sign-in just created this name or link (check that account instead);
+    /// <see cref="CreateOutcome.Collision"/> when the name or the directory's email already belongs to another account
+    /// as its user name or email, which is refused rather than creating a look-alike.
+    /// </summary>
+    private async Task<(User? User, CreateOutcome Outcome)> CreateDirectoryUserAsync(string name, string password, string issuer, string subject, LdapPerson person, CancellationToken cancellationToken)
+    {
+        var email = string.IsNullOrWhiteSpace(person.Email) ? null : person.Email.Trim();
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        if (await db.Users.AnyAsync(u => u.Username == name, cancellationToken) || await LinkedUserAsync(issuer, subject, cancellationToken) is not null)
+        {
+            return (null, CreateOutcome.Raced);
+        }
+
+        if (await db.Users.AnyAsync(u => u.Email == name || (email != null && (u.Username == email || u.Email == email)), cancellationToken))
+        {
+            LogDirectoryCollision(logger);
+            Audit(null, "signin.directory-collision", "the directory accepted a new name whose name or email already belongs to another account; not created");
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return (null, CreateOutcome.Collision);
+        }
+
         var defaultGroup = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
         var user = new User
         {
             Username = name,
-            Email = string.IsNullOrWhiteSpace(person.Email) ? CompatKeys.RandomString(10) + "@placeholder.eml" : person.Email.Trim(),
+            Email = email ?? CompatKeys.RandomString(10) + "@placeholder.eml",
             GroupId = defaultGroup,
             Created = time.GetUtcNow().UtcDateTime,
             AuthSource = LdapMethod,
@@ -379,8 +432,10 @@ internal sealed partial class PasswordSignIn(
         db.ExternalLogins.Add(NewLink(user, issuer, subject));
         await db.SaveChangesAsync(cancellationToken);
         Audit(user, "user.create", "from the LDAP directory at sign-in");
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         LogCreatedFromDirectory(logger, user.Id);
-        return user;
+        return (user, CreateOutcome.Created);
     }
 
     private async Task<PasswordCheck> AcceptAsync(PasswordCheck check, CancellationToken cancellationToken)
@@ -425,4 +480,7 @@ internal sealed partial class PasswordSignIn(
 
     [LoggerMessage(EventId = 404, Level = LogLevel.Warning, Message = "The directory accepted a sign-in that matches account {UserId} but is linked to {LinkedUserId} (or the account is an admin without this directory link); refused")]
     private static partial void LogDirectoryMatchRefused(ILogger logger, int? userId, int? linkedUserId);
+
+    [LoggerMessage(EventId = 405, Level = LogLevel.Warning, Message = "The directory accepted a new name, but its name or email already belongs to another account; no account was created")]
+    private static partial void LogDirectoryCollision(ILogger logger);
 }

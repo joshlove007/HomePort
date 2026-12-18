@@ -1,33 +1,140 @@
 using System.Security.Cryptography;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.WebUtilities;
-using Microsoft.Extensions.Caching.Memory;
 
 namespace HomePort.Web.Auth;
 
 /// <summary>
-/// A password sign-in waiting for its two-factor code. Kept in server memory for five minutes, so the password (needed
-/// by the signed-in hooks for SSO) never goes back to the browser; the page only carries a random key.
+/// Password sign-ins waiting for their two-factor code, kept in server memory for five minutes; the page only carries a
+/// random key. Bounded: at most <see cref="PerAccount"/> per account (a new one replaces the oldest) and
+/// <c>maxTotal</c> in all (a new one is refused while full). The password, which the signed-in hooks need for SSO, is
+/// kept encrypted and only decrypted when the sign-in completes.
 /// </summary>
-internal sealed class TwoFactorPending(IMemoryCache cache)
+internal sealed class TwoFactorPending(TimeProvider time, IDataProtectionProvider dataProtection, int maxTotal = 5_000)
 {
+    public const int PerAccount = 3;
     private static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
 
-    internal sealed record Entry(int UserId, string Method, bool Created, string Password, bool Remember, string ReturnUrl)
+    private readonly IDataProtector _protector = dataProtection.CreateProtector("HomePort.SignIn.TwoFactorPending");
+    private readonly Dictionary<string, Stored> _byKey = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, List<string>> _byUser = [];
+    private readonly Lock _lock = new();
+    private DateTimeOffset _lastSweep = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// What a challenge remembers. <see cref="SecurityStamp"/> is the user's stamp when it was issued: if it changed
+    /// since (password changed, signed out everywhere, 2FA reset, locked or disabled), the challenge is void.
+    /// </summary>
+    internal sealed record Entry(int UserId, string Method, bool Created, bool Remember, string ReturnUrl, string SecurityStamp);
+
+    private sealed record Stored(Entry Entry, string ProtectedPassword, DateTimeOffset Expires);
+
+    /// <summary>The new challenge's key, or null when too many are outstanding.</summary>
+    public string? Add(Entry entry, string password)
     {
-        public override string ToString() => $"Entry {{ UserId = {UserId}, Method = {Method} }}";
+        var now = time.GetUtcNow();
+        lock (_lock)
+        {
+            // Expired challenges (and their encrypted passwords) are dropped at least once a minute, and whenever it's full.
+            if (now - _lastSweep >= TimeSpan.FromMinutes(1))
+            {
+                RemoveExpired(now);
+            }
+
+            if (_byKey.Count >= maxTotal)
+            {
+                RemoveExpired(now);
+                if (_byKey.Count >= maxTotal)
+                {
+                    return null;
+                }
+            }
+
+            if (!_byUser.TryGetValue(entry.UserId, out var keys))
+            {
+                _byUser[entry.UserId] = keys = [];
+            }
+
+            keys.RemoveAll(k => !_byKey.TryGetValue(k, out var s) || s.Expires <= now);
+            while (keys.Count >= PerAccount)
+            {
+                _byKey.Remove(keys[0]);
+                keys.RemoveAt(0);
+            }
+
+            var key = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+            _byKey[key] = new Stored(entry, _protector.Protect(password), now + Lifetime);
+            keys.Add(key);
+            return key;
+        }
     }
 
-    public string Add(Entry entry)
+    public Entry? Get(string? key)
     {
-        var key = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-        cache.Set(CacheKey(key), entry, Lifetime);
-        return key;
+        var now = time.GetUtcNow();
+        lock (_lock)
+        {
+            return !string.IsNullOrEmpty(key) && _byKey.TryGetValue(key, out var stored) && stored.Expires > now ? stored.Entry : null;
+        }
     }
 
-    public Entry? Get(string? key) =>
-        !string.IsNullOrEmpty(key) && cache.TryGetValue(CacheKey(key), out Entry? entry) ? entry : null;
+    /// <summary>Ends the challenge and hands back its password, for completing the sign-in; null when it's gone or expired.</summary>
+    public string? Take(string key)
+    {
+        var now = time.GetUtcNow();
+        lock (_lock)
+        {
+            if (!_byKey.TryGetValue(key, out var stored))
+            {
+                return null;
+            }
 
-    public void Remove(string key) => cache.Remove(CacheKey(key));
+            Remove(key, stored.Entry.UserId);
+            return stored.Expires > now ? _protector.Unprotect(stored.ProtectedPassword) : null;
+        }
+    }
 
-    private static string CacheKey(string key) => "signin-2fa:" + key;
+    public void Remove(string key)
+    {
+        lock (_lock)
+        {
+            if (_byKey.TryGetValue(key, out var stored))
+            {
+                Remove(key, stored.Entry.UserId);
+            }
+        }
+    }
+
+    internal int Count
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _byKey.Count;
+            }
+        }
+    }
+
+    private void Remove(string key, int userId)
+    {
+        _byKey.Remove(key);
+        if (_byUser.TryGetValue(userId, out var keys))
+        {
+            keys.Remove(key);
+            if (keys.Count == 0)
+            {
+                _byUser.Remove(userId);
+            }
+        }
+    }
+
+    private void RemoveExpired(DateTimeOffset now)
+    {
+        _lastSweep = now;
+        foreach (var (key, stored) in _byKey.Where(pair => pair.Value.Expires <= now).ToList())
+        {
+            Remove(key, stored.Entry.UserId);
+        }
+    }
 }

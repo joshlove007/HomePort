@@ -209,10 +209,17 @@ internal static class UserRules
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    /// <summary>"Sign out everywhere": revokes every active session of the user, except <paramref name="keepSessionId"/>. Returns how many.</summary>
-    public static Task<int> RevokeSessionsAsync(HomePortDb db, int userId, CancellationToken cancellationToken, string? keepSessionId = null) =>
-        db.Sessions.Where(s => s.UserId == userId && !s.Revoked && s.Id != keepSessionId)
+    /// <summary>
+    /// "Sign out everywhere": revokes every active session of the user, except <paramref name="keepSessionId"/>, and
+    /// rotates the user's security stamp so pending two-factor challenges end too. Returns how many sessions.
+    /// </summary>
+    public static async Task<int> RevokeSessionsAsync(HomePortDb db, int userId, CancellationToken cancellationToken, string? keepSessionId = null)
+    {
+        var stamp = User.NewSecurityStamp();
+        await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, stamp), cancellationToken);
+        return await db.Sessions.Where(s => s.UserId == userId && !s.Revoked && s.Id != keepSessionId)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+    }
 
     /// <summary>
     /// After a password change every other session of the user ends: all of them when someone else set it, all but the

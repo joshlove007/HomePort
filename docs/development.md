@@ -90,6 +90,9 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
 - Sessions are rows in `Sessions`; the cookie only names one. Every request re-checks the row and reads the user's
   current group, so revoking a session or changing a group applies at once. Sign-in flows call
   `Sessions.StartAsync(...)`; sign-out calls `Sessions.EndAsync(...)`.
+- Code that changes a user's password, locks or disables the account, or changes two-factor sign-in calls
+  `user.RotateSecurityStamp()` (`UserRules.RevokeSessionsAsync` does it for "sign out everywhere"). A pending
+  two-factor challenge is void once the stamp changed.
 
 ### Sign-in hooks
 

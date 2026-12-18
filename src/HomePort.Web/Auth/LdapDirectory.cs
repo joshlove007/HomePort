@@ -9,17 +9,15 @@ namespace HomePort.Web.Auth;
 /// </summary>
 internal sealed partial class LdapDirectory(LdapGateway gateway, SettingsStore settings, SecretStore secrets, ILogger<LdapDirectory> logger)
 {
-    /// <summary>The person's directory details when the directory accepts the password, otherwise null.</summary>
-    public async Task<LdapPerson?> SignInAsync(string username, string password, CancellationToken cancellationToken)
+    /// <summary>
+    /// The person's directory details when the directory described by <paramref name="ldap"/> accepts the password,
+    /// otherwise null. The caller passes the settings it read, so the bind and whatever the caller does with the result
+    /// (links, account checks) refer to the same directory even if the settings change meanwhile.
+    /// </summary>
+    public async Task<LdapPerson?> SignInAsync(LdapSettings ldap, string username, string password, CancellationToken cancellationToken)
     {
         // An empty password is an "unauthenticated bind", which many servers answer with success.
-        if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
-        {
-            return null;
-        }
-
-        var ldap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
-        if (!ldap.IsConfigured)
+        if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password) || !ldap.IsConfigured)
         {
             return null;
         }

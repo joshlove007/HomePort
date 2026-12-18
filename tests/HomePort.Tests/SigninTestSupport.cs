@@ -18,25 +18,37 @@ internal sealed class FakeLdapGateway : LdapGateway
 
     public List<(string Name, LdapLookup? Lookup)> Binds { get; } = [];
 
-    public override Task<LdapBindResult> BindAsync(LdapSettings settings, string name, string password, LdapLookup? lookup, CancellationToken cancellationToken)
+    /// <summary>The servers each bind was told to use.</summary>
+    public List<string> BoundHosts { get; } = [];
+
+    /// <summary>Runs while a bind is "in flight", for example to change the settings meanwhile.</summary>
+    public Func<Task>? DuringBind { get; set; }
+
+    public override async Task<LdapBindResult> BindAsync(LdapSettings settings, string name, string password, LdapLookup? lookup, CancellationToken cancellationToken)
     {
         lock (Binds)
         {
             Binds.Add((name, lookup));
+            BoundHosts.Add(string.Join(',', settings.Hosts));
+        }
+
+        if (DuringBind is { } during)
+        {
+            await during();
         }
 
         if (Outage is { } status)
         {
-            return Task.FromResult(new LdapBindResult(status, "synthetic directory error"));
+            return new LdapBindResult(status, "synthetic directory error");
         }
 
         if (name.Length > 0 && (!Accounts.TryGetValue(name, out var expected) || expected != password))
         {
-            return Task.FromResult(new LdapBindResult(LdapBindStatus.InvalidCredentials, "Invalid Credentials"));
+            return new LdapBindResult(LdapBindStatus.InvalidCredentials, "Invalid Credentials");
         }
 
         var person = lookup?.LoginName is { } login && People.TryGetValue(login, out var found) ? found : null;
-        return Task.FromResult(new LdapBindResult(LdapBindStatus.Ok, null, person));
+        return new LdapBindResult(LdapBindStatus.Ok, null, person);
     }
 }
 

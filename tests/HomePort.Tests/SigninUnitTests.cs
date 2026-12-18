@@ -240,6 +240,45 @@ public sealed class SigninUnitTests
     }
 
     [Fact]
+    public void Two_factor_challenges_are_capped_per_account_and_in_total()
+    {
+        var clock = new ManualClock();
+        var pending = new TwoFactorPending(clock, new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), maxTotal: 5);
+        TwoFactorPending.Entry For(int userId) => new(userId, "local", false, false, "/", "stamp");
+
+        var firstOfUser1 = pending.Add(For(1), "pw-1")!;
+        var more = Enumerable.Range(0, 3).Select(_ => pending.Add(For(1), "pw-1")).ToList();
+        var user2 = pending.Add(For(2), "pw-2");
+        var user3 = pending.Add(For(3), "pw-3");
+        var refused = pending.Add(For(4), "pw-4");
+        clock.Advance(TimeSpan.FromMinutes(6));
+        var afterExpiry = pending.Add(For(4), "pw-4");
+
+        Assert.Null(pending.Get(firstOfUser1));
+        Assert.All(more, key => Assert.NotNull(key));
+        Assert.NotNull(user2);
+        Assert.NotNull(user3);
+        Assert.Null(refused);
+        Assert.NotNull(afterExpiry);
+        Assert.Equal(1, pending.Count);
+        Assert.Equal("pw-4", pending.Take(afterExpiry!));
+        Assert.Null(pending.Take(afterExpiry!));
+    }
+
+    [Fact]
+    public void A_two_factor_challenges_password_is_only_handed_out_once_and_not_after_expiry()
+    {
+        var clock = new ManualClock();
+        var pending = new TwoFactorPending(clock, new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider());
+        var key = pending.Add(new TwoFactorPending.Entry(9, "local", false, false, "/", "stamp"), "Secret-pass-1")!;
+
+        clock.Advance(TimeSpan.FromMinutes(6));
+
+        Assert.Null(pending.Get(key));
+        Assert.Null(pending.Take(key));
+    }
+
+    [Fact]
     public void Imported_bcrypt_hashes_verify_and_ask_for_a_rehash()
     {
         var user = new HomePort.Data.User { Username = "imported" };

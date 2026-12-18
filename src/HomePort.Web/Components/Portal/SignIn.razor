@@ -178,7 +178,12 @@
         var remember = Remember == true;
         if (await PasswordSignIn.HasTwoFactorAsync(user, Aborted))
         {
-            _pendingKey = Pending.Add(new TwoFactorPending.Entry(user.Id, check.Method!, check.Created, password, remember, _returnTo));
+            _pendingKey = Pending.Add(new TwoFactorPending.Entry(user.Id, check.Method!, check.Created, remember, _returnTo, user.SecurityStamp), password);
+            if (_pendingKey is null)
+            {
+                _error = Failure(SignInStatus.Failed);
+            }
+
             return;
         }
 
@@ -188,8 +193,16 @@
 
     private async Task VerifyCodeAsync()
     {
-        if (Pending.Get(PendingKey) is not { } entry || await Db.Users.FindAsync([entry.UserId], Aborted) is not { } user)
+        // A challenge is void once its account's security stamp changed (new password, signed out everywhere, 2FA reset,
+        // locked or disabled) since the password was checked.
+        if (Pending.Get(PendingKey) is not { } entry || await Db.Users.FindAsync([entry.UserId], Aborted) is not { } user ||
+            user.SecurityStamp != entry.SecurityStamp)
         {
+            if (PendingKey is not null)
+            {
+                Pending.Remove(PendingKey);
+            }
+
             _pendingKey = null;
             _error = "That took too long. Please sign in again.";
             _showLocal = true;
@@ -198,11 +211,16 @@
 
         switch (await PasswordSignIn.CheckTwoFactorAsync(HttpContext, _settings, user, Code, Aborted))
         {
-            case SignInStatus.Success:
-                Pending.Remove(PendingKey!);
+            case SignInStatus.Success when Pending.Take(PendingKey!) is { } password:
                 var check = new PasswordCheck(SignInStatus.Success, user, entry.Method, entry.Created);
-                await PasswordSignIn.CompleteAsync(HttpContext, _settings, check, entry.Password, entry.Remember, Aborted);
+                await PasswordSignIn.CompleteAsync(HttpContext, _settings, check, password, entry.Remember, Aborted);
                 Navigation.NavigateTo(SignInContinue.AfterPost(entry.ReturnUrl));
+                break;
+            case SignInStatus.Success:
+                // Expired between the check and now.
+                _pendingKey = null;
+                _error = "That took too long. Please sign in again.";
+                _showLocal = true;
                 break;
             case SignInStatus.LockedOut:
                 Pending.Remove(PendingKey!);

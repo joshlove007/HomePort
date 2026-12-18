@@ -92,6 +92,12 @@ internal static class AuthCompatEndpoints
 
     private static async Task<IResult> LogoutAsync(HttpContext http, CancellationToken cancellationToken)
     {
+        // A GET, so another site could trigger it with an image or link; only HomePort's own pages and scripts may.
+        if (!CompatFormKey.IsSameOrigin(http.Request))
+        {
+            return OrganizrResponse.Error($"Not authorized for current Route: {http.Request.PathBase}{http.Request.Path}", StatusCodes.Status401Unauthorized);
+        }
+
         // Runs the signing-out hooks too, which clear the compat cookie and any SSO cookies features set.
         await Sessions.EndAsync(http);
 

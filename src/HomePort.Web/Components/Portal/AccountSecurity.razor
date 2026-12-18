@@ -1,6 +1,7 @@
 @page "/account/security"
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
 @using Microsoft.AspNetCore.DataProtection
+@using Microsoft.EntityFrameworkCore
 @using QRCoder
 @inject HomePortDb Db
 @inject SecretStore Secrets
@@ -155,12 +156,27 @@
             return;
         }
 
+        // One serialized write (SQLite BEGIN IMMEDIATE): of two confirmations racing, only the first turns it on, and the
+        // secret, recovery codes, last used step and new security stamp are saved together.
         var codes = Totp.NewRecoveryCodes();
-        await Secrets.SetAsync(PasswordSignIn.TotpSecretName(_user.Id), secret, Aborted);
-        _user.TotpRecoveryCodes = Totp.HashRecoveryCodes(codes);
-        _user.TotpLastStep = step;
-        Db.AuditLog.Add(new AuditEntry { Time = Time.GetUtcNow().UtcDateTime, UserId = _user.Id, Username = _user.Username, Action = "user.2fa.on" });
-        await Db.SaveChangesAsync(Aborted);
+        await using (var transaction = await Db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, Aborted))
+        {
+            if (await Secrets.ExistsAsync(PasswordSignIn.TotpSecretName(_user.Id), Aborted))
+            {
+                _hasTwoFactor = true;
+                _error = "Two-factor sign-in is already on.";
+                return;
+            }
+
+            _user.TotpRecoveryCodes = Totp.HashRecoveryCodes(codes);
+            _user.TotpLastStep = step;
+            _user.RotateSecurityStamp();
+            Db.AuditLog.Add(new AuditEntry { Time = Time.GetUtcNow().UtcDateTime, UserId = _user.Id, Username = _user.Username, Action = "user.2fa.on" });
+            // SecretStore saves through this same context, so its write (and the changes above) are part of the transaction.
+            await Secrets.SetAsync(PasswordSignIn.TotpSecretName(_user.Id), secret, Aborted);
+            await transaction.CommitAsync(Aborted);
+        }
+
         _recoveryCodes = codes;
         _hasTwoFactor = true;
     }
@@ -183,6 +199,7 @@
         await Secrets.RemoveAsync(PasswordSignIn.TotpSecretName(_user.Id), Aborted);
         _user.TotpRecoveryCodes = null;
         _user.TotpLastStep = null;
+        _user.RotateSecurityStamp();
         Db.AuditLog.Add(new AuditEntry { Time = Time.GetUtcNow().UtcDateTime, UserId = _user.Id, Username = _user.Username, Action = "user.2fa.off" });
         await Db.SaveChangesAsync(Aborted);
         _hasTwoFactor = false;
