@@ -4,6 +4,7 @@
 @attribute [AdminNav("Import from Organizr", Icon = Icons.Material.Filled.Upload, Group = "System", Order = 61)]
 @implements IDisposable
 @using HomePort.Import
+@using HomePort.Web.Components.Shared
 @using HomePort.Web.Hosting
 @using HomePort.Web.Import
 @inject IServiceScopeFactory ScopeFactory
@@ -25,20 +26,18 @@
             <div>
                 <MudText Typo="Typo.subtitle1">Organizr database</MudText>
                 <MudText Typo="Typo.body2" Class="mud-text-secondary">The <code>.db</code> file named by <code>dbLocation</code> and <code>dbName</code>, up to @(MaxDatabaseBytes / 1024 / 1024) MB.</MudText>
-                <InputFile OnChange="UploadDatabaseAsync" accept=".db,.sqlite,.sqlite3" disabled="@_busy" />
-                @if (_databaseName is not null)
-                {
-                    <MudText Typo="Typo.body2" Color="Color.Success">Uploaded @_databaseName</MudText>
-                }
+                <div class="mt-2">
+                    <DropZone Id="import-database" What="organizr.db" Accept=".db,.sqlite,.sqlite3" Hint=".db, .sqlite or .sqlite3"
+                              MaxBytes="MaxDatabaseBytes" Disabled="_busy" OnChange="UploadDatabaseAsync" Selected="@_databaseName" />
+                </div>
             </div>
             <div>
                 <MudText Typo="Typo.subtitle1">config.php</MudText>
                 <MudText Typo="Typo.body2" Class="mud-text-secondary">From <code>data/config/</code> in Organizr's web root.</MudText>
-                <InputFile OnChange="UploadConfigAsync" accept=".php" disabled="@_busy" />
-                @if (_configName is not null)
-                {
-                    <MudText Typo="Typo.body2" Color="Color.Success">Uploaded @_configName</MudText>
-                }
+                <div class="mt-2">
+                    <DropZone Id="import-config" What="config.php" Accept=".php" Hint="The .php file"
+                              MaxBytes="MaxConfigBytes" Disabled="_busy" OnChange="UploadConfigAsync" Selected="@_configName" />
+                </div>
             </div>
             <div>
                 <MudText Typo="Typo.subtitle1">Images (optional)</MudText>
