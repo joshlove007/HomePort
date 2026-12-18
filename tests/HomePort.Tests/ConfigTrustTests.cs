@@ -117,6 +117,7 @@ public sealed class ConfigTrustTests : IDisposable
         { "qBittorrentURL", "qBittorrentPassword" },
         { "unifiURL", "unifiPassword" },
         { "plexURL", "plexToken" },
+        { "ombiURL", "ombiToken" },
         { "jellyfinURL", "jellyfinToken" },
         { "overseerrURL", "overseerrToken" },
         { "overseerrURL", "overseerrFallbackPassword" },
