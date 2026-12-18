@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
 using HomePort.Web.Homepage;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
 namespace HomePort.Tests;
 
@@ -52,6 +55,20 @@ internal sealed class TestBrokenWidget : HomepageWidgetComponent
         throw new InvalidDataException($"Corrupt gzip from {SecretInMessage}");
 
     public static HomepageWidgets Catalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(TestBrokenWidget)]);
+}
+
+/// <summary>A widget with its own data route, as a separately refreshing data-hp-src region would use.</summary>
+[HomepageWidget("test-region", "Test region")]
+internal sealed class TestRegionWidget : HomepageWidgetComponent
+{
+    public const string RegionPath = "/homepage/test-region/now-playing";
+
+    public override Task<object?> LoadAsync(HomepageWidgetContext context) => Task.FromResult<object?>(null);
+
+    public override void MapEndpoints(IEndpointRouteBuilder app) =>
+        app.MapGet(RegionPath, () => Results.Json(new { playing = true })).RequireHomepageHeader();
+
+    public static HomepageWidgets Catalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(TestRegionWidget)]);
 }
 
 [HomepageWidget("alpha", "Alpha")]

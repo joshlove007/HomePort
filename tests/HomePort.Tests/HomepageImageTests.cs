@@ -111,26 +111,33 @@ public sealed class HomepageImageTests : IDisposable
         Assert.Null(HomepageImages.KnownImageType("../Primary"));
     }
 
-    [Fact]
-    public async Task Another_sites_pages_only_get_cached_images()
+    [Theory]
+    [InlineData("cross-site")]
+    [InlineData("same-site")]
+    public async Task Another_sites_pages_only_get_cached_images(string fetchSite)
     {
         await SetUpAsync(groupId: GroupLevels.Guest);
         using var guest = _factory.AnonymousClient();
+        var img = $"from-{fetchSite}";
 
-        Assert.Equal(HomepageImages.Placeholder, await GetFromAnotherSiteAsync(guest, ImageUri("cross-site")));
-        Assert.False(TestArtWidget.Calls.ContainsKey("cross-site"));
+        Assert.Equal(HomepageImages.Placeholder, await GetFromAnotherSiteAsync(guest, ImageUri(img), fetchSite));
+        Assert.False(TestArtWidget.Calls.ContainsKey(img));
 
-        var cached = await GetImageAsync(guest, ImageUri("cross-site"));
-        Assert.Equal(1, TestArtWidget.Calls["cross-site"]);
+        var cached = await GetImageAsync(guest, ImageUri(img));
+        Assert.Equal(1, TestArtWidget.Calls[img]);
 
-        Assert.Equal(cached, await GetFromAnotherSiteAsync(guest, ImageUri("cross-site", key: "k$force")));
-        Assert.Equal(1, TestArtWidget.Calls["cross-site"]);
+        Assert.Equal(cached, await GetFromAnotherSiteAsync(guest, ImageUri(img, key: "k$force"), fetchSite));
+        Assert.Equal(1, TestArtWidget.Calls[img]);
+
+        // The page's own requests still refresh.
+        await GetImageAsync(guest, ImageUri(img, key: "k$force"));
+        Assert.Equal(2, TestArtWidget.Calls[img]);
     }
 
-    private static async Task<byte[]> GetFromAnotherSiteAsync(HttpClient client, Uri uri)
+    private static async Task<byte[]> GetFromAnotherSiteAsync(HttpClient client, Uri uri, string fetchSite)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        request.Headers.Add("Sec-Fetch-Site", "cross-site");
+        request.Headers.Add("Sec-Fetch-Site", fetchSite);
         using var response = await client.SendAsync(request, Cancel);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return await response.Content.ReadAsByteArrayAsync(Cancel);

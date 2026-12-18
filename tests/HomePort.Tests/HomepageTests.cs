@@ -216,6 +216,24 @@ public sealed class HomepageTests
         Assert.DoesNotContain(factory.Logs.Entries, e => e.Message.Contains("synthetic-secret", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task A_widgets_own_data_route_can_require_the_homepage_header()
+    {
+        using var factory = new HomePortFactory { TestServices = services => services.AddSingleton(TestRegionWidget.Catalog()) };
+        using var guest = factory.AnonymousClient();
+        var path = new Uri(TestRegionWidget.RegionPath, UriKind.Relative);
+
+        using (var noHeader = await guest.GetAsync(path, Cancel))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, noHeader.StatusCode);
+            Assert.Contains(HomepageEndpoints.RequestHeader, (await ReadJsonAsync(noHeader)).GetProperty("error").GetString(), StringComparison.Ordinal);
+        }
+
+        using var withHeader = await SendDataAsync(guest, path);
+        Assert.Equal(HttpStatusCode.OK, withHeader.StatusCode);
+        Assert.True((await ReadJsonAsync(withHeader)).GetProperty("playing").GetBoolean());
+    }
+
     private static async Task<HttpResponseMessage> SendDataAsync(HttpClient client, Uri path)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
