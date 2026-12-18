@@ -121,8 +121,15 @@ public sealed class OidcAdminActionsTests : IDisposable
     [InlineData("no discovery url", false)]
     [InlineData("discovery not read yet", true)]
     [InlineData("discovery unreachable", false)]
+    [InlineData("public client", true)]
+    [InlineData("secret undecryptable", false)]
+    [InlineData("secret file missing", false)]
+    [InlineData("secret from a file", true)]
     public async Task Another_link_counts_only_while_sign_in_would_accept_it(string state, bool counts)
     {
+        // A Docker-style secret file, in the test's own data folder.
+        var secretFile = Path.Combine(Path.GetDirectoryName(_test.DatabasePath)!, "authentik-client-secret");
+        await File.WriteAllTextAsync(secretFile, FakeIdp.ClientSecret + "\n", Ct);
         await _test.ConfigureAsync("keycloak");
         await _test.ConfigureAsync("authentik", provider: p =>
         {
@@ -133,7 +140,24 @@ public sealed class OidcAdminActionsTests : IDisposable
                 "discovery unreachable" => "https://idp.test/no-such-document",
                 _ => p.DiscoveryUrl,
             };
+            p.ClientSecretFile = state switch
+            {
+                "secret file missing" => "file:" + secretFile + "-gone",
+                "secret from a file" => "file:" + secretFile,
+                _ => string.Empty,
+            };
         });
+        if (state is "public client" or "secret file missing" or "secret from a file")
+        {
+            // Only the file (or nothing at all, for a client that proves itself with PKCE alone).
+            await _test.WithDbAsync(db => db.Secrets.Where(s => s.Name == "oidc.authentik.clientSecret").ExecuteDeleteAsync(Ct));
+        }
+        else if (state == "secret undecryptable")
+        {
+            // As after the Data Protection keys were replaced.
+            await _test.WithDbAsync(db => db.Secrets.Where(s => s.Name == "oidc.authentik.clientSecret").ExecuteUpdateAsync(s => s.SetProperty(x => x.ProtectedValue, "not-protected-by-these-keys"), Ct));
+        }
+
         if (state == "works")
         {
             // What a sign-in through the provider leaves behind. Otherwise removing a link reads the document first.
@@ -153,6 +177,45 @@ public sealed class OidcAdminActionsTests : IDisposable
         });
 
         var refused = await OidcAdminActions.RemoveLinkAsync(_test.Scopes, await CallerAsync(alice), keycloak, Ct);
+
+        Assert.Equal(counts ? null : OidcAdminActions.LastSignInMethod, refused);
+    }
+
+    [Theory]
+    [InlineData("off", true)]
+    [InlineData("readable", true)]
+    [InlineData("unreadable", false)]
+    [InlineData("unreadable, recovery codes left", true)]
+    public async Task A_password_counts_only_while_its_two_factor_step_can_be_done(string twoFactor, bool counts)
+    {
+        await _test.ConfigureAsync();
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User, change: u =>
+        {
+            u.PasswordHash = LocalPasswords.Hash(u, "Alice-pass-1");
+            u.TotpRecoveryCodes = twoFactor.Contains("recovery", StringComparison.Ordinal) ? "fake-recovery-code-hash" : null;
+        });
+        if (twoFactor != "off")
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(alice.Id), "FAKETOTPSECRET", Ct);
+        }
+
+        if (twoFactor.StartsWith("unreadable", StringComparison.Ordinal))
+        {
+            // As after the Data Protection keys were replaced: sign-in can then only take a recovery code.
+            await _test.WithDbAsync(db => db.Secrets.Where(s => s.Name == PasswordSignIn.TotpSecretName(alice.Id))
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.ProtectedValue, "not-protected-by-these-keys"), Ct));
+        }
+
+        var link = await _test.WithDbAsync(async db =>
+        {
+            var keycloak = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow };
+            db.ExternalLogins.Add(keycloak);
+            await db.SaveChangesAsync(Ct);
+            return keycloak.Id;
+        });
+
+        var refused = await OidcAdminActions.RemoveLinkAsync(_test.Scopes, await CallerAsync(alice), link, Ct);
 
         Assert.Equal(counts ? null : OidcAdminActions.LastSignInMethod, refused);
     }

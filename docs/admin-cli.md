@@ -66,10 +66,12 @@ Admins (not Co-Admins) also get these buttons on *Admin > People > Users*:
 
 Each one checks again on the server that you're still a signed-in Admin. Nobody can remove their own last way to sign
 in, here or on the single sign-on pages: set a password or link another sign-in first. A single sign-on link only
-counts as a way in while sign-in would accept it: its provider is switched on with a client id and discovery URL (and,
-for Entra ID with a certificate, a certificate HomePort can read), and the provider's discovery document, which HomePort
+counts as a way in while sign-in would accept it: its provider is switched on with a client id and discovery URL, the
+credential it signs in with is readable (for Entra ID with a certificate, the certificate; for a client with a secret,
+the stored secret or its file; a public client needs neither), and the provider's discovery document, which HomePort
 reads (or takes from sign-in's cache) just before the check, names the issuer the link was made with. A provider whose
-document can't be read doesn't count.
+document can't be read doesn't count. A password or directory link only counts while the account's two-factor
+sign-in, if it's on, can be completed: its secret is readable or a recovery code is left.
 
 Removing a single sign-on link, anywhere (this button, the single sign-on pages, `admin unlink`), also stops trusting
 the account's username and email for automatic linking. Otherwise the person's next sign-in with that provider would
