@@ -26,7 +26,7 @@ internal static class SessionActions
             return (null, new AdminError(StatusCodes.Status409Conflict, "Use Sign out to end the session on this device."));
         }
 
-        if (await SessionConsole.RevokeAsync(db, owner.UserId, handle, now, cancellationToken) is not { } ended)
+        if (await SessionConsole.RevokeAsync(db, owner.UserId, handle, cancellationToken) is not { } ended)
         {
             return (null, new AdminError(StatusCodes.Status404NotFound, "That session has already ended."));
         }
@@ -70,7 +70,7 @@ internal static class SessionActions
             return new AdminError(StatusCodes.Status409Conflict, "Sign out from the user menu to end this session");
         }
 
-        if (await SessionConsole.RevokeAsync(db, target.Id, handle, time.GetUtcNow().UtcDateTime, cancellationToken) is not { } ended)
+        if (await SessionConsole.RevokeAsync(db, target.Id, handle, cancellationToken) is not { } ended)
         {
             return new AdminError(StatusCodes.Status404NotFound, "That session has already ended");
         }

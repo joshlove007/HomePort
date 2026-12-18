@@ -46,16 +46,18 @@ internal static class SessionConsole
     /// <summary>
     /// Ends the session of <paramref name="userId"/> named by <paramref name="handle"/> and rotates the user's security
     /// stamp, so pending two-factor challenges end too. Returns the ended session, or null when the user has no such
-    /// active session (someone else's handle finds nothing). Run inside a transaction (<see cref="AdminWrite.RunAsync"/>).
+    /// unrevoked session (someone else's handle finds nothing). A session that expired since it was listed is still
+    /// revoked and reported as ended, so a later Organizr re-import that extends its expiry can't bring it back. Run
+    /// inside a transaction (<see cref="AdminWrite.RunAsync"/>).
     /// </summary>
-    public static async Task<SessionRow?> RevokeAsync(HomePortDb db, int userId, string? handle, DateTime now, CancellationToken cancellationToken)
+    public static async Task<SessionRow?> RevokeAsync(HomePortDb db, int userId, string? handle, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(handle))
         {
             return null;
         }
 
-        var ids = await ActiveSessions(db, userId, now).Select(s => s.Id).ToListAsync(cancellationToken);
+        var ids = await db.Sessions.Where(s => s.UserId == userId && !s.Revoked).Select(s => s.Id).ToListAsync(cancellationToken);
         if (ids.FirstOrDefault(id => Handle(id) == handle) is not { } sessionId ||
             await db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, cancellationToken) is not { } session)
         {

@@ -176,6 +176,38 @@ public sealed partial class SessionConsoleTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task A_session_that_expired_after_listing_is_still_revoked_and_reported_ended()
+    {
+        var user = await _factory.AddUserAsync("console-expired-late", GroupLevels.User);
+        var admin = await _factory.AddUserAsync("console-expired-admin", GroupLevels.Admin);
+        using var client = await SignInAsync(user, "203.0.113.55", FirefoxOnWindows);
+        using var adminClient = await SignInAsync(admin, "203.0.113.56", FirefoxOnWindows);
+        string[] ids = ["organizr:expired-late-own", "organizr:expired-late-admin"];
+        await _factory.UpdateAsync(async db =>
+        {
+            foreach (var id in ids)
+            {
+                db.Sessions.Add(new Session
+                {
+                    Id = id, UserId = user.Id, Created = DateTime.UtcNow.AddDays(-1), LastSeen = DateTime.UtcNow.AddDays(-1),
+                    Expires = DateTime.UtcNow.AddHours(1), IpAddress = "192.0.2.9", UserAgent = SafariOnIPhone,
+                });
+            }
+
+            await db.SaveChangesAsync(Ct);
+        });
+        var html = await client.GetStringAsync(SessionsPage, Ct);
+        await _factory.UpdateAsync(db => db.Sessions.Where(s => ids.Contains(s.Id)).ExecuteUpdateAsync(s => s.SetProperty(x => x.Expires, DateTime.UtcNow.AddMinutes(-1)), Ct));
+
+        using var response = await SigninFixture.PostFormAsync(client, "203.0.113.55", SessionsPage, html, "session-revoke", ("Revoke", SessionConsole.Handle(ids[0])));
+        var adminError = await AsStaffAsync(admin, (db, caller) => SessionActions.RevokeForUserAsync(db, caller, user.Id, SessionConsole.Handle(ids[1]), TimeProvider.System, Ct));
+
+        Assert.Contains("Signed out Safari on iOS.", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Null(adminError);
+        await _factory.UpdateAsync(async db => Assert.All(await db.Sessions.Where(s => ids.Contains(s.Id)).ToListAsync(Ct), s => Assert.True(s.Revoked)));
+    }
+
+    [Fact]
     public async Task A_password_sign_in_records_its_method()
     {
         User user = null!;
