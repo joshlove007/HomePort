@@ -1,8 +1,282 @@
 @page "/signin"
+@inject PasswordSignIn PasswordSignIn
+@inject SignInHooks Hooks
+@inject TwoFactorPending Pending
+@inject HomePortDb Db
+@inject NavigationManager Navigation
 
 <PageTitle>Sign in · HomePort</PageTitle>
+<HeadContent>
+    <link rel="stylesheet" href="@Assets["signin.css"]" />
+</HeadContent>
 
-<section class="hp-card hp-narrow">
-    <h1>Sign in</h1>
-    <p class="hp-muted">Sign-in arrives in the next step.</p>
+<section class="hp-card hp-narrow hp-signin">
+    <h1>@(string.IsNullOrWhiteSpace(_settings.Title) ? "Sign in" : _settings.Title)</h1>
+    @if (!string.IsNullOrWhiteSpace(_settings.Text))
+    {
+        <p class="hp-muted">@_settings.Text</p>
+    }
+
+    @if (_error is not null)
+    {
+        <p class="hp-signin-error" role="alert">@_error</p>
+    }
+
+    @if (_pendingKey is not null)
+    {
+        <form method="post" @formname="signin-2fa" @onsubmit="VerifyCodeAsync" class="hp-signin-form">
+            <AntiforgeryToken />
+            <input type="hidden" name="PendingKey" value="@_pendingKey" />
+            <label for="signin-code">Code from your authenticator app</label>
+            <input id="signin-code" name="Code" inputmode="numeric" autocomplete="one-time-code" required autofocus />
+            <p class="hp-muted hp-signin-hint">Lost your phone? Enter one of your recovery codes instead.</p>
+            <button type="submit" class="hp-button">Verify</button>
+        </form>
+    }
+    else if (_layout == SigninSettings.LayoutClassic)
+    {
+        @PasswordForm
+        @if (_buttons.Count > 0)
+        {
+            <div class="hp-signin-sso hp-signin-sso-below">
+                <p class="hp-muted">Or sign in with</p>
+                @SsoButtons
+            </div>
+        }
+    }
+    else
+    {
+        <div class="hp-signin-sso">
+            @SsoButtons
+        </div>
+
+        @if (_layout == SigninSettings.LayoutSsoFirst)
+        {
+            <details id="local" class="hp-signin-local" open="@_showLocal">
+                <summary>Sign in with a password</summary>
+                @PasswordForm
+            </details>
+        }
+        else
+        {
+            <div id="local" class="hp-signin-local" hidden="@(!_showLocal)">
+                @PasswordForm
+            </div>
+        }
+    }
+
+    @if (SafeLink(_settings.ResetUrl) is not null || SafeLink(_settings.RegisterUrl) is not null)
+    {
+        <p class="hp-signin-links">
+            @if (SafeLink(_settings.ResetUrl) is { } reset)
+            {
+                <a href="@reset" target="@LinkTarget" rel="@LinkRel">@(string.IsNullOrWhiteSpace(_settings.ResetText) ? "Forgot password?" : _settings.ResetText)</a>
+            }
+            @if (SafeLink(_settings.RegisterUrl) is { } register)
+            {
+                <a href="@register" target="@LinkTarget" rel="@LinkRel">@(string.IsNullOrWhiteSpace(_settings.RegisterText) ? "Create account" : _settings.RegisterText)</a>
+            }
+        </p>
+    }
 </section>
+
+<script src="@Assets["signin.js"]"></script>
+
+@code {
+    private RenderFragment PasswordForm => @<form method="post" @formname="signin" @onsubmit="SignInAsync" class="hp-signin-form">
+        <AntiforgeryToken />
+        <label for="signin-username">User name or email</label>
+        <input id="signin-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false" required />
+        <label for="signin-password">Password</label>
+        @* The password is never written back into the page. *@
+        <input id="signin-password" name="Password" type="password" autocomplete="current-password" required />
+        <label class="hp-signin-remember">
+            <input type="checkbox" name="Remember" value="true" checked="@_remember" />
+            Remember me
+        </label>
+        <button type="submit" class="hp-button">Sign in</button>
+    </form>;
+
+    private RenderFragment SsoButtons => @<text>
+        @foreach (var button in _buttons)
+        {
+            <a class="hp-button hp-signin-sso-button" href="@StartUrl(button)" data-enhance-nav="false">@button.Label</a>
+        }
+    </text>;
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = AuthSetup.ReturnUrlParameter)]
+    private string? ReturnUrl { get; set; }
+
+    [SupplyParameterFromQuery(Name = "local")]
+    private string? Local { get; set; }
+
+    [SupplyParameterFromForm(FormName = "signin")]
+    private string? Username { get; set; }
+
+    [SupplyParameterFromForm(FormName = "signin")]
+    private string? Password { get; set; }
+
+    [SupplyParameterFromForm(FormName = "signin")]
+    private bool? Remember { get; set; }
+
+    [SupplyParameterFromForm(FormName = "signin-2fa")]
+    private string? PendingKey { get; set; }
+
+    [SupplyParameterFromForm(FormName = "signin-2fa")]
+    private string? Code { get; set; }
+
+    private SigninSettings _settings = new();
+    private IReadOnlyList<SignInButton> _buttons = [];
+    private string _layout = SigninSettings.LayoutClassic;
+    private string _returnTo = "/";
+    private bool _showLocal;
+    private bool _remember;
+    private string? _error;
+    private string? _pendingKey;
+
+    private CancellationToken Aborted => HttpContext.RequestAborted;
+
+    private string? LinkTarget => _settings.NewTab ? "_blank" : null;
+
+    private string? LinkRel => _settings.NewTab ? "noopener noreferrer" : null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _settings = await PasswordSignIn.GetSettingsAsync(Aborted);
+        _returnTo = await ReturnUrls.ResolveAsync(HttpContext, ReturnUrl, _settings, Aborted);
+        _buttons = await Hooks.GetButtonsAsync(HttpContext, Aborted);
+        _layout = _buttons.Count == 0 || _settings.Layout is not (SigninSettings.LayoutSsoFirst or SigninSettings.LayoutSsoOnly)
+            ? SigninSettings.LayoutClassic
+            : _settings.Layout;
+        _showLocal = Local == "1";
+        // The default only applies to a fresh page; after a post, show what was submitted (unticked boxes aren't sent).
+        _remember = HttpMethods.IsGet(HttpContext.Request.Method) ? _settings.RememberMeDefault : Remember == true;
+        // Blazor only runs a form's handler if that form is on the page, so keep the code form while it's posted.
+        _pendingKey = PendingKey;
+
+        // Already signed in (for example sent here by a gate after signing in elsewhere): carry on.
+        if (HttpMethods.IsGet(HttpContext.Request.Method) && CurrentUser.From(HttpContext).IsSignedIn)
+        {
+            Navigation.NavigateTo(_returnTo);
+        }
+    }
+
+    private async Task SignInAsync()
+    {
+        _showLocal = true;
+        var password = Password ?? string.Empty;
+        var check = await PasswordSignIn.CheckPasswordAsync(HttpContext, _settings, Username, password, Aborted);
+        if (check.Status != SignInStatus.Success || check.User is not { } user)
+        {
+            _error = Failure(check.Status);
+            return;
+        }
+
+        var remember = Remember == true;
+        if (await PasswordSignIn.HasTwoFactorAsync(user, Aborted))
+        {
+            _pendingKey = Pending.Add(new TwoFactorPending.Entry(user.Id, check.Method!, check.Created, remember, _returnTo, user.SecurityStamp), password);
+            if (_pendingKey is null)
+            {
+                _error = Failure(SignInStatus.Failed);
+            }
+
+            return;
+        }
+
+        // False when the account's password or sessions were reset while signing in.
+        if (!await PasswordSignIn.CompleteAsync(HttpContext, _settings, check, password, remember, Aborted))
+        {
+            _error = Failure(SignInStatus.Failed);
+            return;
+        }
+
+        Navigation.NavigateTo(SignInContinue.AfterPost(_returnTo));
+    }
+
+    private async Task VerifyCodeAsync()
+    {
+        // A challenge is void once its account's security stamp changed (new password, signed out everywhere, 2FA reset,
+        // locked or disabled) since the password was checked.
+        if (Pending.Get(PendingKey) is not { } entry || await Db.Users.FindAsync([entry.UserId], Aborted) is not { } user ||
+            user.SecurityStamp != entry.SecurityStamp)
+        {
+            if (PendingKey is not null)
+            {
+                Pending.Remove(PendingKey);
+            }
+
+            _pendingKey = null;
+            _error = "That took too long. Please sign in again.";
+            _showLocal = true;
+            return;
+        }
+
+        switch (await PasswordSignIn.CheckTwoFactorAsync(HttpContext, _settings, user, Code, entry.SecurityStamp, Aborted))
+        {
+            case SignInStatus.Success when Pending.Take(PendingKey!) is { } password:
+                var check = new PasswordCheck(SignInStatus.Success, user, entry.Method, entry.Created);
+                if (await PasswordSignIn.CompleteAsync(HttpContext, _settings, check, password, entry.Remember, Aborted, entry.SecurityStamp))
+                {
+                    Navigation.NavigateTo(SignInContinue.AfterPost(entry.ReturnUrl));
+                    break;
+                }
+
+                // The account's password or sessions were reset while signing in.
+                _pendingKey = null;
+                _error = "That took too long. Please sign in again.";
+                _showLocal = true;
+                break;
+            case SignInStatus.Success:
+                // Expired between the check and now.
+                _pendingKey = null;
+                _error = "That took too long. Please sign in again.";
+                _showLocal = true;
+                break;
+            case SignInStatus.LockedOut:
+                Pending.Remove(PendingKey!);
+                _pendingKey = null;
+                _error = Failure(SignInStatus.LockedOut);
+                _showLocal = true;
+                break;
+            default:
+                _pendingKey = PendingKey;
+                _error = "That code didn't work. Try the next one your app shows.";
+                break;
+        }
+    }
+
+    // One message for every kind of failure, so the page doesn't tell anyone which accounts exist.
+    private static string Failure(SignInStatus status) => status == SignInStatus.LockedOut
+        ? "Too many attempts. Please wait a minute and try again."
+        : "That user name and password didn't work.";
+
+    private string StartUrl(SignInButton button) => ButtonUrl(button.StartUrl, _returnTo);
+
+    /// <summary>
+    /// A single sign-on button's URL carrying where to go afterwards: any <c>rd</c> it already has is replaced (never a
+    /// second one), and another host goes through <see cref="SignInContinue"/>, since sign-in flows only accept local paths.
+    /// </summary>
+    internal static string ButtonUrl(string startUrl, string returnTo)
+    {
+        if (returnTo == "/")
+        {
+            return startUrl;
+        }
+
+        var queryStart = startUrl.IndexOf('?', StringComparison.Ordinal);
+        var path = queryStart < 0 ? startUrl : startUrl[..queryStart];
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(queryStart < 0 ? string.Empty : startUrl[queryStart..]);
+        var kept = query
+            .Where(pair => !string.Equals(pair.Key, AuthSetup.ReturnUrlParameter, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(pair => pair.Value.Select(value => new KeyValuePair<string, string?>(pair.Key, value)))
+            .Append(new KeyValuePair<string, string?>(AuthSetup.ReturnUrlParameter, SignInContinue.AfterPost(returnTo)));
+        return Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(path, kept);
+    }
+
+    private static string? SafeLink(string? url) =>
+        Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) ? uri.AbsoluteUri : null;
+}

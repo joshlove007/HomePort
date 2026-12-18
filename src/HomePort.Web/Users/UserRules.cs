@@ -24,10 +24,13 @@ internal static class UserRules
     public const string LocalSource = "local";
 
     /// <summary>
-    /// Accounts whose password HomePort checks, so an admin can reset it: local ones and imported Organizr ones (their
-    /// bcrypt hash, or none when it was in an unknown format). They keep their <see cref="User.AuthSource"/>.
+    /// Accounts whose password HomePort checks, so an admin can reset it: local ones, imported Organizr ones (their
+    /// bcrypt hash, or none when it was in an unknown format) and directory ones (their local password is what <c>both</c>
+    /// falls back to while the directory is down, and an admin's is never synced from the directory). They keep their
+    /// <see cref="User.AuthSource"/>. Accounts single sign-on created have no password.
     /// </summary>
-    public static bool HasHomePortPassword(User user) => user.AuthSource is LocalSource or HomePort.Import.OrganizrImport.ImportedAuthSource;
+    public static bool HasHomePortPassword(User user) =>
+        user.AuthSource is LocalSource or HomePort.Import.OrganizrImport.ImportedAuthSource or DirectoryIdentity.Provider;
 
     private static readonly PasswordHasher<User> Hasher = new();
 
@@ -215,10 +218,17 @@ internal static class UserRules
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    /// <summary>"Sign out everywhere": revokes every active session of the user, except <paramref name="keepSessionId"/>. Returns how many.</summary>
-    public static Task<int> RevokeSessionsAsync(HomePortDb db, int userId, CancellationToken cancellationToken, string? keepSessionId = null) =>
-        db.Sessions.Where(s => s.UserId == userId && !s.Revoked && s.Id != keepSessionId)
+    /// <summary>
+    /// "Sign out everywhere": revokes every active session of the user, except <paramref name="keepSessionId"/>, and
+    /// rotates the user's security stamp so pending two-factor challenges end too. Returns how many sessions.
+    /// </summary>
+    public static async Task<int> RevokeSessionsAsync(HomePortDb db, int userId, CancellationToken cancellationToken, string? keepSessionId = null)
+    {
+        var stamp = User.NewSecurityStamp();
+        await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, stamp), cancellationToken);
+        return await db.Sessions.Where(s => s.UserId == userId && !s.Revoked && s.Id != keepSessionId)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+    }
 
     /// <summary>
     /// After a password change every other session of the user ends: all of them when someone else set it, all but the
@@ -231,18 +241,14 @@ internal static class UserRules
     public static string HashPassword(User user, string password) => Hasher.HashPassword(user, password);
 
     /// <summary>
-    /// Call when <paramref name="caller"/> has changed <paramref name="user"/>'s username or email. Only a full Admin
-    /// vouches for the new value: when people change their own, or a Co-Admin changes anyone's, the account counts as
-    /// <see cref="LocalSource"/> and single sign-on no longer links to it automatically (docs/spec/auth-and-sso.md §9
-    /// item 7). <paramref name="caller"/> must carry the group as it is now, as the compat routes and admin pages have it.
+    /// Call when <paramref name="caller"/> has actually changed <paramref name="user"/>'s username or email. Only a full
+    /// Admin editing someone else vouches for the new value (<see cref="User.IdentifiersTrusted"/> becomes true); when
+    /// people change their own, or a Co-Admin changes anyone's, single sign-on no longer links to the account by them
+    /// automatically (docs/spec/auth-and-sso.md §9 item 7). <see cref="User.AuthSource"/> stays the account's origin.
+    /// <paramref name="caller"/> must carry the group as it is now, as the compat routes and admin pages have it.
     /// </summary>
-    public static void NoteIdentifierChange(CurrentUser caller, User user)
-    {
-        if (caller.Id == user.Id || caller.GroupId != GroupLevels.Admin)
-        {
-            user.AuthSource = LocalSource;
-        }
-    }
+    public static void NoteIdentifierChange(CurrentUser caller, User user) =>
+        user.IdentifiersTrusted = caller.Id != user.Id && caller.GroupId == GroupLevels.Admin;
 
     /// <summary>
     /// Whether two usernames or emails are the same the way the database compares them (SQLite NOCASE folds ASCII A-Z

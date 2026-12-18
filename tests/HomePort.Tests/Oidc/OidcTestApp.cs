@@ -100,7 +100,7 @@ internal sealed class OidcTestApp : IDisposable
     public async Task<User> AddUserAsync(string username, int groupId, string? email = null, Action<User>? change = null)
     {
         // Imported by default: the kind of account a first sign-in may link to automatically.
-        var user = new User { Username = username, Email = email, GroupId = groupId, Created = DateTime.UtcNow, AuthSource = "import" };
+        var user = new User { Username = username, Email = email, GroupId = groupId, Created = DateTime.UtcNow, AuthSource = "import", IdentifiersTrusted = true };
         change?.Invoke(user);
         await WithDbAsync(async db =>
         {

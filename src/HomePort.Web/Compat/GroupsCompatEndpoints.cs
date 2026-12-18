@@ -62,7 +62,7 @@ internal static class GroupsCompatEndpoints
             }
 
             db.Groups.Add(group);
-            AdminAudit.Add(db, CurrentUser.From(http), time, "group.create", AdminAudit.Describe("Group", group.Id, group.Name));
+            AdminAudit.Add(db, CompatCaller.From(http), time, "group.create", AdminAudit.Describe("Group", group.Id, group.Name));
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
@@ -135,7 +135,7 @@ internal static class GroupsCompatEndpoints
                 changed.Add("default");
             }
 
-            AdminAudit.Add(db, CurrentUser.From(http), time, "group.update", AdminAudit.Describe("Group", group.Id, group.Name, changed));
+            AdminAudit.Add(db, CompatCaller.From(http), time, "group.update", AdminAudit.Describe("Group", group.Id, group.Name, changed));
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
@@ -159,7 +159,7 @@ internal static class GroupsCompatEndpoints
             }
 
             db.Groups.Remove(group);
-            AdminAudit.Add(db, CurrentUser.From(http), time, "group.delete", AdminAudit.Describe("Group", group.Id, group.Name));
+            AdminAudit.Add(db, CompatCaller.From(http), time, "group.delete", AdminAudit.Describe("Group", group.Id, group.Name));
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);

@@ -1,0 +1,118 @@
+/* The sign-in page (Components/Portal/SignIn.razor) and the account security page. */
+.hp-signin-form {
+  display: flex;
+  flex-direction: column;
+  gap: .4rem;
+  margin-top: 1rem;
+}
+
+.hp-signin-form label {
+  font-weight: 600;
+  font-size: .9rem;
+}
+
+.hp-signin-form input:not([type="checkbox"]):not([type="hidden"]) {
+  padding: .55rem .7rem;
+  border: 1px solid var(--hp-border);
+  border-radius: 8px;
+  background: var(--hp-bg);
+  color: var(--hp-text);
+  font: inherit;
+  margin-bottom: .4rem;
+}
+
+.hp-signin-form input:focus-visible {
+  outline: 2px solid var(--hp-blue);
+  outline-offset: 1px;
+}
+
+.hp-signin-form .hp-signin-remember {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  font-weight: 400;
+  margin: .2rem 0 .6rem;
+}
+
+.hp-signin-form button,
+.hp-signin-sso-button {
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+  text-align: center;
+}
+
+.hp-signin-form button {
+  padding: .6rem 1rem;
+  border-radius: 8px;
+}
+
+.hp-signin-sso {
+  display: flex;
+  flex-direction: column;
+  gap: .6rem;
+  margin: 1.2rem 0;
+}
+
+.hp-signin-sso-button {
+  padding: .8rem 1rem;
+  font-size: 1.05rem;
+}
+
+.hp-signin-sso-below {
+  border-top: 1px solid var(--hp-border);
+  padding-top: 1rem;
+}
+
+.hp-signin-local summary {
+  cursor: pointer;
+  color: var(--hp-blue);
+  font-weight: 600;
+}
+
+.hp-signin-error {
+  padding: .6rem .8rem;
+  border-radius: 8px;
+  background: #fee2e2;
+  color: #7f1d1d;
+}
+
+.hp-signin-hint {
+  font-size: .85rem;
+  margin: 0 0 .4rem;
+}
+
+.hp-signin-links {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin: 1.2rem 0 0;
+  font-size: .9rem;
+}
+
+.hp-signin-links a,
+.hp-account a {
+  color: var(--hp-blue);
+}
+
+.hp-account-qr {
+  display: block;
+  width: 200px;
+  height: 200px;
+  margin: .5rem 0;
+  background: #fff;
+  padding: 8px;
+  border-radius: 8px;
+}
+
+.hp-account-key,
+.hp-account-codes {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  word-break: break-all;
+}
+
+.hp-account-codes {
+  columns: 2;
+  padding-left: 1.2rem;
+}

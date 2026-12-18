@@ -9,19 +9,13 @@ namespace HomePort.Web.Auth.Oidc;
 /// the hardening from §9 items 7 and 9: once linked, only <c>(provider, issuer, subject)</c> counts, so a renamed
 /// username or email at the identity provider never moves the link. Linking by username or email happens only on an
 /// account's first SSO link of any provider, never for admins, and only for accounts whose username and email come from
-/// a source HomePort trusts (<see cref="AutoLinkableSources"/>). Local accounts (people can edit their own name and
+/// a source HomePort trusts (<see cref="User.IdentifiersTrusted"/>). Other accounts (people can edit their own name and
 /// email without proof), accounts another provider created and accounts that already use single sign-on gain further
 /// links only through an explicit link by their signed-in owner. Locked and disabled accounts are refused, and an
 /// update-on-login mapping never demotes the last active Admin.
 /// </summary>
 internal static partial class OidcAccounts
 {
-    /// <summary>
-    /// Where an account's identifiers must come from (<see cref="User.AuthSource"/>) for a first SSO sign-in to link to
-    /// it automatically: the directory or an import. Editing your own username or email makes an account <c>local</c>.
-    /// </summary>
-    private static readonly string[] AutoLinkableSources = ["ldap", "import"];
-
 
     public static Task<User> FindOrCreateAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, ILogger logger, CancellationToken cancellationToken) =>
@@ -70,10 +64,11 @@ internal static partial class OidcAccounts
                     $"An admin account is never linked to {providerName} automatically. Sign in another way first, then link {providerName} from the single sign-on settings.");
             }
 
-            if (!AutoLinkableSources.Contains(candidate.AuthSource, StringComparer.OrdinalIgnoreCase))
+            // Set by the directory, an import or an admin; not by the account's owner or a co-admin.
+            if (!candidate.IdentifiersTrusted)
             {
                 throw new OidcSignInException(
-                    $"The matching HomePort account's username and email didn't come from the directory or an import, so it isn't linked to {providerName} automatically. Sign in to it the usual way and link {providerName} from your profile.");
+                    $"The matching HomePort account's username and email weren't confirmed by the directory, an import or an admin, so it isn't linked to {providerName} automatically. Sign in to it the usual way and link {providerName} from your profile.");
             }
 
             // Only an account's first single sign-on link is made automatically; after that the owner links explicitly.
@@ -182,7 +177,7 @@ internal static partial class OidcAccounts
         }
 
         // Addresses on accounts single sign-on created were never verified by HomePort, so they don't count.
-        var byEmail = await db.Users.Where(u => u.Email == email && AutoLinkableSources.Contains(u.AuthSource)).Take(2).ToListAsync(cancellationToken);
+        var byEmail = await db.Users.Where(u => u.Email == email && u.IdentifiersTrusted).Take(2).ToListAsync(cancellationToken);
         return byEmail.Count == 1 ? byEmail[0] : null;
     }
 

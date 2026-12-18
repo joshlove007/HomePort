@@ -73,8 +73,12 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
         {
             services.AddTransient<IStartupFilter, TestHooksStartupFilter>();
             services.ConfigureDbContext<HomePortDb>(options => options.ConfigureWarnings(warnings => warnings.Ignore(RelationalEventId.PendingModelChangesWarning)));
+            ConfigureServices?.Invoke(services);
         });
     }
+
+    /// <summary>Extra service registrations for one test class, for example a fake <c>LdapGateway</c>.</summary>
+    public Action<IServiceCollection>? ConfigureServices { get; init; }
 
     /// <summary>
     /// Feature branches change entities without adding migrations (the coordinator adds them after merging). Until then

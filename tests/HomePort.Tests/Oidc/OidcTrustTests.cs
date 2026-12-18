@@ -156,7 +156,7 @@ public sealed class OidcTrustTests : IDisposable
             p.DiscoveryUrl = FakeIdp.DiscoveryUrl + "?tenant";
         });
         _test.Idp.Claims = new() { ["sub"] = "s", ["oid"] = "o-victim", ["tid"] = Tenant, ["preferred_username"] = "victim@example.test" };
-        Assert.Contains("didn&#x27;t come from the directory or an import", await FailedAsync("entra"), StringComparison.Ordinal);
+        Assert.Contains("weren&#x27;t confirmed by the directory, an import or an admin", await FailedAsync("entra"), StringComparison.Ordinal);
         Assert.Equal(1, await _test.WithDbAsync(db => db.ExternalLogins.CountAsync(l => l.UserId == planted.Id, Ct)));
     }
 
@@ -182,9 +182,9 @@ public sealed class OidcTrustTests : IDisposable
     public async Task Only_accounts_from_the_directory_or_an_import_link_automatically()
     {
         await _test.ConfigureAsync();
-        var planted = await _test.AddUserAsync("planted", GroupLevels.User, "victim@example.test", u => u.AuthSource = "local");
-        var eve = await _test.AddUserAsync("eve", GroupLevels.User, change: u => u.AuthSource = "local");
-        var directory = await _test.AddUserAsync("dir", GroupLevels.User, change: u => u.AuthSource = "ldap");
+        var planted = await _test.AddUserAsync("planted", GroupLevels.User, "victim@example.test", u => (u.AuthSource, u.IdentifiersTrusted) = ("local", false));
+        var eve = await _test.AddUserAsync("eve", GroupLevels.User, change: u => (u.AuthSource, u.IdentifiersTrusted) = ("local", false));
+        var directory = await _test.AddUserAsync("dir", GroupLevels.User, change: u => (u.AuthSource, u.IdentifiersTrusted) = ("ldap", true));
 
         // A local account that typed in the victim's address isn't where the victim's verified sign-in lands.
         _test.Idp.Claims = new() { ["sub"] = "sub-victim", ["preferred_username"] = "victim", ["email"] = "victim@example.test", ["email_verified"] = true };
@@ -194,7 +194,7 @@ public sealed class OidcTrustTests : IDisposable
         }
 
         _test.Idp.Claims = new() { ["sub"] = "sub-eve", ["preferred_username"] = "eve" };
-        Assert.Contains("didn&#x27;t come from the directory or an import", await FailedAsync("keycloak"), StringComparison.Ordinal);
+        Assert.Contains("weren&#x27;t confirmed by the directory, an import or an admin", await FailedAsync("keycloak"), StringComparison.Ordinal);
 
         _test.Idp.Claims = new() { ["sub"] = "sub-dir", ["preferred_username"] = "dir" };
         using var linked = await SignInAsync();
@@ -218,11 +218,14 @@ public sealed class OidcTrustTests : IDisposable
             (await CompatCalls.PutAsync(adminClient, $"/api/v2/users/{other.Id}", new { email = "other2@example.test" })).AssertSuccess("User info updated");
         }
 
-        Assert.Equal("local", (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == self.Id, Ct))).AuthSource);
-        Assert.Equal("import", (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == other.Id, Ct))).AuthSource);
+        // Where the accounts came from doesn't change; only whether their identifiers are trusted does.
+        var selfAfter = await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == self.Id, Ct));
+        var otherAfter = await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == other.Id, Ct));
+        Assert.Equal(("import", false), (selfAfter.AuthSource, selfAfter.IdentifiersTrusted));
+        Assert.Equal(("import", true), (otherAfter.AuthSource, otherAfter.IdentifiersTrusted));
 
         _test.Idp.Claims = new() { ["sub"] = "sub-imp", ["preferred_username"] = "imp" };
-        Assert.Contains("didn&#x27;t come from the directory or an import", await FailedAsync("keycloak"), StringComparison.Ordinal);
+        Assert.Contains("weren&#x27;t confirmed by the directory, an import or an admin", await FailedAsync("keycloak"), StringComparison.Ordinal);
         _test.Idp.Claims = new() { ["sub"] = "sub-other", ["preferred_username"] = "other" };
         using var linked = await SignInAsync();
         Assert.Equal(other.Id, _test.SignIns[^1].User.Id);
@@ -238,7 +241,7 @@ public sealed class OidcTrustTests : IDisposable
             (await CompatCalls.PutAsync(selfClient, $"/api/v2/users/{self.Id}", new { username = " imp ", email = "imp@example.test" })).AssertSuccess("User info updated");
         }
 
-        Assert.Equal("import", (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == self.Id, Ct))).AuthSource);
+        Assert.True((await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == self.Id, Ct))).IdentifiersTrusted);
         _test.Idp.Claims = new() { ["sub"] = "sub-imp", ["preferred_username"] = "imp" };
         using var linked = await SignInAsync();
         Assert.Equal(self.Id, _test.SignIns[^1].User.Id);
@@ -310,8 +313,8 @@ public sealed class OidcTrustTests : IDisposable
             (await CompatCalls.PutAsync(client, $"/api/v2/users/{user.Id}", new { username = newName })).AssertSuccess("User info updated");
         }
 
-        Assert.Equal("import", (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == asciiCase.Id, Ct))).AuthSource);
-        Assert.Equal("local", (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == umlautCase.Id, Ct))).AuthSource);
+        Assert.True((await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == asciiCase.Id, Ct))).IdentifiersTrusted);
+        Assert.False((await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == umlautCase.Id, Ct))).IdentifiersTrusted);
     }
 
     [Fact]

@@ -202,6 +202,12 @@
             }
         }
 
+        // Locking or disabling ends anything pending for the account (see User.SecurityStamp).
+        if ((form.Locked && !user.Locked) || (form.Disabled && !user.Disabled))
+        {
+            user.RotateSecurityStamp();
+        }
+
         if (form.Locked != user.Locked)
         {
             user.Locked = form.Locked;
@@ -248,6 +254,7 @@
         }
 
         user.PasswordHash = UserRules.HashPassword(user, password);
+        user.RotateSecurityStamp();
         AdminAudit.Add(db, caller, Time, "user.password-reset", AdminAudit.Describe("User", user.Id, user.Username));
         await db.SaveChangesAsync();
         await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, CancellationToken.None);

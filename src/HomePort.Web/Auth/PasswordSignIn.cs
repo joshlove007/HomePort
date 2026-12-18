@@ -1,0 +1,589 @@
+using HomePort.Data;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Auth;
+
+internal enum SignInStatus
+{
+    Success,
+    Failed,
+    LockedOut,
+}
+
+/// <summary>The outcome of a password check. <see cref="Created"/> is true for a directory account HomePort just created.</summary>
+internal sealed record PasswordCheck(SignInStatus Status, User? User = null, string? Method = null, bool Created = false)
+{
+    /// <summary>The account's security stamp when the password was checked; the sign-in only completes while it still holds.</summary>
+    public string? Stamp { get; init; }
+
+    public static PasswordCheck Failed { get; } = new(SignInStatus.Failed);
+
+    public static PasswordCheck LockedOut { get; } = new(SignInStatus.LockedOut);
+}
+
+/// <summary>
+/// Password sign-in as the sign-in page and <c>POST /api/v2/login</c> share it: rate limit, the backends chosen by
+/// <see cref="LdapSettings.Mode"/> (docs/spec/auth-and-sso.md §2.1), two-factor codes, then the session and the
+/// signed-in hooks.
+/// </summary>
+internal sealed partial class PasswordSignIn(
+    HomePortDb db,
+    SettingsStore settingsStore,
+    SecretStore secrets,
+    LdapDirectory ldap,
+    SignInThrottle throttle,
+    SignInHooks hooks,
+    TimeProvider time,
+    ILogger<PasswordSignIn> logger)
+{
+    public const string LocalMethod = "local";
+    public const string LdapMethod = DirectoryIdentity.Provider;
+
+    public Task<SigninSettings> GetSettingsAsync(CancellationToken cancellationToken) =>
+        settingsStore.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
+
+    /// <summary>The secret holding a user's TOTP secret (base32), as the importer writes it.</summary>
+    public static string TotpSecretName(int userId) => $"users.{userId.ToString(System.Globalization.CultureInfo.InvariantCulture)}.totpSecret";
+
+    /// <summary>
+    /// Two-factor sign-in is on when a TOTP secret is stored, even one that can no longer be decrypted: that account
+    /// must not fall back to a password alone.
+    /// </summary>
+    public Task<bool> HasTwoFactorAsync(User user, CancellationToken cancellationToken) =>
+        secrets.ExistsAsync(TotpSecretName(user.Id), cancellationToken);
+
+    /// <summary>Longest user name or email accepted; anything longer is refused before any lookup.</summary>
+    public const int MaxNameLength = 256;
+
+    /// <summary>Longest password accepted, so nobody can make the server hash megabytes.</summary>
+    public const int MaxPasswordLength = 1024;
+
+    /// <summary>
+    /// Organizr lower-cases user names before any check (it only skips that for Emby backends, which HomePort doesn't
+    /// have). Only ASCII letters change, matching how the database compares names (SQLite NOCASE) and <see cref="SameUsername"/>.
+    /// </summary>
+    public static string NormalizeUsername(string? username) => DirectoryIdentity.NormalizeName(username);
+
+    /// <summary>
+    /// Checks a user name (or email) and password. Doesn't sign in: call <see cref="CompleteAsync"/> after any
+    /// two-factor check. Every failure counts towards the lockout of the account, however it was named.
+    /// </summary>
+    public async Task<PasswordCheck> CheckPasswordAsync(HttpContext http, SigninSettings settings, string? username, string? password, CancellationToken cancellationToken)
+    {
+        var ip = ClientIp(http);
+        if ((username?.Length ?? 0) > MaxNameLength || (password?.Length ?? 0) > MaxPasswordLength)
+        {
+            // Oversized input never reaches the database, the directory or the hasher, and shares one throttle key.
+            return throttle.IsLockedOut(ip, SignInThrottle.InvalidInputKey)
+                ? PasswordCheck.LockedOut
+                : await FailAsync(ip, SignInThrottle.InvalidInputKey, null, settings, cancellationToken);
+        }
+
+        var name = NormalizeUsername(username);
+        var local = name.Length == 0 ? null : await FindUserAsync(name, cancellationToken);
+        var account = local is null ? SignInThrottle.AccountKey(name) : SignInThrottle.AccountKey(local.Id);
+        if (throttle.IsLockedOut(ip, account))
+        {
+            return PasswordCheck.LockedOut;
+        }
+
+        if (name.Length == 0 || string.IsNullOrEmpty(password))
+        {
+            return await FailAsync(ip, account, local, settings, cancellationToken);
+        }
+
+        // What the account looked like before the (slow) directory bind: a password reset or sign-out-everywhere that
+        // commits meanwhile makes this sign-in stale.
+        var (loadedId, loadedHash, loadedStamp) = (local?.Id, local?.PasswordHash, local?.SecurityStamp);
+
+        // One snapshot of the directory settings for the whole sign-in: the bind, the issuer of any link and the account
+        // checks all refer to the same directory, even if an admin changes the settings meanwhile.
+        var directory = await settingsStore.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        if (directory.UsedForSignIn && await ldap.SignInAsync(directory, name, password, cancellationToken) is { } person)
+        {
+            var issuer = DirectoryIssuer(directory);
+            var subject = DirectorySubject(name);
+            // Two first sign-ins can race to create the account or the link; the loser reloads and checks the winner's.
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var linkedTo = await LinkedUserAsync(issuer, subject, cancellationToken);
+                try
+                {
+                    if (local is null && linkedTo is null)
+                    {
+                        var (created, outcome) = await CreateDirectoryUserAsync(name, password, issuer, subject, person, cancellationToken);
+                        if (created is not null)
+                        {
+                            return await AcceptAsync(new PasswordCheck(SignInStatus.Success, created, LdapMethod, Created: true), cancellationToken);
+                        }
+
+                        if (outcome == CreateOutcome.Collision)
+                        {
+                            break;
+                        }
+
+                        // Someone else created this name meanwhile: check theirs like any existing account.
+                        local = await FindUserAsync(name, cancellationToken);
+                        account = local is null ? account : SignInThrottle.AccountKey(local.Id);
+                        continue;
+                    }
+
+                    if (local is null)
+                    {
+                        LogDirectoryMatchRefused(logger, null, linkedTo);
+                        Audit(null, "signin.directory-refused", "the directory accepted this name, but it isn't linked to this account");
+                        break;
+                    }
+
+                    // Compared against what was read before the bind, unless this account only appeared since (a race).
+                    var readBeforeBind = local.Id == loadedId;
+                    var result = await UseExistingAccountAsync(
+                        local, password, issuer, subject, readBeforeBind ? loadedHash : null, readBeforeBind ? loadedStamp : null, cancellationToken);
+                    switch (result)
+                    {
+                        case DirectoryOutcome.Accepted:
+                            return await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
+                        case DirectoryOutcome.Blocked:
+                            return await FailAsync(ip, account, local, settings, cancellationToken);
+                    }
+
+                    LogDirectoryMatchRefused(logger, local.Id, linkedTo);
+                    Audit(local, "signin.directory-refused", "the directory accepted this name, but it isn't linked to this account");
+                    break;
+                }
+                catch (DbUpdateException exception)
+                {
+                    // A unique link or name another sign-in just took: reload and check again once; after that give up
+                    // on the directory for this attempt (the mode decides whether the local password may still work).
+                    db.ChangeTracker.Clear();
+                    local = await FindUserAsync(name, cancellationToken);
+                    account = local is null ? account : SignInThrottle.AccountKey(local.Id);
+                    if (attempt > 0)
+                    {
+                        LogDirectoryLinkFailed(logger, exception, local?.Id);
+                    }
+                }
+            }
+        }
+
+        // "external" means the directory only, even when it's switched off or has no servers: fail closed.
+        if (directory.Mode == LdapSettings.External)
+        {
+            return await FailAsync(ip, account, local, settings, cancellationToken);
+        }
+
+        if (local is null)
+        {
+            LocalPasswords.SpendTimeAsIfVerifying(password);
+            return await FailAsync(ip, account, null, settings, cancellationToken);
+        }
+
+        if (!LocalPasswords.Verify(local, password, out var needsRehash) || local.Disabled || local.Locked)
+        {
+            return await FailAsync(ip, account, local, settings, cancellationToken);
+        }
+
+        // The bcrypt -> PBKDF2 upgrade only lands on the hash it was checked against; a reset meanwhile refuses this one.
+        if (needsRehash && !await WriteHashAsync(local, LocalPasswords.Hash(local, password), rotateStamp: false, cancellationToken))
+        {
+            return await FailAsync(ip, account, local, settings, cancellationToken);
+        }
+
+        return await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LocalMethod), cancellationToken);
+    }
+
+    /// <summary>
+    /// Checks a TOTP code (or one of the recovery codes, which is then used up) for <paramref name="user"/>. Each TOTP
+    /// step and each recovery code works once, even for requests racing each other. A wrong code counts towards the
+    /// lockout like a wrong password. When the stored secret can't be decrypted, only recovery codes work.
+    /// A code is only used up while the account's security stamp is still <paramref name="expectedStamp"/> (the one the
+    /// password was checked under), so a password reset or "sign out everywhere" committed meanwhile refuses it.
+    /// </summary>
+    public async Task<SignInStatus> CheckTwoFactorAsync(HttpContext http, SigninSettings settings, User user, string? code, string expectedStamp, CancellationToken cancellationToken)
+    {
+        var ip = ClientIp(http);
+        var account = SignInThrottle.AccountKey(user.Id);
+        if (throttle.IsLockedOut(ip, account))
+        {
+            return SignInStatus.LockedOut;
+        }
+
+        var secret = await secrets.GetAsync(TotpSecretName(user.Id), cancellationToken);
+        if (string.IsNullOrEmpty(secret))
+        {
+            // The account has two-factor sign-in but its secret is unreadable (keys lost or replaced): no TOTP code can
+            // be checked, so it never falls back to the password alone. Recovery codes still work.
+            LogUnreadableTotpSecret(logger, user.Id);
+            Audit(user, "signin.2fa-unreadable", "the stored TOTP secret can't be decrypted; an admin must reset two-factor sign-in");
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        else if (Totp.Match(secret, code, time.GetUtcNow(), user.TotpLastStep) is { } step && await ConsumeStepAsync(user, step, expectedStamp, cancellationToken))
+        {
+            return SignInStatus.Success;
+        }
+
+        if (await ConsumeRecoveryCodeAsync(user, code, expectedStamp, cancellationToken))
+        {
+            Audit(user, "signin.recovery-code", null);
+            await db.SaveChangesAsync(cancellationToken);
+            return SignInStatus.Success;
+        }
+
+        var status = (await FailAsync(ip, account, user, settings, cancellationToken)).Status;
+        return status == SignInStatus.LockedOut ? SignInStatus.LockedOut : SignInStatus.Failed;
+    }
+
+    /// <summary>
+    /// Starts the session (remembered for <see cref="SigninSettings.RememberMeDays"/>, otherwise one day; new directory
+    /// accounts are always remembered) and runs the signed-in hooks with the password, for SSO into other apps.
+    /// The account's security stamp must still be the one the password (<see cref="PasswordCheck.Stamp"/>) or the
+    /// two-factor challenge (<paramref name="requiredStamp"/>) was checked under: it is read again once the session
+    /// exists, and on a mismatch (a password reset, sign-out-everywhere, block or 2FA change committed meanwhile) that
+    /// session is revoked at once and false returned.
+    /// </summary>
+    public async Task<bool> CompleteAsync(
+        HttpContext http, SigninSettings settings, PasswordCheck check, string password, bool remember, CancellationToken cancellationToken, string? requiredStamp = null)
+    {
+        var user = check.User ?? throw new InvalidOperationException("Only a successful check can complete a sign-in.");
+        var method = check.Method ?? LocalMethod;
+        var lifetime = remember || check.Created ? settings.RememberedLifetime : TimeSpan.FromDays(1);
+        var session = await Sessions.StartAsync(http, user, lifetime);
+
+        // A password reset or "sign out everywhere" may have committed after the password or code was checked: re-read
+        // the stamp now that the session exists, so whatever revoked sessions then can't have missed this one.
+        var expectedStamp = requiredStamp ?? check.Stamp ?? user.SecurityStamp;
+        if (await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != expectedStamp)
+        {
+            await db.Sessions.Where(s => s.Id == session.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+            await http.SignOutAsync(AuthSetup.Scheme);
+            http.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity());
+            LogStampChangedDuringSignIn(logger, user.Id);
+            return false;
+        }
+
+        user.LastLogin = time.GetUtcNow().UtcDateTime;
+        Audit(user, "signin.ok", $"method={method} ip={ClientIp(http)}");
+        await db.SaveChangesAsync(cancellationToken);
+        throttle.RecordSuccess(SignInThrottle.AccountKey(user.Id), SignInThrottle.AccountKey(user.Username));
+        await hooks.RunSignedInAsync(new SignInEvent(http, user, method, password, new Dictionary<string, string>()), cancellationToken);
+        LogSignedIn(logger, user.Id, method);
+        return true;
+    }
+
+    // Only one request can move the last used step forward to this step; the other one loses.
+    private async Task<bool> ConsumeStepAsync(User user, long step, string expectedStamp, CancellationToken cancellationToken)
+    {
+        var changed = await db.Users
+            .Where(u => u.Id == user.Id && u.SecurityStamp == expectedStamp && (u.TotpLastStep == null || u.TotpLastStep < step))
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.TotpLastStep, step), cancellationToken);
+        if (changed != 1)
+        {
+            return false;
+        }
+
+        SyncTracked(user, nameof(User.TotpLastStep), step);
+        return true;
+    }
+
+    // Compare-and-swap on the stored list: if another request used a code meanwhile, start again from the new list.
+    private async Task<bool> ConsumeRecoveryCodeAsync(User user, string? code, string expectedStamp, CancellationToken cancellationToken)
+    {
+        var stored = user.TotpRecoveryCodes;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            if (Totp.UseRecoveryCode(stored, code) is not { } remaining)
+            {
+                return false;
+            }
+
+            var changed = await db.Users
+                .Where(u => u.Id == user.Id && u.SecurityStamp == expectedStamp && u.TotpRecoveryCodes == stored)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.TotpRecoveryCodes, remaining), cancellationToken);
+            if (changed == 1)
+            {
+                SyncTracked(user, nameof(User.TotpRecoveryCodes), remaining);
+                return true;
+            }
+
+            stored = await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.TotpRecoveryCodes).FirstOrDefaultAsync(cancellationToken);
+            SyncTracked(user, nameof(User.TotpRecoveryCodes), stored);
+        }
+
+        return false;
+    }
+
+    // ExecuteUpdate bypasses the change tracker; tell it the database already has this value.
+    private void SyncTracked<T>(User user, string property, T value)
+    {
+        var entry = db.Entry(user).Property(property);
+        entry.CurrentValue = value;
+        entry.OriginalValue = value;
+        entry.IsModified = false;
+    }
+
+    private async Task<User?> FindUserAsync(string name, CancellationToken cancellationToken) =>
+        await db.Users.FirstOrDefaultAsync(u => u.Username == name, cancellationToken)
+        ?? await db.Users.Where(u => u.Email == name).OrderBy(u => u.Id).FirstOrDefaultAsync(cancellationToken);
+
+    /// <summary>
+    /// Identifies the configured directory (its servers and base DN), so a directory link only counts for the directory
+    /// that made it. Pointing the settings at another server gives a different issuer.
+    /// </summary>
+    internal static string DirectoryIssuer(LdapSettings directory) => DirectoryIdentity.Issuer(directory.Hosts, directory.UseSsl, directory.BaseDn);
+
+    /// <summary>The name the directory accepted, as stored in a directory link (<see cref="ExternalLogin.Subject"/>).</summary>
+    internal static string DirectorySubject(string normalizedName) => DirectoryIdentity.Subject(normalizedName);
+
+    /// <summary>
+    /// An Admin or Co-Admin account is only reached through the directory with its primary directory link: it is a
+    /// directory account, the directory name is its own user name, and that name is linked to it in this directory.
+    /// Links are only ever made from the user name (or at creation), never from an email match.
+    /// </summary>
+    private static bool IsPrimaryDirectoryLink(User user, bool byUsername, int? linkedTo) =>
+        user.AuthSource == LdapMethod && byUsername && linkedTo == user.Id;
+
+    /// <summary>User names compare like the database does (SQLite NOCASE): case-insensitive for ASCII letters only.</summary>
+    internal static bool SameUsername(string username, string name)
+    {
+        if (username.Length != name.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < username.Length; i++)
+        {
+            char a = username[i], b = name[i];
+            if (a != b && !(char.IsAsciiLetter(a) && char.IsAsciiLetter(b) && (a | 0x20) == (b | 0x20)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private enum DirectoryOutcome
+    {
+        Accepted,
+        Refused,
+        Blocked,
+    }
+
+    /// <summary>
+    /// A directory sign-in to an existing account, after the bind, as one serialized write (SQLite <c>BEGIN IMMEDIATE</c>):
+    /// the account is read again, so a promotion, block, password reset or sign-out-everywhere that committed during
+    /// the bind applies. <see cref="DirectoryOutcome.Refused"/> when the directory name may not reach this account (linked
+    /// elsewhere, or an Admin/Co-Admin without its primary link): the mode decides whether the local password may still
+    /// work. <see cref="DirectoryOutcome.Blocked"/> when it's disabled, locked or changed since it was read before the bind
+    /// (<paramref name="loadedHash"/>/<paramref name="loadedStamp"/>, when it was).
+    /// </summary>
+    private async Task<DirectoryOutcome> UseExistingAccountAsync(
+        User local, string password, string issuer, string subject, string? loadedHash, string? loadedStamp, CancellationToken cancellationToken)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        await db.Entry(local).ReloadAsync(cancellationToken);
+        if (db.Entry(local).State == EntityState.Detached)
+        {
+            return DirectoryOutcome.Refused;
+        }
+
+        // The name the directory accepted belongs to the account it's linked to, never to another one that merely shares
+        // it (as a user name or email); admin accounts additionally need it as their primary link.
+        var linkedTo = await LinkedUserAsync(issuer, subject, cancellationToken);
+        var byUsername = SameUsername(local.Username, subject);
+        if ((linkedTo is not null && linkedTo != local.Id) ||
+            (local.GroupId <= GroupLevels.CoAdmin && !IsPrimaryDirectoryLink(local, byUsername, linkedTo)))
+        {
+            return DirectoryOutcome.Refused;
+        }
+
+        // Disabled and locked accounts don't sign in, and nothing about them changes. Neither does an account whose
+        // password or sessions were reset while the directory was answering.
+        if (local.Disabled || local.Locked ||
+            (loadedStamp is not null && (local.PasswordHash != loadedHash || local.SecurityStamp != loadedStamp)))
+        {
+            return DirectoryOutcome.Blocked;
+        }
+
+        // Only the account's own user name links it; an email match signs in (as Organizr does) but links nothing.
+        // An account has one directory link; one made under other servers moves to this directory (only an ordinary
+        // account gets here without the link: admins need it already).
+        if (linkedTo is null && byUsername)
+        {
+            if (await db.ExternalLogins.FirstOrDefaultAsync(l => l.UserId == local.Id && l.Provider == LdapMethod, cancellationToken) is { } previous)
+            {
+                previous.Issuer = issuer;
+                previous.Subject = subject;
+                previous.Linked = time.GetUtcNow().UtcDateTime;
+            }
+            else
+            {
+                db.ExternalLogins.Add(NewLink(local, issuer, subject));
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        // Likewise only the account's own name refreshes its local password: someone else's directory password must not
+        // become a way into this account once the directory is bypassed. Admin and Co-Admin hashes are never written
+        // from a directory sign-in (docs/spec/auth-and-sso.md §9 item 11).
+        if (byUsername && local.GroupId > GroupLevels.CoAdmin)
+        {
+            var same = LocalPasswords.Verify(local, password, out var needsRehash);
+            if ((!same || needsRehash) && !await WriteHashAsync(local, LocalPasswords.Hash(local, password), rotateStamp: !same, cancellationToken))
+            {
+                return DirectoryOutcome.Blocked;
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return DirectoryOutcome.Accepted;
+    }
+
+    /// <summary>
+    /// Replaces <paramref name="user"/>'s password hash, but only while the stored hash and security stamp are still the
+    /// ones this sign-in read (so a reset that committed meanwhile wins). A different password also rotates the stamp
+    /// (see <see cref="User.SecurityStamp"/>). False when the account changed and nothing was written.
+    /// </summary>
+    private async Task<bool> WriteHashAsync(User user, string newHash, bool rotateStamp, CancellationToken cancellationToken)
+    {
+        var (oldHash, oldStamp) = (user.PasswordHash, user.SecurityStamp);
+        var newStamp = rotateStamp ? User.NewSecurityStamp() : oldStamp;
+        var changed = await db.Users
+            .Where(u => u.Id == user.Id && u.PasswordHash == oldHash && u.SecurityStamp == oldStamp)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, newHash).SetProperty(x => x.SecurityStamp, newStamp), cancellationToken);
+        if (changed != 1)
+        {
+            return false;
+        }
+
+        SyncTracked(user, nameof(User.PasswordHash), newHash);
+        SyncTracked(user, nameof(User.SecurityStamp), newStamp);
+        return true;
+    }
+
+    /// <summary>A new directory account below Co-Admin keeps the directory password locally, for <c>both</c> (§2.1).</summary>
+    private static void SetDirectoryPassword(User user, string password)
+    {
+        if (user.GroupId > GroupLevels.CoAdmin)
+        {
+            user.PasswordHash = LocalPasswords.Hash(user, password);
+        }
+    }
+
+    private ExternalLogin NewLink(User user, string issuer, string subject) =>
+        new() { Provider = LdapMethod, Issuer = issuer, Subject = subject, User = user, Linked = time.GetUtcNow().UtcDateTime };
+
+    private Task<int?> LinkedUserAsync(string issuer, string subject, CancellationToken cancellationToken) =>
+        db.ExternalLogins
+            .Where(l => l.Provider == LdapMethod && l.Issuer == issuer && l.Subject == subject)
+            .Select(l => (int?)l.UserId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    private enum CreateOutcome
+    {
+        Created,
+        Raced,
+        Collision,
+    }
+
+    /// <summary>
+    /// A new account for someone the directory accepted, in the default group, linked to this directory. Runs as one
+    /// serialized write (SQLite <c>BEGIN IMMEDIATE</c>): the checks see exactly what the account is saved against.
+    /// <see cref="CreateOutcome.Raced"/> when another sign-in just created this name or link (check that account instead);
+    /// <see cref="CreateOutcome.Collision"/> when the name or the directory's email already belongs to another account
+    /// as its user name or email, which is refused rather than creating a look-alike.
+    /// </summary>
+    private async Task<(User? User, CreateOutcome Outcome)> CreateDirectoryUserAsync(string name, string password, string issuer, string subject, LdapPerson person, CancellationToken cancellationToken)
+    {
+        var email = string.IsNullOrWhiteSpace(person.Email) ? null : person.Email.Trim();
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        if (await db.Users.AnyAsync(u => u.Username == name, cancellationToken) || await LinkedUserAsync(issuer, subject, cancellationToken) is not null)
+        {
+            return (null, CreateOutcome.Raced);
+        }
+
+        if (await db.Users.AnyAsync(u => u.Email == name || (email != null && (u.Username == email || u.Email == email)), cancellationToken))
+        {
+            LogDirectoryCollision(logger);
+            Audit(null, "signin.directory-collision", "the directory accepted a new name whose name or email already belongs to another account; not created");
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return (null, CreateOutcome.Collision);
+        }
+
+        var defaultGroup = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
+        var user = new User
+        {
+            Username = name,
+            Email = email ?? CompatKeys.RandomString(10) + "@placeholder.eml",
+            GroupId = defaultGroup,
+            Created = time.GetUtcNow().UtcDateTime,
+            AuthSource = LdapMethod,
+            // The directory vouches for this name and email.
+            IdentifiersTrusted = true,
+        };
+        SetDirectoryPassword(user, password);
+        db.Users.Add(user);
+        db.ExternalLogins.Add(NewLink(user, issuer, subject));
+        await db.SaveChangesAsync(cancellationToken);
+        Audit(user, "user.create", "from the LDAP directory at sign-in");
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        LogCreatedFromDirectory(logger, user.Id);
+        return (user, CreateOutcome.Created);
+    }
+
+    private async Task<PasswordCheck> AcceptAsync(PasswordCheck check, CancellationToken cancellationToken)
+    {
+        await db.SaveChangesAsync(cancellationToken);
+        return check with { Stamp = check.User?.SecurityStamp };
+    }
+
+    private async Task<PasswordCheck> FailAsync(string? ip, string account, User? user, SigninSettings settings, CancellationToken cancellationToken)
+    {
+        var lockedNow = throttle.RecordFailure(ip, account, settings);
+        // Only name real accounts: a mistyped "user name" is sometimes a password.
+        Audit(user, "signin.failed", $"ip={ip}");
+        await db.SaveChangesAsync(cancellationToken);
+        LogFailed(logger, user?.Id, ip);
+        return lockedNow ? PasswordCheck.LockedOut : PasswordCheck.Failed;
+    }
+
+    private void Audit(User? user, string action, string? detail) =>
+        db.AuditLog.Add(new AuditEntry
+        {
+            Time = time.GetUtcNow().UtcDateTime,
+            UserId = user is { Id: > 0 } ? user.Id : null,
+            Username = user?.Username,
+            Action = action,
+            Detail = detail,
+        });
+
+    internal static string? ClientIp(HttpContext http) => http.Connection.RemoteIpAddress?.ToString();
+
+    [LoggerMessage(EventId = 400, Level = LogLevel.Information, Message = "User {UserId} signed in ({Method})")]
+    private static partial void LogSignedIn(ILogger logger, int userId, string method);
+
+    [LoggerMessage(EventId = 401, Level = LogLevel.Information, Message = "Sign-in failed (user {UserId}) from {Ip}")]
+    private static partial void LogFailed(ILogger logger, int? userId, string? ip);
+
+    [LoggerMessage(EventId = 402, Level = LogLevel.Information, Message = "Created user {UserId} for a directory sign-in")]
+    private static partial void LogCreatedFromDirectory(ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 403, Level = LogLevel.Warning, Message = "User {UserId} has two-factor sign-in but its TOTP secret can't be decrypted (were the Data Protection keys replaced?). Only recovery codes work until an admin resets it.")]
+    private static partial void LogUnreadableTotpSecret(ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 404, Level = LogLevel.Warning, Message = "The directory accepted a sign-in that matches account {UserId} but is linked to {LinkedUserId} (or the account is an admin without this directory link); refused")]
+    private static partial void LogDirectoryMatchRefused(ILogger logger, int? userId, int? linkedUserId);
+
+    [LoggerMessage(EventId = 405, Level = LogLevel.Warning, Message = "The directory accepted a new name, but its name or email already belongs to another account; no account was created")]
+    private static partial void LogDirectoryCollision(ILogger logger);
+
+    [LoggerMessage(EventId = 407, Level = LogLevel.Warning, Message = "Couldn't save the directory link for user {UserId}; the directory sign-in was refused")]
+    private static partial void LogDirectoryLinkFailed(ILogger logger, Exception exception, int? userId);
+
+    [LoggerMessage(EventId = 406, Level = LogLevel.Warning, Message = "User {UserId}'s security stamp changed during sign-in (password reset, sign out everywhere, block or 2FA change); the new session was revoked")]
+    private static partial void LogStampChangedDuringSignIn(ILogger logger, int userId);
+}

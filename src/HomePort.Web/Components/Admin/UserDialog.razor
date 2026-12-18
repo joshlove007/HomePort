@@ -23,7 +23,7 @@
             </MudSelect>
             @if (!IsNew)
             {
-                <MudSwitch T="bool" @bind-Value="_form.Locked" Label="Locked (must unlock with their password)" Color="Color.Warning" Disabled="IsSelf" />
+                <MudSwitch T="bool" @bind-Value="_form.Locked" Label="Locked (can't sign in until an admin unlocks it)" Color="Color.Warning" Disabled="IsSelf" />
                 <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="Disabled (can't sign in at all)" Color="Color.Error" Disabled="IsSelf" />
             }
         </MudStack>

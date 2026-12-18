@@ -24,6 +24,7 @@ var builder = WebApplication.CreateBuilder(args);
 var options = builder.AddHomePortHosting();
 builder.AddHomePortData(options.ResolvedDataPath);
 builder.AddHomePortAuth(options);
+builder.AddHomePortSignin();
 builder.AddHomePortOidc();
 builder.AddHomePortUi();
 
@@ -40,6 +41,7 @@ app.MapHealthChecks("/healthz");
 app.MapCompatEndpoints();
 app.MapOidcEndpoints();
 app.MapSignOutEndpoints();
+app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();
 app.MapHomePortUi();
 

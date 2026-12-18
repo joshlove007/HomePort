@@ -1,0 +1,78 @@
+using HomePort.Data;
+
+namespace HomePort.Web.Auth;
+
+/// <summary>
+/// LDAP / Active Directory as a sign-in backend (docs/spec/auth-and-sso.md §2.2): bind as
+/// <c>prefix + username + suffix</c> with the person's own password, then read their email. Directory problems are
+/// logged and count as "not accepted", so <c>both</c> falls back to the local password.
+/// </summary>
+internal sealed partial class LdapDirectory(LdapGateway gateway, SettingsStore settings, SecretStore secrets, ILogger<LdapDirectory> logger)
+{
+    /// <summary>
+    /// The person's directory details when the directory described by <paramref name="ldap"/> accepts the password,
+    /// otherwise null. The caller passes the settings it read, so the bind and whatever the caller does with the result
+    /// (links, account checks) refer to the same directory even if the settings change meanwhile.
+    /// </summary>
+    public async Task<LdapPerson?> SignInAsync(LdapSettings ldap, string username, string password, CancellationToken cancellationToken)
+    {
+        // An empty password is an "unauthenticated bind", which many servers answer with success.
+        if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password) || !ldap.IsConfigured)
+        {
+            return null;
+        }
+
+        var bindName = ldap.UserPrefix + username + ldap.UserSuffix;
+        var lookup = string.IsNullOrWhiteSpace(ldap.BaseDn) && !bindName.Contains('=', StringComparison.Ordinal)
+            ? null
+            : new LdapLookup(bindName.Contains('=', StringComparison.Ordinal) ? bindName : null, username, ldap.BaseDn, IncludePhoto: false);
+
+        var result = await gateway.BindAsync(ldap, bindName, password, lookup, cancellationToken);
+        switch (result.Status)
+        {
+            case LdapBindStatus.Ok:
+                return result.Person ?? new LdapPerson(null, null, null);
+            case LdapBindStatus.InvalidCredentials:
+                return null;
+            default:
+                LogDirectoryError(logger, result.Status, result.Error);
+                return null;
+        }
+    }
+
+    /// <summary>
+    /// The person's directory photo (<c>thumbnailPhoto</c> or <c>jpegPhoto</c>), read with the bind account. Null when
+    /// there's no photo, no such person, or no LDAP backend.
+    /// </summary>
+    public async Task<byte[]?> GetPhotoAsync(string username, CancellationToken cancellationToken)
+    {
+        var ldap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        if (!ldap.Enabled || !ldap.IsConfigured || string.IsNullOrWhiteSpace(ldap.BaseDn) || string.IsNullOrWhiteSpace(username))
+        {
+            return null;
+        }
+
+        var bindPassword = await secrets.GetAsync(LdapSettings.BindPasswordSecret, cancellationToken) ?? string.Empty;
+        var result = await gateway.BindAsync(ldap, ldap.BindUsername.Trim(), bindPassword, new LdapLookup(null, username, ldap.BaseDn, IncludePhoto: true), cancellationToken);
+        if (result.Status != LdapBindStatus.Ok)
+        {
+            LogDirectoryError(logger, result.Status, result.Error);
+        }
+
+        return result.Person?.Photo;
+    }
+
+    /// <summary>Binds with the bind account (anonymously when there is none), for the connection test. <paramref name="bindPassword"/> overrides the stored one.</summary>
+    public async Task<LdapBindResult> TestConnectionAsync(LdapSettings ldap, CancellationToken cancellationToken, string? bindPassword = null)
+    {
+        bindPassword ??= await secrets.GetAsync(LdapSettings.BindPasswordSecret, cancellationToken) ?? string.Empty;
+        return await gateway.BindAsync(ldap, ldap.BindUsername.Trim(), bindPassword, null, cancellationToken);
+    }
+
+    /// <summary>Binds as <c>prefix + username + suffix</c>, for the "test a sign-in" button.</summary>
+    public Task<LdapBindResult> TestLoginAsync(LdapSettings ldap, string username, string password, CancellationToken cancellationToken) =>
+        gateway.BindAsync(ldap, ldap.UserPrefix + username + ldap.UserSuffix, password, null, cancellationToken);
+
+    [LoggerMessage(EventId = 410, Level = LogLevel.Warning, Message = "LDAP backend didn't answer normally ({Status}): {Error}")]
+    private static partial void LogDirectoryError(ILogger logger, LdapBindStatus status, string? error);
+}

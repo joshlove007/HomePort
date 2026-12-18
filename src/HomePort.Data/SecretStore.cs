@@ -66,6 +66,10 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
         }
     }
 
+    /// <summary>True when a secret with this name is stored, whether or not it can still be decrypted.</summary>
+    public Task<bool> ExistsAsync(string name, CancellationToken cancellationToken = default) =>
+        db.Secrets.AsNoTracking().AnyAsync(s => s.Name == name, cancellationToken);
+
     public async Task RemoveAsync(string name, CancellationToken cancellationToken = default)
     {
         // Through the change tracker, so a later SetAsync in the same scope doesn't find a stale tracked row.

@@ -39,10 +39,14 @@ internal static class Sessions
         db.Sessions.Add(session);
         await db.SaveChangesAsync(context.RequestAborted);
 
+        var principal = CreatePrincipal(user.Id, user.Username, user.GroupId, session.Id);
         await context.SignInAsync(
             AuthSetup.Scheme,
-            CreatePrincipal(user.Id, user.Username, user.GroupId, session.Id),
+            principal,
             new AuthenticationProperties { IsPersistent = true });
+
+        // The rest of this request (the signed-in hooks) sees the new session.
+        context.User = principal;
         return session;
     }
 

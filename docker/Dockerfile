@@ -19,8 +19,24 @@ RUN dotnet publish src/HomePort.Web/HomePort.Web.csproj -c Release -a "$TARGETAR
       -o /app -p:UseAppHost=false -p:SourceRevisionId="$VCS_REF" \
  && mkdir -p /config
 
+# AD/LDAP sign-in needs the native OpenLDAP client library, which the chiseled image doesn't include. Canonical's
+# chisel tool cuts just that library (and what it depends on) out of the Ubuntu packages, so the final image still has
+# no shell or package manager.
+FROM --platform=$BUILDPLATFORM ubuntu:26.04 AS ldap
+ARG TARGETARCH
+ARG BUILDARCH
+ARG CHISEL_VERSION=v1.5.1
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+ && base="https://github.com/canonical/chisel/releases/download/${CHISEL_VERSION}/chisel_${CHISEL_VERSION}_linux_${BUILDARCH}.tar.gz" \
+ && curl -fsSL -o /tmp/chisel.tgz "$base" && curl -fsSL -o /tmp/chisel.tgz.sha384 "$base.sha384" \
+ && cd /tmp && echo "$(cut -d' ' -f1 chisel.tgz.sha384)  chisel.tgz" | sha384sum -c - \
+ && tar -xzf /tmp/chisel.tgz -C /usr/local/bin chisel \
+ && mkdir /rootfs \
+ && chisel cut --arch "$TARGETARCH" --release ubuntu-26.04 --root /rootfs libldap2_libs
+
 # Ubuntu chiseled: no shell, no package manager, runs as the non-root "app" user.
 FROM mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled
+COPY --from=ldap /rootfs/ /
 WORKDIR /app
 COPY --from=build /app ./
 COPY --from=build --chown=$APP_UID:$APP_UID /config /config

@@ -123,6 +123,7 @@ public sealed partial class OrganizrImport
             .Select(l => l.UserId)
             .ToHashSet();
         var bcryptCount = 0;
+        var lockScreenCount = 0;
 
         foreach (var row in run.Snapshot.Read("users"))
         {
@@ -163,6 +164,9 @@ public sealed partial class OrganizrImport
                 hash = null;
             }
 
+            // The same person as an earlier import from this install keeps HomePort's own state (disabled, locked, how
+            // they sign in); only the provenance record decides that, not anything they or an admin may have edited.
+            var samePerson = false;
             if (!users.TryGetValue(userId, out var user))
             {
                 user = new User { Id = userId, Username = username };
@@ -172,14 +176,20 @@ public sealed partial class OrganizrImport
             }
             else
             {
-                // Someone else's row (a HomePort account, or one imported from another Organizr install): whatever let
-                // them in (sessions, SSO links, their secrets) must not carry over to the new owner.
-                if (user.AuthSource != ImportedAuthSource || !fromThisInstall.Contains(userId))
+                samePerson = fromThisInstall.Contains(userId);
+                // Re-importing rewrites the account (password hash, name, email), so whatever was pending for it (a
+                // two-factor challenge) ends; the same person's sessions are kept on purpose.
+                user.RotateSecurityStamp();
+                if (!samePerson)
                 {
+                    // Someone else's row (a HomePort account, or one imported from another Organizr install): whatever
+                    // let them in (sessions, SSO links, their secrets) must not carry over to the new owner.
                     replaced.Add((userId, user.Username, username));
-                    // HomePort-only state belonged to the old owner; a re-import of the same person keeps it.
                     user.Disabled = false;
                     user.LastLogin = null;
+                    // The old owner's 2FA state goes too (the stamp was rotated above).
+                    user.TotpRecoveryCodes = null;
+                    user.TotpLastStep = null;
                 }
 
                 idsByName.Remove(FoldAscii(user.Username));
@@ -194,9 +204,21 @@ public sealed partial class OrganizrImport
             user.PasswordHash = hash;
             user.GroupId = groupId.Value;
             user.Image = run.Images.Map(Decode(Text(row, "image")), $"user '{username}'");
-            user.Locked = Flag(row, "locked");
             user.Created = Loose.Time(row.GetValueOrDefault("register_date")) ?? run.Now;
-            user.AuthSource = ImportedAuthSource;
+            // The import vouches for the username and email it writes (single sign-on may link by them).
+            user.IdentifiersTrusted = true;
+            // Organizr's users.locked is its idle lock screen, not a block; HomePort's Locked is an admin's block. New
+            // and replaced accounts start unblocked; the same person keeps whatever HomePort set.
+            if (Flag(row, "locked"))
+            {
+                lockScreenCount++;
+            }
+
+            if (!samePerson)
+            {
+                user.Locked = false;
+                user.AuthSource = ImportedAuthSource;
+            }
 
             var authService = Text(row, "auth_service") ?? "internal";
             if (authService.StartsWith("google::", StringComparison.Ordinal) && authService.Length > 8)
@@ -233,6 +255,11 @@ public sealed partial class OrganizrImport
         }
 
         await db.SaveChangesAsync(cancellationToken);
+
+        if (lockScreenCount > 0)
+        {
+            run.Report.Info($"{lockScreenCount} user(s) had Organizr's lock screen on (an idle tab). That isn't carried over: HomePort's lock is an admin's block, so they can sign in as usual.");
+        }
 
         if (bcryptCount > 0)
         {
@@ -379,24 +406,30 @@ public sealed partial class OrganizrImport
 
     /// <summary>
     /// Refuses an import that would leave nobody able to administer HomePort: at least one enabled, unlocked user in the
-    /// Admin group must be able to sign in, with a password HomePort can check (a HomePort hash or an imported bcrypt
-    /// hash), an SSO link, or LDAP when LDAP sign-in is on. A dry run reports it instead, so the admin sees it before applying.
+    /// Admin group must be able to sign in by the rules sign-in itself applies (see <see cref="CanSignIn"/>). A dry run
+    /// reports it instead, so the admin sees it before applying.
     /// </summary>
     private async Task CheckAnAdminRemainsAsync(Run run, bool apply, CancellationToken cancellationToken)
     {
-        var ldapJson = await db.Settings.Where(s => s.Name == "ldap").Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
-        var ldapOn = ldapJson is not null && ParseObject(ldapJson)["enabled"] is JsonValue enabled && enabled.TryGetValue<bool>(out var on) && on;
-        if (await db.Users.AnyAsync(
-                u => u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked &&
-                     (u.PasswordHash != null ||
-                      db.ExternalLogins.Any(l => l.UserId == u.Id && l.Provider != ImportProvenanceProvider) ||
-                      (ldapOn && u.AuthSource == "ldap")),
-                cancellationToken))
+        var directory = await ReadDirectoryAsync(cancellationToken);
+        var admins = await db.Users.AsNoTracking().Where(u => u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked).ToListAsync(cancellationToken);
+        var adminIds = admins.Select(u => u.Id).ToList();
+        var links = await db.ExternalLogins.AsNoTracking()
+            .Where(l => adminIds.Contains(l.UserId) && l.Provider != ImportProvenanceProvider)
+            .Select(l => new { l.UserId, l.Provider, l.Issuer, l.Subject })
+            .ToListAsync(cancellationToken);
+        var withSso = links.Where(l => l.Provider != DirectoryIdentity.Provider).Select(l => l.UserId).ToHashSet();
+        var issuer = directory.Issuer;
+        var directoryLinks = links.Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer).Select(l => (l.UserId, l.Subject)).ToHashSet();
+        if (admins.Any(admin => CanSignIn(admin, directory, withSso, directoryLinks)))
         {
             return;
         }
 
-        const string message = "After this import no account in the Admin group could sign in (enabled, unlocked, and with a password HomePort can check, an SSO link or LDAP), so nobody could administer HomePort. Fix an admin in Organizr (or HomePort) first.";
+        var how = directory.Mode == "external"
+            ? "Passwords are checked by the directory only, so an admin needs to be linked to the imported LDAP directory (or have an SSO link)."
+            : "An admin needs a password HomePort can check, a link to the imported LDAP directory, or an SSO link.";
+        var message = $"After this import no account in the Admin group could sign in (enabled, unlocked, and able to sign in), so nobody could administer HomePort. {how} Fix an admin in Organizr (or HomePort) first.";
         if (apply)
         {
             throw new ImportException(message);

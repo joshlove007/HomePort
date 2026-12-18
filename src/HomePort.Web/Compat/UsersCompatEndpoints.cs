@@ -71,7 +71,7 @@ internal static class UsersCompatEndpoints
 
             db.Users.Add(user!);
             await db.SaveChangesAsync(cancellationToken);
-            AdminAudit.Add(db, CurrentUser.From(http), time, "user.create", AdminAudit.Describe("User", user!.Id, user.Username));
+            AdminAudit.Add(db, CompatCaller.From(http), time, "user.create", AdminAudit.Describe("User", user!.Id, user.Username));
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
@@ -81,7 +81,7 @@ internal static class UsersCompatEndpoints
     private static async Task<IResult> UpdateAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
     {
         var cancellationToken = http.RequestAborted;
-        var caller = CurrentUser.From(http);
+        var caller = CompatCaller.From(http);
         if (caller.Id != id && !caller.Meets(GroupLevels.CoAdmin))
         {
             return OrganizrResponse.NotAuthorized();
@@ -197,6 +197,7 @@ internal static class UsersCompatEndpoints
             }
 
             user.PasswordHash = UserRules.HashPassword(user, password!);
+            user.RotateSecurityStamp();
             changed.Add("password");
         }
 
@@ -213,6 +214,11 @@ internal static class UsersCompatEndpoints
                 return error;
             }
 
+            if (locked && !user.Locked)
+            {
+                user.RotateSecurityStamp();
+            }
+
             user.Locked = locked;
             changed.Add("locked");
         }
@@ -225,7 +231,7 @@ internal static class UsersCompatEndpoints
     private static async Task<IResult> DeleteAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
     {
         var cancellationToken = http.RequestAborted;
-        var caller = CurrentUser.From(http);
+        var caller = CompatCaller.From(http);
         if (caller.Id == id)
         {
             return OrganizrResponse.Error("Cannot delete your own user", StatusCodes.Status409Conflict);
