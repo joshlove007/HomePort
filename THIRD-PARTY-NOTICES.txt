@@ -22,8 +22,8 @@ The full license texts follow the list.
 2. Material Design Icons 7.4.47 (Pictogrammers)
    https://pictogrammers.com/library/mdi/  -  https://github.com/Templarian/MaterialDesign-Webfont
    Copyright (c) Pictogrammers.
-   Files: materialdesignicons-webfont.woff2 (Apache License 2.0); materialize.txt, generated from the @mdi/svg
-   meta.json (MIT License, Copyright (c) Pictogrammers).
+   Files: materialdesignicons-webfont.woff2 (@mdi/font) and materialize.txt, generated from meta.json of @mdi/svg
+   7.4.47; both packages are licensed under the Apache License 2.0 (Pictogrammers Free License).
 
 3. Simple Line Icons 2.5.5
    https://simplelineicons.github.io  -  https://github.com/thesabbir/simple-line-icons
@@ -35,7 +35,7 @@ The full license texts follow the list.
    Copyright (c) 2014 Themify (https://themify.me).
    Files: themify.woff (SIL Open Font License 1.1); themify.txt, generated from css/themify-icons.css (MIT License).
 
-5. Weather Icons 2.0.10 (erikflowers/weather-icons, commit bb80982)
+5. Weather Icons (erikflowers/weather-icons, commit bb80982: package.json 2.0.12, stylesheet 2.0.10)
    https://erikflowers.github.io/weather-icons  -  https://github.com/erikflowers/weather-icons
    Copyright (c) Erik Flowers and Lukas Bischoff.
    Files: weathericons-regular-webfont.woff2 (SIL Open Font License 1.1); weathericon.txt, generated from
@@ -139,12 +139,11 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ======================================================================================================================
-MIT License (Simple Line Icons; the stylesheets and metadata the name lists are generated from)
+MIT License (Simple Line Icons; the Font Awesome, Themify and Weather Icons files the name lists are generated from)
 ======================================================================================================================
 
 Copyright (c) 2016 Sabbir Ahmed & All Contributors (Simple Line Icons)
 Copyright 2026 Fonticons, Inc. (Font Awesome Free metadata and stylesheets)
-Copyright (c) Pictogrammers (Material Design Icons metadata)
 Copyright (c) 2014 Themify (Themify Icons stylesheet)
 Copyright (c) Erik Flowers and Lukas Bischoff (Weather Icons stylesheet)
 
@@ -162,7 +161,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER I
 OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ======================================================================================================================
-Apache License 2.0 (Material Design Icons font)
+Apache License 2.0 (Material Design Icons: the font and the metadata materialize.txt is generated from)
 ======================================================================================================================
 
 

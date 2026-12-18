@@ -2,7 +2,7 @@
    these rules only pick the font, so a browser downloads a font the first time a page shows one of its icons.
    Font Awesome Free 7.3.1 by Fonticons, Inc. (fonts SIL OFL 1.1, icons CC BY 4.0), Material Design Icons 7.4.47 by
    Pictogrammers (Apache-2.0), Simple Line Icons 2.5.5 by Sabbir Ahmed (MIT), Themify Icons by Themify (SIL OFL 1.1),
-   Weather Icons 2.0.10 by Erik Flowers and Lukas Bischoff (SIL OFL 1.1). See THIRD-PARTY-NOTICES.txt. */
+   Weather Icons (commit bb80982) by Erik Flowers and Lukas Bischoff (SIL OFL 1.1). See THIRD-PARTY-NOTICES.txt. */
 
 @font-face {
   font-family: "HomePort FA Solid";
