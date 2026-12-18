@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using HomePort.Integrations;
 using HomePort.Integrations.Plex;
+using HomePort.Web.Homepage.Widgets.Tautulli;
 
 namespace HomePort.Web.Homepage.Widgets.Plex;
 
@@ -9,7 +10,8 @@ namespace HomePort.Web.Homepage.Widgets.Plex;
 /// <param name="ShowUser">Whether user names (and avatars) are filled in.</param>
 /// <param name="ShowAddress">Whether players' IP addresses are filled in.</param>
 /// <param name="Now">Unix seconds.</param>
-internal sealed record PlexView(PlexSettings Settings, string MachineId, bool ShowUser, bool ShowAddress, long Now);
+/// <param name="Names">Tautulli's friendly names by Plex user name, when the settings use them.</param>
+internal sealed record PlexView(PlexSettings Settings, string MachineId, bool ShowUser, bool ShowAddress, long Now, IReadOnlyDictionary<string, string>? Names = null);
 
 /// <summary>Turns Plex's items into <see cref="PlexItem"/>s: titles per type, progress, links and image proxy URLs.</summary>
 internal static class PlexItems
@@ -87,7 +89,7 @@ internal static class PlexItems
             Session = item.Session?.Id ?? string.Empty,
             Bandwidth = item.Session?.Bandwidth ?? 0,
             BandwidthType = item.Session?.Location ?? string.Empty,
-            User = view.ShowUser ? item.User?.Title ?? string.Empty : string.Empty,
+            User = view.ShowUser ? TautulliNames.Apply(view.Names, item.User?.Title ?? string.Empty) : string.Empty,
             UserThumb = view.ShowUser ? item.User?.Thumb ?? string.Empty : string.Empty,
             UserAddress = view.ShowAddress && session ? item.Player!.Address ?? string.Empty : HiddenAddress,
             Address = ratingKey.Length == 0 ? string.Empty

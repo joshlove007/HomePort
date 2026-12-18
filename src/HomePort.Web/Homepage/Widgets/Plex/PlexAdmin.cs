@@ -246,6 +246,7 @@ internal static partial class PlexAdmin
             next.ShowStreamNamesGroupId = form.ShowStreamNamesGroupId;
             next.ShowStreamNamesWithoutIp = form.ShowStreamNamesWithoutIp;
             next.ShowStreamNamesWithoutIpGroupId = form.ShowStreamNamesWithoutIpGroupId;
+            next.UseCustomStreamNames = form.UseCustomStreamNames;
         }
 
         return next;

@@ -2,7 +2,9 @@ using System.Net;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Integrations;
+using HomePort.Integrations.Plex;
 using HomePort.Integrations.Tautulli;
+using HomePort.Tests.PlexHomepage;
 using HomePort.Web.Auth;
 using HomePort.Web.Homepage.Widgets.Tautulli;
 using Microsoft.EntityFrameworkCore;
@@ -16,6 +18,7 @@ public sealed class TautulliWidgetTests : IDisposable
     private const string CompatPath = "/api/v2/homepage/tautulli/data";
 
     private readonly FakeTautulli _tautulli = new();
+    private readonly FakePlex _plex = new();
     private readonly HomePortFactory _factory;
 
     public TautulliWidgetTests()
@@ -27,6 +30,7 @@ public sealed class TautulliWidgetTests : IDisposable
                 foreach (var tls in Enum.GetValues<IntegrationTls>())
                 {
                     services.AddHttpClient(IntegrationHttp.ClientName(TautulliConnection.ClientName, tls)).ConfigurePrimaryHttpMessageHandler(() => _tautulli);
+                    services.AddHttpClient(IntegrationHttp.ClientName("plex", tls)).ConfigurePrimaryHttpMessageHandler(() => _plex);
                 }
 
                 // The fakes answer at once; a short timeout keeps the stalled-answer test quick.
@@ -41,6 +45,7 @@ public sealed class TautulliWidgetTests : IDisposable
     {
         _factory.Dispose();
         _tautulli.Dispose();
+        _plex.Dispose();
     }
 
     private static TautulliSettings Settings(Action<TautulliSettings>? change = null)
@@ -312,6 +317,54 @@ public sealed class TautulliWidgetTests : IDisposable
         (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/tautulli", new { })).AssertSuccess("API Connection succeeded");
         (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/tautulli", new { })).AssertSuccess("API Connection succeeded");
         Assert.Equal(2, _tautulli.Count("get_home_stats"));
+    }
+
+    [Fact]
+    public async Task Plex_now_playing_uses_tautullis_friendly_names_when_switched_on()
+    {
+        await SetUpAsync(enabled: false);
+        await _factory.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "plex", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.User });
+            await db.SaveChangesAsync(Cancel);
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(PlexSettings.Section, new PlexSettings
+            {
+                Url = "http://plex.test:32400",
+                Streams = true,
+                StreamsGroupId = GroupLevels.User,
+                ShowStreamNamesWithoutIp = true,
+                ShowStreamNamesWithoutIpGroupId = GroupLevels.User,
+                UseCustomStreamNames = true,
+            }, Cancel);
+        });
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PlexSettings.TokenSecret, FakePlex.Token, Cancel);
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PlexSettings.MachineIdSecret, FakePlex.MachineId, Cancel);
+        }
+
+        using var user = await UserAsync();
+        var streams = await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/streams");
+
+        streams.AssertSuccess(null);
+        Assert.Equal("Alice", streams.Data.GetProperty("content")[0].GetProperty("user").GetString());
+        Assert.Equal(1, _tautulli.Count("get_users"));
+        // Recently added has no users, so it never asks.
+        await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/recent");
+        Assert.Equal(1, _tautulli.Count("get_users"));
+    }
+
+    [Fact]
+    public async Task Plex_keeps_its_own_names_when_tautulli_is_down()
+    {
+        _tautulli.Down = true;
+        await SetUpAsync(enabled: false);
+        await using var scope = _factory.Services.CreateAsyncScope();
+
+        var names = await TautulliNames.ForPlexAsync(scope.ServiceProvider, Cancel);
+
+        Assert.Empty(names);
+        Assert.Equal("alice-viewer", TautulliNames.Apply(names, "alice-viewer"));
     }
 
     [Fact]

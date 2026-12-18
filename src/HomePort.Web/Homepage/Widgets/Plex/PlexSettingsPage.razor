@@ -162,6 +162,10 @@ else
                             }
                         </MudSelect>
                     </MudItem>
+                    <MudItem xs="12">
+                        <MudSwitch T="bool" @bind-Value="_form.UseCustomStreamNames" Color="Color.Primary" Disabled="!_isAdmin"
+                                   Label="Use the friendly names given in Tautulli (set Tautulli up on its own settings page)" />
+                    </MudItem>
                 </MudGrid>
             </MudCardContent>
         </MudCard>
