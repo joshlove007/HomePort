@@ -1,0 +1,98 @@
+# The admin command
+
+For getting into HomePort when the web pages can't help: the first sign-in after importing from Organizr, a lost
+phone, a single sign-on link that points at the wrong account. It runs inside the container, against the same data
+folder and keys as the web app, and needs no account: having the server is the proof.
+
+```bash
+docker exec -it homeport dotnet HomePort.Web.dll admin <command>
+dotnet HomePort.Web.dll admin <command>        # outside Docker, with HomePort__DataPath set like the web app's
+```
+
+HomePort can keep running while you use it: every change is one database transaction, and sessions and groups are
+read from the database on every request, so the web app sees the change at once.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `list-admins` | Lists the Admin and Co-Admin accounts: where each came from, whether it has a password, two-factor sign-in and which links, and whether it can sign in right now by the current sign-in settings. Says so when no Admin can sign in. |
+| `set-password <user>` | Sets the account's HomePort password, read from standard input (never from the command line). At least 8 characters. Ends all of the account's sessions. Works for any account, imported, directory and single sign-on ones included; the account keeps its origin. |
+| `reset-2fa <user>` | Turns off two-factor sign-in (the TOTP secret and recovery codes go). The person signs in with their password alone and can set it up again. |
+| `link-ldap <user>` | Makes the account a directory account linked to the configured LDAP directory under its own user name, exactly as the importer does. Sign-in only lets the directory into an Admin or Co-Admin account that has this link. Refused when another account already holds that name in the directory. |
+| `link-oidc <user> <provider> <subject> [--issuer <issuer>]` | Links a single sign-on identity to the account, as if its owner had linked it from their profile. `<provider>` is `entra`, `synology`, `authentik`, `keycloak`, `pocketid`, `zitadel`, `google` or `generic`. |
+| `unlink <user> <provider> [--force]` | Removes the account's link for that provider, or its directory link with `ldap`. Refused when it's the account's last way to sign in, unless you add `--force`. Removing a single sign-on link also stops automatic linking by the account's name and email (see below). The importer's record of where the account came from (`organizr-import`) is never removed. |
+
+`<user>` is the HomePort user name (letters compare without regard to case). The exit code is 0 when the command did
+what it says, 1 when it was refused or failed (the reason is printed, nothing is changed), 2 for a usage error.
+
+Every command, refused ones too, leaves an entry in the audit log under the name `command line`: `user.password-reset`,
+`user.2fa.reset`, `user.directory-link`, `user.sso-link`, `user.links-removed`, `admin-cli.list-admins` or
+`admin-cli.refused`. Passwords never appear in the audit log, the output or any log.
+
+### Typing the password
+
+Interactively (`docker exec -it`), `set-password` asks twice and doesn't echo. From a script, pipe it in on standard
+input (`-i`, not `-t`); only the first line is read:
+
+```bash
+read -rs PW && printf '%s\n' "$PW" | docker exec -i homeport dotnet HomePort.Web.dll admin set-password alice; unset PW
+```
+
+### Finding the subject for `link-oidc`
+
+- **Microsoft Entra ID:** the user's **Object ID**, in the Microsoft Entra admin center under *Users*, the user,
+  *Overview*, or `az ad user show --id alice@example.com --query id -o tsv`. HomePort links Entra accounts by tenant and
+  object id, because Entra's `sub` differs per application.
+- **Other providers:** the `sub` claim of the person's ID token. Many providers show it as the user's ID in their admin
+  pages (Keycloak: *Users*, the user, *ID*).
+
+The issuer stored with the link is the `issuer` of the provider's discovery document, fetched from the discovery URL in
+HomePort's settings the same way sign-in fetches it (HTTPS only; plain http just for this machine). Sign-in matches
+links on the tokens' `iss` claim, which the provider promises equals that value exactly, trailing slash and tenant id
+spelling included. When the document can't be fetched (no discovery URL, the provider unreachable from the server),
+the command refuses and asks for `--issuer`, which is stored exactly as you give it: the `iss` claim of the provider's
+tokens (for Entra ID `https://login.microsoftonline.com/<tenant id>/v2.0`, tenant id in lower case as Entra writes it).
+A provider that isn't switched on yet can be linked; the command says so.
+
+## The same on the Users page
+
+Admins (not Co-Admins) also get these buttons on *Admin > People > Users*:
+
+- **Reset two-factor sign-in**, for accounts that have it on.
+- **Link to directory**, while sign-in uses the directory and the account isn't linked to it under its own name.
+- **Remove single sign-on links**, for accounts that have any.
+
+Each one checks again on the server that you're still a signed-in Admin. Nobody can remove their own last way to sign
+in, here or on the single sign-on pages: set a password or link another sign-in first. A single sign-on link only
+counts as a way in while sign-in would accept it: its provider is switched on with a client id and discovery URL (and,
+for Entra ID with a certificate, a certificate HomePort can read), and the provider's discovery document, which HomePort
+reads (or takes from sign-in's cache) just before the check, names the issuer the link was made with. A provider whose
+document can't be read doesn't count.
+
+Removing a single sign-on link, anywhere (this button, the single sign-on pages, `admin unlink`), also stops trusting
+the account's username and email for automatic linking. Otherwise the person's next sign-in with that provider would
+simply link the account again by its name or email. Only an explicit link brings that sign-in back: the person links it
+from their profile after signing in another way, or you run `admin link-oidc`. A full Admin changing their username or
+email on the Users page makes them trusted again.
+
+## Cutover: signing in as an imported admin
+
+After [importing from Organizr](import.md), the imported Admin accounts sign in the way the imported settings say. To
+check and fix that before switching people over:
+
+1. **See where you stand:** `admin list-admins`. Each line ends with `can sign in yes` or `no`.
+2. **Directory (LDAP) sign-in.** With Organizr's LDAP backend in `both` or `external` mode the importer already made
+   every imported account a directory account linked to the imported directory, admins included. If an admin shows
+   `links none` (the name was taken by another HomePort account, or you changed the directory settings since), run
+   `admin link-ldap <user>`, then sign in with the directory password.
+3. **Local password.** Imported Organizr password hashes keep working (they're replaced by a HomePort hash at the first
+   sign-in). If you don't know the password, or the hash wasn't importable, run `admin set-password <user>`. In
+   `external` mode HomePort never checks local passwords; the command reminds you.
+4. **Single sign-on (Entra ID).** Admin accounts are never linked to single sign-on automatically. Either sign in another
+   way and link it from *Admin > Sign-in > Single sign-on*, or run `admin link-oidc <user> entra <object id>`.
+5. **Two-factor sign-in.** Imported TOTP secrets keep working with the same authenticator app. If the app is gone, run
+   `admin reset-2fa <user>`.
+6. **Try it** in a private window, then check *can sign in yes* with `admin list-admins` again. With auto-redirect to a
+   provider on, open `/signin#local` to get the password form instead.
+7. **Clean up** links you don't want with `admin unlink <user> <provider>`.

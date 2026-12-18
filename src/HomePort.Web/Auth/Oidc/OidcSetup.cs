@@ -10,14 +10,9 @@ internal static class OidcSetup
 
     public static void AddHomePortOidc(this WebApplicationBuilder builder)
     {
-        builder.Services.AddMemoryCache();
         builder.Services.AddSingleton<EntraCertificate>();
         builder.Services.AddSingleton<OidcConsumedStates>(services => new OidcConsumedStates(services.GetRequiredService<TimeProvider>()));
-        builder.Services.AddHttpClient<OidcHttp>(client =>
-        {
-            client.Timeout = OidcHttp.Timeout;
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("HomePort");
-        });
+        builder.Services.AddOidcHttp();
 
         var hooks = builder.SignInHooks();
         hooks.AddButtons(ButtonsAsync);
@@ -25,6 +20,17 @@ internal static class OidcSetup
         {
             http.Response.Cookies.Append(NoRedirectCookie, "1", new CookieOptions { Path = "/", HttpOnly = true, Secure = http.Request.IsHttps, SameSite = SameSiteMode.Lax, IsEssential = true });
             return Task.CompletedTask;
+        });
+    }
+
+    /// <summary>The identity provider client (and the cache it keeps discovery documents in), also for the admin command.</summary>
+    public static void AddOidcHttp(this IServiceCollection services)
+    {
+        services.AddMemoryCache();
+        services.AddHttpClient<OidcHttp>(client =>
+        {
+            client.Timeout = OidcHttp.Timeout;
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("HomePort");
         });
     }
 

@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
@@ -6,6 +7,7 @@ using HomePort.Web.Components;
 using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Import;
+using HomePort.Web.Plugins.Speedtest;
 using HomePort.Web.Tabs;
 
 // The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
@@ -17,6 +19,11 @@ if (args is ["--healthcheck", ..])
 if (await ImportCli.TryRunAsync(args) is { } importExitCode)
 {
     return importExitCode;
+}
+
+if (await AdminCli.TryRunAsync(args) is { } adminExitCode)
+{
+    return adminExitCode;
 }
 
 var builder = WebApplication.CreateBuilder(args);
@@ -45,6 +52,7 @@ app.MapOidcEndpoints();
 app.MapSignOutEndpoints();
 app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();
+app.MapSpeedtestEndpoints();
 app.MapHomepageEndpoints();
 app.MapHomePortUi();
 

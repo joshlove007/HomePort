@@ -1,5 +1,6 @@
 @inherits LayoutComponentBase
 @using HomePort.Web.Components.Portal
+@using HomePort.Web.Plugins.Speedtest
 @using HomePort.Web.Tabs
 
 @* Static HTML, no live connection: the everyday portal. Light or dark follows the system unless the visitor picked one
@@ -36,6 +37,10 @@
                     @if (_menu.Caller.Meets(GroupLevels.CoAdmin))
                     {
                         <a href="/admin">Admin</a>
+                    }
+                    @if (_speedtest)
+                    {
+                        <a href="@SpeedtestPage.Path">Test server speed</a>
                     }
                     <form method="post" action="@SignOutEndpoints.SignOutPath">
                         <AntiforgeryToken />
@@ -96,6 +101,7 @@
 
     private PortalMenu _menu = default!;
     private string? _theme;
+    private bool _speedtest;
 
     private string Initial => _menu.DisplayName.Length > 0 ? _menu.DisplayName[..1].ToUpperInvariant() : "?";
 
@@ -112,6 +118,8 @@
         _menu = HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is null
             ? await PortalMenu.GetAsync(HttpContext)
             : PortalMenu.Empty;
+        _speedtest = _menu.Caller.IsSignedIn &&
+                     await SpeedtestAccess.CheckAsync(HttpContext) == SpeedtestAccessResult.Allowed;
         _theme = HttpContext.Request.Cookies[ThemeCookie] is "light" or "dark" ? HttpContext.Request.Cookies[ThemeCookie] : null;
     }
 }
