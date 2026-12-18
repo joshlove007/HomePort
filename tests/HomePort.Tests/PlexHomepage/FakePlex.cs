@@ -26,8 +26,17 @@ internal sealed class FakePlex : HttpMessageHandler
     /// <summary>When true, every answer is a 200 whose body breaks while it's read, as a corrupt gzip body does.</summary>
     public bool Junk { get; set; }
 
+    private int _stalledReads;
+    private int _stalledReadsCancelled;
+
     /// <summary>When true, every answer sends its headers and then never sends the body.</summary>
     public bool Stall { get; set; }
+
+    /// <summary>Reads of a stalled body that started; only cancellation ever ends one.</summary>
+    public int StalledReads => Volatile.Read(ref _stalledReads);
+
+    /// <summary>Reads of a stalled body that ended because the reader cancelled them.</summary>
+    public int StalledReadsCancelled => Volatile.Read(ref _stalledReadsCancelled);
 
     /// <summary>When set, every 200 answer except artwork has this body instead of the content below.</summary>
     public string? RawBody { get; set; }
@@ -54,7 +63,7 @@ internal sealed class FakePlex : HttpMessageHandler
 
         if (Stall)
         {
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream(this)) });
         }
 
         if (FailWith is { } status)
@@ -202,14 +211,24 @@ internal sealed class FakePlex : HttpMessageHandler
             Task.FromException<int>(new InvalidDataException("corrupt gzip"));
     }
 
-    /// <summary>A body that never arrives: reads wait until they're cancelled.</summary>
-    private sealed class StallingStream : MemoryStream
+    /// <summary>A body that never arrives: reads wait until they're cancelled, and the fake counts both.</summary>
+    private sealed class StallingStream(FakePlex owner) : MemoryStream
     {
         public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException("Read asynchronously.");
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            await Task.Delay(Timeout.Infinite, cancellationToken);
+            Interlocked.Increment(ref owner._stalledReads);
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                Interlocked.Increment(ref owner._stalledReadsCancelled);
+                throw;
+            }
+
             return 0;
         }
 
