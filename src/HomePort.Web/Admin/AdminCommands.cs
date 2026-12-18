@@ -245,6 +245,9 @@ internal static class AdminCommands
             }
 
             lines.Add($"     admin link-oidc {quoted} <provider> <subject>   (then sign in with single sign-on).");
+            // OidcAccounts applies a provider's group mappings at every sign-in when it updates groups, Admins included.
+            lines.Add("     A provider that updates groups at every sign-in moves the account to whatever its group mappings give, so use one");
+            lines.Add("     that keeps HomePort's groups, or whose mappings make this identity an Admin (link-oidc says when a provider updates groups).");
             lines.Add("     Or have an Admin who can sign in switch the mode to both at /admin/signin.");
         }
         else

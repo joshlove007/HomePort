@@ -107,7 +107,7 @@ internal static class UptimeKumaAdmin
             Compact = submitted.Compact,
             ShowLatency = submitted.ShowLatency,
             RefreshMs = submitted.RefreshMs,
-        }, admin ? apiKey : null);
+        }, admin ? apiKey?.Trim() : null);
     }
 
     internal static AdminError? Validate(UptimeKumaSettings settings, string? apiKey)
@@ -130,7 +130,7 @@ internal static class UptimeKumaAdmin
         return Upstream.CheckRefresh(settings.RefreshMs);
     }
 
-    internal static bool KeepsApiKey(string? apiKey) => apiKey is null || apiKey == SecretStore.Masked;
+    internal static bool KeepsApiKey(string? apiKey) => SecretStore.KeepsStored(apiKey);
 
     /// <summary>Same normalized URL and a certificate check at least as strict: where the stored key may go.</summary>
     internal static bool MayKeepApiKey(UptimeKumaSettings saved, UptimeKumaSettings next) =>

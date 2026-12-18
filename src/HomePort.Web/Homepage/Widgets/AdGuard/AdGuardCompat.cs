@@ -47,8 +47,8 @@ internal static class AdGuardCompat
             return CompatFormKey.NotAuthorized(http.Request);
         }
 
-        var (settings, password) = await AdGuardSource.ReadSavedAsync(context!.Services, cancellationToken);
-        var result = await AdGuardSource.LoadAsync(context.Services, settings, password, fresh: false, cancellationToken);
+        var (settings, password) = await AdGuardSource.ReadSavedAsync(context!);
+        var result = await AdGuardSource.LoadAsync(context!.Services, settings, password, fresh: false, cancellationToken);
         return Failure(result) ?? OrganizrResponse.Success(new Dictionary<string, object?>
         {
             ["content"] = Content(result!.Stats!),

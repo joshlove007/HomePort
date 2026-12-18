@@ -379,6 +379,7 @@ public sealed class AdminCliTests : IDisposable
         Assert.Contains("this password can't be used", output, StringComparison.Ordinal);
         Assert.Contains("admin link-ldap root", output, StringComparison.Ordinal);
         Assert.Contains("admin link-oidc root", output, StringComparison.Ordinal);
+        Assert.Contains("updates groups at every sign-in", output, StringComparison.Ordinal);
         Assert.DoesNotContain("Sign in at", output, StringComparison.Ordinal);
     }
 
@@ -440,17 +441,26 @@ public sealed class AdminCliTests : IDisposable
     public void Create_admin_builds_the_sign_in_link_from_the_public_url_path(string publicUrl, string expected) =>
         Assert.Equal(expected, AdminCommands.SignInLink(publicUrl));
 
-    [Fact]
-    public async Task Create_admin_refuses_and_records_a_name_taken_while_the_password_was_typed()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Create_admin_refuses_and_records_a_name_taken_while_the_password_was_typed(bool asEmail)
     {
-        // Someone else takes the email (as a user name) between the first check and the save.
-        using var input = new InputThen(async () => await AddUserAsync("root@example.test", GroupLevels.User), "Good-pass-word-1");
+        // Someone else takes the email, as a user name or (the email index isn't unique) as their own email, between the
+        // first check and the save.
+        using var input = new InputThen(
+            async () => await _factory.UpdateAsync(async db =>
+            {
+                db.Users.Add(new User { Username = asEmail ? "someone" : "root@example.test", Email = asEmail ? "root@example.test" : null, Created = DateTime.UtcNow });
+                await db.SaveChangesAsync(Ct);
+            }),
+            "Good-pass-word-1");
 
         var (code, output) = await RunAsync(input, "create-admin", "root", "--email", "root@example.test");
 
         Assert.Equal(1, code);
         Assert.Contains("is already used by another account", output, StringComparison.Ordinal);
-        await _factory.UpdateAsync(async db => Assert.Equal("root@example.test", (await db.Users.SingleAsync(Ct)).Username));
+        await _factory.UpdateAsync(async db => Assert.Equal(asEmail ? "someone" : "root@example.test", (await db.Users.SingleAsync(Ct)).Username));
         var audit = await LastAuditAsync();
         Assert.Equal("admin-cli.refused", audit.Action);
         Assert.StartsWith("create-admin root: The user name 'root' or the email 'root@example.test' is already used", audit.Detail, StringComparison.Ordinal);

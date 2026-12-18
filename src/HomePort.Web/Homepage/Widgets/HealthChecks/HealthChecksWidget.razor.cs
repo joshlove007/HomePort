@@ -12,13 +12,13 @@ public sealed partial class HealthChecksWidget
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
-        var (settings, reading) = await HealthChecksFeed.LoadSavedAsync(context.Services, context.Aborted);
+        var (settings, reading) = await HealthChecksFeed.LoadSavedAsync(context);
         return HealthChecksCard.Build(reading, settings);
     }
 
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context)
     {
-        var (settings, apiKeys) = await HealthChecksFeed.ReadSavedAsync(context.Services, context.Aborted);
+        var (settings, apiKeys) = await HealthChecksFeed.ReadSavedAsync(context);
         return HealthChecksFeed.MissingSetting(settings, apiKeys);
     }
 
