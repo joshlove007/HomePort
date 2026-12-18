@@ -125,6 +125,7 @@ public sealed class OidcAdminActionsTests : IDisposable
     [InlineData("secret undecryptable", false)]
     [InlineData("secret file missing", false)]
     [InlineData("secret from a file", true)]
+    [InlineData("secret file unreadable", false)]
     public async Task Another_link_counts_only_while_sign_in_would_accept_it(string state, bool counts)
     {
         // A Docker-style secret file, in the test's own data folder.
@@ -143,11 +144,11 @@ public sealed class OidcAdminActionsTests : IDisposable
             p.ClientSecretFile = state switch
             {
                 "secret file missing" => "file:" + secretFile + "-gone",
-                "secret from a file" => "file:" + secretFile,
+                "secret from a file" or "secret file unreadable" => "file:" + secretFile,
                 _ => string.Empty,
             };
         });
-        if (state is "public client" or "secret file missing" or "secret from a file")
+        if (state is "public client" or "secret file missing" or "secret from a file" or "secret file unreadable")
         {
             // Only the file (or nothing at all, for a client that proves itself with PKCE alone).
             await _test.WithDbAsync(db => db.Secrets.Where(s => s.Name == "oidc.authentik.clientSecret").ExecuteDeleteAsync(Ct));
@@ -176,7 +177,11 @@ public sealed class OidcAdminActionsTests : IDisposable
             return link.Id;
         });
 
-        var refused = await OidcAdminActions.RemoveLinkAsync(_test.Scopes, await CallerAsync(alice), keycloak, Ct);
+        var caller = await CallerAsync(alice);
+        // Held open exclusively, like a Docker secret only root may read: refused safely instead of failing.
+        await using var locked = state == "secret file unreadable" ? new FileStream(secretFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None) : null;
+
+        var refused = await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct);
 
         Assert.Equal(counts ? null : OidcAdminActions.LastSignInMethod, refused);
     }
