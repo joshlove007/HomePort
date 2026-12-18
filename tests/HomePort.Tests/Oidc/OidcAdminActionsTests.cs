@@ -122,6 +122,7 @@ public sealed class OidcAdminActionsTests : IDisposable
     [InlineData("discovery not read yet", true)]
     [InlineData("discovery unreachable", false)]
     [InlineData("public client", true)]
+    [InlineData("confidential, no secret", false)]
     [InlineData("secret undecryptable", false)]
     [InlineData("secret file missing", false)]
     [InlineData("secret from a file", true)]
@@ -147,8 +148,10 @@ public sealed class OidcAdminActionsTests : IDisposable
                 "secret from a file" or "secret file unreadable" => "file:" + secretFile,
                 _ => string.Empty,
             };
+            // Only an explicit public client counts without a secret; without one, a confidential client can't get in.
+            p.ClientAuth = state == "public client" ? OidcProviderSettings.AuthNone : OidcProviderSettings.AuthSecret;
         });
-        if (state is "public client" or "secret file missing" or "secret from a file" or "secret file unreadable")
+        if (state is "public client" or "confidential, no secret" or "secret file missing" or "secret from a file" or "secret file unreadable")
         {
             // Only the file (or nothing at all, for a client that proves itself with PKCE alone).
             await _test.WithDbAsync(db => db.Secrets.Where(s => s.Name == "oidc.authentik.clientSecret").ExecuteDeleteAsync(Ct));
@@ -184,6 +187,46 @@ public sealed class OidcAdminActionsTests : IDisposable
         var refused = await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct);
 
         Assert.Equal(counts ? null : OidcAdminActions.LastSignInMethod, refused);
+    }
+
+    [Fact]
+    public async Task A_secret_file_is_read_before_the_write_lock_and_counts_only_for_the_file_it_was_read_from()
+    {
+        var folder = Path.GetDirectoryName(_test.DatabasePath)!;
+        string secretFile = Path.Combine(folder, "authentik-client-secret"), otherFile = Path.Combine(folder, "other-client-secret");
+        await File.WriteAllTextAsync(secretFile, FakeIdp.ClientSecret, Ct);
+        await File.WriteAllTextAsync(otherFile, FakeIdp.ClientSecret, Ct);
+        await _test.ConfigureAsync("keycloak");
+        await _test.ConfigureAsync("authentik", provider: p => p.ClientSecretFile = "file:" + secretFile);
+        await _test.WithDbAsync(db => db.Secrets.Where(s => s.Name == "oidc.authentik.clientSecret").ExecuteDeleteAsync(Ct));
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User);
+        var keycloak = await _test.WithDbAsync(async db =>
+        {
+            var link = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow };
+            db.ExternalLogins.AddRange(link, new ExternalLogin { Provider = "authentik", Issuer = FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+            return link.Id;
+        });
+
+        var files = await SignInMethods.PrepareAsync(_test.Scopes, Ct);
+        async Task<bool> WithoutKeycloakAsync(SecretFiles read)
+        {
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            return await SignInMethods.HasAnyAsync(scope.ServiceProvider, alice, [keycloak], read, Ct);
+        }
+
+        // The check itself never opens the file (held exclusively now), so it can run while holding the write lock.
+        await using (new FileStream(secretFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.True(await WithoutKeycloakAsync(files));
+        }
+
+        Assert.False(await WithoutKeycloakAsync(SecretFiles.None));
+
+        // Pointed at another file after the read: that one wasn't read, so the link doesn't count.
+        await _test.ConfigureAsync("authentik", provider: p => p.ClientSecretFile = "file:" + otherFile);
+        Assert.False(await WithoutKeycloakAsync(files));
+        Assert.True(await WithoutKeycloakAsync(await SignInMethods.PrepareAsync(_test.Scopes, Ct)));
     }
 
     [Theory]
@@ -272,7 +315,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         {
             var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
             Assert.Null(await HomePort.Web.Components.Admin.AdminPage.RunAsCallerAsync(_test.Scopes, admin, TimeProvider.System, async (services, current) =>
-                (await HomePort.Web.Users.UserSignIns.RemoveLinksAsync(services, current, alice.Id, null, Ct)).Error));
+                (await HomePort.Web.Users.UserSignIns.RemoveLinksAsync(services, current, alice.Id, null, SecretFiles.None, Ct)).Error));
         }
 
         Assert.False((await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == alice.Id, Ct))).IdentifiersTrusted);
@@ -300,7 +343,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.True(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(l => l.UserId == 2 && l.Provider == "keycloak", Ct)));
         var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
         Assert.Null(await HomePort.Web.Components.Admin.AdminPage.RunAsCallerAsync(_test.Scopes, admin, TimeProvider.System, async (services, current) =>
-            (await HomePort.Web.Users.UserSignIns.RemoveLinksAsync(services, current, 2, null, Ct)).Error));
+            (await HomePort.Web.Users.UserSignIns.RemoveLinksAsync(services, current, 2, null, SecretFiles.None, Ct)).Error));
 
         await ImportAsync(organizr);
         await _test.ConfigureAsync();
@@ -439,6 +482,37 @@ public sealed class OidcAdminActionsTests : IDisposable
         _test.Saves.Before = null;
 
         Assert.Equal((FakeIdp.ClientId, FakeIdp.ClientSecret), await ProviderAsync());
+    }
+
+    [Fact]
+    public async Task Only_admins_switch_a_provider_to_public_client_mode_and_only_to_known_modes()
+    {
+        await _test.ConfigureAsync();
+        var coAdmin = await CallerAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin));
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        OidcProviderSettings Mode(string clientAuth, string expires = "") =>
+            new() { Enabled = true, ClientId = FakeIdp.ClientId, DiscoveryUrl = FakeIdp.DiscoveryUrl, ClientAuth = clientAuth, ClientSecretExpires = expires };
+
+        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(_test.Scopes, coAdmin, "keycloak", Mode(OidcProviderSettings.AuthNone), SecretStore.Masked, Ct));
+        // Only Entra signs with HomePort's certificate.
+        Assert.Equal(OidcAdminActions.UnknownClientAuth, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode(OidcProviderSettings.AuthCertificate), SecretStore.Masked, Ct));
+        Assert.Equal(OidcAdminActions.UnknownClientAuth, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode("NONE"), SecretStore.Masked, Ct));
+        Assert.Equal(OidcProviderSettings.AuthSecret, (await StoredProviderAsync()).ClientAuth);
+
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode(OidcProviderSettings.AuthSecret, "2027-01-31"), SecretStore.Masked, Ct));
+        Assert.Equal("2027-01-31", (await StoredProviderAsync()).ClientSecretExpires);
+
+        // A public client has no secret, so the expiry is cleared rather than warned about.
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode(OidcProviderSettings.AuthNone, "2027-01-31"), SecretStore.Masked, Ct));
+        var stored = await StoredProviderAsync();
+        Assert.True(stored.IsPublicClient);
+        Assert.Empty(stored.ClientSecretExpires);
+    }
+
+    private async Task<OidcProviderSettings> StoredProviderAsync()
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>("oidc.keycloak", Ct);
     }
 
     [Fact]

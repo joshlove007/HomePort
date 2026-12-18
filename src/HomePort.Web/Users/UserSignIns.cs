@@ -65,10 +65,11 @@ internal static class UserSignIns
     /// directory's is <c>ldap</c>). The importer's provenance record is never removed. Nobody removes their own last way
     /// to sign in; someone else's account may be left without one (the result says so), like disabling it. Removing a
     /// single sign-on link also stops trusting the account's username and email for automatic linking
-    /// (<see cref="User.IdentifiersTrusted"/>), so only an explicit link brings that sign-in back.
+    /// (<see cref="User.IdentifiersTrusted"/>), so only an explicit link brings that sign-in back. <paramref name="files"/>
+    /// is what <see cref="SignInMethods.PrepareAsync"/> read before the caller's write transaction.
     /// </summary>
     public static async Task<(Removal? Result, AdminError? Error)> RemoveLinksAsync(
-        IServiceProvider services, CurrentUser caller, int userId, string? provider, CancellationToken cancellationToken)
+        IServiceProvider services, CurrentUser caller, int userId, string? provider, SecretFiles files, CancellationToken cancellationToken)
     {
         if (caller.GroupId != GroupLevels.Admin)
         {
@@ -89,7 +90,7 @@ internal static class UserSignIns
         var links = (await db.ExternalLogins.Where(l => l.UserId == userId).ToListAsync(cancellationToken))
             .Where(l => provider is null ? ExternalLoginKinds.IsSso(l.Provider) : l.Provider == provider)
             .ToList();
-        var canStillSignIn = await SignInMethods.HasAnyAsync(services, user, [.. links.Select(l => l.Id)], cancellationToken);
+        var canStillSignIn = await SignInMethods.HasAnyAsync(services, user, [.. links.Select(l => l.Id)], files, cancellationToken);
         if (links.Count > 0 && caller.Id == userId && !canStillSignIn)
         {
             return (null, new AdminError(StatusCodes.Status409Conflict, OidcAdminActions.LastSignInMethod));

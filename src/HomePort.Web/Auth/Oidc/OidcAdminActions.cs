@@ -16,9 +16,10 @@ internal static class OidcAdminActions
     public const string NotAllowed = "Your session has ended or you may no longer change these settings. Reload the page.";
     public const string AdminOnly = "Only Admins can change this.";
     public const string NotSsoLink = "That isn't a single sign-on link, so it can't be removed here.";
-    public const string LastSignInMethod = "That's your last way to sign in. Set a password or link another sign-in first.";
+    public const string LastSignInMethod = "That's your last way to sign in. Set a password or link another sign-in first. If your password's two-factor step can't be completed any more, ask an Admin to reset it, or check that your other sign-in method still works.";
     public const string GlobalAdminOnly = "Only Admins can change who can sign in, which group people get and how groups are mapped.";
     public const string AdminGroupsAdminOnly = "Only Admins can map people to the Admin or Co-Admin group.";
+    public const string UnknownClientAuth = "Choose how HomePort proves itself to the provider: a client secret, nothing (a public client) or, for Entra ID, a certificate.";
 
     /// <summary>The caller's group as it is now, or null when their session is no longer active.</summary>
     internal static async Task<int?> CurrentGroupAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>
@@ -79,6 +80,17 @@ internal static class OidcAdminActions
                 return AdminOnly;
             }
 
+            if (!KnownClientAuth(providerId, submitted.ClientAuth))
+            {
+                return UnknownClientAuth;
+            }
+
+            if (submitted.IsPublicClient)
+            {
+                // A public client has no secret, so no secret expiry to warn about.
+                submitted.ClientSecretExpires = string.Empty;
+            }
+
             await services.GetRequiredService<SettingsStore>().SaveAsync(OidcProviderSettings.SectionFor(providerId), submitted, cancellationToken);
             await services.GetRequiredService<SecretStore>().ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
             return null;
@@ -100,12 +112,12 @@ internal static class OidcAdminActions
     /// <summary>
     /// Removes a single sign-on link. Anyone may remove their own, but not their last way to sign in; only Admins
     /// someone else's. Directory and import records stay. The account's username and email stop counting for automatic
-    /// linking. The providers' discovery documents are read (or taken from the cache) before the write transaction, so
-    /// the last-way check knows which other links work.
+    /// linking. The providers' discovery documents and client secret files are read (or taken from the cache) before the
+    /// write transaction, so the last-way check knows which other links work.
     /// </summary>
     public static async Task<string?> RemoveLinkAsync(IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken)
     {
-        await SignInMethods.LoadDiscoveryAsync(scopes, cancellationToken);
+        var files = await SignInMethods.PrepareAsync(scopes, cancellationToken);
         return await InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
         {
             if (await CurrentGroupAsync(db, caller, Now(services), cancellationToken) is not { } group)
@@ -130,7 +142,7 @@ internal static class OidcAdminActions
             }
 
             if (link.UserId == caller.Id &&
-                !await SignInMethods.HasAnyAsync(services, link.User!, [link.Id], cancellationToken))
+                !await SignInMethods.HasAnyAsync(services, link.User!, [link.Id], files, cancellationToken))
             {
                 return LastSignInMethod;
             }
@@ -172,6 +184,10 @@ internal static class OidcAdminActions
     }
 
     private static DateTime Now(IServiceProvider services) => services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+
+    private static bool KnownClientAuth(string providerId, string? clientAuth) =>
+        clientAuth is OidcProviderSettings.AuthSecret or OidcProviderSettings.AuthNone ||
+        (clientAuth == OidcProviderSettings.AuthCertificate && OidcPresets.Find(providerId)?.IsEntra == true);
     private static bool GrantsAdminGroups(OidcSettings settings) =>
         (settings.DefaultGroupId is { } group && GroupLevels.Allows(group, GroupLevels.CoAdmin)) ||
         (settings.GroupMappings ?? []).Values.Any(id => GroupLevels.Allows(id, GroupLevels.CoAdmin));

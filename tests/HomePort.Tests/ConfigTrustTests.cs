@@ -177,6 +177,32 @@ public sealed class ConfigTrustTests : IDisposable
         (await PutAsync(admin, urlKey, "https://old.example.test")).AssertSuccess("Config items updated");
     }
 
+    [Theory]
+    // Jellyfin and Seerr send to the URL as entered (trimmed, one trailing slash added): another path is another route.
+    [InlineData("jellyfinURL", "jellyfinToken", "https://old.example.test/media server/", "https://old.example.test/mediaserver/", false)]
+    [InlineData("overseerrURL", "overseerrToken", "https://old.example.test/seerr/", "https://old.example.test/seerr//", false)]
+    [InlineData("overseerrURL", "overseerrToken", "https://old.example.test/seerr", " https://old.example.test/seerr/ ", true)]
+    // Homepage widgets drop spaces and trailing slashes themselves, so these reach the same address.
+    [InlineData("unifiURL", "unifiPassword", "https://old.example.test/unifi/", "https://old.example.test/unifi//", true)]
+    [InlineData("qBittorrentURL", "qBittorrentPassword", "https://old.example.test/q bit", "https://old.example.test/qbit/", true)]
+    public async Task A_url_counts_as_the_same_only_when_its_client_reaches_the_same_address(string urlKey, string secretKey, string stored, string changed, bool same)
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [urlKey] = stored, [secretKey] = "synthetic-original" }))
+            .AssertSuccess("Config items updated");
+
+        var result = await PutAsync(admin, urlKey, changed);
+
+        if (same)
+        {
+            result.AssertSuccess("Config items updated");
+        }
+        else
+        {
+            result.AssertError(HttpStatusCode.UnprocessableEntity, $"Send {secretKey} again: with these changes it would go to another address or with a weaker certificate check.");
+        }
+    }
+
     [Fact]
     public async Task Loosening_the_certificate_check_needs_the_credential_tightening_doesnt()
     {
@@ -193,9 +219,12 @@ public sealed class ConfigTrustTests : IDisposable
             .AssertError(HttpStatusCode.UnprocessableEntity, "Send unifiPassword again: with these changes it would go to another address or with a weaker certificate check.");
 
         (await PutWithKeyAsync(client, apiKey, new JsonObject { ["unifiDisableCertCheck"] = true, ["unifiPassword"] = "synthetic-unifi" })).AssertSuccess("Config items updated");
-        // From no check to the uploaded CA is stricter, not looser.
+        // From no check at all to checking against the uploaded CA: tighter, so the credential stays.
         (await PutWithKeyAsync(client, apiKey, new JsonObject { ["unifiDisableCertCheck"] = false, ["unifiUseCustomCertificate"] = true })).AssertSuccess("Config items updated");
+        (await PutWithKeyAsync(client, apiKey, new JsonObject { ["unifiDisableCertCheck"] = true }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "Send unifiPassword again: with these changes it would go to another address or with a weaker certificate check.");
         (await PutWithKeyAsync(client, apiKey, new JsonObject { ["unifiUseCustomCertificate"] = false })).AssertSuccess("Config items updated");
+        (await PutWithKeyAsync(client, apiKey, new JsonObject { ["unifiDisableCertCheck"] = false })).AssertSuccess("Config items updated");
         (await PutWithKeyAsync(client, apiKey, new JsonObject { ["unifiURL"] = "" })).AssertSuccess("Config items updated");
         Assert.Equal("synthetic-unifi", await SecretAsync("homepage.unifi.password"));
     }

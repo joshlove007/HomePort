@@ -67,6 +67,9 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>Set to check Entra-style certificate client assertions.</summary>
     public X509Certificate2? ExpectedCertificate { get; set; }
 
+    /// <summary>The client is registered as public: PKCE alone, and a client secret or assertion is refused.</summary>
+    public bool PublicClient { get; set; }
+
     public Dictionary<string, string> LastTokenForm { get; private set; } = [];
 
     public bool GraphCalled { get; private set; }
@@ -165,6 +168,11 @@ internal sealed class FakeIdp : HttpMessageHandler
         if (form.GetValueOrDefault("client_id") != ClientId)
         {
             return false;
+        }
+
+        if (PublicClient)
+        {
+            return !form.ContainsKey("client_secret") && !form.ContainsKey("client_assertion");
         }
 
         if (ExpectedCertificate is null)
