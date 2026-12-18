@@ -8,8 +8,16 @@ using HomePort.Web.Sso.Seerr;
 
 namespace HomePort.Web.Homepage.Widgets.Overseerr;
 
-/// <summary>Seerr as the request widget talks to it: the client, the API key and the widget's options.</summary>
-internal sealed record OverseerrConnection(SeerrClient Client, SeerrCaller Caller, OverseerrSettings Options, string Address);
+/// <summary>
+/// Seerr as the request widget talks to it for one request: the client, the API key and the widget's options, plus
+/// what was already looked up about the caller (their Seerr account, whether 4K is wanted), so each is asked once.
+/// </summary>
+internal sealed record OverseerrConnection(SeerrClient Client, SeerrCaller Caller, OverseerrSettings Options, string Address)
+{
+    internal Dictionary<RequestCaller, Task<int?>> Accounts { get; } = [];
+
+    internal Dictionary<string, Task<bool>> Wants4k { get; } = [];
+}
 
 /// <summary>
 /// The Seerr request widget's work, for the card, its buttons and the compat routes. Seerr's address, certificate
@@ -23,8 +31,15 @@ internal static class OverseerrSource
 
     public const int MaxResponseBytes = 4 * 1024 * 1024;
 
-    /// <summary>The most Seerr accounts read to find a caller's own.</summary>
-    public const int MaxUsers = 1000;
+    /// <summary>Seerr accounts are read this many at a time, for at most <see cref="MaxUserPages"/> pages.</summary>
+    public const int UserPageSize = 100;
+
+    public const int MaxUserPages = 20;
+
+    /// <summary>When Seerr ignores the list's filters, this many requests at a time are scanned, for at most <see cref="MaxScanPages"/> pages.</summary>
+    public const int ScanPageSize = 100;
+
+    public const int MaxScanPages = 10;
 
     public const string Unlinked = "Your HomePort account isn't linked to a Seerr account (same Plex email, or Plex or Jellyfin user name), so your requests can't be shown here.";
 
@@ -88,30 +103,93 @@ internal static class OverseerrSource
         }
 
         var page = await connection.Client.GetRequestsAsync(connection.Caller, take, skip, mediaType, own, cancellationToken);
-        // An older Seerr ignores filters it doesn't know, so they're applied here as well.
-        var requests = page.Requests
-            .Where(r => (mediaType == "all" || r.MediaType == mediaType) && (own is null || r.RequestedBy?.Id == own))
-            .Take(take)
-            .ToList();
-        return (requests, own is null ? page.Total : requests.Count, false);
+        bool Wanted(SeerrRequest r) => (mediaType == "all" || r.MediaType == mediaType) && (own is null || r.RequestedBy?.Id == own);
+        var filtered = mediaType != "all" || own is not null;
+
+        // Seerr applied the filters itself when everything it sent matches them (or it sent nothing and counts nothing),
+        // and its count is then the filtered count.
+        if (!filtered || (page.Requests.Count > 0 ? page.Requests.All(Wanted) : page.Total == 0))
+        {
+            return ([.. page.Requests.Take(take)], page.Total, false);
+        }
+
+        // An older Seerr ignores filters it doesn't know: look through everyone's newest requests (a bounded number) for
+        // the wanted ones, page those, and count only them, never everyone's.
+        var found = new List<SeerrRequest>();
+        var seen = new HashSet<int>();
+        for (var scan = 0; scan < MaxScanPages; scan++)
+        {
+            var batch = await connection.Client.GetRequestsAsync(connection.Caller, ScanPageSize, scan * ScanPageSize, mediaType, own, cancellationToken);
+            var fresh = batch.Requests.Where(r => seen.Add(r.Id)).ToList();
+            found.AddRange(fresh.Where(Wanted));
+            if (batch.Requests.Count < ScanPageSize || fresh.Count == 0)
+            {
+                break;
+            }
+        }
+
+        return ([.. found.Skip(skip).Take(take)], found.Count, false);
     }
 
     /// <summary>
     /// The caller's Seerr account id, matched by the names HomePort vouches for against what the account can't set
     /// itself: a Plex account's email, and the Plex or Jellyfin user name Seerr signs it in with (never Seerr's own
-    /// <c>username</c>). Null when there's no single match.
+    /// <c>username</c>). Null when there's no single match, or when Seerr's account list couldn't be read in full (a
+    /// second account with the same name could be on a page that wasn't read). Asked once per connection.
     /// </summary>
-    public static async Task<int?> AccountAsync(OverseerrConnection connection, RequestCaller who, CancellationToken cancellationToken)
+    public static Task<int?> AccountAsync(OverseerrConnection connection, RequestCaller who, CancellationToken cancellationToken)
     {
         if (who.Username is null && who.Email is null)
+        {
+            return Task.FromResult<int?>(null);
+        }
+
+        lock (connection.Accounts)
+        {
+            if (!connection.Accounts.TryGetValue(who, out var lookup))
+            {
+                connection.Accounts[who] = lookup = LookUpAccountAsync(connection, who, cancellationToken);
+            }
+
+            return lookup;
+        }
+    }
+
+    private static async Task<int?> LookUpAccountAsync(OverseerrConnection connection, RequestCaller who, CancellationToken cancellationToken)
+    {
+        var list = await connection.Client.GetUsersAsync(connection.Caller, UserPageSize, MaxUserPages, cancellationToken);
+        if (!list.Complete)
         {
             return null;
         }
 
-        var users = await connection.Client.GetUsersAsync(connection.Caller, MaxUsers, cancellationToken);
-        var accounts = users.Select(u => new RequestAccount(u.Id.ToString(CultureInfo.InvariantCulture), u.VerifiedEmail, u.Names));
+        var accounts = list.Users.Select(u => new RequestAccount(u.Id.ToString(CultureInfo.InvariantCulture), u.VerifiedEmail, u.Names));
         return who.Match(accounts) is { } match ? int.Parse(match.Key, CultureInfo.InvariantCulture) : null;
     }
+
+    /// <summary>Whether a request for <paramref name="mediaType"/> would be a 4K one: <c>overseerrPrefer4K</c> and a 4K server for it. Asked once per connection.</summary>
+    public static Task<bool> Wants4kAsync(OverseerrConnection connection, string mediaType, CancellationToken cancellationToken)
+    {
+        if (!connection.Options.Prefer4k)
+        {
+            return Task.FromResult(false);
+        }
+
+        lock (connection.Wants4k)
+        {
+            if (!connection.Wants4k.TryGetValue(mediaType, out var lookup))
+            {
+                connection.Wants4k[mediaType] = lookup = connection.Client.Has4kServerAsync(connection.Caller, mediaType, cancellationToken);
+            }
+
+            return lookup;
+        }
+    }
+
+    /// <summary>Whether the caller may request here: the request group, and their own Seerr account or the Co-Admin fallback.</summary>
+    public static async Task<bool> CanRequestAsync(OverseerrConnection connection, RequestCaller who, CancellationToken cancellationToken) =>
+        GroupLevels.Allows(who.GroupId, connection.Options.RequestGroupId) &&
+        (who.IsManager || await AccountAsync(connection, who, cancellationToken) is not null);
 
     /// <summary>The card's rows, named from Seerr (cached).</summary>
     public static async Task<List<RequestRow>> RowsAsync(
@@ -174,7 +252,7 @@ internal static class OverseerrSource
                 seasons = await DefaultSeasonsAsync(connection, tmdbId, cancellationToken);
             }
 
-            var is4k = connection.Options.Prefer4k && await connection.Client.Has4kServerAsync(connection.Caller, type, cancellationToken);
+            var is4k = await Wants4kAsync(connection, type, cancellationToken);
             await connection.Client.CreateRequestAsync(connection.Caller, type, tmdbId, seasons, is4k, account, cancellationToken);
             return RequestResult.Done("Requested");
         }

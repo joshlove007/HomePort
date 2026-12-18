@@ -40,11 +40,16 @@ internal static class OverseerrEndpoints
         }
 
         var connection = await OverseerrSource.OpenAsync(http.RequestServices, http.RequestAborted);
-        var results = await connection.Client.SearchAsync(connection.Caller, query, http.RequestAborted);
-        var rows = results.Take(MaxSearchResults)
-            .Select(r => RequestCard.SearchRow(r.TmdbId, r.MediaType, r.Title, r.Year, OverseerrSource.MediaStatus(r.MediaStatus),
-                r.MediaStatus is SeerrClient.MediaUnknown or SeerrClient.MediaDeleted or SeerrClient.MediaPartiallyAvailable))
-            .ToList();
+        var results = (await connection.Client.SearchAsync(connection.Caller, query, http.RequestAborted)).Take(MaxSearchResults).ToList();
+        var rows = new List<object>();
+        foreach (var r in results)
+        {
+            // The availability that matters is the one a request from here would ask for: 4K when creating would.
+            var status = await OverseerrSource.Wants4kAsync(connection, r.MediaType, http.RequestAborted) ? r.MediaStatus4k : r.MediaStatus;
+            rows.Add(RequestCard.SearchRow(r.TmdbId, r.MediaType, r.Title, r.Year, OverseerrSource.MediaStatus(status),
+                status is SeerrClient.MediaUnknown or SeerrClient.MediaDeleted or SeerrClient.MediaPartiallyAvailable));
+        }
+
         return Results.Json(new { results = rows, empty = rows.Count == 0 });
     }
 

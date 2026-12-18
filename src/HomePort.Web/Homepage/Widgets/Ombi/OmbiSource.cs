@@ -5,8 +5,14 @@ using HomePort.Web.Homepage.Widgets.Requests;
 
 namespace HomePort.Web.Homepage.Widgets.Ombi;
 
-/// <summary>Ombi as the request widget talks to it: the client, the API key and the settings.</summary>
-internal sealed record OmbiConnection(OmbiClient Client, string ApiKey, OmbiSettings Settings);
+/// <summary>
+/// Ombi as the request widget talks to it for one request: the client, the API key and the settings, plus the caller's
+/// Ombi account once it was looked up.
+/// </summary>
+internal sealed record OmbiConnection(OmbiClient Client, string ApiKey, OmbiSettings Settings)
+{
+    internal Dictionary<RequestCaller, Task<OmbiUser?>> Accounts { get; } = [];
+}
 
 /// <summary>The Ombi request widget's work, for the card, its buttons and the compat routes.</summary>
 internal static class OmbiSource
@@ -86,19 +92,38 @@ internal static class OmbiSource
     /// <summary>
     /// The caller's Ombi account, matched by the user name HomePort vouches for against Ombi's user name (which only an
     /// Ombi admin or the media server sets). Never by email: Ombi lets every account change its own address. Null when
-    /// there's no single match.
+    /// there's no single match. Ombi sends its whole account list in one answer (it has no pages); one too big for the
+    /// response limit fails the call instead of being read in part. Asked once per connection.
     /// </summary>
-    public static async Task<OmbiUser?> AccountAsync(OmbiConnection connection, RequestCaller who, CancellationToken cancellationToken)
+    public static Task<OmbiUser?> AccountAsync(OmbiConnection connection, RequestCaller who, CancellationToken cancellationToken)
     {
         if (who.Username is null)
         {
-            return null;
+            return Task.FromResult<OmbiUser?>(null);
         }
 
+        lock (connection.Accounts)
+        {
+            if (!connection.Accounts.TryGetValue(who, out var lookup))
+            {
+                connection.Accounts[who] = lookup = LookUpAccountAsync(connection, who, cancellationToken);
+            }
+
+            return lookup;
+        }
+    }
+
+    private static async Task<OmbiUser?> LookUpAccountAsync(OmbiConnection connection, RequestCaller who, CancellationToken cancellationToken)
+    {
         var users = await connection.Client.GetUsersAsync(connection.ApiKey, cancellationToken);
         var match = who.Match(users.Select(u => new RequestAccount(u.UserName, null, [u.UserName])));
         return match is null ? null : users.First(u => u.UserName == match.Key);
     }
+
+    /// <summary>Whether the caller may request here: the request group, and their own Ombi account or the Co-Admin fallback.</summary>
+    public static async Task<bool> CanRequestAsync(OmbiConnection connection, RequestCaller who, CancellationToken cancellationToken) =>
+        GroupLevels.Allows(who.GroupId, connection.Settings.RequestGroupId) &&
+        (who.IsManager || await AccountAsync(connection, who, cancellationToken) is not null);
 
     internal static RequestRow Row(OmbiRequest request, bool alias, bool mine)
     {

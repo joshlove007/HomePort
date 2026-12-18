@@ -40,8 +40,11 @@ public sealed record SeerrTitle(string MediaType, int TmdbId, string Title, stri
 
 public sealed record SeerrSeason(int Number, string? Name, int Episodes);
 
-/// <summary>A movie or series found by a search.</summary>
-public sealed record SeerrSearchResult(string MediaType, int TmdbId, string Title, string? Year, int MediaStatus);
+/// <summary>A movie or series found by a search, with its availability in HD and in 4K.</summary>
+public sealed record SeerrSearchResult(string MediaType, int TmdbId, string Title, string? Year, int MediaStatus, int MediaStatus4k);
+
+/// <summary>Seerr's accounts; <see cref="Complete"/> says whether that's all of them.</summary>
+public sealed record SeerrUserList(IReadOnlyList<SeerrUser> Users, bool Complete);
 
 /// <summary>
 /// Seerr's request management (<c>/api/v1/request</c>, <c>/media</c>, <c>/movie</c>, <c>/tv</c>, <c>/search</c>,
@@ -142,19 +145,48 @@ public sealed partial class SeerrClient
             {
                 var type = Text(result, "mediaType", 10);
                 var tv = type == "tv";
+                var media = Get(result, "mediaInfo");
                 return type is "movie" or "tv" && Int(result, "id") is { } id && Text(result, tv ? "name" : "title", MaxTitle) is { } title
-                    ? new SeerrSearchResult(type, id, title, Year(Text(result, tv ? "firstAirDate" : "releaseDate", 40)), Int(Get(result, "mediaInfo"), "status") ?? MediaUnknown)
+                    ? new SeerrSearchResult(type, id, title, Year(Text(result, tv ? "firstAirDate" : "releaseDate", 40)),
+                        Int(media, "status") ?? MediaUnknown, Int(media, "status4k") ?? MediaUnknown)
                     : null;
             })
             .OfType<SeerrSearchResult>()
             .ToList();
     }
 
-    /// <summary>Seerr's accounts, at most <paramref name="take"/>.</summary>
-    public async Task<IReadOnlyList<SeerrUser>> GetUsersAsync(SeerrCaller caller, int take, CancellationToken cancellationToken)
+    /// <summary>
+    /// Every Seerr account, read <paramref name="pageSize"/> at a time for at most <paramref name="maxPages"/> pages.
+    /// <see cref="SeerrUserList.Complete"/> is only true when the whole list was read (the count Seerr reports, every
+    /// entry readable); a list cut short by the page limit, or by a server that ignores <c>skip</c>, isn't.
+    /// </summary>
+    public async Task<SeerrUserList> GetUsersAsync(SeerrCaller caller, int pageSize, int maxPages, CancellationToken cancellationToken)
     {
-        var node = await GetJsonAsync(caller, Invariant($"user?take={take}&skip=0"), cancellationToken);
-        return Objects(Get(node, "results")).Select(ParseUser).OfType<SeerrUser>().ToList();
+        var users = new Dictionary<int, SeerrUser>();
+        for (var page = 0; page < maxPages; page++)
+        {
+            var node = await GetJsonAsync(caller, Invariant($"user?take={pageSize}&skip={page * pageSize}"), cancellationToken);
+            var results = Objects(Get(node, "results")).ToList();
+            var before = users.Count;
+            foreach (var user in results.Select(ParseUser).OfType<SeerrUser>())
+            {
+                users.TryAdd(user.Id, user);
+            }
+
+            var total = Int(Get(node, "pageInfo"), "results");
+            var readable = results.All(r => ParseUser(r) is not null);
+            if (results.Count < pageSize || (total is { } count && users.Count >= count))
+            {
+                return new SeerrUserList([.. users.Values], readable && (total is null || users.Count >= total));
+            }
+
+            if (users.Count == before || !readable)
+            {
+                return new SeerrUserList([.. users.Values], false);
+            }
+        }
+
+        return new SeerrUserList([.. users.Values], false);
     }
 
     /// <summary>Whether a 4K Radarr (movies) or Sonarr (series) server is set up.</summary>

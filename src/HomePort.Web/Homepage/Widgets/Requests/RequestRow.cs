@@ -59,7 +59,13 @@ internal static class RequestCard
 {
     public const int MaxRows = 50;
 
-    public static object Build(string title, IReadOnlyList<RequestRow> rows, RequestCaller caller, RequestOptions options, string? notice)
+    public const string OpenTheHomepage = "Open the homepage to see the requests.";
+
+    /// <summary>
+    /// The card. <paramref name="canRequest"/> is the widget's own answer (the request group, and the caller's account in
+    /// the app or the Co-Admin fallback), so the search box only shows to people whose requests would go through.
+    /// </summary>
+    public static object Build(string title, IReadOnlyList<RequestRow> rows, RequestCaller caller, RequestOptions options, string? notice, bool canRequest)
     {
         var visible = rows.Where(options.Shows).ToList();
         var hidden = visible.Count - MaxRows;
@@ -67,14 +73,25 @@ internal static class RequestCard
         {
             title,
             notice,
-            // Someone HomePort can't match to an account in the app can't request, so they don't get the search box.
-            canRequest = GroupLevels.Allows(caller.GroupId, options.RequestGroupId) && (caller.IsManager || caller.Username is not null || caller.Email is not null),
+            canRequest,
             canManage = caller.IsManager,
             empty = visible.Count == 0,
             more = hidden > 0 ? $"and {hidden} more" : null,
             requests = visible.Take(MaxRows).Select(row => Row(row, caller)).ToList(),
         };
     }
+
+    /// <summary>The card for a request from another site: nothing from the app, which was never asked.</summary>
+    public static object CrossSite(string title) => new
+    {
+        title,
+        notice = OpenTheHomepage,
+        canRequest = false,
+        canManage = false,
+        empty = false,
+        more = (string?)null,
+        requests = Array.Empty<object>(),
+    };
 
     /// <summary>A search result for the card: <paramref name="canRequest"/> is false for titles that are already there or requested.</summary>
     public static object SearchRow(int id, string type, string title, string? year, string? status, bool canRequest) => new

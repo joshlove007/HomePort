@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.Ombi;
+using HomePort.Web.Compat;
 using HomePort.Web.Homepage.Widgets.Requests;
 
 namespace HomePort.Web.Homepage.Widgets.Ombi;
@@ -15,13 +16,20 @@ public sealed partial class OmbiWidget
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
+        // Every load calls Ombi, so another site can't make visitors' browsers trigger one.
+        if (!CompatFormKey.IsSameOrigin(context.Http.Request))
+        {
+            return RequestCard.CrossSite("Ombi requests");
+        }
+
         var connection = await OmbiSource.OpenAsync(context.Services, context.Aborted);
         var who = await RequestCaller.FromAsync(context.Http, compat: false, context.Aborted);
         var options = OmbiSource.Options(connection.Settings);
         var (requests, _, unlinked) = await OmbiSource.ListAsync(connection, who, "all", options.ListLimit, 0, context.Aborted);
         var mine = options.LimitUser && !who.IsManager;
         var rows = requests.Select(r => OmbiSource.Row(r, connection.Settings.Alias, mine)).ToList();
-        return RequestCard.Build("Ombi requests", rows, who, options, unlinked ? OmbiSource.Unlinked : null);
+        var canRequest = await OmbiSource.CanRequestAsync(connection, who, context.Aborted);
+        return RequestCard.Build("Ombi requests", rows, who, options, unlinked ? OmbiSource.Unlinked : null, canRequest);
     }
 
     /// <summary>Organizr's not_empty check: <c>ombiURL</c> and <c>ombiToken</c>.</summary>

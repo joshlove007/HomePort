@@ -191,6 +191,30 @@ public sealed class OmbiWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task The_card_offers_requesting_only_with_an_ombi_account_and_never_loads_cross_site()
+    {
+        await SetUpAsync();
+        var (alice, _) = await UserAsync(username: "alice");
+        var (carol, _) = await UserAsync(username: "carol");
+        using (alice)
+        using (carol)
+        {
+            Assert.True(JsonElement.Parse((await GetAsync(alice, DataPath)).Body).GetProperty("canRequest").GetBoolean());
+            Assert.False(JsonElement.Parse((await GetAsync(carol, DataPath)).Body).GetProperty("canRequest").GetBoolean());
+
+            var calls = _ombi.Calls.Count;
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(DataPath, UriKind.Relative));
+            request.Headers.Add(HomepageEndpoints.RequestHeader, "1");
+            request.Headers.Add("Sec-Fetch-Site", "cross-site");
+            using var response = await alice.SendAsync(request, Cancel);
+            var data = JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel));
+
+            Assert.Equal(HomePort.Web.Homepage.Widgets.Requests.RequestCard.OpenTheHomepage, data.GetProperty("notice").GetString());
+            Assert.Equal(calls, _ombi.Calls.Count);
+        }
+    }
+
+    [Fact]
     public async Task An_email_an_ombi_account_set_itself_never_matches()
     {
         // Ombi lets an account change its own email: Mallory set Carol's, which must not make it Carol's account.

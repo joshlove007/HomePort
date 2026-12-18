@@ -7,7 +7,7 @@ namespace HomePort.Tests.Requests;
 
 /// <summary>
 /// A stand-in for Seerr's API with synthetic requests, titles and accounts. Like the real server it refuses calls
-/// without its API key, filters by <c>requestedBy</c> (unless <see cref="IgnoreRequestedBy"/> plays an older version)
+/// without its API key, filters by <c>requestedBy</c> and <c>mediaType</c> (unless <see cref="IgnoreRequestedBy"/> plays an older version), pages accounts
 /// and names titles only through <c>/movie</c> and <c>/tv</c>.
 /// </summary>
 internal sealed class FakeSeerr : HttpMessageHandler
@@ -41,6 +41,9 @@ internal sealed class FakeSeerr : HttpMessageHandler
     public bool Stall { get; set; }
 
     public bool IgnoreRequestedBy { get; set; }
+
+    /// <summary>Plays a server that ignores <c>skip</c> on the account list (always the first page).</summary>
+    public bool IgnoreUserSkip { get; set; }
 
     public bool Has4k { get; set; }
 
@@ -132,9 +135,10 @@ internal sealed class FakeSeerr : HttpMessageHandler
                 {"page":1,"results":[
                   {"id":100,"mediaType":"movie","title":"Synthetic Movie One","releaseDate":"2021-05-01","mediaInfo":{"status":2}},
                   {"id":400,"mediaType":"movie","title":"Fresh Movie","releaseDate":"2024-01-01"},
+                  {"id":500,"mediaType":"movie","title":"HD Only Movie","releaseDate":"2022-01-01","mediaInfo":{"status":5,"status4k":1}},
                   {"id":7,"mediaType":"person","name":"Some Person"}]}
                 """),
-            ("GET", ["user"]) => Json(new JsonObject { ["pageInfo"] = new JsonObject { ["results"] = Users.Count }, ["results"] = Users.DeepClone() }.ToJsonString()),
+            ("GET", ["user"]) => Json(UserPage(query)),
             ("GET", ["service", _]) => Json(Has4k ? """[{"id":0,"is4k":false},{"id":1,"is4k":true}]""" : """[{"id":0,"is4k":false}]"""),
             _ => NotFound(),
         };
@@ -166,11 +170,22 @@ internal sealed class FakeSeerr : HttpMessageHandler
         return Json($$"""{"id":99,"status":{{status}}}""", HttpStatusCode.Created);
     }
 
+    private string UserPage(System.Collections.Specialized.NameValueCollection query)
+    {
+        var take = int.Parse(query["take"] ?? "20", System.Globalization.CultureInfo.InvariantCulture);
+        var skip = IgnoreUserSkip ? 0 : int.Parse(query["skip"] ?? "0", System.Globalization.CultureInfo.InvariantCulture);
+        return new JsonObject
+        {
+            ["pageInfo"] = new JsonObject { ["results"] = Users.Count },
+            ["results"] = new JsonArray([.. Users.Skip(skip).Take(take).Select(u => u!.DeepClone())]),
+        }.ToJsonString();
+    }
+
     private string ListBody(System.Collections.Specialized.NameValueCollection query)
     {
         var items = RequestList.OfType<JsonObject>().Where(r =>
-            (IgnoreRequestedBy || query["requestedBy"] is not { } by || r["requestedBy"]!["id"]!.ToString() == by) &&
-            (query["mediaType"] is not ("movie" or "tv") || r["type"]!.GetValue<string>() == query["mediaType"])).ToList();
+            IgnoreRequestedBy || ((query["requestedBy"] is not { } by || r["requestedBy"]!["id"]!.ToString() == by) &&
+            (query["mediaType"] is not ("movie" or "tv") || r["type"]!.GetValue<string>() == query["mediaType"]))).ToList();
         var take = int.Parse(query["take"] ?? "20", System.Globalization.CultureInfo.InvariantCulture);
         var skip = int.Parse(query["skip"] ?? "0", System.Globalization.CultureInfo.InvariantCulture);
         return new JsonObject

@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.Seerr;
+using HomePort.Web.Compat;
 using HomePort.Web.Homepage.Widgets.Requests;
 using HomePort.Web.Sso.Seerr;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -17,13 +18,20 @@ public sealed partial class OverseerrWidget
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
+        // Every load calls Seerr, so another site can't make visitors' browsers trigger one.
+        if (!CompatFormKey.IsSameOrigin(context.Http.Request))
+        {
+            return RequestCard.CrossSite("Seerr requests");
+        }
+
         var connection = await OverseerrSource.OpenAsync(context.Services, context.Aborted);
         var who = await RequestCaller.FromAsync(context.Http, compat: false, context.Aborted);
         var options = OverseerrSource.Options(connection.Options);
         var (requests, _, unlinked) = await OverseerrSource.ListAsync(connection, who, "all", options.ListLimit, 0, context.Aborted);
         var rows = await OverseerrSource.RowsAsync(connection, requests, options.LimitUser && !who.IsManager,
             context.Services.GetRequiredService<OverseerrTitles>(), context.Aborted);
-        return RequestCard.Build("Seerr requests", rows, who, options, unlinked ? OverseerrSource.Unlinked : null);
+        var canRequest = await OverseerrSource.CanRequestAsync(connection, who, context.Aborted);
+        return RequestCard.Build("Seerr requests", rows, who, options, unlinked ? OverseerrSource.Unlinked : null, canRequest);
     }
 
     /// <summary>Organizr's not_empty check: <c>overseerrURL</c> and <c>overseerrToken</c> (stored, or a secret file named).</summary>

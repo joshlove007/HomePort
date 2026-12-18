@@ -281,6 +281,100 @@ public sealed class OverseerrWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task With_a_4k_server_preferred_search_shows_4k_availability()
+    {
+        _seerr.Has4k = true;
+        await SetUpAsync(new OverseerrSettings { Prefer4k = true, RequestGroupId = GroupLevels.User });
+        using var alice = await UserAsync(email: "alice@example.test");
+
+        var (_, body) = await GetAsync(alice, OverseerrEndpoints.SearchPath + "?q=synthetic");
+
+        // Only the HD copy exists, and a request from here would ask for 4K, so it can be requested.
+        var results = JsonElement.Parse(body).GetProperty("results").EnumerateArray().ToList();
+        Assert.Equal([true, true, true], results.Select(r => r.GetProperty("canRequest").GetBoolean()));
+        Assert.Equal(1, _seerr.Calls.Count(c => c == "GET /api/v1/service/radarr"));
+
+        Assert.Equal(HttpStatusCode.OK, (await PostAsync(alice, OverseerrEndpoints.RequestPath, new { type = "movie", id = "500" })).Status);
+        Assert.True(JsonElement.Parse(_seerr.Bodies["POST /api/v1/request"]).GetProperty("is4k").GetBoolean());
+    }
+
+    [Fact]
+    public async Task The_card_offers_requesting_only_to_people_with_a_seerr_account_or_co_admins()
+    {
+        await SetUpAsync();
+        using var alice = await UserAsync(email: "alice@example.test");
+        using var unmatched = await UserAsync(email: "nobody@example.test", username: "nobody");
+
+        Assert.True(JsonElement.Parse((await GetAsync(alice, DataPath)).Body).GetProperty("canRequest").GetBoolean());
+        Assert.False(JsonElement.Parse((await GetAsync(unmatched, DataPath)).Body).GetProperty("canRequest").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_cross_site_card_load_never_reaches_seerr()
+    {
+        await SetUpAsync();
+        using var user = await UserAsync(email: "alice@example.test");
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(DataPath, UriKind.Relative));
+        request.Headers.Add(HomepageEndpoints.RequestHeader, "1");
+        request.Headers.Add("Origin", "https://evil.example");
+
+        using var response = await user.SendAsync(request, Cancel);
+        var data = JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(RequestCard.OpenTheHomepage, data.GetProperty("notice").GetString());
+        Assert.Empty(data.GetProperty("requests").EnumerateArray());
+        Assert.Empty(_seerr.Calls);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Own_request_lists_page_and_count_only_the_callers_requests(bool olderSeerr)
+    {
+        _seerr.IgnoreRequestedBy = olderSeerr;
+        // 85 requests, every eighth Bob's: Alice has 75 of them, spread among his.
+        _seerr.RequestList = [.. Enumerable.Range(1, 85).Select(i =>
+            (System.Text.Json.Nodes.JsonNode)FakeSeerr.Request(1000 + i, 1, "movie", 100, 501, 2, i % 8 == 0 ? 3 : 2, "2026-12-01T10:00:00.000Z"))];
+        await SetUpAsync(new OverseerrSettings { LimitUser = true });
+        using var alice = await UserAsync(email: "alice@example.test");
+
+        var first = await CompatCalls.GetAsync(alice, ListPath + "/all/50");
+        var second = await CompatCalls.GetAsync(alice, ListPath + "/all/50/50");
+        var beyond = await CompatCalls.GetAsync(alice, ListPath + "/all/50/500");
+
+        Assert.Equal((75, 50), (first.Data.GetProperty("total").GetInt32(), first.Data.GetProperty("content").GetArrayLength()));
+        Assert.Equal((75, 25), (second.Data.GetProperty("total").GetInt32(), second.Data.GetProperty("content").GetArrayLength()));
+        Assert.Equal((75, 0), (beyond.Data.GetProperty("total").GetInt32(), beyond.Data.GetProperty("content").GetArrayLength()));
+        var ids = first.Data.GetProperty("content").EnumerateArray().Concat(second.Data.GetProperty("content").EnumerateArray()).Select(i => i.GetProperty("id").GetInt32()).ToList();
+        Assert.Equal(Enumerable.Range(1, 85).Where(i => i % 8 != 0).Select(i => 1000 + i), ids);
+    }
+
+    [Fact]
+    public async Task A_name_that_repeats_beyond_the_first_page_of_accounts_is_no_match()
+    {
+        foreach (var i in Enumerable.Range(10, 150))
+        {
+            _seerr.Users.Add(FakeSeerr.User(i, $"u{i}@example.test", $"U{i}", FakeSeerr.Plex, ("plexUsername", $"u{i}")));
+        }
+
+        _seerr.Users.Add(FakeSeerr.User(200, "late@example.test", "Late Alice", FakeSeerr.Jellyfin, ("jellyfinUsername", "alice")));
+        await SetUpAsync();
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var connection = OverseerrSource.Connect(scope.ServiceProvider, new SeerrSsoSettings { Url = FakeSeerr.BaseUrl }, FakeSeerr.ApiKey, new OverseerrSettings());
+        RequestCaller Caller(string name, string? email) => new(new CurrentUser(9, name, GroupLevels.User, null), name, email);
+
+        Assert.Null(await OverseerrSource.AccountAsync(connection, Caller("alice", null), Cancel));
+        Assert.Equal(2, await OverseerrSource.AccountAsync(connection, Caller("alice2", "alice@example.test"), Cancel));
+        Assert.Contains("GET /api/v1/user?take=100&skip=100", _seerr.Calls);
+
+        // A server that ignores skip never gives the whole list, so nobody matches.
+        _seerr.IgnoreUserSkip = true;
+        var again = OverseerrSource.Connect(scope.ServiceProvider, new SeerrSsoSettings { Url = FakeSeerr.BaseUrl }, FakeSeerr.ApiKey, new OverseerrSettings());
+        Assert.Null(await OverseerrSource.AccountAsync(again, Caller("alice2", "alice@example.test"), Cancel));
+    }
+
+    [Fact]
     public async Task Searching_and_requesting_go_to_seerr_as_the_callers_own_account()
     {
         await SetUpAsync(new OverseerrSettings { RequestGroupId = GroupLevels.User, TvDefault = "last", Prefer4k = true });
@@ -290,8 +384,9 @@ public sealed class OverseerrWidgetTests : IDisposable
         Assert.True(JsonElement.Parse((await GetAsync(alice, DataPath)).Body).GetProperty("canRequest").GetBoolean());
         Assert.Equal(HttpStatusCode.OK, status);
         var results = JsonElement.Parse(body).GetProperty("results").EnumerateArray().ToList();
-        Assert.Equal(["Synthetic Movie One", "Fresh Movie"], results.Select(r => r.GetProperty("title").GetString()));
-        Assert.Equal([false, true], results.Select(r => r.GetProperty("canRequest").GetBoolean()));
+        Assert.Equal(["Synthetic Movie One", "Fresh Movie", "HD Only Movie"], results.Select(r => r.GetProperty("title").GetString()));
+        // No 4K server, so the HD copy counts: there's nothing to request for the HD-only title.
+        Assert.Equal([false, true, false], results.Select(r => r.GetProperty("canRequest").GetBoolean()));
         Assert.Equal("Requested", results[0].GetProperty("status").GetString());
 
         var movie = await PostAsync(alice, OverseerrEndpoints.RequestPath, new { type = "movie", id = "400" });
