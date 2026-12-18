@@ -498,5 +498,9 @@ where listed in settings.md.
     sent one, so a previous person's session never survives a sign-in whose SSO is skipped or fails, and a browser that
     sends them without a valid HomePort session (it ended without a sign-out) or while the feature is off gets them
     deleted.
+    **Known limit (Organizr has it too):** once the browser uses Seerr, Seerr's rolling session sets its own host-only
+    `connect.sid` on Seerr's host, which HomePort can't see or delete. Signing out of HomePort (or its session ending)
+    therefore only ends Seerr access where the forward-auth gate protects Seerr's host; elsewhere Seerr stays signed in
+    until its own session expires, so set Seerr's session lifetime short. HomePort doesn't work around this.
 Each divergence must be listed in HomePort's compatibility notes and covered by a parity test that
 expects the *documented* difference.

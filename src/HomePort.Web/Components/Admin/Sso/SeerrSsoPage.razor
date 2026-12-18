@@ -16,6 +16,11 @@
     (<code>connect.sid</code>) with Seerr's subdomain. People who use single sign-on are signed in with Quick Connect
     when Seerr uses Jellyfin; that needs the Jellyfin URL and API key on the Jellyfin page.
 </MudText>
+<MudAlert Severity="Severity.Info" Class="mb-4">
+    Signing out of HomePort ends Seerr access only where the forward-auth gate protects Seerr's address. Once someone
+    uses Seerr it keeps its own session cookie on its own address, which HomePort can't remove, so set Seerr's own
+    session lifetime short.
+</MudAlert>
 
 @if (string.IsNullOrWhiteSpace(Options.CookieDomain))
 {

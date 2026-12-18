@@ -17,6 +17,15 @@ internal sealed class FakeApp : HttpMessageHandler
     /// <summary>When set, every request fails as if the app were down.</summary>
     public bool Down { get; set; }
 
+    /// <summary>When set, every request throws this (something other than a network failure).</summary>
+    public Exception? Failure { get; set; }
+
+    /// <summary>Runs before the routes; a response it returns is sent instead (for example a CSRF refusal).</summary>
+    public Func<FakeRequest, HttpResponseMessage?>? Gate { get; set; }
+
+    /// <summary>Runs on every response, for example to add cookies.</summary>
+    public Action<HttpResponseMessage>? After { get; set; }
+
     public void On(string route, Func<FakeRequest, HttpResponseMessage> respond) => _routes[route] = respond;
 
     public void Reset()
@@ -24,6 +33,9 @@ internal sealed class FakeApp : HttpMessageHandler
         _routes.Clear();
         Requests.Clear();
         Down = false;
+        Failure = null;
+        Gate = null;
+        After = null;
     }
 
     public FakeRequest Single(string route) => Assert.Single(Requests, r => r.Route == route);
@@ -49,7 +61,15 @@ internal sealed class FakeApp : HttpMessageHandler
             throw new HttpRequestException(HttpRequestError.ConnectionError, "synthetic connection failure");
         }
 
-        return _routes.TryGetValue(recorded.Route, out var respond) ? respond(recorded) : new HttpResponseMessage(HttpStatusCode.NotFound);
+        if (Failure is { } failure)
+        {
+            throw failure;
+        }
+
+        var response = Gate?.Invoke(recorded)
+            ?? (_routes.TryGetValue(recorded.Route, out var respond) ? respond(recorded) : new HttpResponseMessage(HttpStatusCode.NotFound));
+        After?.Invoke(response);
+        return response;
     }
 }
 

@@ -75,6 +75,7 @@ public sealed class SsoFixture : IDisposable
         Jellyfin.On("POST /Users/AuthenticateWithQuickConnect", _ => AuthResult("u-bob", "Bob", "token-qc"));
 
         Seerr.On("GET /api/v1/settings/public", _ => FakeApp.Json("""{"mediaServerType":2}"""));
+        Seerr.On("GET /api/v1/status", _ => FakeApp.Json("""{"version":"2.7.0"}"""));
         Seerr.On("POST /api/v1/auth/jellyfin", request => request.Body!.Contains("\"password\":\"alice-password\"", StringComparison.Ordinal)
             ? SeerrSession("s%3Aalice-session.sig%2Fpart")
             : FakeApp.Status(HttpStatusCode.Unauthorized));
@@ -94,6 +95,30 @@ public sealed class SsoFixture : IDisposable
             await services.GetRequiredService<SecretStore>().RemoveAsync(SeerrSsoSettings.FallbackPasswordSecret, Ct);
             return true;
         });
+    }
+
+    /// <summary>
+    /// Turns on the fake Seerr's CSRF protection as Seerr does it: every answer sets <c>_csrf</c> and <c>XSRF-TOKEN</c>
+    /// cookies, and a POST without the first as a cookie and the second (decoded) in <c>X-XSRF-TOKEN</c> gets 403.
+    /// </summary>
+    internal void EnableSeerrCsrf()
+    {
+        Seerr.Gate = request =>
+            request.Route.StartsWith("GET ", StringComparison.Ordinal) ||
+            (request.Header("Cookie") == "_csrf=csrf-secret%2Fabc" && request.Header("X-XSRF-TOKEN") == "csrf-token/xyz=")
+                ? null
+                : FakeApp.Status(HttpStatusCode.Forbidden);
+        // Seerr refuses before it hands out a token, so a refused POST carries no cookies.
+        Seerr.After = response =>
+        {
+            if (response.StatusCode == HttpStatusCode.Forbidden)
+            {
+                return;
+            }
+
+            response.Headers.Add("Set-Cookie", "_csrf=csrf-secret%2Fabc; Path=/; HttpOnly; SameSite=Strict");
+            response.Headers.Add("Set-Cookie", "XSRF-TOKEN=csrf-token%2Fxyz%3D; Path=/; SameSite=Strict");
+        };
     }
 
     internal Task SaveAsync(JellyfinSsoSettings settings) => WithScopeAsync(async services =>

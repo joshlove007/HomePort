@@ -4,10 +4,37 @@ using System.Text.Json.Serialization;
 
 namespace HomePort.Integrations.Seerr;
 
-/// <summary>The Seerr (or Overseerr) server for one call, the browser's address, and the API key when the call needs one.</summary>
+/// <summary>
+/// The Seerr (or Overseerr) server for a sign-in or test, the browser's address, the API key when a call needs one, and
+/// that exchange's own CSRF state. Make a new caller for every sign-in so nothing is shared between people.
+/// </summary>
 public sealed record SeerrCaller(Uri BaseUrl, string? ClientIp = null, string? ApiKey = null)
 {
+    public SeerrCsrf Csrf { get; init; } = new();
+
     public override string ToString() => $"SeerrCaller {{ BaseUrl = {BaseUrl} }}";
+}
+
+/// <summary>
+/// Seerr's optional CSRF protection (its "CSRF protection" network setting) for one exchange: when it is on, every
+/// answer carries a <c>_csrf</c> cookie (the secret) and an <c>XSRF-TOKEN</c> cookie, and a POST must send the first back
+/// as a cookie and the second, URL-decoded, as the <c>X-XSRF-TOKEN</c> header. Never shared between sign-ins or logged.
+/// </summary>
+public sealed class SeerrCsrf
+{
+    public const string SecretCookie = "_csrf";
+    public const string TokenCookie = "XSRF-TOKEN";
+    public const string TokenHeader = "X-XSRF-TOKEN";
+
+    /// <summary>The <c>_csrf</c> value exactly as Seerr sent it (still encoded), to send back as a cookie.</summary>
+    internal string? Secret { get; set; }
+
+    /// <summary>The decoded <c>XSRF-TOKEN</c> value, for the header.</summary>
+    internal string? Token { get; set; }
+
+    public bool HasToken => Secret is not null && Token is not null;
+
+    public override string ToString() => "SeerrCsrf { *** }";
 }
 
 /// <summary>Seerr's session cookie value (<c>connect.sid</c>, URL-decoded). A credential: never log it.</summary>
@@ -52,7 +79,8 @@ public sealed class SeerrClient(HttpClient http)
     {
         using var response = await SendAsync(caller, HttpMethod.Get, "settings/public", null, cancellationToken);
         var settings = await ReadAsync<JsonElement>(response, "GET /api/v1/settings/public", cancellationToken);
-        return settings.ValueKind == JsonValueKind.Object && settings.TryGetProperty("mediaServerType", out var type) && type.TryGetInt32(out var value)
+        return settings.ValueKind == JsonValueKind.Object &&
+               settings.TryGetProperty("mediaServerType", out var type) && type.ValueKind == JsonValueKind.Number && type.TryGetInt32(out var value)
             ? value
             : null;
     }
@@ -92,7 +120,11 @@ public sealed class SeerrClient(HttpClient http)
     }
 
     /// <summary>The <c>connect.sid</c> value from the answer's Set-Cookie headers, URL-decoded, or null.</summary>
-    internal static SeerrSession? SessionFrom(HttpResponseMessage response)
+    internal static SeerrSession? SessionFrom(HttpResponseMessage response) =>
+        CookieValue(response, SessionCookie) is { } value ? new SeerrSession(Uri.UnescapeDataString(value)) : null;
+
+    /// <summary>The raw value of the first non-empty Set-Cookie named <paramref name="name"/>, or null.</summary>
+    private static string? CookieValue(HttpResponseMessage response, string name)
     {
         if (!response.Headers.TryGetValues("Set-Cookie", out var cookies))
         {
@@ -102,16 +134,50 @@ public sealed class SeerrClient(HttpClient http)
         foreach (var cookie in cookies)
         {
             var pair = cookie.Split(';', 2)[0].Split('=', 2);
-            if (pair.Length == 2 && pair[0].Trim() == SessionCookie && pair[1].Trim().Length > 0)
+            if (pair.Length == 2 && pair[0].Trim() == name && pair[1].Trim() is { Length: > 0 and <= 4096 } value)
             {
-                return new SeerrSession(Uri.UnescapeDataString(pair[1].Trim()));
+                return value;
             }
         }
 
         return null;
     }
 
+    /// <summary>
+    /// Sends one call. A refused POST (403) while no CSRF token is known yet may be Seerr's CSRF protection: then one GET
+    /// fetches the token and, only if Seerr handed one out, the POST is sent once more with it.
+    /// </summary>
     private async Task<HttpResponseMessage> SendAsync(SeerrCaller caller, HttpMethod method, string path, object? body, CancellationToken cancellationToken)
+    {
+        var hadToken = caller.Csrf.HasToken;
+        var response = await SendOnceAsync(caller, method, path, body, cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.Forbidden && method != HttpMethod.Get && !hadToken)
+        {
+            if (!caller.Csrf.HasToken)
+            {
+                using (await SendOnceAsync(caller, HttpMethod.Get, "status", null, cancellationToken))
+                {
+                }
+            }
+
+            if (caller.Csrf.HasToken)
+            {
+                response.Dispose();
+                response = await SendOnceAsync(caller, method, path, body, cancellationToken);
+            }
+        }
+
+        if (!response.IsSuccessStatusCode)
+        {
+            var status = (int)response.StatusCode;
+            response.Dispose();
+            throw new IntegrationException(App, $"{method.Method} /api/v1/{path}", status);
+        }
+
+        return response;
+    }
+
+    private async Task<HttpResponseMessage> SendOnceAsync(SeerrCaller caller, HttpMethod method, string path, object? body, CancellationToken cancellationToken)
     {
         var baseUrl = caller.BaseUrl.AbsoluteUri.EndsWith('/') ? caller.BaseUrl : new Uri(caller.BaseUrl.AbsoluteUri + "/");
         using var request = new HttpRequestMessage(method, new Uri(baseUrl, "api/v1/" + path));
@@ -130,22 +196,33 @@ public sealed class SeerrClient(HttpClient http)
             request.Headers.TryAddWithoutValidation("X-Api-Key", caller.ApiKey);
         }
 
+        var csrf = caller.Csrf;
+        if (method != HttpMethod.Get && csrf.HasToken && !csrf.Secret!.Any(c => char.IsControl(c) || c == ';') && !csrf.Token!.Any(char.IsControl))
+        {
+            request.Headers.TryAddWithoutValidation("Cookie", $"{SeerrCsrf.SecretCookie}={csrf.Secret}");
+            request.Headers.TryAddWithoutValidation(SeerrCsrf.TokenHeader, csrf.Token);
+        }
+
         if (body is not null)
         {
             request.Content = JsonContent.Create(body, body.GetType(), options: Json);
         }
 
         var response = await http.SendAsync(request, cancellationToken);
-        if (!response.IsSuccessStatusCode)
+
+        // With CSRF protection on, every answer refreshes these; keep the latest for the next POST of this exchange.
+        if (CookieValue(response, SeerrCsrf.SecretCookie) is { } secret)
         {
-            var status = (int)response.StatusCode;
-            response.Dispose();
-            throw new IntegrationException(App, $"{method.Method} /api/v1/{path}", status);
+            csrf.Secret = secret;
+        }
+
+        if (CookieValue(response, SeerrCsrf.TokenCookie) is { } token)
+        {
+            csrf.Token = Uri.UnescapeDataString(token);
         }
 
         return response;
     }
-
     private static async Task<T> ReadAsync<T>(HttpResponseMessage response, string step, CancellationToken cancellationToken)
     {
         try

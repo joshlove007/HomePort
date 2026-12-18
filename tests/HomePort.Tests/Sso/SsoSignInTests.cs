@@ -409,6 +409,74 @@ public sealed class SsoSignInTests : IClassFixture<SsoFixture>
         }
     }
 
+    [Theory]
+    [InlineData(SeerrSsoSettings.AuthJellyfin, new[] { "POST /api/v1/auth/jellyfin", "GET /api/v1/status", "POST /api/v1/auth/jellyfin" })]
+    [InlineData(SeerrSsoSettings.AuthAuto, new[] { "GET /api/v1/settings/public", "POST /api/v1/auth/jellyfin" })]
+    public async Task Seerr_with_csrf_protection_gets_the_token_and_cookie_with_the_sign_in(string authType, string[] expectedCalls)
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync(seerr => seerr.AuthType = authType);
+        _app.EnableSeerrCsrf();
+        AcceptAnyJellyfinPassword($"u-olive-{authType}");
+        await _app.AddUserAsync($"olive-{authType}", "alice-password");
+        using var browser = _app.Browser();
+
+        using var response = await PasswordSignInAsync(browser, $"olive-{authType}", "alice-password");
+
+        Assert.Equal(expectedCalls, _app.Seerr.Requests.Select(r => r.Route));
+        var signIn = _app.Seerr.Requests.Last();
+        Assert.Equal("_csrf=csrf-secret%2Fabc", signIn.Header("Cookie"));
+        Assert.Equal("csrf-token/xyz=", signIn.Header("X-XSRF-TOKEN"));
+        Assert.Equal("s:alice-session.sig/part", Uri.UnescapeDataString(ValueOf(CookiesNamed(SigninFixture.SetCookies(response), SeerrSso.SessionCookie)[0])));
+    }
+
+    [Theory]
+    [InlineData("paul-null", """{"mediaServerType":null}""")]
+    [InlineData("paul-text", """{"mediaServerType":"x"}""")]
+    public async Task An_unusable_media_server_type_means_local_sign_in(string username, string publicSettings)
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync(seerr => seerr.FallbackUser = "requests@example.test");
+        _app.Seerr.On("GET /api/v1/settings/public", _ => FakeApp.Json(publicSettings));
+        AcceptAnyJellyfinPassword("u-paul");
+        await _app.AddUserAsync(username, "paul-password", email: "paul@example.test");
+        using var browser = _app.Browser();
+
+        using var response = await PasswordSignInAsync(browser, username, "paul-password");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("\"email\":\"paul@example.test\"", _app.Seerr.Requests.First(r => r.Route == "POST /api/v1/auth/local").Body, StringComparison.Ordinal);
+        Assert.False(_app.Seerr.Called("POST /api/v1/auth/jellyfin"));
+    }
+
+    [Fact]
+    public async Task A_jellyfin_step_that_throws_still_clears_the_old_seerr_cookie_and_tries_seerr()
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync();
+        AcceptAnyJellyfinPassword("u-quinn");
+        await _app.AddUserAsync("quinn", "alice-password");
+        await _app.AddUserAsync("rosa", "alice-password");
+        using var browser = _app.Browser();
+        using (await PasswordSignInAsync(browser, "quinn", "alice-password"))
+        {
+        }
+
+        _app.Jellyfin.Failure = new InvalidOperationException("synthetic bug");
+        _app.Seerr.Requests.Clear();
+        using var response = await PasswordSignInAsync(browser, "rosa", "alice-password");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var setCookies = SigninFixture.SetCookies(response).ToList();
+        Assert.All(CookiesNamed(setCookies, JellyfinSso.CredentialsCookie), c => Assert.True(IsDeletion(c), c));
+        var sessions = CookiesNamed(setCookies, SeerrSso.SessionCookie);
+        Assert.Equal(4, sessions.Count);
+        Assert.All(sessions.Take(2), c => Assert.True(IsDeletion(c), c));
+        Assert.All(sessions.Skip(2), c => Assert.Equal("s:alice-session.sig/part", Uri.UnescapeDataString(ValueOf(c))));
+        Assert.True(_app.Seerr.Called("POST /api/v1/auth/jellyfin"));
+        Assert.Contains(_app.Factory.Logs.Entries, e => e.Message.Contains("Single sign-on to Jellyfin for user", StringComparison.Ordinal) && e.Message.Contains("failed unexpectedly", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Turning_a_feature_off_deletes_only_its_cookie()
     {

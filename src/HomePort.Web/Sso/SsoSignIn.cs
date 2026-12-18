@@ -34,16 +34,25 @@ internal static partial class SsoSignIn
         }
 
         var budget = TotalBudget / enabled;
-        // Whatever an earlier sign-in in this browser left must not outlive this one, also when this one skips or fails.
+        // Whatever an earlier sign-in in this browser left must not outlive this one, also when this one skips or fails,
+        // so both go before either app is asked. Each step then handles its own failures, so one never skips the other.
         if (jellyfin.Enabled)
         {
             SsoCookies.DeleteIfPresent(http, JellyfinSso.CredentialsCookie);
-            await RunAsync(signIn, "Jellyfin", budget, token => JellyfinSso.SignInAsync(signIn, jellyfin, token), cancellationToken);
         }
 
         if (seerr.Enabled)
         {
             SsoCookies.DeleteIfPresent(http, SeerrSso.SessionCookie);
+        }
+
+        if (jellyfin.Enabled)
+        {
+            await RunAsync(signIn, "Jellyfin", budget, token => JellyfinSso.SignInAsync(signIn, jellyfin, token), cancellationToken);
+        }
+
+        if (seerr.Enabled)
+        {
             await RunAsync(signIn, "Seerr", budget, token => SeerrSso.SignInAsync(signIn, seerr, jellyfin, token), cancellationToken);
         }
     }
@@ -131,6 +140,11 @@ internal static partial class SsoSignIn
         {
             LogFailed(logger, app, signIn.User.Id, $"{app} couldn't be reached ({exception.HttpRequestError})");
         }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Anything else (an unreadable key file, a bug) still mustn't cost the person the other app or their sign-in.
+            LogUnexpected(logger, exception, app, signIn.User.Id);
+        }
     }
 
     [LoggerMessage(EventId = 750, Level = LogLevel.Information, Message = "Single sign-on to {App} for user {UserId}: {Outcome}")]
@@ -138,4 +152,7 @@ internal static partial class SsoSignIn
 
     [LoggerMessage(EventId = 751, Level = LogLevel.Warning, Message = "Single sign-on to {App} for user {UserId} didn't work: {Reason}. They are signed in to HomePort anyway.")]
     private static partial void LogFailed(ILogger logger, string app, int userId, string reason);
+
+    [LoggerMessage(EventId = 752, Level = LogLevel.Error, Message = "Single sign-on to {App} for user {UserId} failed unexpectedly. They are signed in to HomePort anyway.")]
+    private static partial void LogUnexpected(ILogger logger, Exception exception, string app, int userId);
 }
