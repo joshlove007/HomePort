@@ -1,0 +1,10 @@
+@page "/admin/homepage/jellyfin"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Jellyfin", Icon = Icons.Material.Filled.Movie, Group = "Homepage", Order = 22)]
+@using HomePort.Web.Homepage.Widgets.MediaServer
+
+<PageTitle>Jellyfin · Homepage · Admin · HomePort</PageTitle>
+
+<MediaServerSettingsForm AppType="@JellyfinWidget.Type" />

@@ -346,6 +346,45 @@ directory with a publicly trusted certificate needs no upload. With one uploaded
 | `socksEnabled` | bool | `qBittorrentSocksEnabled` | `false` |
 | `socksGroupId` | int | `qBittorrentSocksAuth` | `999` |
 
+#### `homepage.jellyfin`
+
+Organizr has one `jellyfinURL`, `jellyfinToken` and pair of `jellyfin*Cert*` keys for single sign-on and the
+homepage, so the importer stores them once, in `sso.jellyfin` (and the secret `sso.jellyfin.apiKey`), and the
+Jellyfin widget reaches Jellyfin with those (an `apiKeyFile` there counts too). Nothing is copied into this section.
+Refresh intervals (`homepageStreamRefresh`, `homepageRecentRefresh`), `homepageRecentLimit`, `cacheImageSize` and the
+`homepageShowStreamNames*` keys are shared by Plex, Emby and Jellyfin in Organizr, so all three read them from
+`homepage.plex`. `libraryUser` (whose libraries the card shows; empty = the first administrator) is HomePort's own.
+It limits the card to the libraries that account can open (checked through each item's parent folders, failing
+closed). It doesn't apply per-item parental ratings or tag blocks on Jellyfin 10.8, and libraries the account sees
+only through Jellyfin's grouped views are hidden rather than shown.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `streams` | bool | `homepageJellyfinStreams` | `false` |
+| `streamsGroupId` | int | `homepageJellyStreamsAuth` | `1` |
+| `recent` | bool | `homepageJellyfinRecent` | `false` |
+| `recentGroupId` | int | `homepageJellyfinRecentAuth` | `1` |
+| `link` | string | `homepageJellyfinLink` | (left out when missing; empty = HomePort's own link) |
+| `tabUrl` | string | `jellyfinTabURL` | (left out when missing) |
+| `tabName` | string | `jellyfinTabName` | empty |
+
+#### `homepage.emby`
+
+The shared keys and `libraryUser` work as for `homepage.jellyfin`.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `embyURL` | empty |
+| `disableCertCheck` | bool | `embyDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `embyUseCustomCertificate` | `false` |
+| `streams` | bool | `homepageEmbyStreams` | `false` |
+| `streamsGroupId` | int | `homepageEmbyStreamsAuth` | `1` |
+| `recent` | bool | `homepageEmbyRecent` | `false` |
+| `recentGroupId` | int | `homepageEmbyRecentAuth` | `1` |
+| `link` | string | `homepageEmbyLink` | (left out when missing; empty = HomePort's own link) |
+| `tabUrl` | string | `embyTabURL` | empty |
+| `tabName` | string | `embyTabName` | empty |
+
 #### `homepage.sonarr`, `homepage.radarr`, `homepage.lidarr`
 
 `url` may list several servers, comma separated; the API key secret then holds one key per URL, in the same order (as
@@ -606,6 +645,8 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `speedtest` | `homepageSpeedtestEnabled` | `homepageSpeedtestAuth` | `homepageOrderSpeedtest` (24) |
 | `unifi` | `homepageUnifiEnabled` | `homepageUnifiAuth` | `homepageOrderunifi` (19) |
 | `qbittorrent` | `homepageqBittorrentEnabled` | `homepageqBittorrentAuth` | `homepageOrderqBittorrent` (4) |
+| `emby` | `homepageEmbyEnabled` | `homepageEmbyAuth` | `homepageOrderembynowplaying` (11), `homepageOrderembyrecent` (12) |
+| `jellyfin` | `homepageJellyfinEnabled` | `homepageJellyfinAuth` | `homepageOrderjellyfinnowplaying` (29), `homepageOrderjellyfinrecent` (30) |
 | `sabnzbd` | `homepageSabnzbdEnabled` | `homepageSabnzbdAuth` | `homepageOrdersabnzbd` (7) |
 | `nzbget` | `homepageNzbgetEnabled` | `homepageNzbgetAuth` | `homepageOrdernzbget` (6) |
 | `transmission` | `homepageTransmissionEnabled` | `homepageTransmissionAuth` | `homepageOrdertransmission` (3) |
@@ -642,13 +683,14 @@ secrets are skipped).
 | `ldap.bindPassword` | `ldapBindPassword` |
 | `oidc.entra.clientSecret` | `oidcEntraClientSecret` |
 | `oidc.synology.clientSecret` | `oidcSynologyClientSecret` |
-| `sso.jellyfin.apiKey` | `jellyfinToken` |
+| `sso.jellyfin.apiKey` | `jellyfinToken` (also the Jellyfin homepage widget's key) |
 | `sso.seerr.apiKey` | `overseerrToken` |
 | `sso.seerr.fallbackPassword` | `overseerrFallbackPassword` |
 | `homepage.plex.token` | `plexToken` |
 | `homepage.plex.machineId` | `plexID` |
 | `homepage.unifi.password` | `unifiPassword` |
 | `homepage.qbittorrent.password` | `qBittorrentPassword` |
+| `homepage.emby.apiKey` | `embyToken` |
 | `homepage.sonarr.token`, `homepage.radarr.token`, `homepage.lidarr.token` | `sonarrToken`, `radarrToken`, `lidarrToken` (one key per URL, comma separated) |
 | `homepage.sabnzbd.apiKey` | `sabnzbdToken` |
 | `homepage.nzbget.password` | `nzbgetPassword` |
@@ -706,11 +748,11 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).
   Like the settings pages, a stored credential only follows its app's URL while the URL stays the same and the
   certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `tautulliURL`, `piholeURL`,
-  `adguardURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL` or `healthChecksURL` (any URL in its list) (or
-  loosening a check: turning it off, or moving from the system's roots to the uploaded CA) needs
+  `adguardURL`, `embyURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL` or `healthChecksURL` (any URL in its list)
+  (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA) needs
   `qBittorrentPassword`, `unifiPassword`, `plexToken`, `tautulliApikey`, `piholeToken`, `adGuardPassword`,
-  `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken` and `healthChecksToken` (whichever
-  are stored) sent again or cleared in the same request,
+  `embyToken`, `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken` and
+  `healthChecksToken` (whichever are stored) sent again or cleared in the same request,
   else it's refused with 422, for Admins and the API key too. The download clients follow the same rule: `sabnzbdURL`
   with `sabnzbdToken`, `nzbgetURL` with `nzbgetPassword`, `transmissionURL` with `transmissionPassword` and
   `delugeURL` with `delugePassword`. A URL counts as unchanged only when the app's client

@@ -1,0 +1,10 @@
+@page "/admin/homepage/emby"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Emby", Icon = Icons.Material.Filled.Movie, Group = "Homepage", Order = 21)]
+@using HomePort.Web.Homepage.Widgets.MediaServer
+
+<PageTitle>Emby · Homepage · Admin · HomePort</PageTitle>
+
+<MediaServerSettingsForm AppType="@EmbyWidget.Type" />

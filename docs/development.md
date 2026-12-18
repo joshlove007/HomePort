@@ -278,8 +278,8 @@ A widget is one folder, `src/HomePort.Web/Homepage/Widgets/<Name>/`, and nothing
 ```
 
 The attribute is the registration; widgets are found at startup. Its `Type` is the widget's id (`HomepageItem.Type`,
-lower case, the importer's names: `plex`, `speedtest`, `unifi`, `qbittorrent`, `tautulli`, `bookmarks`). Optional properties:
-`Order` (position until an admin orders the homepage), `RefreshSeconds` (default interval, 0 = load once),
+lower case, the importer's names: `plex`, `emby`, `jellyfin`, `speedtest`, `unifi`, `qbittorrent`, `tautulli`, `bookmarks`). Optional
+properties: `Order` (position until an admin orders the homepage), `RefreshSeconds` (default interval, 0 = load once),
 `SettingsSection` (default `homepage.<type>`), `RefreshSetting` (the property in that section holding the interval in
 ms, default `refreshMs`), `EnabledKey` (Organizr's key named in "module is not enabled", for example
 `homepagePlexEnabled`), `SettingsPage` (the widget's admin page) and `Script` (an extra script under wwwroot).

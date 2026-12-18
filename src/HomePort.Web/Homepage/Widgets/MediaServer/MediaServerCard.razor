@@ -1,0 +1,100 @@
+@using HomePort.Integrations.Plex
+@inject SettingsStore Settings
+
+@* The Jellyfin and Emby card. Now playing and recently added are regions with their own data-hp-src, each refreshing
+   on the interval Organizr shares with Plex (homepageStreamRefresh, homepageRecentRefresh). Only the blocks the caller
+   may see are rendered. The look is the Plex card's. *@
+<link rel="stylesheet" href="@Assets["css/widgets/plex.css"]" />
+<div class="hp-widget-wide hp-plex">
+    <h2 class="hp-widget-title">@App.Title</h2>
+
+    @if (_streams)
+    {
+        <section class="hp-plex-block" aria-label="Now playing" data-hp-src="@MediaEndpoints.StreamsPath(App)" data-hp-interval="@_streamMs" data-hp-state="loading">
+            <h3 class="hp-plex-heading">Now playing</h3>
+            <p class="hp-widget-error" data-hp-error role="status" hidden></p>
+            <p class="hp-muted" data-hp-show="empty" hidden>Nothing is playing right now.</p>
+            <div class="hp-plex-streams" data-hp-list="items">
+                <template>
+                    <a class="hp-plex-stream" target="_blank" rel="noopener noreferrer" data-hp-attr="href:address; title:nowPlayingTitle; data-state:state">
+                        <img class="hp-plex-backdrop" alt="" loading="lazy" decoding="async" data-hp-attr="src:nowPlayingImageURL" />
+                        <span class="hp-plex-stream-body">
+                            <span class="hp-plex-stream-title" data-hp-text="nowPlayingTitle"></span>
+                            <span class="hp-plex-stream-sub" data-hp-text="nowPlayingBottom"></span>
+                            <span class="hp-plex-stream-meta">
+                                <span class="hp-plex-state" aria-hidden="true"></span>
+                                <span data-hp-text="userStream.stream"></span>
+                                <span data-hp-text="userStream.videoResolution"></span>
+                                <span data-hp-text="userStream.product"></span>
+                                <span class="hp-plex-user" data-hp-text="user"></span>
+                            </span>
+                            <span class="hp-bar hp-plex-progress"><span data-hp-percent="watched"></span></span>
+                        </span>
+                    </a>
+                </template>
+            </div>
+        </section>
+    }
+
+    @if (_recent)
+    {
+        <section class="hp-plex-block" aria-label="Recently added" data-hp-src="@MediaEndpoints.RecentPath(App)" data-hp-interval="@_recentMs" data-hp-state="loading">
+            <h3 class="hp-plex-heading">Recently added</h3>
+            <p class="hp-widget-error" data-hp-error role="status" hidden></p>
+            <p class="hp-muted" data-hp-show="empty" hidden>Nothing new yet.</p>
+            @foreach (var (path, label) in RecentShelves)
+            {
+                <div class="hp-plex-shelf" data-hp-show="@path" hidden>
+                    <h4 class="hp-plex-subheading">@label</h4>
+                    <div class="hp-plex-row" data-hp-list="@path">
+                        <template>
+                            <a class="hp-plex-poster" target="_blank" rel="noopener noreferrer" data-hp-attr="href:address; title:title">
+                                <img alt="" loading="lazy" decoding="async" data-hp-attr="src:imageURL" />
+                                <span class="hp-plex-poster-title" data-hp-text="title"></span>
+                                <span class="hp-plex-poster-sub" data-hp-text="secondaryTitle"></span>
+                            </a>
+                        </template>
+                    </div>
+                </div>
+            }
+        </section>
+    }
+
+    @if (!_streams && !_recent)
+    {
+        <p class="hp-muted">Nothing from @App.Title is shared with you here.</p>
+    }
+</div>
+
+@code {
+    private static readonly (string Path, string Label)[] RecentShelves = [("movies", "Movies"), ("tv", "TV"), ("music", "Music")];
+
+    /// <summary>The widget's type (<c>jellyfin</c> or <c>emby</c>).</summary>
+    [Parameter]
+    [EditorRequired]
+    public string AppType { get; set; } = default!;
+
+    private MediaServerApp App { get; set; } = default!;
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private bool _streams;
+    private bool _recent;
+    private int _streamMs;
+    private int _recentMs;
+
+    protected override async Task OnInitializedAsync()
+    {
+        App = MediaServerApps.Find(AppType);
+        var settings = await App.ReadSettingsAsync(Settings, HttpContext.RequestAborted);
+        var shared = await Settings.GetAsync<PlexSettings>(PlexSettings.Section, HttpContext.RequestAborted);
+        var groupId = CurrentUser.From(HttpContext).GroupId;
+        _streams = MediaAccess.Allows(App, settings, MediaBlock.Streams, groupId);
+        _recent = MediaAccess.Allows(App, settings, MediaBlock.Recent, groupId);
+        _streamMs = RefreshMs(shared.StreamRefreshMs);
+        _recentMs = RefreshMs(shared.RecentRefreshMs);
+    }
+
+    private static int RefreshMs(int ms) => ms <= 0 ? 0 : Math.Max(ms, HomepageCards.MinRefreshMs);
+}
