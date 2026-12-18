@@ -107,9 +107,9 @@ internal static partial class PlexAdmin
             return (null, AdminError.NotAuthorized.Message);
         }
 
-        var settings = await services.GetRequiredService<SettingsStore>().GetAsync<PlexSettings>(PlexSettings.Section, cancellationToken);
-        var token = await services.GetRequiredService<SecretStore>().GetAsync(PlexSettings.TokenSecret, cancellationToken);
-        return await ConnectAsync(services, settings, token, includeMachineId: false, cancellationToken);
+        // The saved server and its token from one snapshot, so a save in between can't send the new token to the old address.
+        var saved = await PlexSource.ReadSavedAsync(services, cancellationToken);
+        return await ConnectAsync(services, saved.Settings, saved.Token, includeMachineId: false, cancellationToken);
     }
 
     /// <summary>A comma list of section ids, cleaned up; null when an entry isn't a section id.</summary>

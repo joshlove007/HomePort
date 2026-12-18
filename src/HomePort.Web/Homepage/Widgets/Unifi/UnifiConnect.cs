@@ -21,6 +21,13 @@ internal static class UnifiConnect
             await services.GetRequiredService<SecretStore>().GetAsync(UnifiSettings.PasswordSecret, cancellationToken)
         ), cancellationToken);
 
+    /// <summary>
+    /// The request's snapshot of the saved settings and password (<see cref="HomepageWidgetContext.SnapshotAsync"/>): what
+    /// the gate checked is what the card and the compat route call the controller with.
+    /// </summary>
+    public static Task<(UnifiSettings Settings, string? Password)> LoadSavedAsync(HomepageWidgetContext context) =>
+        context.SnapshotAsync(() => LoadSavedAsync(context.Services, context.Aborted));
+
     /// <summary>Organizr's not_empty check for the item: the first missing key's Organizr name, or null.</summary>
     public static string? MissingSetting(UnifiSettings settings, string? password) =>
         string.IsNullOrWhiteSpace(settings.Url) ? "unifiURL"
