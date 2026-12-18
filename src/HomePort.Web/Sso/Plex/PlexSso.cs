@@ -21,25 +21,82 @@ internal static class PlexSso
     public const string CallbackPath = "/account/plex/callback";
     public const string UnlinkPath = "/account/plex/unlink";
 
-    /// <summary>Signed-in hook: sets <c>mpt</c> for the new session when Plex SSO is on and the person linked Plex.</summary>
-    public static Task OnSignedInAsync(SignInEvent signIn, CancellationToken cancellationToken) =>
-        SetCookieAsync(signIn.Http, signIn.User.Id, cancellationToken);
+    /// <summary>The page a sign-in returns through, so the portal script can hand the token to Plex Web first.</summary>
+    public const string ContinuePath = "/sso/plex/continue";
 
     /// <summary>
-    /// Sets <c>mpt</c> to <paramref name="userId"/>'s linked token, for as long as the caller's session lasts. Otherwise
-    /// (Plex SSO off, nothing linked) deletes an <c>mpt</c> the browser still has, so it never carries an earlier
-    /// person's token into this session.
+    /// Signed-in hook: sets <c>mpt</c> for the new session when Plex SSO is on and the person linked Plex. When it does,
+    /// a redirect to a HomePort path (the sign-in flows' already-checked return URL) goes through
+    /// <see cref="ContinuePath"/>: otherwise no portal page runs before, say, <c>/plex/web/</c> loads.
     /// </summary>
-    public static async Task SetCookieAsync(HttpContext http, int userId, CancellationToken cancellationToken)
+    public static async Task OnSignedInAsync(SignInEvent signIn, CancellationToken cancellationToken)
     {
-        if (await TokenAndExpiryAsync(http, userId, cancellationToken) is { } cookie)
+        if (await SetCookieAsync(signIn.Http, signIn.User.Id, cancellationToken))
         {
-            CompatCookies.Append(http, TokenCookie, cookie.Token, cookie.Expires, scriptReadable: true);
+            RouteRedirectThroughContinue(signIn.Http);
         }
-        else if (http.Request.Cookies.ContainsKey(TokenCookie))
+    }
+
+    /// <summary>
+    /// Sets <c>mpt</c> to <paramref name="userId"/>'s linked token, for as long as the caller's session lasts, and returns
+    /// true. An <c>mpt</c> the browser still has is deleted first, before anything is looked up, so neither a person
+    /// without a token nor a failing lookup carries an earlier person's token into this session.
+    /// </summary>
+    public static async Task<bool> SetCookieAsync(HttpContext http, int userId, CancellationToken cancellationToken)
+    {
+        if (http.Request.Cookies.ContainsKey(TokenCookie))
         {
             CompatCookies.Delete(http, TokenCookie);
         }
+
+        if (await TokenAndExpiryAsync(http, userId, cancellationToken) is not { } cookie)
+        {
+            return false;
+        }
+
+        // Written after the deletion above, so the browser ends up with this value.
+        CompatCookies.Append(http, TokenCookie, cookie.Token, cookie.Expires, scriptReadable: true);
+        return true;
+    }
+
+    /// <summary>
+    /// The local path a sign-in may go on to from <see cref="ContinuePath"/>: only a path on HomePort (the sign-in flows
+    /// already checked it), never the continue page itself.
+    /// </summary>
+    public static string ContinueTarget(string? returnUrl) =>
+        returnUrl is not null && ReturnUrls.IsLocalPath(returnUrl) && !returnUrl.StartsWith(ContinuePath, StringComparison.OrdinalIgnoreCase)
+            ? returnUrl
+            : "/";
+
+    // The sign-in flows decide the redirect after the hooks run, so rewrite it as the response starts. Blazor makes the
+    // Location absolute on this host; the sign-in continue page already shows a portal page, so it's left alone.
+    private static void RouteRedirectThroughContinue(HttpContext http) =>
+        http.Response.OnStarting(() =>
+        {
+            var response = http.Response;
+            if (response.StatusCode is >= 300 and < 400 && LocalPathOf(http, response.Headers.Location.ToString()) is { } path &&
+                !path.StartsWith(ContinuePath, StringComparison.OrdinalIgnoreCase) &&
+                !path.StartsWith(Components.Portal.SignInContinue.Path, StringComparison.OrdinalIgnoreCase))
+            {
+                response.Headers.Location = $"{ContinuePath}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(path)}";
+            }
+
+            return Task.CompletedTask;
+        });
+
+    private static string? LocalPathOf(HttpContext http, string location)
+    {
+        if (ReturnUrls.IsLocalPath(location))
+        {
+            return location;
+        }
+
+        return Uri.TryCreate(location, UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) &&
+               string.Equals(uri.Authority, http.Request.Host.Value, StringComparison.OrdinalIgnoreCase) &&
+               ReturnUrls.IsLocalPath(uri.PathAndQuery + uri.Fragment)
+            ? uri.PathAndQuery + uri.Fragment
+            : null;
     }
 
     private static async Task<(string Token, DateTimeOffset Expires)?> TokenAndExpiryAsync(HttpContext http, int userId, CancellationToken cancellationToken)

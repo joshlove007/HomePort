@@ -2,11 +2,13 @@ using System.Net;
 using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Integrations.PlexTv;
+using HomePort.Tests.Oidc;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Sso.Plex;
 using HomePort.Web.Users;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
@@ -292,6 +294,103 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
         await EnableAsync(false);
         Assert.DoesNotContain("data-plex-sso", await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task A_failing_lookup_in_the_sign_in_hook_still_deletes_the_earlier_mpt()
+    {
+        var user = await Factory.AddUserAsync("plex-broken-settings", GroupLevels.User);
+        await Factory.UpdateAsync(async db =>
+        {
+            await db.Settings.Where(s => s.Name == PlexSsoSettings.Section).ExecuteDeleteAsync(Ct);
+            db.Settings.Add(new SettingsSection { Name = PlexSsoSettings.Section, Json = "{ not json", Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+        });
+        try
+        {
+            await using var scope = Factory.Services.CreateAsyncScope();
+            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            http.Request.Headers.Cookie = "mpt=earlier-person-token-0123";
+            http.User = Sessions.CreatePrincipal(user.Id, user.Username, user.GroupId, "session-id");
+
+            await Assert.ThrowsAnyAsync<System.Text.Json.JsonException>(() =>
+                PlexSso.OnSignedInAsync(new SignInEvent(http, user, "local", null, new Dictionary<string, string>()), Ct));
+
+            Assert.Contains(http.Response.Headers.SetCookie, c => c is not null && IsMptDeletion(c));
+        }
+        finally
+        {
+            await Factory.UpdateAsync(db => db.Settings.Where(s => s.Name == PlexSsoSettings.Section).ExecuteDeleteAsync(Ct));
+        }
+    }
+
+    [Fact]
+    public async Task A_password_sign_in_with_a_token_returns_to_a_local_path_through_the_continue_page()
+    {
+        await EnableAsync(true);
+        var linked = await AddPasswordUserAsync("plex-page-linked", "correct horse battery");
+        await AddPasswordUserAsync("plex-page-plain", "correct horse battery");
+        await StoreTokenAsync(linked.Id);
+
+        using var client = Factory.AnonymousClient();
+        using var signIn = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), "?rd=%2Fplex%2Fweb%2F", "signin", ("Username", "plex-page-linked"), ("Password", "correct horse battery"));
+
+        Assert.Equal(HttpStatusCode.Redirect, signIn.StatusCode);
+        Assert.Equal("/sso/plex/continue?rd=%2Fplex%2Fweb%2F", PathOf(signIn));
+        Assert.Equal(Token, SigninFixture.FindCookie(signIn, "mpt")?.Value);
+
+        var page = await client.GetStringAsync(new Uri(PathOf(signIn), UriKind.Relative), Ct);
+        Assert.Matches(PlexBridgeScript(), page);
+        Assert.Contains("href=\"/plex/web/\" data-hp-plex-continue", page, StringComparison.Ordinal);
+
+        using var plainClient = Factory.AnonymousClient();
+        using var plain = await SigninFixture.PostSignInPageAsync(plainClient, SigninFixture.NewIp(), "?rd=%2Fplex%2Fweb%2F", "signin", ("Username", "plex-page-plain"), ("Password", "correct horse battery"));
+        Assert.Equal("/plex/web/", PathOf(plain));
+    }
+
+    [Theory]
+    [InlineData("https://evil.example/")]
+    [InlineData("//evil.example/")]
+    [InlineData("/sso/plex/continue?rd=%2Fx")]
+    public async Task The_continue_page_only_goes_on_to_a_homeport_path(string returnUrl)
+    {
+        using var client = await Factory.SignedInClientAsync(await Factory.AddUserAsync("plex-continue-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User));
+
+        var page = await client.GetStringAsync(new Uri("/sso/plex/continue?rd=" + Uri.EscapeDataString(returnUrl), UriKind.Relative), Ct);
+
+        Assert.Contains("href=\"/\" data-hp-plex-continue", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_oidc_sign_in_with_a_token_returns_to_a_local_path_through_the_continue_page()
+    {
+        using var test = new OidcTestApp();
+        await test.ConfigureAsync();
+        var user = await test.AddUserAsync("alice", GroupLevels.User, "alice@example.test");
+        await test.WithDbAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "sub-alice", UserId = user.Id, Linked = DateTime.UtcNow });
+            return await db.SaveChangesAsync(Ct);
+        });
+        await using (var scope = test.App.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(PlexSsoSettings.Section, new PlexSsoSettings { Enabled = true }, Ct);
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PlexSsoSettings.TokenSecretName(user.Id), Token, Ct);
+        }
+
+        using var client = test.Client();
+        using var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize?rd=%2Fplex%2Fweb%2F", UriKind.Relative), Ct);
+        var authorizeUrl = start.Headers.Location!;
+        var code = test.Idp.Approve(authorizeUrl);
+        var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
+        using var callback = await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={code}&state={state}", UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
+        Assert.Equal("/sso/plex/continue?rd=%2Fplex%2Fweb%2F", PathOf(callback));
+        Assert.Equal(Token, SigninFixture.FindCookie(callback, "mpt")?.Value);
+    }
+
+    private static string PathOf(HttpResponseMessage response) =>
+        response.Headers.Location is { IsAbsoluteUri: true, Host: "localhost" } local ? local.PathAndQuery : response.Headers.Location!.OriginalString;
 
     private static bool IsMptDeletion(string setCookie) =>
         setCookie.StartsWith("mpt=;", StringComparison.Ordinal) && setCookie.Contains("1970", StringComparison.Ordinal);

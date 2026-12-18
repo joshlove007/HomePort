@@ -49,7 +49,16 @@ Portal pages for a signed-in person, while Plex SSO is on, copy `mpt` into `loca
 (`wwwroot/js/plex-sso.js`, enabled by the `data-plex-sso` flag on its script tag), the value Plex Web reads. The layout
 loads that script as a blocking script before the portal markup, so the token is in place before any tab iframe starts
 loading. Otherwise the script removes its copy again, but only while `myPlexAccessToken` still holds the exact token it
-wrote, so a Plex Web sign-in made on its own since then stays.
+wrote, so a Plex Web sign-in made on its own since then stays. If the browser can't store that marker (storage full), it
+doesn't leave the token behind either.
+
+A sign-in that sets `mpt` and then returns to a HomePort path (`?rd=/plex/web/`) goes through `/sso/plex/continue`
+first: a portal page, so the script hands the token over before Plex Web loads, which then goes on to that path. It
+only ever continues to a path on HomePort (anything else goes to `/`); the sign-in flows check the return URL as before.
+Returns to other hosts already pass through `/signin/continue`, also a portal page.
+
+The sign-in hook deletes an `mpt` the browser still has before it looks anything up, so a failing lookup can't leave an
+earlier person's token in place.
 
 ### The limitation, honestly
 

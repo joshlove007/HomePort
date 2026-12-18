@@ -15,7 +15,13 @@
         if (cookie) {
             const token = decodeURIComponent(cookie.slice(4));
             localStorage.setItem('myPlexAccessToken', token);
-            localStorage.setItem(marker, token);
+            try {
+                localStorage.setItem(marker, token);
+            } catch (error) {
+                // Without the marker it could never be removed again, so don't leave it there at all.
+                localStorage.removeItem('myPlexAccessToken');
+                throw error;
+            }
         } else if (written !== null) {
             // Only the token HomePort wrote: one Plex Web stored after its own sign-in since then stays.
             if (localStorage.getItem('myPlexAccessToken') === written) {
@@ -28,8 +34,15 @@
         // Storage is blocked (private mode, a policy): Plex Web just asks for its own sign-in.
     }
 
-    // Right after "Link Plex account" on the account page, go on to Plex's approval page.
-    const openApproval = () => {
+    // Right after "Link Plex account" on the account page, go on to Plex's approval page; after a sign-in that passed
+    // through /sso/plex/continue, go on to where it was headed (the token is in place by now).
+    const goOn = () => {
+        const onward = document.querySelector('a[data-hp-plex-continue]');
+        if (onward) {
+            window.location.replace(onward.href);
+            return;
+        }
+
         const approve = document.querySelector('a[data-hp-plex-auth="open"]');
         if (approve) {
             // So the back button from Plex lands on the account page without opening Plex again.
@@ -39,8 +52,8 @@
     };
 
     if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', openApproval);
+        document.addEventListener('DOMContentLoaded', goOn);
     } else {
-        openApproval();
+        goOn();
     }
 })();
