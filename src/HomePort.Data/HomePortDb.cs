@@ -94,7 +94,6 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
             audit.HasIndex(a => new { a.UserId, a.Time });
             audit.HasIndex(a => new { a.Action, a.Time });
         });
-        modelBuilder.Entity<AuditEntry>().HasIndex(a => a.Time);
 
         modelBuilder.Entity<SpeedtestResult>().HasIndex(r => r.UserId);
     }
