@@ -1,0 +1,86 @@
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Icons;
+using HomePort.Web.Users;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests;
+
+public sealed class AdminRulesTests
+{
+    [Fact]
+    public async Task The_last_admin_cant_be_demoted_disabled_or_deleted()
+    {
+        using var factory = new HomePortFactory();
+        var admin = await factory.AddUserAsync("only-admin", GroupLevels.Admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        // Someone at admin level who isn't that user, as an API key caller will be.
+        var caller = new CurrentUser(null, "api", GroupLevels.Admin, null);
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.Equal("Cannot remove the last admin", (await UserRules.CheckGroupChangeAsync(db, caller, admin, GroupLevels.User, ct))?.Message);
+        Assert.Equal("Cannot disable or lock the last admin", (await UserRules.CheckDisableAsync(db, caller, admin, ct))?.Message);
+        Assert.Equal("Cannot delete the last admin", (await UserRules.CheckDeleteAsync(db, caller, admin, ct))?.Message);
+
+        await factory.AddUserAsync("second-admin", GroupLevels.Admin);
+        Assert.Null(await UserRules.CheckGroupChangeAsync(db, caller, admin, GroupLevels.User, ct));
+        Assert.Null(await UserRules.CheckDeleteAsync(db, caller, admin, ct));
+    }
+
+    [Fact]
+    public async Task Nobody_disables_or_deletes_themself()
+    {
+        using var factory = new HomePortFactory();
+        var admin = await factory.AddUserAsync("me", GroupLevels.Admin);
+        await factory.AddUserAsync("other-admin", GroupLevels.Admin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var self = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, "sid");
+        var ct = TestContext.Current.CancellationToken;
+
+        Assert.Equal("Cannot disable or lock your own user", (await UserRules.CheckDisableAsync(db, self, admin, ct))?.Message);
+        Assert.Equal("Cannot delete your own user", (await UserRules.CheckDeleteAsync(db, self, admin, ct))?.Message);
+        Assert.Equal("Cannot change your own group_id", (await UserRules.CheckGroupChangeAsync(db, self, admin, GroupLevels.CoAdmin, ct))?.Message);
+    }
+
+    [Theory]
+    [InlineData(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0 }, ".png")]
+    [InlineData(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0 }, ".jpg")]
+    [InlineData(new byte[] { 0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x45, 0x42, 0x50 }, ".webp")]
+    [InlineData(new byte[] { 0x3C, 0x73, 0x76, 0x67 }, null)]
+    public void Uploads_are_recognised_by_their_bytes(byte[] bytes, string? extension) =>
+        Assert.Equal(extension, IconFiles.Sniff(bytes));
+
+    [Fact]
+    public async Task Uploads_land_in_images_tabs_with_a_random_name()
+    {
+        using var factory = new HomePortFactory();
+        var options = factory.Services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>();
+        using var png = new MemoryStream([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3]);
+        using var svg = new MemoryStream("<svg onload=alert(1)>"u8.ToArray());
+
+        var reference = await IconFiles.SaveAsync(options, png, TestContext.Current.CancellationToken);
+
+        Assert.Matches("^images/tabs/[0-9a-f]{32}\\.png$", reference);
+        Assert.True(File.Exists(Path.Combine(factory.DataPath, "images", "tabs", Path.GetFileName(reference!))));
+        Assert.Null(await IconFiles.SaveAsync(options, svg, TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData("Plex", "dashboard-icons::plex")]
+    [InlineData("home-assistant", "dashboard-icons::home-assistant")]
+    [InlineData("../etc", null)]
+    [InlineData("", null)]
+    public void Dashboard_icon_names_become_references(string name, string? reference) =>
+        Assert.Equal(reference, IconFiles.DashboardIconReference(name));
+
+    [Theory]
+    [InlineData("https://example.test/a.png", "https://example.test/a.png")]
+    [InlineData("dashboard-icons::plex", "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/plex.svg")]
+    [InlineData("plex", "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/plex.svg")]
+    [InlineData("images/tabs/a.png", "/images/tabs/a.png")]
+    [InlineData("fontawesome::fa-home", null)]
+    public void Previews_resolve_every_reference_format(string reference, string? url) =>
+        Assert.Equal(url, IconFiles.PreviewUrl(reference));
+}

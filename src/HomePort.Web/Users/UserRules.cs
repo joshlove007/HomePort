@@ -1,0 +1,235 @@
+using System.Globalization;
+using System.Net.Mail;
+using System.Security.Cryptography;
+using System.Text;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Users;
+
+/// <summary>
+/// Validation and guard rules for user accounts, shared by the admin page and the compat routes
+/// (docs/spec/api/users-groups.md, docs/spec/auth-and-sso.md §9).
+/// </summary>
+internal static class UserRules
+{
+    public const int UsernameLimit = 50;
+    public const int EmailLimit = 50;
+    public const int PasswordLimit = 200;
+
+    /// <summary>Where an account came from when HomePort created it with a password (see <see cref="User.AuthSource"/>).</summary>
+    public const string LocalSource = "local";
+
+    private static readonly PasswordHasher<User> Hasher = new();
+
+    /// <summary>Checks the fields of a new account (the POST /api/v2/users rules) and builds it in the default group.</summary>
+    public static async Task<(User? User, AdminError? Error)> CreateAsync(
+        HomePortDb db, string? username, string? password, string? email, bool emailRequired, TimeProvider time, CancellationToken cancellationToken)
+    {
+        username = username?.Trim();
+        email = string.IsNullOrWhiteSpace(email) ? null : email.Trim();
+        var conflict = StatusCodes.Status409Conflict;
+        if (string.IsNullOrEmpty(username))
+        {
+            return (null, new AdminError(conflict, "Username was not supplied"));
+        }
+
+        if (string.IsNullOrEmpty(password))
+        {
+            return (null, new AdminError(conflict, "Password was not supplied"));
+        }
+
+        if (email is null && emailRequired)
+        {
+            return (null, new AdminError(conflict, "Email was set not supplied"));
+        }
+
+        if (username.Length > UsernameLimit || email?.Length > EmailLimit || password.Length > PasswordLimit)
+        {
+            return (null, AdminError.OverLimit(username.Length > UsernameLimit ? UsernameLimit : email?.Length > EmailLimit ? EmailLimit : PasswordLimit));
+        }
+
+        if (email is not null && !IsValidEmail(email))
+        {
+            return (null, InvalidEmail(email));
+        }
+
+        // Either value may clash with either column, as in Organizr.
+        if (await db.Users.AnyAsync(u => u.Username == username || u.Email == username || (email != null && (u.Username == email || u.Email == email)), cancellationToken))
+        {
+            return (null, new AdminError(conflict, $"Username: {username} or Email: {email} is already taken"));
+        }
+
+        var defaultGroup = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
+        var user = new User
+        {
+            Username = username,
+            Email = email,
+            GroupId = defaultGroup,
+            Image = email is null ? null : GravatarUrl(email),
+            Created = time.GetUtcNow().UtcDateTime,
+            AuthSource = LocalSource,
+        };
+        user.PasswordHash = HashPassword(user, password);
+        return (user, null);
+    }
+
+    /// <summary>A username change: not empty, at most 50, not used as another user's username or email.</summary>
+    public static async Task<AdminError?> CheckUsernameAsync(HomePortDb db, string? username, int userId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(username))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "Username was set but empty");
+        }
+
+        if (username.Length > UsernameLimit)
+        {
+            return AdminError.OverLimit(UsernameLimit);
+        }
+
+        return await db.Users.AnyAsync(u => u.Id != userId && (u.Username == username || u.Email == username), cancellationToken)
+            ? new AdminError(StatusCodes.Status409Conflict, $"Username: {username} is already taken")
+            : null;
+    }
+
+    /// <summary>An email change: not empty, at most 50, valid, not used as another user's email or username.</summary>
+    public static async Task<AdminError?> CheckEmailAsync(HomePortDb db, string? email, int userId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "Email was set but empty");
+        }
+
+        if (email.Length > EmailLimit)
+        {
+            return AdminError.OverLimit(EmailLimit);
+        }
+
+        if (!IsValidEmail(email))
+        {
+            return InvalidEmail(email);
+        }
+
+        return await db.Users.AnyAsync(u => u.Id != userId && (u.Email == email || u.Username == email), cancellationToken)
+            ? new AdminError(StatusCodes.Status409Conflict, $"Email: {email} is already taken")
+            : null;
+    }
+
+    public static AdminError? CheckPassword(string? password) =>
+        string.IsNullOrEmpty(password) ? new AdminError(StatusCodes.Status409Conflict, "Password was set but empty")
+        : password.Length > PasswordLimit ? AdminError.OverLimit(PasswordLimit)
+        : null;
+
+    /// <summary>Only admins may change an admin's account (edit, reset password, sign out, delete).</summary>
+    public static AdminError? CheckCanManage(CurrentUser caller, User target) =>
+        target.GroupId == GroupLevels.Admin && caller.GroupId != GroupLevels.Admin
+            ? new AdminError(StatusCodes.Status401Unauthorized, "Cannot update admin unless you are admin")
+            : null;
+
+    /// <summary>
+    /// Moving <paramref name="target"/> to <paramref name="groupId"/>. Only co-admins and admins change groups, only admins
+    /// make admins, nobody changes their own group, and the last admin can't be demoted.
+    /// </summary>
+    public static async Task<AdminError?> CheckGroupChangeAsync(HomePortDb db, CurrentUser caller, User target, int groupId, CancellationToken cancellationToken)
+    {
+        if (groupId == target.GroupId)
+        {
+            return null;
+        }
+
+        var unauthorized = StatusCodes.Status401Unauthorized;
+        if (!caller.Meets(GroupLevels.CoAdmin))
+        {
+            return new AdminError(unauthorized, "Cannot change your own group_id");
+        }
+
+        if (groupId == GroupLevels.Admin && caller.GroupId != GroupLevels.Admin)
+        {
+            return new AdminError(unauthorized, "Only admins can make others admins");
+        }
+
+        if (caller.Id == target.Id)
+        {
+            return new AdminError(unauthorized, "Cannot change your own group_id");
+        }
+
+        if (CheckCanManage(caller, target) is { } notAdmin)
+        {
+            return notAdmin;
+        }
+
+        if (!await db.Groups.AnyAsync(g => g.Id == groupId, cancellationToken))
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "group_id does not exist");
+        }
+
+        return await IsLastAdminAsync(db, target, cancellationToken)
+            ? new AdminError(StatusCodes.Status409Conflict, "Cannot remove the last admin")
+            : null;
+    }
+
+    /// <summary>Disabling or locking an account: never your own, never the last admin.</summary>
+    public static async Task<AdminError?> CheckDisableAsync(HomePortDb db, CurrentUser caller, User target, CancellationToken cancellationToken)
+    {
+        if (caller.Id == target.Id)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "Cannot disable or lock your own user");
+        }
+
+        return CheckCanManage(caller, target)
+            ?? (await IsLastAdminAsync(db, target, cancellationToken) ? new AdminError(StatusCodes.Status409Conflict, "Cannot disable or lock the last admin") : null);
+    }
+
+    public static async Task<AdminError?> CheckDeleteAsync(HomePortDb db, CurrentUser caller, User target, CancellationToken cancellationToken)
+    {
+        if (caller.Id == target.Id)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "Cannot delete your own user");
+        }
+
+        if (target.GroupId == GroupLevels.Admin && caller.GroupId != GroupLevels.Admin)
+        {
+            return new AdminError(StatusCodes.Status401Unauthorized, "Cannot delete admin unless you are admin");
+        }
+
+        return await IsLastAdminAsync(db, target, cancellationToken)
+            ? new AdminError(StatusCodes.Status409Conflict, "Cannot delete the last admin")
+            : null;
+    }
+
+    /// <summary>Removes the user's sessions and SSO links, then the user.</summary>
+    public static async Task DeleteAsync(HomePortDb db, User user, CancellationToken cancellationToken)
+    {
+        await db.Sessions.Where(s => s.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
+        await db.ExternalLogins.Where(l => l.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
+        db.Users.Remove(user);
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>"Sign out everywhere": revokes every active session of the user. Returns how many.</summary>
+    public static Task<int> RevokeSessionsAsync(HomePortDb db, int userId, CancellationToken cancellationToken) =>
+        db.Sessions.Where(s => s.UserId == userId && !s.Revoked).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+
+    /// <summary>ASP.NET Core Identity's PBKDF2 format, what HomePort's own sign-in verifies.</summary>
+    public static string HashPassword(User user, string password) => Hasher.HashPassword(user, password);
+
+    public static bool IsValidEmail(string email) =>
+        MailAddress.TryCreate(email, out var address) && address.Address == email && address.Host.Length > 0;
+
+    /// <summary>Gravatar's default-avatar URL for an email (Gravatar accepts SHA-256 hashes of the trimmed, lower-case address).</summary>
+    public static string GravatarUrl(string email)
+    {
+        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(email.Trim().ToLowerInvariant())));
+        return string.Create(CultureInfo.InvariantCulture, $"https://www.gravatar.com/avatar/{hash}?s=100&d=mm");
+    }
+
+    private static AdminError InvalidEmail(string email) =>
+        new(StatusCodes.Status409Conflict, "Email is not a valid email", new Dictionary<string, string> { ["email"] = email });
+
+    private static async Task<bool> IsLastAdminAsync(HomePortDb db, User target, CancellationToken cancellationToken) =>
+        target.GroupId == GroupLevels.Admin &&
+        !await db.Users.AnyAsync(u => u.Id != target.Id && u.GroupId == GroupLevels.Admin && !u.Disabled, cancellationToken);
+}
