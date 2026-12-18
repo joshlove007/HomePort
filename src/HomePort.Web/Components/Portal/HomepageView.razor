@@ -1,7 +1,10 @@
 @using HomePort.Web.Homepage
 @* The Homepage tab's content: the caller's widgets as cards, in the configured order. Each card loads and refreshes its
    own data from /homepage/data/<type> (homepage.js); there's no live connection. *@
-<link rel="stylesheet" href="@Assets["css/homepage.css"]" />
+@if (_first)
+{
+    <link rel="stylesheet" href="@Assets["css/homepage.css"]" />
+}
 @if (_cards.Count == 0)
 {
     <section class="hp-card hp-internal-page">
@@ -22,18 +25,31 @@ else
             </article>
         }
     </div>
-    @foreach (var script in _cards.Select(view => view.Widget.Attribute.Script).OfType<string>().Distinct(StringComparer.Ordinal))
+    @if (_first)
     {
-        <script src="@Assets[script]"></script>
+        @* Once per page, deferred so it runs after every homepage pane on the page is parsed. *@
+        @foreach (var script in _cards.Select(view => view.Widget.Attribute.Script).OfType<string>().Distinct(StringComparer.Ordinal))
+        {
+            <script src="@Assets[script]" defer></script>
+        }
+        <script src="@Assets["js/homepage.js"]" defer></script>
     }
-    <script src="@Assets["js/homepage.js"]"></script>
 }
 
 @code {
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
 
+    private static readonly object RenderedKey = new();
+
     private IReadOnlyList<HomepageCardView> _cards = [];
 
-    protected override async Task OnInitializedAsync() => _cards = await HomepageCards.ForCallerAsync(HttpContext);
+    // Two homepage tabs mean two panes; the stylesheet and scripts only go in the first.
+    private bool _first;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _first = HttpContext.Items.TryAdd(RenderedKey, true);
+        _cards = await HomepageCards.ForCallerAsync(HttpContext);
+    }
 }

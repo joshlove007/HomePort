@@ -12,6 +12,9 @@ namespace HomePort.Integrations;
 /// </summary>
 public sealed class CustomCertificateAuthority(IOptions<IntegrationHttpOptions> options)
 {
+    /// <summary>The "TLS Web Server Authentication" extended key usage.</summary>
+    public const string ServerAuthenticationOid = "1.3.6.1.5.5.7.3.1";
+
     /// <summary>Largest certificate file accepted, PEM or DER.</summary>
     public const int MaxFileBytes = 64 * 1024;
 
@@ -44,6 +47,8 @@ public sealed class CustomCertificateAuthority(IOptions<IntegrationHttpOptions> 
         chain.ChainPolicy.CustomTrustStore.AddRange(roots);
         // Home-made CAs rarely publish revocation lists.
         chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        // The host name isn't checked, but the certificate must still be one for a TLS server.
+        chain.ChainPolicy.ApplicationPolicy.Add(new Oid(ServerAuthenticationOid));
         foreach (var intermediate in intermediates ?? [])
         {
             chain.ChainPolicy.ExtraStore.Add(intermediate);

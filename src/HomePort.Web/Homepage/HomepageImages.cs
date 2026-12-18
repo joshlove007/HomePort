@@ -33,6 +33,10 @@ internal static partial class HomepageImages
     private static readonly TimeSpan SweepInterval = TimeSpan.FromHours(12);
     private static long _lastSweepTicks;
     private static readonly Lock CapLock = new();
+    private const string TemporarySuffix = ".tmp";
+
+    /// <summary>A temporary cache file this old is a leftover from a crashed write, not one in progress.</summary>
+    internal static readonly TimeSpan AbandonedAfter = TimeSpan.FromMinutes(5);
 
     /// <summary>A small grey JPEG for anything that can't be shown (HTTP 200, as Organizr does).</summary>
     internal static readonly byte[] Placeholder = Convert.FromBase64String(
@@ -165,34 +169,61 @@ internal static partial class HomepageImages
         }
     }
 
-    private static async Task WriteCacheAsync(string path, byte[] bytes, DateTime now, long maxCacheBytes, CancellationToken cancellationToken)
+    /// <summary>
+    /// Stores an image in the cache (atomically, through a temporary file) and keeps the folder within its cap. An
+    /// image bigger than the whole cap isn't stored at all; the caller still serves it.
+    /// </summary>
+    internal static async Task WriteCacheAsync(string path, byte[] bytes, DateTime now, long maxCacheBytes, CancellationToken cancellationToken)
     {
+        if (bytes.Length > maxCacheBytes)
+        {
+            return;
+        }
+
         var folder = PrivateDirectory.Ensure(Path.GetDirectoryName(path)!);
-        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        var temporary = new FileInfo($"{path}.{Guid.NewGuid():N}{TemporarySuffix}");
         try
         {
-            await File.WriteAllBytesAsync(temporary, bytes, cancellationToken);
-            File.Move(temporary, path, overwrite: true);
+            await File.WriteAllBytesAsync(temporary.FullName, bytes, cancellationToken);
+            File.Move(temporary.FullName, path, overwrite: true);
         }
         catch (IOException)
         {
             // Another request wrote the same image a moment ago; theirs is as good as ours.
-            TryDelete(new FileInfo(temporary));
+        }
+        finally
+        {
+            // Gone after a successful move; left behind by a failed or cancelled write.
+            TryDelete(temporary);
         }
 
         SweepExpired(folder, now);
-        EnforceCap(folder, maxCacheBytes, keep: path);
+        EnforceCap(folder, maxCacheBytes, now, keep: path);
     }
 
     /// <summary>
     /// Deletes the least recently used images (last read or written) until the folder is within
-    /// <paramref name="maxBytes"/>. The image just written stays; it's at most <see cref="MaxBytes"/>.
+    /// <paramref name="maxBytes"/>. The image just written stays; it's at most <see cref="MaxBytes"/>. Temporary files
+    /// younger than <see cref="AbandonedAfter"/> may still be being written, so they're left alone; older ones were
+    /// abandoned and are deleted.
     /// </summary>
-    internal static void EnforceCap(DirectoryInfo folder, long maxBytes, string? keep = null)
+    internal static void EnforceCap(DirectoryInfo folder, long maxBytes, DateTime now, string? keep = null)
     {
         lock (CapLock)
         {
-            var files = folder.EnumerateFiles().ToList();
+            var files = new List<FileInfo>();
+            foreach (var file in folder.EnumerateFiles())
+            {
+                if (!file.Name.EndsWith(TemporarySuffix, StringComparison.Ordinal))
+                {
+                    files.Add(file);
+                }
+                else if (now - file.LastWriteTimeUtc >= AbandonedAfter)
+                {
+                    TryDelete(file);
+                }
+            }
+
             var total = files.Sum(file => file.Length);
             foreach (var file in files.OrderBy(LastUsed))
             {

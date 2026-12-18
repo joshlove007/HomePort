@@ -189,7 +189,7 @@ normalized URL with a trailing `/` (so request paths are relative, without a lea
 1 to 120 s request timeout (30 s by default), HomePort's User-Agent, no cookie jar and no automatic redirects (ask
 with `followRedirects: true`). TLS follows the app's settings: `DisableCertCheck` (and, as the spec says, any https
 URL with a literal IPv4 host) skips verification; `UseCustomCertificate` checks the chain against the CA uploaded on
-the Homepage admin page (`<DataPath>/certs/custom-ca.pem`), host name not checked. Each mode is a separate pooled
+the Homepage admin page (`<DataPath>/certs/custom-ca.pem`), host name not checked but the certificate must allow server authentication. Each mode is a separate pooled
 client, so an unverified connection is never reused for a verified one. Exception messages can contain URLs with
 tokens in them: log the exception type, never its message.
 

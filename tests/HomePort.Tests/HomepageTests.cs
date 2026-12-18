@@ -106,6 +106,31 @@ public sealed class HomepageTests
     }
 
     [Fact]
+    public async Task Two_homepage_tabs_share_one_copy_of_the_script_and_stylesheet()
+    {
+        using var factory = new HomePortFactory();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Home", Type = TabType.Internal, Url = "api/v2/page/homepage", Enabled = true, IsDefault = true, GroupId = GroupLevels.Guest, Order = 1 });
+            db.Tabs.Add(new Tab { Name = "Dashboard", Type = TabType.Internal, Url = "/homepage", Enabled = true, GroupId = GroupLevels.Guest, Order = 2 });
+            db.HomepageItems.Add(new HomepageItem { Type = "welcome", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync();
+        });
+        using var guest = factory.AnonymousClient();
+
+        var page = await guest.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        Assert.Equal(2, Count(page, "data-hp-widget=\"welcome\""));
+        Assert.Equal(1, Count(page, "js/homepage"));
+        Assert.Equal(1, Count(page, "css/homepage"));
+        Assert.Contains(" defer", page[page.IndexOf("js/homepage", StringComparison.Ordinal)..], StringComparison.Ordinal);
+        var ids = System.Text.RegularExpressions.Regex.Matches(page, "\\sid=\"([^\"]+)\"").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(ids.Count, ids.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    private static int Count(string text, string value) => text.Split(value).Length - 1;
+
+    [Fact]
     public async Task The_data_route_answers_only_callers_who_pass_the_gate()
     {
         using var factory = new HomePortFactory();

@@ -12,6 +12,9 @@ internal sealed class TestArtWidget : HomepageWidgetComponent
 
     public static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4, 5];
 
+    /// <summary>Size of the "big..." images: over a 1 MB cache, under the 10 MB per-image limit.</summary>
+    public const int BigImageBytes = 2 * 1024 * 1024;
+
     public sealed class Settings
     {
         public string Url { get; set; } = string.Empty;
@@ -29,6 +32,7 @@ internal sealed class TestArtWidget : HomepageWidgetComponent
         {
             _ when request.Image.StartsWith("html", StringComparison.Ordinal) => Task.FromResult<byte[]?>("<html><script>alert(1)</script>"u8.ToArray()),
             _ when request.Image.StartsWith("down", StringComparison.Ordinal) => throw new HttpRequestException("upstream down"),
+            _ when request.Image.StartsWith("big", StringComparison.Ordinal) => Task.FromResult<byte[]?>([.. Jpeg, .. new byte[BigImageBytes - Jpeg.Length]]),
             _ => Task.FromResult<byte[]?>([.. Jpeg, (byte)request.Width]),
         };
     }

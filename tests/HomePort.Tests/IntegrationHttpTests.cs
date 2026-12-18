@@ -55,7 +55,12 @@ public sealed class IntegrationHttpTests
         using var leaf = CreateLeaf("CN=some-other-name.lan", ca);
         using var stranger = CreateLeaf("CN=plex.lan", other);
 
+        using var server = CreateLeaf("CN=plex.lan", ca, "1.3.6.1.5.5.7.3.1");
+        using var clientOnly = CreateLeaf("CN=plex.lan", ca, "1.3.6.1.5.5.7.3.2");
+
         Assert.True(CustomCertificateAuthority.ValidateChain(leaf, [ca]));
+        Assert.True(CustomCertificateAuthority.ValidateChain(server, [ca]));
+        Assert.False(CustomCertificateAuthority.ValidateChain(clientOnly, [ca]));
         Assert.False(CustomCertificateAuthority.ValidateChain(stranger, [ca]));
 
         var parsed = CustomCertificateAuthority.Parse(Encoding.ASCII.GetBytes(CustomCertificateAuthority.ToPem([ca, other])));
@@ -75,11 +80,15 @@ public sealed class IntegrationHttpTests
         return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
     }
 
-    private static X509Certificate2 CreateLeaf(string name, X509Certificate2 issuer)
+    private static X509Certificate2 CreateLeaf(string name, X509Certificate2 issuer, string? extendedKeyUsage = null)
     {
         using var key = ECDsa.Create();
         var request = new CertificateRequest(name, key, HashAlgorithmName.SHA256);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, false));
+        if (extendedKeyUsage is not null)
+        {
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid(extendedKeyUsage)], false));
+        }
         return request.Create(issuer, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(10), [1, 2, 3, 4]);
     }
 

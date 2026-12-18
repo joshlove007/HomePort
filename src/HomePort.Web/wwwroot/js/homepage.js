@@ -14,10 +14,13 @@
 (() => {
   'use strict';
 
-  const regions = [...document.querySelectorAll('[data-hp-src]')];
+  // Each region is set up once, even if this script ends up on the page more than once.
+  const regions = [...document.querySelectorAll('[data-hp-src]:not([data-hp-ready])')];
   if (regions.length === 0) {
     return;
   }
+
+  regions.forEach(region => region.setAttribute('data-hp-ready', ''));
 
   const minimumInterval = 5000;
   const maximumListItems = 500;

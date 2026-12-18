@@ -140,10 +140,49 @@ public sealed class HomepageImageTests : IDisposable
         Write("oldest.jpg", 400, TimeSpan.FromDays(2));
         Write("older.jpg", 400, TimeSpan.FromDays(1));
         var newest = Write("newest.jpg", 400, TimeSpan.FromDays(4));
+        // A write in progress is never evicted (nor counted); one abandoned long ago is cleaned up.
+        Write("in-progress.jpg.abc.tmp", 5000, TimeSpan.FromSeconds(10));
+        Write("abandoned.jpg.def.tmp", 10, HomepageImages.AbandonedAfter + TimeSpan.FromMinutes(1));
 
-        HomepageImages.EnforceCap(folder, 1000, keep: newest);
+        HomepageImages.EnforceCap(folder, 1000, now, keep: newest);
 
-        Assert.Equal(["newest.jpg", "old-but-read.jpg"], folder.EnumerateFiles().Select(f => f.Name).Order());
+        Assert.Equal(["in-progress.jpg.abc.tmp", "newest.jpg", "old-but-read.jpg"], folder.EnumerateFiles().Select(f => f.Name).Order());
+    }
+
+    [Fact]
+    public async Task A_cancelled_cache_write_leaves_no_temporary_file()
+    {
+        using var temp = new TempDirectory();
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            HomepageImages.WriteCacheAsync(Path.Combine(temp.Path, "art.jpg"), TestArtWidget.Jpeg, DateTime.UtcNow, 1024 * 1024, cancelled.Token));
+
+        Assert.Empty(Directory.GetFiles(temp.Path));
+    }
+
+    [Fact]
+    public async Task An_image_bigger_than_the_whole_cache_is_served_but_not_stored()
+    {
+        using var factory = new HomePortFactory
+        {
+            Settings = [("HomePort:ImageCacheMaxMegabytes", "1")],
+            TestServices = services => services.AddSingleton(TestArtWidget.Catalog()),
+        };
+        await factory.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "test-art", Enabled = true, RequiredGroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync();
+            await new SettingsStore(db, TimeProvider.System).SaveAsync("homepage.test-art", new TestArtWidget.Settings { Url = "http://art.test" }, Cancel);
+        });
+        using var guest = factory.AnonymousClient();
+
+        var bytes = await GetImageAsync(guest, new Uri("/api/v2/homepage/image?source=test-art&img=big-poster&height=10&width=10", UriKind.Relative));
+
+        Assert.Equal(TestArtWidget.BigImageBytes, bytes.Length);
+        var folder = HomepageImages.CacheFolder(factory.Services.GetRequiredService<HomePortOptions>());
+        Assert.True(!Directory.Exists(folder) || Directory.GetFiles(folder).Length == 0);
     }
 
     [Fact]
