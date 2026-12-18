@@ -1342,4 +1342,39 @@ public sealed class ForwardAuthUnitTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => cache.GenerationAsync(8, () => throw new InvalidOperationException("database busy")));
         Assert.Equal("again", (await cache.GenerationAsync(8, () => Task.FromResult<string?>("again"))).Shared);
     }
+
+    [Fact]
+    public async Task A_stamp_published_while_a_request_waited_for_the_lock_is_used_without_another_read()
+    {
+        var cache = new ForwardAuthCache(new ManualClock(DateTimeOffset.UtcNow));
+        await cache.GenerationAsync(7, () => Task.FromResult<string?>("stamp"));
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var sharedField = typeof(ForwardAuthCache).GetField("_shared", flags)!;
+        var gate = (Lock)typeof(ForwardAuthCache).GetField("_sharedLock", flags)!.GetValue(cache)!;
+        var published = sharedField.GetValue(cache);
+        var reads = 0;
+
+        // The request misses the fast path, then waits for the lock while another read publishes the stamp and finishes.
+        sharedField.SetValue(cache, null);
+        Task<ForwardAuthGeneration> waiting;
+        gate.Enter();
+        try
+        {
+            waiting = Task.Run(() => cache.GenerationAsync(7, () =>
+            {
+                Interlocked.Increment(ref reads);
+                return Task.FromResult<string?>("redundant");
+            }), TestContext.Current.CancellationToken);
+            // The lock is thread-bound, so wait here without awaiting.
+            Thread.Sleep(200);
+            sharedField.SetValue(cache, published);
+        }
+        finally
+        {
+            gate.Exit();
+        }
+
+        Assert.Equal("stamp", (await waiting).Shared);
+        Assert.Equal(0, reads);
+    }
 }

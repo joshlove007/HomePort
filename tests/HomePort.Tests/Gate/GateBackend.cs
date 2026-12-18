@@ -11,7 +11,7 @@ namespace HomePort.Tests.Gate;
 /// A stand-in app behind the gate: a real Kestrel server on a loopback port that answers every path with what it
 /// received (method, path, query, headers) as JSON, echoes WebSocket messages on <c>/ws</c>, counts the bytes posted to
 /// <c>/upload</c>, and sets
-/// <c>Cache-Control: public</c> unless the path is <c>/no-store</c>, and <c>Vary: Accept-Encoding</c>.
+/// <c>Cache-Control: public</c> unless the path is <c>/no-store</c>, and <c>Vary: Accept-Encoding</c> (or the <c>vary</c> query value).
 /// </summary>
 public sealed class GateBackend : IAsyncDisposable
 {
@@ -48,7 +48,7 @@ public sealed class GateBackend : IAsyncDisposable
             }
 
             context.Response.Headers.CacheControl = context.Request.Path == "/no-store" ? "no-store" : "public, max-age=600";
-            context.Response.Headers.Vary = "Accept-Encoding";
+            context.Response.Headers.Vary = context.Request.Query["vary"] is { Count: > 0 } vary ? vary.ToString() : "Accept-Encoding";
             await context.Response.WriteAsJsonAsync(new Dictionary<string, object?>
             {
                 ["method"] = context.Request.Method,

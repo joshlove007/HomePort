@@ -12,7 +12,8 @@ namespace HomePort.Web.Gate.Proxy;
 /// What the gate changes on the way to and from an app, for every gate route: drops HomePort's own credential cookies and any
 /// identity headers the browser sent, names the allowed user in <c>Remote-User</c>, <c>Remote-Email</c> and
 /// <c>Remote-Groups</c> (encoded like forward auth), passes the real client address, keeps gated responses out of
-/// shared caches and makes caches keep a guest's open-path answers apart from signed-in browsers' (<c>Vary: Cookie</c>).
+/// shared caches and makes caches keep a guest's open-path answers apart from signed-in browsers' (<c>Vary: Cookie,
+/// Sec-Fetch-Site</c>).
 /// <c>X-Forwarded-For/-Proto/-Host</c> come from YARP's own transform (set, never appended).
 /// </summary>
 internal sealed class GateTransforms : ITransformProvider
@@ -106,19 +107,26 @@ internal sealed class GateTransforms : ITransformProvider
                 response.Headers.CacheControl = "private, no-cache";
             }
         }
-        else if (!VariesOnCookie(response.Headers.Vary))
+        else
         {
             // A guest's answer for an open path keeps the app's caching, but a signed-in browser asking for the same URL
-            // gets an answer of its own (identity headers): caches must not hand one to the other.
-            response.Headers.Vary = StringValues.Concat(response.Headers.Vary, HeaderNames.Cookie);
+            // gets an answer of its own (identity headers): caches must not hand one to the other. The cookie alone
+            // doesn't tell them apart, because the gate ignores the Organizr cookie on cross-site requests.
+            AddVary(response.Headers, HeaderNames.Cookie);
+            AddVary(response.Headers, "Sec-Fetch-Site");
         }
 
         return ValueTask.CompletedTask;
     }
 
-    private static bool VariesOnCookie(StringValues vary) =>
-        vary.SelectMany(value => (value ?? string.Empty).Split(',', StringSplitOptions.TrimEntries))
-            .Any(name => name == "*" || name.Equals(HeaderNames.Cookie, StringComparison.OrdinalIgnoreCase));
+    private static void AddVary(IHeaderDictionary headers, string name)
+    {
+        var present = headers.Vary.SelectMany(value => (value ?? string.Empty).Split(',', StringSplitOptions.TrimEntries));
+        if (!present.Any(existing => existing == "*" || existing.Equals(name, StringComparison.OrdinalIgnoreCase)))
+        {
+            headers.Vary = StringValues.Concat(headers.Vary, name);
+        }
+    }
 
     private static readonly HashSet<string> CredentialCookies = new(StringComparer.OrdinalIgnoreCase)
     {

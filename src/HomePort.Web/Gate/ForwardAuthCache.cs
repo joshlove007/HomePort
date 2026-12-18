@@ -54,6 +54,12 @@ internal sealed class ForwardAuthCache(TimeProvider time)
         Task<string> read;
         lock (_sharedLock)
         {
+            // A read that finished after the check above published the stamp and stopped being in flight.
+            if (_shared is { } published && published.Version == databaseVersion)
+            {
+                return new ForwardAuthGeneration(local, published.Value);
+            }
+
             if (_reading is not { } reading || reading.Version != databaseVersion)
             {
                 reading = new SharedRead(databaseVersion, ReadSharedAsync(databaseVersion, readShared));

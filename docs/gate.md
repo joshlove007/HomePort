@@ -86,8 +86,9 @@ On the way to the app HomePort:
 
 On the way back, gated responses get `Cache-Control: private, no-cache` (unless the app said `no-store`), so a browser
 checks access again before reusing them. That includes open `paths` pages asked for by someone signed in (the app gets their
-`Remote-*` headers); only anonymous requests for open pages keep the app's own caching, with `Cookie` added to their
-`Vary` so no cache hands a guest's copy to someone signed in (or the other way round). HomePort's own security
+`Remote-*` headers); only anonymous requests for open pages keep the app's own caching, with `Cookie` and
+`Sec-Fetch-Site` added to their `Vary` (the Organizr cookie doesn't count on cross-site requests) so no cache hands a
+guest's copy to someone signed in (or the other way round). HomePort's own security
 headers are not added to the app's responses. WebSockets and streaming pass through, and request bodies have no size
 limit on gated hosts (Kestrel's usual 30 MB doesn't apply), so large uploads reach the app as they arrive.
 
