@@ -172,7 +172,7 @@ internal static class AdminCommands
         user.RotateSecurityStamp();
         AdminAudit.Add(db, Caller, scope.GetRequiredService<TimeProvider>(), "user.password-reset", AdminAudit.Describe("User", user.Id, user.Username));
         await db.SaveChangesAsync();
-        var ended = await UserRules.RevokeSessionsAsync(db, user.Id, CancellationToken.None);
+        var ended = await UserRules.RevokeSessionsAsync(db, user.Id, scope.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime, CancellationToken.None);
 
         var message = $"Password set for {user.Username}; {ended.ToString(CultureInfo.InvariantCulture)} session(s) signed out.";
         var ldap = await scope.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section);
