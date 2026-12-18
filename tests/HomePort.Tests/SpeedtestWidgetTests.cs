@@ -431,13 +431,14 @@ public sealed class SpeedtestWidgetTests : IDisposable
 
         using var factory = new HomePortFactory
         {
-            TestServices = services => services.AddSingleton(provider => new SpeedtestFeed(_clock, provider.GetRequiredService<ILogger<SpeedtestFeed>>())),
+            // A short fetch timeout so the stall ends quickly (the HTTP client's own is 30 seconds).
+            TestServices = services => services.AddSingleton(provider =>
+                new SpeedtestFeed(_clock, provider.GetRequiredService<ILogger<SpeedtestFeed>>()) { FetchTimeout = TimeSpan.FromSeconds(1) }),
         };
         await factory.UpdateAsync(async db =>
         {
             db.HomepageItems.Add(new HomepageItem { Type = "speedtest", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
             await db.SaveChangesAsync();
-            // A 1 second refresh gives the shortest request timeout (1 s).
             await new SettingsStore(db, TimeProvider.System).SaveAsync(SpeedtestWidget.SettingsSection, new SpeedtestSettings { Url = url, RefreshMs = 1000 }, Cancel);
         });
         using var guest = factory.AnonymousClient();

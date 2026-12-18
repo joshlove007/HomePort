@@ -93,12 +93,11 @@ internal sealed partial class SpeedtestFeed(TimeProvider time, ILogger<Speedtest
         clients.Create<SpeedtestClient>(ClientName, server).GetLatestAsync(cancellationToken);
 
     /// <summary>
-    /// The server for <paramref name="settings"/>, or null when the URL is empty or unusable. The timeout is the refresh
-    /// interval, as the spec says, but at most 30 seconds so a slow app can't hold up every card for long.
+    /// The server for <paramref name="settings"/>, or null when the URL is empty or unusable. Requests get the shared
+    /// fixed timeout (<see cref="IntegrationHttp.DefaultTimeout"/>), not one derived from the refresh interval.
     /// </summary>
     public static IntegrationServer? ServerFor(SpeedtestSettings settings) =>
-        IntegrationServer.Create(settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate,
-            settings.RefreshMs > 0 ? TimeSpan.FromMilliseconds(Math.Min(settings.RefreshMs, 30_000)) : null);
+        IntegrationServer.Create(settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate);
 
     public void Dispose() => _fetch.Dispose();
 

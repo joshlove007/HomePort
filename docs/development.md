@@ -207,14 +207,14 @@ Every call to an app goes through the shared plumbing in `HomePort.Integrations/
 
 ```csharp
 builder.Services.AddIntegrationClient("speedtest");                       // once, at startup
-var server = IntegrationServer.Create(settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate,
-    TimeSpan.FromMilliseconds(settings.RefreshMs));                         // null when the URL is empty or invalid
+var server = IntegrationServer.Create(settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate); // null when the URL is empty or invalid
 var client = context.Services.GetRequiredService<IntegrationClients>().Create<SpeedtestClient>("speedtest", server);
 ```
 
 `SpeedtestClient` is a plain class whose constructor takes an `HttpClient`; it gets `BaseAddress` = the app's
 normalized URL with a trailing `/` (so request paths are relative, without a leading `/`), a 5 s connect timeout, a
-1 to 120 s request timeout (30 s by default), HomePort's User-Agent, no cookie jar and no automatic redirects (ask
+1 to 120 s request timeout (30 s by default; widgets keep the default rather than deriving it from their refresh
+interval, which can be a few seconds or many minutes), HomePort's User-Agent, no cookie jar and no automatic redirects (ask
 with `followRedirects: true`). TLS follows the app's settings: `DisableCertCheck` (and, as the spec says, any https
 URL with a literal IPv4 host) skips verification; `UseCustomCertificate` checks the chain against the CA uploaded on
 the Homepage admin page (`<DataPath>/certs/custom-ca.pem`), host name not checked but the certificate must allow server authentication. Each mode is a separate pooled
