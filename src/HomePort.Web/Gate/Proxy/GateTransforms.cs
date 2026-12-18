@@ -101,11 +101,22 @@ internal sealed class GateTransforms : ITransformProvider
         return ValueTask.CompletedTask;
     }
 
+    private static readonly HashSet<string> CredentialCookies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        AuthSetup.CookieName,
+        GateHandshake.HostCookie,
+        GateHandshake.StateCookie,
+        GateHandshake.SecurePrefix + GateHandshake.HostCookie,
+        GateHandshake.SecurePrefix + GateHandshake.StateCookie,
+    };
+
     /// <summary>
     /// The request's cookies without HomePort's own credentials: the session cookie, the Organizr-compatible token
     /// (unless <paramref name="passCompatCookie"/>, for Organizr-era apps that read it), the gate's handshake and host
     /// cookies, and the antiforgery cookie (<paramref name="antiforgeryCookie"/>). Everything else passes, including the
-    /// SSO cookies HomePort sets for the apps (<c>connect.sid</c>, <c>jellyfin_credentials</c>, <c>mpt</c>).
+    /// SSO cookies HomePort sets for the apps (<c>connect.sid</c>, <c>jellyfin_credentials</c>, <c>mpt</c>). HomePort's
+    /// names are compared ignoring case, as <c>Request.Cookies</c> (which authenticates the caller) reads them, so a
+    /// <c>HOMEPORT_SESSION</c> that signs someone in is never handed to the app.
     /// </summary>
     internal static string KeptCookies(IEnumerable<string?> cookieHeaders, bool passCompatCookie, string? antiforgeryCookie)
     {
@@ -115,10 +126,9 @@ internal sealed class GateTransforms : ITransformProvider
             foreach (var pair in (header ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 var name = pair.Split('=', 2)[0].Trim();
-                if (name is AuthSetup.CookieName or GateHandshake.HostCookie or GateHandshake.StateCookie ||
-                    name is GateHandshake.SecurePrefix + GateHandshake.HostCookie or GateHandshake.SecurePrefix + GateHandshake.StateCookie ||
-                    name == antiforgeryCookie ||
-                    (!passCompatCookie && name.StartsWith(CompatKeys.CookiePrefix, StringComparison.Ordinal)))
+                if (CredentialCookies.Contains(name) ||
+                    (antiforgeryCookie is not null && name.Equals(antiforgeryCookie, StringComparison.OrdinalIgnoreCase)) ||
+                    (!passCompatCookie && name.StartsWith(CompatKeys.CookiePrefix, StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }

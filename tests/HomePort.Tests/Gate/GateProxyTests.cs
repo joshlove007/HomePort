@@ -148,6 +148,21 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     }
 
     [Fact]
+    public async Task A_session_cookie_in_another_case_signs_in_but_never_reaches_the_app()
+    {
+        var user = await AddUserAsync("case", GroupLevels.User);
+        var session = await SessionCookieAsync(user);
+        var value = session[(AuthSetup.CookieName.Length + 1)..];
+
+        using var response = await SendAsync("sonarr.example.com", "/", $"HOMEPORT_SESSION={value}; App_Cookie=1; Connect.Sid=2");
+        var echo = await EchoAsync(response);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(user.Username, EchoHeader(echo, "remote-user"));
+        Assert.Equal("App_Cookie=1; Connect.Sid=2", EchoHeader(echo, "cookie"));
+    }
+
+    [Fact]
     public async Task Gated_responses_are_private_and_carry_the_apps_headers_not_homeports()
     {
         var user = await AddUserAsync("headers", GroupLevels.User);

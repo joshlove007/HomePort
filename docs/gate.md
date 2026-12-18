@@ -77,7 +77,8 @@ On the way to the app HomePort:
 - drops HomePort's own credentials: the HomePort session cookie (`homeport_session`), the gate's handshake and
   host cookies (`__Host-homeport_gate_state`, `__Host-homeport_gate`, or the names without `__Host-`) and HomePort's antiforgery cookie, always; and the
   Organizr-compatible `organizr_token_<uuid>` unless the app has **Pass the Organizr cookie** on (for Organizr-era apps
-  that read it). Every other cookie passes, including the SSO cookies HomePort sets so the apps can sign people in
+  that read it). These names are matched ignoring case, as HomePort reads them when it signs someone in. Every other
+  cookie passes, including the SSO cookies HomePort sets so the apps can sign people in
   (`connect.sid` for Seerr, `jellyfin_credentials` for Jellyfin, `mpt` for Plex) and the apps' own cookies.
 
 On the way back, gated responses get `Cache-Control: private, no-cache` (unless the app said `no-store`), so a browser

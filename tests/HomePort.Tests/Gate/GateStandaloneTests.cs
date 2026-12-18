@@ -376,6 +376,21 @@ public sealed class GateRulesTests
         Assert.Equal(expected, GateHandshake.ReadCookie(http, "__Host-homeport_gate"));
     }
 
+    [Fact]
+    public void Homeports_credential_cookies_are_dropped_whatever_their_case_and_app_cookies_are_untouched()
+    {
+        string[] headers =
+        [
+            "HOMEPORT_SESSION=a; Organizr_Token_x=b; __HOST-homeport_gate=c; Homeport_Gate_State=d; __host-HOMEPORT_GATE_STATE=e",
+            ".ASPNETCORE.ANTIFORGERY.ABC=f; App=1; Connect.SID=2; JELLYFIN_credentials=3; MPT=4; homeport_theme=5",
+        ];
+
+        Assert.Equal("App=1; Connect.SID=2; JELLYFIN_credentials=3; MPT=4; homeport_theme=5",
+            GateTransforms.KeptCookies(headers, passCompatCookie: false, ".AspNetCore.Antiforgery.abc"));
+        Assert.Equal("Organizr_Token_x=b; App=1; Connect.SID=2; JELLYFIN_credentials=3; MPT=4; homeport_theme=5",
+            GateTransforms.KeptCookies(headers, passCompatCookie: true, ".AspNetCore.Antiforgery.abc"));
+    }
+
     [Theory]
     [InlineData("sonarr.example.com", "example.com")]
     [InlineData("a.b.example.com", "example.com")]
