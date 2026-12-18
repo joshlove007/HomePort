@@ -7,7 +7,11 @@ using HomePort.Integrations.Pihole;
 using HomePort.Integrations.QBittorrent;
 using HomePort.Integrations.Sabnzbd;
 using HomePort.Integrations.Transmission;
+using HomePort.Integrations.HealthChecks;
+using HomePort.Integrations.Netdata;
+using HomePort.Integrations.Tautulli;
 using HomePort.Integrations.UniFi;
+using HomePort.Integrations.UptimeKuma;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Homepage.Widgets.Speedtest;
@@ -57,6 +61,7 @@ internal static class TypedDefaults
             [NzbgetSettings.Section] = Typed(new NzbgetSettings()),
             [TransmissionSettings.Section] = Typed(new TransmissionSettings()),
             [DelugeSettings.Section] = Typed(new DelugeSettings()),
+            [TautulliSettings.Section] = Typed(new TautulliSettings()),
             [PiholeSettings.Section] = Typed(new PiholeSettings()),
             [AdGuardSettings.Section] = Typed(new AdGuardSettings()),
             [JellyfinSsoSettings.Section] = Typed(new JellyfinSsoSettings()),
@@ -65,6 +70,14 @@ internal static class TypedDefaults
         foreach (var preset in OidcPresets.All)
         {
             sections[OidcProviderSettings.SectionFor(preset.Id)] = Typed(new OidcProviderSettings());
+        }
+
+        sections[UptimeKumaSettings.Section] = Typed(new UptimeKumaSettings());
+        sections[HealthChecksSettings.Section] = Typed(new HealthChecksSettings());
+        sections[NetdataSettings.Section] = Typed(new NetdataSettings());
+        for (var slot = 1; slot <= NetdataChartSettings.Slots; slot++)
+        {
+            sections[NetdataChartSettings.SectionFor(slot)] = Typed(new NetdataChartSettings());
         }
 
         return sections;

@@ -1,0 +1,54 @@
+@attribute [HomepageWidget(TypeId, "Netdata", Order = 25, RefreshSeconds = 10, EnabledKey = "homepageNetdataEnabled",
+    SettingsPage = "/admin/homepage/netdata", Description = "Up to seven gauges or charts from Netdata: CPU, memory, disks, network or your own charts.")]
+@inherits HomepageWidgetComponent
+
+@* Filled in by homepage.js from LoadAsync's JSON (see NetdataCard). The server computes each chart's SVG geometry
+   (NetdataGraphics); homepage.js only sets the d/points/stroke attributes and the text. *@
+<style>
+    .hp-widget-netdata [hidden] { display: none !important; }
+    .hp-widget-netdata .hp-nd-list { list-style: none; margin: .25rem 0 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem 1rem; }
+    .hp-widget-netdata .hp-nd-chart { width: 8.5rem; text-align: center; color: var(--hp-teal); }
+    .hp-widget-netdata .hp-nd-chart.hp-nd-small { width: 6.5rem; }
+    .hp-widget-netdata .hp-nd-chart.hp-nd-large { width: 11rem; }
+    .hp-widget-netdata .hp-nd-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+    .hp-widget-netdata .hp-nd-ring svg { width: 75%; margin: 0 auto; }
+    .hp-widget-netdata .hp-nd-line svg { height: 3rem; }
+    .hp-widget-netdata .hp-nd-track { fill: none; stroke: var(--hp-border); stroke-width: 8; }
+    .hp-widget-netdata .hp-nd-arc { fill: none; stroke-width: 8; stroke-linecap: round; }
+    .hp-widget-netdata .hp-nd-polyline { fill: none; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+    .hp-widget-netdata .hp-nd-value { margin-top: .15rem; color: var(--hp-text); font-weight: 600; font-variant-numeric: tabular-nums; }
+    .hp-widget-netdata .hp-nd-title { color: var(--hp-muted); font-size: .8rem; overflow-wrap: anywhere; }
+    .hp-widget-netdata .hp-nd-problem { color: var(--hp-muted); font-size: .8rem; }
+    @@media (max-width: 599.98px) { .hp-widget-netdata .hp-nd-no-sm { display: none; } }
+    @@media (min-width: 600px) and (max-width: 1199.98px) { .hp-widget-netdata .hp-nd-no-md { display: none; } }
+    @@media (min-width: 1200px) { .hp-widget-netdata .hp-nd-no-lg { display: none; } }
+</style>
+
+<h2 class="hp-widget-title">Netdata</h2>
+<p class="hp-muted" data-hp-show="empty" hidden>No charts are switched on.</p>
+<ul class="hp-nd-list" data-hp-list="charts" aria-label="System charts">
+    <template>
+        <li class="hp-nd-chart" data-hp-class="hp-nd-small:small; hp-nd-large:large; hp-nd-no-sm:hideSm; hp-nd-no-md:hideMd; hp-nd-no-lg:hideLg">
+            <div data-hp-show="gauge" aria-hidden="true">
+                <svg viewBox="0 0 100 60" focusable="false">
+                    <path class="hp-nd-track" d="M 10 52 A 40 40 0 0 1 90 52" />
+                    <path class="hp-nd-arc" stroke="currentColor" data-hp-attr="d:arc; stroke:colour" />
+                </svg>
+            </div>
+            <div class="hp-nd-ring" data-hp-show="ring" aria-hidden="true">
+                <svg viewBox="0 0 100 100" focusable="false">
+                    <circle class="hp-nd-track" cx="50" cy="50" r="40" />
+                    <path class="hp-nd-arc" stroke="currentColor" data-hp-attr="d:arc; stroke:colour" />
+                </svg>
+            </div>
+            <div class="hp-nd-line" data-hp-show="line" aria-hidden="true">
+                <svg viewBox="0 0 100 40" preserveAspectRatio="none" focusable="false">
+                    <polyline class="hp-nd-polyline" stroke="currentColor" data-hp-attr="points:points; stroke:colour" />
+                </svg>
+            </div>
+            <div class="hp-nd-value" data-hp-text="value" data-hp-show="value"></div>
+            <div class="hp-nd-problem" data-hp-text="problem" data-hp-show="problem"></div>
+            <div class="hp-nd-title" data-hp-text="title"></div>
+        </li>
+    </template>
+</ul>
