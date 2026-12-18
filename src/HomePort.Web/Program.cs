@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
@@ -16,6 +17,11 @@ if (args is ["--healthcheck", ..])
 if (await ImportCli.TryRunAsync(args) is { } importExitCode)
 {
     return importExitCode;
+}
+
+if (await AdminCli.TryRunAsync(args) is { } adminExitCode)
+{
+    return adminExitCode;
 }
 
 var builder = WebApplication.CreateBuilder(args);

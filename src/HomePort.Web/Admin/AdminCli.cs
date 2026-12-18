@@ -1,0 +1,143 @@
+using HomePort.Web.Hosting;
+using HomePort.Data;
+
+namespace HomePort.Web.Admin;
+
+/// <summary>
+/// The <c>admin</c> command, for getting into HomePort when the web pages can't help (the first day after an import, a
+/// lost phone, a broken single sign-on link): <c>dotnet HomePort.Web.dll admin &lt;command&gt;</c>, in the container
+/// <c>docker exec -it homeport dotnet HomePort.Web.dll admin ...</c>. Handled before the web host starts. Uses the same
+/// data folder and keys as the web app (<c>HomePort__DataPath</c>); the web app may keep running. See docs/admin-cli.md.
+/// </summary>
+internal static class AdminCli
+{
+    public const string Usage = """
+        Usage: dotnet HomePort.Web.dll admin <command>
+
+          list-admins                        The Admin and Co-Admin accounts and how each can sign in
+          set-password <user>                Set the account's HomePort password, read from standard input
+          reset-2fa <user>                   Turn off the account's two-factor sign-in
+          link-ldap <user>                   Make it a directory account, linked to the configured directory
+                                             under its own user name
+          link-oidc <user> <provider> <subject> [--issuer <issuer>]
+                                             Link a single sign-on identity (Entra ID: the user's object id)
+          unlink <user> <provider> [--force] Remove the account's link for a provider (or ldap)
+
+        <user> is the HomePort user name. Every command is recorded in the audit log as "command line".
+        HomePort's data folder comes from HomePort__DataPath, as for the web app. See docs/admin-cli.md.
+        """;
+
+    /// <summary>Where to find the subject for <c>link-oidc</c>, printed with its usage.</summary>
+    public const string SubjectHelp = """
+        Finding the subject:
+          Entra ID   the user's Object ID: Microsoft Entra admin center > Users > the user > Overview, or
+                     az ad user show --id alice@example.com --query id -o tsv
+          Others     the "sub" claim of the person's ID token. Many providers show it as the user's ID in
+                     their admin pages (Keycloak: Users > the user > ID).
+        The issuer is worked out from the provider's discovery URL in HomePort's settings (the part before
+        /.well-known/openid-configuration). It must equal the tokens' "iss" claim exactly; pass --issuer when it
+        doesn't (an Entra tenant set up by domain name instead of tenant id).
+        """;
+
+    /// <returns>The process exit code, or null when <paramref name="args"/> isn't the admin command.</returns>
+    public static async Task<int?> TryRunAsync(string[] args, TextReader? input = null, TextWriter? output = null)
+    {
+        if (args is not ["admin", ..])
+        {
+            return null;
+        }
+
+        output ??= Console.Out;
+        if (AdminCommands.Parse(args[1..]) is not { } command)
+        {
+            await output.WriteLineAsync(args is ["admin", "link-oidc", ..] ? Usage + Environment.NewLine + SubjectHelp : Usage);
+            return 2;
+        }
+
+        return await RunHostAsync(command, input ?? new ConsolePasswordReader(output), output);
+    }
+
+    /// <summary>
+    /// Starts HomePort's services (data folder, keys, database) without the web server and runs the command.
+    /// <paramref name="configure"/> lets tests point it at their own data folder.
+    /// </summary>
+    internal static async Task<int> RunHostAsync(AdminCommands.Command command, TextReader input, TextWriter output, Action<WebApplicationBuilder>? configure = null)
+    {
+        try
+        {
+            var builder = WebApplication.CreateBuilder();
+            // No log output: EF Core logs failures with SQL and values. The console shows only what the command prints.
+            builder.Logging.ClearProviders();
+            configure?.Invoke(builder);
+            var options = builder.AddHomePortHosting();
+            builder.AddHomePortData(options.ResolvedDataPath);
+            await using var app = builder.Build();
+            await app.MigrateHomePortDataAsync();
+            return await AdminCommands.RunAsync(command, app.Services, input, output);
+        }
+        catch (Exception exception)
+        {
+            // Only the kind of failure: an exception message could quote data from the database.
+            await output.WriteLineAsync($"The admin command failed ({exception.GetType().Name}).");
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// Reads the password from the terminal without showing it (asked twice), or the first line of standard input when
+    /// it's redirected (<c>echo ... | docker exec -i homeport ...</c>).
+    /// </summary>
+    private sealed class ConsolePasswordReader(TextWriter output) : TextReader
+    {
+        private bool _asked;
+
+        public override string? ReadLine()
+        {
+            if (Console.IsInputRedirected)
+            {
+                return Console.In.ReadLine();
+            }
+
+            if (_asked)
+            {
+                return null;
+            }
+
+            _asked = true;
+            var first = ReadHidden("New password: ");
+            var second = ReadHidden("Repeat it: ");
+            if (first != second)
+            {
+                output.WriteLine("The passwords don't match.");
+                return null;
+            }
+
+            return first;
+        }
+
+        public override Task<string?> ReadLineAsync() => Task.FromResult(ReadLine());
+
+        public override ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken) => ValueTask.FromResult(ReadLine());
+
+        private string ReadHidden(string prompt)
+        {
+            output.Write(prompt);
+            output.Flush();
+            var text = new System.Text.StringBuilder();
+            while (Console.ReadKey(intercept: true) is var key && key.Key != ConsoleKey.Enter)
+            {
+                if (key.Key == ConsoleKey.Backspace)
+                {
+                    text.Length = Math.Max(0, text.Length - 1);
+                }
+                else if (!char.IsControl(key.KeyChar))
+                {
+                    text.Append(key.KeyChar);
+                }
+            }
+
+            output.WriteLine();
+            return text.ToString();
+        }
+    }
+}
