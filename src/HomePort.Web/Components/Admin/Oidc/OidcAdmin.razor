@@ -140,7 +140,10 @@ else
         _config = await OidcConfig.LoadAsync(Settings, CancellationToken.None);
         _settings = _config.Global;
         _mappings = GroupMapper.Format(_settings.GroupMappings ?? []);
-        _myLinks = await Db.ExternalLogins.AsNoTracking().Where(l => l.UserId == _caller.Id).OrderBy(l => l.Provider).ToListAsync();
+        _myLinks = await Db.ExternalLogins.AsNoTracking()
+            .Where(l => l.UserId == _caller.Id && !ExternalLoginKinds.NotSso.Contains(l.Provider))
+            .OrderBy(l => l.Provider)
+            .ToListAsync();
     }
 
     private async Task SaveAsync()

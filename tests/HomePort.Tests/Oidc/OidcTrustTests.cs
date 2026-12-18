@@ -1,9 +1,11 @@
 using System.Net;
 using HomePort.Data;
+using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace HomePort.Tests.Oidc;
@@ -240,6 +242,58 @@ public sealed class OidcTrustTests : IDisposable
         _test.Idp.Claims = new() { ["sub"] = "sub-imp", ["preferred_username"] = "imp" };
         using var linked = await SignInAsync();
         Assert.Equal(self.Id, _test.SignIns[^1].User.Id);
+    }
+
+    [Fact]
+    public async Task The_importers_provenance_record_is_not_a_single_sign_on_link()
+    {
+        await _test.ConfigureAsync();
+        var imported = await _test.AddUserAsync("imp", GroupLevels.User, "imp@example.test");
+        var coAdmin = await _test.AddUserAsync("co-imp", GroupLevels.CoAdmin);
+        var provenance = await _test.WithDbAsync(async db =>
+        {
+            ExternalLogin Record(User user, string organizrId) => new()
+            {
+                Provider = HomePort.Import.OrganizrImport.ImportProvenanceProvider,
+                Issuer = "11111111-2222-3333-4444-555555555555",
+                Subject = organizrId,
+                UserId = user.Id,
+                Linked = DateTime.UtcNow,
+            };
+            var mine = Record(coAdmin, "8");
+            db.ExternalLogins.AddRange(Record(imported, "7"), mine);
+            await db.SaveChangesAsync(Ct);
+            return mine.Id;
+        });
+
+        // An imported account with its import record still gets its first single sign-on link automatically.
+        _test.Idp.Claims = new() { ["sub"] = "sub-imp", ["preferred_username"] = "imp" };
+        using (var linked = await SignInAsync())
+        {
+            Assert.Equal(imported.Id, _test.SignIns[^1].User.Id);
+        }
+
+        // It isn't listed among someone's linked sign-ins, and can't be removed there, not even by an Admin.
+        using (var page = await _test.SignedInClientAsync(coAdmin))
+        {
+            var html = await page.GetStringAsync(new Uri("/admin/oidc", UriKind.Relative), Ct);
+            Assert.Contains("None yet", html, StringComparison.Ordinal);
+            Assert.DoesNotContain("organizr-import", html, StringComparison.Ordinal);
+        }
+
+        var admin = await _test.AddUserAsync("root", GroupLevels.Admin);
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        foreach (var caller in new[] { coAdmin, admin })
+        {
+            var sessionId = Guid.NewGuid().ToString("N");
+            db.Sessions.Add(new Session { Id = sessionId, UserId = caller.Id, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddHours(1) });
+            await db.SaveChangesAsync(Ct);
+            var current = new CurrentUser(caller.Id, caller.Username, caller.GroupId, sessionId);
+            Assert.Equal(OidcAdminActions.NotSsoLink, await OidcAdminActions.RemoveLinkAsync(db, current, DateTime.UtcNow, provenance, Ct));
+        }
+
+        Assert.True(await db.ExternalLogins.AnyAsync(l => l.Id == provenance, Ct));
     }
 
     [Fact]

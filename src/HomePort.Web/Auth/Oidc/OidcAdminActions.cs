@@ -15,6 +15,7 @@ internal static class OidcAdminActions
 {
     public const string NotAllowed = "Your session has ended or you may no longer change these settings. Reload the page.";
     public const string AdminOnly = "Only Admins can change this.";
+    public const string NotSsoLink = "That isn't a single sign-on link, so it can't be removed here.";
     public const string GlobalAdminOnly = "Only Admins can change who can sign in, which group people get and how groups are mapped.";
     public const string AdminGroupsAdminOnly = "Only Admins can map people to the Admin or Co-Admin group.";
 
@@ -115,7 +116,7 @@ internal static class OidcAdminActions
         return null;
     }
 
-    /// <summary>Removes a link. Anyone may remove their own; only Admins someone else's.</summary>
+    /// <summary>Removes a single sign-on link. Anyone may remove their own; only Admins someone else's. Directory and import records stay.</summary>
     public static async Task<string?> RemoveLinkAsync(HomePortDb db, CurrentUser caller, DateTime now, int linkId, CancellationToken cancellationToken)
     {
         if (await CurrentGroupAsync(db, caller, now, cancellationToken) is not { } group)
@@ -127,6 +128,11 @@ internal static class OidcAdminActions
         if (link is null)
         {
             return null;
+        }
+
+        if (!ExternalLoginKinds.IsSso(link.Provider))
+        {
+            return NotSsoLink;
         }
 
         if (link.UserId != caller.Id && group != GroupLevels.Admin)

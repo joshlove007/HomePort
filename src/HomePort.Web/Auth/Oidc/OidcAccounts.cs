@@ -22,8 +22,6 @@ internal static partial class OidcAccounts
     /// </summary>
     private static readonly string[] AutoLinkableSources = ["ldap", "import"];
 
-    /// <summary>The provider name directory (LDAP) sign-in uses for its links; those aren't single sign-on links.</summary>
-    private const string DirectoryProvider = "ldap";
 
     public static Task<User> FindOrCreateAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, ILogger logger, CancellationToken cancellationToken) =>
@@ -79,7 +77,7 @@ internal static partial class OidcAccounts
             }
 
             // Only an account's first single sign-on link is made automatically; after that the owner links explicitly.
-            if (await db.ExternalLogins.AnyAsync(l => l.UserId == candidate.Id && l.Provider != DirectoryProvider, cancellationToken))
+            if (await db.ExternalLogins.AnyAsync(l => l.UserId == candidate.Id && !ExternalLoginKinds.NotSso.Contains(l.Provider), cancellationToken))
             {
                 throw new OidcSignInException(
                     $"The matching HomePort account already uses single sign-on, so it isn't linked to {providerName} automatically. Sign in to it the usual way and link {providerName} from the single sign-on settings.");
