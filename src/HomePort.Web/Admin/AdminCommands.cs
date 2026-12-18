@@ -29,9 +29,11 @@ internal static class AdminCommands
     internal static Command? Parse(string[] args) => args switch
     {
         ["list-admins"] => new("list-admins"),
-        // A name starting with "-" is a misplaced option (create-admin --email x), never a user name.
+        // A name starting with "-" is a misplaced option (create-admin --email x), never a user name. An email may start
+        // with one (-alice@example.com is valid), so only a value that isn't an email is taken for an option there.
         ["create-admin", var user] when !user.StartsWith('-') => new("create-admin", user),
-        ["create-admin", var user, "--email", var email] when !user.StartsWith('-') && !email.StartsWith('-') => new("create-admin", user, Email: email),
+        ["create-admin", var user, "--email", var email] when !user.StartsWith('-') && (!email.StartsWith('-') || UserRules.IsValidEmail(email.Trim())) =>
+            new("create-admin", user, Email: email),
         ["set-password", var user] => new("set-password", user),
         ["reset-2fa", var user] => new("reset-2fa", user),
         ["link-ldap", var user] => new("link-ldap", user),
@@ -138,7 +140,7 @@ internal static class AdminCommands
                 var own = links.Where(l => l.UserId == admin.Id && l.Provider != HomePort.Import.OrganizrImport.ImportProvenanceProvider).Select(l => l.Provider).Order(StringComparer.Ordinal).ToList();
                 var flags = string.Concat(admin.Disabled ? ", disabled" : string.Empty, admin.Locked ? ", locked" : string.Empty);
                 result.Add(string.Create(CultureInfo.InvariantCulture,
-                    $"{admin.Username} (id {admin.Id}, {(admin.GroupId == GroupLevels.Admin ? "Admin" : "Co-Admin")}{flags}): from {admin.AuthSource}, " +
+                    $"{Printable(admin.Username)} (id {admin.Id}, {(admin.GroupId == GroupLevels.Admin ? "Admin" : "Co-Admin")}{flags}): from {admin.AuthSource}, " +
                     $"password {YesNo(!string.IsNullOrEmpty(admin.PasswordHash))}, two-factor {YesNo(twoFactor.Contains(admin.Id))}, " +
                     $"links {(own.Count == 0 ? "none" : string.Join(", ", own))}, can sign in {YesNo(canSignIn)}"));
             }
@@ -211,7 +213,8 @@ internal static class AdminCommands
             return Outcome.Refused(error.Message.Contains("already taken", StringComparison.Ordinal) ? Taken(username, email) : error.Message);
         }
 
-        var others = await db.Users.Where(u => u.GroupId == GroupLevels.Admin).OrderBy(u => u.Username).Select(u => u.Username).ToListAsync();
+        var others = (await db.Users.Where(u => u.GroupId == GroupLevels.Admin).OrderBy(u => u.Username).Select(u => u.Username).ToListAsync())
+            .Select(Printable).ToList();
         user!.GroupId = GroupLevels.Admin;
         db.Users.Add(user);
         await db.SaveChangesAsync();
@@ -228,9 +231,7 @@ internal static class AdminCommands
         }
 
         var ldap = await scope.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section);
-        var publicUrl = scope.GetService<HomePort.Web.Hosting.HomePortOptions>()?.PublicUrl;
-        // ?local=1 shows the password form and skips any automatic redirect to single sign-on.
-        var signIn = string.IsNullOrWhiteSpace(publicUrl) ? "/signin?local=1 on HomePort" : publicUrl.Trim().TrimEnd('/') + "/signin?local=1";
+        var signIn = SignInLink(scope.GetService<HomePort.Web.Hosting.HomePortOptions>()?.PublicUrl);
         lines.Add("Next steps:");
         if (ldap.Mode == LdapSettings.External)
         {
@@ -255,6 +256,15 @@ internal static class AdminCommands
                   "password, two-factor sign-in and sessions included. Follow the cutover steps in docs/import.md and docs/admin-cli.md rather than creating Admins first.");
         return new Outcome(string.Join(Environment.NewLine, lines));
     }
+
+    /// <summary>
+    /// Where the new Admin signs in: the sign-in page under PublicUrl's path (a query or fragment in it is dropped), with
+    /// <c>?local=1</c>, which shows the password form and skips any automatic redirect to single sign-on.
+    /// </summary>
+    internal static string SignInLink(string? publicUrl) =>
+        Uri.TryCreate(publicUrl?.Trim(), UriKind.Absolute, out var url) && url.Scheme is "http" or "https"
+            ? url.GetLeftPart(UriPartial.Path).TrimEnd('/') + "/signin?local=1"
+            : "/signin?local=1 on HomePort";
 
     private static string Taken(string username, string? email) =>
         email is null
@@ -455,13 +465,16 @@ internal static class AdminCommands
     private static string OneOf(IReadOnlyList<string> items) =>
         items.Count == 1 ? items[0] : string.Join(", ", items.Take(items.Count - 1)) + " or " + items[^1];
 
+    /// <summary>A name from the database as the terminal shows it: control characters (escape sequences, line breaks) become <c>?</c>.</summary>
+    private static string Printable(string value) => new([.. value.Select(c => char.IsControl(c) ? '?' : c)]);
+
     /// <summary>
     /// A user name as one word for a POSIX shell, for the commands printed here: as it is when that's safe, else in single
     /// quotes. Control characters become <c>?</c> so a name can't drive the terminal.
     /// </summary>
     internal static string Quote(string value)
     {
-        var printable = new string([.. value.Select(c => char.IsControl(c) ? '?' : c)]);
+        var printable = Printable(value);
         return printable.Length > 0 && printable.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or '@' or '+' or ',' or ':' or '/')
             ? printable
             : "'" + printable.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
@@ -473,7 +486,7 @@ internal static class AdminCommands
         await InScopeAsync(services, async (scope, db) =>
         {
             // What was typed, without control characters (a refused name may hold a line break).
-            var who = command.User is null ? string.Empty : " " + new string([.. command.User.Select(c => char.IsControl(c) ? '?' : c)]);
+            var who = command.User is null ? string.Empty : " " + Printable(command.User);
             AdminAudit.Add(db, Caller, scope.GetRequiredService<TimeProvider>(), "admin-cli.refused", $"{command.Name}{who}: {message}");
             return await db.SaveChangesAsync();
         });

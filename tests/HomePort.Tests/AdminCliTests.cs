@@ -375,6 +375,69 @@ public sealed class AdminCliTests : IDisposable
         await _factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Ct)));
     }
 
+    [Fact]
+    public async Task Create_admin_takes_an_email_that_starts_with_a_dash_but_no_option_as_the_email()
+    {
+        Assert.Equal("-root@example.test", AdminCommands.Parse(["create-admin", "root", "--email", "-root@example.test"])?.Email);
+        Assert.Null(AdminCommands.Parse(["create-admin", "root", "--email", "--password"]));
+
+        var (code, _) = await RunAsync("Good-pass-word-1\n", "create-admin", "root", "--email", "-root@example.test");
+
+        Assert.Equal(0, code);
+        await _factory.UpdateAsync(async db => Assert.Equal("-root@example.test", (await db.Users.SingleAsync(Ct)).Email));
+    }
+
+    [Fact]
+    public async Task Create_admin_prints_the_other_admins_names_without_control_characters()
+    {
+        await AddUserAsync("old\u001b[31mroot\nFAKE LINE", GroupLevels.Admin);
+
+        var (code, output) = await RunAsync("Rescue-pass-1\n", "create-admin", "rescue");
+
+        Assert.Equal(0, code);
+        Assert.Contains("(old?[31mroot?FAKE LINE)", output, StringComparison.Ordinal);
+        Assert.DoesNotContain('\u001b', output);
+    }
+
+    [Theory]
+    [InlineData("https://portal.example.test", "https://portal.example.test/signin?local=1")]
+    [InlineData("https://portal.example.test/home/", "https://portal.example.test/home/signin?local=1")]
+    [InlineData(" https://portal.example.test/home?tab=1#top ", "https://portal.example.test/home/signin?local=1")]
+    [InlineData("", "/signin?local=1 on HomePort")]
+    [InlineData("portal.example.test", "/signin?local=1 on HomePort")]
+    public void Create_admin_builds_the_sign_in_link_from_the_public_url_path(string publicUrl, string expected) =>
+        Assert.Equal(expected, AdminCommands.SignInLink(publicUrl));
+
+    [Fact]
+    public async Task Create_admin_refuses_and_records_a_name_taken_while_the_password_was_typed()
+    {
+        // Someone else takes the email (as a user name) between the first check and the save.
+        using var input = new InputThen(async () => await AddUserAsync("root@example.test", GroupLevels.User), "Good-pass-word-1");
+
+        var (code, output) = await RunAsync(input, "create-admin", "root", "--email", "root@example.test");
+
+        Assert.Equal(1, code);
+        Assert.Contains("is already used by another account", output, StringComparison.Ordinal);
+        await _factory.UpdateAsync(async db => Assert.Equal("root@example.test", (await db.Users.SingleAsync(Ct)).Username));
+        var audit = await LastAuditAsync();
+        Assert.Equal("admin-cli.refused", audit.Action);
+        Assert.StartsWith("create-admin root: The user name 'root' or the email 'root@example.test' is already used", audit.Detail, StringComparison.Ordinal);
+    }
+
+    /// <summary>Runs <paramref name="meanwhile"/> while the password is being typed, then answers with it.</summary>
+    private sealed class InputThen(Func<Task> meanwhile, string password) : TextReader
+    {
+        public override string? ReadLine() => throw new NotSupportedException();
+
+        public override async Task<string?> ReadLineAsync()
+        {
+            await meanwhile();
+            return password;
+        }
+
+        public override async ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken) => await ReadLineAsync();
+    }
+
     /// <summary>Fails the test if the command asks for a password.</summary>
     private sealed class UnreadableInput : TextReader
     {
@@ -387,10 +450,15 @@ public sealed class AdminCliTests : IDisposable
 
     private async Task<(int Code, string Output)> RunAsync(string input, params string[] args)
     {
-        var command = AdminCommands.Parse(args) ?? throw new InvalidOperationException("Not a command: " + string.Join(' ', args));
         using var reader = new StringReader(input);
+        return await RunAsync(reader, args);
+    }
+
+    private async Task<(int Code, string Output)> RunAsync(TextReader input, params string[] args)
+    {
+        var command = AdminCommands.Parse(args) ?? throw new InvalidOperationException("Not a command: " + string.Join(' ', args));
         using var writer = new StringWriter();
-        var code = await AdminCommands.RunAsync(command, _factory.Services, reader, writer);
+        var code = await AdminCommands.RunAsync(command, _factory.Services, input, writer);
         return (code, writer.ToString());
     }
 
