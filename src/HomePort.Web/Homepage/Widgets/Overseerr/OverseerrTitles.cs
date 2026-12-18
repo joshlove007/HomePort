@@ -20,6 +20,9 @@ internal sealed class OverseerrTitles : IDisposable
     /// <summary>The whole lookup phase's time: titles not named by then are listed without a name.</summary>
     public TimeSpan Deadline { get; init; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>The clock <see cref="Deadline"/> runs on.</summary>
+    public TimeProvider Time { get; init; } = TimeProvider.System;
+
     private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = MaxEntries });
 
     public async Task<IReadOnlyDictionary<(string Type, int Id), SeerrTitle>> GetAsync(
@@ -28,8 +31,8 @@ internal sealed class OverseerrTitles : IDisposable
         var found = new ConcurrentDictionary<(string Type, int Id), SeerrTitle>();
         using var parallel = new SemaphoreSlim(ParallelLookups);
         // One deadline for every lookup together, so a stalled Seerr can't hold the card for a timeout per batch.
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(Deadline);
+        using var timer = new CancellationTokenSource(Deadline, Time);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timer.Token);
         await Task.WhenAll(wanted.Distinct().Select(async key =>
         {
             var cacheKey = $"{connection.Address}\n{key.Type}\n{key.Id}";

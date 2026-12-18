@@ -107,7 +107,8 @@ internal static class OverseerrCompat
     /// <summary>A new request for a TMDB id; <c>seasons</c> is <c>all</c> or a comma list (default <c>overseerrTvDefault</c>).</summary>
     internal static async Task<IResult> CreateAsync(HttpContext http, string kind, string id, string? seasons)
     {
-        var (who, failure) = await RequestGate.CompatAsync(http, OverseerrWidget.TypeId, await OverseerrEndpoints.RequestRuleAsync(http), manage: false);
+        var (sso, apiKey, options) = await OverseerrSource.ReadSavedAsync(http.RequestServices, http.RequestAborted);
+        var (who, failure) = await RequestGate.CompatAsync(http, OverseerrWidget.TypeId, OverseerrEndpoints.RequestRule(options), manage: false);
         if (failure is not null)
         {
             return failure;
@@ -126,7 +127,7 @@ internal static class OverseerrCompat
 
         var type = RequestGate.MediaType(kind)!;
         var tmdbId = RequestGate.Id(id)!.Value;
-        var connection = await OverseerrSource.OpenAsync(http.RequestServices, http.RequestAborted);
+        var connection = OverseerrSource.Connect(http.RequestServices, sso, apiKey, options);
         var result = await OverseerrSource.CreateAsync(connection, who!, type, tmdbId, wanted, http.RequestAborted);
         if (result.Ok)
         {
