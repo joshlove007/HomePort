@@ -10,7 +10,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>false</InvariantGlobalization>
     <Authors>Josh Lovelace</Authors>
-    <Product>HomePort (Homelab Portal)</Product>
+    <Product>HomePort (Homepage Portal)</Product>
     <Copyright>Copyright (c) Josh Lovelace</Copyright>
     <RepositoryUrl>https://github.com/joshlove007/HomePort</RepositoryUrl>
   </PropertyGroup>

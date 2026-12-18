@@ -2,16 +2,17 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/branding/homeport-logo-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/branding/homeport-logo-light.svg">
-    <img alt="HomePort: Homelab Portal" src="docs/branding/homeport-logo-light.svg" width="420">
+    <img alt="HomePort: Homepage Portal" src="docs/branding/homeport-logo-light.svg" width="420">
   </picture>
 </h1>
 
 <p align="center"><em>Every SHIP has a HomePort.</em></p>
 
-HomePort is a modern portal for your homelab: one place for all your apps as tabs, a homepage with live widgets
-(Plex, Speedtest, UniFi, qBittorrent and more), users and groups, and single sign-on with Active Directory and
-Microsoft Entra ID. It can also act as the forward-auth gate for your reverse proxy, so apps that have no login of
-their own are only reachable by people you allow.
+HomePort is a modern homepage portal: one place for all your web apps as tabs, a homepage with live widgets
+(Plex, Speedtest, UniFi, qBittorrent and more), users and groups, and single sign-on with Active Directory, Microsoft
+Entra ID or any OpenID Connect provider. Use it for a home server, a family, a small business or a team. It can also act
+as the forward-auth gate for your reverse proxy, so apps that have no login of their own are only reachable by people
+you allow.
 
 HomePort is **Organizr-compatible**: it can import an existing Organizr install (tabs, users, groups, categories and
 homepage settings) and answers the Organizr endpoints that reverse proxies and plugins rely on, so you can switch

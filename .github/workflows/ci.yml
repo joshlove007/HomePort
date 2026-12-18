@@ -97,7 +97,7 @@ jobs:
             type=ref,event=pr
           labels: |
             org.opencontainers.image.title=HomePort
-            org.opencontainers.image.description=HomePort: an Organizr-compatible homelab portal with tabs, dashboards and single sign-on
+            org.opencontainers.image.description=HomePort: an Organizr-compatible homepage portal with tabs, dashboards and single sign-on
       - uses: docker/build-push-action@v7
         with:
           context: .
