@@ -82,6 +82,21 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Nobody_gets_the_guest_address_forward_auth_reports_for_stale_cookies()
+    {
+        var (_, client) = await SignInAsync(GroupLevels.Admin);
+        using var disposeFirst = client;
+        var target = await _factory.AddUserAsync(Unique("t"), GroupLevels.User);
+
+        (await PostAsync(client, "/api/v2/users", new { username = Unique("g"), password = "a-good-password", email = "Guest@Guest.COM" }))
+            .AssertError(HttpStatusCode.Conflict, "Email: Guest@Guest.COM is reserved");
+        (await PutAsync(client, $"/api/v2/users/{target.Id}", new { email = "guest@guest.com" }))
+            .AssertError(HttpStatusCode.Conflict, "Email: guest@guest.com is reserved");
+
+        Assert.NotEqual("guest@guest.com", await _factory.QueryAsync(db => db.Users.Where(u => u.Id == target.Id).Select(u => u.Email).SingleAsync()));
+    }
+
+    [Fact]
     public async Task Empty_group_id_is_refused()
     {
         var (_, client) = await SignInAsync(GroupLevels.Admin);
@@ -211,6 +226,10 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
         (await DeleteAsync(client, $"/api/v2/groups/{expectedId}")).AssertError(HttpStatusCode.Conflict, "Cannot delete group as group still has users assigned to it");
         (await DeleteAsync(client, "/api/v2/groups/0")).AssertError(HttpStatusCode.Conflict, "Cannot delete group: Admin as it is not allowed");
         (await DeleteAsync(client, "/api/v2/groups/2")).AssertError(HttpStatusCode.Conflict, "Cannot delete group: Family plus as it is not allowed");
+        // A built-in group with members gets Organizr's members answer, which comes before HomePort's own rule.
+        await _factory.AddUserAsync(Unique("in-user-group"), GroupLevels.User);
+        (await DeleteAsync(client, "/api/v2/groups/4")).AssertError(HttpStatusCode.Conflict, "Cannot delete group as group still has users assigned to it");
+        (await DeleteAsync(client, "/api/v2/groups/999")).AssertError(HttpStatusCode.Conflict, "Cannot delete group: Guest as it is not allowed");
         (await DeleteAsync(client, "/api/v2/groups/555")).AssertError(HttpStatusCode.NotFound, "id not found");
 
         await _factory.UpdateAsync(db => db.Users.Where(u => u.GroupId == expectedId).ExecuteDeleteAsync());

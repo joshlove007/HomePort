@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
@@ -41,17 +43,17 @@ internal static class LaunchCompatEndpoints
         var caller = CompatCaller.From(http);
         var config = new LaunchConfig(await ConfigView.ReadAsync(db, cancellationToken), caller);
         var configured = await IsConfiguredAsync(db, cancellationToken);
-        // Admins are warned about client secrets running out; nobody else learns when they do.
-        object secretExpiry = caller.Meets(GroupLevels.CoAdmin)
+        // Admins are warned about client secrets running out; nobody else learns when they do. PHP sends an empty map as [].
+        var expiring = caller.Meets(GroupLevels.CoAdmin)
             ? OidcExpiry.ForLaunch(await OidcConfig.LoadAsync(settings, cancellationToken), time.GetUtcNow().UtcDateTime)
             : new Dictionary<string, object>();
+        object secretExpiry = expiring.Count > 0 ? expiring : Array.Empty<object>();
 
+        var visible = configured ? await VisibleTabsAsync(db, config, cancellationToken) : null;
         return OrganizrResponse.Success(new Dictionary<string, object?>
         {
-            ["tabs"] = configured ? await TabsAsync(http, db, config, cancellationToken) : false,
-            ["categories"] = configured
-                ? (await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(cancellationToken)).Select(CompatRows.Category).ToList()
-                : false,
+            ["tabs"] = visible is null ? false : await TabRowsAsync(http, db, config.Caller, visible, cancellationToken),
+            ["categories"] = visible is null ? false : await CategoryRowsAsync(db, visible, cancellationToken),
             ["user"] = await CompatUserObject.ForCallerAsync(http, cancellationToken),
             ["branch"] = config.Value("branch"),
             ["theme"] = config.Value("theme"),
@@ -77,20 +79,48 @@ internal static class LaunchCompatEndpoints
     }
 
     /// <summary>
-    /// The tabs the caller may see, URL variables filled in. Organizr's UI prepends uncategorised tabs when
-    /// <c>unsortedTabs</c> is <c>top</c>, so it sends them highest order first; with <c>bottom</c> lowest first.
+    /// The tabs the caller may see. Organizr's UI prepends uncategorised tabs when <c>unsortedTabs</c> is <c>top</c>, so
+    /// it sends them highest order first; with <c>bottom</c> lowest first.
     /// </summary>
-    private static async Task<List<object>> TabsAsync(HttpContext http, HomePortDb db, LaunchConfig config, CancellationToken cancellationToken)
+    private static async Task<List<Tab>> VisibleTabsAsync(HomePortDb db, LaunchConfig config, CancellationToken cancellationToken)
     {
-        var caller = config.Caller;
-        var user = caller.Id is { } id ? await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) : null;
-        var groupName = await db.Groups.AsNoTracking().Where(g => g.Id == caller.GroupId).Select(g => g.Name).FirstOrDefaultAsync(cancellationToken);
-        var variables = TabUrlContext.For(http, user, groupName) with { GroupId = caller.GroupId };
-        var visible = (await db.Tabs.AsNoTracking().ToListAsync(cancellationToken)).Where(tab => TabVisibility.IsVisible(tab, caller.GroupId));
+        var groupId = config.Caller.GroupId;
+        var visible = (await db.Tabs.AsNoTracking().ToListAsync(cancellationToken)).Where(tab => TabVisibility.IsVisible(tab, groupId));
         var ordered = string.Equals(config.Text("unsortedTabs").Trim(), "bottom", StringComparison.OrdinalIgnoreCase)
             ? visible.OrderBy(t => t.Order).ThenBy(t => t.Id)
             : visible.OrderByDescending(t => t.Order).ThenByDescending(t => t.Id);
-        return [.. ordered.Select(tab => CompatRows.Tab(tab, variables))];
+        return [.. ordered];
+    }
+
+    /// <summary>
+    /// Tab rows with the URL variables filled in, plus <c>access_url</c>, the address the caller should open: the
+    /// <c>url</c>, or <c>url_local</c> when the tab has only that, as the portal menu does. HomePort doesn't switch to
+    /// <c>url_local</c> for clients on the local network (Organizr's local URL feature, Later).
+    /// </summary>
+    private static async Task<List<JsonObject>> TabRowsAsync(HttpContext http, HomePortDb db, CurrentUser caller, List<Tab> tabs, CancellationToken cancellationToken)
+    {
+        var user = caller.Id is { } id ? await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) : null;
+        var groupName = await db.Groups.AsNoTracking().Where(g => g.Id == caller.GroupId).Select(g => g.Name).FirstOrDefaultAsync(cancellationToken);
+        var variables = TabUrlContext.For(http, user, groupName) with { GroupId = caller.GroupId };
+        return [.. tabs.Select(tab =>
+        {
+            var row = JsonSerializer.SerializeToNode(CompatRows.Tab(tab, variables), OrganizrResponse.JsonOptions)!.AsObject();
+            var url = TabUrls.Substitute(tab.Url, variables);
+            row["access_url"] = string.IsNullOrWhiteSpace(url) ? TabUrls.Substitute(tab.LocalUrl, variables) : url;
+            return row;
+        })];
+    }
+
+    /// <summary>Every category by order, with <c>count</c>: how many of the caller's visible tabs it holds.</summary>
+    private static async Task<List<JsonObject>> CategoryRowsAsync(HomePortDb db, List<Tab> visible, CancellationToken cancellationToken)
+    {
+        var categories = await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(cancellationToken);
+        return [.. categories.Select(category =>
+        {
+            var row = JsonSerializer.SerializeToNode(CompatRows.Category(category), OrganizrResponse.JsonOptions)!.AsObject();
+            row["count"] = visible.Count(tab => tab.CategoryId == category.CategoryId);
+            return row;
+        })];
     }
 
     /// <summary>Every <c>...-enabled</c> key, plus <c>includes</c>: every <c>...-include</c> key (docs/spec/api/misc.md).</summary>

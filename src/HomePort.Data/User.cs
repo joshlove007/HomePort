@@ -11,7 +11,13 @@ public sealed class User
     [MaxLength(100)]
     public required string Username { get; set; }
 
-    /// <summary>Compared case-insensitively. Imported users may have a <c>@placeholder.eml</c> address.</summary>
+    /// <summary>
+    /// The address Organizr's forward auth reports for a guest with a stale session cookie (docs/spec/api/auth.md). No
+    /// account may have it, so <c>X-Organizr-Email</c> never makes a guest look like a person or the other way round.
+    /// </summary>
+    public const string GuestEmail = "guest@guest.com";
+
+    /// <summary>Compared case-insensitively. Imported users may have a <c>@placeholder.eml</c> address. Never <see cref="GuestEmail"/>.</summary>
     [MaxLength(254)]
     public string? Email { get; set; }
 
@@ -33,6 +39,9 @@ public sealed class User
     public bool Disabled { get; set; }
 
     public DateTime Created { get; set; }
+
+    /// <summary>Whether <paramref name="email"/> is <see cref="GuestEmail"/>, whatever its case or surrounding spaces.</summary>
+    public static bool IsReservedEmail(string? email) => string.Equals(email?.Trim(), GuestEmail, StringComparison.OrdinalIgnoreCase);
 
     public DateTime? LastLogin { get; set; }
 

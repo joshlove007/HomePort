@@ -25,6 +25,9 @@ public sealed class PluginsCompatTests
         Assert.True(all.Data.GetProperty("SpeedTest").GetProperty("enabled").GetBoolean());
         Assert.Equal("SPEEDTEST", all.Data.GetProperty("SpeedTest").GetProperty("configPrefix").GetString());
         Assert.Equal("api/v2/plugins/speedtest/settings", all.Data.GetProperty("SpeedTest").GetProperty("api").GetString());
+        // Only a plugin with tables of its own has a dbPrefix, as in Organizr.
+        Assert.Equal("BOOKMARK", all.Data.GetProperty("Bookmark").GetProperty("dbPrefix").GetString());
+        Assert.False(all.Data.GetProperty("SpeedTest").TryGetProperty("dbPrefix", out _));
         Assert.Equal(["SpeedTest"], enabled.Data.EnumerateObject().Select(p => p.Name));
         Assert.Equal(["Bookmark"], disabled.Data.EnumerateObject().Select(p => p.Name));
     }

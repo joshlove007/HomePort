@@ -508,5 +508,29 @@ where listed in settings.md.
     settings page (`<DataPath>/certs/ldap-ca.pem`); the directory's certificate must then chain to it and only to it.
     The "check the server certificate" switch can only turn the check off where the platform's LDAP library allows a
     certificate callback (Windows); on Linux, the container image included, the check always happens.
+14. **Built-in groups stay.** Organizr only refuses to delete Admin (0) and Guest (999); HomePort also refuses
+    Co-Admin, Super User, Power User and User (1-4), because its own checks rely on those levels existing. It answers
+    with Organizr's "not allowed" message, but only after the "still has users" check, so a group with members gets
+    Organizr's answer. The default group can't be deleted either until another group is the default.
+15. **The speed test can't be used anonymously.** Organizr serves its speed test files (download, upload, ping) to
+    anyone, so a stranger could use the server to burn bandwidth. HomePort serves them under `/api/plugins/speedtest/`
+    and only while the SpeedTest plugin is on, to a signed-in user within `SPEEDTEST-Auth-include`; the download and
+    upload endpoints also need the `X-HomePort-Speedtest: 1` header its own page sends (another site can't add that
+    header without a CORS preflight, which HomePort never approves).
+16. **Browser origin checks instead of the form key.** HomePort doesn't issue Organizr's form key; a cookie-signed
+    POST to a form-key route is refused only when the browser says it comes from another site (`Sec-Fetch-Site`
+    `cross-site` or `same-site`, or an `Origin` that isn't HomePort's own). A request with neither header (a script or
+    curl) isn't a cross-site browser request and passes. Browsers send these headers on cross-site POSTs, which matters
+    because the Organizr-compatible cookie is `SameSite=None` over HTTPS. The API key works in place of the form key,
+    as in Organizr.
+17. **SSO app addresses only go to the people they're for.** Organizr's `/api/v2/launch` tells every caller, guests
+    included, the URL of each SSO app (Tautulli, Overseerr/Seerr, Petio, Ombi, Komga, Jellyfin) and whether its API
+    token is stored, even with that SSO switched off. HomePort sends them only to a caller the SSO is on for (and
+    within its group setting, where it has one); everyone else gets `false`, so internal addresses don't leak.
+18. **Nobody can be the stale-cookie guest.** Forward auth reports a guest with an invalid session cookie as
+    `guest@guest.com`, as Organizr does. HomePort refuses that address (in any case) when an account is created or its
+    email changed, doesn't store it from a directory, single sign-on or an import, and clears it at startup from
+    accounts that already had it (with an audit entry), so `X-Organizr-Email` never makes such a guest look like a real
+    person.
 Each divergence must be listed in HomePort's compatibility notes and covered by a parity test that
 expects the *documented* difference.

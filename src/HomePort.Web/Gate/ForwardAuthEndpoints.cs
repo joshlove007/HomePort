@@ -66,11 +66,13 @@ internal static class ForwardAuthEndpoints
         var threshold = await ThresholdAsync(http, group, GroupLevels.Admin, cancellationToken);
         var caller = await ForwardAuthCaller.ResolveAsync(http, allowApiKey: true, cancellationToken);
         var clientIp = ClientLists.ClientIp(http);
+        // A stale Organizr cookie makes the caller a guest; Organizr then reports this address, in the body and the header.
+        var email = caller.StaleCookie ? User.GuestEmail : caller.Email;
         var data = new Dictionary<string, object?>
         {
             ["user"] = caller.Username,
             ["group"] = caller.GroupId,
-            ["email"] = caller.StaleCookie ? "guest@guest.com" : caller.Email,
+            ["email"] = email,
             ["user_ip"] = clientIp,
             ["requested_group"] = threshold,
             ["uuid"] = http.Request.Cookies["organizr_user_uuid"] is { Length: > 0 } uuid ? uuid : "n/a",
@@ -93,7 +95,7 @@ internal static class ForwardAuthEndpoints
         {
             var headers = http.Response.Headers;
             headers["X-Organizr-User"] = HeaderValue(caller.Username);
-            headers["X-Organizr-Email"] = HeaderValue(caller.Email);
+            headers["X-Organizr-Email"] = HeaderValue(email);
             headers["X-Organizr-Group"] = caller.GroupId.ToString(CultureInfo.InvariantCulture);
             AddRemoteHeaders(http, caller);
             return OrganizrResponse.Success(data, "User is authorized");

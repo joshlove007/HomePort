@@ -101,7 +101,7 @@ internal static partial class OidcAccounts
             user = new User
             {
                 Username = Truncate(identity.Username, 100)!,
-                Email = Truncate(identity.Email, 254),
+                Email = User.IsReservedEmail(identity.Email) ? null : Truncate(identity.Email, 254),
                 GroupId = await ExistingGroupAsync(db, mappedGroup, settings, cancellationToken),
                 Image = identity.Picture is { Length: <= 1000 } picture && Uri.TryCreate(picture, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps ? picture : null,
                 Created = now,
