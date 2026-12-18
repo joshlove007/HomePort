@@ -276,7 +276,8 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
     public async Task Only_signed_in_people_get_the_plex_sso_flag_and_only_while_it_is_on()
     {
         await EnableAsync(true);
-        using var anonymous = await Factory.AnonymousClient().GetAsync(new Uri("/", UriKind.Relative), Ct);
+        // The sign-in page: with no guest tabs, / sends guests there.
+        using var anonymous = await Factory.AnonymousClient().GetAsync(new Uri("/signin", UriKind.Relative), Ct);
         var anonymousPage = await anonymous.Content.ReadAsStringAsync(Ct);
         Assert.Equal(HttpStatusCode.OK, anonymous.StatusCode);
         Assert.Contains("hp-portal", anonymousPage, StringComparison.Ordinal);
