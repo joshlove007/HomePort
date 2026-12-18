@@ -1,7 +1,116 @@
-// Sign-in page: an address ending in #local shows the password form (SSO-first and SSO-only layouts), whether the
-// page was opened that way or #local was added afterwards. With auto-redirect on, the page goes straight on to the
-// single sign-on provider unless the address has #local or #noredirect (docs/spec/auth-and-sso.md §6.3).
+// Sign-in pages (Components/Layout/SignInLayout.razor): the System / Light / Dark switch, a busy state for submitted
+// forms, and on the sign-in page itself the password field's helpers, #local and auto-redirect.
+// An address ending in #local shows the password form (SSO-first and SSO-only layouts), whether the page was opened
+// that way or #local was added afterwards. With auto-redirect on, the page goes straight on to the single sign-on
+// provider unless the address has #local or #noredirect (docs/spec/auth-and-sso.md §6.3).
 (function () {
+  var page = document.querySelector('.hp-signin-page');
+
+  // System / Light / Dark, in the same homeport_theme cookie the portal reads; System deletes it.
+  function setUpThemeSwitch() {
+    if (!page) {
+      return;
+    }
+
+    var buttons = document.querySelectorAll('[data-hp-theme]');
+    buttons.forEach(function (button) {
+      button.addEventListener('click', function () {
+        var choice = button.getAttribute('data-hp-theme');
+        var secure = window.location.protocol === 'https:' ? '; secure' : '';
+        if (choice === 'light' || choice === 'dark') {
+          page.setAttribute('data-theme', choice);
+          document.cookie = 'homeport_theme=' + choice + '; path=/; max-age=31536000; samesite=lax' + secure;
+        } else {
+          page.removeAttribute('data-theme');
+          document.cookie = 'homeport_theme=; path=/; max-age=0; samesite=lax' + secure;
+        }
+
+        buttons.forEach(function (other) {
+          other.setAttribute('aria-pressed', other === button ? 'true' : 'false');
+        });
+      });
+    });
+  }
+
+  // Show or hide the password, and say when Caps Lock is on while typing it.
+  function setUpPasswordField() {
+    document.querySelectorAll('[data-hp-reveal]').forEach(function (button) {
+      var input = document.getElementById(button.getAttribute('data-hp-reveal'));
+      if (!input) {
+        return;
+      }
+
+      button.hidden = false;
+      button.addEventListener('click', function () {
+        var show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        button.setAttribute('aria-pressed', show ? 'true' : 'false');
+        button.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+        input.focus();
+      });
+      // A password field again before sending, so the browser doesn't keep it in its form history.
+      if (input.form) {
+        input.form.addEventListener('submit', function () {
+          input.type = 'password';
+        });
+      }
+    });
+
+    var caps = document.getElementById('signin-caps');
+    var password = document.getElementById('signin-password');
+    if (caps && password) {
+      var update = function (event) {
+        var on = event.getModifierState && event.getModifierState('CapsLock');
+        var text = on ? 'Caps Lock is on.' : '';
+        if (caps.textContent !== text) {
+          caps.textContent = text;
+        }
+      };
+      password.addEventListener('keydown', update);
+      password.addEventListener('keyup', update);
+      password.addEventListener('blur', function () {
+        caps.textContent = '';
+      });
+    }
+  }
+
+  // Opening the password form (the disclosure or #local) puts the cursor in it.
+  function focusUsername() {
+    var username = document.getElementById('signin-username');
+    // Not when the page already put the cursor in the form (the password, after a failed attempt).
+    if (username && !(document.activeElement && document.activeElement.form === username.form)) {
+      username.focus();
+    }
+  }
+
+  // A submitted form's button shows it's working and can't send the form twice.
+  function setUpBusyButtons() {
+    if (!page) {
+      return;
+    }
+
+    page.addEventListener('submit', function (event) {
+      var button = event.target.querySelector('button[type="submit"]');
+      if (button) {
+        // After this event, so the submission itself isn't affected.
+        window.setTimeout(function () {
+          button.disabled = true;
+          button.setAttribute('aria-busy', 'true');
+        }, 0);
+      }
+    });
+
+    // Coming back with the back button restores the page as it was left.
+    window.addEventListener('pageshow', function (event) {
+      if (event.persisted) {
+        page.querySelectorAll('button[aria-busy="true"]').forEach(function (button) {
+          button.disabled = false;
+          button.removeAttribute('aria-busy');
+        });
+      }
+    });
+  }
+
   function showLocal() {
     if (window.location.hash !== '#local') {
       return;
@@ -12,15 +121,20 @@
       return;
     }
 
+    var wasShown = !local.hidden && (local.tagName !== 'DETAILS' || local.open);
     local.hidden = false;
     if (local.tagName === 'DETAILS') {
       local.open = true;
     }
+
+    if (!wasShown) {
+      focusUsername();
+    }
   }
 
   function autoRedirect() {
-    var page = document.querySelector('[data-auto-redirect]');
-    var target = page && page.getAttribute('data-auto-redirect');
+    var signIn = document.querySelector('[data-auto-redirect]');
+    var target = signIn && signIn.getAttribute('data-auto-redirect');
     var hash = window.location.hash.toLowerCase();
     // Only a path on this site: the server builds it, this just refuses to follow anything else.
     if (!target || target.charAt(0) !== '/' || target.charAt(1) === '/' || target.charAt(1) === '\\' ||
@@ -31,6 +145,18 @@
     window.location.replace(target);
   }
 
+  setUpThemeSwitch();
+  setUpBusyButtons();
+  setUpPasswordField();
+  // Only when someone opens it: a disclosure the server sent open already has its focus.
+  var summary = document.querySelector('details#local > summary');
+  if (summary) {
+    summary.addEventListener('click', function () {
+      if (!summary.parentElement.open) {
+        window.setTimeout(focusUsername, 0);
+      }
+    });
+  }
   showLocal();
   autoRedirect();
   window.addEventListener('hashchange', showLocal);
