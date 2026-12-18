@@ -529,7 +529,8 @@ where listed in settings.md.
     within its group setting, where it has one); everyone else gets `false`, so internal addresses don't leak.
 18. **Nobody can be the stale-cookie guest.** Forward auth reports a guest with an invalid session cookie as
     `guest@guest.com`, as Organizr does. HomePort refuses that address (in any case) when an account is created or its
-    email changed, and doesn't store it from a directory, single sign-on or an import, so `X-Organizr-Email` never
-    makes such a guest look like a real person.
+    email changed, doesn't store it from a directory, single sign-on or an import, and clears it at startup from
+    accounts that already had it (with an audit entry), so `X-Organizr-Email` never makes such a guest look like a real
+    person.
 Each divergence must be listed in HomePort's compatibility notes and covered by a parity test that
 expects the *documented* difference.

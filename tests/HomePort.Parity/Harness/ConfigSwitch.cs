@@ -11,9 +11,10 @@ public static class ConfigSwitch
     public static async Task WithConfigAsync(this ParityEnvironment env, IReadOnlyDictionary<string, object> on, IReadOnlyDictionary<string, object> off, Func<Task> body)
     {
         env.SkipUnlessApiKeyAccepted(ParityRequest.Put("/api/v2/config") with { WithApiKey = true });
-        await SetAsync(env, on);
         try
         {
+            // Inside the try: if the fork's save fails after HomePort's went through, HomePort is still switched back.
+            await SetAsync(env, on);
             await body();
         }
         finally

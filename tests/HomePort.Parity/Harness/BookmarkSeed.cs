@@ -73,10 +73,12 @@ public sealed class BookmarkSeed : IAsyncDisposable
     private async Task CreateOnAsync(ParityTarget target)
     {
         var tab = await SendAsync(target, ParityRequest.Get("/api/v2/plugins/bookmark/setup/tab") with { WithApiKey = true }, expect: 200);
-        var category = await SendAsync(target, ParityRequest.Get("/api/v2/plugins/bookmark/setup/category") with { WithApiKey = true }, expect: 200);
         var tabs = tab.Value("response.message") == "Tab created" && tab.Node("response.data") is JsonArray rows
             ? rows.Select(r => r?["id"]?.ToString() ?? "").Where(id => id.Length > 0).ToList()
             : [];
+        // Recorded before anything else can fail, so disposing removes the tab whatever happens next.
+        _created[target.Name] = (tabs, false);
+        var category = await SendAsync(target, ParityRequest.Get("/api/v2/plugins/bookmark/setup/category") with { WithApiKey = true }, expect: 200);
         _created[target.Name] = (tabs, category.Value("response.message") == "Category created");
 
         foreach (var name in new[] { ForUsers, ForCoAdmins, Disabled })

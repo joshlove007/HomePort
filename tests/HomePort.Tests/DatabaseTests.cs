@@ -67,4 +67,27 @@ public sealed class DatabaseTests
 
         Assert.Null(backup);
     }
+
+    [Fact]
+    public async Task Startup_clears_the_reserved_guest_email_from_existing_accounts_and_audits_it()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        using var factory = new HomePortFactory();
+        var guestLike = await factory.AddUserAsync("had-guest-email", GroupLevels.User);
+        var ordinary = await factory.AddUserAsync("keeps-email", GroupLevels.User);
+        await factory.UpdateAsync(db => db.Users.Where(u => u.Id == guestLike.Id).ExecuteUpdateAsync(s => s.SetProperty(u => u.Email, " Guest@GUEST.com"), cancel));
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var logger = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
+        var first = await DatabaseSetup.ClearReservedEmailsAsync(db, TimeProvider.System, logger, cancel);
+        var second = await DatabaseSetup.ClearReservedEmailsAsync(db, TimeProvider.System, logger, cancel);
+
+        Assert.Equal(1, first);
+        Assert.Equal(0, second);
+        Assert.Null(await db.Users.Where(u => u.Id == guestLike.Id).Select(u => u.Email).SingleAsync(cancel));
+        Assert.Equal(ordinary.Email, await db.Users.Where(u => u.Id == ordinary.Id).Select(u => u.Email).SingleAsync(cancel));
+        var audit = await db.AuditLog.SingleAsync(a => a.Action == "user.update" && a.Detail!.Contains("had-guest-email"), cancel);
+        Assert.Contains(User.GuestEmail, audit.Detail, StringComparison.Ordinal);
+    }
 }
