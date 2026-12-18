@@ -1,28 +1,117 @@
 @inherits LayoutComponentBase
+@using HomePort.Web.Components.Portal
+@using HomePort.Web.Tabs
 
-@* Static HTML, no live connection: the everyday portal. Styles come from wwwroot/app.css, light or dark by system setting. *@
-<div class="hp-portal">
+@* Static HTML, no live connection: the everyday portal. Light or dark follows the system unless the visitor picked one
+   (cookie, read here so the page never flashes the wrong colors). Blazor's enhanced navigation is off so moving
+   between portal pages is a normal page load and portal.js always starts fresh. *@
+<div class="hp-portal" data-theme="@_theme" data-enhance-nav="false">
     <header class="hp-header">
+        <button type="button" class="hp-icon-button hp-menu-button" data-hp-menu-toggle aria-controls="hp-sidebar" aria-expanded="false" aria-label="Menu">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z" /></svg>
+        </button>
         <a href="/" class="hp-brand" aria-label="HomePort home">
             <img src="homeport-logo.svg" alt="" width="32" height="32" />
             <span class="hp-brand-name">HomePort</span>
         </a>
         <span class="hp-spacer"></span>
-        <AuthorizeView>
-            <Authorized>
-                <span class="hp-user">@context.User.Identity?.Name</span>
-            </Authorized>
-            <NotAuthorized>
-                <a href="/signin" class="hp-button">Sign in</a>
-            </NotAuthorized>
-        </AuthorizeView>
+        <button type="button" class="hp-icon-button" data-hp-theme-toggle aria-label="Switch between light and dark mode" title="Light or dark">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2v16a8 8 0 0 1 0-16z" /></svg>
+        </button>
+        @if (_menu.Caller.IsSignedIn)
+        {
+            <details class="hp-usermenu">
+                <summary class="hp-usermenu-button">
+                    @if (_menu.Avatar is { } avatar)
+                    {
+                        <img class="hp-avatar" src="@avatar" alt="" width="32" height="32" referrerpolicy="no-referrer" />
+                    }
+                    else
+                    {
+                        <span class="hp-avatar hp-avatar-letter" aria-hidden="true">@Initial</span>
+                    }
+                    <span class="hp-user">@_menu.DisplayName</span>
+                </summary>
+                <div class="hp-usermenu-panel">
+                    @if (_menu.Caller.Meets(GroupLevels.CoAdmin))
+                    {
+                        <a href="/admin">Admin</a>
+                    }
+                    <a href="@SignOutPath">Sign out</a>
+                </div>
+            </details>
+        }
+        else
+        {
+            <a href="@AuthSetup.SignInPath" class="hp-button">Sign in</a>
+        }
     </header>
     <div class="hp-body">
-        <nav class="hp-sidebar" aria-label="Tabs">
-            <p class="hp-muted">Your tabs will appear here.</p>
+        <nav id="hp-sidebar" class="hp-sidebar" aria-label="Tabs" data-auto-collapse="@(_menu.Settings.AutoCollapseCategories ? "true" : null)">
+            @if (_menu.Tabs.Count == 0)
+            {
+                <p class="hp-muted">No tabs yet.</p>
+            }
+            @if (!_menu.Settings.UnsortedAtBottom)
+            {
+                @Unsorted
+            }
+            @foreach (var category in _menu.Categories)
+            {
+                <details class="hp-category" open="@_menu.Settings.ExpandCategoriesByDefault">
+                    <summary>
+                        <TabIconView Icon="category.Icon" />
+                        <span>@category.Name</span>
+                    </summary>
+                    <ul class="hp-tablist">
+                        @foreach (var tab in category.Tabs)
+                        {
+                            <TabLink Tab="tab" />
+                        }
+                    </ul>
+                </details>
+            }
+            @if (_menu.Settings.UnsortedAtBottom)
+            {
+                @Unsorted
+            }
         </nav>
+        <div class="hp-scrim" data-hp-menu-toggle aria-hidden="true"></div>
         <main class="hp-content">
             @Body
         </main>
     </div>
 </div>
+<script src="@Assets["js/portal.js"]"></script>
+
+@code {
+    /// <summary>Remembers the visitor's light/dark choice; portal.js writes it.</summary>
+    public const string ThemeCookie = "homeport_theme";
+
+    // The sign-out flow belongs to the sign-in feature; this is the address it answers on.
+    private const string SignOutPath = "/signout";
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private PortalMenu _menu = default!;
+    private string? _theme;
+
+    private string Initial => _menu.DisplayName.Length > 0 ? _menu.DisplayName[..1].ToUpperInvariant() : "?";
+
+    private RenderFragment Unsorted => @<ul class="hp-tablist hp-unsorted">
+        @foreach (var tab in _menu.Unsorted)
+        {
+            <TabLink Tab="tab" />
+        }
+    </ul>;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // While showing the error page, don't touch the database again: it may be what failed.
+        _menu = HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is null
+            ? await PortalMenu.GetAsync(HttpContext)
+            : PortalMenu.Empty;
+        _theme = HttpContext.Request.Cookies[ThemeCookie] is "light" or "dark" ? HttpContext.Request.Cookies[ThemeCookie] : null;
+    }
+}

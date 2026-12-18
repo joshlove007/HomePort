@@ -1,0 +1,180 @@
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Tabs;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests;
+
+public sealed class PortalShellTests : IClassFixture<HomePortFactory>
+{
+    private readonly HomePortFactory _factory;
+
+    public PortalShellTests(HomePortFactory factory) => _factory = factory;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static Tab Iframe(string name, int groupId = GroupLevels.User, int order = 1, int categoryId = 0) => new()
+    {
+        Name = name,
+        Url = $"https://{name.ToLowerInvariant().Replace(' ', '-')}.example.test/?u={{username_lower}}",
+        Type = TabType.Iframe,
+        Enabled = true,
+        GroupId = groupId,
+        Order = order,
+        CategoryId = categoryId,
+    };
+
+    private Task SeedAsync(params Tab[] tabs) => _factory.UpdateAsync(db =>
+    {
+        db.Tabs.AddRange(tabs);
+        return db.SaveChangesAsync(Ct);
+    });
+
+    [Fact]
+    public async Task Signed_in_user_sees_their_tabs_in_categories_with_variables_filled_in()
+    {
+        await _factory.UpdateAsync(db =>
+        {
+            db.Categories.Add(new Category { CategoryId = 41, Name = "Shell Media", Order = 1, Image = "plex" });
+            return db.SaveChangesAsync(Ct);
+        });
+        await SeedAsync(
+            Iframe("Shell Movies", order: 1, categoryId: 41),
+            Iframe("Shell Admin Only", groupId: GroupLevels.CoAdmin, order: 2),
+            new Tab { Name = "Shell Docs", Url = "https://docs.example.test", Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.User, Order = 3 },
+            new Tab { Name = "Shell Off", Url = "https://off.example.test", Enabled = false, GroupId = GroupLevels.Guest, Order = 4 });
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("Shell-Viewer", GroupLevels.User));
+
+        var html = await client.GetStringAsync(new Uri("/tab/Shell%20Movies", UriKind.Relative), Ct);
+
+        Assert.Contains("Shell Media", html, StringComparison.Ordinal);
+        Assert.Contains("data-hp-tab=\"Shell Movies\"", html, StringComparison.Ordinal);
+        Assert.Contains("src=\"https://shell-movies.example.test/?u=shell-viewer\"", html, StringComparison.Ordinal);
+        Assert.Contains("sandbox=\"allow-presentation allow-forms", html, StringComparison.Ordinal);
+        Assert.Contains("allow=\"fullscreen; autoplay", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://docs.example.test\" target=\"_blank\" rel=\"noopener\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Shell Admin Only", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Shell Off", html, StringComparison.Ordinal);
+        Assert.Contains("Shell-Viewer", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/signout\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin\"", html, StringComparison.Ordinal);
+        Assert.Contains("js/portal", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Guest_sees_only_guest_tabs()
+    {
+        await SeedAsync(
+            Iframe("Guest Status", groupId: GroupLevels.Guest, order: 1),
+            Iframe("Members Wiki", groupId: GroupLevels.AnySignedIn, order: 2));
+        using var client = _factory.AnonymousClient();
+
+        var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+
+        Assert.Contains("data-hp-tab=\"Guest Status\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Members Wiki", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/signin\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Default_tab_loads_first_and_the_others_wait_until_opened()
+    {
+        var first = Iframe("Default First", groupId: GroupLevels.PowerUser, order: 1);
+        var flagged = Iframe("Default Flagged", groupId: GroupLevels.PowerUser, order: 2);
+        flagged.IsDefault = true;
+        await SeedAsync(first, flagged);
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("default-viewer", GroupLevels.PowerUser));
+
+        var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+
+        Assert.Contains("data-hp-initial=\"Default Flagged\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-src=\"https://default-first.example.test/?u=default-viewer\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("src=\"https://default-first", html.Replace("data-src=", "data-x=", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("src=\"https://default-flagged.example.test/?u=default-viewer\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Admins_get_the_admin_link_and_add_to_admin_tabs()
+    {
+        var hidden = Iframe("Admin Extra", groupId: GroupLevels.Guest, order: 1);
+        hidden.GroupIdMax = GroupLevels.Guest;
+        hidden.AddToAdmin = true;
+        await SeedAsync(hidden);
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-admin", GroupLevels.Admin));
+
+        var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+
+        Assert.Contains("data-hp-tab=\"Admin Extra\"", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Unknown_tab_link_sends_guests_to_sign_in_and_is_not_found_for_users()
+    {
+        using var guest = _factory.AnonymousClient();
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("lost-user", GroupLevels.User));
+
+        using var guestResponse = await guest.GetAsync(new Uri("/tab/No%20Such%20Tab", UriKind.Relative), Ct);
+        using var userResponse = await user.GetAsync(new Uri("/tab/No%20Such%20Tab", UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, guestResponse.StatusCode);
+        Assert.Equal("/signin?rd=%2Ftab%2FNo%2520Such%2520Tab", guestResponse.Headers.Location!.PathAndQuery);
+        Assert.Equal(HttpStatusCode.NotFound, userResponse.StatusCode);
+    }
+
+    [Fact]
+    public async Task Theme_cookie_is_rendered_so_the_page_does_not_flash()
+    {
+        using var client = _factory.AnonymousClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/", UriKind.Relative));
+        request.Headers.Add("Cookie", "homeport_theme=dark");
+
+        using var response = await client.SendAsync(request, Ct);
+
+        Assert.Contains("class=\"hp-portal\" data-theme=\"dark\"", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Uploaded_icons_are_served_and_nothing_else_is()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_factory.DataPath, "images", "tabs"));
+        await File.WriteAllBytesAsync(Path.Combine(folder.FullName, "my-app.png"), [0x89, 0x50, 0x4E, 0x47], Ct);
+        await File.WriteAllTextAsync(Path.Combine(folder.FullName, "notes.txt"), "not an image", Ct);
+        using var client = _factory.AnonymousClient();
+
+        using var icon = await client.GetAsync(new Uri("/images/tabs/my-app.png", UriKind.Relative), Ct);
+        using var text = await client.GetAsync(new Uri("/images/tabs/notes.txt", UriKind.Relative), Ct);
+        using var escape = await client.GetAsync(new Uri("/images/tabs/..%2F..%2Fhomeport.db", UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, icon.StatusCode);
+        Assert.Equal("image/png", icon.Content.Headers.ContentType?.MediaType);
+        Assert.Equal(HttpStatusCode.NotFound, text.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, escape.StatusCode);
+    }
+
+    [Fact]
+    public async Task Unsorted_tabs_go_below_the_categories_when_set_to_bottom()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var menuSettings = new PortalSettings { UnsortedTabs = "bottom" };
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(PortalSettings.Section, menuSettings, Ct);
+        await _factory.UpdateAsync(db =>
+        {
+            db.Categories.Add(new Category { CategoryId = 77, Name = "Bottom Cat", Order = 1 });
+            return db.SaveChangesAsync(Ct);
+        });
+        await SeedAsync(Iframe("Bottom Loose", GroupLevels.SuperUser, order: 1), Iframe("Bottom Sorted", GroupLevels.SuperUser, order: 2, categoryId: 77));
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("bottom-viewer", GroupLevels.SuperUser));
+
+        try
+        {
+            var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+
+            Assert.True(html.IndexOf("Bottom Sorted", StringComparison.Ordinal) < html.IndexOf("data-hp-tab=\"Bottom Loose\"", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(PortalSettings.Section, new PortalSettings(), Ct);
+        }
+    }
+}
