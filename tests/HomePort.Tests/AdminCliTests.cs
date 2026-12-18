@@ -433,4 +433,47 @@ public sealed class AdminCliHostTests
         Assert.Contains("first (id ", listed.ToString(), StringComparison.Ordinal);
         Assert.Contains("can sign in yes", listed.ToString(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task A_command_that_changes_access_tells_a_running_web_app_through_the_database()
+    {
+        using var data = new TempDirectory();
+        var previousDataPath = Environment.GetEnvironmentVariable("HomePort__DataPath");
+        string? beforeReset, afterReset, afterList;
+        long generationBeforeList, generationAfterList;
+        try
+        {
+            Environment.SetEnvironmentVariable("HomePort__DataPath", data.Path);
+            Assert.Equal(0, await AdminCli.TryRunAsync(["admin", "create-admin", "first"], new StringReader("First-pass-word-1\n"), TextWriter.Null));
+            beforeReset = SharedStamp(data.Path);
+            // A command that changes no account or session leaves the stamp alone (this collection runs on its own, so
+            // nothing else moves the process-wide generation meanwhile).
+            generationBeforeList = AccessGeneration.Current;
+            Assert.Equal(0, await AdminCli.TryRunAsync(["admin", "list-admins"], TextReader.Null, TextWriter.Null));
+            generationAfterList = AccessGeneration.Current;
+            afterList = SharedStamp(data.Path);
+            // A new password ends the account's sessions; the web app's forward-auth cache has to hear about it.
+            Assert.Equal(0, await AdminCli.TryRunAsync(["admin", "set-password", "first"], new StringReader("Second-pass-word-2\n"), TextWriter.Null));
+            afterReset = SharedStamp(data.Path);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HomePort__DataPath", previousDataPath);
+        }
+
+        Assert.Equal(generationBeforeList, generationAfterList);
+        Assert.Equal(beforeReset, afterList);
+        Assert.NotNull(afterReset);
+        Assert.NotEqual(beforeReset, afterReset);
+    }
+
+    internal static string? SharedStamp(string dataPath)
+    {
+        using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(dataPath, DatabaseSetup.DatabaseFileName)};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT Json FROM Settings WHERE Name = $name";
+        command.Parameters.AddWithValue("$name", AccessGeneration.SharedSection);
+        return command.ExecuteScalar() as string;
+    }
 }

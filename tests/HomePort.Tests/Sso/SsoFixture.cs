@@ -200,7 +200,7 @@ public sealed class SsoFixture : IDisposable
     private static HttpResponseMessage AuthResult(string userId, string name, string token) =>
         FakeApp.Json($$"""{"SessionInfo":{},"User":{"Policy":{"IsAdministrator":false},"Id":"{{userId}}","Name":"{{name}}"},"AccessToken":"{{token}}","ServerId":"server-1"}""");
 
-    private static HttpResponseMessage SeerrSession(string cookieValue)
+    internal static HttpResponseMessage SeerrSession(string cookieValue)
     {
         var response = FakeApp.Json("""{"id":1}""");
         response.Headers.Add("Set-Cookie", $"connect.sid={cookieValue}; Path=/; Expires=Wed, 01 Jan 2031 00:00:00 GMT; HttpOnly");
