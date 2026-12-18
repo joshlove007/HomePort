@@ -71,8 +71,9 @@ public sealed record SetCookie(
         return new SetCookie(name, value, domain, path, expires, maxAge, httpOnly, secure, sameSite);
     }
 
-    /// <summary>A cookie being removed: empty value, a non-positive max-age or an expiry in the past.</summary>
-    public bool IsDeletion(DateTimeOffset now) => Value.Length == 0 || MaxAge <= 0 || (MaxAge is null && Expires < now);
+    /// <summary>A cookie being removed: a non-positive max-age or an expiry in the past. An empty value alone doesn't
+    /// delete anything; browsers keep and send it.</summary>
+    public bool IsDeletion(DateTimeOffset now) => MaxAge <= 0 || (MaxAge is null && Expires < now);
 
     /// <summary>How long it lives from <paramref name="now"/>; null for a browser-session cookie.</summary>
     public TimeSpan? Lifetime(DateTimeOffset now) => MaxAge is { } seconds ? TimeSpan.FromSeconds(seconds) : Expires - now;

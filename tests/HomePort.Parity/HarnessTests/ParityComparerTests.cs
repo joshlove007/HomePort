@@ -247,6 +247,13 @@ public sealed class ParityComparerTests
     }
 
     [Fact]
+    public void An_empty_unexpired_cookie_is_not_a_deletion()
+    {
+        Assert.False(SetCookie.Parse("organizr_token_u=; Path=/", "/api/v2/logout").IsDeletion(Now));
+        Assert.True(SetCookie.Parse("organizr_token_u=; Path=/; Max-Age=0", "/api/v2/logout").IsDeletion(Now));
+    }
+
+    [Fact]
     public void Config_php_puts_config_version_first_and_escapes_strings()
     {
         var install = new FakeInstall();
