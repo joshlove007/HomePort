@@ -10,12 +10,13 @@ internal static class QBittorrentSource
     /// <summary>The name the widget's HTTP clients are registered under.</summary>
     public const string ClientName = "qbittorrent";
 
-    public static async Task<(QBittorrentSettings Settings, string? Password)> ReadSavedAsync(IServiceProvider services, CancellationToken cancellationToken)
-    {
-        var settings = await services.GetRequiredService<SettingsStore>().GetAsync<QBittorrentSettings>(QBittorrentSettings.Section, cancellationToken);
-        var password = await services.GetRequiredService<SecretStore>().GetAsync(QBittorrentSettings.PasswordSecret, cancellationToken);
-        return (settings, password);
-    }
+    /// <summary>The saved settings and password, read as one snapshot (<see cref="SettingsSnapshot"/>) that has ended when this returns.</summary>
+    public static Task<(QBittorrentSettings Settings, string? Password)> ReadSavedAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+        SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
+        (
+            await services.GetRequiredService<SettingsStore>().GetAsync<QBittorrentSettings>(QBittorrentSettings.Section, cancellationToken),
+            await services.GetRequiredService<SecretStore>().GetAsync(QBittorrentSettings.PasswordSecret, cancellationToken)
+        ), cancellationToken);
 
     /// <summary>
     /// Signs in (or reuses the session <paramref name="sessions"/> keeps) and reads the queue. A URL that isn't a usable

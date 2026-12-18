@@ -87,9 +87,13 @@ internal static class ClientLists
         return unknownIsListed && matches.Contains(HostNameMatch.Unknown);
     }
 
-    /// <summary>An entry Organizr would look up in DNS: it doesn't start with a digit and looks like a host name.</summary>
+    /// <summary>
+    /// An entry Organizr would look up in DNS: it doesn't start with a digit and looks like a host name. Judged in the
+    /// form names are compared in (<see cref="GateSettings.NormalizeHostName"/>), so a 253-character name with its
+    /// trailing dot still counts.
+    /// </summary>
     internal static bool IsHostName(string entry) =>
-        entry.Length is > 0 and <= 253 &&
-        !char.IsAsciiDigit(entry[0]) &&
-        entry.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-');
+        GateSettings.NormalizeHostName(entry) is { Length: > 0 and <= 253 } name &&
+        !char.IsAsciiDigit(name[0]) &&
+        name.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-');
 }

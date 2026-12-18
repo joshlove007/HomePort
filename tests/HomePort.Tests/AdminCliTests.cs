@@ -190,7 +190,91 @@ public sealed class AdminCliTests : IDisposable
 
         var (_, output) = await RunAsync(string.Empty, "list-admins");
 
-        Assert.Contains("No Admin can sign in right now", output, StringComparison.Ordinal);
+        Assert.Contains("No Admin can sign in right now. Use create-admin or set-password", output, StringComparison.Ordinal);
+        // The directory isn't used for sign-in, so linking to it wouldn't help.
+        Assert.DoesNotContain("link-ldap", output, StringComparison.Ordinal);
+
+        await SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Mode = LdapSettings.Both, Hosts = [DirectoryHost] });
+        Assert.Contains("Use create-admin, set-password or link-ldap", (await RunAsync(string.Empty, "list-admins")).Output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("root", "root")]
+    [InlineData("alice@example.test", "alice@example.test")]
+    [InlineData("Jo Ann", "'Jo Ann'")]
+    [InlineData("o'brien", @"'o'\''brien'")]
+    [InlineData("$(reboot)", "'$(reboot)'")]
+    // A command with the control characters replaced could name a different account, so there's none.
+    [InlineData("ro\u001b[2Jot", null)]
+    [InlineData("ro?ot", "'ro?ot'")]
+    public void Printed_commands_quote_user_names_for_the_shell(string username, string? quoted) =>
+        Assert.Equal(quoted, AdminCommands.Quote(username));
+
+    [Fact]
+    public async Task Unlink_refusal_suggests_ways_in_that_work_with_the_names_quoted()
+    {
+        var jo = await AddUserAsync("Jo Ann", GroupLevels.Admin);
+        await SaveAsync(OidcSettings.Section, new OidcSettings { Enabled = true });
+        await SaveAsync(OidcProviderSettings.SectionFor("keycloak"), new OidcProviderSettings { Enabled = true });
+        await _factory.UpdateAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = "https://idp.example.test", Subject = "sub-jo", UserId = jo.Id, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var (code, output) = await RunAsync(string.Empty, "unlink", "Jo Ann", "keycloak");
+
+        Assert.Equal(1, code);
+        Assert.Contains("(admin set-password 'Jo Ann')", output, StringComparison.Ordinal);
+        Assert.Contains("admin reset-2fa 'Jo Ann'", output, StringComparison.Ordinal);
+        Assert.Contains("check that its other sign-in method still works", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("link-ldap", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task No_command_is_suggested_for_a_name_with_control_characters()
+    {
+        // Imported names aren't checked like create-admin's; "ro?ot" is another account the command could hit.
+        var odd = await AddUserAsync("ro\u001bot", GroupLevels.Admin);
+        await AddUserAsync("ro?ot", GroupLevels.Admin);
+        await SaveAsync(OidcSettings.Section, new OidcSettings { Enabled = true });
+        await SaveAsync(OidcProviderSettings.SectionFor("keycloak"), new OidcProviderSettings { Enabled = true });
+        await _factory.UpdateAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = "https://idp.example.test", Subject = "sub-odd", UserId = odd.Id, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var (code, output) = await RunAsync(string.Empty, "unlink", "ro\u001bot", "keycloak");
+        var (_, relink) = await RunAsync(string.Empty, "link-oidc", "ro\u001bot", "keycloak", "sub-other", "--issuer", "https://idp.example.test");
+
+        Assert.Equal(1, code);
+        Assert.Contains("That's ro?ot's last way to sign in", output, StringComparison.Ordinal);
+        Assert.Contains(AdminCommands.NameNeedsRenaming, output, StringComparison.Ordinal);
+        Assert.Contains(AdminCommands.NameNeedsRenaming, relink, StringComparison.Ordinal);
+        Assert.DoesNotContain("admin ", output + relink, StringComparison.Ordinal);
+        Assert.DoesNotContain('\u001b', output + relink);
+    }
+
+    [Theory]
+    [InlineData(GroupLevels.Admin, true, true)]
+    [InlineData(GroupLevels.Admin, false, false)]
+    [InlineData(GroupLevels.User, true, false)]
+    public async Task Link_oidc_warns_when_signing_in_can_demote_the_account(int groupId, bool updateGroups, bool warns)
+    {
+        await AddUserAsync("root", groupId);
+        await SaveAsync(OidcSettings.Section, new OidcSettings { Enabled = true, UpdateGroupsOnLogin = updateGroups });
+        await SaveAsync(OidcProviderSettings.SectionFor("keycloak"), new OidcProviderSettings { Enabled = true });
+
+        var (code, output) = await RunAsync(string.Empty, "link-oidc", "root", "keycloak", "sub-root", "--issuer", "https://idp.example.test");
+        // Linking the same identity again succeeds too, and warns the same way.
+        var (againCode, again) = await RunAsync(string.Empty, "link-oidc", "root", "keycloak", "sub-root", "--issuer", "https://idp.example.test");
+
+        const string warning = "Keycloak updates groups at every sign-in, so signing in with it can move root out of the Admin group";
+        Assert.Equal((0, 0), (code, againCode));
+        Assert.Contains("already linked to that Keycloak identity", again, StringComparison.Ordinal);
+        Assert.Equal(warns, output.Contains(warning, StringComparison.Ordinal));
+        Assert.Equal(warns, again.Contains(warning, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -299,6 +383,20 @@ public sealed class AdminCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Create_admin_suggests_the_directory_only_while_sign_in_uses_it()
+    {
+        // Directory only, but the directory is switched off: linking to it wouldn't get anyone in.
+        await SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = false, Mode = LdapSettings.External, Hosts = [DirectoryHost] });
+
+        var (code, output) = await RunAsync("Good-pass-word-1\n", "create-admin", "root");
+
+        Assert.Equal(0, code);
+        Assert.Contains("this password can't be used", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("link-ldap", output, StringComparison.Ordinal);
+        Assert.Contains("admin link-oidc root", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Create_admin_doesnt_take_an_option_for_the_user_name()
     {
         using var output = new StringWriter();
@@ -307,6 +405,69 @@ public sealed class AdminCliTests : IDisposable
         Assert.Equal(2, await AdminCli.TryRunAsync(["admin", "create-admin", "-root"], TextReader.Null, output));
         Assert.Contains("create-admin <user> [--email <email>]", output.ToString(), StringComparison.Ordinal);
         await _factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task Create_admin_takes_an_email_that_starts_with_a_dash_but_no_option_as_the_email()
+    {
+        Assert.Equal("-root@example.test", AdminCommands.Parse(["create-admin", "root", "--email", "-root@example.test"])?.Email);
+        Assert.Null(AdminCommands.Parse(["create-admin", "root", "--email", "--password"]));
+
+        var (code, _) = await RunAsync("Good-pass-word-1\n", "create-admin", "root", "--email", "-root@example.test");
+
+        Assert.Equal(0, code);
+        await _factory.UpdateAsync(async db => Assert.Equal("-root@example.test", (await db.Users.SingleAsync(Ct)).Email));
+    }
+
+    [Fact]
+    public async Task Create_admin_prints_the_other_admins_names_without_control_characters()
+    {
+        await AddUserAsync("old\u001b[31mroot\nFAKE LINE", GroupLevels.Admin);
+
+        var (code, output) = await RunAsync("Rescue-pass-1\n", "create-admin", "rescue");
+
+        Assert.Equal(0, code);
+        Assert.Contains("(old?[31mroot?FAKE LINE)", output, StringComparison.Ordinal);
+        Assert.DoesNotContain('\u001b', output);
+    }
+
+    [Theory]
+    [InlineData("https://portal.example.test", "https://portal.example.test/signin?local=1")]
+    [InlineData("https://portal.example.test/home/", "https://portal.example.test/home/signin?local=1")]
+    [InlineData(" https://portal.example.test/home?tab=1#top ", "https://portal.example.test/home/signin?local=1")]
+    [InlineData("", "/signin?local=1 on HomePort")]
+    [InlineData("portal.example.test", "/signin?local=1 on HomePort")]
+    public void Create_admin_builds_the_sign_in_link_from_the_public_url_path(string publicUrl, string expected) =>
+        Assert.Equal(expected, AdminCommands.SignInLink(publicUrl));
+
+    [Fact]
+    public async Task Create_admin_refuses_and_records_a_name_taken_while_the_password_was_typed()
+    {
+        // Someone else takes the email (as a user name) between the first check and the save.
+        using var input = new InputThen(async () => await AddUserAsync("root@example.test", GroupLevels.User), "Good-pass-word-1");
+
+        var (code, output) = await RunAsync(input, "create-admin", "root", "--email", "root@example.test");
+
+        Assert.Equal(1, code);
+        Assert.Contains("is already used by another account", output, StringComparison.Ordinal);
+        await _factory.UpdateAsync(async db => Assert.Equal("root@example.test", (await db.Users.SingleAsync(Ct)).Username));
+        var audit = await LastAuditAsync();
+        Assert.Equal("admin-cli.refused", audit.Action);
+        Assert.StartsWith("create-admin root: The user name 'root' or the email 'root@example.test' is already used", audit.Detail, StringComparison.Ordinal);
+    }
+
+    /// <summary>Runs <paramref name="meanwhile"/> while the password is being typed, then answers with it.</summary>
+    private sealed class InputThen(Func<Task> meanwhile, string password) : TextReader
+    {
+        public override string? ReadLine() => throw new NotSupportedException();
+
+        public override async Task<string?> ReadLineAsync()
+        {
+            await meanwhile();
+            return password;
+        }
+
+        public override async ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken) => await ReadLineAsync();
     }
 
     /// <summary>Fails the test if the command asks for a password.</summary>
@@ -321,10 +482,15 @@ public sealed class AdminCliTests : IDisposable
 
     private async Task<(int Code, string Output)> RunAsync(string input, params string[] args)
     {
-        var command = AdminCommands.Parse(args) ?? throw new InvalidOperationException("Not a command: " + string.Join(' ', args));
         using var reader = new StringReader(input);
+        return await RunAsync(reader, args);
+    }
+
+    private async Task<(int Code, string Output)> RunAsync(TextReader input, params string[] args)
+    {
+        var command = AdminCommands.Parse(args) ?? throw new InvalidOperationException("Not a command: " + string.Join(' ', args));
         using var writer = new StringWriter();
-        var code = await AdminCommands.RunAsync(command, _factory.Services, reader, writer);
+        var code = await AdminCommands.RunAsync(command, _factory.Services, input, writer);
         return (code, writer.ToString());
     }
 

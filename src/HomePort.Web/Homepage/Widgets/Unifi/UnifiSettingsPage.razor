@@ -211,7 +211,7 @@ else
                 return;
             }
 
-            var (settings, password, error) = await UnifiRules.ForTestAsync(new SettingsStore(db, Time), Secrets(db), Form(), CancellationToken.None);
+            var (settings, password, error) = await UnifiRules.ForTestAsync(db, new SettingsStore(db, Time), Secrets(db), Form(), CancellationToken.None);
             if (error is not null)
             {
                 Show(false, error.Message);

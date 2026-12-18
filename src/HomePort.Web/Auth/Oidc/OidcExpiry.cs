@@ -19,8 +19,9 @@ internal static class OidcExpiry
         foreach (var preset in OidcPresets.All)
         {
             var provider = settings.GetProvider(preset.Id);
-            if (!provider.Enabled)
+            if (!provider.Enabled || provider.IsPublicClient)
             {
+                // A public client has no secret: a date left over from when it had one isn't a warning.
                 continue;
             }
 

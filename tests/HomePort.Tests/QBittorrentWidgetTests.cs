@@ -4,7 +4,10 @@ using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.QBittorrent;
+using HomePort.Web.Admin;
+using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.QBittorrent;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests;
@@ -340,6 +343,8 @@ public sealed class QBittorrentWidgetTests : IDisposable
         Assert.Contains("data-hp-widget=\"qbittorrent\"", page, StringComparison.Ordinal);
         Assert.Contains("data-hp-interval=\"15000\"", page, StringComparison.Ordinal);
         Assert.Contains("data-hp-percent=\"percent\"", page, StringComparison.Ordinal);
+        // Each torrent's progress bar is named after the torrent for screen readers.
+        Assert.Matches("role=\"progressbar\"[^>]*data-hp-attr=\"[^\"]*aria-label:name[;\"]", page);
         AssertNoSecrets(page);
     }
 
@@ -371,6 +376,24 @@ public sealed class QBittorrentWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task Tightening_the_certificate_check_keeps_the_stored_password()
+    {
+        await SetUpAsync(Settings(s => s.DisableCertCheck = true));
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
+
+        // No check, then the uploaded CA, then the normal check: each one stricter.
+        Assert.True((await QBittorrentAdmin.TestAsync(scope.ServiceProvider, Settings(s => s.UseCustomCertificate = true), SecretStore.Masked, Cancel)).Ok);
+        Assert.Null(await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(s => s.UseCustomCertificate = true), SecretStore.Masked, Cancel));
+        Assert.Null(await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(), SecretStore.Masked, Cancel));
+
+        Assert.Equal(QBittorrentAdmin.ReenterPassword,
+            (await QBittorrentAdmin.SaveAsync(settings, secrets, Settings(s => s.UseCustomCertificate = true), SecretStore.Masked, Cancel))?.Message);
+        Assert.Equal(FakeQBittorrent.Password, await secrets.GetAsync(QBittorrentSettings.PasswordSecret, Cancel));
+    }
+
+    [Fact]
     public async Task The_admin_test_uses_the_form_and_the_stored_password()
     {
         await SetUpAsync();
@@ -382,6 +405,88 @@ public sealed class QBittorrentWidgetTests : IDisposable
         Assert.Equal((true, "Connected. qBittorrent has 8 torrent(s)."), ok);
         Assert.False(refused.Ok);
         Assert.Equal(2, _qbt.Logins);
+    }
+
+    [Fact]
+    public async Task The_saved_settings_and_password_are_read_as_one_snapshot()
+    {
+        await SetUpAsync();
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        Task? save = null;
+
+        var (settings, password) = await SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
+        {
+            var read = await services.GetRequiredService<SettingsStore>().GetAsync<QBittorrentSettings>(QBittorrentSettings.Section, Cancel);
+            // An admin saves another connection and its password between the two reads.
+            save = Task.Run(() => SaveConnectionAsync("http://moved.test", "moved-synthetic-password"), Cancel);
+            await Task.WhenAny(save, Task.Delay(500, Cancel));
+            return (read, await services.GetRequiredService<SecretStore>().GetAsync(QBittorrentSettings.PasswordSecret, Cancel));
+        }, Cancel);
+        await save!;
+        var after = await QBittorrentSource.ReadSavedAsync(services, Cancel);
+
+        Assert.Equal((FakeQBittorrent.BaseUrl, FakeQBittorrent.Password), (settings.Url, password));
+        Assert.Equal(("http://moved.test", "moved-synthetic-password"), (after.Settings.Url, after.Password));
+    }
+
+    [Fact]
+    public async Task Reading_the_settings_is_over_before_qbittorrent_is_called()
+    {
+        await SetUpAsync();
+        // Writing while qBittorrent is answering only works if nothing still holds the database for the read.
+        var writes = 0;
+        _qbt.DuringLogin = async () =>
+        {
+            await SaveConnectionAsync(FakeQBittorrent.BaseUrl, FakeQBittorrent.Password, commandTimeoutSeconds: 2);
+            writes++;
+        };
+        await using var scope = _factory.Services.CreateAsyncScope();
+        using var user = await UserAsync();
+
+        var test = await QBittorrentAdmin.TestAsync(scope.ServiceProvider, Settings(), SecretStore.Masked, Cancel);
+        var card = await GetAsync(user, DataPath);
+
+        Assert.True(test.Ok, test.Message);
+        Assert.Equal(HttpStatusCode.OK, card.Status);
+        Assert.Equal(2, writes);
+    }
+
+    [Fact]
+    public async Task The_login_pause_starts_when_the_refusal_arrives()
+    {
+        var clock = new ManualClock(DateTimeOffset.UnixEpoch);
+        // A slow login: the refusal comes 20 seconds after it was sent.
+        _qbt.DuringLogin = () =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(20));
+            return Task.CompletedTask;
+        };
+        using var sessions = new QBittorrentSessions(clock);
+        using var http = new HttpClient(_qbt, disposeHandler: false) { BaseAddress = new Uri(FakeQBittorrent.BaseUrl + "/") };
+        var client = new QBittorrentClient(http);
+
+        Assert.Equal(QBittorrentOutcome.NoSession, (await sessions.LoadQueueAsync(client, Settings(), "wrong-synthetic-password", Cancel)).Outcome);
+        clock.Advance(QBittorrentSessions.RefusedLoginPause - TimeSpan.FromSeconds(1));
+        Assert.Equal(QBittorrentOutcome.NoSession, (await sessions.LoadQueueAsync(client, Settings(), "wrong-synthetic-password", Cancel)).Outcome);
+        Assert.Equal(1, _qbt.Logins);
+
+        clock.Advance(TimeSpan.FromSeconds(2));
+        await sessions.LoadQueueAsync(client, Settings(), "wrong-synthetic-password", Cancel);
+        Assert.Equal(2, _qbt.Logins);
+    }
+
+    private async Task SaveConnectionAsync(string url, string password, int commandTimeoutSeconds = 30)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        db.Database.SetCommandTimeout(commandTimeoutSeconds);
+        await AdminWrite.RunAsync(db, async () =>
+        {
+            await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(QBittorrentSettings.Section, Settings(s => s.Url = url), Cancel);
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(QBittorrentSettings.PasswordSecret, password, Cancel);
+            return null;
+        }, Cancel);
     }
 
     [Fact]

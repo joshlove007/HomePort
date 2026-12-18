@@ -58,13 +58,13 @@ internal sealed record PlexSource(PlexSettings Settings, PlexClient Client, stri
 
     /// <summary>
     /// Opens the configured server. Throws <see cref="HttpRequestException"/> when it isn't usable (no URL, or the
-    /// token can't be read), which the routes answer like an unreachable server.
+    /// token can't be read), which the routes answer like an unreachable server. Requests get the shared fixed timeout,
+    /// not one derived from a block's refresh interval.
     /// </summary>
-    public static async Task<PlexSource> OpenAsync(IServiceProvider services, PlexSettings settings, int refreshMs, CancellationToken cancellationToken)
+    public static async Task<PlexSource> OpenAsync(IServiceProvider services, PlexSettings settings, CancellationToken cancellationToken)
     {
         var secrets = services.GetRequiredService<SecretStore>();
-        var server = IntegrationServer.Create(settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate,
-            refreshMs >= 1000 ? TimeSpan.FromMilliseconds(refreshMs) : null);
+        var server = IntegrationServer.Create(settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate);
         if (server is null || await secrets.GetAsync(PlexSettings.TokenSecret, cancellationToken) is not { Length: > 0 } token)
         {
             throw new HttpRequestException("Plex isn't set up.");

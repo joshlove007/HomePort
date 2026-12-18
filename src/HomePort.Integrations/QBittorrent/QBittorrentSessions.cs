@@ -113,7 +113,8 @@ public sealed class QBittorrentSessions(TimeProvider time) : IDisposable
             var cookie = await client.LoginAsync(settings.UsesCurrentApi(), settings.Username ?? string.Empty, password ?? string.Empty, cancellationToken);
             if (cookie is null)
             {
-                _refused = new Entry(key, string.Empty, now + RefusedLoginPause);
+                // From when the refusal arrived: a slow login mustn't use up part of the pause.
+                _refused = new Entry(key, string.Empty, time.GetUtcNow() + RefusedLoginPause);
                 return null;
             }
 

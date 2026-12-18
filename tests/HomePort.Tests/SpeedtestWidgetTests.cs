@@ -358,6 +358,60 @@ public sealed class SpeedtestWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task A_viewer_who_leaves_does_not_cancel_the_shared_fetch_for_the_others()
+    {
+        var answer = new TaskCompletionSource();
+        var cancelled = false;
+        _tracker.Delay = async token =>
+        {
+            try
+            {
+                await answer.Task.WaitAsync(token);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+                throw;
+            }
+        };
+        _tracker.Respond = _ => Json(ForkBody(5, 300));
+        var feed = _factory.Services.GetRequiredService<SpeedtestFeed>();
+        var clients = _factory.Services.GetRequiredService<IntegrationClients>();
+        var server = SpeedtestFeed.ServerFor(new SpeedtestSettings { Url = TrackerUrl })!;
+        using var firstViewer = new CancellationTokenSource();
+        using var waiterWhoLeaves = new CancellationTokenSource();
+
+        var first = feed.GetAsync(clients, server, firstViewer.Token);
+        var second = feed.GetAsync(clients, server, Cancel);
+        var third = feed.GetAsync(clients, server, waiterWhoLeaves.Token);
+        await firstViewer.CancelAsync();
+        await waiterWhoLeaves.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => third);
+        answer.SetResult();
+
+        Assert.Equal(SpeedtestOutcome.Ok, (await second).Outcome);
+        Assert.False(cancelled);
+        Assert.Single(_tracker.Requests);
+    }
+
+    [Fact]
+    public async Task A_shared_fetch_that_runs_too_long_is_a_cached_failure()
+    {
+        using var feed = new SpeedtestFeed(new ManualClock(), _factory.Services.GetRequiredService<ILogger<SpeedtestFeed>>()) { FetchTimeout = TimeSpan.FromMilliseconds(200) };
+        _tracker.Delay = token => Task.Delay(Timeout.Infinite, token);
+        var clients = _factory.Services.GetRequiredService<IntegrationClients>();
+        var server = SpeedtestFeed.ServerFor(new SpeedtestSettings { Url = TrackerUrl })!;
+
+        var reading = await feed.GetAsync(clients, server, Cancel);
+        var again = await feed.GetAsync(clients, server, Cancel);
+
+        Assert.Equal(SpeedtestOutcome.Unreachable, reading.Outcome);
+        Assert.Same(reading, again);
+        Assert.Single(_tracker.Requests);
+    }
+
+    [Fact]
     public async Task A_tracker_that_stalls_after_the_headers_times_out_and_frees_the_feed()
     {
         var calls = 0;
@@ -377,13 +431,14 @@ public sealed class SpeedtestWidgetTests : IDisposable
 
         using var factory = new HomePortFactory
         {
-            TestServices = services => services.AddSingleton(provider => new SpeedtestFeed(_clock, provider.GetRequiredService<ILogger<SpeedtestFeed>>())),
+            // A short fetch timeout so the stall ends quickly (the HTTP client's own is 30 seconds).
+            TestServices = services => services.AddSingleton(provider =>
+                new SpeedtestFeed(_clock, provider.GetRequiredService<ILogger<SpeedtestFeed>>()) { FetchTimeout = TimeSpan.FromSeconds(1) }),
         };
         await factory.UpdateAsync(async db =>
         {
             db.HomepageItems.Add(new HomepageItem { Type = "speedtest", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
             await db.SaveChangesAsync();
-            // A 1 second refresh gives the shortest request timeout (1 s).
             await new SettingsStore(db, TimeProvider.System).SaveAsync(SpeedtestWidget.SettingsSection, new SpeedtestSettings { Url = url, RefreshMs = 1000 }, Cancel);
         });
         using var guest = factory.AnonymousClient();
@@ -506,14 +561,22 @@ public sealed class SpeedtestWidgetTests : IDisposable
         public IReadOnlyList<(string Url, string Accept)> Requests => [.. RequestLog];
 
         public Func<HttpRequestMessage, HttpResponseMessage> Respond { get; set; } = _ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+
+        /// <summary>Runs before <see cref="Respond"/>, with the request's cancellation token, for answers that take a while.</summary>
+        public Func<CancellationToken, Task>? Delay { get; set; }
     }
 
     private sealed class FakeTrackerHandler(FakeTracker tracker) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             tracker.RequestLog.Enqueue((request.RequestUri!.ToString(), request.Headers.Accept.ToString()));
-            return Task.FromResult(tracker.Respond(request));
+            if (tracker.Delay is { } delay)
+            {
+                await delay(cancellationToken);
+            }
+
+            return tracker.Respond(request);
         }
     }
 }
