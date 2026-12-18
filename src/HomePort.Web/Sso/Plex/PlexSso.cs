@@ -25,13 +25,21 @@ internal static class PlexSso
     public const string ContinuePath = "/sso/plex/continue";
 
     /// <summary>
-    /// Signed-in hook: sets <c>mpt</c> for the new session when Plex SSO is on and the person linked Plex. When it does,
-    /// a redirect to a HomePort path (the sign-in flows' already-checked return URL) goes through
-    /// <see cref="ContinuePath"/>: otherwise no portal page runs before, say, <c>/plex/web/</c> loads.
+    /// Signed-in hook: sets <c>mpt</c> for the new session when Plex SSO is on and the person linked Plex. A redirect to
+    /// a HomePort path (the sign-in flows' already-checked return URL) then goes through <see cref="ContinuePath"/>,
+    /// whose portal script hands the token to Plex Web before, say, <c>/plex/web/</c> loads. It does the same when the
+    /// browser came with an <c>mpt</c> (an earlier person's): registered before any lookup, so the page's script also
+    /// removes that person's token from storage when this sign-in sets none, or when a lookup fails.
     /// </summary>
     public static async Task OnSignedInAsync(SignInEvent signIn, CancellationToken cancellationToken)
     {
-        if (await SetCookieAsync(signIn.Http, signIn.User.Id, cancellationToken))
+        var hadToken = signIn.Http.Request.Cookies.ContainsKey(TokenCookie);
+        if (hadToken)
+        {
+            RouteRedirectThroughContinue(signIn.Http);
+        }
+
+        if (await SetCookieAsync(signIn.Http, signIn.User.Id, cancellationToken) && !hadToken)
         {
             RouteRedirectThroughContinue(signIn.Http);
         }

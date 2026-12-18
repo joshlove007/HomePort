@@ -361,7 +361,7 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
     }
 
     [Fact]
-    public async Task An_oidc_sign_in_with_a_token_returns_to_a_local_path_through_the_continue_page()
+    public async Task Oidc_sign_ins_that_set_or_replace_a_token_return_to_a_local_path_through_the_continue_page()
     {
         using var test = new OidcTestApp();
         await test.ConfigureAsync();
@@ -378,15 +378,36 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
         }
 
         using var client = test.Client();
-        using var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize?rd=%2Fplex%2Fweb%2F", UriKind.Relative), Ct);
-        var authorizeUrl = start.Headers.Location!;
-        var code = test.Idp.Approve(authorizeUrl);
-        var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
-        using var callback = await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={code}&state={state}", UriKind.Relative), Ct);
+        using var callback = await OidcSignInAsync(test, client);
 
         Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
         Assert.Equal("/sso/plex/continue?rd=%2Fplex%2Fweb%2F", PathOf(callback));
         Assert.Equal(Token, SigninFixture.FindCookie(callback, "mpt")?.Value);
+
+        // Bob, who never linked Plex, signs in on the same browser: Alice's mpt goes, and the continue page's script
+        // removes the token it stored for her before Plex Web loads.
+        var bob = await test.AddUserAsync("bob", GroupLevels.User, "bob@example.test");
+        await test.WithDbAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "sub-bob", UserId = bob.Id, Linked = DateTime.UtcNow });
+            return await db.SaveChangesAsync(Ct);
+        });
+        test.Idp.Claims = FakeIdp.Person("sub-bob", "bob", "bob@example.test");
+        using var switched = await OidcSignInAsync(test, client);
+
+        Assert.Equal(HttpStatusCode.Redirect, switched.StatusCode);
+        Assert.Equal("/sso/plex/continue?rd=%2Fplex%2Fweb%2F", PathOf(switched));
+        Assert.Null(SigninFixture.FindCookie(switched, "mpt"));
+        Assert.Contains(SigninFixture.SetCookies(switched), IsMptDeletion);
+    }
+
+    private static async Task<HttpResponseMessage> OidcSignInAsync(OidcTestApp test, HttpClient client)
+    {
+        using var start = await client.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize?rd=%2Fplex%2Fweb%2F", UriKind.Relative), Ct);
+        var authorizeUrl = start.Headers.Location!;
+        var code = test.Idp.Approve(authorizeUrl);
+        var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
+        return await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={code}&state={state}", UriKind.Relative), Ct);
     }
 
     private static string PathOf(HttpResponseMessage response) =>

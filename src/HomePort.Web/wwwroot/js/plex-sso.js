@@ -14,12 +14,18 @@
         const written = localStorage.getItem(marker);
         if (cookie) {
             const token = decodeURIComponent(cookie.slice(4));
-            localStorage.setItem('myPlexAccessToken', token);
             try {
+                localStorage.setItem('myPlexAccessToken', token);
                 localStorage.setItem(marker, token);
             } catch (error) {
-                // Without the marker it could never be removed again, so don't leave it there at all.
-                localStorage.removeItem('myPlexAccessToken');
+                // A failed replacement (storage full) leaves neither the new token nor one HomePort wrote earlier,
+                // which may be another person's.
+                const current = localStorage.getItem('myPlexAccessToken');
+                if (current === token || (written !== null && current === written)) {
+                    localStorage.removeItem('myPlexAccessToken');
+                }
+
+                localStorage.removeItem(marker);
                 throw error;
             }
         } else if (written !== null) {
