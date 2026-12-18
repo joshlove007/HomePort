@@ -1,3 +1,4 @@
+using System.Data;
 using HomePort.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -6,17 +7,43 @@ namespace HomePort.Web.Auth.Oidc;
 /// <summary>
 /// Finds, links or creates the HomePort user for an SSO identity. Follows docs/spec/auth-and-sso.md §6.2 step 7 with
 /// the hardening from §9 items 7 and 9: once linked, only <c>(provider, issuer, subject)</c> counts, so a renamed
-/// username or email at the identity provider never moves the link; linking by username or email happens only for an
-/// account that has no link to this provider yet, never for admins, and only for accounts HomePort itself vouches for
-/// (<see cref="AutoLinkableSources"/>): an account another provider created, with whatever email that provider claimed,
-/// gains further links only through an explicit link by its signed-in owner. Locked and disabled accounts are refused.
+/// username or email at the identity provider never moves the link. Linking by username or email happens only on an
+/// account's first SSO link of any provider, never for admins, and only for accounts HomePort itself vouches for
+/// (<see cref="AutoLinkableSources"/>): an account that already uses single sign-on, or that another provider created
+/// with whatever email it claimed, gains further links only through an explicit link by its signed-in owner. Locked and
+/// disabled accounts are refused.
 /// </summary>
 internal static class OidcAccounts
 {
     /// <summary>Where an account must come from (<see cref="User.AuthSource"/>) for a first SSO sign-in to link to it automatically.</summary>
     private static readonly string[] AutoLinkableSources = ["local", "ldap", "import"];
 
-    public static async Task<User> FindOrCreateAsync(
+    /// <summary>The provider name directory (LDAP) sign-in uses for its links; those aren't single sign-on links.</summary>
+    private const string DirectoryProvider = "ldap";
+
+    public static Task<User> FindOrCreateAsync(
+        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, CancellationToken cancellationToken) =>
+        InWriteLockAsync(db, () => FindOrCreateLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, now, cancellationToken), cancellationToken);
+
+    /// <summary>Links an identity to a user who is already signed in (how admins turn on SSO for themselves).</summary>
+    public static Task LinkToAsync(HomePortDb db, string providerId, string providerName, OidcIdentity identity, int userId, DateTime now, CancellationToken cancellationToken) =>
+        InWriteLockAsync(db, async () =>
+        {
+            await LinkToLockedAsync(db, providerId, providerName, identity, userId, now, cancellationToken);
+            return true;
+        }, cancellationToken);
+
+    // Serializable makes SQLite start with BEGIN IMMEDIATE, taking the write lock before the first read, so the "not
+    // linked yet" checks and the insert that relies on them can't interleave with another sign-in doing the same.
+    private static async Task<T> InWriteLockAsync<T>(HomePortDb db, Func<Task<T>> work, CancellationToken cancellationToken)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        var result = await work();
+        await transaction.CommitAsync(cancellationToken);
+        return result;
+    }
+
+    private static async Task<User> FindOrCreateLockedAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, CancellationToken cancellationToken)
     {
         var link = await db.ExternalLogins.Include(l => l.User)
@@ -47,11 +74,14 @@ internal static class OidcAccounts
                     $"The matching HomePort account was created by single sign-on with another provider, so it isn't linked to {providerName} automatically. Sign in to it the usual way and link {providerName} from the single sign-on settings.");
             }
 
-            conflictMessage = $"This HomePort account is already linked to a different {providerName} identity. Ask an admin to remove the old link.";
-            if (await db.ExternalLogins.AnyAsync(l => l.UserId == candidate.Id && l.Provider == providerId, cancellationToken))
+            // Only an account's first single sign-on link is made automatically; after that the owner links explicitly.
+            if (await db.ExternalLogins.AnyAsync(l => l.UserId == candidate.Id && l.Provider != DirectoryProvider, cancellationToken))
             {
-                throw new OidcSignInException(conflictMessage);
+                throw new OidcSignInException(
+                    $"The matching HomePort account already uses single sign-on, so it isn't linked to {providerName} automatically. Sign in to it the usual way and link {providerName} from the single sign-on settings.");
             }
+
+            conflictMessage = $"This HomePort account is already linked to a different {providerName} identity. Ask an admin to remove the old link.";
 
             user = candidate;
             CheckCanSignIn(user);
@@ -95,15 +125,14 @@ internal static class OidcAccounts
         }
         catch (DbUpdateException)
         {
-            // Another sign-in won the race: the link and (user, provider) are unique.
+            // The unique indexes on the link and on (user, provider) back up the checks above.
             throw new OidcSignInException(conflictMessage);
         }
 
         return user;
     }
 
-    /// <summary>Links an identity to a user who is already signed in (how admins turn on SSO for themselves).</summary>
-    public static async Task LinkToAsync(HomePortDb db, string providerId, string providerName, OidcIdentity identity, int userId, DateTime now, CancellationToken cancellationToken)
+    private static async Task LinkToLockedAsync(HomePortDb db, string providerId, string providerName, OidcIdentity identity, int userId, DateTime now, CancellationToken cancellationToken)
     {
         var user = await db.Users.FindAsync([userId], cancellationToken) ?? throw new OidcSignInException(OidcErrors.CannotLink);
         CheckCanSignIn(user);

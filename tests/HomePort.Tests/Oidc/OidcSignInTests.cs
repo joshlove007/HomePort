@@ -271,7 +271,7 @@ public sealed class OidcSignInTests : IDisposable
         // Someone else at the provider calling themselves alice can't take over the linked account.
         _test.Idp.Claims = FakeIdp.Person("sub-mallory", "alice", "alice@example.test");
         var html = await FailedSignInAsync();
-        Assert.Contains("already linked to a different", html, StringComparison.Ordinal);
+        Assert.Contains("already uses single sign-on", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -279,12 +279,47 @@ public sealed class OidcSignInTests : IDisposable
     {
         await _test.ConfigureAsync(global: s => s.LinkExistingUsers = false);
         var existing = await _test.AddUserAsync("alice.local", GroupLevels.User, "alice@example.test");
+        _test.Idp.Claims["email_verified"] = true;
         using var client = _test.Client();
 
-        using var response = await _test.SignInAsync(client);
+        using (var off = await _test.SignInAsync(client))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, off.StatusCode);
+            Assert.NotEqual(existing.Id, Assert.Single(_test.SignIns).User.Id);
+        }
 
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        Assert.NotEqual(existing.Id, Assert.Single(_test.SignIns).User.Id);
+        await _test.ConfigureAsync(global: s => s.LinkExistingUsers = true);
+        _test.Idp.Claims = FakeIdp.Person("sub-alice-2", "alice.sso", "alice@example.test");
+        _test.Idp.Claims["email_verified"] = true;
+        using var on = await _test.SignInAsync(client);
+        Assert.Equal(HttpStatusCode.Redirect, on.StatusCode);
+        Assert.Equal(existing.Id, _test.SignIns[^1].User.Id);
+    }
+
+    [Fact]
+    public async Task Only_the_first_single_sign_on_link_is_made_automatically()
+    {
+        await _test.ConfigureAsync();
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test");
+        // A directory link from LDAP sign-in isn't single sign-on and doesn't count.
+        await _test.WithDbAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "ldap", Issuer = "ldap://dc.example.test", Subject = "S-1-5-21-1", UserId = alice.Id, Linked = DateTime.UtcNow });
+            return await db.SaveChangesAsync(Ct);
+        });
+        using var client = _test.Client();
+        using (var first = await _test.SignInAsync(client))
+        {
+            Assert.Equal(alice.Id, Assert.Single(_test.SignIns).User.Id);
+        }
+
+        // Synology names the same person alice too, but the account already has its first link: no second one automatically.
+        await _test.ConfigureAsync("synology");
+        _test.Idp.Claims = new() { ["sub"] = "syno-alice", ["username"] = "alice" };
+        var html = await FailedSignInAsync("synology");
+
+        Assert.Contains("already uses single sign-on", html, StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(l => l.Provider == "synology", Ct)));
     }
 
     [Fact]
@@ -315,10 +350,10 @@ public sealed class OidcSignInTests : IDisposable
     }
 
     /// <summary>Signs in expecting Organizr's failure page: HTML with status 200 and no session.</summary>
-    private async Task<string> FailedSignInAsync()
+    private async Task<string> FailedSignInAsync(string providerId = "keycloak")
     {
         using var client = _test.Client();
-        using var response = await _test.SignInAsync(client);
+        using var response = await _test.SignInAsync(client, providerId);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
         Assert.False(response.Headers.TryGetValues("Set-Cookie", out var cookies) && cookies.Any(c => c.StartsWith("homeport_session=", StringComparison.Ordinal)));

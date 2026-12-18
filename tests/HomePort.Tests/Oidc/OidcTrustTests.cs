@@ -1,6 +1,7 @@
 using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
@@ -270,38 +271,70 @@ public sealed class OidcTrustTests : IDisposable
     }
 
     [Fact]
-    public async Task A_link_that_loses_a_race_fails_readably()
+    public async Task Linking_holds_the_write_lock_from_its_checks_to_its_insert()
+    {
+        await _test.ConfigureAsync();
+        var carol = await _test.AddUserAsync("carol", GroupLevels.User);
+        var identity = new OidcIdentity(FakeIdp.Issuer, "sub-carol", "carol", null, null, [], TrustedUsername: "carol");
+        SqliteException? competitor = null;
+
+        // A second sign-in tries to link the account while this one is between its checks and its save: it has to wait
+        // (and here gives up after a second) instead of slipping in.
+        await using (var db = DbWithInterceptor(async _ =>
+        {
+            await using var other = new SqliteConnection($"Data Source={_test.DatabasePath};Default Timeout=1;Pooling=False");
+            await other.OpenAsync(Ct);
+            await using var insert = other.CreateCommand();
+            insert.CommandText = "INSERT INTO ExternalLogins (Provider, Issuer, Subject, UserId, Linked) VALUES ('synology', 'https://nas.test', 'winner', $user, '2027-01-01 00:00:00')";
+            insert.Parameters.AddWithValue("$user", carol.Id);
+            competitor = await Assert.ThrowsAsync<SqliteException>(() => insert.ExecuteNonQueryAsync(Ct));
+        }))
+        {
+            var user = await OidcAccounts.FindOrCreateAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, DateTime.UtcNow, Ct);
+            Assert.Equal(carol.Id, user.Id);
+        }
+
+        Assert.Equal(5, competitor!.SqliteErrorCode); // SQLITE_BUSY
+        Assert.Equal(["keycloak"], await _test.WithDbAsync(db => db.ExternalLogins.Where(l => l.UserId == carol.Id).Select(l => l.Provider).ToListAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task A_link_the_unique_indexes_refuse_fails_readably()
     {
         await _test.ConfigureAsync();
         var carol = await _test.AddUserAsync("carol", GroupLevels.User);
         var dave = await _test.AddUserAsync("dave", GroupLevels.User);
         var identity = new OidcIdentity(FakeIdp.Issuer, "sub-carol", "carol", null, null, [], TrustedUsername: "carol");
 
-        // Another sign-in attaches a keycloak identity to the account between HomePort's check and its save.
-        await using (var db = RacingDb(carol.Id))
+        // A competing link appears right before the save (inside the same transaction, which only the database's unique
+        // (user, provider) index can then catch).
+        await using (var db = DbWithInterceptor(context => InsertCompetingLinkAsync(context, carol.Id)))
         {
             var error = await Assert.ThrowsAsync<OidcSignInException>(() =>
                 OidcAccounts.FindOrCreateAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, DateTime.UtcNow, Ct));
             Assert.Contains("already linked to a different Keycloak identity", error.Message, StringComparison.Ordinal);
         }
 
-        await using (var db = RacingDb(dave.Id))
+        await using (var db = DbWithInterceptor(context => InsertCompetingLinkAsync(context, dave.Id)))
         {
             var error = await Assert.ThrowsAsync<OidcSignInException>(() =>
                 OidcAccounts.LinkToAsync(db, "keycloak", "Keycloak", identity with { Subject = "sub-dave" }, dave.Id, DateTime.UtcNow, Ct));
             Assert.Contains("already linked to a different Keycloak identity", error.Message, StringComparison.Ordinal);
         }
 
-        Assert.Equal(1, await _test.WithDbAsync(db => db.ExternalLogins.CountAsync(l => l.UserId == carol.Id, Ct)));
-        Assert.Equal(1, await _test.WithDbAsync(db => db.ExternalLogins.CountAsync(l => l.UserId == dave.Id, Ct)));
+        // Both attempts rolled back, competing rows included.
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
     }
 
-    private HomePortDb RacingDb(int userId) =>
-        new(new DbContextOptionsBuilder<HomePortDb>()
-            .UseSqlite($"Data Source={_test.DatabasePath}")
-            .AddInterceptors(new RacingLinkInterceptor(_test, userId))
-            .Options);
+    private static Task<int> InsertCompetingLinkAsync(DbContext context, int userId) =>
+        context.Database.ExecuteSqlAsync(
+            $"INSERT INTO ExternalLogins (Provider, Issuer, Subject, UserId, Linked) VALUES ('keycloak', {FakeIdp.Issuer}, {"winner-" + userId}, {userId}, '2027-01-01 00:00:00')", Ct);
 
+    private HomePortDb DbWithInterceptor(Func<DbContext, Task> beforeFirstSave) =>
+        new(new DbContextOptionsBuilder<HomePortDb>()
+            .UseSqlite($"Data Source={_test.DatabasePath};Pooling=False")
+            .AddInterceptors(new BeforeFirstSaveInterceptor(beforeFirstSave))
+            .Options);
     /// <summary>Deletes the account the last sign-in created, so its copy of a shared email doesn't make the next match ambiguous.</summary>
     private Task<int> ForgetLastSignInAsync()
     {
@@ -322,21 +355,17 @@ public sealed class OidcTrustTests : IDisposable
         return await response.Content.ReadAsStringAsync(Ct);
     }
 
-    /// <summary>Saves a competing link for the user the first time the context saves, as a concurrent sign-in would.</summary>
-    private sealed class RacingLinkInterceptor(OidcTestApp test, int userId) : SaveChangesInterceptor
+    /// <summary>Runs something the first time the context saves, between HomePort's checks and its insert.</summary>
+    private sealed class BeforeFirstSaveInterceptor(Func<DbContext, Task> action) : SaveChangesInterceptor
     {
-        private bool _raced;
+        private bool _done;
 
         public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
-            if (!_raced)
+            if (!_done)
             {
-                _raced = true;
-                await test.WithDbAsync(async db =>
-                {
-                    db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = $"winner-{userId}", UserId = userId, Linked = DateTime.UtcNow });
-                    return await db.SaveChangesAsync(cancellationToken);
-                });
+                _done = true;
+                await action(eventData.Context!);
             }
 
             return result;
