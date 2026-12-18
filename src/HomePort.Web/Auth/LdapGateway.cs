@@ -42,14 +42,20 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
 
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
 
-    /// <summary>Binds as <paramref name="name"/> (anonymously when empty) and, if asked, reads one person's attributes.</summary>
+    /// <summary>
+    /// Binds as <paramref name="name"/> (anonymously when empty) and, if asked, reads one person's attributes. The
+    /// library's calls block and can't be interrupted, so they run on a worker that owns the connection; cancelling stops
+    /// the wait at once (an <see cref="OperationCanceledException"/>), while the worker finishes on its own and only then
+    /// closes its connection. It tries no further servers once cancelled.
+    /// </summary>
     public virtual Task<LdapBindResult> BindAsync(LdapSettings settings, string name, string password, LdapLookup? lookup, CancellationToken cancellationToken) =>
-        Task.Run(() => Bind(settings, name, password, lookup), cancellationToken);
+        Task.Run(() => Bind(settings, name, password, lookup, cancellationToken), cancellationToken).WaitAsync(cancellationToken);
 
     /// <summary>True where an admin can turn the certificate check off (<see cref="LdapSettings.VerifyCertificate"/>).</summary>
     public static bool CanSkipCertificateCheck => OperatingSystem.IsWindows();
 
-    private LdapBindResult Bind(LdapSettings settings, string name, string password, LdapLookup? lookup)
+    /// <summary>The blocking work behind <see cref="BindAsync"/>, on its worker thread. Virtual for tests of the wait.</summary>
+    internal virtual LdapBindResult Bind(LdapSettings settings, string name, string password, LdapLookup? lookup, CancellationToken cancellationToken)
     {
         var (hosts, port, useSsl) = settings.Endpoints();
         if (hosts.Length == 0)
@@ -76,7 +82,7 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
         foreach (var host in hosts)
         {
             result = BindTo(host, port, useSsl, settings, trust, name, password, lookup);
-            if (result.Status != LdapBindStatus.Unreachable)
+            if (result.Status != LdapBindStatus.Unreachable || cancellationToken.IsCancellationRequested)
             {
                 break;
             }
