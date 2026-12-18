@@ -12,9 +12,9 @@ namespace HomePort.Tests.Avatars;
 /// <summary>HomePort with a fake directory and a stub for outgoing picture downloads, shared by one test class.</summary>
 public sealed class AvatarFixture : IDisposable
 {
-    public static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
-    public static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 5, 6, 7, 8];
-    public static readonly byte[] OtherJpeg = [0xFF, 0xD8, 0xFF, 0xE0, 9, 9, 9, 9];
+    public static readonly byte[] Png = TestImages.Png;
+    public static readonly byte[] Jpeg = TestImages.Jpeg;
+    public static readonly byte[] OtherJpeg = TestImages.OtherJpeg;
 
     public AvatarFixture()
     {
@@ -348,11 +348,15 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
     public async Task A_directory_photo_that_is_not_an_image_is_ignored()
     {
         var user = await _fixture.AddUserAsync("bad.photo");
+        var cut = await _fixture.AddUserAsync("cut.photo");
         _fixture.Ldap.People["bad.photo"] = new LdapPerson(null, null, "not a picture"u8.ToArray());
+        _fixture.Ldap.People["cut.photo"] = new LdapPerson(null, null, AvatarFixture.Png[..^12]);
 
         await _fixture.SignedInAsync(user, PasswordSignIn.LdapMethod);
+        await _fixture.SignedInAsync(cut, PasswordSignIn.LdapMethod);
 
         Assert.Null(await _fixture.ImageOfAsync(user.Id));
+        Assert.Null(await _fixture.ImageOfAsync(cut.Id));
     }
 
     [Fact]

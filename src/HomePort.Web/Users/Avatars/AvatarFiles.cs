@@ -23,9 +23,9 @@ internal sealed class AvatarFiles(HomePortOptions options, IWebHostEnvironment e
 
     public string Folder => Path.Combine(options.ResolvedDataPath, "images", "avatars");
 
-    /// <summary>The file extension for a JPEG, PNG, GIF or WebP image (checked from its bytes), or null for anything else.</summary>
+    /// <summary>The file extension for a complete, well-formed JPEG, PNG, GIF or WebP image (checked from its bytes, see <see cref="ImageCheck"/>), or null for anything else.</summary>
     public static string? Sniff(ReadOnlySpan<byte> bytes) =>
-        bytes.Length is > 0 and <= MaxBytes && IconFiles.Sniff(bytes) is { } extension && extension != ".ico" ? extension : null;
+        bytes.Length is > 0 and <= MaxBytes && IconFiles.Sniff(bytes) is { } extension && extension != ".ico" && ImageCheck.IsWellFormed(bytes, extension) ? extension : null;
 
     /// <summary>A short cache buster that changes with the picture's bytes.</summary>
     public static string Version(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes))[..8];

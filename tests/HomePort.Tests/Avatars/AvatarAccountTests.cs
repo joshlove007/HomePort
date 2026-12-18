@@ -52,9 +52,11 @@ public sealed partial class AvatarAccountTests : IClassFixture<AvatarFixture>
         AvatarFixture.Png.CopyTo(big, 0);
 
         using var notImage = await UploadAsync(client, "<svg onload=alert(1)></svg>"u8.ToArray());
+        using var cutShort = await UploadAsync(client, AvatarFixture.Jpeg[..^2]);
         using var tooBig = await UploadAsync(client, big);
 
         Assert.Equal("/account/picture?result=not-image", notImage.Headers.Location?.OriginalString);
+        Assert.Equal("/account/picture?result=not-image", cutShort.Headers.Location?.OriginalString);
         Assert.Equal("/account/picture?result=too-big", tooBig.Headers.Location?.OriginalString);
         Assert.Null(await _fixture.ImageOfAsync(user.Id));
     }
