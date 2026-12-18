@@ -39,12 +39,13 @@ internal static class SessionActions
     /// <summary>Someone ends all of their sessions but the one they're using. Returns how many ended.</summary>
     public static async Task<(int Count, AdminError? Error)> RevokeOwnOthersAsync(HomePortDb db, CurrentUser caller, TimeProvider time, CancellationToken cancellationToken)
     {
-        if (await SessionConsole.ResolveOwnerAsync(db, caller, time.GetUtcNow().UtcDateTime, cancellationToken) is not { } owner)
+        var now = time.GetUtcNow().UtcDateTime;
+        if (await SessionConsole.ResolveOwnerAsync(db, caller, now, cancellationToken) is not { } owner)
         {
             return (0, AdminError.NotAuthorized);
         }
 
-        var count = await SessionConsole.RevokeOthersAsync(db, owner.UserId, caller.SessionId!, cancellationToken);
+        var count = await SessionConsole.RevokeOthersAsync(db, owner.UserId, caller.SessionId!, now, cancellationToken);
         AdminAudit.Add(db, caller with { Username = owner.Username }, time, "session.revoke-others", $"{count} session(s)");
         await db.SaveChangesAsync(cancellationToken);
         return (count, null);
@@ -91,7 +92,7 @@ internal static class SessionActions
             return error;
         }
 
-        var count = await UserRules.RevokeSessionsAsync(db, target.Id, cancellationToken);
+        var count = await UserRules.RevokeSessionsAsync(db, target.Id, time.GetUtcNow().UtcDateTime, cancellationToken);
         AdminAudit.Add(db, caller, time, "user.signout-all", $"{AdminAudit.Describe("User", target.Id, target.Username)}: {count} session(s)");
         await db.SaveChangesAsync(cancellationToken);
         return null;

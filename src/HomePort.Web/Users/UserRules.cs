@@ -219,14 +219,15 @@ internal static class UserRules
     }
 
     /// <summary>
-    /// "Sign out everywhere": revokes every active session of the user, except <paramref name="keepSessionId"/>, and
-    /// rotates the user's security stamp so pending two-factor challenges end too. Returns how many sessions.
+    /// "Sign out everywhere": revokes every active session of the user (not revoked, not expired at <paramref name="now"/>),
+    /// except <paramref name="keepSessionId"/>, and rotates the user's security stamp so pending two-factor challenges end
+    /// too. Returns how many sessions.
     /// </summary>
-    public static async Task<int> RevokeSessionsAsync(HomePortDb db, int userId, CancellationToken cancellationToken, string? keepSessionId = null)
+    public static async Task<int> RevokeSessionsAsync(HomePortDb db, int userId, DateTime now, CancellationToken cancellationToken, string? keepSessionId = null)
     {
         var stamp = User.NewSecurityStamp();
         await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, stamp), cancellationToken);
-        return await db.Sessions.Where(s => s.UserId == userId && !s.Revoked && s.Id != keepSessionId)
+        return await db.Sessions.Where(s => s.UserId == userId && !s.Revoked && s.Expires > now && s.Id != keepSessionId)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
     }
 
@@ -234,8 +235,8 @@ internal static class UserRules
     /// After a password change every other session of the user ends: all of them when someone else set it, all but the
     /// caller's current one when the user changed their own.
     /// </summary>
-    public static Task<int> RevokeSessionsAfterPasswordChangeAsync(HomePortDb db, CurrentUser caller, int userId, CancellationToken cancellationToken) =>
-        RevokeSessionsAsync(db, userId, cancellationToken, caller.Id == userId ? caller.SessionId : null);
+    public static Task<int> RevokeSessionsAfterPasswordChangeAsync(HomePortDb db, CurrentUser caller, int userId, DateTime now, CancellationToken cancellationToken) =>
+        RevokeSessionsAsync(db, userId, now, cancellationToken, caller.Id == userId ? caller.SessionId : null);
 
     /// <summary>ASP.NET Core Identity's PBKDF2 format, what HomePort's own sign-in verifies.</summary>
     public static string HashPassword(User user, string password) => Hasher.HashPassword(user, password);

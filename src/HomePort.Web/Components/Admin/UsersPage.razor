@@ -263,7 +263,7 @@
         user.RotateSecurityStamp();
         AdminAudit.Add(db, caller, Time, "user.password-reset", AdminAudit.Describe("User", user.Id, user.Username));
         await db.SaveChangesAsync();
-        await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, CancellationToken.None);
+        await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
 
         return null;
     }, "Password set");

@@ -76,8 +76,8 @@ internal static class SessionConsole
     }
 
     /// <summary>Ends every session of the user but <paramref name="keepSessionId"/> ("sign out all other sessions").</summary>
-    public static Task<int> RevokeOthersAsync(HomePortDb db, int userId, string keepSessionId, CancellationToken cancellationToken) =>
-        UserRules.RevokeSessionsAsync(db, userId, cancellationToken, keepSessionId);
+    public static Task<int> RevokeOthersAsync(HomePortDb db, int userId, string keepSessionId, DateTime now, CancellationToken cancellationToken) =>
+        UserRules.RevokeSessionsAsync(db, userId, now, cancellationToken, keepSessionId);
 
     /// <summary>
     /// Who may end another person's sessions from the admin pages: an Admin anyone's; a Co-Admin only those of people

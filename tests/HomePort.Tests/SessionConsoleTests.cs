@@ -97,6 +97,7 @@ public sealed partial class SessionConsoleTests : IClassFixture<HomePortFactory>
         using var client = await SignInAsync(user, "203.0.113.20", FirefoxOnWindows);
         using var second = await SignInAsync(user, "203.0.113.21", SafariOnIPhone);
         using var third = await SignInAsync(user, "203.0.113.22", SafariOnIPhone);
+        await AddExpiredSessionAsync(user, "expired-others");
         var html = await client.GetStringAsync(SessionsPage, Ct);
 
         using var response = await SigninFixture.PostFormAsync(client, "203.0.113.20", SessionsPage, html, "session-others");
@@ -106,6 +107,7 @@ public sealed partial class SessionConsoleTests : IClassFixture<HomePortFactory>
         Assert.Equal(HttpStatusCode.Redirect, (await third.GetAsync(SessionsPage, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(SessionsPage, Ct)).StatusCode);
         Assert.Equal("2 session(s)", Assert.Single(await AuditAsync(user.Id, "session.revoke-others")).Detail);
+        await _factory.UpdateAsync(async db => Assert.False((await db.Sessions.SingleAsync(s => s.Id == "expired-others", Ct)).Revoked));
     }
 
     [Fact]
@@ -232,6 +234,7 @@ public sealed partial class SessionConsoleTests : IClassFixture<HomePortFactory>
         using var coAdminClient = await SignInAsync(coAdmin, "203.0.113.80", FirefoxOnWindows);
         using var protectedClient = await SignInAsync(otherCoAdmin, "203.0.113.81", FirefoxOnWindows);
         using var userClient = await SignInAsync(user, "203.0.113.82", FirefoxOnWindows);
+        await AddExpiredSessionAsync(user, "expired-everywhere");
 
         Assert.NotNull(await AsStaffAsync(coAdmin, (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, otherCoAdmin.Id, TimeProvider.System, Ct)));
         Assert.NotNull(await AsStaffAsync(coAdmin, (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, coAdmin.Id, TimeProvider.System, Ct)));
@@ -286,6 +289,20 @@ public sealed partial class SessionConsoleTests : IClassFixture<HomePortFactory>
         response.EnsureSuccessStatusCode();
         return client;
     }
+
+    // A session that ran out on its own: nothing to sign out, so it is neither revoked nor counted.
+    private Task AddExpiredSessionAsync(User user, string id) => _factory.UpdateAsync(async db =>
+    {
+        db.Sessions.Add(new Session
+        {
+            Id = id,
+            UserId = user.Id,
+            Created = DateTime.UtcNow.AddDays(-2),
+            LastSeen = DateTime.UtcNow.AddDays(-2),
+            Expires = DateTime.UtcNow.AddDays(-1),
+        });
+        await db.SaveChangesAsync(Ct);
+    });
 
     private async Task<List<string>> SessionIdsAsync(User user)
     {
