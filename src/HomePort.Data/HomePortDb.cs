@@ -35,6 +35,10 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<SpeedtestResult> SpeedtestResults => Set<SpeedtestResult>();
 
+    public DbSet<GatedApp> GatedApps => Set<GatedApp>();
+
+    public DbSet<GateHandshakeCode> GateHandshakeCodes => Set<GateHandshakeCode>();
+
     /// <summary>
     /// Call after changing users or sessions with <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> in a way that can end or
     /// narrow access (revoking sessions, for example), so caches of access decisions drop what they read. Tracked changes
@@ -107,6 +111,14 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         modelBuilder.Entity<AuditEntry>().HasIndex(a => a.Time);
 
         modelBuilder.Entity<SpeedtestResult>().HasIndex(r => r.UserId);
+
+        modelBuilder.Entity<GatedApp>(app =>
+        {
+            app.HasIndex(a => a.Host).IsUnique();
+            app.Property(a => a.Mode).HasConversion<string>().HasMaxLength(10);
+        });
+
+        modelBuilder.Entity<GateHandshakeCode>().HasIndex(c => c.Expires);
     }
 
     /// <summary>The groups every install starts with, at Organizr's levels.</summary>

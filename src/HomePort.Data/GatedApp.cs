@@ -1,0 +1,94 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace HomePort.Data;
+
+/// <summary>How the built-in gate decides who may open a <see cref="GatedApp"/>.</summary>
+public enum GateMode
+{
+    /// <summary>Everything needs a signed-in user at or below the app's group (or on its allow lists).</summary>
+    Gate,
+
+    /// <summary>Clients on a LAN network pass without signing in; everyone else as in <see cref="Gate"/>.</summary>
+    Lan,
+
+    /// <summary>Only the listed path prefixes need sign-in; the rest of the app is open.</summary>
+    Paths,
+}
+
+/// <summary>
+/// A host the built-in gate proxies to a backend app (Gate/Proxy). Edited on Admin > Gate; only used while the
+/// <c>gate.proxyEnabled</c> setting is on.
+/// </summary>
+public sealed class GatedApp
+{
+    public int Id { get; set; }
+
+    /// <summary>The public host name, lower case without a trailing dot (<c>sonarr.example.com</c>). Unique.</summary>
+    [MaxLength(253)]
+    public required string Host { get; set; }
+
+    /// <summary>Where requests go, an http(s) URL such as <c>http://192.168.1.10:8989</c>.</summary>
+    [MaxLength(2000)]
+    public required string BackendUrl { get; set; }
+
+    /// <summary>Allows a loopback or link-local backend (HomePort's own container, for example), which is refused otherwise.</summary>
+    public bool AllowLocalBackend { get; set; }
+
+    /// <summary>Accepts any TLS certificate from an https backend (a NAS with a self-signed certificate).</summary>
+    public bool AcceptAnyCertificate { get; set; }
+
+    public GateMode Mode { get; set; } = GateMode.Gate;
+
+    /// <summary>The highest group allowed (0 Admin ... 998 anyone signed in).</summary>
+    public int MinGroupId { get; set; } = GroupLevels.User;
+
+    /// <summary>Users allowed even when their group is above <see cref="MinGroupId"/>.</summary>
+    public List<int> AllowedUserIds { get; set; } = [];
+
+    /// <summary>Groups allowed even when they are above <see cref="MinGroupId"/>.</summary>
+    public List<int> AllowedGroupIds { get; set; } = [];
+
+    /// <summary>LAN networks for <see cref="GateMode.Lan"/> (CIDR). Empty means the gate's global LAN list.</summary>
+    public List<string> LanCidrs { get; set; } = [];
+
+    /// <summary>Path prefixes that need sign-in in <see cref="GateMode.Paths"/>, such as <c>/admin</c>.</summary>
+    public List<string> PathPrefixes { get; set; } = [];
+
+    /// <summary>Sends the public host name to the backend instead of the backend's own.</summary>
+    public bool PreserveHost { get; set; } = true;
+
+    /// <summary>Passes HomePort's own cookies (session, compat, SSO) to the backend. Off unless the app needs them.</summary>
+    public bool PassPortalCookies { get; set; }
+
+    /// <summary>Uses a cookie of the app's own host, set through a redirect handshake, instead of the shared portal session.</summary>
+    public bool HostOnlyCookie { get; set; }
+
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Shows a maintenance page (503) instead of proxying.</summary>
+    public bool Maintenance { get; set; }
+
+    [MaxLength(500)]
+    public string? MaintenanceMessage { get; set; }
+}
+
+/// <summary>
+/// A one-time code of the gate's host-only cookie handshake: issued by HomePort to a signed-in session, redeemed once on
+/// the app's host within a minute. The code itself never carries the session id.
+/// </summary>
+public sealed class GateHandshakeCode
+{
+    /// <summary>Random, URL-safe.</summary>
+    [Key]
+    [MaxLength(64)]
+    public required string Id { get; set; }
+
+    public int AppId { get; set; }
+
+    [MaxLength(64)]
+    public required string SessionId { get; set; }
+
+    public DateTime Expires { get; set; }
+
+    public bool Used { get; set; }
+}
