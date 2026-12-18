@@ -4,6 +4,7 @@ using HomePort.Data;
 using HomePort.Web.Sso;
 using HomePort.Web.Sso.Jellyfin;
 using HomePort.Web.Sso.Seerr;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Sso;
@@ -57,6 +58,16 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
         using var refused = await coAdmin.GetAsync(new Uri(PluginPath, UriKind.Relative), Ct);
         Assert.Equal(HttpStatusCode.InternalServerError, refused.StatusCode);
         Assert.Equal("Jellyfin did not accept the API key (401)", (await EnvelopeAsync(refused)).GetProperty("message").GetString());
+
+        // Something that isn't Jellyfin answering 200 with a web page.
+        _app.Jellyfin.On("GET /Plugins", _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>login</html>", System.Text.Encoding.UTF8, "text/html") });
+        using var unreadable = await coAdmin.GetAsync(new Uri(PluginPath, UriKind.Relative), Ct);
+        var unreadableEnvelope = await EnvelopeAsync(unreadable);
+        Assert.Equal(HttpStatusCode.InternalServerError, unreadable.StatusCode);
+        Assert.Equal("error", unreadableEnvelope.GetProperty("result").GetString());
+        Assert.Equal("Jellyfin's list of plugins couldn't be read", unreadableEnvelope.GetProperty("message").GetString());
+        var direct = await _app.WithScopeAsync(services => JellyfinPlugin.StatusAsync(services, Ct));
+        Assert.Equal(StatusCodes.Status500InternalServerError, direct.Status);
     }
 
     [Fact]

@@ -73,13 +73,13 @@ Quick Connect approval with the Jellyfin API key for the matched Jellyfin user. 
 | `organizr_token_<uuid>` | nginx gate (via forward-auth), any app calling `/api/v2/auth` | Name, parent-domain scope, JWT validity of imported sessions. |
 | `jellyfin_credentials` | Jellyfin web (plugin/bridge or same-origin portal) | §B. |
 | `user-<UserId>-<ServerId>` | Portal page -> localStorage for same-origin Jellyfin | JSON of Jellyfin `User`. |
-| `connect.sid` | Overseerr/Seerr on its own subdomain | Exact session value returned by Seerr (URL-decoded, then re-encoded on set), parent domain, not HttpOnly. |
+| `connect.sid` | Overseerr/Seerr on its own subdomain | Exact session value returned by Seerr (URL-decoded, then re-encoded on set), parent domain. Organizr makes it script-readable; HomePort sets it HttpOnly (auth-and-sso.md §9 item 12). |
 | `mpt` | Portal page -> localStorage `myPlexAccessToken` (Plex Web same-origin) | Plex token. |
 | `Auth`, `tautulli_token_<uuid>`, `petio_jwt`, `komga_token` | Ombi, Tautulli, Petio, Komga (Later) | As in auth-and-sso.md §4.2. |
 | localStorage `myPlexAccessToken`, `id_token`, `jellyfin_credentials`, `komga_token`, `user-*` | Apps served under the portal origin | Written by the portal page from `/launch` `sso`; removed when the cookie disappears (stale `user-*` keys removed). |
 
 All of these must be (a) set on the parent domain **and** the portal host, (b) deleted on logout
-(see api/auth.md logout list), (c) script-readable except the session cookie.
+(see api/auth.md logout list), (c) script-readable except the session cookie (and, in HomePort, `connect.sid`, see auth-and-sso.md §9 item 12).
 
 ## D. Importer checklist
 

@@ -167,6 +167,11 @@ else
                 Snackbar.Add(SsoAdmin.NotAllowed, Severity.Error);
             }
         }
+        catch (Exception exception) when (SsoAdmin.IsAppFailure(exception, CancellationToken.None))
+        {
+            // The actions answer most failures themselves; anything left over is shown, never thrown at the page.
+            Snackbar.Add(SsoAdmin.Describe("Jellyfin", exception), Severity.Error);
+        }
         finally
         {
             _busy = false;

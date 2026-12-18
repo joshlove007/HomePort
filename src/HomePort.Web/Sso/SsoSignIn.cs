@@ -9,7 +9,8 @@ namespace HomePort.Web.Sso;
 /// <summary>
 /// The sign-in hooks for single sign-on into Jellyfin and Seerr (docs/spec/auth-and-sso.md §7). After a sign-in each
 /// enabled app gets its share of 60 seconds; whatever goes wrong is logged and never fails the sign-in. Before a sign-out
-/// the cookies are deleted again (the apps' own sessions stay, as in Organizr).
+/// the cookies are deleted again (the apps' own sessions stay, as in Organizr), and <see cref="ClearStaleCookiesAsync"/>
+/// deletes them from browsers whose HomePort session ended some other way.
 /// </summary>
 internal static partial class SsoSignIn
 {
@@ -33,15 +34,45 @@ internal static partial class SsoSignIn
         }
 
         var budget = TotalBudget / enabled;
+        // Whatever an earlier sign-in in this browser left must not outlive this one, also when this one skips or fails.
         if (jellyfin.Enabled)
         {
+            SsoCookies.DeleteIfPresent(http, JellyfinSso.CredentialsCookie);
             await RunAsync(signIn, "Jellyfin", budget, token => JellyfinSso.SignInAsync(signIn, jellyfin, token), cancellationToken);
         }
 
         if (seerr.Enabled)
         {
+            SsoCookies.DeleteIfPresent(http, SeerrSso.SessionCookie);
             await RunAsync(signIn, "Seerr", budget, token => SeerrSso.SignInAsync(signIn, seerr, jellyfin, token), cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// Middleware: deletes <c>jellyfin_credentials</c> and <c>connect.sid</c> from a browser that has no valid HomePort
+    /// session (it ended without a sign-out: expired, revoked, the account blocked) or whose feature is off, so a session
+    /// handed to Jellyfin or Seerr never outlives the HomePort one. Settings are only read when such a cookie arrives.
+    /// </summary>
+    public static async Task ClearStaleCookiesAsync(HttpContext http, RequestDelegate next)
+    {
+        var hasJellyfin = http.Request.Cookies.ContainsKey(JellyfinSso.CredentialsCookie);
+        var hasSeerr = http.Request.Cookies.ContainsKey(SeerrSso.SessionCookie);
+        if (hasJellyfin || hasSeerr)
+        {
+            var mayKeep = CurrentUser.From(http).IsSignedIn && SsoCookies.CanSet(http);
+            var store = http.RequestServices.GetRequiredService<SettingsStore>();
+            if (hasJellyfin && !(mayKeep && (await store.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, http.RequestAborted)).Enabled))
+            {
+                SsoCookies.DeleteIfPresent(http, JellyfinSso.CredentialsCookie);
+            }
+
+            if (hasSeerr && !(mayKeep && (await store.GetAsync<SeerrSsoSettings>(SeerrSsoSettings.Section, http.RequestAborted)).Enabled))
+            {
+                SsoCookies.DeleteIfPresent(http, SeerrSso.SessionCookie);
+            }
+        }
+
+        await next(http);
     }
 
     public static async Task SigningOutAsync(HttpContext http, User? user, CancellationToken cancellationToken)
@@ -52,18 +83,23 @@ internal static partial class SsoSignIn
         var seerrEnabled = canSet && (await store.GetAsync<SeerrSsoSettings>(SeerrSsoSettings.Section, cancellationToken)).Enabled;
 
         // Also when the feature was turned off since: the browser still holds what an earlier sign-in set.
-        if (jellyfinEnabled || http.Request.Cookies.ContainsKey(JellyfinSso.CredentialsCookie))
-        {
-            SsoCookies.Delete(http, JellyfinSso.CredentialsCookie);
-        }
-
-        if (seerrEnabled || http.Request.Cookies.ContainsKey(SeerrSso.SessionCookie))
-        {
-            SsoCookies.Delete(http, SeerrSso.SessionCookie);
-        }
+        ClearOnSignOut(http, JellyfinSso.CredentialsCookie, jellyfinEnabled);
+        ClearOnSignOut(http, SeerrSso.SessionCookie, seerrEnabled);
 
         // Organizr also set user-<JellyfinUserId>-<ServerId> for same-origin setups; clear any it left behind.
         foreach (var name in http.Request.Cookies.Keys.Where(IsJellyfinUserCookie).Take(20).ToList())
+        {
+            SsoCookies.Delete(http, name);
+        }
+    }
+
+    private static void ClearOnSignOut(HttpContext http, string name, bool enabled)
+    {
+        if (http.Request.Cookies.ContainsKey(name))
+        {
+            SsoCookies.DeleteIfPresent(http, name);
+        }
+        else if (enabled)
         {
             SsoCookies.Delete(http, name);
         }

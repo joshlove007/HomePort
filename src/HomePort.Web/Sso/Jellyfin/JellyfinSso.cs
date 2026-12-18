@@ -79,7 +79,8 @@ internal static class JellyfinSso
             throw new IntegrationException(JellyfinClient.App, "the sign-in", null);
         }
 
-        await SsoCookies.SetAsync(http, CredentialsCookie, CredentialsJson(settings.BrowserUrl!, result), cancellationToken);
+        // Script-readable: the plugin reads it with document.cookie on Jellyfin's subdomain.
+        await SsoCookies.SetAsync(http, CredentialsCookie, CredentialsJson(settings.BrowserUrl!, result), scriptReadable: true, cancellationToken);
         return how;
     }
 

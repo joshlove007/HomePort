@@ -16,4 +16,7 @@ internal static class SsoSetup
         hooks.OnSignedIn(SsoSignIn.SignedInAsync);
         hooks.OnSigningOut(SsoSignIn.SigningOutAsync);
     }
+
+    /// <summary>After authentication: clears SSO cookies a browser keeps after its HomePort session ended.</summary>
+    public static void UseHomePortSso(this WebApplication app) => app.Use(SsoSignIn.ClearStaleCookiesAsync);
 }

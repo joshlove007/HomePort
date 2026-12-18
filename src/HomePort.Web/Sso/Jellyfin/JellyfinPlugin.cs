@@ -43,9 +43,11 @@ internal static class JellyfinPlugin
         {
             plugins = await client.GetPluginsAsync(admin, cancellationToken);
         }
-        catch (IntegrationException exception) when (exception.Status is { } status)
+        catch (IntegrationException exception)
         {
-            return new Result(StatusCodes.Status500InternalServerError, $"Jellyfin did not accept the API key ({status})");
+            return new Result(
+                StatusCodes.Status500InternalServerError,
+                exception.Status is { } status ? $"Jellyfin did not accept the API key ({status})" : "Jellyfin's list of plugins couldn't be read");
         }
         catch (Exception exception) when (IsTransport(exception, cancellationToken))
         {

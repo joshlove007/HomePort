@@ -6,6 +6,7 @@ using HomePort.Web.Sso;
 using HomePort.Web.Sso.Jellyfin;
 using HomePort.Web.Sso.Seerr;
 using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Sso;
@@ -33,6 +34,13 @@ public sealed class SsoSignInTests : IClassFixture<SsoFixture>
         [.. setCookies.Where(c => c.StartsWith(name + "=", StringComparison.Ordinal))];
 
     private static string ValueOf(string setCookie) => setCookie.Split(';')[0].Split('=', 2)[1];
+
+    private static DateTimeOffset ExpiresOf(string setCookie) =>
+        DateTimeOffset.Parse(
+            setCookie.Split(';').Select(p => p.Trim()).Single(p => p.StartsWith("expires=", StringComparison.Ordinal))["expires=".Length..],
+            System.Globalization.CultureInfo.InvariantCulture);
+
+    private static bool IsDeletion(string setCookie) => setCookie.Contains("expires=Thu, 01 Jan 1970", StringComparison.Ordinal);
 
     private static async Task<HttpResponseMessage> PasswordSignInAsync(HttpClient browser, string username, string password, string? ip = null) =>
         await SigninFixture.CompatLoginAsync(browser, ip ?? SigninFixture.NewIp(), ("username", username), ("password", password));
@@ -75,9 +83,13 @@ public sealed class SsoSignInTests : IClassFixture<SsoFixture>
         Assert.All(sessions, c =>
         {
             Assert.Equal("s:alice-session.sig/part", Uri.UnescapeDataString(ValueOf(c)));
-            Assert.DoesNotContain("httponly", c, StringComparison.OrdinalIgnoreCase);
+            // Unlike Organizr: only Seerr's server reads it.
+            Assert.Contains("httponly", c, StringComparison.Ordinal);
         });
         Assert.Contains(sessions, c => c.Contains("domain=.example.test;", StringComparison.Ordinal));
+
+        // Not remembered: they end with the one-day HomePort session, not after rememberMeDays.
+        Assert.All(credentials.Concat(sessions), c => Assert.InRange(ExpiresOf(c) - DateTimeOffset.UtcNow, TimeSpan.FromHours(23), TimeSpan.FromDays(1)));
         Assert.DoesNotContain(_app.Factory.Logs.Entries, e => e.Message.Contains("alice-password", StringComparison.Ordinal) || e.Message.Contains("token-1", StringComparison.Ordinal));
     }
 
@@ -286,5 +298,106 @@ public sealed class SsoSignInTests : IClassFixture<SsoFixture>
         var untrustedSignIn = Assert.Single(untrusted.SignIns);
         Assert.False(untrustedSignIn.ProviderTokens.ContainsKey(JellyfinAccounts.TrustedUsernameKey));
         Assert.False(untrustedSignIn.ProviderTokens.ContainsKey(JellyfinAccounts.TrustedEmailKey));
+    }
+
+    private void AcceptAnyJellyfinPassword(string userId) =>
+        _app.Jellyfin.On("POST /Users/AuthenticateByName", _ => FakeApp.Json($$"""{"User":{"Id":"{{userId}}"},"AccessToken":"token-{{userId}}","ServerId":"server-1"}"""));
+
+    private static async Task<List<string>> VisitAsync(HttpClient browser)
+    {
+        using var response = await browser.GetAsync(new Uri("/", UriKind.Relative), Ct);
+        return [.. SigninFixture.SetCookies(response)];
+    }
+
+    [Fact]
+    public async Task A_remembered_sign_in_keeps_the_cookies_as_long_as_its_session()
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync();
+        AcceptAnyJellyfinPassword("u-ivy");
+        await _app.AddUserAsync("ivy", "alice-password");
+        using var browser = _app.Browser();
+
+        using var response = await SigninFixture.CompatLoginAsync(
+            browser, SigninFixture.NewIp(), ("username", "ivy"), ("password", "alice-password"), ("remember", "1"));
+
+        var setCookies = SigninFixture.SetCookies(response).ToList();
+        var cookies = CookiesNamed(setCookies, JellyfinSso.CredentialsCookie).Concat(CookiesNamed(setCookies, SeerrSso.SessionCookie)).ToList();
+        Assert.Equal(4, cookies.Count);
+        Assert.All(cookies, c => Assert.InRange(ExpiresOf(c) - DateTimeOffset.UtcNow, TimeSpan.FromDays(7) - TimeSpan.FromHours(1), TimeSpan.FromDays(7)));
+    }
+
+    [Fact]
+    public async Task A_new_sign_in_deletes_the_previous_persons_cookies_even_when_its_own_sso_fails()
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync();
+        AcceptAnyJellyfinPassword("u-jack");
+        await _app.AddUserAsync("jack", "alice-password");
+        await _app.AddUserAsync("kate", "kate-password");
+        using var browser = _app.Browser();
+        using (var first = await PasswordSignInAsync(browser, "jack", "alice-password"))
+        {
+            Assert.Equal(2, CookiesNamed(SigninFixture.SetCookies(first), SeerrSso.SessionCookie).Count);
+        }
+
+        // Jack's HomePort session is still valid, so only the sign-in itself can clear what he left behind.
+        _app.Jellyfin.Down = true;
+        using var second = await PasswordSignInAsync(browser, "kate", "kate-password");
+
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        var setCookies = SigninFixture.SetCookies(second).ToList();
+        foreach (var name in new[] { JellyfinSso.CredentialsCookie, SeerrSso.SessionCookie })
+        {
+            var cookies = CookiesNamed(setCookies, name);
+            Assert.Equal(2, cookies.Count);
+            Assert.All(cookies, c => Assert.True(IsDeletion(c), c));
+        }
+    }
+
+    [Fact]
+    public async Task Cookies_are_deleted_from_a_browser_whose_session_ended_without_signing_out()
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync();
+        AcceptAnyJellyfinPassword("u-liam");
+        var user = await _app.AddUserAsync("liam", "alice-password");
+        using var browser = _app.Browser();
+        using (await PasswordSignInAsync(browser, "liam", "alice-password"))
+        {
+        }
+
+        Assert.Empty(CookiesNamed(await VisitAsync(browser), JellyfinSso.CredentialsCookie));
+
+        await _app.Factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
+        var setCookies = await VisitAsync(browser);
+
+        foreach (var name in new[] { JellyfinSso.CredentialsCookie, SeerrSso.SessionCookie })
+        {
+            var deletions = CookiesNamed(setCookies, name);
+            Assert.Equal(2, deletions.Count);
+            Assert.All(deletions, c => Assert.True(IsDeletion(c), c));
+            Assert.Contains(deletions, c => c.Contains("domain=.example.test;", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task Turning_a_feature_off_deletes_only_its_cookie()
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync();
+        AcceptAnyJellyfinPassword("u-mia");
+        await _app.AddUserAsync("mia", "alice-password");
+        using var browser = _app.Browser();
+        using (await PasswordSignInAsync(browser, "mia", "alice-password"))
+        {
+        }
+
+        await _app.SaveAsync(new JellyfinSsoSettings { Enabled = false, Url = SsoFixture.JellyfinUrl });
+        var setCookies = await VisitAsync(browser);
+
+        Assert.Equal(2, CookiesNamed(setCookies, JellyfinSso.CredentialsCookie).Count(IsDeletion));
+        Assert.Empty(CookiesNamed(setCookies, SeerrSso.SessionCookie));
     }
 }

@@ -152,7 +152,7 @@ public sealed class SeerrClient(HttpClient http)
         {
             return await response.Content.ReadFromJsonAsync<T>(Json, cancellationToken) ?? throw new JsonException("Empty answer");
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or NotSupportedException)
         {
             throw new IntegrationException(App, step, null);
         }

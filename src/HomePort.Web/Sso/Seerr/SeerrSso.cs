@@ -79,7 +79,8 @@ internal static class SeerrSso
             return "skipped: no password and no Quick Connect for this sign-in";
         }
 
-        await SsoCookies.SetAsync(http, SessionCookie, session.ConnectSid, cancellationToken);
+        // HttpOnly, unlike Organizr: only Seerr's server reads it (docs/spec/auth-and-sso.md §9 item 12).
+        await SsoCookies.SetAsync(http, SessionCookie, session.ConnectSid, scriptReadable: false, cancellationToken);
         return how;
     }
 
