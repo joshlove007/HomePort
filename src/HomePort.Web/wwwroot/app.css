@@ -1,5 +1,16 @@
 /* HomePort palette, shared by the static portal pages and the MudBlazor admin pages (HomePortTheme.cs uses the same
-   values). Light by default, dark when the system asks for it. */
+   values). Light by default, dark when the system asks for it, or whatever the homeport_theme cookie says (rendered as
+   data-theme on .hp-portal, and set on <html> by js/header.js when changed). */
+
+/* Inter (SIL OFL 1.1, fonts/LICENSE-Inter.txt), self-hosted: one variable file for every weight. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/InterVariable.woff2") format("woff2");
+}
+
 :root {
   --hp-blue: #2563eb;
   --hp-teal: #0d9488;
@@ -8,16 +19,29 @@
   /* Buttons use a slightly deeper teal so white labels keep WCAG AA contrast (4.5:1) across the whole gradient. */
   --hp-action-gradient: linear-gradient(135deg, var(--hp-blue), #0f766e);
   --hp-font: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
-  --hp-heading-font: "Sora", var(--hp-font);
+  --hp-heading-font: var(--hp-font);
   --hp-radius: 12px;
+
+  /* The header contract (docs/development.md, "Header"): the admin app bar matches these. */
+  --hp-header-height: 64px;
 
   --hp-bg: #f6f8fb;
   --hp-surface: #ffffff;
   --hp-text: #0f172a;
   --hp-muted: #475569;
   --hp-border: #e2e8f0;
-  --hp-header-bg: var(--hp-navy);
-  --hp-header-text: #f8fafc;
+  --hp-header-bg: #ffffff;
+  --hp-header-text: #0f172a;
+  --hp-header-border: #e2e8f0;
+  /* Hover, the selected tab (a brand-tinted pill) and keyboard focus, in menus and the launcher. */
+  --hp-hover: rgba(15, 23, 42, .06);
+  --hp-selected-bg: rgba(37, 99, 235, .12);
+  --hp-selected-text: #1d4ed8;
+  --hp-focus: #2563eb;
+  --hp-shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .08);
+  /* App logos sit on a light neutral tile in both themes, so dark and monochrome logos stay visible. */
+  --hp-icon-tile: #f1f5f9;
+  --hp-icon-tile-border: #e2e8f0;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -29,22 +53,38 @@
     --hp-border: #1e293b;
     --hp-header-bg: #0b1220;
     --hp-header-text: #e2e8f0;
+    --hp-header-border: #1e293b;
+    --hp-hover: rgba(226, 232, 240, .08);
+    --hp-selected-bg: rgba(96, 165, 250, .18);
+    --hp-selected-text: #bfdbfe;
+    --hp-focus: #60a5fa;
+    --hp-shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
+    --hp-icon-tile: #dbe3ee;
+    --hp-icon-tile-border: transparent;
   }
 }
 
-/* A light/dark choice made in the portal (theme cookie) overrides the system setting. */
-.hp-portal[data-theme="light"] {
+/* A light/dark choice (theme cookie) overrides the system setting. */
+[data-theme="light"] {
   color-scheme: light;
   --hp-bg: #f6f8fb;
   --hp-surface: #ffffff;
   --hp-text: #0f172a;
   --hp-muted: #475569;
   --hp-border: #e2e8f0;
-  --hp-header-bg: var(--hp-navy);
-  --hp-header-text: #f8fafc;
+  --hp-header-bg: #ffffff;
+  --hp-header-text: #0f172a;
+  --hp-header-border: #e2e8f0;
+  --hp-hover: rgba(15, 23, 42, .06);
+  --hp-selected-bg: rgba(37, 99, 235, .12);
+  --hp-selected-text: #1d4ed8;
+  --hp-focus: #2563eb;
+  --hp-shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .08);
+  --hp-icon-tile: #f1f5f9;
+  --hp-icon-tile-border: #e2e8f0;
 }
 
-.hp-portal[data-theme="dark"] {
+[data-theme="dark"] {
   color-scheme: dark;
   --hp-bg: #0b1220;
   --hp-surface: #111a2e;
@@ -53,6 +93,14 @@
   --hp-border: #1e293b;
   --hp-header-bg: #0b1220;
   --hp-header-text: #e2e8f0;
+  --hp-header-border: #1e293b;
+  --hp-hover: rgba(226, 232, 240, .08);
+  --hp-selected-bg: rgba(96, 165, 250, .18);
+  --hp-selected-text: #bfdbfe;
+  --hp-focus: #60a5fa;
+  --hp-shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
+  --hp-icon-tile: #dbe3ee;
+  --hp-icon-tile-border: transparent;
 }
 
 html, body {
@@ -64,7 +112,7 @@ h1:focus {
   outline: none;
 }
 
-/* Brand (both layouts) */
+/* Brand lockup (both layouts): the 32px logo and "HomePort" in the heading font. */
 .hp-brand {
   display: flex;
   align-items: center;
@@ -95,38 +143,65 @@ h1:focus {
   font-family: var(--hp-font);
 }
 
+.hp-portal a:focus-visible,
+.hp-portal button:focus-visible,
+.hp-portal summary:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 2px;
+}
+
+/* Header (Components/Layout/HomePortHeader.razor): the surface colour with a hairline in light mode, dark navy in dark
+   mode. Self-contained, so the admin layout can render the same component. */
 .hp-header {
+  position: relative;
+  z-index: 30;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 1rem;
-  height: 56px;
-  padding: 0 1rem;
+  gap: .25rem;
+  height: var(--hp-header-height);
+  padding: 0 .75rem 0 .5rem;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--hp-header-border);
   background: var(--hp-header-bg);
   color: var(--hp-header-text);
+  font-family: var(--hp-font);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.hp-header a:focus-visible,
+.hp-header button:focus-visible,
+.hp-header summary:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 2px;
+}
+
+.hp-header .hp-brand {
+  flex-shrink: 0;
+  margin: 0 .25rem 0 .25rem;
+  padding: .25rem .4rem;
+  border-radius: 8px;
+}
+
+/* The open tab's name, next to the logo on narrow screens only. */
+.hp-header-title {
+  display: none;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hp-spacer {
   flex: 1;
 }
 
-.hp-user {
-  font-weight: 600;
-}
-
 .hp-body {
   flex: 1;
   display: flex;
   min-height: 0;
-}
-
-.hp-sidebar {
-  width: 240px;
-  flex-shrink: 0;
-  padding: .75rem;
-  border-right: 1px solid var(--hp-border);
-  background: var(--hp-surface);
-  overflow-y: auto;
-  box-sizing: border-box;
 }
 
 .hp-content {
@@ -136,40 +211,65 @@ h1:focus {
   overflow: auto;
 }
 
-/* Header buttons and user menu */
+/* Header icon buttons: round, 40px, Material icons at 24px (like MudBlazor's icon buttons in the admin header). */
 .hp-icon-button {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   width: 40px;
   height: 40px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 50%;
   background: none;
   color: inherit;
   cursor: pointer;
+  list-style: none;
+  text-decoration: none;
+}
+
+.hp-icon-button::-webkit-details-marker {
+  display: none;
+}
+
+.hp-icon-button svg {
+  display: block;
+  width: 24px;
+  height: 24px;
 }
 
 .hp-icon-button:hover,
-.hp-usermenu-button:hover {
-  background: rgba(255, 255, 255, .1);
+.hp-icon-button[aria-expanded="true"],
+details[open] > .hp-icon-button,
+.hp-usermenu-button:hover,
+.hp-header .hp-brand:hover {
+  background: var(--hp-hover);
 }
 
 .hp-menu-button {
   display: none;
 }
 
+.hp-header .hp-button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.hp-signin-button {
+  margin-left: .25rem;
+}
+
 .hp-usermenu {
   position: relative;
+  flex-shrink: 0;
 }
 
 .hp-usermenu-button {
   display: flex;
   align-items: center;
-  gap: .5rem;
-  padding: .25rem .5rem;
-  border-radius: 8px;
+  padding: 4px;
+  border-radius: 50%;
   cursor: pointer;
   list-style: none;
 }
@@ -179,6 +279,7 @@ h1:focus {
 }
 
 .hp-avatar {
+  display: block;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -197,24 +298,34 @@ h1:focus {
 .hp-usermenu-panel {
   position: absolute;
   right: 0;
-  top: calc(100% + .35rem);
-  z-index: 20;
-  min-width: 160px;
-  padding: .35rem;
+  top: calc(100% + .5rem);
+  z-index: 40;
+  width: 240px;
+  padding: .4rem;
+  box-sizing: border-box;
   border: 1px solid var(--hp-border);
-  border-radius: 10px;
+  border-radius: var(--hp-radius);
   background: var(--hp-surface);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, .18);
+  color: var(--hp-text);
+  box-shadow: var(--hp-shadow);
 }
 
-.hp-usermenu-panel a,
-.hp-usermenu-panel button {
+.hp-usermenu-name {
+  margin: .25rem .75rem .4rem;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-usermenu-panel > a,
+.hp-usermenu-panel form button {
   display: block;
   box-sizing: border-box;
   width: 100%;
-  padding: .5rem .75rem;
+  padding: .55rem .75rem;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: none;
   color: var(--hp-text);
   font: inherit;
@@ -227,38 +338,241 @@ h1:focus {
   margin: 0;
 }
 
-.hp-usermenu-panel a:hover,
-.hp-usermenu-panel button:hover {
-  background: var(--hp-bg);
+/* Theme: System / Light / Dark, a segmented control in the account (or guest theme) menu. */
+.hp-theme-choice {
+  margin: .25rem 0;
+  padding: .5rem .75rem .6rem;
+  border-block: 1px solid var(--hp-border);
 }
 
-/* Sidebar menu */
-.hp-tablist {
-  list-style: none;
-  margin: 0 0 .5rem;
-  padding: 0;
+.hp-usermenu-panel > .hp-theme-choice:first-child {
+  border-top: 0;
 }
 
-.hp-tablink,
-.hp-category > summary {
+.hp-usermenu-panel > .hp-theme-choice:last-child {
+  border-bottom: 0;
+}
+
+.hp-usermenu-label {
+  display: block;
+  margin-bottom: .4rem;
+  color: var(--hp-muted);
+  font-size: .75rem;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.hp-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--hp-border);
+  border-radius: 999px;
+}
+
+.hp-segmented button {
+  padding: .3rem .25rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--hp-text);
+  font: inherit;
+  font-size: .85rem;
+  cursor: pointer;
+}
+
+.hp-segmented button:hover {
+  background: var(--hp-hover);
+}
+
+.hp-segmented button[aria-pressed="true"] {
+  background: var(--hp-selected-bg);
+  color: var(--hp-selected-text);
+  font-weight: 600;
+}
+
+.hp-usermenu-panel > a:hover,
+.hp-usermenu-panel form button:hover {
+  background: var(--hp-hover);
+}
+
+.hp-header .hp-usermenu-panel :focus-visible {
+  outline-offset: -2px;
+}
+
+/* App launcher: a popover of tiles under the 9-dot button, three to a row, grouped by category. */
+.hp-launcher-anchor {
+  position: relative;
   display: flex;
+}
+
+.hp-launcher {
+  position: absolute;
+  top: calc(100% + .5rem);
+  left: 0;
+  z-index: 40;
+  width: 336px;
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: .75rem;
+  box-sizing: border-box;
+  border: 1px solid var(--hp-border);
+  border-radius: 20px;
+  background: var(--hp-surface);
+  color: var(--hp-text);
+  box-shadow: var(--hp-shadow);
+}
+
+.hp-launcher[hidden] {
+  display: none;
+}
+
+.hp-launcher-group + .hp-launcher-group {
+  margin-top: .5rem;
+  padding-top: .5rem;
+  border-top: 1px solid var(--hp-border);
+}
+
+.hp-launcher-heading {
+  margin: .35rem .6rem .25rem;
+  color: var(--hp-muted);
+  font: 600 .72rem/1.4 var(--hp-font);
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.hp-launcher-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hp-launcher-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: .6rem;
-  padding: .45rem .6rem;
-  border-radius: 8px;
+  gap: .5rem;
+  min-width: 0;
+  padding: .8rem .35rem .65rem;
+  border-radius: var(--hp-radius);
   color: var(--hp-text);
   text-decoration: none;
 }
 
-.hp-tablink:hover,
-.hp-category > summary:hover {
-  background: var(--hp-bg);
+.hp-launcher-tile:hover {
+  background: var(--hp-hover);
+}
+
+.hp-launcher-tile[aria-current="page"] {
+  background: var(--hp-selected-bg);
+  color: var(--hp-selected-text);
+  font-weight: 600;
+}
+
+.hp-header .hp-launcher-tile:focus-visible {
+  outline-offset: -2px;
+}
+
+.hp-launcher-tile .hp-icon-tile {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--hp-radius);
+}
+
+.hp-launcher-tile .hp-icon-tile .hp-icon {
+  width: 32px;
+  height: 32px;
+}
+
+.hp-launcher-tile .hp-icon-tile .hp-icon-text {
+  font-size: .95rem;
+}
+
+/* New-window tabs: a small arrow in the tile's corner. */
+.hp-launcher-tile .hp-newwindow {
+  position: absolute;
+  top: .45rem;
+  right: .55rem;
+}
+
+.hp-launcher-name {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: .8rem;
+  line-height: 1.3;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hp-launcher:not([hidden]) {
+    animation: hp-pop .12s ease-out;
+  }
+}
+
+@keyframes hp-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(.98);
+  }
+}
+
+/* Sidebar menu: rows are pills, the selected tab a brand-tinted one; categories are small headings that fold. */
+.hp-sidebar {
+  width: 264px;
+  flex-shrink: 0;
+  padding: .75rem .75rem 1.5rem;
+  border-right: 1px solid var(--hp-border);
+  background: var(--hp-surface);
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+
+.hp-tablist {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hp-tablink {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  min-height: 40px;
+  padding: 0 1rem 0 .4rem;
+  box-sizing: border-box;
+  border-radius: 999px;
+  color: var(--hp-text);
+  font-size: .925rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.hp-tablink:hover {
+  background: var(--hp-hover);
 }
 
 .hp-tablink[aria-current="page"] {
-  background: var(--hp-bg);
+  background: var(--hp-selected-bg);
+  color: var(--hp-selected-text);
   font-weight: 600;
-  box-shadow: inset 3px 0 0 var(--hp-teal);
+}
+
+.hp-portal .hp-tablink:focus-visible,
+.hp-portal .hp-category > summary:focus-visible {
+  outline-offset: -2px;
 }
 
 .hp-tablink-name {
@@ -267,10 +581,49 @@ h1:focus {
   white-space: nowrap;
 }
 
+.hp-newwindow {
+  flex-shrink: 0;
+  color: var(--hp-muted);
+}
+
+.hp-tablink .hp-newwindow {
+  margin-left: auto;
+}
+
+.hp-category {
+  margin-top: .75rem;
+}
+
 .hp-category > summary {
-  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-height: 32px;
+  padding: 0 .75rem;
+  border-radius: 8px;
+  color: var(--hp-muted);
+  font-size: .75rem;
   font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  cursor: pointer;
   list-style: none;
+}
+
+.hp-category > summary:hover {
+  background: var(--hp-hover);
+  color: var(--hp-text);
+}
+
+.hp-category > summary .hp-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.hp-category-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hp-category > summary::-webkit-details-marker {
@@ -279,12 +632,12 @@ h1:focus {
 
 .hp-category > summary::after {
   content: "";
+  flex-shrink: 0;
   margin-left: auto;
-  padding: 3px;
-  border: solid var(--hp-muted);
-  border-width: 0 2px 2px 0;
+  padding: 2.5px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
   transform: rotate(-45deg);
-  transition: transform .15s ease;
 }
 
 .hp-category[open] > summary::after {
@@ -292,7 +645,13 @@ h1:focus {
 }
 
 .hp-category > .hp-tablist {
-  padding-left: .75rem;
+  margin-top: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hp-category > summary::after {
+    transition: transform .15s ease;
+  }
 }
 
 .hp-icon {
@@ -310,6 +669,30 @@ h1:focus {
   background: var(--hp-border);
   font-size: .65rem;
   font-weight: 700;
+}
+
+/* The neutral tile behind an app logo: 28px in the sidebar, 48px in the launcher. */
+.hp-icon-tile {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  box-sizing: border-box;
+  border: 1px solid var(--hp-icon-tile-border);
+  border-radius: 8px;
+  background: var(--hp-icon-tile);
+}
+
+.hp-icon-tile .hp-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.hp-icon-tile .hp-icon-text {
+  background: none;
+  color: #0f172a;
 }
 
 .hp-visually-hidden {
@@ -349,11 +732,25 @@ h1:focus {
   display: none;
 }
 
+/* The page colour behind an app while it loads, so dark mode doesn't flash white. */
+.hp-pane,
+.hp-frame {
+  background: var(--hp-bg);
+}
+
 .hp-frame {
   flex: 1;
   width: 100%;
   border: 0;
-  background: var(--hp-surface);
+}
+
+/* Vertical rhythm: direct children get even spacing, never touching (a button under a paragraph). */
+.hp-stack > * {
+  margin-block: 0;
+}
+
+.hp-stack > * + * {
+  margin-top: var(--hp-stack-space, 1rem);
 }
 
 .hp-internal-page {
@@ -373,6 +770,10 @@ h1:focus {
 .hp-card h1 {
   font-family: var(--hp-heading-font);
   letter-spacing: -.02em;
+}
+
+/* Low specificity, so .hp-stack's spacing wins where both apply. */
+:where(.hp-hero, .hp-card) h1 {
   margin: .5rem 0;
 }
 
@@ -424,36 +825,77 @@ h1:focus {
   /* The menu slides over the content and is opened by the header button. */
   .hp-sidebar {
     position: fixed;
-    top: 56px;
+    top: var(--hp-header-height);
     bottom: 0;
     left: 0;
     z-index: 30;
-    width: min(280px, 85vw);
+    width: min(288px, 85vw);
     transform: translateX(-100%);
     /* Hidden (and inert, set by portal.js) while closed so its links aren't in the tab order. */
     visibility: hidden;
-    transition: transform .2s ease, visibility 0s linear .2s;
   }
 
   .hp-menu-open .hp-sidebar {
     transform: none;
     visibility: visible;
-    transition: transform .2s ease;
   }
 
   .hp-menu-open .hp-scrim {
     display: block;
     position: fixed;
-    inset: 56px 0 0;
+    inset: var(--hp-header-height) 0 0;
     z-index: 25;
     background: rgba(15, 23, 42, .45);
+  }
+
+  /* The launcher becomes a full-width sheet under the header. */
+  .hp-launcher {
+    position: fixed;
+    top: var(--hp-header-height);
+    left: 0;
+    right: 0;
+    width: auto;
+    max-height: calc(100vh - var(--hp-header-height));
+    max-height: calc(100dvh - var(--hp-header-height));
+    border-width: 0 0 1px;
+    border-radius: 0 0 20px 20px;
+  }
+
+  .hp-launcher-grid {
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
   }
 
   .hp-content {
     padding: 1rem;
   }
 
-  .hp-user {
+  /* Logo plus the open tab's name; the word "HomePort" makes room for it. */
+  .hp-header-title {
+    display: block;
+    flex: 0 1 auto;
+  }
+
+  .hp-header:has(.hp-header-title:not(:empty)) .hp-brand-name {
+    display: none;
+  }
+
+  .hp-header .hp-brand {
+    margin-right: 0;
+  }
+}
+
+@media (max-width: 700px) and (prefers-reduced-motion: no-preference) {
+  .hp-sidebar {
+    transition: transform .2s ease, visibility 0s linear .2s;
+  }
+
+  .hp-menu-open .hp-sidebar {
+    transition: transform .2s ease;
+  }
+}
+
+@media (max-width: 380px) {
+  .hp-header .hp-brand-name {
     display: none;
   }
 }

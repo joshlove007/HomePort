@@ -1,0 +1,26 @@
+@* The app launcher: every tab the caller can see as a tile, grouped by category like the sidebar. The 9-dot button in
+   the header opens it; portal.js moves focus in and back out, closes it on Escape or a click elsewhere, and lets the
+   arrow keys move between tiles. *@
+<div id="hp-launcher" class="hp-launcher" role="dialog" aria-label="Apps" hidden>
+    @foreach (var group in Groups)
+    {
+        <section class="hp-launcher-group" aria-label="@(group.Heading ?? "Apps")">
+            @if (group.Heading is not null)
+            {
+                <h2 class="hp-launcher-heading">@group.Heading</h2>
+            }
+            <ul class="hp-launcher-grid">
+                @foreach (var tab in group.Tabs)
+                {
+                    <TabLink Tab="tab" Tile="true" />
+                }
+            </ul>
+        </section>
+    }
+</div>
+
+@code {
+    /// <summary>The caller's tabs in menu order; see <see cref="PortalMenu.LauncherGroups"/>.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<LauncherGroup> Groups { get; set; } = [];
+}
