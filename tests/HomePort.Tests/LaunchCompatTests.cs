@@ -3,6 +3,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static HomePort.Tests.CompatCalls;
 
@@ -106,6 +107,7 @@ public sealed class LaunchCompatTests : IClassFixture<HomePortFactory>
         Assert.DoesNotContain(admins.Name, TabNames(asAlice.Data));
         var aliceTab = asAlice.Data.GetProperty("tabs").EnumerateArray().Single(t => t.GetProperty("name").GetString() == users.Name);
         Assert.Equal($"https://localhost/u/{username.ToLowerInvariant()}?g=4", aliceTab.GetProperty("url").GetString());
+        Assert.Equal(aliceTab.GetProperty("url").GetString(), aliceTab.GetProperty("access_url").GetString());
 
         Assert.Equal(4, asAlice.Data.GetProperty("user").GetProperty("groupID").GetInt32());
         Assert.Equal(username, asAlice.Data.GetProperty("user").GetProperty("username").GetString());
@@ -150,7 +152,48 @@ public sealed class LaunchCompatTests : IClassFixture<HomePortFactory>
         var forUser = (await GetAsync(user, "/api/v2/launch")).Data.GetProperty("settings").GetProperty("misc").GetProperty("oidcSecretExpiry");
 
         Assert.Equal("2030-05-01", forCoAdmin.GetProperty("entra").GetProperty("expires").GetString());
-        Assert.Empty(forUser.EnumerateObject());
+        // PHP's empty array: [] rather than {}.
+        Assert.Equal(JsonValueKind.Array, forUser.ValueKind);
+        Assert.Equal(0, forUser.GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Launch_has_organizrs_shape_for_counts_urls_sso_apps_and_install_details()
+    {
+        var prefix = Unique("S");
+        var tab = await AddTabAsync(prefix + "-tab", GroupLevels.User, 1, "https://{domain}/x");
+        var hidden = await AddTabAsync(prefix + "-hidden", GroupLevels.Admin, 2);
+        var categoryId = Random.Shared.Next(1000, 1_000_000);
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Categories.Add(new Category { CategoryId = categoryId, Name = prefix + "-cat", Order = 99 });
+            await db.Tabs.Where(t => t.Id == tab.Id || t.Id == hidden.Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.CategoryId, categoryId), Cancel);
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("user"), GroupLevels.User));
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+
+        var asUser = (await GetAsync(user, "/api/v2/launch")).Data;
+        var asAdmin = (await GetAsync(admin, "/api/v2/launch")).Data;
+
+        var row = asUser.GetProperty("tabs").EnumerateArray().Single(t => t.GetProperty("name").GetString() == tab.Name);
+        Assert.Equal("https://localhost/x", row.GetProperty("access_url").GetString());
+        // count is the caller's visible tabs in the category.
+        int Count(JsonElement launch) => launch.GetProperty("categories").EnumerateArray().Single(c => c.GetProperty("category_id").GetInt32() == categoryId).GetProperty("count").GetInt32();
+        Assert.Equal(1, Count(asUser));
+        Assert.Equal(2, Count(asAdmin));
+
+        var settings = asUser.GetProperty("settings");
+        var overseerr = settings.GetProperty("sso").GetProperty("overseerr");
+        Assert.Equal(["enabled", "cookie", "url", "api"], overseerr.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(JsonValueKind.False, overseerr.GetProperty("url").ValueKind);
+        Assert.Equal(JsonValueKind.False, settings.GetProperty("sso").GetProperty("jellyfin").GetProperty("url").ValueKind);
+        Assert.True(settings.GetProperty("homepage").GetProperty("ombi").GetProperty("ombiDefaultFilterDenied").GetBoolean());
+        Assert.False(settings.GetProperty("homepage").GetProperty("jackett").GetProperty("homepageJackettBackholeDownload").GetBoolean());
+        Assert.Equal(JsonValueKind.False, settings.GetProperty("misc").GetProperty("return").ValueKind);
+        Assert.Equal("", settings.GetProperty("misc").GetProperty("installType").GetString());
+        Assert.Equal("", settings.GetProperty("misc").GetProperty("installedPlugins").GetString());
+        Assert.NotEqual("", asAdmin.GetProperty("settings").GetProperty("misc").GetProperty("installType").GetString());
     }
 
     [Fact]
