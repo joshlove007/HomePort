@@ -1,3 +1,4 @@
+using HomePort.Integrations;
 using HomePort.Integrations.Plex;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -9,6 +10,8 @@ namespace HomePort.Web.Homepage.Widgets.Plex;
 /// An item's artwork is refused when the item is in an excluded library (or Plex doesn't know it); a playlist's
 /// composite is served only when the caller may see playlists and the card shows that playlist. The lookups are
 /// cached briefly in a size-limited cache: when it's full, new answers just aren't kept, nothing else is evicted.
+/// Answers are kept per server (normalized URL and machine id), so a server replaced at the same URL never inherits
+/// the old one's.
 /// </summary>
 internal sealed class PlexImageAccess : IDisposable
 {
@@ -23,6 +26,7 @@ internal sealed class PlexImageAccess : IDisposable
     public async Task<bool> AllowsAsync(PlexSource source, string path, int callerGroupId, CancellationToken cancellationToken)
     {
         var settings = source.Settings;
+        var server = ServerKey(source);
         var (itemId, playlistId) = PlexClient.ImageOwner(path);
         if (playlistId is not null)
         {
@@ -31,7 +35,7 @@ internal sealed class PlexImageAccess : IDisposable
                 return false;
             }
 
-            var visible = await GetAsync($"playlists\n{settings.Url}", PlaylistLifetime, () => source.VisiblePlaylistIdsAsync(cancellationToken));
+            var visible = await GetAsync($"playlists\n{server}", PlaylistLifetime, () => source.VisiblePlaylistIdsAsync(cancellationToken));
             return visible.Contains(playlistId);
         }
 
@@ -46,7 +50,7 @@ internal sealed class PlexImageAccess : IDisposable
             return true;
         }
 
-        var item = await GetAsync($"item\n{settings.Url}\n{itemId}", ItemLifetime, async () =>
+        var item = await GetAsync($"item\n{server}\n{itemId}", ItemLifetime, async () =>
             await source.Client.GetMetadataAsync(source.Token, itemId, cancellationToken) is { } metadata
                 ? new ItemSection(true, metadata.LibrarySectionId)
                 : new ItemSection(false, null));
@@ -54,6 +58,9 @@ internal sealed class PlexImageAccess : IDisposable
     }
 
     public void Dispose() => _cache.Dispose();
+
+    private static string ServerKey(PlexSource source) =>
+        $"{(IntegrationServer.TryNormalize(source.Settings.Url, out var url) ? url.AbsoluteUri : source.Settings.Url)}\n{source.MachineId}";
 
     /// <summary>A cached answer, or a fresh one (kept when there's room). Failures throw and aren't cached.</summary>
     private async Task<T> GetAsync<T>(string key, TimeSpan lifetime, Func<Task<T>> load)
