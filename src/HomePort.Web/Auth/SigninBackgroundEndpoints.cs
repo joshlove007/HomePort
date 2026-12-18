@@ -17,14 +17,28 @@ internal static class SigninBackgroundEndpoints
 
             // Only the current photo: a replaced or removed one is gone at once, even if its file couldn't be deleted.
             var current = await background.GetSettingsAsync(http.RequestAborted);
-            var path = Path.Combine(background.Folder, file);
-            if (current.File != file || !File.Exists(path))
+            if (current.File != file)
+            {
+                return Results.NotFound();
+            }
+
+            // Opened here, not when the response is written: a replace or remove may delete the file at any moment, and
+            // an open stream keeps reading the photo it opened (FileShare.Delete lets the delete go ahead meanwhile).
+            FileStream stream;
+            try
+            {
+                stream = new FileStream(Path.Combine(background.Folder, file), FileMode.Open, FileAccess.Read,
+                    FileShare.Read | FileShare.Delete, bufferSize: 64 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
             {
                 return Results.NotFound();
             }
 
             http.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
-            return Results.File(path, Tabs.TabIcons.ContentType(file), enableRangeProcessing: false);
+            http.Response.Headers.XContentTypeOptions = "nosniff";
+            return Results.Stream(stream, Tabs.TabIcons.ContentType(file),
+                entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue($"\"{Path.GetFileNameWithoutExtension(file)}\""));
         });
     }
 }

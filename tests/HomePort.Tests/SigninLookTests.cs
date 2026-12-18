@@ -140,6 +140,8 @@ public sealed partial class SigninLookTests
             Assert.Equal(HttpStatusCode.OK, served.StatusCode);
             Assert.Equal("image/jpeg", served.Content.Headers.ContentType?.MediaType);
             Assert.Equal("public, max-age=31536000, immutable", served.Headers.CacheControl?.ToString());
+            Assert.Equal("nosniff", served.Headers.GetValues("X-Content-Type-Options").Single());
+            Assert.NotNull(served.Headers.ETag);
             Assert.Equal(TestImages.Jpeg, await served.Content.ReadAsByteArrayAsync(Cancel));
         }
 
@@ -205,6 +207,45 @@ public sealed partial class SigninLookTests
         Assert.Equal([file], Directory.GetFiles(Path.Combine(factory.DataPath, "images", "signin")).Select(Path.GetFileName));
         using var anonymous = factory.AnonymousClient();
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync(new Uri(SigninBackground.UrlPrefix + file, UriKind.Relative), Cancel)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Re_uploading_the_current_photo_leaves_its_file_alone_and_repairs_a_damaged_one()
+    {
+        using var factory = new HomePortFactory();
+        var admin = await factory.AddUserAsync("bg-again-admin", GroupLevels.Admin);
+        (await factory.SignedInClientAsync(admin)).Dispose();
+        Assert.Null(await UploadAsync(factory, admin, TestImages.Jpeg));
+        var folder = Path.Combine(factory.DataPath, "images", "signin");
+        var path = Path.Combine(folder, (await StoredFileAsync(factory))!);
+        var marker = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(path, marker);
+
+        // The same photo again: the file visitors may be downloading right now isn't rewritten.
+        Assert.Null(await UploadAsync(factory, admin, TestImages.Jpeg));
+        Assert.Equal(marker, File.GetLastWriteTimeUtc(path));
+
+        // A cut-off copy under the same name is replaced whole.
+        await File.WriteAllBytesAsync(path, TestImages.Jpeg.AsMemory(0, 10), Cancel);
+        Assert.Null(await UploadAsync(factory, admin, TestImages.Jpeg));
+        Assert.Equal(TestImages.Jpeg, await File.ReadAllBytesAsync(path, Cancel));
+        Assert.Equal([path], Directory.GetFiles(folder));
+    }
+
+    [Fact]
+    public async Task A_photo_whose_file_is_gone_answers_404()
+    {
+        using var factory = new HomePortFactory();
+        var admin = await factory.AddUserAsync("bg-gone-admin", GroupLevels.Admin);
+        (await factory.SignedInClientAsync(admin)).Dispose();
+        Assert.Null(await UploadAsync(factory, admin, TestImages.Png));
+        var file = (await StoredFileAsync(factory))!;
+        File.Delete(Path.Combine(factory.DataPath, "images", "signin", file));
+        using var anonymous = factory.AnonymousClient();
+
+        using var response = await anonymous.GetAsync(new Uri(SigninBackground.UrlPrefix + file, UriKind.Relative), Cancel);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     private static Task<string?> SaveDimAsync(HomePortFactory factory, User caller, int dim) =>

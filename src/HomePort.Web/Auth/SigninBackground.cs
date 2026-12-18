@@ -89,8 +89,7 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
         await Mutations.WaitAsync(cancellationToken);
         try
         {
-            Directory.CreateDirectory(Folder);
-            await System.IO.File.WriteAllBytesAsync(Path.Combine(Folder, name), bytes, cancellationToken);
+            await PublishAsync(name, bytes, cancellationToken);
             var current = await GetSettingsAsync(cancellationToken);
             var previous = current.File;
             current.File = name;
@@ -152,6 +151,41 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
             Mutations.Release();
         }
     }
+    /// <summary>
+    /// Puts the photo in place under <paramref name="name"/> without ever exposing a partial file: the name is served to
+    /// everyone and cached for a year. A complete copy (same hash, same length) is left alone; otherwise the bytes go to a
+    /// temporary file first and are moved into place in one step.
+    /// </summary>
+    private async Task PublishAsync(string name, byte[] bytes, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(Folder);
+        var path = Path.Combine(Folder, name);
+        var existing = new FileInfo(path);
+        if (existing.Exists && existing.Length == bytes.Length)
+        {
+            return;
+        }
+
+        // Not a name IsFileName accepts, so it's never served.
+        var temporary = Path.Combine(Folder, $".upload-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await System.IO.File.WriteAllBytesAsync(temporary, bytes, cancellationToken);
+            System.IO.File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                System.IO.File.Delete(temporary);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                // Harmless: never served, and the next upload doesn't need it.
+            }
+        }
+    }
+
     /// <summary>Only names this class writes: hex, then one of the allowed extensions. Nothing else in the data folder is reachable.</summary>
     public static bool IsFileName(string file) =>
         Path.GetExtension(file) is ".jpg" or ".png" or ".webp" &&
