@@ -19,8 +19,11 @@ public sealed partial class OrganizrImport
             var configured = run.Config.Has(widget.EnabledKey);
             var enabled = Loose.Bool(run.Config.Take(widget.EnabledKey)) ?? false;
             var groupId = Loose.Int(run.Config.Take(widget.GroupKey)) ?? GroupLevels.CoAdmin;
-            var order = widget.OrderKeys.Min(key => Loose.Int(run.Config.Take(key.Key)) ?? key.Default);
             var item = items.Find(i => i.Type == widget.Type);
+            // A widget without an order key keeps its place; a new one goes to its default position.
+            var order = widget.OrderKeys.Length == 0
+                ? item?.Order ?? widget.DefaultOrder
+                : widget.OrderKeys.Min(key => Loose.Int(run.Config.Take(key.Key)) ?? key.Default);
             if (!configured && item is null)
             {
                 continue;

@@ -1,0 +1,6 @@
+@attribute [HomepageWidget(TypeId, "NZBGet", Order = 6, RefreshSeconds = 60, SettingsPage = "/admin/homepage/nzbget",
+    Description = "The NZBGet queue and latest finished jobs.")]
+@using HomePort.Web.Homepage.Widgets.Downloaders
+@inherits DownloaderWidget
+
+<DownloaderCard Title="NZBGet" HasHistory="true" />

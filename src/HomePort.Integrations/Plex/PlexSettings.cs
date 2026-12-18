@@ -62,7 +62,7 @@ public sealed class PlexSettings
 
     public int ShowStreamNamesWithoutIpGroupId { get; set; } = 1;
 
-    /// <summary>Kept as imported; Tautulli friendly names aren't built yet.</summary>
+    /// <summary>Now playing shows Tautulli's friendly names (from the Tautulli widget's connection) instead of Plex user names.</summary>
     public bool UseCustomStreamNames { get; set; }
 
     /// <summary>Artwork is fetched at this multiple of the display size (1 to 3).</summary>

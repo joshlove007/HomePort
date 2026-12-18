@@ -28,7 +28,17 @@ public sealed record SecretRule(string Name, string Key);
 public sealed record OrderKey(string Key, int Default);
 
 /// <summary>A homepage widget: HomePort's type, Organizr's enabled and group keys and its order keys (the lowest wins).</summary>
-public sealed record WidgetRule(string Type, string EnabledKey, string GroupKey, params OrderKey[] OrderKeys);
+public sealed record WidgetRule(string Type, string EnabledKey, string GroupKey, params OrderKey[] OrderKeys)
+{
+    /// <summary>
+    /// The position of a widget Organizr has no order key for (the apps that feed Organizr's calendar); such a widget
+    /// keeps whatever position it has in HomePort.
+    /// </summary>
+    public int Position { get; init; }
+
+    /// <summary>Where the widget goes when nothing says otherwise.</summary>
+    public int DefaultOrder => OrderKeys.Length > 0 ? OrderKeys.Min(key => key.Default) : Position;
+}
 
 /// <summary>
 /// The mapping from Organizr's config keys to HomePort settings sections, secrets and homepage widgets. The importer
@@ -200,6 +210,101 @@ public static partial class SettingsMap
         new("homepage.overseerr", "defaultFilterApproved", "overseerrDefaultFilterApproved", Flag, true),
         new("homepage.overseerr", "defaultFilterUnapproved", "overseerrDefaultFilterUnapproved", Flag, true),
         new("homepage.overseerr", "defaultFilterDenied", "overseerrDefaultFilterDenied", Flag, true),
+        // Jellyfin's URL, key and certificate options are the sso.jellyfin ones (one set of keys in Organizr).
+        new("homepage.jellyfin", "streams", "homepageJellyfinStreams", Flag, false),
+        new("homepage.jellyfin", "streamsGroupId", "homepageJellyStreamsAuth", Number, 1),
+        new("homepage.jellyfin", "recent", "homepageJellyfinRecent", Flag, false),
+        new("homepage.jellyfin", "recentGroupId", "homepageJellyfinRecentAuth", Number, 1),
+        new("homepage.jellyfin", "link", "homepageJellyfinLink", Text, null),
+        new("homepage.jellyfin", "tabUrl", "jellyfinTabURL", Text, null),
+        new("homepage.jellyfin", "tabName", "jellyfinTabName", Text, ""),
+
+        new("homepage.emby", "url", "embyURL", Text, ""),
+        new("homepage.emby", "disableCertCheck", "embyDisableCertCheck", Flag, false),
+        new("homepage.emby", "useCustomCertificate", "embyUseCustomCertificate", Flag, false),
+        new("homepage.emby", "streams", "homepageEmbyStreams", Flag, false),
+        new("homepage.emby", "streamsGroupId", "homepageEmbyStreamsAuth", Number, 1),
+        new("homepage.emby", "recent", "homepageEmbyRecent", Flag, false),
+        new("homepage.emby", "recentGroupId", "homepageEmbyRecentAuth", Number, 1),
+        new("homepage.emby", "link", "homepageEmbyLink", Text, null),
+        new("homepage.emby", "tabUrl", "embyTabURL", Text, ""),
+        new("homepage.emby", "tabName", "embyTabName", Text, ""),
+        // Sonarr, Radarr, Lidarr (several servers: comma-separated URLs, one API key per URL in the token secret).
+        new("homepage.sonarr", "url", "sonarrURL", Text, ""),
+        new("homepage.sonarr", "unmonitored", "sonarrUnmonitored", Flag, false),
+        new("homepage.sonarr", "disableCertCheck", "sonarrDisableCertCheck", Flag, false),
+        new("homepage.sonarr", "useCustomCertificate", "sonarrUseCustomCertificate", Flag, false),
+        new("homepage.sonarr", "queueRefreshMs", "homepageSonarrQueueRefresh", Number, 60000),
+        new("homepage.radarr", "url", "radarrURL", Text, ""),
+        new("homepage.radarr", "unmonitored", "radarrUnmonitored", Flag, false),
+        new("homepage.radarr", "physicalRelease", "radarrPhysicalRelease", Flag, true),
+        new("homepage.radarr", "digitalRelease", "radarrDigitalRelease", Flag, false),
+        new("homepage.radarr", "cinemaRelease", "radarrCinemaRelease", Flag, false),
+        new("homepage.radarr", "disableCertCheck", "radarrDisableCertCheck", Flag, false),
+        new("homepage.radarr", "useCustomCertificate", "radarrUseCustomCertificate", Flag, false),
+        new("homepage.radarr", "queueRefreshMs", "homepageRadarrQueueRefresh", Number, 60000),
+        new("homepage.lidarr", "url", "lidarrURL", Text, ""),
+        new("homepage.lidarr", "disableCertCheck", "lidarrDisableCertCheck", Flag, false),
+        new("homepage.lidarr", "useCustomCertificate", "lidarrUseCustomCertificate", Flag, false),
+        new("homepage.calendar", "pastDays", "calendarStart", Number, 14),
+        new("homepage.calendar", "futureDays", "calendarEnd", Number, 14),
+
+        new("homepage.sabnzbd", "url", "sabnzbdURL", Text, ""),
+        new("homepage.sabnzbd", "combine", "sabnzbdCombine", Flag, false),
+        new("homepage.sabnzbd", "disableCertCheck", "sabnzbdDisableCertCheck", Flag, false),
+        new("homepage.sabnzbd", "useCustomCertificate", "sabnzbdUseCustomCertificate", Flag, false),
+        new("homepage.sabnzbd", "refreshMs", "sabnzbdRefresh", Number, 60000),
+        new("homepage.sabnzbd", "socksEnabled", "sabnzbdSocksEnabled", Flag, false),
+        new("homepage.sabnzbd", "socksGroupId", "sabnzbdSocksAuth", Number, 999),
+
+        new("homepage.nzbget", "url", "nzbgetURL", Text, ""),
+        new("homepage.nzbget", "username", "nzbgetUsername", Text, ""),
+        new("homepage.nzbget", "combine", "nzbgetCombine", Flag, false),
+        new("homepage.nzbget", "disableCertCheck", "nzbgetDisableCertCheck", Flag, false),
+        new("homepage.nzbget", "useCustomCertificate", "nzbgetUseCustomCertificate", Flag, true),
+        new("homepage.nzbget", "refreshMs", "nzbgetRefresh", Number, 60000),
+        new("homepage.nzbget", "socksEnabled", "nzbgetSocksEnabled", Flag, false),
+        new("homepage.nzbget", "socksGroupId", "nzbgetSocksAuth", Number, 999),
+
+        new("homepage.transmission", "url", "transmissionURL", Text, ""),
+        new("homepage.transmission", "username", "transmissionUsername", Text, ""),
+        new("homepage.transmission", "hideSeeding", "transmissionHideSeeding", Flag, false),
+        new("homepage.transmission", "hideCompleted", "transmissionHideCompleted", Flag, false),
+        new("homepage.transmission", "combine", "transmissionCombine", Flag, false),
+        new("homepage.transmission", "disableCertCheck", "transmissionDisableCertCheck", Flag, true),
+        new("homepage.transmission", "useCustomCertificate", "transmissionUseCustomCertificate", Flag, false),
+        new("homepage.transmission", "refreshMs", "transmissionRefresh", Number, 60000),
+
+        new("homepage.deluge", "url", "delugeURL", Text, ""),
+        new("homepage.deluge", "hideSeeding", "delugeHideSeeding", Flag, false),
+        new("homepage.deluge", "hideCompleted", "delugeHideCompleted", Flag, false),
+        new("homepage.deluge", "hideStatus", "delugeHideStatus", Flag, true),
+        new("homepage.deluge", "combine", "delugeCombine", Flag, false),
+        new("homepage.deluge", "disableCertCheck", "delugeDisableCertCheck", Flag, false),
+        new("homepage.deluge", "useCustomCertificate", "delugeUseCustomCertificate", Flag, false),
+        new("homepage.deluge", "refreshMs", "delugeRefresh", Number, 60000),
+        new("homepage.tautulli", "url", "tautulliURL", Text, ""),
+        new("homepage.tautulli", "disableCertCheck", "tautulliDisableCertCheck", Flag, false),
+        new("homepage.tautulli", "useCustomCertificate", "tautulliUseCustomCertificate", Flag, false),
+        new("homepage.tautulli", "refreshMs", "homepageTautulliRefresh", Number, 60000),
+        new("homepage.tautulli", "libraryGroupId", "homepageTautulliLibraryAuth", Number, 1),
+        new("homepage.tautulli", "libraryStatsExclude", "homepageTautulliLibraryStatsExclude", Text, ""),
+        new("homepage.tautulli", "viewsGroupId", "homepageTautulliViewsAuth", Number, 1),
+        new("homepage.tautulli", "viewingStatsExclude", "homepageTautulliViewingStatsExclude", Text, ""),
+        new("homepage.tautulli", "miscGroupId", "homepageTautulliMiscAuth", Number, 1),
+        new("homepage.tautulli", "libraries", "tautulliLibraries", Flag, true),
+        new("homepage.tautulli", "topMovies", "tautulliTopMovies", Flag, true),
+        new("homepage.tautulli", "topTv", "tautulliTopTV", Flag, true),
+        new("homepage.tautulli", "topUsers", "tautulliTopUsers", Flag, true),
+        new("homepage.tautulli", "topPlatforms", "tautulliTopPlatforms", Flag, true),
+        new("homepage.tautulli", "popularMovies", "tautulliPopularMovies", Flag, true),
+        new("homepage.tautulli", "popularTv", "tautulliPopularTV", Flag, true),
+        new("homepage.tautulli", "header", "tautulliHeader", Text, "Tautulli"),
+        new("homepage.tautulli", "headerToggle", "tautulliHeaderToggle", Flag, true),
+        new("homepage.tautulli", "friendlyName", "tautulliFriendlyName", Flag, true),
+        new("homepage.tautulli", "socksEnabled", "tautulliSocksEnabled", Flag, false),
+        new("homepage.tautulli", "socksGroupId", "tautulliSocksAuth", Number, 999),
+        .. MonitorSettings(),
         new("homepage.pihole", "url", "piholeURL", Text, ""),
         new("homepage.pihole", "combine", "homepagePiholeCombine", Flag, false),
         new("homepage.pihole", "headerToggle", "piholeHeaderToggle", Flag, true),
@@ -256,6 +361,16 @@ public static partial class SettingsMap
         new("homepage.unifi.password", "unifiPassword"),
         new("homepage.qbittorrent.password", "qBittorrentPassword"),
         new("homepage.ombi.apiKey", "ombiToken"),
+        new("homepage.emby.apiKey", "embyToken"),
+        new("homepage.sonarr.token", "sonarrToken"),
+        new("homepage.radarr.token", "radarrToken"),
+        new("homepage.lidarr.token", "lidarrToken"),
+        new("homepage.sabnzbd.apiKey", "sabnzbdToken"),
+        new("homepage.nzbget.password", "nzbgetPassword"),
+        new("homepage.transmission.password", "transmissionPassword"),
+        new("homepage.deluge.password", "delugePassword"),
+        new("homepage.tautulli.apiKey", "tautulliApikey"),
+        .. MonitorSecrets(),
         new("homepage.pihole.token", "piholeToken"),
         new("homepage.adguard.password", "adGuardPassword"),
         new("compat.organizrHash", "organizrHash"),
@@ -269,10 +384,24 @@ public static partial class SettingsMap
         new("speedtest", "homepageSpeedtestEnabled", "homepageSpeedtestAuth", new OrderKey("homepageOrderSpeedtest", 24)),
         new("unifi", "homepageUnifiEnabled", "homepageUnifiAuth", new OrderKey("homepageOrderunifi", 19)),
         new("qbittorrent", "homepageqBittorrentEnabled", "homepageqBittorrentAuth", new OrderKey("homepageOrderqBittorrent", 4)),
+        new("emby", "homepageEmbyEnabled", "homepageEmbyAuth", new("homepageOrderembynowplaying", 11), new("homepageOrderembyrecent", 12)),
+        new("jellyfin", "homepageJellyfinEnabled", "homepageJellyfinAuth", new("homepageOrderjellyfinnowplaying", 29), new("homepageOrderjellyfinrecent", 30)),
+        new("sabnzbd", "homepageSabnzbdEnabled", "homepageSabnzbdAuth", new OrderKey("homepageOrdersabnzbd", 7)),
+        new("nzbget", "homepageNzbgetEnabled", "homepageNzbgetAuth", new OrderKey("homepageOrdernzbget", 6)),
+        new("transmission", "homepageTransmissionEnabled", "homepageTransmissionAuth", new OrderKey("homepageOrdertransmission", 3)),
+        new("deluge", "homepageDelugeEnabled", "homepageDelugeAuth", new OrderKey("homepageOrderdeluge", 5)),
+        new("tautulli", "homepageTautulliEnabled", "homepageTautulliAuth", new OrderKey("homepageOrdertautulli", 21)),
         new("pihole", "homepagePiholeEnabled", "homepagePiholeAuth", new OrderKey("homepageOrderPihole", 20)),
         new("adguard", "homepageAdGuardEnabled", "homepageAdGuardAuth", new OrderKey("homepageOrderAdguard", 42)),
         new("bookmarks", "homepageBookmarksEnabled", "homepageBookmarksAuth", new OrderKey("homepageOrderBookmarks", 40)),
         new("ombi", "homepageOmbiEnabled", "homepageOmbiAuth", new OrderKey("homepageOrderombi", 13)),
         new("overseerr", "homepageOverseerrEnabled", "homepageOverseerrAuth", new OrderKey("homepageOrderoverseerr", 39)),
+        // Organizr shows these three inside its calendar item, so they have no order key of their own.
+        new("sonarr", "homepageSonarrEnabled", "homepageSonarrAuth") { Position = 14 },
+        new("radarr", "homepageRadarrEnabled", "homepageRadarrAuth") { Position = 14 },
+        new("lidarr", "homepageLidarrEnabled", "homepageLidarrAuth") { Position = 14 },
+        new("sonarrqueue", "homepageSonarrQueueEnabled", "homepageSonarrQueueAuth", new OrderKey("homepageOrderSonarrQueue", 26)),
+        new("radarrqueue", "homepageRadarrQueueEnabled", "homepageRadarrQueueAuth", new OrderKey("homepageOrderRadarrQueue", 27)),
+        .. MonitorWidgets(),
     ];
 }

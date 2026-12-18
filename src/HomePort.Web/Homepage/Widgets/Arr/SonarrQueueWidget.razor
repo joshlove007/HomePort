@@ -1,0 +1,10 @@
+@attribute [HomepageWidget("sonarrqueue", "Sonarr queue", Order = 26, RefreshSeconds = 60, EnabledKey = "homepageSonarrQueueEnabled",
+    SettingsSection = "homepage.sonarr", RefreshSetting = "queueRefreshMs", SettingsPage = "/admin/homepage/sonarr",
+    Description = "Episodes Sonarr is downloading.")]
+@inherits ArrQueueWidget
+
+<ArrQueueMarkup App="App" />
+
+@code {
+    public override ArrApp App => ArrApp.Sonarr;
+}

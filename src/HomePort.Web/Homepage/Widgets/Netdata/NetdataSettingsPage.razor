@@ -1,0 +1,213 @@
+@page "/admin/homepage/netdata"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Netdata", Icon = Icons.Material.Filled.ShowChart, Group = "Homepage", Order = 25)]
+@inherits AdminPage
+@using HomePort.Integrations.Netdata
+@using HomePort.Web.Admin
+@inject IServiceScopeFactory ScopeFactory
+
+<PageTitle>Netdata · Homepage · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Netdata</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    Up to seven gauges or charts from a Netdata agent's data API. HomePort asks Netdata from the server and draws the
+    charts itself, so visitors' browsers never talk to Netdata. Switch the card on and choose who sees it under
+    <MudLink Href="/admin/homepage">Widgets</MudLink>.
+</MudText>
+
+@if (_form is null || _charts is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudCard Outlined="true" Class="mb-4">
+        <MudCardContent>
+            <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+            <MudTextField @bind-Value="_form.Url" Label="Netdata URL" Placeholder="http://netdata.lan:19999" Class="mt-2" Disabled="!_isAdmin"
+                          MaxLength="NetdataAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach the Netdata agent." />
+            <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+            <MudSwitch @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
+                       Label="Check the HTTPS certificate against the custom CA uploaded under Widgets" />
+            <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
+                             HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+            <MudTextField @bind-Value="_custom" Label="Custom charts (JSON)" Lines="6" Class="mt-4" Disabled="!_isAdmin" MaxLength="NetdataAdmin.MaxCustomLength"
+                          HelperText='For example {"wan": {"chart": "net.eth0", "dimensions": "received", "units": "kilobits/s", "max": 1000000}}. A chart can then use "wan" as its data.' />
+            @if (!_isAdmin)
+            {
+                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change the connection and the custom charts.</MudText>
+            }
+        </MudCardContent>
+    </MudCard>
+
+    <MudExpansionPanels MultiExpansion="true" Class="mb-4">
+        @for (var i = 0; i < _charts.Count; i++)
+        {
+            var chart = _charts[i];
+            var number = i + 1;
+            <MudExpansionPanel Text="@($"Chart {number}{(chart.Enabled ? $": {Describe(chart)}" : " (off)")}")">
+                <MudSwitch @bind-Value="chart.Enabled" Color="Color.Primary" Label="Show this chart" />
+                <MudGrid Class="mt-1">
+                    <MudItem xs="12" md="6">
+                        <MudTextField @bind-Value="chart.Title" Label="Title" MaxLength="NetdataAdmin.MaxTitleLength" HelperText="Empty uses the data's name." />
+                    </MudItem>
+                    <MudItem xs="12" md="6">
+                        <MudSelect T="string" @bind-Value="chart.Data" Label="Data">
+                            @foreach (var (value, label) in DataChoices(chart.Data))
+                            {
+                                <MudSelectItem T="string" Value="@value">@label</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" md="4">
+                        <MudSelect T="string" @bind-Value="chart.Chart" Label="Drawn as">
+                            @foreach (var (value, label) in StyleChoices(chart.Chart))
+                            {
+                                <MudSelectItem T="string" Value="@value">@label</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" md="4">
+                        <MudTextField @bind-Value="chart.Colour" Label="Colour" Placeholder="#14b8a6" MaxLength="20" HelperText="Hex; empty uses the theme's." />
+                    </MudItem>
+                    <MudItem xs="12" md="4">
+                        <MudSelect T="string" @bind-Value="chart.Size" Label="Size">
+                            <MudSelectItem T="string" Value="@("sm")">Small</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("")">Medium</MudSelectItem>
+                            <MudSelectItem T="string" Value="@("lg")">Large</MudSelectItem>
+                            @if (chart.Size is not ("" or "sm" or "lg"))
+                            {
+                                <MudSelectItem T="string" Value="@chart.Size">@chart.Size</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" Class="d-flex flex-wrap gap-4">
+                        <MudSwitch @bind-Value="chart.Sm" Color="Color.Primary" Label="On phones" />
+                        <MudSwitch @bind-Value="chart.Md" Color="Color.Primary" Label="On tablets" />
+                        <MudSwitch @bind-Value="chart.Lg" Color="Color.Primary" Label="On large screens" />
+                    </MudItem>
+                </MudGrid>
+            </MudExpansionPanel>
+        }
+    </MudExpansionPanels>
+
+    <div class="d-flex gap-2 mb-4">
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+        <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
+    </div>
+
+    @if (_test is { } test)
+    {
+        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
+    }
+}
+
+@code {
+    private NetdataSettings? _form;
+    private List<NetdataChartSettings>? _charts;
+    private string? _custom;
+    private int _refreshSeconds;
+    private bool _isAdmin;
+    private (bool Ok, string Message)? _test;
+    private bool _busy;
+
+    private protected override async Task LoadAsync()
+    {
+        var (settings, charts) = await ReadAsync(async db =>
+        {
+            var store = new SettingsStore(db, Time);
+            var main = await store.GetAsync<NetdataSettings>(NetdataSettings.Section);
+            var slots = new List<NetdataChartSettings>();
+            for (var slot = 1; slot <= NetdataChartSettings.Slots; slot++)
+            {
+                slots.Add(await store.GetAsync<NetdataChartSettings>(NetdataChartSettings.SectionFor(slot)));
+            }
+
+            return (main, slots);
+        });
+        (_form, _charts) = (settings, charts);
+        _custom = NetdataAdmin.CustomText(settings.Custom);
+        _refreshSeconds = settings.RefreshMs / 1000;
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
+    }
+
+    private string Describe(NetdataChartSettings chart) =>
+        chart.Title.Length > 0 ? chart.Title
+        : NetdataMetrics.BuiltIn.TryGetValue(chart.Data, out var builtIn) ? builtIn.Label
+        : chart.Data;
+
+    private IEnumerable<(string Value, string Label)> DataChoices(string current)
+    {
+        var choices = NetdataMetrics.BuiltIn.Select(entry => (entry.Key, entry.Value.Label))
+            .Concat(NetdataMetrics.Custom(NetdataAdmin.ParseCustom(_custom) ?? _form!.Custom).Keys.Select(name => (name, $"Custom: {name}")))
+            .ToList();
+        if (!choices.Any(choice => string.Equals(choice.Item1, current, StringComparison.OrdinalIgnoreCase)))
+        {
+            choices.Insert(0, (current, current.Length == 0 ? "(choose)" : $"{current} (unknown)"));
+        }
+
+        return choices;
+    }
+
+    private static IEnumerable<(string Value, string Label)> StyleChoices(string current)
+    {
+        List<(string, string)> choices = [("gauge", "Gauge"), ("easypiechart", "Ring"), ("line", "Line")];
+        if (!choices.Any(choice => choice.Item1 == current))
+        {
+            choices.Insert(0, (current, current.Length == 0 ? "Gauge" : $"{current} ({NetdataCard.Style(current)})"));
+        }
+
+        return choices;
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            _form!.RefreshMs = _refreshSeconds * 1000;
+            var (form, custom, charts) = (_form, _custom, _charts!.ToList());
+            await ChangeAsync((db, caller) =>
+                NetdataAdmin.SaveAsync(db, new SettingsStore(db, Time), Time, caller, form, custom, charts, CancellationToken.None),
+                "Netdata settings saved");
+        }
+        catch (Exception)
+        {
+            _test = (false, "The settings couldn't be saved. Try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        _test = null;
+        try
+        {
+            _form!.RefreshMs = _refreshSeconds * 1000;
+            // A fresh scope per test; the caller is checked again first, as for every change.
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            if (await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is not { } caller)
+            {
+                _test = (false, AdminError.NotAuthorized.Message);
+                return;
+            }
+
+            _test = await NetdataAdmin.TestAsync(scope.ServiceProvider, caller, _form, _custom, _charts!, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            _test = (false, "Something went wrong while testing. Check the URL and try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
