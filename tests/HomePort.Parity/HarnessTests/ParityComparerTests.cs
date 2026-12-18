@@ -250,7 +250,7 @@ public sealed class ParityComparerTests
     }
 
     [Fact]
-    public void An_ignored_path_may_be_missing_from_either_side()
+    public void An_optional_path_may_be_missing_from_either_side()
     {
         var withApi = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"Bookmark":{"api":"api/v2/plugins/bookmark/settings","enabled":false}}}}""");
         var withoutApi = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"Bookmark":{"enabled":false}}}}""");
@@ -262,6 +262,18 @@ public sealed class ParityComparerTests
         // Only that path: a sibling is still compared.
         var withoutEnabled = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"Bookmark":{"api":false}}}}""");
         Assert.Equal(["$.response.data.Bookmark.enabled: missing in HomePort"], ParityComparer.Compare(withApi, withoutEnabled, rules));
+    }
+
+    [Fact]
+    public void An_ignored_path_must_still_be_there()
+    {
+        var baseline = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"settings":{"sso":{"tautulli":{"url":"https://tautulli.example.test","api":true}}}}}}""");
+        var differentValue = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"settings":{"sso":{"tautulli":{"url":false,"api":false}}}}}}""");
+        var withoutUrl = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"settings":{"sso":{"tautulli":{"api":false}}}}}}""");
+        var rules = new ParityRules { Divergences = [KnownDivergences.SsoUrlsForAllowedCallers] };
+
+        Assert.Empty(ParityComparer.Compare(baseline, differentValue, rules));
+        Assert.Equal(["$.response.data.settings.sso.tautulli.url: missing in HomePort"], ParityComparer.Compare(baseline, withoutUrl, rules));
     }
 
     [Fact]

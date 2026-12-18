@@ -21,8 +21,11 @@ public sealed record Divergence(string Id, string Spec, string Reason)
     /// <summary>JSON paths (<c>$.response.data...</c>) of objects where HomePort may leave out members the baseline has.</summary>
     public IReadOnlyList<string> SubsetPaths { get; init; } = [];
 
-    /// <summary>JSON paths that aren't compared at all.</summary>
+    /// <summary>JSON paths whose values aren't compared. The member must still be there on both sides.</summary>
     public IReadOnlyList<string> IgnoredPaths { get; init; } = [];
+
+    /// <summary>JSON paths that may be missing from (or only present in) one side. Where both have them, they're compared.</summary>
+    public IReadOnlyList<string> OptionalPaths { get; init; } = [];
 
     /// <summary>Statuses HomePort may answer instead of Organizr's. When it does, the bodies aren't compared.</summary>
     public IReadOnlyList<int> HomePortStatuses { get; init; } = [];

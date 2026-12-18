@@ -96,13 +96,13 @@ public static class ParityComparer
     /// Same property names and value kinds. JSON null matches anything (volatile and nullable values). Arrays compare
     /// their first elements when both have one; an array empty on only one side is a difference. Values of the same JSON
     /// kind always match; across kinds, numbers, numeric strings and booleans are compatible, because Organizr returns 0/1
-    /// columns as stored (api/tabs.md, "Value encoding notes"). Divergences may ignore fields or paths (an ignored path may
-    /// also be missing from, or only present in, one side), or let HomePort leave out members of an object
-    /// (<see cref="Divergence.SubsetPaths"/>).
+    /// columns as stored (api/tabs.md, "Value encoding notes"). Divergences may ignore fields or the values at paths, let a
+    /// path be missing from either side (<see cref="Divergence.OptionalPaths"/>), or let HomePort leave out members of an
+    /// object (<see cref="Divergence.SubsetPaths"/>).
     /// </summary>
     internal static void CompareShape(JsonNode? baseline, JsonNode? homePort, string path, IReadOnlyList<Divergence> divergences, List<string> differences)
     {
-        if (baseline is null || homePort is null || IsIgnoredPath(divergences, path))
+        if (baseline is null || homePort is null || divergences.Any(d => d.IgnoredPaths.Contains(path)))
         {
             return;
         }
@@ -120,14 +120,14 @@ public static class ParityComparer
             var subset = divergences.Any(d => d.SubsetPaths.Contains(path));
             foreach (var (name, value) in baselineObject)
             {
-                if (ignored.Contains(name) || IsIgnoredPath(divergences, $"{path}.{name}"))
+                if (ignored.Contains(name))
                 {
                     continue;
                 }
 
                 if (!homePortObject.ContainsKey(name))
                 {
-                    if (!subset)
+                    if (!subset && !IsOptionalPath(divergences, $"{path}.{name}"))
                     {
                         differences.Add($"{path}.{name}: missing in HomePort");
                     }
@@ -140,7 +140,7 @@ public static class ParityComparer
 
             foreach (var (name, _) in homePortObject)
             {
-                if (!ignored.Contains(name) && !IsIgnoredPath(divergences, $"{path}.{name}") && !baselineObject.ContainsKey(name))
+                if (!ignored.Contains(name) && !IsOptionalPath(divergences, $"{path}.{name}") && !baselineObject.ContainsKey(name))
                 {
                     differences.Add($"{path}.{name}: only in HomePort");
                 }
@@ -163,7 +163,7 @@ public static class ParityComparer
         }
     }
 
-    private static bool IsIgnoredPath(IReadOnlyList<Divergence> divergences, string path) => divergences.Any(d => d.IgnoredPaths.Contains(path));
+    private static bool IsOptionalPath(IReadOnlyList<Divergence> divergences, string path) => divergences.Any(d => d.OptionalPaths.Contains(path));
 
     internal static bool SameValue(JsonNode? baseline, JsonNode? homePort) =>
         JsonNode.DeepEquals(baseline, homePort) || (Scalar(baseline) is { } a && a == Scalar(homePort));
