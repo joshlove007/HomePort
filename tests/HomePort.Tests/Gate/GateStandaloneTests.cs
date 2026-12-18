@@ -392,6 +392,25 @@ public sealed class GateRulesTests
     }
 
     [Theory]
+    [InlineData("homeport_sessionC1", "homeport_session")]
+    [InlineData("HOMEPORT_SESSIONc12", "HOMEPORT_SESSION")]
+    [InlineData(".AspNetCore.Antiforgery.abcC3", ".AspNetCore.Antiforgery.abc")]
+    [InlineData("homeport_session", "homeport_session")]
+    [InlineData("homeport_sessionC", "homeport_sessionC")]
+    [InlineData("C1", "C1")]
+    [InlineData("app2", "app2")]
+    public void Chunk_cookies_name_the_cookie_they_belong_to(string name, string expected) =>
+        Assert.Equal(expected, GateTransforms.ChunkBase(name));
+
+    [Fact]
+    public void Chunks_of_homeports_credential_cookies_are_dropped_and_app_chunks_kept() =>
+        Assert.Equal("AppC1=1; homeport_themeC1=2",
+            GateTransforms.KeptCookies(
+                ["homeport_session=chunks-2; homeport_sessionC1=a; Homeport_SessionC2=b; AppC1=1",
+                 ".AspNetCore.Antiforgery.abcC1=c; organizr_token_xC1=d; __Host-homeport_gateC1=e; homeport_themeC1=2"],
+                passCompatCookie: false, ".AspNetCore.Antiforgery.abc"));
+
+    [Theory]
     [InlineData("sonarr.example.com", "example.com")]
     [InlineData("a.b.example.com", "example.com")]
     [InlineData("example.com", "example.com")]

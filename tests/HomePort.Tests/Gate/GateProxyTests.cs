@@ -163,6 +163,23 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     }
 
     [Fact]
+    public async Task A_chunked_session_ticket_signs_in_but_none_of_its_chunks_reach_the_app()
+    {
+        var user = await AddUserAsync("chunked", GroupLevels.User);
+        var value = (await SessionCookieAsync(user))[(AuthSetup.CookieName.Length + 1)..];
+        var half = value.Length / 2;
+        // What ASP.NET's chunking cookie manager writes for a big ticket, and reads back ignoring case.
+        var chunked = $"{AuthSetup.CookieName}=chunks-2; {AuthSetup.CookieName}C1={value[..half]}; HOMEPORT_SESSIONc2={value[half..]}";
+
+        using var response = await SendAsync("sonarr.example.com", "/", $"{chunked}; AppC1=1; app_sessionC2=2");
+        var echo = await EchoAsync(response);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(user.Username, EchoHeader(echo, "remote-user"));
+        Assert.Equal("AppC1=1; app_sessionC2=2", EchoHeader(echo, "cookie"));
+    }
+
+    [Fact]
     public async Task Gated_responses_are_private_and_carry_the_apps_headers_not_homeports()
     {
         var user = await AddUserAsync("headers", GroupLevels.User);

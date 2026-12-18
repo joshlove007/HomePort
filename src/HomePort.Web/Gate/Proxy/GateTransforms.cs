@@ -115,7 +115,7 @@ internal sealed class GateTransforms : ITransformProvider
     /// (unless <paramref name="passCompatCookie"/>, for Organizr-era apps that read it), the gate's handshake and host
     /// cookies, and the antiforgery cookie (<paramref name="antiforgeryCookie"/>). Everything else passes, including the
     /// SSO cookies HomePort sets for the apps (<c>connect.sid</c>, <c>jellyfin_credentials</c>, <c>mpt</c>). HomePort's
-    /// names are compared ignoring case, as <c>Request.Cookies</c> (which authenticates the caller) reads them, so a
+    /// names, and their <c>C1</c>, <c>C2</c>, ... chunks (<see cref="ChunkBase"/>), are compared ignoring case, as <c>Request.Cookies</c> (which authenticates the caller) reads them, so a
     /// <c>HOMEPORT_SESSION</c> that signs someone in is never handed to the app.
     /// </summary>
     internal static string KeptCookies(IEnumerable<string?> cookieHeaders, bool passCompatCookie, string? antiforgeryCookie)
@@ -126,8 +126,9 @@ internal sealed class GateTransforms : ITransformProvider
             foreach (var pair in (header ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
                 var name = pair.Split('=', 2)[0].Trim();
-                if (CredentialCookies.Contains(name) ||
-                    (antiforgeryCookie is not null && name.Equals(antiforgeryCookie, StringComparison.OrdinalIgnoreCase)) ||
+                var baseName = ChunkBase(name);
+                if (CredentialCookies.Contains(baseName) ||
+                    (antiforgeryCookie is not null && baseName.Equals(antiforgeryCookie, StringComparison.OrdinalIgnoreCase)) ||
                     (!passCompatCookie && name.StartsWith(CompatKeys.CookiePrefix, StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
@@ -138,5 +139,21 @@ internal sealed class GateTransforms : ITransformProvider
         }
 
         return string.Join("; ", kept);
+    }
+
+    /// <summary>
+    /// The cookie a chunk belongs to: ASP.NET's chunking cookie manager splits a large ticket into <c>nameC1</c>,
+    /// <c>nameC2</c>, ... (and reads them back ignoring case), so <c>homeport_sessionC2</c> is part of the session.
+    /// Any other name is returned as it is.
+    /// </summary>
+    internal static string ChunkBase(string name)
+    {
+        var digits = name.Length;
+        while (digits > 0 && char.IsAsciiDigit(name[digits - 1]))
+        {
+            digits--;
+        }
+
+        return digits < name.Length && digits > 1 && name[digits - 1] is 'C' or 'c' ? name[..(digits - 1)] : name;
     }
 }
