@@ -10,6 +10,9 @@ internal sealed record ForwardAuthIdentity(int? UserId, string Username, string?
 
     /// <summary>The request carried an Organizr session cookie that isn't valid (Organizr then reports a guest email).</summary>
     public bool StaleCookie { get; init; }
+
+    /// <summary>The HomePort session behind a signed-in identity. Server-side only, never sent anywhere.</summary>
+    public string? SessionId { get; init; }
 }
 
 /// <summary>
