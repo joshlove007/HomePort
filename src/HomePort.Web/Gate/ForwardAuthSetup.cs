@@ -17,6 +17,7 @@ internal static class ForwardAuthSetup
     public static void AddHomePortForwardAuth(this WebApplicationBuilder builder)
     {
         builder.Services.AddSingleton<ForwardAuthCache>();
+        builder.Services.AddSingleton<DatabaseVersion>();
         builder.Services.AddSingleton<HostNameLookups>();
         builder.SignInReturnHosts().Add(async (http, cancellationToken) =>
             (await http.RequestServices.GetRequiredService<SettingsStore>().GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).Hosts);

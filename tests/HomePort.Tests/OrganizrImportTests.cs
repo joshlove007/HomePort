@@ -125,6 +125,8 @@ public sealed class OrganizrImportTests
         Assert.Equal("fake-couchpotato-token", await secrets.GetAsync("unmapped.couchpotatoToken", Cancel));
         Assert.Contains("fake-nested-api-key", await secrets.GetAsync("unmapped.myPlugin", Cancel), StringComparison.Ordinal);
         Assert.Equal("FAKETOTPSECRET", await secrets.GetAsync("users.2.totpSecret", Cancel));
+        // Sign-in uses imported TOTP secrets (see Re_importing_the_same_person...), and the report says so.
+        Assert.Contains(report.Warnings, w => w.Message == "1 user(s) use two-factor sign-in; their TOTP secrets are stored encrypted and HomePort's sign-in asks for codes from the same authenticator app.");
         Assert.Equal("fake-user-plex-token", await secrets.GetAsync("users.2.plexToken", Cancel));
 
         // An enc value that won't decrypt was never encrypted: kept as written, and flagged.

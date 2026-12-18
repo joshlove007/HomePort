@@ -84,7 +84,7 @@ internal static class ForwardAuthCaller
         var key = "session:" + sessionId;
         var db = http.RequestServices.GetRequiredService<HomePortDb>();
         // Taken before reading, so a change saved meanwhile makes this entry stale at once.
-        var generation = await cache.GenerationAsync(() => AccessGeneration.ReadSharedAsync(db, cancellationToken));
+        var generation = await GenerationAsync(http, cache, db);
         if (cache.TryGet(key, generation, out var cached))
         {
             return cached;
@@ -121,7 +121,7 @@ internal static class ForwardAuthCaller
             $"{token}\n{http.Request.Headers.UserAgent}\n{http.Connection.RemoteIpAddress}")));
         var db = http.RequestServices.GetRequiredService<HomePortDb>();
         // Taken before reading, so a change saved meanwhile makes this entry stale at once.
-        var generation = await cache.GenerationAsync(() => AccessGeneration.ReadSharedAsync(db, cancellationToken));
+        var generation = await GenerationAsync(http, cache, db);
         if (cache.TryGet(key, generation, out var cached))
         {
             return cached;
@@ -141,6 +141,12 @@ internal static class ForwardAuthCaller
 
     // A cached answer never outlives the session or the cookie's own expiry.
     private static DateTimeOffset SessionEnd(Sessions.ActiveSession active) => new(DateTime.SpecifyKind(active.Expires, DateTimeKind.Utc));
+
+    // The shared stamp's read may be shared with other requests waiting for it, so it doesn't stop with this one.
+    private static Task<ForwardAuthGeneration> GenerationAsync(HttpContext http, ForwardAuthCache cache, HomePortDb db) =>
+        cache.GenerationAsync(
+            http.RequestServices.GetRequiredService<DatabaseVersion>().Read(db),
+            () => AccessGeneration.ReadSharedAsync(db, CancellationToken.None));
 
     private static DateTimeOffset Earliest(DateTimeOffset session, DateTimeOffset? cookie) =>
         cookie is { } value && value < session ? value : session;

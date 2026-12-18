@@ -113,8 +113,10 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
   `ExecuteUpdate`/`ExecuteDelete` (revoking sessions, for example) calls `db.AccessChanged()` afterwards.
   `AccessGeneration` only lives in one process, so the `admin` and `import` commands, which run beside the web app,
   call `AccessGeneration.PublishAsync` when they're done: if they changed access, it writes a new random stamp to the
-  `accessGeneration` settings row, which forward auth reads at most once a second and treats as part of the
-  generation. A command's revocation therefore reaches forward auth within a second.
+  `accessGeneration` settings row, which forward auth treats as part of the generation. Forward auth reads
+  `PRAGMA data_version` on a connection of its own (`Gate/DatabaseVersion`) on every check and reads the row again
+  (one read shared by every check waiting) only when that moved. A command's revocation therefore reaches forward auth
+  on its next check.
 - People see and end their own sessions at `/account/sessions`; admins and co-admins see anyone's from the users page
   (`Users/Sessions/`). Session ids never reach the browser: pages name a session by `SessionConsole.Handle(id)` and
   only match it against the owner's own sessions.
