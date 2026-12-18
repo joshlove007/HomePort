@@ -1,0 +1,44 @@
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/branding/homeport-logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/branding/homeport-logo-light.svg">
+    <img alt="HomePort: Homelab Portal" src="docs/branding/homeport-logo-light.svg" width="420">
+  </picture>
+</h1>
+
+<p align="center"><em>Every SHIP has a HomePort.</em></p>
+
+HomePort is a modern portal for your homelab: one place for all your apps as tabs, a homepage with live widgets
+(Plex, Speedtest, UniFi, qBittorrent and more), users and groups, and single sign-on with Active Directory and
+Microsoft Entra ID. It can also act as the forward-auth gate for your reverse proxy, so apps that have no login of
+their own are only reachable by people you allow.
+
+HomePort is **Organizr-compatible**: it can import an existing Organizr install (tabs, users, groups, categories and
+homepage settings) and answers the Organizr endpoints that reverse proxies and plugins rely on, so you can switch
+without reconfiguring everything else. It's written from scratch in C# with a new UI, and it's a sibling of
+[SHIP](https://github.com/joshlove007/SHIP) (Self-Hosted Identity Portal), which it can use as its identity provider.
+
+> **Status:** early development. Nothing works yet beyond a placeholder page. Don't point it at production.
+
+## Building
+
+Requires the .NET 11 SDK.
+
+```bash
+dotnet build HomePort.slnx
+dotnet test --solution HomePort.slnx
+```
+
+The Docker image is built from `docker/Dockerfile` and published to Docker Hub as
+[`joshlove007/homeport`](https://hub.docker.com/r/joshlove007/homeport) from the `main` branch.
+
+## Not affiliated with Organizr
+
+HomePort is an independent project. It is not affiliated with, endorsed by or derived from the source code of
+[Organizr](https://github.com/causefx/Organizr). It is a separate implementation written from a behavior
+specification (see [docs/spec](docs/spec) and [CONTRIBUTING.md](CONTRIBUTING.md)). "Organizr" is used only to describe
+compatibility. No Organizr code, artwork or logos are used.
+
+## License
+
+[Apache-2.0](LICENSE). Copyright (c) Josh Lovelace.

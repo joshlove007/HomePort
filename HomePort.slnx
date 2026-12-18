@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/HomePort.Web/HomePort.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/HomePort.Tests/HomePort.Tests.csproj" />
+  </Folder>
+</Solution>
