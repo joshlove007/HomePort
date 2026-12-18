@@ -1,0 +1,75 @@
+using HomePort.Web.Auth;
+using Yarp.ReverseProxy.Forwarder;
+
+namespace HomePort.Web.Gate.Proxy;
+
+/// <summary>
+/// The built-in gate (docs/gate.md): HomePort proxies the hosts on Admin > Gate to their apps with Microsoft's YARP,
+/// deciding access from the HomePort session in-process. Off until an admin turns on <c>gate.proxyEnabled</c>.
+/// </summary>
+internal static class GateProxySetup
+{
+    public static void AddHomePortGate(this WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        // YARP logs every proxied URL (query strings included, which can hold an app's API key) at Information.
+        builder.Logging.AddFilter("Yarp", LogLevel.Warning);
+        services.AddReverseProxy().LoadFromMemory([], []).AddTransforms<GateTransforms>();
+        services.AddSingleton<IForwarderHttpClientFactory, GateHttpClientFactory>();
+        services.AddSingleton<GateConfig>();
+        services.AddSingleton<GateDenials>();
+        services.AddSingleton<GateHealth>();
+        services.AddHostedService(provider => provider.GetRequiredService<GateHealth>());
+        services.AddHttpClient(GateHealth.Client, client => client.Timeout = GateHealth.Timeout * 2)
+            .ConfigurePrimaryHttpMessageHandler(() => HealthHandler(acceptAnyCertificate: false));
+        services.AddHttpClient(GateHealth.UnverifiedClient, client => client.Timeout = GateHealth.Timeout * 2)
+            .ConfigurePrimaryHttpMessageHandler(() => HealthHandler(acceptAnyCertificate: true));
+
+        // After signing in, people may be sent back to a gated host.
+        builder.SignInReturnHosts().Add((http, _) =>
+            Task.FromResult(http.RequestServices.GetRequiredService<GateConfig>().Routes.Select(route => route.Host)));
+    }
+
+    /// <summary>Loads the routes, maps YARP's route endpoints (run by <see cref="GateMiddleware.UseGate"/>) and the handshake.</summary>
+    public static void MapGateEndpoints(this WebApplication app)
+    {
+        var config = app.Services.GetRequiredService<GateConfig>();
+        config.ReloadAsync().GetAwaiter().GetResult();
+
+        var sources = ((IEndpointRouteBuilder)app).DataSources;
+        var before = sources.Count;
+        app.MapReverseProxy(pipeline => pipeline.Use(GateMiddleware.DecideAsync));
+        config.UseEndpoints(sources.Count == before + 1 ? sources.Last() : throw new InvalidOperationException("MapReverseProxy added no endpoint data source."));
+
+        app.MapGet(GateHandshake.PortalPath, GateHandshake.IssueAsync);
+    }
+
+    private static SocketsHttpHandler HealthHandler(bool acceptAnyCertificate)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            UseProxy = false,
+            ConnectTimeout = GateHealth.Timeout,
+        };
+        if (acceptAnyCertificate)
+        {
+#pragma warning disable CA5359 // Only for apps whose admin ticked "accept any certificate" (a NAS with a self-signed one).
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+#pragma warning restore CA5359
+        }
+
+        return handler;
+    }
+
+    /// <summary>YARP's client factory with a short connect timeout, so an app that is down shows its page quickly.</summary>
+    private sealed class GateHttpClientFactory(ILogger<ForwarderHttpClientFactory> logger) : ForwarderHttpClientFactory(logger)
+    {
+        protected override void ConfigureHandler(ForwarderHttpClientContext context, SocketsHttpHandler handler)
+        {
+            base.ConfigureHandler(context, handler);
+            handler.ConnectTimeout = TimeSpan.FromSeconds(5);
+        }
+    }
+}
