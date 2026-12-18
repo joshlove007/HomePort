@@ -12,6 +12,22 @@ internal static class CompatEndpoints
     public static RouteGroupBuilder MapCompatEndpoints(this IEndpointRouteBuilder app)
     {
         var api = app.MapGroup(BasePath);
+        // Compat answers depend on who's asking and carry settings and session data, so nothing may cache them unless
+        // a route says otherwise itself (the image proxy does).
+        api.AddEndpointFilter((context, next) =>
+        {
+            var response = context.HttpContext.Response;
+            response.OnStarting(() =>
+            {
+                if (string.IsNullOrEmpty(response.Headers.CacheControl))
+                {
+                    response.Headers.CacheControl = "no-store";
+                }
+
+                return Task.CompletedTask;
+            });
+            return next(context);
+        });
         api.MapAuthCompat();
         api.MapLdapTestCompat();
         api.MapOidcCompat();
@@ -20,6 +36,8 @@ internal static class CompatEndpoints
         api.MapCategoriesCompat();
         api.MapUsersCompat();
         api.MapGroupsCompat();
+        api.MapConfigCompat();
+        api.MapLaunchCompat();
         api.MapPluginsCompat();
         api.MapHomepageCompat();
 
