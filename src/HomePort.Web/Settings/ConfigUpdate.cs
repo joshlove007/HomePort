@@ -38,6 +38,9 @@ internal static class ConfigUpdate
     {
         "signin.layout", "signin.resetUrl", "signin.resetText", "signin.registerUrl", "signin.registerText", "signin.newTab",
         "oidc.autoRedirect", "oidc.autoRedirectProvider",
+        "homepage.pihole.combine", "homepage.pihole.headerToggle", "homepage.pihole.refreshMs",
+        "homepage.adguard.queriesToggle", "homepage.adguard.queriesBlockedToggle", "homepage.adguard.percentToggle",
+        "homepage.adguard.processingToggle", "homepage.adguard.domainListToggle", "homepage.adguard.headerToggle", "homepage.adguard.refreshMs",
     };
 
     /// <summary>Whether a Co-Admin may write <paramref name="key"/>.</summary>
