@@ -28,7 +28,9 @@ else
 {
     @if (_user is not null && !_canRevoke)
     {
-        <MudAlert Severity="Severity.Info" Class="mb-4">Only an admin can sign out admins and co-admins. You can see their sessions.</MudAlert>
+        <MudAlert Severity="Severity.Info" Class="mb-4">
+            Only an admin can sign out admins and co-admins. You can see their sessions@(_user.Id == Caller.Id ? "; end your own on your account page" : null).
+        </MudAlert>
     }
 
     <MudTable T="SessionRow" Items="_sessions" Loading="!_loaded" Hover="true" Outlined="true" Elevation="0" Dense="true">

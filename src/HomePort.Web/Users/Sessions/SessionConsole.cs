@@ -80,12 +80,12 @@ internal static class SessionConsole
         UserRules.RevokeSessionsAsync(db, userId, cancellationToken, keepSessionId);
 
     /// <summary>
-    /// Who may end another person's sessions from the admin pages: an Admin anyone's; a Co-Admin their own and those of
-    /// people below Co-Admin, not an Admin's or another Co-Admin's. Both may look.
+    /// Who may end another person's sessions from the admin pages: an Admin anyone's; a Co-Admin only those of people
+    /// below Co-Admin, not an Admin's, another Co-Admin's or their own (their own are on <c>/account/sessions</c>). Both
+    /// may look.
     /// </summary>
     public static AdminError? CheckCanRevoke(CurrentUser caller, User target) =>
-        caller.Id == target.Id || caller.GroupId == GroupLevels.Admin ||
-        (caller.GroupId == GroupLevels.CoAdmin && target.GroupId > GroupLevels.CoAdmin)
+        caller.GroupId == GroupLevels.Admin || (caller.GroupId == GroupLevels.CoAdmin && target.GroupId > GroupLevels.CoAdmin)
             ? null
             : new AdminError(StatusCodes.Status401Unauthorized, "Only an admin can sign out admins and co-admins");
 

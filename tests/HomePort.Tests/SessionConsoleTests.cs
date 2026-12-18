@@ -234,8 +234,10 @@ public sealed partial class SessionConsoleTests : IClassFixture<HomePortFactory>
         using var userClient = await SignInAsync(user, "203.0.113.82", FirefoxOnWindows);
 
         Assert.NotNull(await AsStaffAsync(coAdmin, (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, otherCoAdmin.Id, TimeProvider.System, Ct)));
+        Assert.NotNull(await AsStaffAsync(coAdmin, (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, coAdmin.Id, TimeProvider.System, Ct)));
         Assert.Null(await AsStaffAsync(coAdmin, (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, user.Id, TimeProvider.System, Ct)));
 
+        Assert.Equal(HttpStatusCode.OK, (await coAdminClient.GetAsync(SessionsPage, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await protectedClient.GetAsync(SessionsPage, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, (await userClient.GetAsync(SessionsPage, Ct)).StatusCode);
         Assert.Equal($"User {user.Id} 'console-everywhere': 1 session(s)", Assert.Single(await AuditAsync(coAdmin.Id, "user.signout-all")).Detail);

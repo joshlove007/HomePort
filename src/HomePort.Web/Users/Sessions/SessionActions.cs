@@ -80,8 +80,8 @@ internal static class SessionActions
     }
 
     /// <summary>
-    /// "Sign out everywhere" from the sessions view: the users page's action (<see cref="UserRules.RevokeSessionsAsync"/>,
-    /// audited as <c>user.signout-all</c>) under the session console's rule for co-admins.
+    /// "Sign out everywhere" on the users page and the sessions view: <see cref="UserRules.RevokeSessionsAsync"/>,
+    /// audited as <c>user.signout-all</c>, under the session console's rule for co-admins (<see cref="SessionConsole.CheckCanRevoke"/>).
     /// </summary>
     public static async Task<AdminError?> SignOutEverywhereAsync(HomePortDb db, CurrentUser caller, int userId, TimeProvider time, CancellationToken cancellationToken)
     {

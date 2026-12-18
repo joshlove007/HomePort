@@ -76,7 +76,7 @@
                 <MudIconButton Icon="@Icons.Material.Filled.Devices" aria-label="@($"Sessions of {context.Username}")" Href="@($"/admin/users/{context.Id}/sessions")" />
             </MudTooltip>
             <MudTooltip Text="Sign out everywhere">
-                <MudIconButton Icon="@Icons.Material.Filled.Logout" aria-label="@($"Sign {context.Username} out everywhere")" Disabled="!manageable" OnClick="() => SignOutEverywhereAsync(context)" />
+                <MudIconButton Icon="@Icons.Material.Filled.Logout" aria-label="@($"Sign {context.Username} out everywhere")" Disabled="!CanSignOut(context)" OnClick="() => SignOutEverywhereAsync(context)" />
             </MudTooltip>
             <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Username}")"
                            Disabled="!manageable || context.Id == Caller.Id" OnClick="() => DeleteAsync(context)" />
@@ -105,6 +105,9 @@
     private string GroupName(int groupId) => _groups.FirstOrDefault(g => g.Id == groupId)?.Name ?? $"Group {groupId}";
 
     private bool CanManage(User user) => UserRules.CheckCanManage(Caller, user) is null;
+
+    // Stricter than editing: a co-admin can't sign out admins, co-admins or themselves here (see SessionConsole.CheckCanRevoke).
+    private bool CanSignOut(User user) => SessionConsole.CheckCanRevoke(Caller, user) is null;
 
     private async Task AddAsync()
     {
@@ -275,24 +278,9 @@
             return;
         }
 
-        await ChangeAsync(async (db, caller) =>
-        {
-            var target = await db.Users.FindAsync(user.Id);
-            if (target is null)
-            {
-                return new AdminError(StatusCodes.Status404NotFound, "User was not found");
-            }
-
-            if (UserRules.CheckCanManage(caller, target) is { } error)
-            {
-                return error;
-            }
-
-            var count = await UserRules.RevokeSessionsAsync(db, target.Id, CancellationToken.None);
-            AdminAudit.Add(db, caller, Time, "user.signout-all", $"{AdminAudit.Describe("User", target.Id, target.Username)}: {count} session(s)");
-            await db.SaveChangesAsync();
-            return null;
-        }, $"Signed {user.Username} out everywhere");
+        await ChangeAsync(
+            (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, user.Id, Time, CancellationToken.None),
+            $"Signed {user.Username} out everywhere");
     }
 
     private async Task DeleteAsync(User user)
