@@ -480,7 +480,7 @@ internal static class AdminCommands
     private static string Printable(string value) => new([.. value.Select(c => char.IsControl(c) ? '?' : c)]);
 
     /// <summary>Said instead of a command for a name <see cref="Quote"/> can't put in one.</summary>
-    internal const string NameNeedsRenaming = "This account's name contains control characters, so no command is printed for it; rename it on the Users page first.";
+    internal const string NameNeedsRenaming = "This account's name contains control characters, so no command is printed for it; an Admin can reset its password or two-factor sign-in from the Users page instead.";
 
     /// <summary>
     /// The exact user name as one word for a POSIX shell, for the commands printed here: as it is when that's safe, else
