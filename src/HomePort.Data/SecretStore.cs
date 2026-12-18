@@ -120,7 +120,16 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
             return null;
         }
 
-        return (await File.ReadAllTextAsync(path, cancellationToken)).TrimEnd();
+        try
+        {
+            return (await File.ReadAllTextAsync(path, cancellationToken)).TrimEnd();
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
+        {
+            // For example a Docker secret only root may read. Treated like a missing file, so callers fail safe.
+            LogUnreadableFile(logger, name, path, exception.GetType().Name);
+            return null;
+        }
     }
 
     [LoggerMessage(EventId = 110, Level = LogLevel.Warning, Message = "Secret {Name} can't be decrypted. Were the Data Protection keys replaced? Enter it again.")]
@@ -128,4 +137,7 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
 
     [LoggerMessage(EventId = 111, Level = LogLevel.Warning, Message = "Secret {Name} points at {Path}, which isn't an existing absolute file path")]
     private static partial void LogMissingFile(ILogger logger, string name, string path);
+
+    [LoggerMessage(EventId = 112, Level = LogLevel.Warning, Message = "Secret {Name} points at {Path}, which HomePort can't read ({Reason}). Check the file's owner and permissions.")]
+    private static partial void LogUnreadableFile(ILogger logger, string name, string path, string reason);
 }
