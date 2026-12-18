@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="HomePort.Tests" />
+    <InternalsVisibleTo Include="HomePort.Parity" />
   </ItemGroup>
 
 </Project>
