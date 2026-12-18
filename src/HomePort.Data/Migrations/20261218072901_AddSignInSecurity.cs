@@ -5,11 +5,21 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace HomePort.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261218055809_AddTotpRecovery : Migration
+public partial class _20261218072901_AddSignInSecurity : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.AddColumn<string>(
+            name: "SecurityStamp",
+            table: "Users",
+            type: "TEXT",
+            maxLength: 64,
+            nullable: false,
+            defaultValue: "");
+        // Existing accounts need their own random stamp, not the empty default.
+        migrationBuilder.Sql("UPDATE Users SET SecurityStamp = lower(hex(randomblob(16))) WHERE SecurityStamp = '';");
+
         migrationBuilder.AddColumn<long>(
             name: "TotpLastStep",
             table: "Users",
@@ -27,6 +37,10 @@ public partial class _20261218055809_AddTotpRecovery : Migration
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.DropColumn(
+            name: "SecurityStamp",
+            table: "Users");
+
         migrationBuilder.DropColumn(
             name: "TotpLastStep",
             table: "Users");

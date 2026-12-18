@@ -11,8 +11,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261218055809_AddTotpRecovery")]
-partial class _20261218055809_AddTotpRecovery
+[Migration("20261218072901_AddSignInSecurity")]
+partial class _20261218072901_AddSignInSecurity
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -479,6 +479,11 @@ partial class _20261218055809_AddTotpRecovery
 
                 b.Property<string>("PasswordHash")
                     .HasMaxLength(500)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SecurityStamp")
+                    .IsRequired()
+                    .HasMaxLength(64)
                     .HasColumnType("TEXT");
 
                 b.Property<long?>("TotpLastStep")
