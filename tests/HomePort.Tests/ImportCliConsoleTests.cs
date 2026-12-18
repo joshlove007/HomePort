@@ -50,6 +50,40 @@ public sealed class ImportCliConsoleTests
         Assert.Empty(logged.Trim());
     }
 
+    [Fact]
+    public async Task Only_an_applied_import_tells_a_running_web_app_about_access_changes()
+    {
+        using var data = new TempDirectory();
+        using var organizr = new OrganizrFixture();
+        string[] dryRun = ["import", "--db", organizr.DatabasePath, "--config", organizr.ConfigPath];
+        var previousDataPath = Environment.GetEnvironmentVariable("HomePort__DataPath");
+        string? afterApply, afterDryRun, afterReapply;
+        bool dryRunMovedTheCounter;
+        try
+        {
+            Environment.SetEnvironmentVariable("HomePort__DataPath", data.Path);
+            Assert.Equal(0, await ImportCli.TryRunAsync([.. dryRun, "--apply"], TextWriter.Null));
+            afterApply = AdminCliHostTests.SharedStamp(data.Path);
+            // The dry run rewrites the imported users in a transaction it rolls back, which still moves this process's
+            // counter; nothing else runs next to this collection.
+            var generation = AccessGeneration.Current;
+            Assert.Equal(0, await ImportCli.TryRunAsync(dryRun, TextWriter.Null));
+            dryRunMovedTheCounter = AccessGeneration.Current != generation;
+            afterDryRun = AdminCliHostTests.SharedStamp(data.Path);
+            Assert.Equal(0, await ImportCli.TryRunAsync([.. dryRun, "--apply"], TextWriter.Null));
+            afterReapply = AdminCliHostTests.SharedStamp(data.Path);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HomePort__DataPath", previousDataPath);
+        }
+
+        Assert.True(dryRunMovedTheCounter);
+        Assert.Equal(afterApply, afterDryRun);
+        Assert.NotNull(afterReapply);
+        Assert.NotEqual(afterDryRun, afterReapply);
+    }
+
     private static void BreakDatabase(string path)
     {
         using var connection = new SqliteConnection($"Data Source={path};Pooling=False");

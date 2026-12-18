@@ -467,7 +467,7 @@ public sealed class AdminCliHostTests
         Assert.NotEqual(beforeReset, afterReset);
     }
 
-    private static string? SharedStamp(string dataPath)
+    internal static string? SharedStamp(string dataPath)
     {
         using var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Path.Combine(dataPath, DatabaseSetup.DatabaseFileName)};Pooling=False");
         connection.Open();
