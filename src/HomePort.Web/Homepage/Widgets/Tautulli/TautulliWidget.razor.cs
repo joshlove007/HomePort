@@ -42,9 +42,10 @@ public sealed partial class TautulliWidget
     public override void MapCompat(RouteGroupBuilder api) => TautulliCompat.Map(api);
 
     /// <summary>
-    /// Artwork the caller's card shows, and nothing else: <c>img</c> must be the poster of a row in a list the caller may
-    /// see (so nobody can step through rating keys, or see items from excluded libraries). Fetched through Tautulli,
-    /// which adds the Plex token itself; HomePort adds the API key here, on the server.
+    /// Artwork of the rows the caller's card or compat data contains, and nothing else: <c>img</c> must be the thumb,
+    /// show poster or art of a movie or TV row in a list the caller may see (so nobody can step through rating keys, or
+    /// see items from excluded libraries). Fetched through Tautulli, which adds the Plex token itself; HomePort adds the
+    /// API key here, on the server.
     /// </summary>
     public override async Task<byte[]?> LoadImageAsync(HomepageImageRequest request, HomepageWidgetContext context)
     {
@@ -71,7 +72,7 @@ public sealed partial class TautulliWidget
     public override async Task<string?> ImageCacheScopeAsync(HomepageWidgetContext context) =>
         (await context.GetSettingsAsync<TautulliSettings>()).Server()?.BaseUri.AbsoluteUri;
 
-    /// <summary>Whether the caller's card shows <paramref name="request"/>'s image; null when Tautulli couldn't be asked.</summary>
+    /// <summary>Whether <paramref name="request"/>'s image belongs to a row the caller's card or compat data contains; null when Tautulli couldn't be asked.</summary>
     private static async Task<(TautulliConnection? Connection, bool? Allowed)> AllowsAsync(HomepageImageRequest request, HomepageWidgetContext context)
     {
         if (!TautulliClient.IsImagePath(request.Image))

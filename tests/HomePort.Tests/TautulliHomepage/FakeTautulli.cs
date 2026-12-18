@@ -115,9 +115,9 @@ internal sealed class FakeTautulli : HttpMessageHandler
         ("popular_tv", new
         {
             stat_id = "popular_tv",
-            // Seven shows: the card shows the first five.
-            rows = new object[] { new { title = "Example Show", rating_key = 200, section_id = 2, thumb = "", grandparent_thumb = "/library/metadata/200/thumb/7", users_watched = 4, total_plays = 30 } }
-                .Concat(Enumerable.Range(1, 6).Select(n => (object)new { title = $"Show {n}", rating_key = 210 + n, section_id = 2, grandparent_thumb = $"/library/metadata/{210 + n}/thumb/1", users_watched = 1 }))
+            // Twelve shows: the card shows the first five, the compat data the first ten.
+            rows = new object[] { new { title = "Example Show", rating_key = 200, section_id = 2, thumb = "", grandparent_thumb = "/library/metadata/200/thumb/7", art = "/library/metadata/200/art/3", users_watched = 4, total_plays = 30 } }
+                .Concat(Enumerable.Range(1, 11).Select(n => (object)new { title = $"Show {n}", rating_key = 210 + n, section_id = 2, grandparent_thumb = $"/library/metadata/{210 + n}/thumb/1", users_watched = 1 }))
                 .ToArray(),
         }),
         ("top_users", new

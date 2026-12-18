@@ -28,8 +28,11 @@ internal static class TautulliRows
 {
     public const int MaxTextLength = 500;
 
-    /// <summary>Rows the card shows per list (the compat route has all of them). Posters are only served for these.</summary>
+    /// <summary>Rows the card shows per list (the compat data has up to <see cref="TautulliClient.StatsCount"/>).</summary>
     public const int CardRows = 5;
+
+    /// <summary>The artwork fields of a movie or TV row, as the compat data passes them on.</summary>
+    public static readonly IReadOnlyList<string> ImageFields = ["thumb", "grandparent_thumb", "art"];
 
     public static readonly IReadOnlyList<TautulliStat> Stats =
     [
@@ -113,12 +116,19 @@ internal static class TautulliRows
             : null;
     }
 
-    /// <summary>Every artwork path the caller's card shows (the first <see cref="CardRows"/> of each list): the only ones the image proxy fetches for them.</summary>
+    /// <summary>
+    /// Every artwork path of the rows the caller's card or compat data contains (each visible movie and TV row, at most
+    /// <see cref="TautulliClient.StatsCount"/> per list, after the block groups and exclusions): its <c>thumb</c>,
+    /// <c>grandparent_thumb</c> and <c>art</c>. The only images the image proxy fetches for that caller.
+    /// </summary>
     public static IReadOnlySet<string> ImagePaths(TautulliStats stats, TautulliSettings settings, int callerGroupId) =>
         stats is { Outcome: TautulliOutcome.Ok, HomeStats: { } home }
             ? VisibleStats(home, settings, callerGroupId).Where(stat => stat.Stat.IsMedia)
-                .SelectMany(stat => stat.Rows.Take(CardRows)).Select(Image).OfType<string>().ToHashSet(StringComparer.Ordinal)
+                .SelectMany(stat => stat.Rows)
+                .SelectMany(row => ImageFields.Select(field => Text(row, field, MaxTextLength)))
+                .Where(TautulliClient.IsImagePath).OfType<string>().ToHashSet(StringComparer.Ordinal)
             : new HashSet<string>(StringComparer.Ordinal);
+
 
     /// <summary>A string (or number) property, cut to <paramref name="maxLength"/>; null when missing or another type.</summary>
     public static string? Text(JsonElement item, string name, int maxLength = MaxTextLength)

@@ -10,7 +10,8 @@ namespace HomePort.Web.Homepage.Widgets.Tautulli;
 /// Tautulli's Organizr routes (docs/spec/api/index.md): <c>GET /api/v2/homepage/tautulli/data</c> (the item gate),
 /// <c>GET /api/v2/homepage/tautulli/names</c> (Co-Admin) and <c>POST /api/v2/test/tautulli</c> (Co-Admin). The spec
 /// names them without a payload, so the data is HomePort's own: Tautulli's rows with a fixed set of fields, only the
-/// blocks the caller may see. The reads share <see cref="TautulliFeed"/>'s cache, so they can't be used to load Tautulli.
+/// blocks the caller may see. Their <c>thumb</c>, <c>grandparent_thumb</c> and <c>art</c> paths load through the image proxy
+/// (<c>source=tautulli</c>) for the same caller. The reads share <see cref="TautulliFeed"/>'s cache, so they can't be used to load Tautulli.
 /// </summary>
 internal static class TautulliCompat
 {

@@ -274,7 +274,7 @@ public sealed class TautulliWidgetTests : IDisposable
     }
 
     [Fact]
-    public async Task The_image_proxy_only_fetches_posters_the_callers_card_shows()
+    public async Task The_image_proxy_only_fetches_artwork_of_rows_the_caller_receives()
     {
         await SetUpAsync(Settings(s => s.ViewsGroupId = GroupLevels.PowerUser));
         using var user = await UserAsync();
@@ -282,16 +282,19 @@ public sealed class TautulliWidgetTests : IDisposable
 
         Assert.Equal(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/42/thumb/9"));
         Assert.Equal(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/200/thumb/7"));
-        // The fifth show is on the card, the sixth isn't (the compat route lists it, but no card shows it).
-        Assert.Equal(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/214/thumb/1"));
-        Assert.NotEqual(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/215/thumb/1"));
-        // In an excluded library, not on the card at all, not a Plex path, or for a caller without the movie and TV lists.
+        // Everything the compat data hands out: art too, and rows six to ten, which only the compat data lists.
+        Assert.Equal(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/200/art/3"));
+        Assert.Equal(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/215/thumb/1"));
+        Assert.Equal(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/219/thumb/1"));
+        // Beyond the ten rows anyone receives, in an excluded library, not listed at all, not a Plex path, or for a
+        // caller without the movie and TV lists.
+        Assert.NotEqual(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/220/thumb/1"));
         Assert.NotEqual(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/44/thumb/1"));
         Assert.NotEqual(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/77/thumb/1"));
         Assert.NotEqual(FakeTautulli.Jpeg, await ImageAsync(power, "https://elsewhere.example/a.jpg"));
         Assert.NotEqual(FakeTautulli.Jpeg, await ImageAsync(user, "/library/metadata/42/thumb/9"));
 
-        Assert.Equal(3, _tautulli.Count("pms_image_proxy"));
+        Assert.Equal(5, _tautulli.Count("pms_image_proxy"));
         Assert.Contains(_tautulli.Requests, r => r.Contains("cmd=pms_image_proxy&img=%2Flibrary%2Fmetadata%2F42%2Fthumb%2F9&width=200&height=300", StringComparison.Ordinal));
         AssertNoKey(string.Empty);
     }
