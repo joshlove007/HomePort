@@ -231,6 +231,17 @@ internal static partial class OidcFlow
             providerTokens["picture"] = identity.Picture;
         }
 
+        // Only names the provider vouches for, for SSO into apps that match people by name (Jellyfin Quick Connect).
+        if (identity.TrustedUsername is { } trustedUsername)
+        {
+            providerTokens["trustedUsername"] = trustedUsername;
+        }
+
+        if (identity.TrustedEmail is { } trustedEmail)
+        {
+            providerTokens["trustedEmail"] = trustedEmail;
+        }
+
         await services.GetRequiredService<SignInHooks>().RunSignedInAsync(new SignInEvent(http, user, $"oidc:{providerId}", null, providerTokens), cancellationToken);
         return Results.Redirect(pending.ReturnUrl ?? BaseUrl(http));
     }

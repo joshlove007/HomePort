@@ -105,61 +105,23 @@ public sealed partial class OrganizrImport
         }
 
         ldap["enabled"] = backend == "ldap" && authType is "both" or "external";
-        ldap["directoryType"] = Loose.Text(run.Config.Take("ldapType")) switch
-        {
-            "2" => "openLdap",
-            "3" => "freeIpa",
-            _ => "activeDirectory",
-        };
+        ldap["directoryType"] = SettingsMap.DirectoryTypeFor(Loose.Text(run.Config.Take(SettingsMap.LdapTypeKey)));
     }
 
-    private static JsonNode? ToSetting(SettingRule rule, object? value, ImportReport report)
+    private static JsonNode ToSetting(SettingRule rule, object? value, ImportReport report)
     {
-        switch (rule.Kind)
+        var setting = SettingsMap.ToSetting(rule, value, out var valid);
+        if (!valid)
         {
-            case ValueKind.Flag:
-                var flag = Loose.Bool(value);
-                if (flag is null)
-                {
-                    report.Warn($"{rule.Key} isn't true or false; Organizr's default is used.");
-                }
-
-                return flag ?? rule.Default as bool? ?? false;
-            case ValueKind.Number:
-                var number = Loose.Int(value);
-                if (number is null && !string.IsNullOrWhiteSpace(Loose.Text(value)))
-                {
-                    report.Warn($"{rule.Key} isn't a whole number; Organizr's default is used.");
-                }
-
-                return number ?? rule.Default as int? ?? 0;
-            case ValueKind.List:
-                return new JsonArray([.. (Loose.Text(value) ?? string.Empty)
-                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                    .Select(item => (JsonNode)item)]);
-            case ValueKind.JsonObject:
-                var text = Loose.Text(value);
-                if (string.IsNullOrWhiteSpace(text))
-                {
-                    return new JsonObject();
-                }
-
-                try
-                {
-                    if (JsonNode.Parse(text) is JsonObject map)
-                    {
-                        return map;
-                    }
-                }
-                catch (JsonException)
-                {
-                }
-
-                report.Warn($"{rule.Key} isn't a JSON object, so it was imported empty; set the group mappings again.");
-                return new JsonObject();
-            default:
-                return Loose.Text(value) ?? string.Empty;
+            report.Warn(rule.Kind switch
+            {
+                ValueKind.Flag => $"{rule.Key} isn't true or false; Organizr's default is used.",
+                ValueKind.Number => $"{rule.Key} isn't a whole number; Organizr's default is used.",
+                _ => $"{rule.Key} isn't a JSON object, so it was imported empty; set the group mappings again.",
+            });
         }
+
+        return setting;
     }
 
     /// <summary>Settings Organizr ran with that are weaker than what HomePort would choose.</summary>
@@ -289,7 +251,7 @@ public sealed partial class OrganizrImport
                     continue;
                 }
 
-                var name = $"{UnmappedSection}.{key}";
+                var name = SettingsMap.UnmappedSecretName(key);
                 stored.Add(name);
                 run.Report.Mappings.Add(new(key, $"secret {name}"));
                 await StoreSecretAsync(run, name, nested is null ? Reveal(run, key, secret) : secret, cancellationToken);
