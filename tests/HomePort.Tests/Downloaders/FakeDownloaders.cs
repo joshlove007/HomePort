@@ -238,6 +238,9 @@ internal sealed class FakeTransmission : FakeDownloader
 
     public string RpcPath { get; set; } = "/transmission/rpc";
 
+    /// <summary>The password Transmission takes; set another to change it in the app behind HomePort's back.</summary>
+    public string AcceptedPassword { get; set; } = Password;
+
     /// <summary>Starts a new session, as Transmission does after a restart.</summary>
     public void RotateSession() => _session++;
 
@@ -250,7 +253,7 @@ internal sealed class FakeTransmission : FakeDownloader
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
 
-        if (!BasicAuth(request, Username, Password))
+        if (!BasicAuth(request, Username, AcceptedPassword))
         {
             return new HttpResponseMessage(HttpStatusCode.Unauthorized);
         }
