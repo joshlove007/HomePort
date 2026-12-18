@@ -108,26 +108,38 @@ public sealed class TabsCompatTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
-    public async Task List_shows_visible_tabs_with_url_variables_plus_categories_and_groups()
+    public async Task List_returns_every_tab_category_and_group_in_order_with_url_variables()
     {
         var username = Unique("Viewer");
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync(username, GroupLevels.CoAdmin));
-        var visible = await AddTabAsync(t => t.Url = "https://{domain}/u/{username_lower}?g={group_id}&n={group}");
-        var disabled = await AddTabAsync(t => t.Enabled = false);
-        var outOfRange = await AddTabAsync(t => t.GroupIdMax = GroupLevels.PowerUser);
-        var addedForAdmins = await AddTabAsync(t => (t.GroupIdMax, t.AddToAdmin) = (GroupLevels.PowerUser, true));
+        var withVariables = await AddTabAsync(t => (t.Url, t.Order) = ("https://{domain}/u/{username_lower}?g={group_id}&n={group}", -3));
+        var disabled = await AddTabAsync(t => (t.Enabled, t.Order) = (false, -5));
+        var outOfRange = await AddTabAsync(t => (t.GroupId, t.GroupIdMax, t.Order) = (GroupLevels.PowerUser, GroupLevels.PowerUser, -4));
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Categories.AddRange(
+                new Category { Name = Unique("second"), CategoryId = 700, Order = -1 },
+                new Category { Name = Unique("first"), CategoryId = 701, Order = -2 });
+            await db.SaveChangesAsync();
+        });
 
-        var result = await GetAsync(client, "/api/v2/tabs");
+        foreach (var path in new[] { "/api/v2/tabs", "/api/v2/categories" })
+        {
+            var result = await GetAsync(client, path);
 
-        result.AssertSuccess(null);
-        var tabs = result.Data.GetProperty("tabs").EnumerateArray().ToDictionary(t => t.GetProperty("id").GetInt32());
-        Assert.Equal($"https://localhost/u/{username.ToLowerInvariant()}?g=1&n=Co-Admin", tabs[visible.Id].GetProperty("url").GetString());
-        Assert.False(tabs.ContainsKey(disabled.Id));
-        Assert.False(tabs.ContainsKey(outOfRange.Id));
-        Assert.True(tabs.ContainsKey(addedForAdmins.Id));
-        Assert.Equal([0, 1, 2, 3, 4, 999], result.Data.GetProperty("groups").EnumerateArray().Select(g => g.GetProperty("group_id").GetInt32()).Where(id => id is <= 4 or 999));
-        Assert.True(result.Data.TryGetProperty("categories", out _));
-        (await GetAsync(client, "/api/v2/categories")).AssertSuccess(null);
+            result.AssertSuccess(null);
+            var tabs = result.Data.GetProperty("tabs").EnumerateArray().ToList();
+            Assert.Equal(await _factory.QueryAsync(db => db.Tabs.CountAsync()), tabs.Count);
+            Assert.Equal([disabled.Id, outOfRange.Id, withVariables.Id], tabs.Take(3).Select(t => t.GetProperty("id").GetInt32()));
+            Assert.Equal(0, tabs[0].GetProperty("enabled").GetInt32());
+            Assert.Equal($"https://localhost/u/{username.ToLowerInvariant()}?g=1&n=Co-Admin", tabs[2].GetProperty("url").GetString());
+            var categories = result.Data.GetProperty("categories").EnumerateArray().Select(c => c.GetProperty("category_id").GetInt32()).ToList();
+            Assert.Equal(await _factory.QueryAsync(db => db.Categories.CountAsync()), categories.Count);
+            Assert.Equal([701, 700], categories.Take(2));
+            var groups = result.Data.GetProperty("groups").EnumerateArray().Select(g => g.GetProperty("group_id").GetInt32()).ToList();
+            Assert.Equal(await _factory.QueryAsync(db => db.Groups.CountAsync()), groups.Count);
+            Assert.Equal(groups.Order(), groups);
+        }
     }
 
     [Fact]

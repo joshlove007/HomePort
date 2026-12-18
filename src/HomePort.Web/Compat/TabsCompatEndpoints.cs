@@ -20,14 +20,12 @@ internal static class TabsCompatEndpoints
         return api;
     }
 
-    /// <summary>The tabs the caller may see (URL variables filled in), categories and groups: the payload of GET /tabs and GET /categories.</summary>
+    /// <summary>All tabs (URL variables filled in), categories and groups: the payload of GET /tabs and GET /categories.</summary>
     internal static async Task<IResult> ListAsync(HttpContext http, HomePortDb db)
     {
         var cancellationToken = http.RequestAborted;
         var variables = await TabUrlVariables.ForAsync(http, db, cancellationToken);
-        var groupId = CurrentUser.From(http).GroupId;
-        var tabs = (await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).ToListAsync(cancellationToken))
-            .Where(t => IsVisible(t, groupId));
+        var tabs = await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).ToListAsync(cancellationToken);
         var categories = await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(cancellationToken);
         var groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(cancellationToken);
         return OrganizrResponse.Success(new
@@ -37,11 +35,6 @@ internal static class TabsCompatEndpoints
             groups = groups.Select(CompatRows.Group),
         });
     }
-
-    /// <summary>The visibility rule from docs/spec/api/tabs.md: enabled, and in the group range or added for admins.</summary>
-    internal static bool IsVisible(Tab tab, int groupId) =>
-        tab.Enabled &&
-        ((tab.GroupIdMax <= groupId && groupId <= tab.GroupId) || (groupId <= GroupLevels.CoAdmin && tab.AddToAdmin));
 
     private static async Task<IResult> GetAsync(int id, HttpContext http, HomePortDb db)
     {
