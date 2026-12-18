@@ -51,14 +51,32 @@ internal static class SignInMethods
 
     /// <summary>
     /// A password or directory sign-in also needs the second step when two-factor sign-in is on: a TOTP secret HomePort
-    /// can decrypt, or a recovery code left (sign-in takes those when the secret is unreadable).
+    /// can decrypt and use (valid Base32, the key sign-in computes codes with), or a recovery code left (sign-in takes
+    /// those when the secret is unusable).
     /// </summary>
     private static async Task<bool> TwoFactorUsableAsync(SecretStore secrets, User user, CancellationToken cancellationToken)
     {
         var name = PasswordSignIn.TotpSecretName(user.Id);
         return !await secrets.ExistsAsync(name, cancellationToken) ||
                !string.IsNullOrWhiteSpace(user.TotpRecoveryCodes) ||
-               await secrets.GetAsync(name, cancellationToken) is { Length: > 0 };
+               IsUsableTotpSecret(await secrets.GetAsync(name, cancellationToken));
+    }
+
+    private static bool IsUsableTotpSecret(string? secret)
+    {
+        if (string.IsNullOrEmpty(secret))
+        {
+            return false;
+        }
+
+        try
+        {
+            return Totp.FromBase32(secret).Length > 0;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     /// <summary>

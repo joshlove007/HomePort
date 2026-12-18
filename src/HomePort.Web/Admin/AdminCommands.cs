@@ -29,8 +29,9 @@ internal static class AdminCommands
     internal static Command? Parse(string[] args) => args switch
     {
         ["list-admins"] => new("list-admins"),
-        ["create-admin", var user] => new("create-admin", user),
-        ["create-admin", var user, "--email", var email] => new("create-admin", user, Email: email),
+        // A name starting with "-" is a misplaced option (create-admin --email x), never a user name.
+        ["create-admin", var user] when !user.StartsWith('-') => new("create-admin", user),
+        ["create-admin", var user, "--email", var email] when !user.StartsWith('-') && !email.StartsWith('-') => new("create-admin", user, Email: email),
         ["set-password", var user] => new("set-password", user),
         ["reset-2fa", var user] => new("reset-2fa", user),
         ["link-ldap", var user] => new("link-ldap", user),
@@ -226,7 +227,8 @@ internal static class AdminCommands
         }
 
         var publicUrl = scope.GetService<HomePort.Web.Hosting.HomePortOptions>()?.PublicUrl;
-        var signIn = string.IsNullOrWhiteSpace(publicUrl) ? "HomePort's /signin page" : publicUrl.Trim().TrimEnd('/') + "/signin";
+        // ?local=1 shows the password form and skips any automatic redirect to single sign-on.
+        var signIn = string.IsNullOrWhiteSpace(publicUrl) ? "/signin?local=1 on HomePort" : publicUrl.Trim().TrimEnd('/') + "/signin?local=1";
         lines.Add("Next steps:");
         lines.Add($"  1. Sign in at {signIn} as {user.Username}.");
         lines.Add("  2. Turn on two-factor sign-in for it at /account/security.");

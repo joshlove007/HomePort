@@ -87,7 +87,7 @@ With nothing to import, create the first Admin from the server, then sign in wit
 docker exec -it homeport dotnet HomePort.Web.dll admin create-admin alice --email alice@example.com
 ```
 
-Then turn on two-factor sign-in for it at `/account/security`, and set up the directory or single sign-on at
+Sign in at `/signin?local=1` (the password form, even when single sign-on redirects automatically), then turn on two-factor sign-in for it at `/account/security`, and set up the directory or single sign-on at
 `/admin/signin` and `/admin/oidc` (or import from Organizr at `/admin/import`). Run it again with another name if every
 Admin is locked out; the output reminds you that other Admins exist, so remove the extra account once you're back in.
 

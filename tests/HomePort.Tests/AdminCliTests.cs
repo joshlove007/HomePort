@@ -201,6 +201,8 @@ public sealed class AdminCliTests : IDisposable
         Assert.Equal(0, code);
         Assert.Contains("Created the Admin account root", output, StringComparison.Ordinal);
         Assert.Contains("Next steps:", output, StringComparison.Ordinal);
+        // The password form, even with single sign-on set to redirect automatically.
+        Assert.Contains("/signin?local=1", output, StringComparison.Ordinal);
         Assert.DoesNotContain("already", output, StringComparison.Ordinal);
         Assert.DoesNotContain("First-admin-pass-1", output, StringComparison.Ordinal);
         User root = null!;
@@ -258,6 +260,17 @@ public sealed class AdminCliTests : IDisposable
         Assert.Equal(2, await AdminCli.TryRunAsync(["admin", "create-admin", "root", "Secret-pass-1"], TextReader.Null, output));
         Assert.Equal(2, await AdminCli.TryRunAsync(["admin", "create-admin", "root", "--password", "Secret-pass-1"], TextReader.Null, output));
         Assert.Contains("create-admin <user> [--email <email>]", output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Create_admin_doesnt_take_an_option_for_the_user_name()
+    {
+        using var output = new StringWriter();
+
+        Assert.Equal(2, await AdminCli.TryRunAsync(["admin", "create-admin", "--email", "root@example.test"], TextReader.Null, output));
+        Assert.Equal(2, await AdminCli.TryRunAsync(["admin", "create-admin", "-root"], TextReader.Null, output));
+        Assert.Contains("create-admin <user> [--email <email>]", output.ToString(), StringComparison.Ordinal);
+        await _factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Ct)));
     }
 
     private async Task<(int Code, string Output)> RunAsync(string input, params string[] args)

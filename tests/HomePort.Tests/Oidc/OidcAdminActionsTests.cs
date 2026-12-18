@@ -191,6 +191,8 @@ public sealed class OidcAdminActionsTests : IDisposable
     [InlineData("readable", true)]
     [InlineData("unreadable", false)]
     [InlineData("unreadable, recovery codes left", true)]
+    [InlineData("malformed", false)]
+    [InlineData("malformed, recovery codes left", true)]
     public async Task A_password_counts_only_while_its_two_factor_step_can_be_done(string twoFactor, bool counts)
     {
         await _test.ConfigureAsync();
@@ -202,7 +204,8 @@ public sealed class OidcAdminActionsTests : IDisposable
         if (twoFactor != "off")
         {
             await using var scope = _test.App.Services.CreateAsyncScope();
-            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(alice.Id), "FAKETOTPSECRET", Ct);
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(alice.Id),
+                twoFactor.StartsWith("malformed", StringComparison.Ordinal) ? "not base32: 0189!" : "FAKETOTPSECRET", Ct);
         }
 
         if (twoFactor.StartsWith("unreadable", StringComparison.Ordinal))
