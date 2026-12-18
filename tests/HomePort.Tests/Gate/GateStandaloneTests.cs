@@ -1,0 +1,282 @@
+using System.Net;
+using System.Net.WebSockets;
+using System.Text;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Gate;
+using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Gate;
+
+/// <summary>Gate tests that need their own HomePort: a real Kestrel server, the gate switched off, the admin changes.</summary>
+public sealed class GateStandaloneTests
+{
+    private const string PublicUrl = "https://portal.example.com";
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task WebSockets_pass_through_the_gate_for_allowed_users_only()
+    {
+        await using var backend = await GateBackend.StartAsync();
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        factory.UseKestrel(0);
+        factory.StartServer();
+        var user = await factory.AddUserAsync("ws-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
+        await GateOnAsync(factory, new GatedApp { Host = "ws.example.com", BackendUrl = backend.Url, AllowLocalBackend = true });
+        var address = new Uri(factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
+        using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = address };
+        using var signIn = await http.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
+        var session = SigninFixture.SetCookies(signIn).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal));
+        var socketUrl = new UriBuilder(address) { Scheme = "ws", Path = "/ws" }.Uri;
+
+        // HomePort is reached over loopback, a trusted proxy, so the forwarded host picks the gated app.
+        using var socket = new ClientWebSocket();
+        socket.Options.SetRequestHeader("X-Forwarded-Host", "ws.example.com");
+        socket.Options.SetRequestHeader("X-Forwarded-Proto", "https");
+        socket.Options.SetRequestHeader("Cookie", session);
+        await socket.ConnectAsync(socketUrl, Cancel);
+        await socket.SendAsync(Encoding.UTF8.GetBytes("hello gate"), WebSocketMessageType.Text, endOfMessage: true, Cancel);
+        var buffer = new byte[100];
+        var received = await socket.ReceiveAsync(buffer, Cancel);
+        await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, Cancel);
+
+        using var guest = new ClientWebSocket();
+        guest.Options.SetRequestHeader("X-Forwarded-Host", "ws.example.com");
+        var refused = await Assert.ThrowsAsync<WebSocketException>(() => guest.ConnectAsync(socketUrl, Cancel));
+
+        Assert.Equal("hello gate", Encoding.UTF8.GetString(buffer, 0, received.Count));
+        Assert.Contains("401", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_gate_is_off_by_default_and_needs_a_public_url()
+    {
+        await using var backend = await GateBackend.StartAsync();
+        using var withUrl = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        using var withoutUrl = new HomePortFactory();
+        var app = new GatedApp { Host = "sonarr.example.com", BackendUrl = backend.Url, AllowLocalBackend = true };
+        await withUrl.UpdateAsync(async db =>
+        {
+            db.GatedApps.Add(app);
+            await db.SaveChangesAsync(Cancel);
+        });
+        await withUrl.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
+        await GateOnAsync(withoutUrl, new GatedApp { Host = "sonarr.example.com", BackendUrl = backend.Url, AllowLocalBackend = true });
+
+        using var off = await GetAsync(withUrl, "sonarr.example.com", "/healthz");
+        using var noUrl = await GetAsync(withoutUrl, "sonarr.example.com", "/healthz");
+
+        Assert.Equal("Healthy", await off.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal("Healthy", await noUrl.Content.ReadAsStringAsync(Cancel));
+        Assert.False(withUrl.Services.GetRequiredService<GateConfig>().Enabled);
+        Assert.False(withoutUrl.Services.GetRequiredService<GateConfig>().Enabled);
+    }
+
+    [Fact]
+    public async Task Homeports_own_host_is_never_proxied_even_if_the_table_says_so()
+    {
+        await using var backend = await GateBackend.StartAsync();
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        await GateOnAsync(factory, new GatedApp { Host = "portal.example.com", BackendUrl = backend.Url, AllowLocalBackend = true });
+
+        using var response = await GetAsync(factory, "portal.example.com", "/healthz");
+
+        Assert.Equal("Healthy", await response.Content.ReadAsStringAsync(Cancel));
+    }
+
+    [Fact]
+    public async Task Only_an_admin_changes_the_gate_and_every_change_is_audited()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        var admin = await factory.AddUserAsync("gate-admin", GroupLevels.Admin);
+        var listed = await factory.AddUserAsync("gate-listed", GroupLevels.User);
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
+        var coAdmin = caller with { GroupId = GroupLevels.CoAdmin };
+        var options = factory.Services.GetRequiredService<HomePortOptions>();
+        GateAppForm Form(Action<GateAppForm>? change = null)
+        {
+            var form = new GateAppForm { Host = "Sonarr.Example.com.", BackendUrl = "http://192.168.1.10:8989" };
+            change?.Invoke(form);
+            return form;
+        }
+
+        Task<AdminError?> Save(CurrentUser who, GateAppForm form) => RunAsync(factory, db => GateAdmin.SaveAppAsync(db, who, TimeProvider.System, options, form));
+
+        Assert.Equal(AdminError.NotAuthorized, await Save(coAdmin, Form()));
+        Assert.Equal(AdminError.NotAuthorized, await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, coAdmin, TimeProvider.System, options, true, null)));
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, (await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, new HomePortOptions(), true, null)))?.Status);
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, (await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, "0.0.0.0/0")))?.Status);
+        foreach (var invalid in new Action<GateAppForm>[]
+                 {
+                     f => f.Host = "https://sonarr.example.com",
+                     f => f.Host = "*.example.com",
+                     f => f.Host = "portal.example.com",
+                     f => f.BackendUrl = "ftp://192.168.1.10/",
+                     f => f.BackendUrl = "http://user:secret@192.168.1.10/",
+                     f => f.BackendUrl = "http://192.168.1.10/?x=1",
+                     f => f.BackendUrl = "http://127.0.0.1:8989",
+                     f => f.BackendUrl = "http://localhost:8989",
+                     f => f.BackendUrl = "http://169.254.169.254/",
+                     f => f.BackendUrl = "http://[::1]:8989/",
+                     f => f.BackendUrl = "http://sonarr.example.com:8989",
+                     f => f.MinGroupId = GroupLevels.Guest,
+                     f => f.AllowedUsers = "nobody-" + Guid.NewGuid().ToString("N"),
+                     f => f.AllowedGroups = "77",
+                     f => f.LanCidrs = "not-a-network",
+                     f => f.PathPrefixes = "admin",
+                     f => f.PathPrefixes = "/a/../b",
+                     f => f.Mode = GateMode.Paths,
+                 })
+        {
+            Assert.Equal(StatusCodes.Status422UnprocessableEntity, (await Save(caller, Form(invalid)))?.Status);
+        }
+
+        Assert.Null(await Save(caller, Form(f => (f.AllowedUsers, f.AllowedGroups, f.Mode, f.PathPrefixes) = (listed.Username, "3", GateMode.Paths, "/admin/, /Settings"))));
+        Assert.Null(await Save(caller, Form(f => (f.Host, f.BackendUrl, f.AllowLocalBackend) = ("local.example.com", "http://127.0.0.1:8989", true))));
+        Assert.Equal(StatusCodes.Status409Conflict, (await Save(caller, Form(f => f.Host = "SONARR.example.com")))?.Status);
+        var saved = await QueryAsync(factory, db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == "sonarr.example.com", Cancel));
+        Assert.Equal([listed.Id], saved.AllowedUserIds);
+        Assert.Equal([GroupLevels.PowerUser], saved.AllowedGroupIds);
+        Assert.Equal(["/admin", "/Settings"], saved.PathPrefixes);
+        Assert.Equal("http://192.168.1.10:8989/", saved.BackendUrl);
+
+        Assert.Null(await Save(caller, Form(f => (f.Id, f.Maintenance, f.Mode, f.PathPrefixes) = (saved.Id, true, GateMode.Paths, "/admin"))));
+        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveSettingsAsync(db, caller, TimeProvider.System, options, true, "192.168.0.0/24")));
+        Assert.Equal(AdminError.NotAuthorized, await RunAsync(factory, db => GateAdmin.DeleteAppAsync(db, coAdmin, TimeProvider.System, saved.Id)));
+        Assert.Null(await RunAsync(factory, db => GateAdmin.DeleteAppAsync(db, caller, TimeProvider.System, saved.Id)));
+
+        var audit = await QueryAsync(factory, db => db.AuditLog.AsNoTracking().Where(a => a.Action.StartsWith("gate.")).OrderBy(a => a.Id).Select(a => new { a.Action, a.Detail }).ToListAsync(Cancel));
+        Assert.Equal(["gate.app.create", "gate.app.create", "gate.app.update", "gate.proxy", "gate.app.delete"], audit.Select(a => a.Action));
+        Assert.Contains("Maintenance", audit[2].Detail, StringComparison.Ordinal);
+        Assert.Contains("PathPrefixes", audit[2].Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("BackendUrl", audit[2].Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_admin_page_is_for_admins_and_co_admins()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        using var coAdmin = await factory.SignedInClientAsync(await factory.AddUserAsync("gate-page-co", GroupLevels.CoAdmin));
+        using var user = await factory.SignedInClientAsync(await factory.AddUserAsync("gate-page-user", GroupLevels.User));
+
+        using var allowed = await coAdmin.GetAsync(new Uri("/admin/gate", UriKind.Relative), Cancel);
+        using var denied = await user.GetAsync(new Uri("/admin/gate", UriKind.Relative), Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.Contains("Built-in gate", await allowed.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    private static async Task GateOnAsync(HomePortFactory factory, GatedApp app)
+    {
+        await factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            await settings.SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true }, Cancel);
+            db.GatedApps.Add(app);
+            await db.SaveChangesAsync(Cancel);
+        });
+        await factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Cancel);
+    }
+
+    private static async Task<HttpResponseMessage> GetAsync(HomePortFactory factory, string host, string path)
+    {
+        using var client = factory.AnonymousClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
+        request.Headers.Host = host;
+        return await client.SendAsync(request, Cancel);
+    }
+
+    private static async Task<AdminError?> RunAsync(HomePortFactory factory, Func<HomePortDb, Task<AdminError?>> change)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        return await AdminWrite.RunAsync(db, () => change(db), Cancel);
+    }
+
+    private static async Task<T> QueryAsync<T>(HomePortFactory factory, Func<HomePortDb, Task<T>> query)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        return await query(scope.ServiceProvider.GetRequiredService<HomePortDb>());
+    }
+}
+
+public sealed class GateRulesTests
+{
+    private static readonly IReadOnlyList<IPNetwork> Trusted = [IPNetwork.Parse("127.0.0.0/8"), IPNetwork.Parse("172.16.0.0/12")];
+
+    [Theory]
+    [InlineData("/", false)]
+    [InlineData("/public/admin", false)]
+    [InlineData("/administrator", false)]
+    [InlineData("/admin", true)]
+    [InlineData("/Admin/x", true)]
+    [InlineData("/admin/", true)]
+    [InlineData("//admin", true)]
+    [InlineData("/admin%2Fx", true)]
+    [InlineData("/x/..", true)]
+    [InlineData("/admin\\x", true)]
+    [InlineData("/admin;a=b", true)]
+    [InlineData("/admin. ", true)]
+    [InlineData("/settings/a", true)]
+    public void Path_prefixes_match_whole_segments_and_anything_ambiguous_is_protected(string path, bool expected) =>
+        Assert.Equal(expected, GateRules.IsProtectedPath(new PathString(path), ["/admin", "/settings/"]));
+
+    [Fact]
+    public void A_slash_prefix_protects_everything() =>
+        Assert.True(GateRules.IsProtectedPath(new PathString("/anything"), ["/"]));
+
+    [Fact]
+    public void Lan_addresses_count_but_never_a_trusted_proxys_own()
+    {
+        IReadOnlyList<IPNetwork> lan = [IPNetwork.Parse("192.168.0.0/24"), IPNetwork.Parse("172.17.0.0/16")];
+
+        Assert.True(GateRules.IsLan(IPAddress.Parse("192.168.0.10"), lan, Trusted));
+        Assert.True(GateRules.IsLan(IPAddress.Parse("::ffff:192.168.0.10"), lan, Trusted));
+        Assert.False(GateRules.IsLan(IPAddress.Parse("172.17.0.1"), lan, Trusted));
+        Assert.False(GateRules.IsLan(IPAddress.Parse("192.168.1.10"), lan, Trusted));
+        Assert.False(GateRules.IsLan(null, lan, Trusted));
+        Assert.False(GateRules.IsLan(IPAddress.Parse("192.168.0.10"), [], Trusted));
+    }
+
+    [Fact]
+    public void Portal_cookies_are_dropped_unless_the_app_needs_them_and_the_gates_own_always_are()
+    {
+        string[] headers = ["homeport_session=a; organizr_token_x=b; app=1", "jellyfin_credentials=c; connect.sid=d; homeport_gate=e; homeport_gate_state=f; other=2"];
+
+        Assert.Equal("app=1; other=2", GateTransforms.KeptCookies(headers, passPortalCookies: false));
+        Assert.Equal("homeport_session=a; organizr_token_x=b; app=1; jellyfin_credentials=c; connect.sid=d; other=2", GateTransforms.KeptCookies(headers, passPortalCookies: true));
+    }
+
+    [Fact]
+    public void Lan_lists_take_networks_and_addresses_but_not_everyone()
+    {
+        Assert.Equal(2, GateRules.ParseNetworks(["192.168.0.0/24", "10.0.0.5"]).Networks.Count);
+        Assert.Equal("0.0.0.0/0", GateRules.ParseNetworks(["0.0.0.0/0"]).Invalid);
+        Assert.Equal("::/0", GateRules.ParseNetworks(["::/0"]).Invalid);
+        Assert.Equal("lan", GateRules.ParseNetworks(["lan"]).Invalid);
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1/", true)]
+    [InlineData("http://127.1.2.3/", true)]
+    [InlineData("http://localhost/", true)]
+    [InlineData("http://app.localhost/", true)]
+    [InlineData("http://[::1]/", true)]
+    [InlineData("http://[fe80::1]/", true)]
+    [InlineData("http://169.254.169.254/", true)]
+    [InlineData("http://0.0.0.0/", true)]
+    [InlineData("http://[::ffff:127.0.0.1]/", true)]
+    [InlineData("http://192.168.1.10/", false)]
+    [InlineData("https://nas.example.com:5001/", false)]
+    public void Local_backends_are_recognised(string url, bool local) =>
+        Assert.Equal(local, GateRules.IsLocal(new Uri(url)));
+}
