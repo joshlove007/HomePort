@@ -482,6 +482,12 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
         var second = await _fixture.AddUserAsync("moved.two");
         _fixture.Ldap.People["moved.one"] = new LdapPerson(null, null, AvatarFixture.Png);
         _fixture.Ldap.People["moved.two"] = new LdapPerson(null, null, AvatarFixture.Png);
+        // The refresh goes through every enabled user in the fixture's shared database, so which user it binds for first
+        // depends on the tests that ran before (one with a user name and an email takes two binds). Only this test's
+        // users take part, so exactly one bind is expected.
+        var others = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users
+            .Where(u => !u.Disabled && u.Id != first.Id && u.Id != second.Id).Select(u => u.Id).ToListAsync(Cancel));
+        await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => others.Contains(u.Id)).ExecuteUpdateAsync(u => u.SetProperty(x => x.Disabled, true), Cancel));
         var before = _fixture.Ldap.Binds.Count;
         var moved = false;
         _fixture.Ldap.DuringBind = async () =>
@@ -501,10 +507,12 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
         finally
         {
             _fixture.Ldap.DuringBind = null;
+            await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => others.Contains(u.Id)).ExecuteUpdateAsync(u => u.SetProperty(x => x.Disabled, false), Cancel));
         }
 
-        Assert.Equal(before + 1, _fixture.Ldap.Binds.Count);
-        Assert.Equal("ldaps://dc.corp.test", _fixture.Ldap.BoundHosts[^1]);
+        var binds = _fixture.Ldap.Binds.Skip(before).Select(b => b.Lookup?.LoginName).ToList();
+        Assert.Equal(["moved.one"], binds);
+        Assert.Equal(["ldaps://dc.corp.test"], _fixture.Ldap.BoundHosts.Skip(before));
         Assert.Null(await _fixture.ImageOfAsync(first.Id));
         Assert.Null(await _fixture.ImageOfAsync(second.Id));
         Assert.Contains(_fixture.Factory.Logs.Entries, e => e.Message.Contains("directory settings changed while it ran", StringComparison.Ordinal));
