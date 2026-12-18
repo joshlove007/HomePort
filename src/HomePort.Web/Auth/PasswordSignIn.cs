@@ -89,15 +89,23 @@ internal sealed partial class PasswordSignIn(
             }
 
             // The name the directory accepted belongs to the account it's linked to, never to another one that merely
-            // shares it (as a user name or email); admin accounts additionally need exactly this link.
-            if (local is not null && (linkedTo is null || linkedTo == local.Id) && (local.GroupId > GroupLevels.CoAdmin || IsLinkedAdmin(local, linkedTo)))
+            // shares it (as a user name or email); admin accounts additionally need exactly this link as their primary one.
+            var byUsername = local is not null && SameUsername(local.Username, subject);
+            if (local is not null && (linkedTo is null || linkedTo == local.Id) &&
+                (local.GroupId > GroupLevels.CoAdmin || IsPrimaryDirectoryLink(local, byUsername, linkedTo)))
             {
-                if (linkedTo is null)
+                // Only the account's own user name links it; an email match signs in (as Organizr does) but links nothing.
+                if (linkedTo is null && byUsername)
                 {
                     db.ExternalLogins.Add(NewLink(local.Id, issuer, subject));
                 }
 
-                SyncDirectoryPassword(local, password);
+                // Likewise only the account's own name refreshes its local password: someone else's directory password
+                // must not become a way into this account once the directory is bypassed.
+                if (byUsername)
+                {
+                    SyncDirectoryPassword(local, password);
+                }
                 return local.Disabled
                     ? await FailAsync(ip, account, local, settings, cancellationToken)
                     : await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
@@ -263,10 +271,32 @@ internal sealed partial class PasswordSignIn(
     internal static string DirectorySubject(string normalizedName) => normalizedName.Length > 200 ? normalizedName[..200] : normalizedName;
 
     /// <summary>
-    /// An Admin or Co-Admin account is only reached through the directory when it is a directory account and exactly
-    /// this directory name (same directory, same subject) is linked to it.
+    /// An Admin or Co-Admin account is only reached through the directory with its primary directory link: it is a
+    /// directory account, the directory name is its own user name, and that name is linked to it in this directory.
+    /// Links are only ever made from the user name (or at creation), never from an email match.
     /// </summary>
-    private static bool IsLinkedAdmin(User user, int? linkedTo) => user.AuthSource == LdapMethod && linkedTo == user.Id;
+    private static bool IsPrimaryDirectoryLink(User user, bool byUsername, int? linkedTo) =>
+        user.AuthSource == LdapMethod && byUsername && linkedTo == user.Id;
+
+    /// <summary>User names compare like the database does (SQLite NOCASE): case-insensitive for ASCII letters only.</summary>
+    internal static bool SameUsername(string username, string name)
+    {
+        if (username.Length != name.Length)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < username.Length; i++)
+        {
+            char a = username[i], b = name[i];
+            if (a != b && !(char.IsAsciiLetter(a) && char.IsAsciiLetter(b) && (a | 0x20) == (b | 0x20)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// Keeps an ordinary account's local password in line with the directory's, so <c>both</c> keeps working while the

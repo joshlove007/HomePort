@@ -472,9 +472,11 @@ where listed in settings.md.
 11. **Directory sign-ins never touch admin passwords.** After a successful directory (LDAP) sign-in, the local
     password hash is updated as §2.1 describes only for accounts in groups above Co-Admin (group id > 1); Admin and
     Co-Admin hashes are never synced from a directory sign-in, so admins keep their own local password. A directory
-    sign-in reaches an Admin or Co-Admin account only when that account is a directory account already linked to the
-    same directory and the same directory name (`ExternalLogins`: provider `ldap`, issuer = servers and base DN,
-    subject = the normalised login name), and a directory name linked to one account never signs in to another
-    account that merely shares it as a user name or email.
+    sign-in reaches an Admin or Co-Admin account only when that account is a directory account and its primary
+    directory link matches: same directory and the account's own user name (`ExternalLogins`: provider `ldap`,
+    issuer = servers and base DN, subject = the normalised login name). Links are only made from the user name or when
+    the directory creates the account, never from an email match, and an email match never updates the local password
+    hash either. A directory name linked to one account never signs in to another account that merely shares it as a
+    user name or email.
 Each divergence must be listed in HomePort's compatibility notes and covered by a parity test that
 expects the *documented* difference.

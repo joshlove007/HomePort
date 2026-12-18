@@ -205,6 +205,41 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task An_email_match_made_while_ordinary_does_not_reach_the_account_after_promotion()
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        _fixture.Ldap.Accounts["jane@corp.test"] = "Jane-pass-1";
+        _fixture.Ldap.People["jane"] = new LdapPerson("jane.doe@corp.com", "Jane Doe", null);
+        _fixture.Ldap.Accounts["jane.doe@corp.com@corp.test"] = "Other-pass-1";
+        using var created = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "jane"), ("password", "Jane-pass-1"));
+
+        // While jane is an ordinary user, a directory sign-in with her email reaches her account, as in Organizr...
+        using var whileOrdinary = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "jane.doe@corp.com"), ("password", "Other-pass-1"));
+        await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Username == "jane").ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.Admin), Cancel));
+        // ...but it left no link behind, so after her promotion it no longer does.
+        using var afterPromotion = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "jane.doe@corp.com"), ("password", "Other-pass-1"));
+        using var jane = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "jane"), ("password", "Jane-pass-1"));
+
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, whileOrdinary.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, afterPromotion.StatusCode);
+        Assert.Null(SigninFixture.FindCookie(afterPromotion, AuthSetup.CookieName));
+        Assert.Null(SigninFixture.FindCookie(afterPromotion, CompatKeys.CookiePrefix));
+        Assert.False(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().ExternalLogins.AnyAsync(l => l.Subject == "jane.doe@corp.com", Cancel)));
+        var janeRow = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.AsNoTracking().SingleAsync(u => u.Username == "jane", Cancel));
+        Assert.False(LocalPasswords.Verify(janeRow, "Other-pass-1", out _));
+        Assert.Equal(HttpStatusCode.OK, jane.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("JDoe", "jdoe", true)]
+    [InlineData("jdoe", "jdoe", true)]
+    [InlineData("ÄDoe", "ädoe", false)]
+    [InlineData("jdoe", "jdoe2", false)]
+    public void User_names_compare_like_the_database(string username, string name, bool expected) =>
+        Assert.Equal(expected, PasswordSignIn.SameUsername(username, name));
+
+    [Fact]
     public async Task Typing_an_admins_email_as_another_directory_user_does_not_reach_the_admin()
     {
         await UseLdapAsync(LdapSettings.Both);
