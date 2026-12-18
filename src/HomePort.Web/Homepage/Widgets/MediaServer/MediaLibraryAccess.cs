@@ -78,11 +78,17 @@ internal sealed class MediaLibraryAccess : IDisposable
             foreach (var chunk in unknown.Chunk(Parallel))
             {
                 var answers = await Task.WhenAll(chunk.Select(async id =>
-                    (Id: id, Shown: (await source.Client.GetAncestorIdsAsync(source.Auth, userId, id, cancellationToken))
-                        .Any(ancestor => libraries.Contains(MediaServerClient.SameItem(ancestor))))));
-                foreach (var (id, shown) in answers)
+                    (Id: id, Ancestors: await source.Client.GetAncestorIdsAsync(source.Auth, userId, id, cancellationToken))));
+                foreach (var (id, ancestors) in answers)
                 {
-                    Keep(prefix + id, shown);
+                    // An error for one item (Jellyfin 10.8 answers 500 for one the user can't open) hides that item only,
+                    // and isn't kept, so it's asked again next time.
+                    var shown = ancestors?.Any(ancestor => libraries.Contains(MediaServerClient.SameItem(ancestor))) == true;
+                    if (ancestors is not null)
+                    {
+                        Keep(prefix + id, shown);
+                    }
+
                     if (shown)
                     {
                         visible.Add(id);

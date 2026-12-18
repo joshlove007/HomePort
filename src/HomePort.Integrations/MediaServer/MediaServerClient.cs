@@ -88,10 +88,11 @@ public sealed partial class MediaServerClient(HttpClient http)
     /// <summary>
     /// The ids of the folders above <paramref name="itemId"/> as <paramref name="userId"/> sees them
     /// (<c>/Items/&lt;id&gt;/Ancestors?userId=</c>): its library is among them only when the user can open it. Empty
-    /// when the server doesn't know the item. Unlike a <c>Ids=</c> query, which Jellyfin answers without checking the
-    /// user's libraries, this tells which library an item is in.
+    /// when the server doesn't know the item (404, 400); null when it answered with another error, which Jellyfin 10.8
+    /// does (500) for an item in a library the user can't open. Unlike a <c>Ids=</c> query, which Jellyfin answers
+    /// without checking the user's libraries, this tells which library an item is in.
     /// </summary>
-    public async Task<IReadOnlyList<string>> GetAncestorIdsAsync(MediaServerAuth auth, string userId, string itemId, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>?> GetAncestorIdsAsync(MediaServerAuth auth, string userId, string itemId, CancellationToken cancellationToken)
     {
         RequireId(userId);
         if (!IsItemId(itemId))
@@ -108,7 +109,12 @@ public sealed partial class MediaServerClient(HttpClient http)
         {
             return [];
         }
+        catch (HttpRequestException exception) when (exception.StatusCode is not null)
+        {
+            return null;
+        }
     }
+
     /// <summary>An id in the form two spellings of the same item share: a GUID as dashless lower case, anything else as it is.</summary>
     public static string SameItem(string id) => Guid.TryParse(id, out var guid) ? guid.ToString("N", CultureInfo.InvariantCulture) : id;
 

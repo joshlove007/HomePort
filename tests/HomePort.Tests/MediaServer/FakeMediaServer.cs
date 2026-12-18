@@ -137,7 +137,7 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
             case ["Users", var user, "Views"] when !modern:
                 return Views(user);
             case ["Items", var id, "Ancestors"]:
-                return Ancestors(query["userId"] ?? query["UserId"], Canonical(id));
+                return Ancestors(query["userId"] ?? query["UserId"], Canonical(id), IsJellyfin && LegacyOnly);
             case ["Items", "Latest"] when modern:
                 return Latest(query["userId"], query);
             case ["Items"] when modern:
@@ -177,12 +177,20 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
     private static HttpResponseMessage? Views(string? user) =>
         user is AdminId or KidId ? Json(new { Items = LibrariesOf(user).Select(id => new { Id = id, Type = "CollectionFolder" }).ToArray() }) : null;
 
-    /// <summary>The folders above an item; its library only when the user can open it (as Jellyfin translates it per user).</summary>
-    private static HttpResponseMessage? Ancestors(string? user, string id)
+    /// <summary>
+    /// The folders above an item; its library only when the user can open it (as Jellyfin translates it per user).
+    /// Jellyfin 10.8 fails with a 500 instead when the user can't open the library.
+    /// </summary>
+    private static HttpResponseMessage? Ancestors(string? user, string id, bool jellyfin108)
     {
         if (!Library.TryGetValue(id, out var library))
         {
             return null;
+        }
+
+        if (jellyfin108 && !LibrariesOf(user).Contains(library))
+        {
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError);
         }
 
         var ancestors = new List<object>();

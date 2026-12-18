@@ -350,6 +350,34 @@ public sealed class MediaServerWidgetTests
         Assert.Equal(0, app.Fake.Count($"/Items/{FakeMediaServer.HiddenMovieId}/Images/Primary"));
     }
 
+    [Fact]
+    public async Task A_jellyfin_10_8_error_for_a_hidden_item_hides_that_item_only_and_isnt_kept()
+    {
+        using var app = new MediaTestApp("jellyfin");
+        await app.SetUpAsync();
+        using var user = await app.ClientAsync("ancestor-500", GroupLevels.User);
+        // 10.8 answers 500 to the ancestors of an item in a library the user can't open.
+        app.Fake.LegacyOnly = true;
+        var hiddenAncestors = $"/Items/{FakeMediaServer.HiddenMovieId}/Ancestors";
+
+        var (status, body) = await GetAsync(user, "/homepage/jellyfin/streams");
+        var again = await CompatCalls.GetAsync(user, "/api/v2/homepage/jellyfin/streams");
+        var metadata = await CompatCalls.PostAsync(user, "/api/v2/homepage/jellyfin/metadata", new { key = FakeMediaServer.HiddenMovieId });
+        var image = await ImageAsync(user, "jellyfin", FakeMediaServer.HiddenMovieId);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal([FakeMediaServer.EpisodeId], JsonElement.Parse(body).GetProperty("items").EnumerateArray().Select(item => item.GetProperty("ratingKey").GetString()));
+        again.AssertSuccess(null);
+        Assert.Equal(FakeMediaServer.EpisodeId, Assert.Single(again.Data.GetProperty("content").EnumerateArray()).GetProperty("ratingKey").GetString());
+        metadata.AssertSuccess(null);
+        Assert.Equal(0, metadata.Data.GetProperty("content").GetArrayLength());
+        Assert.Equal(HomepageImages.Placeholder, image);
+        Assert.Equal(FakeMediaServer.Jpeg, await ImageAsync(user, "jellyfin", FakeMediaServer.SeriesId));
+        // Asked each time (the error isn't kept), while the episode's answer is.
+        Assert.Equal(4, app.Fake.Count(hiddenAncestors));
+        Assert.Equal(1, app.Fake.Count($"/Items/{FakeMediaServer.EpisodeId}/Ancestors"));
+    }
+
     [Theory]
     [MemberData(nameof(Apps))]
     public async Task Live_tv_is_never_shown_as_playing_even_when_its_item_passes_the_library_check(string type)
