@@ -28,7 +28,10 @@ public static partial class DatabaseSetup
         builder.Services.AddSingleton(TimeProvider.System);
     }
 
-    /// <summary>Applies pending migrations, first copying an existing database to <c>backups/homeport-&lt;utc time&gt;.db</c>.</summary>
+    /// <summary>
+    /// Applies pending migrations, first copying an existing database to <c>backups/homeport-&lt;utc time&gt;.db</c>, then
+    /// the startup data fixes (<see cref="ClearReservedEmailsAsync"/>).
+    /// </summary>
     public static async Task MigrateHomePortDataAsync(this IHost app, CancellationToken cancellationToken = default)
     {
         await using var scope = app.Services.CreateAsyncScope();
@@ -36,6 +39,7 @@ public static partial class DatabaseSetup
         var time = scope.ServiceProvider.GetRequiredService<TimeProvider>();
         var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DatabaseSetup));
         await MigrateAsync(db, time, logger, cancellationToken);
+        await ClearReservedEmailsAsync(db, time, logger, cancellationToken);
     }
 
     /// <returns>The backup file, or null when there was nothing to back up.</returns>

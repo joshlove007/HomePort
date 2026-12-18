@@ -68,6 +68,11 @@ internal static class UserRules
             return (null, InvalidEmail(email));
         }
 
+        if (User.IsReservedEmail(email))
+        {
+            return (null, ReservedEmail(email!));
+        }
+
         // Either value may clash with either column, as in Organizr.
         if (await db.Users.AnyAsync(u => u.Username == username || u.Email == username || (email != null && (u.Username == email || u.Email == email)), cancellationToken))
         {
@@ -122,6 +127,11 @@ internal static class UserRules
         if (!IsValidEmail(email))
         {
             return InvalidEmail(email);
+        }
+
+        if (User.IsReservedEmail(email))
+        {
+            return ReservedEmail(email);
         }
 
         return await db.Users.AnyAsync(u => u.Id != userId && (u.Email == email || u.Username == email), cancellationToken)
@@ -297,6 +307,8 @@ internal static class UserRules
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(email.Trim().ToLowerInvariant())));
         return string.Create(CultureInfo.InvariantCulture, $"https://www.gravatar.com/avatar/{hash}?s=100&d=mm");
     }
+
+    private static AdminError ReservedEmail(string email) => new(StatusCodes.Status409Conflict, $"Email: {email} is reserved");
 
     private static AdminError InvalidEmail(string email) =>
         new(StatusCodes.Status409Conflict, "Email is not a valid email", new Dictionary<string, string> { ["email"] = email });

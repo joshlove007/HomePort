@@ -48,9 +48,10 @@ internal static class LaunchSettings
         var cookies = http.Request.Cookies;
         var ip = http.Connection.RemoteIpAddress;
         var oAuthLogin = cookies.ContainsKey("oAuth");
+        var jellyfin = config.Flag("ssoJellyfin");
         return new Dictionary<string, object?>
         {
-            ["homepage"] = Homepage(config),
+            ["homepage"] = Homepage(http, config),
             ["sso"] = new Dictionary<string, object?>
             {
                 ["misc"] = new Dictionary<string, object?>
@@ -70,17 +71,17 @@ internal static class LaunchSettings
                     ["oAuthEnabled"] = config.Flag("plexoAuth"),
                     ["backend"] = config.Text(SettingsMap.AuthBackendKey) == "plex",
                 },
-                ["tautulli"] = config.Flag("ssoTautulli") && config.Meets("ssoTautulliAuth"),
-                ["overseerr"] = config.Flag("ssoOverseerr"),
-                ["petio"] = config.Flag("ssoPetio"),
-                ["ombi"] = config.Flag("ssoOmbi"),
+                ["tautulli"] = App(config, config.Flag("ssoTautulli") && config.Meets("ssoTautulliAuth"), cookies.Keys.Any(k => k.StartsWith("tautulli_token_", StringComparison.Ordinal)), "tautulliURL", null),
+                ["overseerr"] = App(config, config.Flag("ssoOverseerr"), cookies.ContainsKey("connect.sid"), "overseerrURL", "overseerrToken"),
+                ["petio"] = App(config, config.Flag("ssoPetio"), cookies.ContainsKey("petio_jwt"), "petioURL", "petioToken"),
+                ["ombi"] = App(config, config.Flag("ssoOmbi"), cookies.ContainsKey("Auth"), "ombiURL", "ombiToken"),
                 ["jellyfin"] = new Dictionary<string, object?>
                 {
-                    ["enabled"] = config.Flag("ssoJellyfin"),
-                    ["url"] = config.Value("jellyfinURL"),
-                    ["ssoUrl"] = config.Value("jellyfinSSOURL"),
+                    ["enabled"] = jellyfin,
+                    ["url"] = jellyfin ? TextOrFalse(config, "jellyfinURL") : false,
+                    ["ssoUrl"] = jellyfin ? TextOrFalse(config, "jellyfinSSOURL") : false,
                 },
-                ["komga"] = config.Flag("ssoKomga") && config.Meets("ssoKomgaAuth"),
+                ["komga"] = App(config, config.Flag("ssoKomga") && config.Meets("ssoKomgaAuth"), cookies.ContainsKey("komga_token"), "komgaURL", null),
             },
             ["ping"] = new Dictionary<string, object?>
             {
@@ -134,7 +135,7 @@ internal static class LaunchSettings
         };
     }
 
-    private static Dictionary<string, object?> Homepage(LaunchConfig config) => new()
+    private static Dictionary<string, object?> Homepage(HttpContext http, LaunchConfig config) => new()
     {
         ["refresh"] = config.Values.Keys
             .Where(key => key.Contains("Refresh", StringComparison.Ordinal) && IsNumber(config.Value(key)))
@@ -150,10 +151,10 @@ internal static class LaunchSettings
             ["type"] = config.Value("mediaSearchType"),
         },
         ["requests"] = new Dictionary<string, object?> { ["service"] = config.Value("defaultRequestService") },
-        ["ombi"] = Requests(config, "Ombi", "ombi"),
-        ["overseerr"] = Requests(config, "Overseerr", "overseerr"),
-        ["jackett"] = Indexer(config, "Jackett"),
-        ["prowlarr"] = Indexer(config, "Prowlarr"),
+        ["ombi"] = Requests(http, config, "Ombi", "ombi", "Auth"),
+        ["overseerr"] = Requests(http, config, "Overseerr", "overseerr", "connect.sid"),
+        ["jackett"] = new Dictionary<string, object?> { ["homepageJackettBackholeDownload"] = config.Flag("homepageJackettBackholeDownload") },
+        ["prowlarr"] = new Dictionary<string, object?> { ["homepageProwlarrBackholeDownload"] = config.Flag("homepageProwlarrBackholeDownload") },
         ["options"] = new Dictionary<string, object?>
         {
             ["alternateHomepageHeaders"] = config.Value("alternateHomepageHeaders"),
@@ -163,34 +164,76 @@ internal static class LaunchSettings
         ["media"] = new Dictionary<string, object?> { ["jellyfin"] = config.Flag("homepageJellyfinInstead") },
     };
 
-    private static Dictionary<string, object?> Requests(LaunchConfig config, string item, string prefix) => new()
+    /// <summary>A request app's homepage flags, named as Organizr names them (observed; the spec only says <c>{...}</c>).</summary>
+    private static Dictionary<string, object?> Requests(HttpContext http, LaunchConfig config, string item, string prefix, string cookie)
     {
-        ["enabled"] = config.Flag($"homepage{item}Enabled") && config.Meets($"homepage{item}Auth"),
-        ["requests"] = config.Meets($"homepage{item}RequestAuth"),
-        ["tvDefault"] = config.Value($"{prefix}TvDefault"),
-    };
+        var requests = new Dictionary<string, object?>
+        {
+            ["enabled"] = config.Flag($"homepage{item}Enabled") && config.Meets($"homepage{item}Auth"),
+            ["authView"] = config.Meets($"homepage{item}Auth"),
+            ["authRequest"] = config.Meets($"homepage{item}RequestAuth"),
+            ["sso"] = config.Flag($"sso{item}"),
+            ["cookie"] = http.Request.Cookies.ContainsKey(cookie),
+        };
+        if (prefix == "ombi")
+        {
+            requests["alias"] = config.Flag("ombiAlias");
+        }
+        else
+        {
+            requests["userSelectTv"] = config.Value("overseerrUserSelectTv");
+        }
 
-    private static Dictionary<string, object?> Indexer(LaunchConfig config, string item) => new()
+        foreach (var filter in new[] { "Available", "Unavailable", "Approved", "Unapproved", "Denied" })
+        {
+            requests[$"{prefix}DefaultFilter{filter}"] = config.Value($"{prefix}DefaultFilter{filter}");
+        }
+
+        return requests;
+    }
+
+    /// <summary>
+    /// An SSO target as <c>settings.sso</c> describes it: flags and the app's URL, never its token. The URL and whether a
+    /// token is stored are only told to a caller the SSO is on for; Organizr sends them to everyone, guests included
+    /// (auth-and-sso.md §9 item 17).
+    /// </summary>
+    private static Dictionary<string, object?> App(LaunchConfig config, bool enabled, bool cookie, string urlKey, string? tokenKey)
     {
-        ["enabled"] = config.Flag($"homepage{item}Enabled") && config.Meets($"homepage{item}Auth"),
-        ["backholeDownload"] = config.Flag($"homepage{item}BackholeDownload"),
-    };
+        var app = new Dictionary<string, object?>
+        {
+            ["enabled"] = enabled,
+            ["cookie"] = cookie,
+            ["url"] = enabled ? TextOrFalse(config, urlKey) : false,
+        };
+        if (tokenKey is not null)
+        {
+            app["api"] = enabled && config.HasSecret(tokenKey);
+        }
+
+        return app;
+    }
+
+    /// <summary>The setting's text, or false when it's empty (Organizr's way of saying "not set").</summary>
+    private static object TextOrFalse(LaunchConfig config, string key) => config.Text(key) is { Length: > 0 } text ? text : false;
 
     private static Dictionary<string, object?> Misc(HttpContext http, LaunchConfig config, object oidcSecretExpiry)
     {
+        // Like Organizr, only admins learn how HomePort is installed; everyone else gets empty strings.
+        var admin = config.Caller.Meets(GroupLevels.Admin);
         var docker = Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true";
+        var referer = http.Request.Headers.Referer.ToString();
         return new Dictionary<string, object?>
         {
-            ["installedPlugins"] = config.Value("installedPlugins"),
+            ["installedPlugins"] = admin ? config.Value("installedPlugins") : string.Empty,
             ["installedThemes"] = config.Value("installedThemes"),
-            ["docker"] = docker,
-            ["githubCommit"] = HomePortVersion.Commit,
-            ["installType"] = docker ? "docker" : "manual",
+            ["docker"] = admin ? docker : string.Empty,
+            ["githubCommit"] = admin ? HomePortVersion.Commit : string.Empty,
+            ["installType"] = admin ? (docker ? "docker" : "manual") : string.Empty,
             ["oidcSecretExpiry"] = oidcSecretExpiry,
             // HomePort has no Organizr database schema to show.
             ["schema"] = string.Empty,
             ["githubRepo"] = config.Value("githubRepo"),
-            ["return"] = http.Request.Headers.Referer.ToString(),
+            ["return"] = referer.Length > 0 ? referer : false,
             ["authDebug"] = config.Value("authDebug"),
             ["minimalLoginScreen"] = config.Value("minimalLoginScreen"),
             ["unsortedTabs"] = config.Value("unsortedTabs"),

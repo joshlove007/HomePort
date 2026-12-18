@@ -440,7 +440,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
 
         Assert.IsType<long>(SettingsMap.Scalar(JsonNode.Parse("1")));
         Assert.IsType<double>(SettingsMap.Scalar(JsonNode.Parse("1.5")));
-        Assert.True(launch.GetProperty("settings").GetProperty("sso").GetProperty("ombi").GetBoolean());
+        Assert.True(launch.GetProperty("settings").GetProperty("sso").GetProperty("ombi").GetProperty("enabled").GetBoolean());
     }
 
     [Fact]

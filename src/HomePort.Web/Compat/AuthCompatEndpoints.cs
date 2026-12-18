@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Compat;
@@ -15,7 +16,8 @@ internal static class AuthCompatEndpoints
     public const string LockoutCookie = "lockout";
 
     // Cookies Organizr's logout clears besides its own session cookie (docs/spec/api/auth.md, GET /api/v2/logout).
-    private static readonly string[] LogoutCookies = ["mpt", "Auth", "oAuth", "connect.sid", "petio_jwt", "jellyfin_credentials", "komga_token"];
+    // komga_token, like the tautulli and user- cookies, only when the browser sent it (as observed in Organizr).
+    private static readonly string[] LogoutCookies = ["mpt", "Auth", "oAuth", "connect.sid", "petio_jwt", "jellyfin_credentials"];
 
     public static RouteGroupBuilder MapAuthCompat(this RouteGroupBuilder api)
     {
@@ -96,7 +98,7 @@ internal static class AuthCompatEndpoints
         await Sessions.EndAsync(http);
 
         var names = LogoutCookies.Concat(http.Request.Cookies.Keys.Where(name =>
-            name.Contains("tautulli", StringComparison.Ordinal) || name.Contains("user-", StringComparison.Ordinal)));
+            name.Contains("tautulli", StringComparison.Ordinal) || name.Contains("user-", StringComparison.Ordinal) || name == PortalMenu.KomgaCookie));
         foreach (var name in names.Distinct(StringComparer.Ordinal))
         {
             CompatCookies.Delete(http, name);
@@ -137,7 +139,7 @@ internal static class AuthCompatEndpoints
         if (CurrentUser.From(http).Id is { } userId)
         {
             var sessionIds = await db.Sessions.Where(s => s.UserId == userId && !s.Revoked).Select(s => s.Id).ToListAsync(cancellationToken);
-            var match = sessionIds.FirstOrDefault(s => CompatUserObject.PublicSessionId(s) == id);
+            var match = sessionIds.FirstOrDefault(s => CompatUserObject.PublicSessionId(s).ToString(CultureInfo.InvariantCulture) == id);
             if (match is not null)
             {
                 await db.Sessions.Where(s => s.Id == match).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);

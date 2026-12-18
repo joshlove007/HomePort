@@ -9,7 +9,7 @@ public sealed class LaunchAndTabsCases(ParityEnvironment env)
     private static readonly ParityRules Launch = new()
     {
         SameValues = ["response.data.user.username", "response.data.user.groupID", "response.data.user.loggedin"],
-        Divergences = [KnownDivergences.StatusOmitsHostDetails, KnownDivergences.NoSecretsInApi],
+        Divergences = [KnownDivergences.StatusOmitsHostDetails, KnownDivergences.NoSecretsInApi, KnownDivergences.LaterFeatures, KnownDivergences.SsoUrlsForAllowedCallers],
     };
 
     [ParityFact]
@@ -77,10 +77,13 @@ public sealed class LaunchAndTabsCases(ParityEnvironment env)
     [ParityFact]
     public async Task Case30_create_without_form_key_or_api_key_is_refused()
     {
+        // A forged request comes from a browser on another site. HomePort's CSRF check reads the origin headers browsers
+        // add (api/index.md lets HomePort pick its own scheme); a script without them is no CSRF risk and isn't refused.
         var request = ParityRequest.Post("/api/v2/tabs") with
         {
             As = "bob",
             Json = JsonSerializer.Serialize(new { name = "Nope" + FakeInstall.RandomText(6), url = "https://nope.example.test", image = "fontawesome::ban" }),
+            Headers = new Dictionary<string, string> { ["Origin"] = "https://elsewhere.example.test", ["Sec-Fetch-Site"] = "cross-site" },
         };
 
         var result = await env.AssertSameAsync(request, new() { Divergences = [KnownDivergences.CsrfInsteadOfFormKey] });

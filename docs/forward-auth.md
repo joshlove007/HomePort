@@ -160,7 +160,8 @@ The Organizr forward-auth endpoint as docs/spec/api/auth.md describes it, so an 
   the same under `/api/v2/organizr-auth`, `/api/v2/auth-{group}`, and `?group=N` on any of them (the query wins).
   `GET /api/?v1/auth&group=N` redirects to `/api/v2/auth?group=N`. A missing group means `0`.
 - The caller is the HomePort session cookie, else `organizr_token_<uuid>`, else the install API key (`Token` header or
-  `apikey` query, as `Organizr API` at level 0), else a guest.
+  `apikey` query, as `Organizr API` at level 0), else a guest. An `organizr_token_<uuid>` that isn't valid makes the
+  caller a guest whose email reads `guest@guest.com` (in `data.email` and `X-Organizr-Email`), as in Organizr. No account may have that address (auth-and-sso.md §9 item 18).
 - Allowed: `200` with Organizr's JSON envelope and `X-Organizr-User`, `X-Organizr-Email`, `X-Organizr-Group` (plus
   `Remote-User`, `Remote-Email`, `Remote-Groups` for signed-in people). Anything else: `401`. Header values keep visible
   ASCII and inner spaces as they are; `%`, control characters, non-ASCII letters and leading or trailing spaces are

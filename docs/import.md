@@ -453,6 +453,9 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   `/config/{item}` and `/config/search/{term}` read the same.
 - **Every secret reads `***Secure***`** when one is stored and empty when not. Organizr returns its ciphertext and
   API tokens in clear; HomePort never sends a secret back (a deliberate divergence).
+- HomePort has the MVP features only, so keys of Organizr's other homepage items and plugins (their `...Refresh`,
+  `homepageOrder...`, `CHAT-...`, `HEALTHCHECKS-...` and so on) aren't reported here or by `/api/v2/launch` unless an
+  import kept them in the unmapped bag, and `/api/v2/plugins` lists only Bookmark and SpeedTest.
 - `PUT /api/v2/config` writes each key where the tables above say. `***Secure***` leaves a secret as it is and `""`
   clears it, so a script can read the config and save it back; a key sent back at the value it reads (or a secret sent again as stored) isn't written at all, so a
   read-then-save changes nothing. A number HomePort keeps unset reads empty and is unset again by sending `""`:

@@ -149,7 +149,9 @@ picks an account in another app by name (Jellyfin Quick Connect in `Sso/`) must 
 
 Every request is authenticated by the HomePort cookie or, failing that, the Organizr-compatible
 `organizr_token_<uuid>` cookie (`Auth/CompatAuthenticationHandler.cs`), so `CurrentUser.From` works the same for
-both. A feature that protects other hosts (a gate) lists them with `builder.SignInReturnHosts().Add(...)` so the
+both. That cookie's token carries the claims of docs/spec/auth-and-sso.md §3 plus one of HomePort's own, `sid`, the
+HomePort session it belongs to (`Auth/CompatToken.cs`). A feature that
+protects other hosts (a gate) lists them with `builder.SignInReturnHosts().Add(...)` so the
 sign-in page may send people back there (`?rd=`); any other host is refused.
 
 ### UI

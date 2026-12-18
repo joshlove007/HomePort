@@ -213,13 +213,40 @@ public sealed class ParityComparerTests
     }
 
     [Fact]
-    public void Deletions_ignore_httponly_but_not_path_or_domain()
+    public void Deletions_ignore_httponly_and_samesite_but_not_path_domain_or_secure()
     {
         var baseline = Snapshot(200, null, "mpt=deleted; expires=Fri, 18-Dec-2026 04:29:01 GMT; path=/; HttpOnly");
 
         Assert.Empty(ParityComparer.Compare(baseline, Snapshot(200, null, "mpt=; max-age=0; path=/"), ParityRules.Default));
+        Assert.Empty(ParityComparer.Compare(baseline, Snapshot(200, null, "mpt=; max-age=0; path=/; samesite=lax"), ParityRules.Default));
+        Assert.NotEmpty(ParityComparer.Compare(baseline, Snapshot(200, null, "mpt=; max-age=0; path=/; secure"), ParityRules.Default));
         Assert.NotEmpty(ParityComparer.Compare(baseline, Snapshot(200, null, "mpt=; max-age=0; path=/api"), ParityRules.Default));
         Assert.NotEmpty(ParityComparer.Compare(baseline, Snapshot(200, null, "mpt=; max-age=0; path=/; domain=.example.test"), ParityRules.Default));
+    }
+
+    [Fact]
+    public void Explicit_cookie_domain_lets_one_host_only_cookie_match_the_organizr_pair()
+    {
+        var baseline = Snapshot(200, null,
+            "organizr_token_u=a; expires=Sat, 19-Dec-2026 05:29:01 GMT; domain=.example.co.uk; path=/",
+            "organizr_token_u=a; expires=Sat, 19-Dec-2026 05:29:01 GMT; domain=portal.example.co.uk; path=/");
+        var homePort = Snapshot(200, null, "organizr_token_u=b; expires=Sat, 19 Dec 2026 05:29:01 GMT; path=/");
+
+        Assert.NotEmpty(ParityComparer.Compare(baseline, homePort, ParityRules.Default));
+        Assert.Empty(ParityComparer.Compare(baseline, homePort, new() { Divergences = [KnownDivergences.ExplicitCookieDomain] }));
+    }
+
+    [Fact]
+    public void Later_features_may_be_left_out_only_where_the_divergence_says()
+    {
+        var baseline = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"Chat":{"enabled":false},"Bookmark":{"api":"api/v2/plugins/bookmark/settings","enabled":false}}}}""");
+        var homePort = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"Bookmark":{"api":false,"enabled":false}}}}""");
+        var extra = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"Bookmark":{"api":false},"Chess":{}}}}""");
+        var rules = new ParityRules { Divergences = [KnownDivergences.LaterPlugins] };
+
+        Assert.Equal(["$.response.data.Chat: missing in HomePort", "$.response.data.Bookmark.api: string vs boolean"], ParityComparer.Compare(baseline, homePort, ParityRules.Default));
+        Assert.Empty(ParityComparer.Compare(baseline, homePort, rules));
+        Assert.Equal(["$.response.data.Bookmark.enabled: missing in HomePort", "$.response.data.Chess: only in HomePort"], ParityComparer.Compare(baseline, extra, rules));
     }
 
     [Fact]
