@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Plex", Icon = Icons.Material.Filled.Movie, Group = "Homepage", Order = 20)]
+@attribute [AdminNav("Plex", Icon = Icons.Material.Filled.Movie, Group = "Homepage", EditsRefresh = true, Order = 20)]
 @inherits AdminPage
 @using HomePort.Integrations.Plex
 @using HomePort.Web.Admin
@@ -254,6 +254,7 @@ else
             if (error is null)
             {
                 Snackbar.Add("Saved", Severity.Success);
+                Changes.Raise(this);
                 await LoadAsync();
             }
             else

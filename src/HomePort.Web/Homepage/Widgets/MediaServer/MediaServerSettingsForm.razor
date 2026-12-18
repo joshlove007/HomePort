@@ -200,6 +200,7 @@ else
             if (error is null)
             {
                 Snackbar.Add("Saved", Severity.Success);
+                Changes.Raise(this);
                 await LoadAsync();
             }
             else

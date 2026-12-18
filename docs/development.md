@@ -167,11 +167,24 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   @page "/admin/tabs"
   @rendermode InteractiveServer
   @attribute [RequireGroup(GroupLevels.CoAdmin)]
-  @attribute [AdminNav("Tabs", Icon = Icons.Material.Filled.Tab, Group = "Portal", Order = 10)]
+  @attribute [AdminNav("Tabs", Icon = Icons.Material.Filled.Tab, Group = "Portal", Order = 20)]
   ```
 
   Links without a `Group` come first; groups sort by their lowest `Order`, links inside by `Order` then title. Pages
-  whose route has parameters aren't listed, and links the caller's group can't open are hidden.
+  whose route has parameters aren't listed, and links the caller's group can't open are hidden. Every entry has an
+  `Icon`. Today's groups, most used first: People (10s), Portal (20s), Sign-in & SSO (30s), Settings (40s), Plugins
+  (50s), System (60s). `Group = "Homepage"` (`AdminNav.HomepageGroup`) is special: a homepage widget's settings page
+  isn't in the menu but on *Portal > Homepage*, which lists every widget with that page's icon and a Settings link, and
+  the page itself gets a "Portal › Homepage" breadcrumb and the widget's switch, who-sees-it and refresh at the top.
+  A page with its own refresh field says `EditsRefresh = true`, and the panel leaves refresh out (one field per
+  setting). The panel's "Needs setup" follows the page's Save: admin pages raise `AdminChanges` after a successful
+  save (`AdminPage.ChangeAsync` does it; a page saving another way calls `Changes.Raise(this)`).
+- The admin shell (`Components/Layout/AdminLayout.razor`, `wwwroot/css/admin.css`) renders the shared
+  `HomePortHeader` (see [Header](#header)) with the tag "Admin", and puts a drawer button (phones) and "← Portal" in
+  its `Leading` slot. The drawer is always there from 600px up. Light/dark is the header's `homeport_theme` choice:
+  AdminLayout reads the cookie while prerendering (so MudBlazor's first paint is right; with no cookie a
+  `prefers-color-scheme` stylesheet covers it until the live connection asks the browser) and
+  `wwwroot/js/admin-theme.js` passes header.js's `hp:themechange` to MudBlazor. Snackbars are bottom centre.
 - **Add a personal page to the `/account` hub the same way**: `@attribute [AccountLink("Sessions", "Where you're
   signed in", Order = 20)]` on a `Components/Portal/` page (the user menu's "Account" entry opens the hub).
 - Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor. The font is
@@ -354,7 +367,7 @@ ms, default `refreshMs`), `EnabledKey` (Organizr's key named in "module is not e
 How it fits together:
 
 - **Which cards show.** Each widget has one `HomepageItems` row (its first by order, then id) with `Enabled`, `Order`
-  and `RequiredGroupId`, edited on *Admin > Homepage > Widgets*. A card is shown when its row is enabled, the caller's
+  and `RequiredGroupId`, edited on *Admin > Portal > Homepage* (or at the top of the widget's settings page). A card is shown when its row is enabled, the caller's
   group id is at most `RequiredGroupId` (998 any signed-in user, 999 everyone) and `MissingSettingAsync` returns null.
   Cards are in ascending `Order`, ties by id.
 - **Data.** `homepage.js` fetches `GET /homepage/data/<type>` when the card is shown and then every refresh interval
@@ -387,7 +400,7 @@ How it fits together:
   read snapshot, and later calls in the request return the same values, so the data is loaded from what was authorized.
 - **Settings page.** Add `Widgets/<Name>/<Name>SettingsPage.razor` with `@layout AdminLayout`,
   `@rendermode InteractiveServer`, `@attribute [RequireGroup(GroupLevels.CoAdmin)]`,
-  `@attribute [AdminNav("<Name>", Group = "Homepage", Order = <n>)]` and `@inherits AdminPage`, and point the
+  `@attribute [AdminNav("<Name>", Icon = Icons.Material.Filled.<Icon>, Group = "Homepage", Order = <n>)]` and `@inherits AdminPage`, and point the
   widget's `SettingsPage` at it. Secrets use `SecretStore` as `homepage.<type>.<name>`.
 - **Images.** `GET /api/v2/homepage/image?source=<type>&img=..&height=..&width=..&key=..[&type=..]` checks the gate of
   the widget named by `source` (Organizr's is open; HomePort's isn't), then calls its `LoadImageAsync`. Height and

@@ -28,15 +28,22 @@ public abstract class AdminPage : ComponentBase
     [Inject]
     private protected IDialogService Dialogs { get; set; } = default!;
 
+    [Inject]
+    private protected AdminChanges Changes { get; set; } = default!;
+
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
     /// <summary>Who opened the page. Changes use a fresh copy, see <see cref="ChangeAsync"/>.</summary>
     private protected CurrentUser Caller { get; private set; } = CurrentUser.Guest;
 
+    /// <summary>The same caller with all their claims, for code that reads them from a request's <c>User</c>.</summary>
+    private protected System.Security.Claims.ClaimsPrincipal CallerPrincipal { get; private set; } = new();
+
     protected override async Task OnInitializedAsync()
     {
-        Caller = CurrentUser.From((await AuthenticationState).User);
+        CallerPrincipal = (await AuthenticationState).User;
+        Caller = CurrentUser.From(CallerPrincipal);
         await LoadAsync();
     }
 
@@ -66,6 +73,7 @@ public abstract class AdminPage : ComponentBase
         if (error is null)
         {
             Snackbar.Add(success, Severity.Success);
+            Changes.Raise(this);
             await LoadAsync();
         }
         else
