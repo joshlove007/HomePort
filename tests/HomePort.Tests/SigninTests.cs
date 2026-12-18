@@ -72,7 +72,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     [InlineData("/\\evil.example", "/")]
     [InlineData("javascript:alert(1)", "/")]
     [InlineData("/tabs/1?view=full", "/tabs/1?view=full")]
-    [InlineData("https://sonarr.example.com/calendar?week=2", "https://sonarr.example.com/calendar?week=2")]
+    [InlineData("https://sonarr.example.com/calendar?week=2", "/signin/continue?rd=https%3A%2F%2Fsonarr.example.com%2Fcalendar%3Fweek%3D2")]
     [InlineData("https://example.com.evil.example/", "/")]
     public async Task Return_urls_only_go_to_homeport_or_configured_hosts(string rd, string expected)
     {
@@ -85,6 +85,96 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Equal(expected, Target(response));
+    }
+
+    [Fact]
+    public async Task Another_host_is_reached_through_a_same_origin_landing_page()
+    {
+        await UseSettingsAsync(s => s.ReturnHosts = ["*.example.com"]);
+        using var client = _fixture.Factory.AnonymousClient();
+
+        using var allowed = await client.GetAsync(new Uri("/signin/continue?rd=" + Uri.EscapeDataString("https://sonarr.example.com/calendar?week=2&x=\"1\""), UriKind.Relative), Cancel);
+        var html = await allowed.Content.ReadAsStringAsync(Cancel);
+        using var refused = await client.GetAsync(new Uri("/signin/continue?rd=" + Uri.EscapeDataString("https://evil.example/"), UriKind.Relative), Cancel);
+        using var local = await client.GetAsync(new Uri("/signin/continue?rd=%2Ftabs%2F2", UriKind.Relative), Cancel);
+
+        // A fresh navigation (not a redirect of the form post), so form-action 'self' doesn't apply.
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.Contains("<meta http-equiv=\"refresh\" content=\"0;url=https://sonarr.example.com/calendar?week=2&amp;x=%221%22\"", html, StringComparison.Ordinal);
+        Assert.Contains("form-action 'self'", allowed.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+        Assert.Equal("/", Target(refused));
+        Assert.Equal(HttpStatusCode.Redirect, local.StatusCode);
+        Assert.Equal("/tabs/2", Target(local));
+    }
+
+    [Fact]
+    public async Task An_unticked_remember_me_stays_unticked_after_a_failed_post()
+    {
+        await UseSettingsAsync(s => s.RememberMeDefault = true);
+        using var client = _fixture.Factory.AnonymousClient();
+
+        var fresh = await client.GetStringAsync(new Uri("/signin", UriKind.Relative), Cancel);
+        using var failed = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), string.Empty, "signin", ("Username", "nobody-remembered"), ("Password", "wrong"));
+        var afterPost = await failed.Content.ReadAsStringAsync(Cancel);
+
+        Assert.Matches(RememberBox(true), fresh);
+        Assert.Matches(RememberBox(false), afterPost);
+    }
+
+    [Fact]
+    public async Task Oversized_names_and_passwords_are_refused_and_share_one_lockout()
+    {
+        await UseSettingsAsync(s => s.MaxLoginAttempts = 2);
+        await _fixture.AddUserAsync("bounded", "Correct-horse-1");
+        var ip = SigninFixture.NewIp();
+
+        using var longName = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), ip, ("username", new string('a', PasswordSignIn.MaxNameLength + 1)), ("password", "x"));
+        using var longPassword = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "bounded"), ("password", new string('p', PasswordSignIn.MaxPasswordLength + 1)));
+        using var thirdOversized = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", new string('b', 5000)), ("password", "x"));
+        using var realAccount = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "bounded"), ("password", "Correct-horse-1"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, longName.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, longPassword.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, thirdOversized.StatusCode);
+        // The real account was never charged for any of it.
+        Assert.Equal(HttpStatusCode.OK, realAccount.StatusCode);
+    }
+
+    [Fact]
+    public async Task Only_ascii_letters_are_case_insensitive_in_user_names()
+    {
+        await UseSettingsAsync();
+        await _fixture.AddUserAsync("ÄDoe", "Upper-pass-1");
+        await _fixture.AddUserAsync("äDoe", "Lower-pass-1");
+
+        using var upper = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "ÄDOE"), ("password", "Upper-pass-1"));
+        using var lower = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "äDoe"), ("password", "Lower-pass-1"));
+        using var crossed = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "äDoe"), ("password", "Upper-pass-1"));
+
+        Assert.Equal(HttpStatusCode.OK, upper.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, lower.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, crossed.StatusCode);
+        Assert.Equal("Ädoe", PasswordSignIn.NormalizeUsername(" ÄDOE "));
+    }
+
+    [Fact]
+    public async Task Simultaneous_first_directory_sign_ins_end_up_in_one_account()
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        _fixture.Ldap.Accounts["newcomer@corp.test"] = "Dir-pass-1";
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ =>
+            SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "newcomer"), ("password", "Dir-pass-1"))));
+
+        Assert.All(responses, r => Assert.Equal(HttpStatusCode.OK, r.StatusCode));
+        var users = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.Where(u => u.Username == "newcomer").Select(u => u.Id).ToListAsync(Cancel));
+        var userId = Assert.Single(users);
+        Assert.Equal(1, await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().ExternalLogins.CountAsync(l => l.Subject == "newcomer" && l.UserId == userId, Cancel)));
+        foreach (var response in responses)
+        {
+            response.Dispose();
+        }
     }
 
     [Fact]
@@ -713,6 +803,10 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
 
     private Task<Session> SessionOfAsync(int userId) =>
         _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.OrderByDescending(x => x.Created).FirstAsync(x => x.UserId == userId, Cancel));
+
+    private static Regex RememberBox(bool ticked) => ticked
+        ? new Regex("<input type=\"checkbox\" name=\"Remember\" value=\"true\" checked", RegexOptions.None, TimeSpan.FromSeconds(1))
+        : new Regex("<input type=\"checkbox\" name=\"Remember\" value=\"true\" />", RegexOptions.None, TimeSpan.FromSeconds(1));
 
     [GeneratedRegex("<form method=\"post\" action=\"/signout\" class=\"hp-signin-form\"[^>]*>.*?</form>", RegexOptions.Singleline)]
     private static partial Regex SignOutForm();

@@ -173,6 +173,26 @@ public sealed class SigninUnitTests
     }
 
     [Fact]
+    public void The_throttle_stays_bounded_and_never_evicts_a_running_lockout()
+    {
+        var clock = new ManualClock();
+        var throttle = new SignInThrottle(clock, maxTracked: 10);
+        var settings = new SigninSettings { MaxLoginAttempts = 2, LockoutMs = (int)TimeSpan.FromHours(1).TotalMilliseconds };
+        var victim = SignInThrottle.AccountKey(1);
+        throttle.RecordFailure(null, victim, settings);
+        throttle.RecordFailure(null, victim, settings);
+
+        for (var i = 0; i < 1000; i++)
+        {
+            throttle.RecordFailure(null, SignInThrottle.AccountKey("spray-" + i), settings);
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        Assert.True(throttle.TrackedCount <= 10);
+        Assert.True(throttle.IsLockedOut(null, victim));
+    }
+
+    [Fact]
     public void Imported_bcrypt_hashes_verify_and_ask_for_a_rehash()
     {
         var user = new HomePort.Data.User { Username = "imported" };

@@ -152,7 +152,8 @@
             ? SigninSettings.LayoutClassic
             : _settings.Layout;
         _showLocal = Local == "1";
-        _remember = Remember ?? _settings.RememberMeDefault;
+        // The default only applies to a fresh page; after a post, show what was submitted (unticked boxes aren't sent).
+        _remember = HttpMethods.IsGet(HttpContext.Request.Method) ? _settings.RememberMeDefault : Remember == true;
         // Blazor only runs a form's handler if that form is on the page, so keep the code form while it's posted.
         _pendingKey = PendingKey;
 
@@ -182,7 +183,7 @@
         }
 
         await PasswordSignIn.CompleteAsync(HttpContext, _settings, check, password, remember, Aborted);
-        Navigation.NavigateTo(_returnTo);
+        Navigation.NavigateTo(SignInContinue.AfterPost(_returnTo));
     }
 
     private async Task VerifyCodeAsync()
@@ -201,7 +202,7 @@
                 Pending.Remove(PendingKey!);
                 var check = new PasswordCheck(SignInStatus.Success, user, entry.Method, entry.Created);
                 await PasswordSignIn.CompleteAsync(HttpContext, _settings, check, entry.Password, entry.Remember, Aborted);
-                Navigation.NavigateTo(entry.ReturnUrl);
+                Navigation.NavigateTo(SignInContinue.AfterPost(entry.ReturnUrl));
                 break;
             case SignInStatus.LockedOut:
                 Pending.Remove(PendingKey!);

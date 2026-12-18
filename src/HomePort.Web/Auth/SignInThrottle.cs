@@ -9,20 +9,30 @@ namespace HomePort.Web.Auth;
 /// </summary>
 /// <remarks>
 /// Callers pass an account key: <c>id:&lt;user id&gt;</c> for a known account (so typing the user name or the email
-/// counts against the same limit), otherwise <c>name:&lt;what was typed&gt;</c>.
+/// counts against the same limit), otherwise <c>name:&lt;normalised name&gt;</c>. Memory is bounded: at most
+/// <c>maxTracked</c> keys, the least recently failed unlocked key making room for a new one; running lockouts are
+/// never evicted, and stale keys are swept at most once a minute.
 /// </remarks>
-internal sealed class SignInThrottle(TimeProvider time)
+internal sealed class SignInThrottle(TimeProvider time, int maxTracked = 10_000)
 {
+    /// <summary>One shared key for input too long to be a real user name or password.</summary>
+    public const string InvalidInputKey = "invalid";
+
     private const int IpMultiplier = 3;
-    private const int MaxTracked = 10_000;
+    private const int EvictionSearch = 64;
     private static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan PruneInterval = TimeSpan.FromMinutes(1);
 
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+
+    // Keys from least to most recently failed, so eviction takes from the front without scanning everything.
+    private readonly LinkedList<string> _order = new();
     private readonly Lock _lock = new();
+    private DateTimeOffset _lastPrune = DateTimeOffset.MinValue;
 
     public static string AccountKey(int userId) => "id:" + userId.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    public static string AccountKey(string typedName) => "name:" + typedName.Trim().ToLowerInvariant();
+    public static string AccountKey(string typedName) => "name:" + PasswordSignIn.NormalizeUsername(typedName);
 
     public bool IsLockedOut(string? ip, string account)
     {
@@ -39,7 +49,7 @@ internal sealed class SignInThrottle(TimeProvider time)
         var now = time.GetUtcNow();
         lock (_lock)
         {
-            if (_entries.Count > MaxTracked)
+            if (now - _lastPrune >= PruneInterval)
             {
                 Prune(now);
             }
@@ -57,22 +67,23 @@ internal sealed class SignInThrottle(TimeProvider time)
         {
             foreach (var account in accounts)
             {
-                _entries.Remove(account);
+                Remove(account);
             }
         }
     }
 
-    /// <summary>Drops entries with no recent failures and no running lockout.</summary>
+    /// <summary>Drops keys with no recent failures and no running lockout.</summary>
     internal void Prune(DateTimeOffset now)
     {
         lock (_lock)
         {
+            _lastPrune = now;
             foreach (var (key, entry) in _entries.ToList())
             {
                 entry.Failures.RemoveAll(t => now - t > Window);
                 if (entry.Failures.Count == 0 && entry.LockedUntil <= now)
                 {
-                    _entries.Remove(key);
+                    Remove(key);
                 }
             }
         }
@@ -99,23 +110,70 @@ internal sealed class SignInThrottle(TimeProvider time)
             return;
         }
 
-        if (!_entries.TryGetValue(key, out var entry))
+        if (_entries.TryGetValue(key, out var entry))
         {
-            _entries[key] = entry = new Entry();
+            _order.Remove(entry.Node);
+            _order.AddLast(entry.Node);
+        }
+        else
+        {
+            if (_entries.Count >= maxTracked && !EvictOne(now))
+            {
+                // Everything tracked is a running lockout; those matter more than counting one more name.
+                return;
+            }
+
+            entry = new Entry(_order.AddLast(key));
+            _entries[key] = entry;
         }
 
         entry.Failures.RemoveAll(t => now - t > Window);
         entry.Failures.Add(now);
+        // Only whether the limit is reached matters, so older failures beyond it needn't be kept.
+        if (entry.Failures.Count > limit)
+        {
+            entry.Failures.RemoveRange(0, entry.Failures.Count - limit);
+        }
+
         if (entry.Failures.Count >= limit && lockout > TimeSpan.Zero)
         {
             entry.LockedUntil = now + lockout;
         }
     }
 
+    // Removes the least recently failed key that isn't locked out, looking at a bounded number of keys. Locked keys
+    // it passes move to the back, so the next search starts with other keys.
+    private bool EvictOne(DateTimeOffset now)
+    {
+        for (var looked = 0; looked < EvictionSearch && _order.First is { } node; looked++)
+        {
+            if (_entries[node.Value].LockedUntil <= now)
+            {
+                Remove(node.Value);
+                return true;
+            }
+
+            _order.Remove(node);
+            _order.AddLast(node);
+        }
+
+        return false;
+    }
+
+    private void Remove(string key)
+    {
+        if (_entries.Remove(key, out var entry))
+        {
+            _order.Remove(entry.Node);
+        }
+    }
+
     private static string? IpKey(string? ip) => string.IsNullOrEmpty(ip) ? null : "ip:" + ip;
 
-    private sealed class Entry
+    private sealed class Entry(LinkedListNode<string> node)
     {
+        public LinkedListNode<string> Node { get; } = node;
+
         public List<DateTimeOffset> Failures { get; } = [];
 
         public DateTimeOffset LockedUntil { get; set; } = DateTimeOffset.MinValue;

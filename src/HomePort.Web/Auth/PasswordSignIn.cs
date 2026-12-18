@@ -49,8 +49,27 @@ internal sealed partial class PasswordSignIn(
     public Task<bool> HasTwoFactorAsync(User user, CancellationToken cancellationToken) =>
         secrets.ExistsAsync(TotpSecretName(user.Id), cancellationToken);
 
-    /// <summary>Organizr lower-cases user names before any check (it only skips that for Emby backends, which HomePort doesn't have).</summary>
-    public static string NormalizeUsername(string? username) => (username ?? string.Empty).Trim().ToLowerInvariant();
+    /// <summary>Longest user name or email accepted; anything longer is refused before any lookup.</summary>
+    public const int MaxNameLength = 256;
+
+    /// <summary>Longest password accepted, so nobody can make the server hash megabytes.</summary>
+    public const int MaxPasswordLength = 1024;
+
+    /// <summary>
+    /// Organizr lower-cases user names before any check (it only skips that for Emby backends, which HomePort doesn't
+    /// have). Only ASCII letters change, matching how the database compares names (SQLite NOCASE) and <see cref="SameUsername"/>.
+    /// </summary>
+    public static string NormalizeUsername(string? username)
+    {
+        var trimmed = (username ?? string.Empty).Trim();
+        return string.Create(trimmed.Length, trimmed, static (span, text) =>
+        {
+            for (var i = 0; i < text.Length; i++)
+            {
+                span[i] = char.IsAsciiLetterUpper(text[i]) ? (char)(text[i] | 0x20) : text[i];
+            }
+        });
+    }
 
     /// <summary>
     /// Checks a user name (or email) and password. Doesn't sign in: call <see cref="CompleteAsync"/> after any
@@ -58,8 +77,16 @@ internal sealed partial class PasswordSignIn(
     /// </summary>
     public async Task<PasswordCheck> CheckPasswordAsync(HttpContext http, SigninSettings settings, string? username, string? password, CancellationToken cancellationToken)
     {
-        var name = NormalizeUsername(username);
         var ip = ClientIp(http);
+        if ((username?.Length ?? 0) > MaxNameLength || (password?.Length ?? 0) > MaxPasswordLength)
+        {
+            // Oversized input never reaches the database, the directory or the hasher, and shares one throttle key.
+            return throttle.IsLockedOut(ip, SignInThrottle.InvalidInputKey)
+                ? PasswordCheck.LockedOut
+                : await FailAsync(ip, SignInThrottle.InvalidInputKey, null, settings, cancellationToken);
+        }
+
+        var name = NormalizeUsername(username);
         var local = name.Length == 0 ? null : await FindUserAsync(name, cancellationToken);
         var account = local is null ? SignInThrottle.AccountKey(name) : SignInThrottle.AccountKey(local.Id);
         if (throttle.IsLockedOut(ip, account))
@@ -77,42 +104,54 @@ internal sealed partial class PasswordSignIn(
         {
             var issuer = DirectoryIssuer(directory);
             var subject = DirectorySubject(name);
-            var linkedTo = await db.ExternalLogins
-                .Where(l => l.Provider == LdapMethod && l.Issuer == issuer && l.Subject == subject)
-                .Select(l => (int?)l.UserId)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            if (local is null && linkedTo is null)
+            // Two first sign-ins can race to create the account or the link; the loser reloads and checks the winner's.
+            for (var attempt = 0; attempt < 2; attempt++)
             {
-                var created = await CreateDirectoryUserAsync(name, password, issuer, subject, person, cancellationToken);
-                return await AcceptAsync(new PasswordCheck(SignInStatus.Success, created, LdapMethod, Created: true), cancellationToken);
-            }
-
-            // The name the directory accepted belongs to the account it's linked to, never to another one that merely
-            // shares it (as a user name or email); admin accounts additionally need exactly this link as their primary one.
-            var byUsername = local is not null && SameUsername(local.Username, subject);
-            if (local is not null && (linkedTo is null || linkedTo == local.Id) &&
-                (local.GroupId > GroupLevels.CoAdmin || IsPrimaryDirectoryLink(local, byUsername, linkedTo)))
-            {
-                // Only the account's own user name links it; an email match signs in (as Organizr does) but links nothing.
-                if (linkedTo is null && byUsername)
+                var linkedTo = await LinkedUserAsync(issuer, subject, cancellationToken);
+                try
                 {
-                    db.ExternalLogins.Add(NewLink(local.Id, issuer, subject));
-                }
+                    if (local is null && linkedTo is null)
+                    {
+                        var created = await CreateDirectoryUserAsync(name, password, issuer, subject, person, cancellationToken);
+                        return await AcceptAsync(new PasswordCheck(SignInStatus.Success, created, LdapMethod, Created: true), cancellationToken);
+                    }
 
-                // Likewise only the account's own name refreshes its local password: someone else's directory password
-                // must not become a way into this account once the directory is bypassed.
-                if (byUsername)
+                    // The name the directory accepted belongs to the account it's linked to, never to another one that
+                    // merely shares it (as a user name or email); admin accounts additionally need it as their primary link.
+                    var byUsername = local is not null && SameUsername(local.Username, subject);
+                    if (local is null || (linkedTo is not null && linkedTo != local.Id) ||
+                        (local.GroupId <= GroupLevels.CoAdmin && !IsPrimaryDirectoryLink(local, byUsername, linkedTo)))
+                    {
+                        LogDirectoryMatchRefused(logger, local?.Id, linkedTo);
+                        Audit(local, "signin.directory-refused", "the directory accepted this name, but it isn't linked to this account");
+                        break;
+                    }
+
+                    // Only the account's own user name links it; an email match signs in (as Organizr does) but links nothing.
+                    if (linkedTo is null && byUsername)
+                    {
+                        db.ExternalLogins.Add(NewLink(local, issuer, subject));
+                        await db.SaveChangesAsync(cancellationToken);
+                    }
+
+                    // Likewise only the account's own name refreshes its local password: someone else's directory password
+                    // must not become a way into this account once the directory is bypassed.
+                    if (byUsername)
+                    {
+                        SyncDirectoryPassword(local, password);
+                    }
+
+                    return local.Disabled
+                        ? await FailAsync(ip, account, local, settings, cancellationToken)
+                        : await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
+                }
+                catch (DbUpdateException) when (attempt == 0)
                 {
-                    SyncDirectoryPassword(local, password);
+                    db.ChangeTracker.Clear();
+                    local = await FindUserAsync(name, cancellationToken);
+                    account = local is null ? account : SignInThrottle.AccountKey(local.Id);
                 }
-                return local.Disabled
-                    ? await FailAsync(ip, account, local, settings, cancellationToken)
-                    : await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
             }
-
-            LogDirectoryMatchRefused(logger, local?.Id, linkedTo);
-            Audit(local, "signin.directory-refused", "the directory accepted this name, but it isn't linked to this account");
         }
 
         // "external" means the directory only, even when it's switched off or has no servers: fail closed.
@@ -311,10 +350,19 @@ internal sealed partial class PasswordSignIn(
         }
     }
 
-    private ExternalLogin NewLink(int userId, string issuer, string subject) =>
-        new() { Provider = LdapMethod, Issuer = issuer, Subject = subject, UserId = userId, Linked = time.GetUtcNow().UtcDateTime };
+    private ExternalLogin NewLink(User user, string issuer, string subject) =>
+        new() { Provider = LdapMethod, Issuer = issuer, Subject = subject, User = user, Linked = time.GetUtcNow().UtcDateTime };
 
-    /// <summary>A new account for someone the directory accepted, in the default group, linked to this directory.</summary>
+    private Task<int?> LinkedUserAsync(string issuer, string subject, CancellationToken cancellationToken) =>
+        db.ExternalLogins
+            .Where(l => l.Provider == LdapMethod && l.Issuer == issuer && l.Subject == subject)
+            .Select(l => (int?)l.UserId)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    /// <summary>
+    /// A new account for someone the directory accepted, in the default group, linked to this directory. The account and
+    /// its link are saved together; a unique conflict (someone else just created either) throws <see cref="DbUpdateException"/>.
+    /// </summary>
     private async Task<User> CreateDirectoryUserAsync(string name, string password, string issuer, string subject, LdapPerson person, CancellationToken cancellationToken)
     {
         var defaultGroup = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
@@ -328,8 +376,8 @@ internal sealed partial class PasswordSignIn(
         };
         SyncDirectoryPassword(user, password);
         db.Users.Add(user);
+        db.ExternalLogins.Add(NewLink(user, issuer, subject));
         await db.SaveChangesAsync(cancellationToken);
-        db.ExternalLogins.Add(NewLink(user.Id, issuer, subject));
         Audit(user, "user.create", "from the LDAP directory at sign-in");
         LogCreatedFromDirectory(logger, user.Id);
         return user;
