@@ -968,6 +968,21 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
+    public async Task A_revoked_imported_session_stays_revoked_through_later_imports()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        var id = OrganizrImport.ImportedSessionId(OrganizrFixture.ImportedToken);
+        await RunAsync(factory, organizr, apply: true, new ImportOptions { IncludeSessions = true });
+        await factory.UpdateAsync(db => db.Sessions.Where(s => s.Id == id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
+
+        await RunAsync(factory, organizr, apply: true);
+        await RunAsync(factory, organizr, apply: true, new ImportOptions { IncludeSessions = true });
+
+        await factory.UpdateAsync(async db => Assert.True((await db.Sessions.SingleAsync(s => s.Id == id, Cancel)).Revoked));
+    }
+
+    [Fact]
     public async Task Unmapped_secrets_that_are_emptied_or_removed_go_from_homeport_too()
     {
         using var factory = new HomePortFactory();

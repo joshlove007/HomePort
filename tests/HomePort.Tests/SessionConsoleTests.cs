@@ -195,6 +195,48 @@ public sealed partial class SessionConsoleTests : IClassFixture<HomePortFactory>
         Assert.Contains("with Password", await client.GetStringAsync(SessionsPage, Ct), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Requests_signed_in_by_the_compat_cookie_alone_update_last_seen()
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            var user = new User { Username = "console-compat-seen", GroupId = GroupLevels.User, Created = DateTime.UtcNow };
+            user.PasswordHash = LocalPasswords.Hash(user, "synthetic-pass-2");
+            db.Users.Add(user);
+            await db.SaveChangesAsync(Ct);
+        });
+        using var login = await SigninFixture.CompatLoginAsync(_factory.AnonymousClient(), "203.0.113.65", ("username", "console-compat-seen"), ("password", "synthetic-pass-2"));
+        var (name, token) = SigninFixture.FindCookie(login, CompatKeys.CookiePrefix) ?? throw new InvalidOperationException("No compat cookie");
+        var stale = DateTime.UtcNow.AddMinutes(-10);
+        await _factory.UpdateAsync(db => db.Sessions.Where(s => s.User!.Username == "console-compat-seen").ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeen, stale), Ct));
+
+        using var client = _factory.AnonymousClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, SessionsPage);
+        request.Headers.Add("Cookie", $"{name}={token}");
+        using var response = await client.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await _factory.UpdateAsync(async db =>
+            Assert.True((await db.Sessions.SingleAsync(s => s.User!.Username == "console-compat-seen", Ct)).LastSeen > stale.AddMinutes(5)));
+    }
+
+    [Fact]
+    public async Task Sign_out_all_other_sessions_stays_available_with_no_other_live_session()
+    {
+        var user = await _factory.AddUserAsync("console-alone", GroupLevels.User);
+        using var client = await SignInAsync(user, "203.0.113.66", FirefoxOnWindows);
+        await AddExpiredSessionAsync(user, "organizr:expired-alone");
+
+        var html = await client.GetStringAsync(SessionsPage, Ct);
+        var form = html[html.LastIndexOf("<form", html.IndexOf("value=\"session-others\"", StringComparison.Ordinal), StringComparison.Ordinal)..];
+        Assert.DoesNotContain("hidden", form[..form.IndexOf('>', StringComparison.Ordinal)], StringComparison.Ordinal);
+
+        using var response = await SigninFixture.PostFormAsync(client, "203.0.113.66", SessionsPage, html, "session-others");
+
+        Assert.Contains("Signed out 0 other sessions.", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        await _factory.UpdateAsync(async db => Assert.True((await db.Sessions.SingleAsync(s => s.Id == "organizr:expired-alone", Ct)).Revoked));
+    }
+
     [Theory]
     [InlineData(GroupLevels.CoAdmin, GroupLevels.Admin, false)]
     [InlineData(GroupLevels.CoAdmin, GroupLevels.CoAdmin, false)]

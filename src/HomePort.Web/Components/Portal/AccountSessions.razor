@@ -69,7 +69,7 @@
         <p class="hp-muted">Showing your @SessionConsole.MaxListed most recently used sessions. Signing out all other sessions ends the rest too.</p>
     }
 
-    <form method="post" @formname="session-others" @onsubmit="RevokeOthersAsync" data-enhance="false" hidden="@(!_sessions.Any(s => !s.Current))">
+    <form method="post" @formname="session-others" @onsubmit="RevokeOthersAsync" data-enhance="false">
         <AntiforgeryToken />
         <button type="submit" class="hp-button">Sign out all other sessions</button>
     </form>

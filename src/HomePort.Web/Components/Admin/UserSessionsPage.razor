@@ -79,43 +79,66 @@ else
     private List<SessionRow> _sessions = [];
     private bool _canRevoke;
     private bool _loaded;
+    private int? _loadedFor;
+
+    // The same page instance is reused when only the id in the address changes, so load again for the new user.
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedFor is { } loaded && loaded != UserId)
+        {
+            _loaded = false;
+            await LoadAsync();
+        }
+    }
 
     private protected override async Task LoadAsync()
     {
-        (_user, _sessions) = await ReadAsync(async db =>
+        var userId = UserId;
+        var (user, sessions) = await ReadAsync(async db =>
         {
-            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == UserId);
+            var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
             var sessions = user is null ? [] : await SessionConsole.ListAsync(db, user.Id, Caller.SessionId, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
             return (user, sessions);
         });
+
+        // A newer load for another user started meanwhile; it shows that user instead.
+        if (userId != UserId)
+        {
+            return;
+        }
+
+        (_user, _sessions, _loadedFor) = (user, sessions, userId);
         _canRevoke = _user is not null && SessionConsole.CheckCanRevoke(Caller, _user) is null;
         _loaded = true;
     }
 
+    // Actions name the user the page shows (and whose sessions it listed), never the address's id directly.
     private async Task RevokeAsync(SessionRow session)
     {
-        if (!await ConfirmAsync("Sign out this session", $"End {_user?.Username}'s session on {session.Device}? That device will have to sign in again.", yes: "Sign out"))
+        if (_user is not { } user ||
+            !await ConfirmAsync("Sign out this session", $"End {user.Username}'s session on {session.Device}? That device will have to sign in again.", yes: "Sign out"))
         {
             return;
         }
 
         await ChangeAsync(
-            (db, caller) => SessionActions.RevokeForUserAsync(db, caller, UserId, session.Handle, Time, CancellationToken.None),
+            (db, caller) => SessionActions.RevokeForUserAsync(db, caller, user.Id, session.Handle, Time, CancellationToken.None),
             $"Signed out the session on {session.Device}");
     }
 
     private async Task SignOutEverywhereAsync()
     {
-        if (!await ConfirmAsync("Sign out everywhere", UserId == Caller.Id
+        if (_user is not { } user ||
+            !await ConfirmAsync("Sign out everywhere", user.Id == Caller.Id
                 ? "End all of your sessions, this one included?"
-                : $"End all of {_user?.Username}'s sessions? They'll have to sign in again.", yes: "Sign out"))
+                : $"End all of {user.Username}'s sessions? They'll have to sign in again.", yes: "Sign out"))
         {
             return;
         }
 
         await ChangeAsync(
-            (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, UserId, Time, CancellationToken.None),
-            $"Signed {_user?.Username} out everywhere");
+            (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, user.Id, Time, CancellationToken.None),
+            $"Signed {user.Username} out everywhere");
     }
 
     private static string When(DateTime time) => time.ToString("yyyy-MM-dd HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture);
