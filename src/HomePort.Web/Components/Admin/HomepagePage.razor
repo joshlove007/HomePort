@@ -1,83 +1,116 @@
 @page "/admin/homepage"
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Widgets", Icon = Icons.Material.Filled.Dashboard, Group = "Homepage", Order = 0)]
+@attribute [AdminNav("Homepage", Icon = Icons.Material.Filled.Dashboard, Group = "Portal", Order = 22)]
 @inherits AdminPage
-@using System.Text.Json.Nodes
 @using HomePort.Integrations
 @using HomePort.Web.Admin
 @using HomePort.Web.Homepage
 @using HomePort.Web.Hosting
-@using Microsoft.EntityFrameworkCore
 @inject HomepageWidgets Widgets
 @inject HomePortOptions Options
 
 <PageTitle>Homepage · Admin · HomePort</PageTitle>
 
 <MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Homepage</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    The cards on the homepage tab. Switch a widget on, choose who sees it and how often it refreshes, and drag rows by
-    their handle to change the order. A widget only shows once its own settings are filled in.
+<MudText Class="mud-text-secondary mb-6">
+    The cards on the homepage tab. Add a widget, fill in its settings (server, keys, what it shows), choose who sees it,
+    and drag the widgets into order.
 </MudText>
 
 @if (_rows is null)
 {
     <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
 }
-else if (_rows.Count == 0)
-{
-    <MudAlert Severity="Severity.Info">No homepage widgets are installed.</MudAlert>
-}
 else
 {
-    <MudDropContainer T="Row" @ref="_container" Items="_rows" ItemsSelector="@((_, _) => true)" ItemDropped="OnDroppedAsync" Class="d-flex flex-column">
-        <ChildContent>
-            <MudDropZone T="Row" Identifier="widgets" AllowReorder="true" Class="d-flex flex-column gap-2" />
-        </ChildContent>
-        <ItemRenderer>
-            <MudPaper Outlined="true" Class="d-flex align-center flex-wrap gap-3 pa-2" aria-label="@context.Title">
-                <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" />
-                <div class="flex-grow-1" style="min-width: 12rem">
-                    <MudText Typo="Typo.subtitle2">
-                        @context.Title
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">On your homepage</MudText>
+    <MudText Class="mud-text-secondary mb-3">
+        In this order; drag a row by its handle to move it. "Needs setup" widgets stay hidden until their settings are
+        filled in.
+    </MudText>
+    @if (_shown.Count == 0)
+    {
+        <MudAlert Severity="Severity.Info" Class="mb-8">No widgets yet. Add one below.</MudAlert>
+    }
+    else
+    {
+        <MudDropContainer T="WidgetRow" @ref="_container" Items="_shown" ItemsSelector="@((_, _) => true)" ItemDropped="OnDroppedAsync" Class="d-flex flex-column mb-8">
+            <ChildContent>
+                <MudDropZone T="WidgetRow" Identifier="widgets" AllowReorder="true" Class="d-flex flex-column gap-2" />
+            </ChildContent>
+            <ItemRenderer>
+                @{ var (href, icon) = WidgetSettingsLinks.For(context.Widget, _visible); }
+                <MudPaper Outlined="true" Class="d-flex align-center flex-wrap gap-3 pa-2 hp-admin-widget-row" aria-label="@context.Title">
+                    <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" aria-hidden="true" />
+                    <span class="hp-admin-card-icon"><MudIcon Icon="@(icon ?? Icons.Material.Filled.Widgets)" aria-hidden="true" /></span>
+                    <div class="hp-admin-card-body" style="min-width: 10rem">
+                        <div class="hp-admin-card-title">@context.Title</div>
                         @if (context.Widget is null)
                         {
-                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="ml-2">Not available yet</MudChip>
+                            <span class="hp-admin-state hp-admin-state-off">Not available in this version</span>
                         }
-                    </MudText>
-                    @if (context.Widget?.Attribute.Description is { } description)
-                    {
-                        <MudText Typo="Typo.caption" Class="mud-text-secondary">@description</MudText>
-                    }
-                </div>
-                @if (context.Widget is { } widget)
-                {
-                    <MudSelect T="int" Value="context.GroupId" ValueChanged="groupId => SetGroupAsync(context, groupId)" Label="Who sees it" Dense="true"
-                               Variant="Variant.Outlined" Margin="Margin.Dense" Style="width: 14rem" aria-label="@($"Who sees {context.Title}")">
-                        @foreach (var (id, name) in GroupChoices())
+                        else
                         {
-                            <MudSelectItem T="int" Value="id">@name</MudSelectItem>
+                            <WidgetStatusBadge Status="context.Status" />
                         }
-                    </MudSelect>
-                    <MudNumericField T="int?" Value="context.RefreshSeconds" ValueChanged="seconds => SetRefreshAsync(context, seconds)" Label="Refresh (seconds)"
-                                     Placeholder="@($"Default: {widget.Attribute.RefreshSeconds}")" Min="0" Max="HomepageRules.MaxRefreshSeconds" Clearable="true"
-                                     HideSpinButtons="true" Immediate="false" Variant="Variant.Outlined" Margin="Margin.Dense" Style="width: 10rem"
-                                     aria-label="@($"Refresh {context.Title} every so many seconds")" />
-                    <MudTooltip Text="@(context.Enabled ? "Shown" : "Hidden")">
-                        <MudSwitch T="bool" Value="context.Enabled" ValueChanged="enabled => SetEnabledAsync(context, enabled)" Color="Color.Primary"
-                                   aria-label="@($"Show {context.Title}")" />
-                    </MudTooltip>
-                    @if (widget.Attribute.SettingsPage is { } settingsPage)
+                    </div>
+                    <WidgetRowControls Title="@context.Title" Enabled="context.Enabled" GroupId="context.GroupId" RefreshSeconds="context.RefreshSeconds" DefaultRefreshSeconds="context.Widget?.Attribute.RefreshSeconds" GroupChoices="_groupChoices" EnabledChanged="enabled => SetEnabledAsync(context, enabled)"
+                                       GroupChanged="groupId => SetGroupAsync(context, groupId)" RefreshChanged="seconds => SetRefreshAsync(context, seconds)" />
+                    @if (href is not null)
                     {
-                        <MudIconButton Icon="@Icons.Material.Filled.Settings" Href="@settingsPage" aria-label="@($"{context.Title} settings")" />
+                        <MudButton Href="@href" Variant="Variant.Outlined" Size="Size.Small" aria-label="@($"{context.Title} settings")">Settings</MudButton>
                     }
-                }
-            </MudPaper>
-        </ItemRenderer>
-    </MudDropContainer>
-}
+                </MudPaper>
+            </ItemRenderer>
+        </MudDropContainer>
+    }
 
-<MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-8 mb-2">Custom certificate authority</MudText>
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Add widget</MudText>
+    <MudText Class="mud-text-secondary mb-3">Widgets that are off. Add one, then fill in its settings.</MudText>
+    @* Icons and settings links come from the widget pages' [AdminNav(Group = "Homepage")], so a new widget shows up by itself. *@
+    <ul class="hp-admin-cards mb-8">
+        @foreach (var row in _gallery)
+        {
+            var (href, icon) = WidgetSettingsLinks.For(row.Widget, _visible);
+            <li class="hp-admin-card hp-admin-gallery-card">
+                <span class="hp-admin-card-icon"><MudIcon Icon="@(icon ?? Icons.Material.Filled.Widgets)" aria-hidden="true" /></span>
+                <div class="hp-admin-card-body">
+                    <div class="hp-admin-card-title">@row.Title</div>
+                    @if (row.Widget?.Attribute.Description is { } description)
+                    {
+                        <div class="hp-admin-card-text">@description</div>
+                    }
+                    <div class="hp-admin-card-actions">
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add"
+                                   OnClick="() => SetEnabledAsync(row, true)" aria-label="@($"Add {row.Title}")">Add</MudButton>
+                        @if (href is not null)
+                        {
+                            <MudButton Href="@href" Variant="Variant.Text" Size="Size.Small" aria-label="@($"{row.Title} settings")">Settings</MudButton>
+                        }
+                    </div>
+                </div>
+            </li>
+        }
+        @foreach (var orphan in _unclaimed)
+        {
+            <li class="hp-admin-card hp-admin-gallery-card">
+                <span class="hp-admin-card-icon"><MudIcon Icon="@(orphan.Icon ?? Icons.Material.Filled.Widgets)" aria-hidden="true" /></span>
+                <div class="hp-admin-card-body">
+                    <div class="hp-admin-card-title">@orphan.Title</div>
+                    <div class="hp-admin-card-actions">
+                        <MudButton Href="@orphan.Href" Variant="Variant.Text" Size="Size.Small" aria-label="@($"{orphan.Title} settings")">Settings</MudButton>
+                    </div>
+                </div>
+            </li>
+        }
+    </ul>
+    @if (_gallery.Count == 0 && _unclaimed.Count == 0)
+    {
+        <MudText Class="mud-text-secondary mb-8">Every widget is on the homepage.</MudText>
+    }
+}
+<MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Custom certificate authority</MudText>
 <MudText Class="mud-text-secondary mb-2">
     For apps whose HTTPS certificate comes from your own CA (or is self-signed): upload the CA certificate here and turn on
     "use custom certificate" in the widget's settings. Only the certificate chain is checked, not the host name.
@@ -98,98 +131,54 @@ else
 </MudStack>
 
 @code {
-    private MudDropContainer<Row>? _container;
-    private List<Row>? _rows;
-    private List<Group> _groups = [];
+    public const string Path = "/admin/homepage";
+
+    private MudDropContainer<WidgetRow>? _container;
+    private IReadOnlyList<AdminNavItem> _visible = [];
+    private IReadOnlyList<AdminNavItem> _unclaimed = [];
+    private List<WidgetRow>? _rows;
+    private List<WidgetRow> _shown = [];
+    private List<WidgetRow> _gallery = [];
+    private List<(int Id, string Name)> _groupChoices = [];
     private bool _hasCustomCa;
-
-    /// <summary>A widget (installed or not) and its item, if it has one yet.</summary>
-    private sealed record Row(string Type, string Title, HomepageWidgetInfo? Widget, HomepageItem? Item, int? RefreshSeconds)
-    {
-        public bool Enabled => Item?.Enabled ?? false;
-
-        public int GroupId => Item?.RequiredGroupId ?? GroupLevels.User;
-
-        public int Order => Item?.Order ?? Widget?.Attribute.Order ?? int.MaxValue;
-    }
 
     private protected override async Task LoadAsync()
     {
-        (_rows, _groups) = await ReadAsync(async db =>
+        _visible = [.. AdminNav.Items.Where(item => Caller.Meets(item.MaxLevel))];
+        _unclaimed = WidgetSettingsLinks.Unclaimed(_visible, Widgets.All);
+        await using (var scope = Scopes.CreateAsyncScope())
         {
-            var items = await db.HomepageItems.AsNoTracking().OrderBy(i => i.Order).ThenBy(i => i.Id).ToListAsync();
-            var settings = new SettingsStore(db, Time);
-            var rows = new List<Row>();
-            foreach (var widget in Widgets.All)
-            {
-                var section = await settings.GetAsync<Dictionary<string, JsonNode?>>(widget.SettingsSection);
-                var refreshMs = HomepageCards.ConfiguredMs(section.GetValueOrDefault(widget.Attribute.RefreshSetting));
-                rows.Add(new Row(widget.Type, widget.Title, widget, items.FirstOrDefault(i => i.Type == widget.Type), refreshMs / 1000));
-            }
+            _rows = await HomepageWidgetRows.LoadAsync(scope.ServiceProvider, Widgets, Caller.GroupId);
+            _groupChoices = await HomepageWidgetRows.GroupChoicesAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>());
+        }
 
-            // Items whose widget isn't in this version (imported ones, for example) keep their place in the order.
-            foreach (var item in items.Where(i => Widgets.Find(i.Type)?.Type != i.Type).DistinctBy(i => i.Type))
-            {
-                rows.Add(new Row(item.Type, item.Type, null, item, null));
-            }
-
-            return (rows.OrderBy(r => r.Order).ThenBy(r => r.Item?.Id ?? int.MaxValue).ToList(),
-                await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync());
-        });
+        // Switched on (and items whose widget this version doesn't have, so their place shows) in homepage order; the rest by name.
+        _shown = [.. _rows.Where(row => row.Enabled || row.Widget is null)];
+        _gallery = [.. _rows.Except(_shown).OrderBy(row => row.Title, StringComparer.OrdinalIgnoreCase)];
         _hasCustomCa = File.Exists(HomepageSetup.CustomCaPath(Options));
         _container?.Refresh();
     }
 
-    private IEnumerable<(int Id, string Name)> GroupChoices()
-    {
-        foreach (var group in _groups.Where(g => g.Id != GroupLevels.Guest))
-        {
-            yield return (group.Id, group.Id == GroupLevels.Admin ? group.Name : $"{group.Name} and above");
-        }
+    private Task SetEnabledAsync(WidgetRow row, bool enabled) =>
+        ChangeAsync(HomepageWidgetRows.SaveItem(row, enabled, row.GroupId, Time), enabled ? $"{row.Title} is on the homepage" : $"{row.Title} is off");
 
-        yield return (GroupLevels.AnySignedIn, "Anyone signed in");
-        yield return (GroupLevels.Guest, "Everyone, also guests");
-    }
+    private Task SetGroupAsync(WidgetRow row, int groupId) =>
+        ChangeAsync(HomepageWidgetRows.SaveItem(row, row.Enabled, groupId, Time), $"Saved who sees {row.Title}");
 
-    private Task SetEnabledAsync(Row row, bool enabled) =>
-        SaveItemAsync(row, enabled, row.GroupId, enabled ? $"{row.Title} is shown" : $"{row.Title} is hidden");
+    private Task SetRefreshAsync(WidgetRow row, int? seconds) =>
+        ChangeAsync(HomepageWidgetRows.SetRefresh(row, seconds, Time), $"Saved how often {row.Title} refreshes");
 
-    private Task SetGroupAsync(Row row, int groupId) => SaveItemAsync(row, row.Enabled, groupId, $"Saved who sees {row.Title}");
-
-    private Task SaveItemAsync(Row row, bool enabled, int groupId, string success) => ChangeAsync(async (db, caller) =>
-    {
-        if (await HomepageRules.SaveItemAsync(db, row.Widget!, enabled, groupId, CancellationToken.None) is { } error)
-        {
-            return error;
-        }
-
-        AdminAudit.Add(db, caller, Time, "homepage.update", $"Homepage widget '{row.Type}': enabled {enabled}, group {groupId}");
-        await db.SaveChangesAsync();
-        return null;
-    }, success);
-
-    private Task SetRefreshAsync(Row row, int? seconds) => ChangeAsync(async (db, caller) =>
-    {
-        if (await HomepageRules.SetRefreshAsync(new SettingsStore(db, Time), row.Widget!, seconds, CancellationToken.None) is { } error)
-        {
-            return error;
-        }
-
-        AdminAudit.Add(db, caller, Time, "homepage.update", $"Homepage widget '{row.Type}': refresh");
-        await db.SaveChangesAsync();
-        return null;
-    }, $"Saved how often {row.Title} refreshes");
-
-    private async Task OnDroppedAsync(MudItemDropInfo<Row> drop)
+    private async Task OnDroppedAsync(MudItemDropInfo<WidgetRow> drop)
     {
         if (_rows is null || drop.Item is null)
         {
             return;
         }
 
-        _rows.Remove(drop.Item);
-        _rows.Insert(Math.Clamp(drop.IndexInZone, 0, _rows.Count), drop.Item);
-        var order = _rows.Select(r => r.Type).ToList();
+        _shown.Remove(drop.Item);
+        _shown.Insert(Math.Clamp(drop.IndexInZone, 0, _shown.Count), drop.Item);
+        // The widgets that are off keep their places after the ones on the homepage.
+        var order = _shown.Concat(_rows.Except(_shown)).Select(r => r.Type).ToList();
         await ChangeAsync(async (db, caller) =>
         {
             await HomepageRules.ReorderAsync(db, Widgets, order, CancellationToken.None);
@@ -198,7 +187,6 @@ else
             return null;
         }, "Order saved");
     }
-
     private async Task UploadCaAsync(IBrowserFile? file)
     {
         if (file is null)

@@ -1,0 +1,51 @@
+@using HomePort.Web.Homepage
+
+@* A widget's switch, who sees it and how often it refreshes; the page around it saves the changes. Nothing for a
+   widget this version doesn't have (no default refresh). *@
+@if (DefaultRefreshSeconds is { } defaultRefresh)
+{
+    <MudSelect T="int" Value="GroupId" ValueChanged="GroupChanged" Label="Who sees it" Dense="true" Variant="Variant.Outlined"
+               Margin="Margin.Dense" Style="width: 14rem" aria-label="@($"Who sees {Title}")">
+        @foreach (var (id, name) in GroupChoices)
+        {
+            <MudSelectItem T="int" Value="id">@name</MudSelectItem>
+        }
+    </MudSelect>
+    <MudNumericField T="int?" Value="RefreshSeconds" ValueChanged="RefreshChanged" Label="Refresh (seconds)"
+                     Placeholder="@($"Default: {defaultRefresh}")" Min="0" Max="HomepageRules.MaxRefreshSeconds" Clearable="true"
+                     HideSpinButtons="true" Immediate="false" Variant="Variant.Outlined" Margin="Margin.Dense" Style="width: 10rem"
+                     aria-label="@($"Refresh {Title} every so many seconds")" />
+    <MudSwitch T="bool" Value="Enabled" ValueChanged="EnabledChanged" Color="Color.Primary" aria-label="@($"Show {Title} on the homepage")">
+        @(Enabled ? "Shown" : "Hidden")
+    </MudSwitch>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = string.Empty;
+
+    [Parameter]
+    public bool Enabled { get; set; }
+
+    [Parameter]
+    public int GroupId { get; set; }
+
+    [Parameter]
+    public int? RefreshSeconds { get; set; }
+
+    /// <summary>The widget's own interval; null for a widget this version doesn't have.</summary>
+    [Parameter]
+    public int? DefaultRefreshSeconds { get; set; }
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<(int Id, string Name)> GroupChoices { get; set; } = [];
+
+    [Parameter]
+    public EventCallback<bool> EnabledChanged { get; set; }
+
+    [Parameter]
+    public EventCallback<int> GroupChanged { get; set; }
+
+    [Parameter]
+    public EventCallback<int?> RefreshChanged { get; set; }
+}
