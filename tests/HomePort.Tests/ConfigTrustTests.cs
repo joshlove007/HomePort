@@ -140,6 +140,10 @@ public sealed class ConfigTrustTests : IDisposable
         var moved = await PutAsync(admin, urlKey, "https://evil.example.test");
 
         moved.AssertError(HttpStatusCode.UnprocessableEntity, $"Send {secretKey} again: with these changes it would go to another address or with a weaker certificate check.");
+        // A padded mask is still the mask: it keeps the stored credential, so it doesn't count as sending it again.
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [urlKey] = "https://evil.example.test", [secretKey] = " ***Secure***\n" }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, $"Send {secretKey} again: with these changes it would go to another address or with a weaker certificate check.");
+        Assert.Equal("synthetic-original", await SecretAsync(SecretName(secretKey)));
         Assert.Equal("https://old.example.test", (await GetAsync(admin, $"/api/v2/config/{urlKey}")).Data.GetString());
         (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [urlKey] = "https://old.example.test/", [secretKey] = "***Secure***" }))
             .AssertSuccess("Config items updated");
@@ -211,6 +215,88 @@ public sealed class ConfigTrustTests : IDisposable
         {
             result.AssertError(HttpStatusCode.UnprocessableEntity, $"Send {secretKey} again: with these changes it would go to another address or with a weaker certificate check.");
         }
+    }
+
+    // Every binding whose URL may be a comma-separated list, and whether its client only uses the first entry.
+    public static TheoryData<string, string, bool> ListBindings => new()
+    {
+        { "sonarrURL", "sonarrToken", false },
+        { "radarrURL", "radarrToken", false },
+        { "lidarrURL", "lidarrToken", false },
+        { "healthChecksURL", "healthChecksToken", false },
+        { "piholeURL", "piholeToken", false },
+        { "sabnzbdURL", "sabnzbdToken", true },
+        { "tautulliURL", "tautulliApikey", true },
+    };
+
+    [Theory]
+    [MemberData(nameof(ListBindings))]
+    public async Task A_url_list_is_compared_entry_by_entry_as_its_client_uses_it(string urlKey, string secretKey, bool firstOnly)
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        var again = $"Send {secretKey} again: with these changes it would go to another address or with a weaker certificate check.";
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [urlKey] = "http://a.test/p,http://q.test", [secretKey] = "synthetic-a,synthetic-q" }))
+            .AssertSuccess("Config items updated");
+
+        // The same servers spelled differently (spaces, trailing slashes) are the same, entry by entry.
+        (await PutAsync(admin, urlKey, " http://a.test/p/ , http://q.test/")).AssertSuccess("Config items updated");
+
+        // Read as one URL, ".." would swallow "evil.test" across the comma; per entry it's another server. A client that
+        // only uses the first entry still sends the key to http://a.test/p, so for it nothing moved.
+        var dotSegments = await PutAsync(admin, urlKey, "http://a.test/p,http://evil.test/../q.test");
+        if (firstOnly)
+        {
+            dotSegments.AssertSuccess("Config items updated");
+        }
+        else
+        {
+            dotSegments.AssertError(HttpStatusCode.UnprocessableEntity, again);
+        }
+
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [urlKey] = "http://a.test/p", [secretKey] = "synthetic-a" }))
+            .AssertSuccess("Config items updated");
+        // A dot-segment entry after a comma mustn't make another first address read like the stored one.
+        (await PutAsync(admin, urlKey, "http://a.test/q,/../p")).AssertError(HttpStatusCode.UnprocessableEntity, again);
+        Assert.Equal("http://a.test/p", (await GetAsync(admin, $"/api/v2/config/{urlKey}")).Data.GetString());
+    }
+
+    // The URL, secret and certificate option keys of every binding that has certificate options in the config.
+    public static TheoryData<string, string, string> CertificateBindings => new()
+    {
+        { "qBittorrentURL", "qBittorrentPassword", "qBittorrent" },
+        { "unifiURL", "unifiPassword", "unifi" },
+        { "plexURL", "plexToken", "plex" },
+        { "ombiURL", "ombiToken", "ombi" },
+        { "embyURL", "embyToken", "emby" },
+        { "sonarrURL", "sonarrToken", "sonarr" },
+        { "radarrURL", "radarrToken", "radarr" },
+        { "lidarrURL", "lidarrToken", "lidarr" },
+        { "sabnzbdURL", "sabnzbdToken", "sabnzbd" },
+        { "nzbgetURL", "nzbgetPassword", "nzbget" },
+        { "transmissionURL", "transmissionPassword", "transmission" },
+        { "delugeURL", "delugePassword", "deluge" },
+        { "tautulliURL", "tautulliApikey", "tautulli" },
+        { "healthChecksURL", "healthChecksToken", "healthChecks" },
+        { "jellyfinURL", "jellyfinToken", "jellyfin" },
+        { "overseerrURL", "overseerrToken", "overseerr" },
+    };
+
+    [Theory]
+    [MemberData(nameof(CertificateBindings))]
+    public async Task Turning_the_custom_ca_on_after_no_check_keeps_the_credential(string urlKey, string secretKey, string prefix)
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject
+        {
+            [urlKey] = "https://app.example.test", [secretKey] = "synthetic-original", [$"{prefix}DisableCertCheck"] = true, [$"{prefix}UseCustomCertificate"] = false,
+        })).AssertSuccess("Config items updated");
+
+        // Skipping the check wins over the CA, so switching the CA on first changes nothing; dropping the skip then tightens it.
+        (await PutAsync(admin, $"{prefix}UseCustomCertificate", true)).AssertSuccess("Config items updated");
+        (await PutAsync(admin, $"{prefix}DisableCertCheck", false)).AssertSuccess("Config items updated");
+        (await PutAsync(admin, $"{prefix}DisableCertCheck", true))
+            .AssertError(HttpStatusCode.UnprocessableEntity, $"Send {secretKey} again: with these changes it would go to another address or with a weaker certificate check.");
+        Assert.Equal("synthetic-original", await SecretAsync(SecretName(secretKey)));
     }
 
     [Fact]

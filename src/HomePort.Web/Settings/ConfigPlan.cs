@@ -39,7 +39,7 @@ internal sealed class ConfigPlan
 
         if (key == ConfigUpdate.HashKey)
         {
-            return ConfigUpdate.Text(value) == SecretStore.Masked
+            return SecretStore.IsMasked(ConfigUpdate.Text(value))
                 ? null
                 : new AdminError(StatusCodes.Status422UnprocessableEntity, $"{key} can't be changed");
         }
@@ -79,7 +79,7 @@ internal sealed class ConfigPlan
         }
 
         // Bag or secret store is decided in ApplyAsync: a key already kept as a secret stays one.
-        if (ConfigUpdate.Text(value) != SecretStore.Masked)
+        if (!SecretStore.IsMasked(ConfigUpdate.Text(value)))
         {
             _unmapped[key] = value?.DeepClone();
         }
@@ -90,7 +90,7 @@ internal sealed class ConfigPlan
     private AdminError? AddSecret(string key, string name, JsonNode? value)
     {
         var text = ConfigUpdate.Text(value);
-        if (text == SecretStore.Masked)
+        if (SecretStore.IsMasked(text))
         {
             return null;
         }

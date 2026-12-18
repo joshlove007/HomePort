@@ -60,7 +60,7 @@ internal static partial class PlexAdmin
             await store.SaveAsync(PlexSettings.Section, next, cancellationToken);
             if (isAdmin)
             {
-                if (form.Token is not null && form.Token != SecretStore.Masked)
+                if (!SecretStore.KeepsStored(form.Token))
                 {
                     changed.Add("token");
                 }
@@ -93,7 +93,7 @@ internal static partial class PlexAdmin
             return (null, caller is null ? AdminError.NotAuthorized.Message : "Only admins can test the connection.");
         }
 
-        var token = typedToken is null || typedToken == SecretStore.Masked
+        var token = SecretStore.KeepsStored(typedToken)
             ? await services.GetRequiredService<SecretStore>().GetAsync(PlexSettings.TokenSecret, cancellationToken)
             : typedToken.Trim();
         return await ConnectAsync(services, typed, token, includeMachineId: true, cancellationToken);
