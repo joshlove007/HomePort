@@ -196,6 +196,18 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
     }
 
     [Fact]
+    public async Task A_graph_photo_cut_off_mid_body_falls_back_to_the_directory()
+    {
+        var user = await _fixture.AddUserAsync("cut.off");
+        _fixture.Ldap.People["cut.off"] = new LdapPerson(null, null, AvatarFixture.Jpeg);
+        _fixture.Http.Respond = _ => AvatarHttpTests.Truncated(AvatarFixture.Png);
+
+        await _fixture.SignedInAsync(user, "oidc:entra", new() { ["graph"] = "synthetic-access-token" });
+
+        Assert.Equal(AvatarFixture.Jpeg, await File.ReadAllBytesAsync(_fixture.FileFor(await _fixture.ImageOfAsync(user.Id)), Cancel));
+    }
+
+    [Fact]
     public async Task Other_providers_use_the_picture_claim()
     {
         var user = await _fixture.AddUserAsync("claim.person");

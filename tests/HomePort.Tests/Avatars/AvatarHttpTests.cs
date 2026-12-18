@@ -73,6 +73,32 @@ public sealed class AvatarHttpTests
     }
 
     [Fact]
+    public async Task A_connection_that_breaks_mid_picture_means_no_picture()
+    {
+        using var stub = new StubHttpHandler { Respond = _ => Truncated(Png) };
+        var http = NewClient(stub);
+
+        Assert.Null(await http.DownloadPictureAsync("https://idp.example.test/me.png", null, Cancel));
+        Assert.Null(await http.GetGraphPhotoAsync("synthetic-token", Cancel));
+    }
+
+    /// <summary>A 200 whose body ends early, the way SocketsHttpHandler reports a connection closed mid-body.</summary>
+    internal static HttpResponseMessage Truncated(byte[] start) =>
+        new(HttpStatusCode.OK) { Content = new StreamContent(new BreakingStream(start)) };
+
+    private sealed class BreakingStream(byte[] start) : MemoryStream(start)
+    {
+        public override int Read(byte[] buffer, int offset, int count) =>
+            Position < Length ? base.Read(buffer, offset, count) : throw new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely.");
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            Position < Length ? base.ReadAsync(buffer, cancellationToken) : ValueTask.FromException<int>(new HttpIOException(HttpRequestError.ResponseEnded, "The response ended prematurely."));
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
+
+    [Fact]
     public async Task Redirects_are_followed_on_the_same_host_only()
     {
         using var stub = new StubHttpHandler

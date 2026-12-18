@@ -69,6 +69,11 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
         {
             var outcome = await ApplyAsync(db, signIn.User.Id, photo, picture, settings.Overwrite, cancellationToken);
             LogSynced(logger, signIn.User.Id, signIn.Method, outcome);
+            if (outcome == AvatarOutcome.Updated)
+            {
+                // The compat cookie, issued by an earlier hook, carries the picture's URL; the old file may be gone now.
+                await CompatSession.ReissueAsync(signIn.Http, signIn.User.Id, cancellationToken);
+            }
         }
     }
 
@@ -182,8 +187,8 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
         var directory = services.GetRequiredService<LdapDirectory>();
         if (signIn.Method == PasswordSignIn.LdapMethod)
         {
-            // The sign-in already read the photo as the person; the lookup account is only a fallback (two-factor
-            // sign-ins finish in a later request).
+            // The sign-in already read the photo as the person (a two-factor challenge keeps it until the code is
+            // entered); the lookup account is only a fallback, for when that read wasn't possible or was dropped.
             if (DirectoryPhoto.Take(signIn.Http) is { } own)
             {
                 return own.Photo is not null && AvatarFiles.Sniff(own.Photo) is not null ? own.Photo : null;

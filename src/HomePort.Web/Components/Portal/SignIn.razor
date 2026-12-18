@@ -178,7 +178,8 @@
         var remember = Remember == true;
         if (await PasswordSignIn.HasTwoFactorAsync(user, Aborted))
         {
-            _pendingKey = Pending.Add(new TwoFactorPending.Entry(user.Id, check.Method!, check.Created, remember, _returnTo, user.SecurityStamp), password);
+            // The directory photo read as the person (if any) waits with the challenge, for the profile picture hook.
+            _pendingKey = Pending.Add(new TwoFactorPending.Entry(user.Id, check.Method!, check.Created, remember, _returnTo, user.SecurityStamp), password, DirectoryPhoto.Take(HttpContext));
             if (_pendingKey is null)
             {
                 _error = Failure(SignInStatus.Failed);
@@ -217,7 +218,8 @@
 
         switch (await PasswordSignIn.CheckTwoFactorAsync(HttpContext, _settings, user, Code, entry.SecurityStamp, Aborted))
         {
-            case SignInStatus.Success when Pending.Take(PendingKey!) is { } password:
+            case SignInStatus.Success when Pending.Take(PendingKey!, out var photo) is { } password:
+                DirectoryPhoto.Keep(HttpContext, photo);
                 var check = new PasswordCheck(SignInStatus.Success, user, entry.Method, entry.Created);
                 if (await PasswordSignIn.CompleteAsync(HttpContext, _settings, check, password, entry.Remember, Aborted, entry.SecurityStamp))
                 {

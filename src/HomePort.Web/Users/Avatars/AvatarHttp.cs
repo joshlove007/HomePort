@@ -56,7 +56,8 @@ internal sealed partial class AvatarHttp(HttpClient http, ILogger<AvatarHttp> lo
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             return await ReadImageAsync(response, "Microsoft Graph", cancellationToken);
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        // IOException (HttpIOException included): the connection broke while the picture was being read.
+        catch (Exception exception) when (exception is HttpRequestException or IOException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             LogUnreachable(logger, "Microsoft Graph", exception.GetType().Name);
             return null;
@@ -97,7 +98,8 @@ internal sealed partial class AvatarHttp(HttpClient http, ILogger<AvatarHttp> lo
                 return await ReadImageAsync(response, host, cancellationToken);
             }
         }
-        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        // IOException (HttpIOException included): the connection broke while the picture was being read.
+        catch (Exception exception) when (exception is HttpRequestException or IOException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             // The URL itself may carry a signature or token, so only its host is logged.
             LogUnreachable(logger, host, exception.GetType().Name);

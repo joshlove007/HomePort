@@ -56,6 +56,19 @@ internal static class CompatSession
     public static async Task ClearAsync(HttpContext http, User? user, CancellationToken cancellationToken) =>
         CompatCookies.Delete(http, await http.RequestServices.GetRequiredService<CompatKeys>().GetCookieNameAsync(cancellationToken));
 
+    /// <summary>
+    /// Issues the compat cookie again from the account as stored now, for a later signed-in hook that changed what its
+    /// claims carry (the profile picture). The browser keeps the last cookie of a name in a response.
+    /// </summary>
+    public static async Task ReissueAsync(HttpContext http, int userId, CancellationToken cancellationToken)
+    {
+        var db = http.RequestServices.GetRequiredService<HomePortDb>();
+        if (await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, cancellationToken) is { } user)
+        {
+            await IssueAsync(new SignInEvent(http, user, "reissue", null, new Dictionary<string, string>()), cancellationToken);
+        }
+    }
+
     internal static async Task<string> CreateTokenAsync(HttpContext http, User user, Session session, CancellationToken cancellationToken)
     {
         var db = http.RequestServices.GetRequiredService<HomePortDb>();

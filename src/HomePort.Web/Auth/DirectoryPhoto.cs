@@ -34,4 +34,13 @@ internal sealed class DirectoryPhoto
         http.Items.Remove(Key);
         return value as DirectoryPhoto;
     }
+
+    /// <summary>Puts back a photo kept elsewhere meanwhile (with a two-factor challenge) for this request's hooks.</summary>
+    public static void Keep(HttpContext http, DirectoryPhoto? photo)
+    {
+        if (photo is not null)
+        {
+            http.Items[Key] = photo;
+        }
+    }
 }
