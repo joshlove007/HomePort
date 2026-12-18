@@ -29,7 +29,7 @@
 
 <MudPaper Outlined="true" Class="pa-4 mb-6">
     <MudStack Spacing="2">
-        <MudSwitch T="bool" @bind-Value="_pluginEnabled" Label="Bookmarks are on" Color="Color.Primary" />
+        <MudSwitch T="bool" @bind-Value="_pluginEnabled" Label="Use the Bookmarks plugin" Color="Color.Primary" />
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Wrap="Wrap.Wrap">
             <MudTextField T="string" @bind-Value="_header" Label="Widget title" Placeholder="@BookmarksSettings.DefaultHeader" MaxLength="BookmarkRules.HeaderLimit"
                           Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 20rem" />
