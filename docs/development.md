@@ -32,7 +32,7 @@ edited in the UI and stored in the database.
 | `DataPath` | `/config` in the image, else `App_Data` under the content root | Database, `keys/` (mode 700) and `backups/`. |
 | `TrustedProxyNetworks__0..n` | loopback only (`127.0.0.0/8`, `::1`) | Only these may set `X-Forwarded-For/-Proto/-Host`. |
 | `PublicUrl` | empty | Absolute URL people use, for links HomePort builds for others. |
-| `CookieDomain` | empty (host-only) | Set `.example.com` to share the session with sibling subdomains. |
+| `CookieDomain` | empty (host-only) | Set `.example.com` to share the session, and the Organizr-compatible `organizr_token_<uuid>` cookie the nginx gate reads, with sibling subdomains. Never derived automatically; the sign-in settings page suggests a value. |
 | `FrameAncestors__0..n` | empty (HomePort only) | Origins allowed to frame HomePort. |
 
 **Behind a reverse proxy**, tell HomePort the proxy's network, or it ignores the proxy's `X-Forwarded-*` headers (client
