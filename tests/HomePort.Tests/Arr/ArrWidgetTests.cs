@@ -734,6 +734,32 @@ public sealed class ArrWidgetTests : IDisposable
         Assert.Contains($"GET radarr.test/api/v3/queue?page=1&pageSize={ArrClient.QueuePageSize}&includeMovie=true key=yes", _arr.Requests);
     }
 
+    [Theory]
+    [InlineData(" ***Secure*** ")]
+    [InlineData("\t***Secure***\t")]
+    [InlineData("***Secure***  ")]
+    public async Task A_padded_mask_is_the_mask_and_doesnt_carry_the_key_to_a_new_url(string mask)
+    {
+        await SetUpAsync(ArrApp.Sonarr);
+        var admin = await CallerAsync(GroupLevels.Admin);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        ArrForm Form(string url, bool disableCertCheck = false) => new(url, mask, disableCertCheck, false, false, false, false, true, 14, 14);
+
+        Assert.Equal(ArrAdmin.ReenterToken, (await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Sonarr, Form("http://elsewhere.test"), Cancel))?.Message);
+        Assert.Equal(ArrAdmin.ReenterToken, (await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Sonarr, Form(FakeArr.SonarrUrl, disableCertCheck: true), Cancel))?.Message);
+        Assert.Equal((false, ArrAdmin.ReenterToken), await ArrAdmin.TestAsync(scope.ServiceProvider, admin, ArrApp.Sonarr, Form("http://elsewhere.test"), Cancel));
+
+        var saved = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<ArrSettings>(ArrApp.Sonarr.Section, Cancel);
+        Assert.Equal((FakeArr.SonarrUrl, false), (saved.Url, saved.DisableCertCheck));
+        Assert.Equal(FakeArr.ApiKey, await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(ArrApp.Sonarr.TokenSecret, Cancel));
+        Assert.Empty(_arr.Requests);
+
+        // For the same connection it keeps the stored key, as the plain mask does.
+        Assert.Null(await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Sonarr, Form(FakeArr.SonarrUrl), Cancel));
+        Assert.Equal(FakeArr.ApiKey, await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(ArrApp.Sonarr.TokenSecret, Cancel));
+        Assert.Equal((true, "Connected to Sonarr."), await ArrAdmin.TestAsync(scope.ServiceProvider, admin, ArrApp.Sonarr, Form(FakeArr.SonarrUrl), Cancel));
+    }
+
     [Fact]
     public void The_settings_classes_default_to_organizrs_defaults()
     {

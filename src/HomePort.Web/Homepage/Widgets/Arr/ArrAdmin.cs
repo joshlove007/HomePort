@@ -45,6 +45,7 @@ internal static class ArrAdmin
     /// </summary>
     public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser opener, ArrApp app, ArrForm form, CancellationToken cancellationToken)
     {
+        form = Normalized(form);
         var db = services.GetRequiredService<HomePortDb>();
         var time = services.GetRequiredService<TimeProvider>();
         var settings = services.GetRequiredService<SettingsStore>();
@@ -99,7 +100,7 @@ internal static class ArrAdmin
             var keyChanged = isAdmin && !KeepsToken(form.Token);
             if (keyChanged)
             {
-                await secrets.ApplyAsync(app.TokenSecret, string.Join(',', ArrSettings.Positions(form.Token)), cancellationToken);
+                await secrets.ApplyAsync(app.TokenSecret, form.Token, cancellationToken);
             }
 
             AdminAudit.Add(db, caller, time, "homepage.update", keyChanged ? $"{app.Name} settings and API key" : $"{app.Name} settings");
@@ -115,6 +116,7 @@ internal static class ArrAdmin
     /// </summary>
     public static async Task<(bool Ok, string Message)> TestAsync(IServiceProvider services, CurrentUser opener, ArrApp app, ArrForm form, CancellationToken cancellationToken)
     {
+        form = Normalized(form);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
         var caller = await AdminPage.ResolveCallerAsync(services.GetRequiredService<HomePortDb>(), opener, now, cancellationToken);
         if (caller is not { GroupId: GroupLevels.Admin })
@@ -210,7 +212,16 @@ internal static class ArrAdmin
             ? new AdminError(StatusCodes.Status422UnprocessableEntity, $"The calendar covers 0 to {CalendarWindowSettings.MaxDays} days either way.")
             : null;
 
+    /// <summary>Whether the (normalized, see <see cref="Normalized"/>) key field leaves the stored key as it is.</summary>
     internal static bool KeepsToken(string? token) => token is null || token == SecretStore.Masked;
+
+    /// <summary>
+    /// The form with its key field trimmed place by place, once, so the mask check, the re-entry guard and what's stored
+    /// all see the same value: a padded <c>" ***Secure*** "</c> is the mask everywhere, never a new key in one place and
+    /// the stored key in another.
+    /// </summary>
+    internal static ArrForm Normalized(ArrForm form) =>
+        form.Token is null ? form : form with { Token = string.Join(',', ArrSettings.Positions(form.Token)) };
 
     /// <summary>
     /// The same servers (normalized URLs, place by place, empty places included, as keys pair with them) and a
