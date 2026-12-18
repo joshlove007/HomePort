@@ -1,0 +1,101 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+
+namespace HomePort.Data;
+
+/// <summary>
+/// The HomePort database. Endpoints and pages use it directly (no repository layer). All times are UTC.
+/// Schema changes go through the coordinator, see docs/development.md.
+/// </summary>
+public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext(options)
+{
+    public DbSet<User> Users => Set<User>();
+
+    public DbSet<Group> Groups => Set<Group>();
+
+    public DbSet<Category> Categories => Set<Category>();
+
+    public DbSet<Tab> Tabs => Set<Tab>();
+
+    public DbSet<HomepageItem> HomepageItems => Set<HomepageItem>();
+
+    public DbSet<BookmarkCategory> BookmarkCategories => Set<BookmarkCategory>();
+
+    public DbSet<Bookmark> Bookmarks => Set<Bookmark>();
+
+    public DbSet<SettingsSection> Settings => Set<SettingsSection>();
+
+    public DbSet<Secret> Secrets => Set<Secret>();
+
+    public DbSet<Session> Sessions => Set<Session>();
+
+    public DbSet<ExternalLogin> ExternalLogins => Set<ExternalLogin>();
+
+    public DbSet<AuditEntry> AuditLog => Set<AuditEntry>();
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        // SQLite has no time zone, so values come back as Unspecified; mark them UTC again on the way out.
+        configurationBuilder.Properties<DateTime>().HaveConversion<UtcConverter>();
+        configurationBuilder.Properties<DateTime?>().HaveConversion<UtcConverter>();
+    }
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        // NOCASE makes SQLite compare (and enforce uniqueness) without regard to ASCII case, like Organizr.
+        modelBuilder.Entity<User>(user =>
+        {
+            user.Property(u => u.Username).UseCollation("NOCASE");
+            user.HasIndex(u => u.Username).IsUnique();
+            user.Property(u => u.Email).UseCollation("NOCASE");
+            user.HasIndex(u => u.Email);
+        });
+
+        modelBuilder.Entity<Group>(group =>
+        {
+            group.Property(g => g.Name).UseCollation("NOCASE");
+            group.HasIndex(g => g.Name).IsUnique();
+            group.HasData(DefaultGroups);
+        });
+
+        modelBuilder.Entity<Category>(category =>
+        {
+            category.HasIndex(c => c.CategoryId).IsUnique();
+            category.Property(c => c.Name).UseCollation("NOCASE");
+            category.HasIndex(c => c.Name).IsUnique();
+        });
+
+        modelBuilder.Entity<Tab>(tab =>
+        {
+            tab.Property(t => t.Name).UseCollation("NOCASE");
+            tab.HasIndex(t => t.Name).IsUnique();
+        });
+
+        modelBuilder.Entity<BookmarkCategory>(category =>
+        {
+            category.HasIndex(c => c.CategoryId).IsUnique();
+            category.Property(c => c.Name).UseCollation("NOCASE");
+            category.HasIndex(c => c.Name).IsUnique();
+        });
+
+        modelBuilder.Entity<ExternalLogin>()
+            .HasIndex(l => new { l.Provider, l.Issuer, l.Subject }).IsUnique();
+
+        modelBuilder.Entity<AuditEntry>().HasIndex(a => a.Time);
+    }
+
+    /// <summary>The groups every install starts with, at Organizr's levels.</summary>
+    internal static readonly Group[] DefaultGroups =
+    [
+        new() { Id = GroupLevels.Admin, Name = "Admin" },
+        new() { Id = GroupLevels.CoAdmin, Name = "Co-Admin" },
+        new() { Id = GroupLevels.SuperUser, Name = "Super User" },
+        new() { Id = GroupLevels.PowerUser, Name = "Power User" },
+        new() { Id = GroupLevels.User, Name = "User", IsDefault = true },
+        new() { Id = GroupLevels.Guest, Name = "Guest" },
+    ];
+
+    private sealed class UtcConverter() : ValueConverter<DateTime, DateTime>(
+        value => value.Kind == DateTimeKind.Utc ? value : value.ToUniversalTime(),
+        value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
+}

@@ -1,0 +1,42 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace HomePort.Data;
+
+public sealed class User
+{
+    /// <summary>Kept from Organizr on import (its session tokens carry it as <c>userID</c>).</summary>
+    public int Id { get; set; }
+
+    /// <summary>Unique, compared case-insensitively.</summary>
+    [MaxLength(100)]
+    public required string Username { get; set; }
+
+    /// <summary>Compared case-insensitively. Imported users may have a <c>@placeholder.eml</c> address.</summary>
+    [MaxLength(254)]
+    public string? Email { get; set; }
+
+    /// <summary>Null for accounts that can only sign in through a directory or SSO. Imported bcrypt hashes stay as they are until the next sign-in.</summary>
+    [MaxLength(500)]
+    public string? PasswordHash { get; set; }
+
+    /// <summary>The group level (<see cref="Group.Id"/>). Not a foreign key: imported data can hold orphans.</summary>
+    public int GroupId { get; set; } = GroupLevels.User;
+
+    /// <summary>Avatar: absolute URL or a path under the data folder.</summary>
+    [MaxLength(1000)]
+    public string? Image { get; set; }
+
+    /// <summary>Lock screen engaged; the session must be unlocked with the password.</summary>
+    public bool Locked { get; set; }
+
+    /// <summary>Can't sign in at all.</summary>
+    public bool Disabled { get; set; }
+
+    public DateTime Created { get; set; }
+
+    public DateTime? LastLogin { get; set; }
+
+    /// <summary>Where the account came from: <c>local</c>, <c>ldap</c>, <c>oidc</c> or <c>import</c>.</summary>
+    [MaxLength(50)]
+    public string AuthSource { get; set; } = "local";
+}

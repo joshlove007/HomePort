@@ -1,0 +1,92 @@
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace HomePort.Data;
+
+/// <summary>
+/// Secrets (integration API keys, tokens) encrypted with ASP.NET Core Data Protection, whose keys live outside the
+/// database in <c>&lt;data path&gt;/keys</c>. A copy of the database alone can't reveal them.
+/// Values are never logged and never returned by any API; only the code that uses a secret reads it.
+/// </summary>
+public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider protection, TimeProvider time, ILogger<SecretStore> logger)
+{
+    /// <summary>Prefix of a setting value that points at a file (for example a Docker secret) instead of a stored secret.</summary>
+    public const string FileReferencePrefix = "file:";
+
+    private readonly IDataProtector _protector = protection.CreateProtector("HomePort.Secrets");
+
+    public async Task SetAsync(string name, string plaintext, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ArgumentNullException.ThrowIfNull(plaintext);
+
+        var protectedValue = _protector.Protect(plaintext);
+        var secret = await db.Secrets.FindAsync([name], cancellationToken);
+        if (secret is null)
+        {
+            db.Secrets.Add(new Secret { Name = name, ProtectedValue = protectedValue, Updated = time.GetUtcNow().UtcDateTime });
+        }
+        else
+        {
+            secret.ProtectedValue = protectedValue;
+            secret.Updated = time.GetUtcNow().UtcDateTime;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>The plaintext, or null when there is no such secret or it can't be decrypted (the keys were lost or replaced).</summary>
+    public async Task<string?> GetAsync(string name, CancellationToken cancellationToken = default)
+    {
+        var protectedValue = await db.Secrets.AsNoTracking()
+            .Where(s => s.Name == name)
+            .Select(s => s.ProtectedValue)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (protectedValue is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return _protector.Unprotect(protectedValue);
+        }
+        catch (CryptographicException)
+        {
+            LogUndecryptable(logger, name);
+            return null;
+        }
+    }
+
+    public async Task RemoveAsync(string name, CancellationToken cancellationToken = default) =>
+        await db.Secrets.Where(s => s.Name == name).ExecuteDeleteAsync(cancellationToken);
+
+    /// <summary>
+    /// The value for a secret setting. If the setting holds a file reference such as <c>file:/run/secrets/plex_token</c>,
+    /// the file is read (trailing whitespace trimmed) and nothing is stored; otherwise the stored secret <paramref name="name"/> is used.
+    /// </summary>
+    public async Task<string?> ResolveAsync(string name, string? settingValue, CancellationToken cancellationToken = default)
+    {
+        if (settingValue is null || !settingValue.StartsWith(FileReferencePrefix, StringComparison.Ordinal))
+        {
+            return await GetAsync(name, cancellationToken);
+        }
+
+        var path = settingValue[FileReferencePrefix.Length..];
+        if (!Path.IsPathFullyQualified(path) || !File.Exists(path))
+        {
+            LogMissingFile(logger, name, path);
+            return null;
+        }
+
+        return (await File.ReadAllTextAsync(path, cancellationToken)).TrimEnd();
+    }
+
+    [LoggerMessage(EventId = 110, Level = LogLevel.Warning, Message = "Secret {Name} can't be decrypted. Were the Data Protection keys replaced? Enter it again.")]
+    private static partial void LogUndecryptable(ILogger logger, string name);
+
+    [LoggerMessage(EventId = 111, Level = LogLevel.Warning, Message = "Secret {Name} points at {Path}, which isn't an existing absolute file path")]
+    private static partial void LogMissingFile(ILogger logger, string name, string path);
+}

@@ -1,8 +1,12 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/HomePort.Data/HomePort.Data.csproj" />
+    <Project Path="src/HomePort.Import/HomePort.Import.csproj" />
+    <Project Path="src/HomePort.Integrations/HomePort.Integrations.csproj" />
     <Project Path="src/HomePort.Web/HomePort.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/HomePort.Parity/HomePort.Parity.csproj" />
     <Project Path="tests/HomePort.Tests/HomePort.Tests.csproj" />
   </Folder>
 </Solution>
