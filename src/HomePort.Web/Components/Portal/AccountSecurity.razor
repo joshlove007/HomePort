@@ -1,5 +1,6 @@
 @page "/account/security"
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
+@attribute [AccountLink("Sign-in security", "Two-factor sign-in with an authenticator app", Order = 10)]
 @using Microsoft.AspNetCore.DataProtection
 @using Microsoft.EntityFrameworkCore
 @using QRCoder
@@ -76,6 +77,8 @@
            its set-up expired, so the person gets the "start again" message instead of an error page. *@
         <form method="post" @formname="totp-confirm" @onsubmit="ConfirmAsync" hidden></form>
     }
+
+    <PlexAccountSection />
 
     <h2>Sign out</h2>
     <form method="post" action="@SignOutEndpoints.SignOutPath" class="hp-signin-form" data-enhance="false">

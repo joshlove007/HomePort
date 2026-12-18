@@ -1,0 +1,66 @@
+/* The account hub (Components/Portal/Account.razor) and the sessions page (AccountSessions.razor). */
+.hp-account-links {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: .8rem;
+}
+
+.hp-account-links li {
+  display: flex;
+  flex-direction: column;
+}
+
+.hp-account-links a {
+  font-weight: 600;
+}
+
+.hp-account-wide {
+  max-width: 640px;
+}
+
+.hp-sessions {
+  list-style: none;
+  padding: 0;
+  margin: 1rem 0;
+}
+
+.hp-sessions li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .6rem;
+  padding: .8rem 0;
+  border-top: 1px solid var(--hp-border);
+}
+
+.hp-session-meta {
+  font-size: .9rem;
+}
+
+.hp-session-badge {
+  display: inline-block;
+  margin-left: .4rem;
+  padding: .05rem .5rem;
+  border: 1px solid var(--hp-border);
+  border-radius: 999px;
+  font-size: .8rem;
+  font-weight: 600;
+}
+
+.hp-button-quiet {
+  padding: .4rem .9rem;
+  border: 1px solid var(--hp-border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--hp-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.hp-button-quiet:hover {
+  background: var(--hp-bg);
+}

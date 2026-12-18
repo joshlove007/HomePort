@@ -28,4 +28,8 @@ public sealed class Session
     public string? UserAgent { get; set; }
 
     public bool Revoked { get; set; }
+
+    /// <summary>How it was signed in (<c>local</c>, <c>ldap</c>, <c>oidc:entra</c>, ...). Null for older and imported sessions.</summary>
+    [MaxLength(50)]
+    public string? Method { get; set; }
 }
