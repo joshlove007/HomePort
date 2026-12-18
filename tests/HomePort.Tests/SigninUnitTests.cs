@@ -61,8 +61,8 @@ public sealed class SigninUnitTests
     [InlineData("localhost", null)]
     [InlineData("10.0.0.5", null)]
     [InlineData("[::1]", null)]
-    public void The_parent_cookie_domain_follows_the_spec(string host, string? expected) =>
-        Assert.Equal(expected, CompatCookies.DeriveParentDomain(host));
+    public void The_suggested_cookie_domain_follows_the_spec(string host, string? expected) =>
+        Assert.Equal(expected, CompatCookies.SuggestCookieDomain(host));
 
     [Theory]
     [InlineData("/admin", true)]
@@ -122,6 +122,37 @@ public sealed class SigninUnitTests
         Assert.Null(CompatToken.Read(parts[0] + "." + promoted + "." + parts[2], "install-key", now));
         Assert.Null(CompatToken.Read(token[..^2], "install-key", now));
         Assert.Null(CompatToken.Read("not a token", "install-key", now));
+    }
+
+    [Fact]
+    public void A_lockout_longer_than_the_counting_window_lasts_its_full_length()
+    {
+        var clock = new ManualClock();
+        var throttle = new SignInThrottle(clock);
+        var settings = new SigninSettings { MaxLoginAttempts = 3, LockoutMs = (int)TimeSpan.FromHours(1).TotalMilliseconds };
+        var account = SignInThrottle.AccountKey(42);
+
+        var locks = Enumerable.Range(0, 3).Select(_ => throttle.RecordFailure("10.9.0.1", account, settings)).ToList();
+        clock.Advance(TimeSpan.FromMinutes(40));
+        throttle.Prune(clock.GetUtcNow());
+        var after40Minutes = throttle.IsLockedOut("10.9.0.2", account);
+        clock.Advance(TimeSpan.FromMinutes(21));
+        var after61Minutes = throttle.IsLockedOut("10.9.0.2", account);
+        throttle.Prune(clock.GetUtcNow());
+
+        Assert.Equal([false, false, true], locks);
+        Assert.True(after40Minutes);
+        Assert.False(after61Minutes);
+        Assert.Equal(0, throttle.TrackedCount);
+    }
+
+    private sealed class ManualClock : TimeProvider
+    {
+        private DateTimeOffset _now = new(2026, 12, 18, 6, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void Advance(TimeSpan by) => _now += by;
     }
 
     [Fact]

@@ -2,11 +2,15 @@
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @attribute [AdminNav("Sign-in", Icon = Icons.Material.Filled.Login, Group = "Settings", Order = 20)]
+@using Microsoft.EntityFrameworkCore
 @inject SettingsStore Settings
 @inject SecretStore Secrets
 @inject CompatKeys CompatKeys
 @inject LdapDirectory Directory
 @inject ISnackbar Snackbar
+@inject HomePortDb Db
+@inject HomePort.Web.Hosting.HomePortOptions Options
+@inject NavigationManager Navigation
 
 <PageTitle>Sign-in · Admin · HomePort</PageTitle>
 
@@ -20,7 +24,7 @@
             <MudCardContent>
                 <MudGrid>
                     <MudItem xs="12" md="6">
-                        <MudSelect T="string" Label="Check passwords against" @bind-Value="_ldap.Mode">
+                        <MudSelect T="string" Label="Check passwords against" @bind-Value="_ldap.Mode" HelperText="With &quot;the directory only&quot;, local passwords never work, even while the directory is off.">
                             <MudSelectItem Value="@LdapSettings.Internal">HomePort accounts only</MudSelectItem>
                             <MudSelectItem Value="@LdapSettings.Both">The directory, then HomePort accounts</MudSelectItem>
                             <MudSelectItem Value="@LdapSettings.External">The directory only</MudSelectItem>
@@ -136,18 +140,28 @@
         </MudCard>
 
         <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Organizr API key</MudText></MudCardHeader>
+            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Organizr compatibility</MudText></MudCardHeader>
             <MudCardContent>
-                <MudText Class="mb-2">Scripts and the nginx gate can call the Organizr-compatible API with this key in a <code>Token</code> header. It acts as an admin.</MudText>
-                @if (_newApiKey is not null)
+                <MudText Class="mb-2">
+                    Session cookie domain: <code>@(string.IsNullOrWhiteSpace(Options.CookieDomain) ? "this host only" : Options.CookieDomain)</code>.
+                    @if (string.IsNullOrWhiteSpace(Options.CookieDomain) && _suggestedCookieDomain is not null)
+                    {
+                        <span>To share sign-in with apps and the nginx gate on sibling subdomains, set <code>HomePort__CookieDomain=@_suggestedCookieDomain</code> and restart. Every app under that domain then receives the session cookie.</span>
+                    }
+                </MudText>
+                @if (_isAdmin)
                 {
-                    <MudAlert Severity="Severity.Warning" Class="mb-2">Copy it now, it won't be shown again: <code>@_newApiKey</code></MudAlert>
+                    <MudText Class="mb-2">Scripts and the nginx gate can call the Organizr-compatible API with the API key in a <code>Token</code> header. It acts as an admin.</MudText>
+                    @if (_newApiKey is not null)
+                    {
+                        <MudAlert Severity="Severity.Warning" Class="mb-2">Copy it now, it won't be shown again: <code>@_newApiKey</code></MudAlert>
+                    }
+                    else
+                    {
+                        <MudText Class="mb-2 mud-text-secondary">@(_hasApiKey ? "An API key is set." : "No API key is set.")</MudText>
+                    }
+                    <MudButton Variant="Variant.Outlined" OnClick="GenerateApiKeyAsync" Disabled="_busy">Generate a new API key</MudButton>
                 }
-                else
-                {
-                    <MudText Class="mb-2 mud-text-secondary">@(_hasApiKey ? "A key is set." : "No key is set.")</MudText>
-                }
-                <MudButton Variant="Variant.Outlined" OnClick="GenerateApiKeyAsync" Disabled="_busy">Generate a new key</MudButton>
             </MudCardContent>
         </MudCard>
 
@@ -167,6 +181,11 @@
     private string? _testPassword;
     private string? _newApiKey;
     private bool _hasApiKey;
+    private bool _isAdmin;
+    private string? _suggestedCookieDomain;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
     private bool _busy;
 
     protected override async Task OnInitializedAsync()
@@ -176,7 +195,16 @@
         _returnHosts = string.Join(", ", _signin.ReturnHosts);
         _hosts = string.Join(", ", _ldap.Hosts);
         _bindPassword = await Secrets.GetAsync(LdapSettings.BindPasswordSecret) is null ? string.Empty : SecretStore.Masked;
-        _hasApiKey = await CompatKeys.GetApiKeyAsync(CancellationToken.None) is not null;
+        _isAdmin = await IsAdminAsync();
+        _hasApiKey = _isAdmin && await CompatKeys.GetApiKeyAsync(CancellationToken.None) is not null;
+        _suggestedCookieDomain = CompatCookies.SuggestCookieDomain(new Uri(Navigation.BaseUri).Host);
+    }
+
+    // The API key acts as an admin, so only admins (group 0, checked against the database now) may replace it.
+    private async Task<bool> IsAdminAsync()
+    {
+        var caller = CurrentUser.From((await AuthenticationState).User);
+        return caller.Id is { } id && await Db.Users.AsNoTracking().AnyAsync(u => u.Id == id && u.GroupId == GroupLevels.Admin);
     }
 
     private async Task SaveAsync()
@@ -238,6 +266,13 @@
 
     private async Task GenerateApiKeyAsync()
     {
+        if (!await IsAdminAsync())
+        {
+            _isAdmin = false;
+            Snackbar.Add("Only admins can change the API key.", Severity.Error);
+            return;
+        }
+
         _newApiKey = await CompatKeys.GenerateApiKeyAsync(CancellationToken.None);
         _hasApiKey = true;
     }

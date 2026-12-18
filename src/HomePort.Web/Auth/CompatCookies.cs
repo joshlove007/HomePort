@@ -3,9 +3,12 @@ using HomePort.Web.Hosting;
 namespace HomePort.Web.Auth;
 
 /// <summary>
-/// Cookies other software reads (the compat session token, SSO cookies). Each is written twice, on the parent domain
-/// and on the request's host, as docs/spec/auth-and-sso.md §4.1 describes, so apps on sibling subdomains see it.
-/// <see cref="HomePortOptions.CookieDomain"/>, when set, replaces the derived parent domain.
+/// Cookies other software reads (the compat session token, SSO cookies). By default they are host-only, like the
+/// HomePort session cookie. Only when <see cref="HomePortOptions.CookieDomain"/> is set (for example <c>.example.com</c>)
+/// is each written twice, on that domain and on the request's host as docs/spec/auth-and-sso.md §4.1 describes, so
+/// apps on sibling subdomains see it. Sharing cookies with every app under a domain is a deliberate choice
+/// (auth-and-sso.md §9 item 10), so HomePort never derives the domain on its own; <see cref="SuggestCookieDomain"/>
+/// only proposes a value for the admin.
 /// </summary>
 internal static class CompatCookies
 {
@@ -18,7 +21,7 @@ internal static class CompatCookies
         "viewdns.net", "webhop.me", "zapto.org",
     };
 
-    /// <summary>Sets <paramref name="name"/> on the parent domain and the host. HttpOnly unless <paramref name="scriptReadable"/>.</summary>
+    /// <summary>Sets <paramref name="name"/> (on the cookie domain and the host when one is configured). HttpOnly unless <paramref name="scriptReadable"/>.</summary>
     public static void Append(HttpContext http, string name, string value, DateTimeOffset expires, bool scriptReadable = false)
     {
         foreach (var domain in Domains(http))
@@ -27,7 +30,7 @@ internal static class CompatCookies
         }
     }
 
-    /// <summary>Deletes <paramref name="name"/> from the parent domain and the host.</summary>
+    /// <summary>Deletes <paramref name="name"/> wherever <see cref="Append"/> puts it.</summary>
     public static void Delete(HttpContext http, string name)
     {
         var past = DateTimeOffset.UnixEpoch;
@@ -37,8 +40,12 @@ internal static class CompatCookies
         }
     }
 
-    /// <summary>The parent domain from docs/spec/auth-and-sso.md §4.1 (with a leading dot), or null when there is none (IP address, single label).</summary>
-    public static string? DeriveParentDomain(string host)
+    /// <summary>
+    /// The parent domain Organizr would use for <paramref name="host"/> (docs/spec/auth-and-sso.md §4.1, with a leading
+    /// dot), or null when there is none (IP address, single label). A suggestion for <c>HomePort__CookieDomain</c> on
+    /// the settings page; never applied automatically.
+    /// </summary>
+    public static string? SuggestCookieDomain(string host)
     {
         host = host.Trim().TrimEnd('.').ToLowerInvariant();
         if (host.Length == 0 || host.Contains(':', StringComparison.Ordinal))
@@ -76,18 +83,20 @@ internal static class CompatCookies
         }
     }
 
-    /// <summary>The domains to write to: parent domain and host, or a single host-only cookie when there's no parent domain.</summary>
+    /// <summary>The domains to write to: the configured cookie domain and the host, or one host-only cookie when none is configured.</summary>
     internal static IReadOnlyList<string?> Domains(HttpContext http)
     {
         var host = http.Request.Host.Host;
         var configured = http.RequestServices.GetRequiredService<HomePortOptions>().CookieDomain;
-        var parent = string.IsNullOrWhiteSpace(configured) ? DeriveParentDomain(host) : configured.Trim();
-        if (parent is null)
+        if (string.IsNullOrWhiteSpace(configured))
         {
             return [null];
         }
 
-        return string.Equals(parent.TrimStart('.'), host, StringComparison.OrdinalIgnoreCase) ? [parent] : [parent, host];
+        var parent = configured.Trim();
+        // An address can't carry a Domain attribute; its copy is host-only.
+        string? hostDomain = System.Net.IPAddress.TryParse(host, out _) ? null : host;
+        return string.Equals(parent.TrimStart('.'), host, StringComparison.OrdinalIgnoreCase) ? [parent] : [parent, hostDomain];
     }
 
     private static CookieOptions Options(HttpContext http, string? domain, DateTimeOffset expires, bool scriptReadable)

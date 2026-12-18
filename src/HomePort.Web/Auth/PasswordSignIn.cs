@@ -42,55 +42,60 @@ internal sealed partial class PasswordSignIn(
     /// <summary>The secret holding a user's TOTP secret (base32), as the importer writes it.</summary>
     public static string TotpSecretName(int userId) => $"users.{userId.ToString(System.Globalization.CultureInfo.InvariantCulture)}.totpSecret";
 
-    public async Task<bool> HasTwoFactorAsync(User user, CancellationToken cancellationToken) =>
-        !string.IsNullOrEmpty(await secrets.GetAsync(TotpSecretName(user.Id), cancellationToken));
+    /// <summary>
+    /// Two-factor sign-in is on when a TOTP secret is stored, even one that can no longer be decrypted: that account
+    /// must not fall back to a password alone.
+    /// </summary>
+    public Task<bool> HasTwoFactorAsync(User user, CancellationToken cancellationToken) =>
+        secrets.ExistsAsync(TotpSecretName(user.Id), cancellationToken);
 
     /// <summary>Organizr lower-cases user names before any check (it only skips that for Emby backends, which HomePort doesn't have).</summary>
     public static string NormalizeUsername(string? username) => (username ?? string.Empty).Trim().ToLowerInvariant();
 
     /// <summary>
     /// Checks a user name (or email) and password. Doesn't sign in: call <see cref="CompleteAsync"/> after any
-    /// two-factor check. Every failure counts towards the lockout.
+    /// two-factor check. Every failure counts towards the lockout of the account, however it was named.
     /// </summary>
     public async Task<PasswordCheck> CheckPasswordAsync(HttpContext http, SigninSettings settings, string? username, string? password, CancellationToken cancellationToken)
     {
         var name = NormalizeUsername(username);
         var ip = ClientIp(http);
-        if (throttle.IsLockedOut(ip, name, settings))
+        var local = name.Length == 0 ? null : await FindUserAsync(name, cancellationToken);
+        var account = local is null ? SignInThrottle.AccountKey(name) : SignInThrottle.AccountKey(local.Id);
+        if (throttle.IsLockedOut(ip, account))
         {
             return PasswordCheck.LockedOut;
         }
 
         if (name.Length == 0 || string.IsNullOrEmpty(password))
         {
-            return await FailAsync(ip, name, null, settings, cancellationToken);
+            return await FailAsync(ip, account, local, settings, cancellationToken);
         }
 
         var directory = await settingsStore.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         if (directory.UsedForSignIn && await ldap.SignInAsync(name, password, cancellationToken) is { } person)
         {
-            var (user, created) = await FindOrCreateDirectoryUserAsync(name, password, person, cancellationToken);
+            var (user, created) = await FindOrCreateDirectoryUserAsync(local, name, password, person, cancellationToken);
             return user.Disabled
-                ? await FailAsync(ip, name, user, settings, cancellationToken)
+                ? await FailAsync(ip, account, user, settings, cancellationToken)
                 : await AcceptAsync(new PasswordCheck(SignInStatus.Success, user, LdapMethod, created), cancellationToken);
         }
 
-        // "external" with a working backend means the backend only; anything else checks local accounts.
-        if (directory.UsedForSignIn && directory.Mode == LdapSettings.External)
+        // "external" means the directory only, even when it's switched off or has no servers: fail closed.
+        if (directory.Mode == LdapSettings.External)
         {
-            return await FailAsync(ip, name, null, settings, cancellationToken);
+            return await FailAsync(ip, account, local, settings, cancellationToken);
         }
 
-        var local = await FindUserAsync(name, cancellationToken);
         if (local is null)
         {
             LocalPasswords.SpendTimeAsIfVerifying(password);
-            return await FailAsync(ip, name, null, settings, cancellationToken);
+            return await FailAsync(ip, account, null, settings, cancellationToken);
         }
 
         if (!LocalPasswords.Verify(local, password, out var needsRehash) || local.Disabled)
         {
-            return await FailAsync(ip, name, local, settings, cancellationToken);
+            return await FailAsync(ip, account, local, settings, cancellationToken);
         }
 
         if (needsRehash)
@@ -102,34 +107,42 @@ internal sealed partial class PasswordSignIn(
     }
 
     /// <summary>
-    /// Checks a TOTP code (or one of the recovery codes, which is then used up) for <paramref name="user"/>.
-    /// A wrong code counts towards the lockout like a wrong password.
+    /// Checks a TOTP code (or one of the recovery codes, which is then used up) for <paramref name="user"/>. Each TOTP
+    /// step and each recovery code works once, even for requests racing each other. A wrong code counts towards the
+    /// lockout like a wrong password. A stored secret that can't be decrypted refuses every code.
     /// </summary>
     public async Task<SignInStatus> CheckTwoFactorAsync(HttpContext http, SigninSettings settings, User user, string? code, CancellationToken cancellationToken)
     {
         var ip = ClientIp(http);
-        if (throttle.IsLockedOut(ip, user.Username, settings))
+        var account = SignInThrottle.AccountKey(user.Id);
+        if (throttle.IsLockedOut(ip, account))
         {
             return SignInStatus.LockedOut;
         }
 
         var secret = await secrets.GetAsync(TotpSecretName(user.Id), cancellationToken);
-        if (!string.IsNullOrEmpty(secret) && Totp.Match(secret, code, time.GetUtcNow(), user.TotpLastStep) is { } step)
+        if (string.IsNullOrEmpty(secret))
         {
-            user.TotpLastStep = step;
+            // Fail closed: the account has two-factor sign-in, but its secret is unreadable (keys lost or replaced).
+            LogUnreadableTotpSecret(logger, user.Id);
+            Audit(user, "signin.2fa-unreadable", "the stored TOTP secret can't be decrypted; an admin must reset two-factor sign-in");
             await db.SaveChangesAsync(cancellationToken);
+            return SignInStatus.Failed;
+        }
+
+        if (Totp.Match(secret, code, time.GetUtcNow(), user.TotpLastStep) is { } step && await ConsumeStepAsync(user, step, cancellationToken))
+        {
             return SignInStatus.Success;
         }
 
-        if (Totp.UseRecoveryCode(user.TotpRecoveryCodes, code) is { } remaining)
+        if (await ConsumeRecoveryCodeAsync(user, code, cancellationToken))
         {
-            user.TotpRecoveryCodes = remaining;
             Audit(user, "signin.recovery-code", null);
             await db.SaveChangesAsync(cancellationToken);
             return SignInStatus.Success;
         }
 
-        var status = (await FailAsync(ip, user.Username, user, settings, cancellationToken)).Status;
+        var status = (await FailAsync(ip, account, user, settings, cancellationToken)).Status;
         return status == SignInStatus.LockedOut ? SignInStatus.LockedOut : SignInStatus.Failed;
     }
 
@@ -146,12 +159,63 @@ internal sealed partial class PasswordSignIn(
         user.Locked = false;
         Audit(user, "signin.ok", $"method={method} ip={ClientIp(http)}");
         await db.SaveChangesAsync(cancellationToken);
-        throttle.RecordSuccess(user.Username);
+        throttle.RecordSuccess(SignInThrottle.AccountKey(user.Id), SignInThrottle.AccountKey(user.Username));
 
         var lifetime = remember || check.Created ? settings.RememberedLifetime : TimeSpan.FromDays(1);
         await Sessions.StartAsync(http, user, lifetime);
         await hooks.RunSignedInAsync(new SignInEvent(http, user, method, password, new Dictionary<string, string>()), cancellationToken);
         LogSignedIn(logger, user.Id, method);
+    }
+
+    // Only one request can move the last used step forward to this step; the other one loses.
+    private async Task<bool> ConsumeStepAsync(User user, long step, CancellationToken cancellationToken)
+    {
+        var changed = await db.Users
+            .Where(u => u.Id == user.Id && (u.TotpLastStep == null || u.TotpLastStep < step))
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.TotpLastStep, step), cancellationToken);
+        if (changed != 1)
+        {
+            return false;
+        }
+
+        SyncTracked(user, nameof(User.TotpLastStep), step);
+        return true;
+    }
+
+    // Compare-and-swap on the stored list: if another request used a code meanwhile, start again from the new list.
+    private async Task<bool> ConsumeRecoveryCodeAsync(User user, string? code, CancellationToken cancellationToken)
+    {
+        var stored = user.TotpRecoveryCodes;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            if (Totp.UseRecoveryCode(stored, code) is not { } remaining)
+            {
+                return false;
+            }
+
+            var changed = await db.Users
+                .Where(u => u.Id == user.Id && u.TotpRecoveryCodes == stored)
+                .ExecuteUpdateAsync(u => u.SetProperty(x => x.TotpRecoveryCodes, remaining), cancellationToken);
+            if (changed == 1)
+            {
+                SyncTracked(user, nameof(User.TotpRecoveryCodes), remaining);
+                return true;
+            }
+
+            stored = await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.TotpRecoveryCodes).FirstOrDefaultAsync(cancellationToken);
+            SyncTracked(user, nameof(User.TotpRecoveryCodes), stored);
+        }
+
+        return false;
+    }
+
+    // ExecuteUpdate bypasses the change tracker; tell it the database already has this value.
+    private void SyncTracked<T>(User user, string property, T value)
+    {
+        var entry = db.Entry(user).Property(property);
+        entry.CurrentValue = value;
+        entry.OriginalValue = value;
+        entry.IsModified = false;
     }
 
     private async Task<User?> FindUserAsync(string name, CancellationToken cancellationToken) =>
@@ -162,9 +226,9 @@ internal sealed partial class PasswordSignIn(
     /// The local account for someone the directory accepted: the existing one (whose local password is brought in line
     /// with the directory's, so <c>both</c> keeps working while the directory is down), or a new one in the default group.
     /// </summary>
-    private async Task<(User User, bool Created)> FindOrCreateDirectoryUserAsync(string name, string password, LdapPerson person, CancellationToken cancellationToken)
+    private async Task<(User User, bool Created)> FindOrCreateDirectoryUserAsync(User? existing, string name, string password, LdapPerson person, CancellationToken cancellationToken)
     {
-        if (await FindUserAsync(name, cancellationToken) is { } existing)
+        if (existing is not null)
         {
             if (!LocalPasswords.Verify(existing, password, out var needsRehash) || needsRehash)
             {
@@ -197,9 +261,9 @@ internal sealed partial class PasswordSignIn(
         return check;
     }
 
-    private async Task<PasswordCheck> FailAsync(string? ip, string name, User? user, SigninSettings settings, CancellationToken cancellationToken)
+    private async Task<PasswordCheck> FailAsync(string? ip, string account, User? user, SigninSettings settings, CancellationToken cancellationToken)
     {
-        var lockedNow = throttle.RecordFailure(ip, name, settings);
+        var lockedNow = throttle.RecordFailure(ip, account, settings);
         // Only name real accounts: a mistyped "user name" is sometimes a password.
         Audit(user, "signin.failed", $"ip={ip}");
         await db.SaveChangesAsync(cancellationToken);
@@ -227,4 +291,7 @@ internal sealed partial class PasswordSignIn(
 
     [LoggerMessage(EventId = 402, Level = LogLevel.Information, Message = "Created user {UserId} for a directory sign-in")]
     private static partial void LogCreatedFromDirectory(ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 403, Level = LogLevel.Warning, Message = "User {UserId} has two-factor sign-in but its TOTP secret can't be decrypted (were the Data Protection keys replaced?). Sign-in is refused until an admin resets it.")]
+    private static partial void LogUnreadableTotpSecret(ILogger logger, int userId);
 }

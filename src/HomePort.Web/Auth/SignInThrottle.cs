@@ -2,98 +2,122 @@ namespace HomePort.Web.Auth;
 
 /// <summary>
 /// Server-side sign-in rate limit (docs/spec/auth-and-sso.md §2.7, §9.4), kept in memory. Failures are counted per
-/// user name and per client IP over a sliding window; at <see cref="SigninSettings.LoginAttempts"/> failures for a
-/// name (or three times that for an IP, which may be a whole household) further attempts are refused for
-/// <see cref="SigninSettings.LoginLockoutMs"/> after the last failure.
+/// account and per client IP over a sliding window; at <see cref="SigninSettings.MaxLoginAttempts"/> failures for an
+/// account (or three times that for an IP, which may be a whole household) further attempts are refused for
+/// <see cref="SigninSettings.LockoutMs"/>. The lockout is tracked on its own, so it lasts its full length even when
+/// that is longer than the counting window.
 /// </summary>
+/// <remarks>
+/// Callers pass an account key: <c>id:&lt;user id&gt;</c> for a known account (so typing the user name or the email
+/// counts against the same limit), otherwise <c>name:&lt;what was typed&gt;</c>.
+/// </remarks>
 internal sealed class SignInThrottle(TimeProvider time)
 {
     private const int IpMultiplier = 3;
     private const int MaxTracked = 10_000;
     private static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
 
-    private readonly Dictionary<string, List<DateTimeOffset>> _failures = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly Lock _lock = new();
 
-    public bool IsLockedOut(string? ip, string? username, SigninSettings settings)
+    public static string AccountKey(int userId) => "id:" + userId.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    public static string AccountKey(string typedName) => "name:" + typedName.Trim().ToLowerInvariant();
+
+    public bool IsLockedOut(string? ip, string account)
     {
         var now = time.GetUtcNow();
         lock (_lock)
         {
-            return IsLocked(UserKey(username), settings.MaxAttempts, settings, now) ||
-                   IsLocked(IpKey(ip), settings.MaxAttempts * IpMultiplier, settings, now);
+            return IsLocked(account, now) || IsLocked(IpKey(ip), now);
         }
     }
 
-    /// <summary>Counts a failure. Returns true when this failure starts a lockout.</summary>
-    public bool RecordFailure(string? ip, string? username, SigninSettings settings)
+    /// <summary>Counts a failure. Returns true when the account or the IP is now locked out.</summary>
+    public bool RecordFailure(string? ip, string account, SigninSettings settings)
     {
         var now = time.GetUtcNow();
         lock (_lock)
         {
-            if (_failures.Count > MaxTracked)
+            if (_entries.Count > MaxTracked)
             {
                 Prune(now);
             }
 
-            Add(UserKey(username), now);
-            Add(IpKey(ip), now);
-            return IsLocked(UserKey(username), settings.MaxAttempts, settings, now) ||
-                   IsLocked(IpKey(ip), settings.MaxAttempts * IpMultiplier, settings, now);
+            Add(account, settings.MaxAttempts, settings.LockoutLength, now);
+            Add(IpKey(ip), settings.MaxAttempts * IpMultiplier, settings.LockoutLength, now);
+            return IsLocked(account, now) || IsLocked(IpKey(ip), now);
         }
     }
 
-    /// <summary>A successful sign-in clears the name's failures (not the IP's).</summary>
-    public void RecordSuccess(string? username)
+    /// <summary>A successful sign-in clears the accounts' failures (not the IP's).</summary>
+    public void RecordSuccess(params string[] accounts)
     {
         lock (_lock)
         {
-            if (UserKey(username) is { } key)
+            foreach (var account in accounts)
             {
-                _failures.Remove(key);
+                _entries.Remove(account);
             }
         }
     }
 
-    private bool IsLocked(string? key, int limit, SigninSettings settings, DateTimeOffset now)
+    /// <summary>Drops entries with no recent failures and no running lockout.</summary>
+    internal void Prune(DateTimeOffset now)
     {
-        if (key is null || !_failures.TryGetValue(key, out var list))
+        lock (_lock)
         {
-            return false;
+            foreach (var (key, entry) in _entries.ToList())
+            {
+                entry.Failures.RemoveAll(t => now - t > Window);
+                if (entry.Failures.Count == 0 && entry.LockedUntil <= now)
+                {
+                    _entries.Remove(key);
+                }
+            }
         }
-
-        list.RemoveAll(t => now - t > Window);
-        return list.Count >= limit && now - list[^1] < settings.LockoutLength;
     }
 
-    private void Add(string? key, DateTimeOffset now)
+    internal int TrackedCount
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _entries.Count;
+            }
+        }
+    }
+
+    private bool IsLocked(string? key, DateTimeOffset now) =>
+        key is not null && _entries.TryGetValue(key, out var entry) && entry.LockedUntil > now;
+
+    private void Add(string? key, int limit, TimeSpan lockout, DateTimeOffset now)
     {
         if (key is null)
         {
             return;
         }
 
-        if (!_failures.TryGetValue(key, out var list))
+        if (!_entries.TryGetValue(key, out var entry))
         {
-            _failures[key] = list = [];
+            _entries[key] = entry = new Entry();
         }
 
-        list.Add(now);
-    }
-
-    private void Prune(DateTimeOffset now)
-    {
-        foreach (var (key, list) in _failures.ToList())
+        entry.Failures.RemoveAll(t => now - t > Window);
+        entry.Failures.Add(now);
+        if (entry.Failures.Count >= limit && lockout > TimeSpan.Zero)
         {
-            list.RemoveAll(t => now - t > Window);
-            if (list.Count == 0)
-            {
-                _failures.Remove(key);
-            }
+            entry.LockedUntil = now + lockout;
         }
     }
-
-    private static string? UserKey(string? username) => string.IsNullOrWhiteSpace(username) ? null : "user:" + username.Trim().ToLowerInvariant();
 
     private static string? IpKey(string? ip) => string.IsNullOrEmpty(ip) ? null : "ip:" + ip;
+
+    private sealed class Entry
+    {
+        public List<DateTimeOffset> Failures { get; } = [];
+
+        public DateTimeOffset LockedUntil { get; set; } = DateTimeOffset.MinValue;
+    }
 }

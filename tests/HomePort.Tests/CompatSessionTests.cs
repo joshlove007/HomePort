@@ -128,6 +128,8 @@ public sealed class CompatSessionTests : IClassFixture<SigninFixture>
     [Fact]
     public async Task The_api_key_acts_as_admin_on_compat_routes()
     {
+        // test/ldap answers 422 only while no directory is configured; don't depend on what other tests saved.
+        await _fixture.SaveAsync(LdapSettings.Section, new LdapSettings());
         using var client = _fixture.Factory.AnonymousClient();
         using var before = await client.PostAsync(new Uri("/api/v2/test/ldap", UriKind.Relative), null, Cancel);
         var key = await _fixture.WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(Cancel));
@@ -203,14 +205,21 @@ public sealed class CompatSessionTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
-    public async Task The_sign_in_settings_page_opens_for_co_admins()
+    public async Task The_sign_in_settings_page_opens_for_co_admins_but_only_admins_see_the_api_key()
     {
-        using var admin = await _fixture.Factory.SignedInClientAsync(await _fixture.AddUserAsync("settings-admin", null, GroupLevels.CoAdmin));
+        using var coAdmin = await _fixture.Factory.SignedInClientAsync(await _fixture.AddUserAsync("settings-coadmin", null, GroupLevels.CoAdmin));
+        using var admin = await _fixture.Factory.SignedInClientAsync(await _fixture.AddUserAsync("settings-admin", null, GroupLevels.Admin));
 
-        using var response = await admin.GetAsync(new Uri("/admin/signin", UriKind.Relative), Cancel);
+        using var coAdminPage = await coAdmin.GetAsync(new Uri("/admin/signin", UriKind.Relative), Cancel);
+        using var adminPage = await admin.GetAsync(new Uri("/admin/signin", UriKind.Relative), Cancel);
+        var coAdminHtml = await coAdminPage.Content.ReadAsStringAsync(Cancel);
+        var adminHtml = await adminPage.Content.ReadAsStringAsync(Cancel);
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Contains("LDAP / Active Directory", await response.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, coAdminPage.StatusCode);
+        Assert.Contains("LDAP / Active Directory", coAdminHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Generate a new API key", coAdminHtml, StringComparison.Ordinal);
+        Assert.Contains("Generate a new API key", adminHtml, StringComparison.Ordinal);
+        Assert.Contains("this host only", adminHtml, StringComparison.Ordinal);
     }
 
     private async Task<(string Name, string Token)> LoginAsync(string username)
