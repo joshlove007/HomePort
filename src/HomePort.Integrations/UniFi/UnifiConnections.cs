@@ -144,14 +144,15 @@ public sealed class UnifiConnections(TimeProvider time)
                 ? new UnifiResult(UnifiOutcome.Ok, reply.Body, session.UnifiOs)
                 : new UnifiResult(UnifiOutcome.RequestFailed, UnifiOs: session.UnifiOs);
         }
-        catch (JsonException)
-        {
-            return new UnifiResult(UnifiOutcome.RequestFailed, UnifiOs: entry.Session?.UnifiOs);
-        }
         catch (Exception exception) when (IsTransport(exception) && !cancellationToken.IsCancellationRequested)
         {
             entry.Session = null;
             return new UnifiResult(UnifiOutcome.Unreachable);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Anything else the controller's answers cause is a failed request, cached like any other, never a crash.
+            return new UnifiResult(UnifiOutcome.RequestFailed, UnifiOs: entry.Session?.UnifiOs);
         }
     }
 

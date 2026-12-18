@@ -206,6 +206,11 @@ else
 
             await call(scope.ServiceProvider, settings!, password!);
         }
+        catch (Exception)
+        {
+            // An exception here would end the page's connection; nothing about it (it may name the URL) is shown.
+            Show(false, "Something went wrong while talking to the controller. Check the URL and try again.");
+        }
         finally
         {
             _busy = false;

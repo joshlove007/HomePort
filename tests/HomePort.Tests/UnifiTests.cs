@@ -28,14 +28,16 @@ public sealed class UnifiTests
         },
     };
 
-    private static async Task SetUpAsync(HomePortFactory factory, bool enabled = true, int groupId = GroupLevels.User, string? password = FakeUnifiController.Password, string site = "")
+    private static async Task SetUpAsync(
+        HomePortFactory factory, bool enabled = true, int groupId = GroupLevels.User, string? password = FakeUnifiController.Password, string site = "",
+        string url = "https://unifi.test:8443")
     {
         await factory.UpdateAsync(async db =>
         {
             db.HomepageItems.Add(new HomepageItem { Type = "unifi", Enabled = enabled, Order = 1, RequiredGroupId = groupId });
             await db.SaveChangesAsync(Cancel);
             await new SettingsStore(db, TimeProvider.System).SaveAsync(UnifiSettings.Section,
-                new { url = "https://unifi.test:8443", username = FakeUnifiController.Username, siteName = site, refreshMs = 60_000 }, Cancel);
+                new { url, username = FakeUnifiController.Username, siteName = site, refreshMs = 60_000 }, Cancel);
         });
         if (password is not null)
         {
@@ -223,6 +225,29 @@ public sealed class UnifiTests
         controller.UnifiOs = true;
         (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/unifi/site", new { })).AssertError(HttpStatusCode.InternalServerError, "Unifi OS does not support Multi Site");
         Assert.Equal(3, controller.Logins);
+    }
+
+    [Theory]
+    [InlineData("gzip")]
+    [InlineData("br")]
+    [InlineData("duplicate")]
+    public async Task A_broken_health_body_is_a_failed_request_that_is_cached(string body)
+    {
+        await using var server = await BrokenUnifiServer.StartAsync(body);
+        using var factory = new HomePortFactory();
+        await SetUpAsync(factory, url: server.Url);
+        using var coAdmin = await factory.SignedInClientAsync(await factory.AddUserAsync("unifi-broken", GroupLevels.CoAdmin));
+
+        var compat = await CompatCalls.GetAsync(coAdmin, CompatUrl);
+        using var card = await coAdmin.GetAsync(new Uri(DataUrl, UriKind.Relative), Cancel);
+        var test = await CompatCalls.PostAsync(coAdmin, "/api/v2/test/unifi", new { });
+
+        compat.AssertError(HttpStatusCode.Conflict, "Unifi response error");
+        test.AssertError(HttpStatusCode.Conflict, "Unifi response error");
+        Assert.Equal(HttpStatusCode.OK, card.StatusCode);
+        Assert.Equal(UnifiConnect.Describe(UnifiOutcome.RequestFailed), JsonElement.Parse(await card.Content.ReadAsStringAsync(Cancel)).GetProperty("problem").GetString());
+        // The card's load reused the compat route's cached failure; only the (uncached) test called again.
+        Assert.Equal(2, server.HealthCalls);
     }
 
     [Fact]

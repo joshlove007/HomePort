@@ -13,10 +13,10 @@ public sealed record UnifiProbe(bool UnifiOs, string? CsrfToken)
 /// <summary>A signed-in session: the cookies the controller set and, on UniFi OS, the CSRF token. Kept in memory only.</summary>
 public sealed record UnifiSession(bool UnifiOs, string Cookie, string? CsrfToken);
 
-/// <summary>A controller's answer: its HTTP status and, when that was a success, its JSON.</summary>
+/// <summary>A controller's answer: its HTTP status and, when that was a success with a readable JSON body, the JSON.</summary>
 public sealed record UnifiReply(HttpStatusCode Status, JsonElement? Body)
 {
-    public bool IsSuccess => (int)Status is >= 200 and < 300;
+    public bool IsSuccess => (int)Status is >= 200 and < 300 && Body is not null;
 }
 
 /// <summary>
@@ -89,7 +89,8 @@ public sealed class UnifiClient(HttpClient http)
 
     /// <summary>
     /// A Network API call such as <c>api/s/default/stat/health</c> (relative, no leading slash; UniFi OS gets the
-    /// <c>proxy/network/</c> prefix). Throws <see cref="JsonException"/> when a successful answer isn't JSON.
+    /// <c>proxy/network/</c> prefix). A 2xx answer whose body can't be read (too large, broken compression, not JSON)
+    /// comes back without a body, so <see cref="UnifiReply.IsSuccess"/> is false.
     /// </summary>
     public async Task<UnifiReply> GetAsync(UnifiSession session, string path, CancellationToken cancellationToken)
     {
@@ -101,9 +102,21 @@ public sealed class UnifiClient(HttpClient http)
         }
 
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        return response.IsSuccessStatusCode
-            ? new UnifiReply(response.StatusCode, await ReadJsonAsync(response, cancellationToken))
-            : new UnifiReply(response.StatusCode, null);
+        if (!response.IsSuccessStatusCode)
+        {
+            return new UnifiReply(response.StatusCode, null);
+        }
+
+        try
+        {
+            return new UnifiReply(response.StatusCode, await ReadJsonAsync(response, cancellationToken));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Decompression and parsing throw all sorts (InvalidDataException, InvalidOperationException, JsonException...);
+            // whatever the body did wrong, the request failed.
+            return new UnifiReply(response.StatusCode, null);
+        }
     }
 
     private bool IsSameServer(Uri uri) =>
@@ -152,7 +165,8 @@ public sealed class UnifiClient(HttpClient http)
             buffer.Write(chunk, 0, read);
         }
 
-        using var document = JsonDocument.Parse(buffer.ToArray());
+        // Repeated keys would make the answer mean different things to different readers (and JsonObject throws on them).
+        using var document = JsonDocument.Parse(buffer.ToArray(), new JsonDocumentOptions { AllowDuplicateProperties = false });
         return document.RootElement.Clone();
     }
 }
