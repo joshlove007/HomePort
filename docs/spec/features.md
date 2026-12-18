@@ -144,7 +144,7 @@ Tier: **MVP** = what Josh uses today and HomePort's first release must provide (
 | Image manager / icon picker | Upload/delete tab images, icon font catalogue. | Later |
 | Logs viewer, Slack/Discord log forwarding | | Later |
 | Backups (manual + cron) | Zip of DB/config. | Later |
-| Cron scheduler | Auto-update, auto-backup, avatar refresh, plugin jobs. | Later |
+| Cron scheduler | Auto-update, auto-backup, plugin jobs. The scheduled avatar refresh is the exception: it is **MVP** (see profile picture sync). | Later |
 | Self-update (git/Docker), update source (fork) | | Later (HomePort ships its own releases) |
 | Custom CA certificate upload | Trust private CAs for integrations. | Later |
 | SQLite journal mode switch | WAL/DELETE. | Later |
