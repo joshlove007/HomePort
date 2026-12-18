@@ -41,6 +41,10 @@
     <div class="hp-access-preview" aria-live="polite">
         <MudText Typo="Typo.subtitle2" HtmlTag="h3">Who goes where</MudText>
         <ul>
+            @if (UsesInherited)
+            {
+                <li>@InheritedText</li>
+            }
             @foreach (var (groupId, sources) in Destinations)
             {
                 <li>Members of @Join(sources) join <strong>@GroupName(groupId)</strong></li>
@@ -81,23 +85,27 @@
     [Parameter]
     public bool ReadOnly { get; set; }
 
+    /// <summary>Mappings that apply while these rows are empty (a provider's page: the global ones), as sign-in does.</summary>
+    [Parameter]
+    public IReadOnlyDictionary<string, int>? Inherited { get; set; }
+
+    [Parameter]
+    public string InheritedText { get; set; } = "No mappings of its own, so the global ones apply:";
+
+    // The preview and the try-it box use exactly what sign-in would: stored keys as they are, the first match winning.
+    private IReadOnlyDictionary<string, int> Effective => GroupMappingRows.Effective(Rows, Inherited);
+
+    private bool UsesInherited => Inherited is { Count: > 0 } inherited && ReferenceEquals(Effective, inherited);
+
     private IEnumerable<(int GroupId, List<string> Sources)> Destinations =>
-        Rows.Where(r => GroupMappingRows.Problem(r, Rows) is null && !r.IsBlank)
-            .GroupBy(r => r.GroupId!.Value)
-            .Select(g => (g.Key, g.Select(r => r.Source.Trim()).ToList()));
+        Effective.GroupBy(m => m.Value).Select(g => (g.Key, g.Select(m => m.Key.Trim()).ToList()));
 
     private string SampleResult
     {
         get
         {
             var groups = (_sample ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            var mappings = new Dictionary<string, int>();
-            foreach (var row in Rows.Where(r => !r.IsBlank && GroupMappingRows.Problem(r, Rows) is null))
-            {
-                mappings[row.Source.Trim()] = row.GroupId!.Value;
-            }
-
-            return HomePort.Web.Auth.Oidc.GroupMapper.Map(groups, mappings, Mode) is { } id
+            return HomePort.Web.Auth.Oidc.GroupMapper.Map(groups, Effective, Mode) is { } id
                 ? $"They'd join {GroupName(id)}."
                 : $"No mapping matches: {Fallback}";
         }

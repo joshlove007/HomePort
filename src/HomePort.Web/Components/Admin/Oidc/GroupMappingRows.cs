@@ -105,4 +105,23 @@ internal static class GroupMappingRows
 
         return true;
     }
+
+    /// <summary>What happens to someone no mapping matches, for the preview: "new accounts join User, …".</summary>
+    public static string Fallback(string defaultGroup) =>
+        $"new accounts join {defaultGroup}, and people who already have an account keep their group.";
+
+    /// <summary>
+    /// The mappings sign-in would use with the rows as they are now (OidcFlow): the valid rows under their stored keys,
+    /// or <paramref name="inherited"/> (a provider's page: the global mappings) when there are none.
+    /// </summary>
+    public static IReadOnlyDictionary<string, int> Effective(IReadOnlyList<GroupMappingRow> rows, IReadOnlyDictionary<string, int>? inherited)
+    {
+        var own = new Dictionary<string, int>();
+        foreach (var row in rows.Where(r => !r.IsBlank && Problem(r, rows) is null))
+        {
+            own[row.Key] = row.GroupId!.Value;
+        }
+
+        return own.Count == 0 && inherited is { Count: > 0 } ? inherited : own;
+    }
 }

@@ -162,9 +162,9 @@ internal static partial class AuditText
             return string.Empty;
         }
 
-        // Quoted parts are names ('True story', 'group 4'), which come from people, directories and identity providers:
-        // they stay exactly as written.
-        var parts = Quoted().Split(IdBeforeName().Replace(detail, "$1 '$2'"));
+        // Quoted parts are names ('True story', 'Bob's group 4'), which come from people, directories and identity
+        // providers: they stay exactly as written.
+        var parts = Quoted().Split(IdBeforeName().Replace(detail, "$1 $2"));
         for (var i = 0; i < parts.Length; i += 2)
         {
             var text = EnabledFlag().Replace(parts[i], m => m.Groups[1].Value == "True" ? "turned on" : "turned off");
@@ -204,12 +204,13 @@ internal static partial class AuditText
 
     private static string Capitalise(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
-    // "User 5 'bob'", "Bookmark category 12 'Media'", "Gated app 3 'app.example.com'".
-    [GeneratedRegex(@"\b([A-Z][a-z]+(?: [a-z]+)?) [0-9]+ '([^']*)'")]
+    // "User 5 'bob'", "Bookmark category 12 'Media'", "Gated app 3 'app.example.com'". A name may hold apostrophes: it
+    // runs to the quote that ends the detail or comes just before a colon (AdminAudit.Describe writes "'name': fields").
+    [GeneratedRegex(@"\b([A-Z][a-z]+(?: [a-z]+)?) [0-9]+ ('.*?'(?=:|$))")]
     private static partial Regex IdBeforeName();
 
-    // Split keeps the captured quotes, so they're the odd parts.
-    [GeneratedRegex(@"('[^']*')")]
+    // Split keeps the captured names, so they're the odd parts.
+    [GeneratedRegex(@"('.*?'(?=:|$))")]
     private static partial Regex Quoted();
 
     [GeneratedRegex(@"\benabled (True|False)\b")]

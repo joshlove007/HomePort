@@ -80,6 +80,8 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     [InlineData("Homepage widget 'x': enabled True, group ３", "Homepage widget 'x': turned on, group ３")]
     [InlineData("Homepage widget 'x': enabled True, group 99999999999", "Homepage widget 'x': turned on, group 99999999999")]
     [InlineData("Tab 3 'True group 4': enabled False", "Tab 'True group 4': turned off")]
+    [InlineData("Tab 3 'Bob's group 4': enabled False", "Tab 'Bob's group 4': turned off")]
+    [InlineData("Homepage widget 'Bob's True app': enabled True, group 4", "Homepage widget 'Bob's True app': turned on, visible to User and up")]
     public void Details_read_without_ids_booleans_or_group_numbers(string detail, string words) =>
         Assert.Equal(words, AuditText.Detail(detail, new Dictionary<int, string> { [GroupLevels.User] = "User" }));
 

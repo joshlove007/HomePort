@@ -13,6 +13,7 @@
 @* In the body: a page's HeadContent would replace the layout's (only one shows). *@
 <link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
+<BrowserZone>
 @if (_preset is null)
 {
     <MudAlert Severity="Severity.Warning">HomePort doesn't know a provider called "@Provider". <MudLink Href="/admin/oidc">Back to single sign-on</MudLink></MudAlert>
@@ -84,8 +85,8 @@ else if (_provider is not null)
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
                 Only for people signing in with @_preset.NameFor(_provider). Leave this empty to use the <MudLink Href="/admin/oidc">global mappings</MudLink>.
             </MudText>
-            <GroupMappingEditor Rows="_mappingRows" Groups="_groups" Mode="@_mappingMode" ReadOnly="@(!_isAdmin)"
-                                Fallback="the global mappings and default group decide." EmptyText="None of its own: the global mappings apply." />
+            <GroupMappingEditor Rows="_mappingRows" Groups="_groups" Mode="@_mappingMode" ReadOnly="@(!_isAdmin)" Inherited="_globalMappings"
+                                Fallback="@_fallback" EmptyText="None of its own: the global mappings apply." />
             <MudSelect Variant="Variant.Outlined" Margin="Margin.Dense" T="string" @bind-Value="_provider.UpdateGroupsOnLogin" Label="Update the group on every sign-in" Class="mt-4">
                 <MudSelectItem Value="@OidcProviderSettings.UpdateGlobal">As the global setting says</MudSelectItem>
                 <MudSelectItem Value="@OidcProviderSettings.UpdateOn">Yes</MudSelectItem>
@@ -177,6 +178,7 @@ else if (_provider is not null)
         </MudSimpleTable>
     }
 }
+</BrowserZone>
 
 @code {
     [Parameter]
@@ -190,6 +192,8 @@ else if (_provider is not null)
     private List<Group> _groups = [];
     private string _mappingMode = OidcSettings.ModeFirst;
     private bool _ssoEnabled;
+    private Dictionary<string, int> _globalMappings = [];
+    private string _fallback = string.Empty;
     private string? _scopes;
     private DateTime? _secretExpires;
     private System.Security.Cryptography.X509Certificates.X509Certificate2? _certificate;
@@ -243,7 +247,12 @@ else if (_provider is not null)
         _mappingRows = GroupMappingRows.From(_provider.GroupMappings);
         _groups = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
         var global = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcSettings>(OidcSettings.Section);
-        (_mappingMode, _ssoEnabled) = (global.GroupMappingMode, global.Enabled);
+        (_mappingMode, _ssoEnabled, _globalMappings) = (global.GroupMappingMode, global.Enabled, global.GroupMappings ?? []);
+        // TODO: switch to the shared GroupLabels helper (Components/Admin/GroupLabels.cs) once it lands.
+        var defaultGroup = global.DefaultGroupId is { } id
+            ? _groups.FirstOrDefault(g => g.Id == id)?.Name ?? "a group that no longer exists"
+            : $"the default group, {_groups.FirstOrDefault(g => g.IsDefault)?.Name ?? "User"}";
+        _fallback = GroupMappingRows.Fallback(defaultGroup);
         _scopes = string.Join(",", _provider.Scopes);
         _secretExpires = _provider.ClientSecretExpiryDate?.ToDateTime(TimeOnly.MinValue);
         _secret = await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(OidcProviderSettings.SecretName(_preset.Id)) is null ? string.Empty : SecretStore.Masked;

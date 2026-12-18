@@ -166,7 +166,7 @@ else
 
     private string DefaultGroupName => _groups.FirstOrDefault(g => g.IsDefault)?.Name ?? GroupName(GroupLevels.User);
 
-    private string Fallback => _settings?.DefaultGroupId is { } id ? $"they join {GroupName(id)}." : $"they get the default group, {DefaultGroupName}.";
+    private string Fallback => GroupMappingRows.Fallback(_settings?.DefaultGroupId is { } id ? GroupName(id) : $"the default group, {DefaultGroupName}");
 
     private (string Text, string Tone) Status(OidcProviderSettings provider) =>
         !provider.Enabled ? (string.IsNullOrWhiteSpace(provider.ClientId) ? "Not set up" : "Off", "neutral")

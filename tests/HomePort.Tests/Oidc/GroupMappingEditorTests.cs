@@ -69,6 +69,41 @@ public sealed class GroupMappingEditorTests
     }
 
     [Fact]
+    public void The_preview_maps_with_what_sign_in_uses()
+    {
+        var stored = new Dictionary<string, int> { ["Staff"] = GroupLevels.User, [" Staff "] = GroupLevels.Admin };
+        var global = new Dictionary<string, int> { ["Family"] = 7 };
+
+        var legacy = GroupMappingRows.Effective(GroupMappingRows.From(stored), null);
+        Assert.Equal(GroupMapper.Map(["Staff"], stored, OidcSettings.ModeFirst), GroupMapper.Map(["Staff"], legacy, OidcSettings.ModeFirst));
+        Assert.Equal(GroupLevels.User, GroupMapper.Map(["Staff"], legacy, OidcSettings.ModeFirst));
+
+        // A provider without mappings of its own uses the global ones; with its own, only those.
+        Assert.Same(global, GroupMappingRows.Effective([new GroupMappingRow()], global));
+        var own = GroupMappingRows.Effective([new GroupMappingRow { Source = "Staff", GroupId = GroupLevels.PowerUser }], global);
+        Assert.Null(GroupMapper.Map(["Family"], own, OidcSettings.ModeFirst));
+    }
+
+    [Fact]
+    public async Task A_provider_page_previews_the_global_mappings_and_default_group_it_falls_back_to()
+    {
+        using var test = new OidcTestApp();
+        await test.ConfigureAsync(global: g => (g.GroupMappings, g.DefaultGroupId) = (new() { ["Family"] = 7 }, 7));
+        await test.WithDbAsync(async db =>
+        {
+            db.Groups.Add(new Group { Id = 7, Name = "Kin" });
+            return await db.SaveChangesAsync(Ct);
+        });
+        using var client = await test.SignedInClientAsync(await test.AddUserAsync("provider-preview", GroupLevels.Admin));
+
+        var html = await client.GetStringAsync(new Uri("/admin/oidc/keycloak", UriKind.Relative), Ct);
+
+        Assert.Contains("the global ones apply", html, StringComparison.Ordinal);
+        Assert.Contains("Members of &quot;Family&quot; join <strong>Kin</strong>", html, StringComparison.Ordinal);
+        Assert.Contains("new accounts join Kin", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_co_admin_saves_the_auto_redirect_whatever_mappings_are_stored()
     {
         using var test = new OidcTestApp();
@@ -146,7 +181,7 @@ public sealed class GroupMappingEditorTests
         var html = await client.GetStringAsync(new Uri("/admin/oidc", UriKind.Relative), Ct);
 
         Assert.Contains("Members of &quot;Family&quot; join <strong>Kin</strong>", html, StringComparison.Ordinal);
-        Assert.Contains("they join Kin", html, StringComparison.Ordinal);
+        Assert.Contains("new accounts join Kin", html, StringComparison.Ordinal);
         Assert.DoesNotMatch(new System.Text.RegularExpressions.Regex(@"(Kin|Admin|User|Guest) \(\d+\)"), html);
         Assert.DoesNotContain("\"Family\": 7", html, StringComparison.Ordinal);
     }
