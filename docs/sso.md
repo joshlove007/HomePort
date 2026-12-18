@@ -52,9 +52,11 @@ loading. Otherwise the script removes its copy again, but only while `myPlexAcce
 wrote, so a Plex Web sign-in made on its own since then stays. If storing the new token or its marker fails (storage
 full), the script removes both and any token it wrote earlier, so the previous person's never survives.
 
-A sign-in that sets `mpt`, or that arrives with one (an earlier person's, perhaps), and then returns to a HomePort path
-(`?rd=/plex/web/`) goes through `/sso/plex/continue` first: a portal page, so the script hands over the new token, or
-removes the one it stored for the earlier person, before Plex Web loads, and then goes on to that path. It
+Once Plex SSO has ever been configured (its `sso.plex` settings section exists, whether it's on or off now), every
+sign-in that returns to a HomePort path (`?rd=/plex/web/`) goes through `/sso/plex/continue` first: a portal page, so
+the script hands over the new token, or removes one it stored for an earlier person (whose `mpt` may be long gone),
+before Plex Web loads, and then goes on to that path. With Plex SSO off the portal script only removes what it stored.
+A HomePort that never had Plex SSO configured never stored a token, so its sign-ins go straight on. It
 only ever continues to a path on HomePort (anything else goes to `/`); the sign-in flows check the return URL as before.
 Returns to other hosts already pass through `/signin/continue`, also a portal page.
 

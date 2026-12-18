@@ -344,7 +344,54 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
 
         using var plainClient = Factory.AnonymousClient();
         using var plain = await SigninFixture.PostSignInPageAsync(plainClient, SigninFixture.NewIp(), "?rd=%2Fplex%2Fweb%2F", "signin", ("Username", "plex-page-plain"), ("Password", "correct horse battery"));
-        Assert.Equal("/plex/web/", PathOf(plain));
+        Assert.Equal("/sso/plex/continue?rd=%2Fplex%2Fweb%2F", PathOf(plain));
+        Assert.Null(SigninFixture.FindCookie(plain, "mpt"));
+    }
+
+    [Fact]
+    public async Task After_an_ended_session_with_no_mpt_left_the_next_sign_in_still_passes_the_continue_page()
+    {
+        await EnableAsync(true);
+        var linked = await AddPasswordUserAsync("plex-ended-linked", "correct horse battery");
+        await AddPasswordUserAsync("plex-ended-next", "correct horse battery");
+        await StoreTokenAsync(linked.Id);
+        using var client = Factory.AnonymousClient();
+        using (var first = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), string.Empty, "signin", ("Username", "plex-ended-linked"), ("Password", "correct horse battery")))
+        {
+            Assert.Equal(Token, SigninFixture.FindCookie(first, "mpt")?.Value);
+        }
+
+        // The session is revoked; the next request deletes mpt, so the browser arrives at the next sign-in without one.
+        await Factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == linked.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
+        using (var ended = await client.GetAsync(new Uri("/", UriKind.Relative), Ct))
+        {
+            Assert.Contains(SigninFixture.SetCookies(ended), IsMptDeletion);
+        }
+
+        using var next = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), "?rd=%2Fplex%2Fweb%2F", "signin", ("Username", "plex-ended-next"), ("Password", "correct horse battery"));
+        Assert.Equal("/sso/plex/continue?rd=%2Fplex%2Fweb%2F", PathOf(next));
+        Assert.DoesNotContain(SigninFixture.SetCookies(next), c => c.StartsWith("mpt=", StringComparison.Ordinal));
+
+        // With Plex SSO turned off since, too: the continue page's script then removes what it stored.
+        await EnableAsync(false);
+        using var offClient = Factory.AnonymousClient();
+        using var off = await SigninFixture.PostSignInPageAsync(offClient, SigninFixture.NewIp(), "?rd=%2Fplex%2Fweb%2F", "signin", ("Username", "plex-ended-next"), ("Password", "correct horse battery"));
+        Assert.Equal("/sso/plex/continue?rd=%2Fplex%2Fweb%2F", PathOf(off));
+        var page = await offClient.GetStringAsync(new Uri(PathOf(off), UriKind.Relative), Ct);
+        Assert.Contains("js/plex-sso", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-plex-sso", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_plex_sso_ever_configured_sign_ins_go_straight_on()
+    {
+        await AddPasswordUserAsync("plex-never", "correct horse battery");
+        await Factory.UpdateAsync(db => db.Settings.Where(s => s.Name == PlexSsoSettings.Section).ExecuteDeleteAsync(Ct));
+
+        using var client = Factory.AnonymousClient();
+        using var signIn = await SigninFixture.PostSignInPageAsync(client, SigninFixture.NewIp(), "?rd=%2Fplex%2Fweb%2F", "signin", ("Username", "plex-never"), ("Password", "correct horse battery"));
+
+        Assert.Equal("/plex/web/", PathOf(signIn));
     }
 
     [Theory]

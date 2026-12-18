@@ -25,25 +25,43 @@ internal static class PlexSso
     public const string ContinuePath = "/sso/plex/continue";
 
     /// <summary>
-    /// Signed-in hook: sets <c>mpt</c> for the new session when Plex SSO is on and the person linked Plex. A redirect to
-    /// a HomePort path (the sign-in flows' already-checked return URL) then goes through <see cref="ContinuePath"/>,
-    /// whose portal script hands the token to Plex Web before, say, <c>/plex/web/</c> loads. It does the same when the
-    /// browser came with an <c>mpt</c> (an earlier person's): registered before any lookup, so the page's script also
-    /// removes that person's token from storage when this sign-in sets none, or when a lookup fails.
+    /// Signed-in hook: sets <c>mpt</c> for the new session when Plex SSO is on and the person linked Plex. Once Plex SSO
+    /// has ever been configured (its settings section exists, on or off), every redirect to a HomePort path (the sign-in
+    /// flows' already-checked return URL) goes through <see cref="ContinuePath"/>. Its portal script then hands the new
+    /// token to Plex Web, or removes one it stored for an earlier person (whose <c>mpt</c> may have expired or been
+    /// deleted already), before, say, <c>/plex/web/</c> loads. An incoming <c>mpt</c> or a failing lookup routes there
+    /// too. A HomePort that never had Plex SSO configured never stored a token, so its sign-ins go straight on.
     /// </summary>
     public static async Task OnSignedInAsync(SignInEvent signIn, CancellationToken cancellationToken)
     {
-        var hadToken = signIn.Http.Request.Cookies.ContainsKey(TokenCookie);
-        if (hadToken)
+        var http = signIn.Http;
+        var routed = false;
+        if (http.Request.Cookies.ContainsKey(TokenCookie))
         {
-            RouteRedirectThroughContinue(signIn.Http);
+            RouteRedirectThroughContinue(http);
+            routed = true;
         }
 
-        if (await SetCookieAsync(signIn.Http, signIn.User.Id, cancellationToken) && !hadToken)
+        try
         {
-            RouteRedirectThroughContinue(signIn.Http);
+            if (!routed && await WasConfiguredAsync(http, cancellationToken))
+            {
+                RouteRedirectThroughContinue(http);
+                routed = true;
+            }
         }
+        catch when (!routed)
+        {
+            RouteRedirectThroughContinue(http);
+            throw;
+        }
+
+        // Only sets a token while Plex SSO is on, so the section exists and the redirect is routed already.
+        await SetCookieAsync(http, signIn.User.Id, cancellationToken);
     }
+
+    private static Task<bool> WasConfiguredAsync(HttpContext http, CancellationToken cancellationToken) =>
+        http.RequestServices.GetRequiredService<HomePortDb>().Settings.AsNoTracking().AnyAsync(s => s.Name == PlexSsoSettings.Section, cancellationToken);
 
     /// <summary>
     /// Sets <c>mpt</c> to <paramref name="userId"/>'s linked token, for as long as the caller's session lasts, and returns
