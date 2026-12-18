@@ -15,7 +15,8 @@ namespace HomePort.Data;
 /// <see cref="HomePortDb.AccessChanged"/>.
 /// The number only lives in this process. The admin and import commands run as separate processes beside the web app,
 /// so they also <see cref="PublishAsync">publish</see> a new random stamp in the <see cref="SharedSection"/> settings
-/// row once their change is committed; caches read it (<see cref="ReadSharedAsync"/>) at most every second.
+/// row once their change is committed; forward auth's cache notices it on its next decision (it reads the row again
+/// whenever SQLite's <c>data_version</c> says another connection committed something).
 /// </summary>
 public static class AccessGeneration
 {
