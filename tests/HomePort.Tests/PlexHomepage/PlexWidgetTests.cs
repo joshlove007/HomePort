@@ -298,11 +298,7 @@ public sealed class PlexWidgetTests : IDisposable
     [Fact]
     public async Task A_plex_that_sends_headers_and_then_stalls_fails_within_the_timeout()
     {
-        await _app.SetUpAsync(settings =>
-        {
-            settings.StreamRefreshMs = 1000;
-            settings.RecentRefreshMs = 1000;
-        });
+        await _app.SetUpAsync();
         using var user = await _app.ClientAsync("plex-stall", GroupLevels.User);
         _app.Fake.Stall = true;
         var watch = System.Diagnostics.Stopwatch.StartNew();

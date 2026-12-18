@@ -18,6 +18,9 @@ internal sealed class PlexTestApp : IDisposable
                 {
                     services.AddHttpClient(IntegrationHttp.ClientName("plex", tls)).ConfigurePrimaryHttpMessageHandler(() => Fake);
                 }
+
+                // The fake answers at once; a short timeout keeps the stalled-answer tests quick.
+                services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromSeconds(2));
             },
         };
     }

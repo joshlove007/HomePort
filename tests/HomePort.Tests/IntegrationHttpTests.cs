@@ -45,6 +45,19 @@ public sealed class IntegrationHttpTests
         Assert.Equal(IntegrationHttp.DefaultTimeout, clients.CreateHttpClient("demo", IntegrationServer.Create("demo.lan")!).Timeout);
     }
 
+    [Fact]
+    public void Servers_without_their_own_timeout_get_the_configured_one()
+    {
+        var services = new ServiceCollection();
+        services.AddIntegrationClient("demo");
+        services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromSeconds(7));
+        using var provider = services.BuildServiceProvider();
+        var clients = provider.GetRequiredService<IntegrationClients>();
+
+        Assert.Equal(TimeSpan.FromSeconds(7), clients.CreateHttpClient("demo", IntegrationServer.Create("demo.lan")!).Timeout);
+        Assert.Equal(TimeSpan.FromSeconds(3), clients.CreateHttpClient("demo", IntegrationServer.Create("demo.lan", timeout: TimeSpan.FromSeconds(3))!).Timeout);
+    }
+
     [Theory]
     [InlineData(1_000)]
     [InlineData(600_000)]
