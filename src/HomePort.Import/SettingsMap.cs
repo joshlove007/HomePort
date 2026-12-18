@@ -1,7 +1,7 @@
 namespace HomePort.Import;
 
 /// <summary>How a config value is converted for its HomePort setting.</summary>
-internal enum ValueKind
+public enum ValueKind
 {
     Text,
     Flag,
@@ -19,19 +19,23 @@ internal enum ValueKind
 /// <see cref="Section"/>. <see cref="Default"/> is Organizr's default (settings.md), used when the key isn't in the file
 /// so the section holds the values Organizr actually ran with; null leaves the property out instead.
 /// </summary>
-internal sealed record SettingRule(string Section, string Property, string Key, ValueKind Kind, object? Default);
+public sealed record SettingRule(string Section, string Property, string Key, ValueKind Kind, object? Default);
 
 /// <summary>Organizr config key <see cref="Key"/> is stored in HomePort's secret store as <see cref="Name"/>.</summary>
-internal sealed record SecretRule(string Name, string Key);
+public sealed record SecretRule(string Name, string Key);
 
 /// <summary>One <c>homepageOrder*</c> key and its default position (settings.md), used when the key is left out.</summary>
-internal sealed record OrderKey(string Key, int Default);
+public sealed record OrderKey(string Key, int Default);
 
 /// <summary>A homepage widget: HomePort's type, Organizr's enabled and group keys and its order keys (the lowest wins).</summary>
-internal sealed record WidgetRule(string Type, string EnabledKey, string GroupKey, params OrderKey[] OrderKeys);
+public sealed record WidgetRule(string Type, string EnabledKey, string GroupKey, params OrderKey[] OrderKeys);
 
-/// <summary>The mapping from Organizr's config keys to HomePort settings sections. Documented in docs/import.md; keep the two in step.</summary>
-internal static class SettingsMap
+/// <summary>
+/// The mapping from Organizr's config keys to HomePort settings sections, secrets and homepage widgets. The importer
+/// reads config.php through it and the <c>/api/v2/config</c> routes translate both ways with it, so it's the one place
+/// that knows which key lives where. Documented in docs/import.md; keep the two in step.
+/// </summary>
+public static partial class SettingsMap
 {
     private const ValueKind Text = ValueKind.Text;
     private const ValueKind Flag = ValueKind.Flag;

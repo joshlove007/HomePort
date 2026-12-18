@@ -1,0 +1,54 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace HomePort.Web.Sso.Jellyfin;
+
+/// <summary>
+/// Jellyfin single sign-on (settings section <c>sso.jellyfin</c>, property names from docs/import.md). The API key is
+/// the secret <see cref="ApiKeySecret"/>, or the file <see cref="ApiKeyFile"/> names.
+/// </summary>
+internal sealed class JellyfinSsoSettings
+{
+    public const string Section = "sso.jellyfin";
+    public const string ApiKeySecret = "sso.jellyfin.apiKey";
+
+    public const string DefaultPluginRepository = "https://raw.githubusercontent.com/joshlove007/jellyfin-plugin-organizr-sso/manifest/manifest.json";
+
+    /// <summary><c>ssoJellyfin</c>: sign people in to Jellyfin when they sign in to HomePort.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary><c>jellyfinURL</c>: where HomePort reaches Jellyfin's API.</summary>
+    public string Url { get; set; } = string.Empty;
+
+    /// <summary><c>jellyfinSSOURL</c>: the address browsers use, written into the <c>jellyfin_credentials</c> cookie.</summary>
+    public string PublicUrl { get; set; } = string.Empty;
+
+    /// <summary><c>jellyfinOIDCQuickConnect</c>: sign single sign-on users in to Jellyfin and Seerr with Quick Connect.</summary>
+    public bool QuickConnectForOidc { get; set; } = true;
+
+    /// <summary><c>jellyfinDisableCertCheck</c>: accept any TLS certificate from <see cref="Url"/> (wins over <see cref="UseCustomCertificate"/>).</summary>
+    public bool DisableCertCheck { get; set; }
+
+    /// <summary><c>jellyfinUseCustomCertificate</c>: check <see cref="Url"/>'s TLS certificate against the CA uploaded on the homepage settings page instead of the system's roots.</summary>
+    public bool UseCustomCertificate { get; set; }
+
+    /// <summary><c>jellyfinPluginRepository</c>: the manifest the one-click plugin install adds to Jellyfin.</summary>
+    public string PluginRepository { get; set; } = DefaultPluginRepository;
+
+    /// <summary>Optional <c>file:/run/secrets/...</c> to read the API key from instead of storing it.</summary>
+    public string ApiKeyFile { get; set; } = string.Empty;
+
+    /// <summary>Properties other code (or a newer version) wrote, kept when this section is saved again.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Other { get; set; }
+
+    [JsonIgnore]
+    public Uri? ApiUrl => SsoUrls.Parse(Url);
+
+    /// <summary>The server address for the cookie: the public URL, else the API URL (docs/spec/auth-and-sso.md §7.2).</summary>
+    [JsonIgnore]
+    public string? BrowserUrl => (SsoUrls.Parse(PublicUrl) ?? ApiUrl)?.AbsoluteUri.TrimEnd('/');
+
+    [JsonIgnore]
+    public string Repository => string.IsNullOrWhiteSpace(PluginRepository) ? DefaultPluginRepository : PluginRepository.Trim();
+}

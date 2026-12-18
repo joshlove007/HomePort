@@ -1,0 +1,36 @@
+@* The bookmarks, by category: shared by the Bookmarks tab and GET /api/v2/plugins/bookmark/page (rendered to a string
+   there), so Razor encodes every value. Styles are in css/bookmarks.css. Only http(s) addresses become links. *@
+<div class="hp-bookmarks">
+    @foreach (var section in Sections)
+    {
+        <section class="hp-bookmark-category" aria-label="@section.Name">
+            <h3 class="hp-bookmark-category-name">@section.Name</h3>
+            <ul class="hp-bookmark-list">
+                @foreach (var bookmark in section.Bookmarks)
+                {
+                    <li>
+                        @if (bookmark.Url is { } url)
+                        {
+                            <a class="hp-bookmark" href="@url" target="_blank" rel="noopener noreferrer" title="@bookmark.Name" style="@bookmark.Colors.Style">
+                                <TabIconView Icon="bookmark.Icon" />
+                                <span class="hp-bookmark-name">@bookmark.Name</span>
+                            </a>
+                        }
+                        else
+                        {
+                            <span class="hp-bookmark" title="@bookmark.Name" style="@bookmark.Colors.Style">
+                                <TabIconView Icon="bookmark.Icon" />
+                                <span class="hp-bookmark-name">@bookmark.Name</span>
+                            </span>
+                        }
+                    </li>
+                }
+            </ul>
+        </section>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<BookmarkSection> Sections { get; set; } = [];
+}
