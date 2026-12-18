@@ -301,6 +301,50 @@ public sealed class HomepageImageTests : IDisposable
     }
 
     [Fact]
+    public async Task A_refusal_is_final_and_cached_copies_are_rechecked_by_widgets_that_ask()
+    {
+        using var factory = new HomePortFactory { TestServices = services => services.AddSingleton(TestGuardedArtWidget.Catalog()) };
+        await factory.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "test-guarded", Enabled = true, RequiredGroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync();
+        });
+        using var guest = factory.AnonymousClient();
+        var options = factory.Services.GetRequiredService<HomePortOptions>();
+        var prefix = Guid.NewGuid().ToString("N");
+        string fresh = $"{prefix}-fresh", aged = $"{prefix}-aged", agedDown = $"{prefix}-down";
+        Uri Image(string img) => new($"/api/v2/homepage/image?source=test-guarded&img={img}&height=100&width=100", UriKind.Relative);
+        string File(string img) => HomepageImages.CachePath(options, "test-guarded", new HomepageImageRequest(img, 100, 100, null));
+        foreach (var img in new[] { fresh, aged, agedDown })
+        {
+            Assert.Equal(TestArtWidget.Jpeg, await GetImageAsync(guest, Image(img)));
+        }
+
+        System.IO.File.SetLastWriteTimeUtc(File(aged), DateTime.UtcNow - HomepageImages.CacheLifetime - TimeSpan.FromHours(1));
+        System.IO.File.SetLastWriteTimeUtc(File(agedDown), DateTime.UtcNow - HomepageImages.CacheLifetime - TimeSpan.FromHours(1));
+        TestGuardedArtWidget.Refused[fresh] = true;
+        TestGuardedArtWidget.Refused[aged] = true;
+        TestGuardedArtWidget.Refused[agedDown] = true;
+        TestGuardedArtWidget.Down[agedDown] = true;
+
+        // Cross-site requests only get cached copies, and never from a widget that re-checks them.
+        using (var crossSite = new HttpRequestMessage(HttpMethod.Get, Image(fresh)))
+        {
+            crossSite.Headers.Add("Sec-Fetch-Site", "cross-site");
+            using var response = await guest.SendAsync(crossSite, Cancel);
+            Assert.Equal(HomepageImages.Placeholder, await response.Content.ReadAsByteArrayAsync(Cancel));
+        }
+
+        Assert.Equal(HomepageImages.Placeholder, await GetImageBytesAsync(guest, Image(fresh)));
+        Assert.Equal(HomepageImages.Placeholder, await GetImageBytesAsync(guest, Image(aged)));
+        Assert.Equal(HomepageImages.Placeholder, await GetImageBytesAsync(guest, Image(agedDown)));
+        Assert.False(System.IO.File.Exists(File(fresh)));
+        Assert.False(System.IO.File.Exists(File(aged)));
+        Assert.False(System.IO.File.Exists(File(agedDown)));
+        Assert.True(new TestArtWidget().ChecksCachedImages is false && new TestGuardedArtWidget().ChecksCachedImages);
+    }
+
+    [Fact]
     public void Only_real_image_formats_are_recognised()
     {
         Assert.Equal("image/jpeg", HomepageImages.ContentTypeOf(TestArtWidget.Jpeg));
@@ -312,6 +356,15 @@ public sealed class HomepageImageTests : IDisposable
     }
 
     private HomePortOptions Options() => _factory.Services.GetRequiredService<HomePortOptions>();
+
+    /// <summary>The bytes HomePort's own page would get for <paramref name="uri"/>, whatever they are.</summary>
+    private static async Task<byte[]> GetImageBytesAsync(HttpClient client, Uri uri)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.Add("Sec-Fetch-Site", "same-origin");
+        using var response = await client.SendAsync(request, Cancel);
+        return await response.Content.ReadAsByteArrayAsync(Cancel);
+    }
 
     /// <summary>Asks for an image as HomePort's own page would (a browser that sends <c>Sec-Fetch-Site</c>).</summary>
     private static async Task<byte[]> GetImageAsync(HttpClient client, Uri uri)
