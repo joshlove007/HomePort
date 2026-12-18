@@ -217,6 +217,85 @@ public sealed class QBittorrentWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task Repeated_property_names_are_an_unreadable_answer_not_a_crash()
+    {
+        _qbt.RawTorrents = """[{"name":"Debian","state":"downloading","state":"uploading","progress":0.5}]""";
+        await SetUpAsync();
+        using var user = await UserAsync();
+
+        var (status, _) = await GetAsync(user, DataPath);
+        var compat = await CompatCalls.GetAsync(user, QueuePath);
+
+        Assert.Equal(HttpStatusCode.BadGateway, status);
+        compat.AssertError(HttpStatusCode.InternalServerError, QBittorrentCompat.ResponseErrorMessage);
+    }
+
+    [Fact]
+    public async Task Huge_speeds_saturate_instead_of_overflowing()
+    {
+        _qbt.TransferFails = true;
+        _qbt.RawTorrents = """
+            [{"name":"a","state":"downloading","progress":0.5,"dlspeed":1e19,"upspeed":-5,"size":1e19,"eta":1e19},
+             {"name":"b","state":"downloading","progress":0.5,"dlspeed":1e19,"upspeed":1e19}]
+            """;
+        await SetUpAsync();
+        using var user = await UserAsync();
+
+        var (status, body) = await GetAsync(user, DataPath);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        var data = JsonElement.Parse(body);
+        Assert.Equal("8192 PiB/s", data.GetProperty("download").GetString());
+        Assert.Equal("8192 PiB/s", data.GetProperty("upload").GetString());
+        Assert.Equal("∞", data.GetProperty("torrents")[0].GetProperty("eta").GetString());
+        Assert.Equal(long.MaxValue, QBittorrentTorrent.SaturatingSum([long.MaxValue, long.MaxValue, 1]));
+    }
+
+    [Theory]
+    [InlineData("gzip")]
+    [InlineData("br")]
+    public async Task A_corrupt_compressed_body_through_the_real_handler_is_a_failed_request(string encoding)
+    {
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var server = Task.Run(async () =>
+        {
+            using var connection = await listener.AcceptTcpClientAsync(Cancel);
+            var stream = connection.GetStream();
+            var buffer = new byte[8192];
+            var received = string.Empty;
+            while (!received.Contains("\r\n\r\n", StringComparison.Ordinal))
+            {
+                var read = await stream.ReadAsync(buffer, Cancel);
+                if (read == 0)
+                {
+                    return;
+                }
+
+                received += System.Text.Encoding.ASCII.GetString(buffer, 0, read);
+            }
+
+            byte[] junk = [.. "this is not compressed at all, just junk bytes"u8, 0xFF, 0x00, 0x13, 0x37, 0xFE];
+            var head = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: {encoding}\r\nContent-Length: {junk.Length}\r\nConnection: close\r\n\r\n";
+            await stream.WriteAsync(System.Text.Encoding.ASCII.GetBytes(head), Cancel);
+            await stream.WriteAsync(junk, Cancel);
+        }, Cancel);
+
+        var services = new ServiceCollection();
+        services.AddSingleton(TimeProvider.System);
+        services.AddIntegrationClient(QBittorrentSource.ClientName);
+        await using var provider = services.BuildServiceProvider();
+        var client = provider.GetRequiredService<IntegrationClients>()
+            .Create<QBittorrentClient>(QBittorrentSource.ClientName, IntegrationServer.Create($"http://127.0.0.1:{port}")!);
+
+        var exception = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetTorrentsAsync(true, "SID=synthetic", "eta", false, Cancel));
+
+        Assert.True(QBittorrentCompat.IsTransport(exception));
+        await server;
+    }
+
+    [Fact]
     public async Task The_compat_queue_refuses_cross_site_browser_requests()
     {
         await SetUpAsync();

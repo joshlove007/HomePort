@@ -13,10 +13,10 @@ public sealed record QBittorrentTorrent(
         Text(torrent, "name"),
         Text(torrent, "state"),
         Number(torrent, "progress"),
-        (long)Number(torrent, "dlspeed"),
-        (long)Number(torrent, "upspeed"),
-        (long)Number(torrent, "eta"),
-        (long)Number(torrent, "size"),
+        Count(torrent, "dlspeed"),
+        Count(torrent, "upspeed"),
+        Count(torrent, "eta"),
+        Count(torrent, "size"),
         Number(torrent, "ratio"),
         Text(torrent, "category"));
 
@@ -25,6 +25,23 @@ public sealed record QBittorrentTorrent(
 
     internal static double Number(JsonObject json, string name) =>
         json[name] is JsonValue value && value.TryGetValue<double>(out var number) && double.IsFinite(number) ? number : 0;
+
+    /// <summary>A byte count, speed or duration: negative reads as 0, anything past <see cref="long.MaxValue"/> as that.</summary>
+    internal static long Count(JsonObject json, string name) =>
+        Number(json, name) is var number && number >= long.MaxValue ? long.MaxValue : (long)Math.Max(number, 0);
+
+    /// <summary>Adds counts, stopping at <see cref="long.MaxValue"/> instead of overflowing.</summary>
+    public static long SaturatingSum(IEnumerable<long> values)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        var total = 0L;
+        foreach (var value in values)
+        {
+            total = value > long.MaxValue - total ? long.MaxValue : total + Math.Max(value, 0);
+        }
+
+        return total;
+    }
 }
 
 /// <summary>Which torrents the widget shows, by qBittorrent's torrent states.</summary>

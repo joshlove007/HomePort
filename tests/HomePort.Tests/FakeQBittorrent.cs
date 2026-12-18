@@ -37,6 +37,9 @@ internal sealed class FakeQBittorrent : HttpMessageHandler
 
     public JsonArray Torrents { get; set; } = Sample();
 
+    /// <summary>A raw torrent list body sent instead of <see cref="Torrents"/>, for malformed answers.</summary>
+    public string? RawTorrents { get; set; }
+
     /// <summary>Drops every session, as qBittorrent does when they time out.</summary>
     public void ExpireSessions()
     {
@@ -92,7 +95,7 @@ internal sealed class FakeQBittorrent : HttpMessageHandler
 
         return path switch
         {
-            "/api/v2/torrents/info" or "/query/torrents" => Json(Torrents.ToJsonString()),
+            "/api/v2/torrents/info" or "/query/torrents" => Json(RawTorrents ?? Torrents.ToJsonString()),
             "/api/v2/transfer/info" or "/query/transferInfo" when TransferFails => new HttpResponseMessage(HttpStatusCode.InternalServerError),
             "/api/v2/transfer/info" or "/query/transferInfo" => Json("""{"dl_info_speed":2097152,"up_info_speed":51200,"connection_status":"connected"}"""),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),

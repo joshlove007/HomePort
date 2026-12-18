@@ -29,7 +29,7 @@ public sealed class QBittorrentClient(HttpClient http)
     {
         using var request = Request(HttpMethod.Post, currentApi ? "api/v2/auth/login" : "login", cookie: null);
         request.Content = new FormUrlEncodedContent([new("username", username), new("password", password)]);
-        using var response = await http.SendAsync(request, cancellationToken);
+        using var response = await SendAsync(request, cancellationToken);
         return response.IsSuccessStatusCode ? SessionCookie(response) : null;
     }
 
@@ -51,19 +51,80 @@ public sealed class QBittorrentClient(HttpClient http)
     private async Task<(HttpStatusCode Status, JsonNode? Node)> GetJsonAsync(string path, string cookie, CancellationToken cancellationToken)
     {
         using var request = Request(HttpMethod.Get, path, cookie);
-        using var response = await http.SendAsync(request, cancellationToken);
+        using var response = await SendAsync(request, cancellationToken);
         if (!response.IsSuccessStatusCode)
         {
             return (response.StatusCode, null);
         }
 
+        string body;
         try
         {
-            return (response.StatusCode, JsonNode.Parse(await response.Content.ReadAsStringAsync(cancellationToken)));
+            body = await response.Content.ReadAsStringAsync(cancellationToken);
         }
-        catch (JsonException)
+        catch (Exception exception) when (IsUnreadable(exception))
         {
+            throw Undecodable(exception);
+        }
+
+        try
+        {
+            var node = JsonNode.Parse(body);
+            Materialize(node);
+            return (response.StatusCode, node);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            // Not JSON, or JSON that can't be read as a tree (a repeated property name throws ArgumentException).
             return (response.StatusCode, null);
+        }
+    }
+
+    /// <summary>
+    /// Sends the request and buffers the body. A body that can't be decoded (corrupt gzip or brotli: the decompressing
+    /// handler throws InvalidDataException, InvalidOperationException or others depending on the runtime) is thrown as
+    /// <see cref="HttpRequestException"/>, like any other response that couldn't be received. Cancellation and
+    /// timeouts pass through as they are.
+    /// </summary>
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await http.SendAsync(request, cancellationToken);
+        }
+        catch (Exception exception) when (IsUnreadable(exception))
+        {
+            throw Undecodable(exception);
+        }
+    }
+
+    private static bool IsUnreadable(Exception exception) => exception is not (OperationCanceledException or HttpRequestException);
+
+    private static HttpRequestException Undecodable(Exception inner) => new("qBittorrent's response couldn't be decoded.", inner);
+
+    /// <summary>
+    /// <see cref="JsonNode.Parse(string, JsonNodeOptions?, JsonDocumentOptions)"/> builds objects lazily, so a repeated
+    /// property name only throws (<see cref="ArgumentException"/>) when the object is first read. Reading every object
+    /// here makes that happen inside the parse's error handling instead of wherever the data is used.
+    /// </summary>
+    private static void Materialize(JsonNode? node)
+    {
+        switch (node)
+        {
+            case JsonObject json:
+                foreach (var property in json)
+                {
+                    Materialize(property.Value);
+                }
+
+                break;
+            case JsonArray array:
+                foreach (var item in array)
+                {
+                    Materialize(item);
+                }
+
+                break;
         }
     }
 

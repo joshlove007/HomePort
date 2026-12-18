@@ -12,8 +12,17 @@ internal static class QBittorrentCard
 {
     public const int MaxTorrents = 25;
 
+    /// <summary>
+    /// The card for a snapshot that was read. One qBittorrent couldn't give (an unexpected or unreadable answer) is
+    /// thrown as <see cref="HttpRequestException"/>, so the card shows the usual "couldn't be reached" line (502).
+    /// </summary>
     public static object Build(QBittorrentSnapshot queue, QBittorrentSettings settings)
     {
+        if (queue.Outcome == QBittorrentOutcome.Failed)
+        {
+            throw new HttpRequestException("qBittorrent didn't return a readable torrent list.");
+        }
+
         var title = settings.Combine ? "Downloaders" : "qBittorrent";
         if (queue.Outcome != QBittorrentOutcome.Ok)
         {
@@ -21,17 +30,15 @@ internal static class QBittorrentCard
             {
                 title,
                 ok = false,
-                problem = queue.Outcome == QBittorrentOutcome.NoSession
-                    ? "qBittorrent didn't accept the username and password."
-                    : "qBittorrent didn't return its torrent list. Check the API version in the settings.",
+                problem = "qBittorrent didn't accept the username and password.",
                 torrents = Array.Empty<object>(),
             };
         }
 
         var visible = QBittorrentTorrents.Visible(queue.Torrents, settings).Select(QBittorrentTorrent.From).ToList();
         var all = queue.Torrents.OfType<JsonObject>().Select(QBittorrentTorrent.From).ToList();
-        var download = Speed(queue.Transfer, "dl_info_speed") ?? all.Sum(t => t.DownloadSpeed);
-        var upload = Speed(queue.Transfer, "up_info_speed") ?? all.Sum(t => t.UploadSpeed);
+        var download = Speed(queue.Transfer, "dl_info_speed") ?? QBittorrentTorrent.SaturatingSum(all.Select(t => t.DownloadSpeed));
+        var upload = Speed(queue.Transfer, "up_info_speed") ?? QBittorrentTorrent.SaturatingSum(all.Select(t => t.UploadSpeed));
         var hidden = visible.Count - MaxTorrents;
         return new
         {
