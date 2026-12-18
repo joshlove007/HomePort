@@ -211,6 +211,10 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
         (await DeleteAsync(client, $"/api/v2/groups/{expectedId}")).AssertError(HttpStatusCode.Conflict, "Cannot delete group as group still has users assigned to it");
         (await DeleteAsync(client, "/api/v2/groups/0")).AssertError(HttpStatusCode.Conflict, "Cannot delete group: Admin as it is not allowed");
         (await DeleteAsync(client, "/api/v2/groups/2")).AssertError(HttpStatusCode.Conflict, "Cannot delete group: Family plus as it is not allowed");
+        // A built-in group with members gets Organizr's members answer, which comes before HomePort's own rule.
+        await _factory.AddUserAsync(Unique("in-user-group"), GroupLevels.User);
+        (await DeleteAsync(client, "/api/v2/groups/4")).AssertError(HttpStatusCode.Conflict, "Cannot delete group as group still has users assigned to it");
+        (await DeleteAsync(client, "/api/v2/groups/999")).AssertError(HttpStatusCode.Conflict, "Cannot delete group: Guest as it is not allowed");
         (await DeleteAsync(client, "/api/v2/groups/555")).AssertError(HttpStatusCode.NotFound, "id not found");
 
         await _factory.UpdateAsync(db => db.Users.Where(u => u.GroupId == expectedId).ExecuteDeleteAsync());

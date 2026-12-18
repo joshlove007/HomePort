@@ -59,18 +59,26 @@ internal static class GroupRules
     public static async Task<AdminError?> CheckDeleteAsync(HomePortDb db, Group group, CancellationToken cancellationToken)
     {
         var conflict = StatusCodes.Status409Conflict;
+        var notAllowed = new AdminError(conflict, $"Cannot delete group: {group.Name} as it is not allowed");
+        if (group.Id is GroupLevels.Admin or GroupLevels.Guest)
+        {
+            return notAllowed;
+        }
+
+        // Organizr's order: Admin and Guest, then members. HomePort's own extra rules (the other built-in groups and
+        // the default group) come last, so a group with members gets Organizr's answer.
+        if (await db.Users.AnyAsync(u => u.GroupId == group.Id, cancellationToken))
+        {
+            return new AdminError(conflict, "Cannot delete group as group still has users assigned to it");
+        }
+
         if (IsBuiltIn(group.Id))
         {
-            return new AdminError(conflict, $"Cannot delete group: {group.Name} as it is not allowed");
+            return notAllowed;
         }
 
-        if (group.IsDefault)
-        {
-            return new AdminError(conflict, "Cannot delete the default group; make another group the default first");
-        }
-
-        return await db.Users.AnyAsync(u => u.GroupId == group.Id, cancellationToken)
-            ? new AdminError(conflict, "Cannot delete group as group still has users assigned to it")
+        return group.IsDefault
+            ? new AdminError(conflict, "Cannot delete the default group; make another group the default first")
             : null;
     }
 }
