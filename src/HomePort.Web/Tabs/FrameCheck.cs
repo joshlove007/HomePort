@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text.RegularExpressions;
 
 namespace HomePort.Web.Tabs;
@@ -116,6 +117,10 @@ internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> lo
         {
             return CouldNotTell;
         }
+        catch (HttpRequestException exception) when (exception.HttpRequestError == HttpRequestError.SecureConnectionError || exception.InnerException is AuthenticationException)
+        {
+            return UntrustedCertificate;
+        }
         catch (Exception exception) when (exception is HttpRequestException or IOException)
         {
             // The URL can carry a token, so only the host and the error's type are logged.
@@ -130,6 +135,9 @@ internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> lo
 
     internal static FrameCheckResult MixedContent { get; } = new(FrameVerdict.Blocked,
         "HomePort is on https, and browsers don't show an http:// page inside an https:// one. Use the app's https address, or open it in a new window.");
+
+    internal static FrameCheckResult UntrustedCertificate { get; } = new(FrameVerdict.Unknown,
+        "HomePort doesn't trust this app's https certificate, so it didn't check it. If your browser trusts the certificate, the tab may still work.");
 
     /// <summary>What the answer's headers say about being framed by <paramref name="portal"/>.</summary>
     internal static FrameCheckResult Evaluate(HttpResponseMessage response, Uri app, Uri portal)
@@ -226,9 +234,10 @@ internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> lo
 
         var host = match.Groups["host"].Value;
         var portalHost = portal.IdnHost.ToLowerInvariant();
-        var hostMatches = host.StartsWith("*.", StringComparison.Ordinal)
-            ? portalHost.EndsWith(host[1..], StringComparison.Ordinal)
-            : portalHost == host;
+        var hostMatches = host == "*" ||
+            (host.StartsWith("*.", StringComparison.Ordinal)
+                ? portalHost.EndsWith(host[1..], StringComparison.Ordinal)
+                : portalHost == host);
         var port = match.Groups["port"].Value;
         return hostMatches && (port == "*" || (port.Length == 0 ? portal.IsDefaultPort : port == portal.Port.ToString(CultureInfo.InvariantCulture)));
     }
@@ -270,25 +279,18 @@ internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> lo
 
     /// <summary>
     /// The client's handler: connections go through <see cref="ConnectAsync"/> and are never pooled, so every request
-    /// is checked. No cookies, no proxy (it would hide the real address), no automatic redirects. Any certificate is
-    /// accepted: home servers often have self-signed ones, and nothing secret is sent.
+    /// is checked. No cookies, no proxy (it would hide the real address), no automatic redirects. Certificates are
+    /// checked as usual: the request carries the whole address, which can hold a token.
     /// </summary>
-    public static SocketsHttpHandler CreateHandler()
+    public static SocketsHttpHandler CreateHandler() => new()
     {
-        var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = false,
-            ConnectCallback = ConnectAsync,
-            ConnectTimeout = Timeout,
-            PooledConnectionLifetime = TimeSpan.Zero,
-            UseCookies = false,
-            UseProxy = false,
-        };
-#pragma warning disable CA5359 // Only headers are read and no credentials are sent; self-signed home servers must still be checkable.
-        handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
-#pragma warning restore CA5359
-        return handler;
-    }
+        AllowAutoRedirect = false,
+        ConnectCallback = ConnectAsync,
+        ConnectTimeout = Timeout,
+        PooledConnectionLifetime = TimeSpan.Zero,
+        UseCookies = false,
+        UseProxy = false,
+    };
 
     /// <summary>The <see cref="SocketsHttpHandler.ConnectCallback"/>: resolves the host and connects only to allowed addresses.</summary>
     internal static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
@@ -327,7 +329,7 @@ internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> lo
         return false;
     }
 
-    [GeneratedRegex(@"^(?:(?<scheme>[a-z][a-z0-9+.-]*)://)?(?<host>(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::(?<port>\d+|\*))?(?:/.*)?$")]
+    [GeneratedRegex(@"^(?:(?<scheme>[a-z][a-z0-9+.-]*)://)?(?<host>\*|(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::(?<port>\d+|\*))?(?:/.*)?$")]
     private static partial Regex HostSource();
 
     [LoggerMessage(EventId = 1400, Level = LogLevel.Warning, Message = "Frame check of {Host} couldn't reach it ({Error})")]

@@ -281,21 +281,22 @@
             }
 
             var portal = new Uri(Navigation.BaseUri);
-            var url = TabUrls.Substitute(Tab.Url, new TabUrlContext(portal.Authority, current.Username ?? string.Empty, string.Empty, string.Empty, current.GroupId, string.Empty));
-            if (await FrameCheckGate.RunAsync(scope.ServiceProvider, current, url, portal, CancellationToken.None) is not { } result)
+
+            // The address can be edited while the check runs; the answer only counts for the address it was asked about.
+            var address = Tab.Url;
+            if (await FrameCheckGate.CheckEditorAddressAsync(scope.ServiceProvider, current, address, portal, () => Tab.Url, CancellationToken.None) is not { } result)
             {
-                _frame = new FrameCheckResult(FrameVerdict.Unknown, FrameCheckGate.LimitMessage);
                 return;
             }
 
             _frame = result;
-            _checkedUrl = Tab.Url;
+            _checkedUrl = address;
 
             // A saved tab's address: the portal can warn on its pane straight away (a new or changed one waits for Save).
-            if (!IsNew && Tab.Url == _savedUrl)
+            if (!IsNew && address == _savedUrl)
             {
                 await TabFrameHints.RecordAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<SettingsStore>(),
-                    Tab.Id, Tab.Url, _frame.Verdict, CancellationToken.None);
+                    Tab.Id, address, _frame.Verdict, CancellationToken.None);
             }
         }
         finally

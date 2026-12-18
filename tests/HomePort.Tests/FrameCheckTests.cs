@@ -35,6 +35,11 @@ public sealed class FrameCheckTests
     [InlineData("Content-Security-Policy", "frame-ancestors https://other.test:8443", FrameVerdict.Blocked)]
     [InlineData("Content-Security-Policy", "frame-ancestors https:", FrameVerdict.Allowed)]
     [InlineData("Content-Security-Policy", "frame-ancestors *", FrameVerdict.Allowed)]
+    [InlineData("Content-Security-Policy", "frame-ancestors https://*", FrameVerdict.Allowed)]
+    [InlineData("Content-Security-Policy", "frame-ancestors https://*:*", FrameVerdict.Allowed)]
+    [InlineData("Content-Security-Policy", "frame-ancestors http://*", FrameVerdict.Allowed)]
+    [InlineData("Content-Security-Policy", "frame-ancestors https://*:8443", FrameVerdict.Blocked)]
+    [InlineData("Content-Security-Policy", "frame-ancestors ftp://*", FrameVerdict.Blocked)]
     [InlineData("Content-Security-Policy", "script-src 'self'", FrameVerdict.Allowed)]
     public void Headers_decide_whether_the_portal_may_frame_the_app(string header, string value, FrameVerdict expected)
     {
@@ -399,6 +404,88 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
     }
 
     [Fact]
+    public async Task An_untrusted_certificate_is_not_bypassed_and_saves_no_hint()
+    {
+        var tab = new Tab { Name = "Self-signed", Url = "https://selfsigned.example.test/", Image = "dashboard-icons::plex", Enabled = true };
+        await _factory.Host.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+        });
+        _factory.App.Respond = (_, _) => throw new HttpRequestException(HttpRequestError.SecureConnectionError, "synthetic TLS failure",
+            new System.Security.Authentication.AuthenticationException("synthetic"));
+        using var client = await CoAdminAsync();
+
+        var result = await FrameCheckEndpointTests.CheckAsync(client, tab.Url, tab.Id);
+
+        Assert.Equal("unknown", result.GetProperty("verdict").GetString());
+        Assert.Equal(FrameCheck.UntrustedCertificate.Message, result.GetProperty("message").GetString());
+        Assert.False(await HintAsync(tab));
+        Assert.Null(FrameCheck.CreateHandler().SslOptions.RemoteCertificateValidationCallback);
+    }
+
+    [Fact]
+    public async Task The_editor_drops_an_answer_for_an_address_that_changed_meanwhile()
+    {
+        var user = await _factory.Host.AddUserAsync("editor-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.CoAdmin);
+        var caller = new HomePort.Web.Auth.CurrentUser(user.Id, user.Username, user.GroupId, null);
+        var address = "https://first.example.test/";
+        _factory.App.Respond = (_, _) =>
+        {
+            address = "https://second.example.test/";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        };
+        await using var scope = _factory.Host.Services.CreateAsyncScope();
+
+        var stale = await FrameCheckGate.CheckEditorAddressAsync(scope.ServiceProvider, caller, "https://first.example.test/", new Uri("https://portal.example.test"), () => address, Ct);
+        var current = await FrameCheckGate.CheckEditorAddressAsync(scope.ServiceProvider, caller, address, new Uri("https://portal.example.test"), () => address, Ct);
+
+        Assert.Null(stale);
+        Assert.Equal(FrameVerdict.Allowed, current?.Verdict);
+    }
+
+    [Fact]
+    public async Task Variables_are_filled_in_for_the_calling_admin()
+    {
+        var user = await _factory.Host.AddUserAsync("vars-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.CoAdmin);
+        await _factory.Host.UpdateAsync(async db =>
+        {
+            (await db.Users.FindAsync([user.Id], Ct))!.Email = "vars@example.test";
+            await db.SaveChangesAsync(Ct);
+        });
+        using var client = await _factory.Host.SignedInClientAsync(user);
+
+        await FrameCheckEndpointTests.CheckAsync(client, "https://vars.example.test/{username}/{email}/{group}");
+
+        var request = Assert.Single(_factory.App.Requests);
+        Assert.Equal($"/{user.Username}/vars@example.test/Co-Admin", Uri.UnescapeDataString(request.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
+    public async Task A_variable_without_a_value_is_not_checked_and_saves_no_hint()
+    {
+        var tab = new Tab { Name = "Komga", Url = "https://komga.example.test/?token={komga}", Image = "dashboard-icons::komga", Enabled = true };
+        await _factory.Host.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+        });
+        _factory.App.Respond = (_, _) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Headers.TryAddWithoutValidation("X-Frame-Options", "DENY");
+            return Task.FromResult(response);
+        };
+        using var client = await CoAdminAsync();
+
+        var result = await FrameCheckEndpointTests.CheckAsync(client, tab.Url, tab.Id);
+
+        Assert.Equal(FrameCheckGate.Unfillable.Message, result.GetProperty("message").GetString());
+        Assert.Empty(_factory.App.Requests);
+        Assert.False(await HintAsync(tab));
+    }
+
+    [Fact]
     public async Task Each_person_gets_a_few_checks_a_minute()
     {
         using var client = await CoAdminAsync();
@@ -477,6 +564,33 @@ public sealed class TabFrameHintCleanupTests : IClassFixture<HomePortFactory>
     {
         await using var scope = _factory.Services.CreateAsyncScope();
         return await TabFrameHints.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Ct);
+    }
+
+    [Fact]
+    public async Task Concurrent_records_all_land()
+    {
+        var tabs = new List<Tab>();
+        await _factory.UpdateAsync(async db =>
+        {
+            for (var i = 0; i < 16; i++)
+            {
+                var tab = new Tab { Name = $"concurrent{i}", Url = $"https://c{i}.example.test/", Image = "dashboard-icons::plex", Enabled = true };
+                db.Tabs.Add(tab);
+                tabs.Add(tab);
+            }
+
+            await db.SaveChangesAsync(Ct);
+        });
+
+        await Task.WhenAll(tabs.Select(tab => Task.Run(async () =>
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            await TabFrameHints.RecordAsync(db, scope.ServiceProvider.GetRequiredService<SettingsStore>(), tab.Id, tab.Url, FrameVerdict.Blocked, Ct);
+        }, Ct)));
+
+        var hints = await HintsAsync();
+        Assert.All(tabs, tab => Assert.True(hints.IsBlocked(tab)));
     }
 
     [Fact]

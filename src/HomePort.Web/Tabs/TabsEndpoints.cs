@@ -30,9 +30,9 @@ internal static class TabsEndpoints
         // With a tabId whose saved address is the one checked, the result is kept for the portal (TabFrameHints).
         app.MapPost(FrameCheckPath, async (FrameCheckRequest body, HttpContext http, HomePortDb db, SettingsStore settings) =>
             {
-                var url = TabUrls.Substitute(body.Url, TabUrlContext.For(http, null, null));
                 var portal = new Uri($"{http.Request.Scheme}://{http.Request.Host}");
-                if (await FrameCheckGate.RunAsync(http.RequestServices, CurrentUser.From(http), url, portal, http.RequestAborted) is not { } result)
+                var komga = http.Request.Cookies[PortalMenu.KomgaCookie];
+                if (await FrameCheckGate.RunAsync(http.RequestServices, CurrentUser.From(http), body.Url, portal, komga, http.RequestAborted) is not { } result)
                 {
                     return Results.Json(new { message = FrameCheckGate.LimitMessage }, statusCode: StatusCodes.Status429TooManyRequests);
                 }
