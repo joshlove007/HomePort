@@ -1,0 +1,99 @@
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Oidc;
+
+/// <summary>HomePort whose OIDC calls go to a <see cref="FakeIdp"/>, with helpers to configure a provider and sign in.</summary>
+internal sealed class OidcTestApp : IDisposable
+{
+    private readonly HomePortFactory _root = new();
+
+    public OidcTestApp()
+    {
+        App = _root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddHttpClient<OidcHttp>().ConfigurePrimaryHttpMessageHandler(() => Idp)));
+        App.Services.GetRequiredService<SignInHooks>().OnSignedIn((signIn, _) =>
+        {
+            SignIns.Add(signIn);
+            return Task.CompletedTask;
+        });
+    }
+
+    public WebApplicationFactory<Program> App { get; }
+
+    public FakeIdp Idp { get; } = new();
+
+    public List<SignInEvent> SignIns { get; } = [];
+
+    public ListLoggerProvider Logs => _root.Logs;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>Enables OIDC with <paramref name="providerId"/> pointing at the fake provider, its client secret stored.</summary>
+    public async Task ConfigureAsync(string providerId = "keycloak", Action<OidcSettings>? global = null, Action<OidcProviderSettings>? provider = null)
+    {
+        var settings = new OidcSettings { Enabled = true };
+        var providerSettings = new OidcProviderSettings();
+        providerSettings.Enabled = true;
+        providerSettings.ClientId = FakeIdp.ClientId;
+        providerSettings.DiscoveryUrl = FakeIdp.DiscoveryUrl;
+        providerSettings.ClientAuth = OidcProviderSettings.AuthSecret;
+        provider?.Invoke(providerSettings);
+        global?.Invoke(settings);
+
+        await using var scope = App.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        await store.SaveAsync(OidcSettings.Section, settings, Ct);
+        await store.SaveAsync(OidcProviderSettings.SectionFor(providerId), providerSettings, Ct);
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(OidcProviderSettings.SecretName(providerId), FakeIdp.ClientSecret, Ct);
+    }
+
+    public HttpClient Client() => App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+    /// <summary>The whole round trip: authorize, the person approves at the provider, the callback.</summary>
+    public async Task<HttpResponseMessage> SignInAsync(HttpClient client, string providerId = "keycloak")
+    {
+        var authorizeUrl = await StartAsync(client, providerId);
+        var code = Idp.Approve(authorizeUrl);
+        var state = QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
+        return await client.GetAsync(new Uri($"/api/v2/oidc/{providerId}/callback?code={code}&state={state}", UriKind.Relative), Ct);
+    }
+
+    public static async Task<Uri> StartAsync(HttpClient client, string providerId = "keycloak")
+    {
+        using var start = await client.GetAsync(new Uri($"/api/v2/oidc/{providerId}/authorize", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
+        return start.Headers.Location!;
+    }
+
+    public async Task<User> AddUserAsync(string username, int groupId, string? email = null, Action<User>? change = null)
+    {
+        var user = new User { Username = username, Email = email, GroupId = groupId, Created = DateTime.UtcNow };
+        change?.Invoke(user);
+        await WithDbAsync(async db =>
+        {
+            db.Users.Add(user);
+            await db.SaveChangesAsync(Ct);
+            return user;
+        });
+        return user;
+    }
+
+    public async Task<T> WithDbAsync<T>(Func<HomePortDb, Task<T>> work)
+    {
+        await using var scope = App.Services.CreateAsyncScope();
+        return await work(scope.ServiceProvider.GetRequiredService<HomePortDb>());
+    }
+
+    public void Dispose()
+    {
+        _root.Dispose();
+        Idp.DisposeKey();
+    }
+}
