@@ -1,5 +1,42 @@
-@* The Bookmarks tab's content. Placeholder until the bookmarks feature fills it in. *@
-<section class="hp-card hp-internal-page">
-    <h2>Bookmarks</h2>
-    <p class="hp-muted">Bookmarks will appear here.</p>
+@using HomePort.Web.Bookmarks
+@* The Bookmarks tab's content: the bookmarks the caller may see, by category (the shell already checked the tab). *@
+<link rel="stylesheet" href="@Assets["css/bookmarks.css"]" />
+<section class="hp-bookmarks-page" aria-label="Bookmarks">
+    @if (!_enabled)
+    {
+        <div class="hp-card">
+            <h2>Bookmarks</h2>
+            <p class="hp-muted">Bookmarks are switched off.</p>
+        </div>
+    }
+    else if (_sections.Count == 0)
+    {
+        <div class="hp-card">
+            <h2>Bookmarks</h2>
+            <p class="hp-muted">No bookmarks to show yet.</p>
+        </div>
+    }
+    else
+    {
+        <BookmarkList Sections="_sections" />
+    }
 </section>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private bool _enabled;
+    private IReadOnlyList<BookmarkSection> _sections = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var services = HttpContext.RequestServices;
+        var settings = await BookmarksSettings.ReadAsync(services.GetRequiredService<SettingsStore>(), HttpContext.RequestAborted);
+        _enabled = settings.PluginEnabled;
+        if (_enabled)
+        {
+            _sections = await BookmarkPage.LoadAsync(services.GetRequiredService<HomePortDb>(), CurrentUser.From(HttpContext).GroupId, HttpContext.RequestAborted);
+        }
+    }
+}
