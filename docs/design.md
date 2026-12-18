@@ -1,9 +1,10 @@
 # HomePort design proposal
 
-Status: **proposal, waiting for Josh's review.** Nothing beyond the scaffold is built yet.
+Status: **proposal, waiting for Josh's final review.** Nothing beyond the scaffold is built yet.
 
-HomePort is an original homelab portal in C#: tabs, a homepage with widgets, users and groups, single sign-on and a
-forward-auth gate. It is compatible with Organizr where that matters (importing an existing install, the forward-auth
+HomePort is an original homepage portal in C#: tabs, a homepage with widgets, users and groups, single sign-on and a
+forward-auth gate. It's for anyone who wants their web apps in one place (a home server, a family, a small business,
+a team), not only homelabs. It is compatible with Organizr where that matters (importing an existing install, the forward-auth
 endpoint and the endpoints the Jellyfin SSO plugin calls) and otherwise free to do things its own way. It is built from
 the behavior spec in [`docs/spec/`](spec) under the clean-room rules in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
@@ -83,15 +84,37 @@ Four source projects is the most it should need. A feature that is only a page a
   `auth_request`): reads `X-Forwarded-Host`/`-Uri`, returns `Remote-User`, `Remote-Email`, `Remote-Groups` headers,
   and a redirect to the sign-in page with a return URL.
 - **Built-in gate (replaces `organizr-gate`):** DSM's reverse proxy can't call an auth endpoint, which is why the nginx
-  container exists. HomePort can do that job itself with Microsoft's YARP reverse-proxy library: a table of
+  container exists. HomePort can optionally do that job itself with Microsoft's YARP reverse-proxy library: a table of
   host → backend, mode (`gate`, `lan`, `paths`) and minimum group, edited in the admin UI, with a trusted-networks LAN
   bypass. DSM then forwards those hosts to HomePort instead of nginx. Same behavior as `gate_conf.py`, one less
   container.
 
+**Why YARP over nginx for the gate** (nginx stays fully supported through the forward-auth endpoints):
+
+| | nginx + `auth_request` | Built-in gate (YARP) |
+| --- | --- | --- |
+| Auth check | An extra HTTP sub-request to the portal for every request, including every image and script | In-process: the session cookie is checked in memory, no extra hop |
+| Rules | A generated config file, a script and a reload | Edited in HomePort's admin UI with the same users and groups, applied instantly |
+| After sign-in | Redirect to the homepage, the original URL is lost | Returns you to the page you asked for |
+| Logging | nginx access log, separate from users | Audit log with the HomePort user name for every gated host |
+| Moving parts | One more container and config to secure and update | None extra |
+| Maturity and raw speed | Battle-tested, best for heavy static/streaming traffic | Microsoft-maintained and production-grade (WebSockets, streaming, uploads), but newer here |
+| If HomePort is down | Gated hosts are down too (the auth check fails) | Same |
+
+So the gate is about simplicity and security, not raw speed. It's built after the forward-auth endpoints, behind a
+setting, and the cutover from `organizr-gate` is a separate decision.
+
 ## UI
 
-- **Blazor (interactive server rendering) with MudBlazor**, sharing SHIP's theme, colors and fonts, so the two apps
-  look like siblings. Light and dark mode, mobile friendly.
+Blazor, with the render mode chosen per page:
+
+- **Everyday pages (sign-in, the tab shell, the homepage) are server-rendered** HTML with a little JavaScript, no live
+  connection. They load fast, work through any reverse proxy without WebSocket setup, survive restarts without a
+  "reconnecting" banner and scale to many users. Widgets refresh by fetching small JSON endpoints.
+- **Admin pages use interactive server rendering with MudBlazor** (rich forms, tables, drag and drop for ordering),
+  where a live connection is worth it and only admins pay for it.
+- Shared design tokens with SHIP (same blue to teal palette and fonts) so the projects feel related without being
+  identical. Light and dark mode, mobile friendly.
 - The portal shell is a sidebar of tabs grouped by category. Iframe tabs stay loaded when you switch away (shown and
   hidden by a few lines of JavaScript) so apps don't reload. New-window tabs open in a new window, the homepage tab
   shows widgets.
@@ -101,7 +124,7 @@ Four source projects is the most it should need. A feature that is only a page a
 - Icons: MudBlazor's Material icons (Apache-2.0) and app logos from
   [homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons) (Apache-2.0), plus uploads. The app
   logos remain trademarks of their owners. Nothing from Organizr.
-- Like SHIP, it needs WebSockets passed through the reverse proxy.
+- Only the admin pages need WebSockets through the reverse proxy.
 
 ## Organizr importer
 
@@ -144,9 +167,9 @@ Four source projects is the most it should need. A feature that is only a page a
 5. **Everything else** in batches: remaining API routes, the other homepage integrations and plugins, until it's 1:1.
 6. **SHIP** as the identity provider.
 
-## Open questions
+## Decisions
 
-- Blazor interactive server (like SHIP) is the default. It means a live connection per open browser, which is fine
-  for a homelab. OK?
-- Built-in YARP gate to retire `organizr-gate`: wanted, or keep nginx and only offer the forward-auth endpoints?
-- OK to run a separate throwaway Organizr container for parity tests?
+- UI: per-page render modes as above (Josh: "pick whatever is best").
+- Parity tests may run a separate throwaway Organizr container (approved).
+- Built-in gate: optional, after the forward-auth endpoints; cutover from `organizr-gate` decided later.
+- Product wording: "Homepage Portal", not "Homelab Portal".
