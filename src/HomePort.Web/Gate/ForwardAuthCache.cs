@@ -46,8 +46,11 @@ internal sealed class ForwardAuthCache(TimeProvider time)
         return false;
     }
 
-    /// <summary>Remembers <paramref name="identity"/>, read from the database under <paramref name="generation"/> (taken before the read).</summary>
-    public void Add(string key, ForwardAuthIdentity identity, long generation)
+    /// <summary>
+    /// Remembers <paramref name="identity"/>, read from the database under <paramref name="generation"/> (taken before the
+    /// read), for <see cref="Lifetime"/> or until <paramref name="notAfter"/> (the session's or cookie's expiry) if sooner.
+    /// </summary>
+    public void Add(string key, ForwardAuthIdentity identity, long generation, DateTimeOffset notAfter)
     {
         if (_entries.Count >= MaxEntries)
         {
@@ -55,8 +58,10 @@ internal sealed class ForwardAuthCache(TimeProvider time)
             _entries.Clear();
         }
 
-        _entries[key] = new Entry(time.GetUtcNow() + Lifetime, generation, identity);
+        var expires = time.GetUtcNow() + Lifetime;
+        _entries[key] = new Entry(notAfter < expires ? notAfter : expires, generation, identity);
     }
+
     /// <summary>The compat cookie's name (<c>organizr_token_&lt;uuid&gt;</c>), read from the settings at most every <see cref="Lifetime"/>.</summary>
     public async Task<string> CookieNameAsync(Func<Task<string>> read)
     {

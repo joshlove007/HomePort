@@ -617,14 +617,93 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     }
 
     [Fact]
-    public async Task Traefik_mode_answers_an_empty_401_with_a_location()
+    public async Task Traefik_mode_sends_people_to_the_sign_in_page_and_back()
     {
+        const string page = "https://sonarr.example.com/x?y=1";
+        var user = await AddUserAsync("traefik", GroupLevels.User, password: "Correct-horse-1");
         using var response = await SendAsync("/api/v2/auth/0", from: Proxy, headers:
             [("X-Forwarded-Server", "traefik"), ("X-Forwarded-Proto", "https"), ("X-Forwarded-Host", ForwardAuthFixture.ProtectedHost), ("X-Forwarded-Uri", "/x?y=1")]);
+        var location = response.Headers.Location;
+
+        using var browser = Factory.AnonymousClient();
+        using var signedIn = await SigninFixture.PostSignInPageAsync(browser, SigninFixture.NewIp(), location!.Query, "signin", ("Username", user.Username), ("Password", "Correct-horse-1"));
+        using var landing = await browser.GetAsync(signedIn.Headers.Location, Cancel);
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Empty(await response.Content.ReadAsStringAsync(Cancel));
-        Assert.Equal($"{ForwardAuthFixture.PublicUrl}/?return={Uri.EscapeDataString("https://sonarr.example.com/x?y=1")}", response.Headers.Location?.OriginalString);
+        Assert.Equal($"{ForwardAuthFixture.PublicUrl}/signin?rd={Uri.EscapeDataString(page)}", location.OriginalString);
+        Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        Assert.Equal($"/signin/continue?rd={Uri.EscapeDataString(page)}", signedIn.Headers.Location?.PathAndQuery);
+        Assert.Contains($"url={page}", await landing.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_configured_portal_url_gets_return_before_its_fragment()
+    {
+        await SaveRedirectUrlAsync("https://portal.example.com/login?a=1#top");
+        try
+        {
+            using var response = await SendAsync("/api/v2/auth/0", from: Proxy, headers:
+                [("X-Forwarded-Server", "traefik"), ("X-Forwarded-Proto", "https"), ("X-Forwarded-Host", ForwardAuthFixture.ProtectedHost), ("X-Forwarded-Uri", "/x?y=1")]);
+            var location = response.Headers.Location!;
+            var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(location.Query);
+
+            Assert.Equal("https://portal.example.com/login", location.GetLeftPart(UriPartial.Path));
+            Assert.Equal("#top", location.Fragment);
+            Assert.Equal("1", query["a"].ToString());
+            Assert.Equal("https://sonarr.example.com/x?y=1", query["return"].ToString());
+        }
+        finally
+        {
+            await SaveRedirectUrlAsync(null);
+        }
+    }
+
+    private Task<bool> SaveRedirectUrlAsync(string? url) =>
+        WithScopeAsync(async s =>
+        {
+            var settings = s.GetRequiredService<SettingsStore>();
+            var redirect = await settings.GetAsync<ForwardAuthRedirectSettings>(ForwardAuthRedirectSettings.Section, Cancel);
+            redirect.ForwardAuthRedirectUrl = url;
+            await settings.SaveAsync(ForwardAuthRedirectSettings.Section, redirect, Cancel);
+            return true;
+        });
+
+    [Fact]
+    public async Task A_cached_session_ends_with_the_session()
+    {
+        var user = await AddUserAsync("ending", GroupLevels.User);
+        var cookie = await SessionCookieAsync(user);
+        var ends = fixture.Clock.GetUtcNow().UtcDateTime.AddSeconds(2);
+        // Straight in the database, so only the entry's own cap can end it before the cache lifetime.
+        await Factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Expires, ends), Cancel));
+
+        using var before = await SendAsync("/auth/check?group=4", cookie);
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+        using var after = await SendAsync("/auth/check?group=4", cookie);
+
+        Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_cached_organizr_cookie_ends_with_its_token()
+    {
+        var user = await AddUserAsync("token-ending", GroupLevels.User, password: "Correct-horse-1");
+        using var login = await SigninFixture.CompatLoginAsync(Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", user.Username), ("password", "Correct-horse-1"));
+        var (name, token) = SigninFixture.FindCookie(login, CompatKeys.CookiePrefix) ?? throw new InvalidOperationException("No compat cookie");
+        var tokenExpires = await Factory.QueryAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Expires).SingleAsync(Cancel));
+        // The session outlives the token, so only the token's exp can end the cached answer.
+        await Factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Expires, tokenExpires.AddDays(30)), Cancel));
+        fixture.Clock.Advance(tokenExpires - fixture.Clock.GetUtcNow().UtcDateTime - TimeSpan.FromSeconds(2));
+
+        using var before = await SendAsync("/api/v2/auth/4", $"{name}={token}");
+        fixture.Clock.Advance(TimeSpan.FromSeconds(3));
+        using var after = await SendAsync("/api/v2/auth/4", $"{name}={token}");
+
+        Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
+        Assert.Equal("Guest", (await EnvelopeAsync(after)).GetProperty("data").GetProperty("user").GetString());
     }
 
     [Fact]
@@ -825,11 +904,24 @@ public sealed class ForwardAuthUnitTests
 {
     [Theory]
     [InlineData("alice", "alice")]
+    [InlineData("alice@example.com", "alice@example.com")]
+    [InlineData("Organizr API", "Organizr API")]
     [InlineData("jos\u00e9", "jos%C3%A9")]
-    [InlineData("evil\r\nSet-Cookie: x=1", "evilSet-Cookie: x=1")]
+    [InlineData("jos%C3%A9", "jos%25C3%25A9")]
+    [InlineData("ad\r\nmin", "ad%0D%0Amin")]
+    [InlineData("evil\r\nSet-Cookie: x=1", "evil%0D%0ASet-Cookie: x=1")]
+    [InlineData(" admin ", "%20admin%20")]
     [InlineData(null, "")]
     public void Header_values_are_always_sendable(string? value, string expected) =>
         Assert.Equal(expected, ForwardAuthEndpoints.HeaderValue(value));
+
+    [Theory]
+    [InlineData("jos\u00e9", "jos%C3%A9")]
+    [InlineData("ad\r\nmin", "admin")]
+    [InlineData(" admin", "admin")]
+    [InlineData("a\tb", "ab")]
+    public void Different_names_never_get_the_same_header(string first, string second) =>
+        Assert.NotEqual(ForwardAuthEndpoints.HeaderValue(first), ForwardAuthEndpoints.HeaderValue(second));
 
     [Fact]
     public void Protected_hosts_are_host_names_or_wildcards_and_list_names_are_plain_host_names()
@@ -909,26 +1001,33 @@ public sealed class ForwardAuthUnitTests
     }
 
     [Fact]
-    public void The_cache_forgets_after_its_lifetime_or_an_access_change_and_never_grows_past_its_cap()
+    public void The_cache_forgets_after_its_lifetime_the_sessions_end_or_an_access_change_and_never_grows_past_its_cap()
     {
         var clock = new ManualClock(DateTimeOffset.UtcNow);
         var cache = new ForwardAuthCache(clock);
         var identity = new ForwardAuthIdentity(1, "alice", null, GroupLevels.User, "User");
+        var never = DateTimeOffset.MaxValue;
 
-        cache.Add("a", identity, generation: 7);
+        cache.Add("a", identity, generation: 7, never);
         var hit = cache.TryGet("a", 7, out var found);
         var newerGeneration = cache.TryGet("a", 8, out _);
-        cache.Add("b", identity, generation: 7);
+        cache.Add("b", identity, generation: 7, never);
+        cache.Add("c", identity, generation: 7, clock.GetUtcNow() + TimeSpan.FromSeconds(1));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var afterSessionEnd = cache.TryGet("c", 7, out _);
+        var beforeLifetime = cache.TryGet("b", 7, out _);
         clock.Advance(ForwardAuthCache.Lifetime);
         var afterLifetime = cache.TryGet("b", 7, out _);
         for (var i = 0; i <= ForwardAuthCache.MaxEntries; i++)
         {
-            cache.Add($"k{i}", identity, generation: 7);
+            cache.Add($"k{i}", identity, generation: 7, never);
         }
 
         Assert.True(hit);
         Assert.Same(identity, found);
         Assert.False(newerGeneration);
+        Assert.False(afterSessionEnd);
+        Assert.True(beforeLifetime);
         Assert.False(afterLifetime);
         Assert.True(cache.Count <= ForwardAuthCache.MaxEntries);
     }

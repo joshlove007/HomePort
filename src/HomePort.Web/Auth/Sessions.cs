@@ -100,10 +100,10 @@ internal static class Sessions
 
         return row is null || row.Revoked || row.Expires <= now || row.Locked || row.Disabled
             ? null
-            : new ActiveSession(row.UserId, row.Username, row.GroupId, row.LastSeen);
+            : new ActiveSession(row.UserId, row.Username, row.GroupId, row.LastSeen, row.Expires);
     }
 
-    internal sealed record ActiveSession(int UserId, string Username, int GroupId, DateTime LastSeen);
+    internal sealed record ActiveSession(int UserId, string Username, int GroupId, DateTime LastSeen, DateTime Expires);
 
     internal static ClaimsPrincipal CreatePrincipal(int userId, string username, int groupId, string sessionId) =>
         new(new ClaimsIdentity(

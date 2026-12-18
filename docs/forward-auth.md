@@ -139,7 +139,10 @@ The Organizr forward-auth endpoint as docs/spec/api/auth.md describes it, so an 
 - The caller is the HomePort session cookie, else `organizr_token_<uuid>`, else the install API key (`Token` header or
   `apikey` query, as `Organizr API` at level 0), else a guest.
 - Allowed: `200` with Organizr's JSON envelope and `X-Organizr-User`, `X-Organizr-Email`, `X-Organizr-Group` (plus
-  `Remote-User`, `Remote-Email`, `Remote-Groups` for signed-in people). Anything else: `401`.
+  `Remote-User`, `Remote-Email`, `Remote-Groups` for signed-in people). Anything else: `401`. Header values keep visible
+  ASCII and inner spaces as they are; `%`, control characters, non-ASCII letters and leading or trailing spaces are
+  percent-encoded as UTF-8 (`josé` becomes `jos%C3%A9`, a literal `jos%C3%A9` becomes `jos%25C3%25A9`), so two
+  different names never produce the same header.
 - Allow and deny lists: `{type}` is `whitelist`/`white`/`w`/`wl`/`allow` or `blacklist`/`black`/`b`/`bl`/`deny`,
   `{ips}` a comma list; `?whitelist=` and `?blacklist=` work on every form. Every entry counts (none are dropped from a
   long list) and is matched exactly against the client address. A host name in a list is only looked up (A records) when an admin listed it under *Host names the lists
@@ -152,7 +155,10 @@ The Organizr forward-auth endpoint as docs/spec/api/auth.md describes it, so an 
   3 seconds ran out), a deny list treats it as listed and an allow list as not listed, so a failing
   lookup denies rather than lets anyone through.
 - "Traefik mode" (Admin > Settings > Forward auth, imported from Organizr's `traefikAuthEnable`, or a request header
-  `X-Forwarded-Server: traefik` from a trusted proxy): a denial is an empty `401` with `Location: <portal>?return=<original URL>`.
+  `X-Forwarded-Server: traefik` from a trusted proxy): a denial is an empty `401` with a `Location`. With a portal URL
+  set there it is `<portal URL>?return=<original URL>` as in Organizr (added before any `#fragment`); without one it is
+  HomePort's sign-in page, `<HomePort>/signin?rd=<original URL>`, which brings people back after signing in. The original
+  URL comes from a trusted proxy's forwarded headers and is only included for protected hosts.
 
 ### Josh's organizr-gate
 
@@ -172,7 +178,7 @@ to its config:
 
 A proxy asks about every request a browser makes, images and scripts included, so the checks skip HomePort's usual
 per-request session handling and keep each valid session in memory for **5 seconds** (at most 10,000 at a time; the
-list is cleared when full). A typical check is a cookie decryption and a dictionary lookup. Signing out, revoking
+list is cleared when full), and never past the end of that session or of the cookie that named it. A typical check is a cookie decryption and a dictionary lookup. Signing out, revoking
 sessions, locking, disabling or deleting an account, or changing someone's group or security stamp in HomePort drops
 what the cache holds, so forward auth sees it at once. Only a change made directly in the database waits up to 5
 seconds.

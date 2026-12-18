@@ -72,7 +72,7 @@ internal static class ForwardAuthCaller
         }
 
         var identity = await LoadAsync(db, active, cancellationToken);
-        cache.Add(key, identity, generation);
+        cache.Add(key, identity, generation, Earliest(SessionEnd(active), ticket.Properties.ExpiresUtc));
         return identity;
     }
 
@@ -102,15 +102,21 @@ internal static class ForwardAuthCaller
         }
 
         var check = await CompatSession.CheckAsync(http, token, cancellationToken);
-        if (check is not { State: CompatSession.TokenState.Valid, Session: { } active })
+        if (check is not { State: CompatSession.TokenState.Valid, Session: { } active, Claims: { } claims })
         {
             return ForwardAuthIdentity.Guest with { StaleCookie = true };
         }
 
         var identity = await LoadAsync(http.RequestServices.GetRequiredService<HomePortDb>(), active, cancellationToken);
-        cache.Add(key, identity, generation);
+        cache.Add(key, identity, generation, Earliest(SessionEnd(active), claims.Expires));
         return identity;
     }
+
+    // A cached answer never outlives the session or the cookie's own expiry.
+    private static DateTimeOffset SessionEnd(Sessions.ActiveSession active) => new(DateTime.SpecifyKind(active.Expires, DateTimeKind.Utc));
+
+    private static DateTimeOffset Earliest(DateTimeOffset session, DateTimeOffset? cookie) =>
+        cookie is { } value && value < session ? value : session;
 
     private static async Task<ForwardAuthIdentity> LoadAsync(HomePortDb db, Sessions.ActiveSession active, CancellationToken cancellationToken)
     {

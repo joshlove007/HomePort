@@ -1,7 +1,9 @@
 using System.Collections.Frozen;
 using System.Globalization;
+using System.Text;
 using HomePort.Data;
 using HomePort.Web.Compat;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Gate;
@@ -101,16 +103,14 @@ internal static class ForwardAuthEndpoints
         // The header only counts from a trusted proxy; anyone else could ask for a redirect answer.
         if (redirect.ForwardAuthRedirect || (Hosting.TrustedProxy.IsDirectPeer(http) && http.Request.Headers["X-Forwarded-Server"].ToString() == "traefik"))
         {
-            // Organizr's "Traefik mode": an empty 401 whose Location points at the portal, with the page asked for.
-            var target = Uri.TryCreate(redirect.ForwardAuthRedirectUrl?.Trim(), UriKind.Absolute, out var configured) && configured.Scheme is "http" or "https"
-                ? configured.AbsoluteUri
-                : SignInLinks.PortalBase(http) + "/";
-            if (await SignInLinks.ReturnUrlAsync(http, null, cancellationToken) is { } returnUrl)
-            {
-                target += (target.Contains('?', StringComparison.Ordinal) ? "&" : "?") + "return=" + Uri.EscapeDataString(returnUrl);
-            }
-
-            http.Response.Headers.Location = target;
+            // Organizr's "Traefik mode": an empty 401 whose Location points at the portal, with the page asked for. A
+            // configured portal URL gets Organizr's ?return= (inserted before any #fragment); HomePort's own address gets
+            // its sign-in page with ?rd=, which is what HomePort reads (the same validated return URL either way).
+            var returnUrl = await SignInLinks.ReturnUrlAsync(http, null, cancellationToken);
+            http.Response.Headers.Location =
+                Uri.TryCreate(redirect.ForwardAuthRedirectUrl?.Trim(), UriKind.Absolute, out var configured) && configured.Scheme is "http" or "https"
+                    ? returnUrl is null ? configured.AbsoluteUri : QueryHelpers.AddQueryString(configured.AbsoluteUri, "return", returnUrl)
+                    : SignInLinks.SignInUrl(http, returnUrl);
             return Results.StatusCode(StatusCodes.Status401Unauthorized);
         }
 
@@ -204,12 +204,29 @@ internal static class ForwardAuthEndpoints
     }
 
     /// <summary>
-    /// A value safe for a response header: control characters dropped, and percent-encoded (RFC 3986) when it has
-    /// anything outside printable ASCII, which servers refuse to send as is.
+    /// A value safe for a response header that never maps two names to the same header: visible ASCII and inner spaces
+    /// are kept as they are (<c>Organizr API</c>, <c>Power User</c>), and every other byte of the UTF-8 text (control
+    /// characters, anything non-ASCII, a leading or trailing space, which HTTP would trim) and <c>%</c> itself are
+    /// percent-encoded. So <c>josé</c> (<c>jos%C3%A9</c>) and <c>jos%C3%A9</c> (<c>jos%25C3%25A9</c>) stay apart.
     /// </summary>
     internal static string HeaderValue(string? value)
     {
-        var text = new string((value ?? string.Empty).Where(c => !char.IsControl(c)).ToArray());
-        return text.All(c => c is >= ' ' and <= '~') ? text : Uri.EscapeDataString(text);
+        var bytes = Encoding.UTF8.GetBytes(value ?? string.Empty);
+        var text = new StringBuilder();
+        for (var i = 0; i < bytes.Length; i++)
+        {
+            var b = bytes[i];
+            var keep = (b is > (byte)' ' and < 0x7F && b != (byte)'%') || (b == (byte)' ' && i > 0 && i < bytes.Length - 1);
+            if (keep)
+            {
+                text.Append((char)b);
+            }
+            else
+            {
+                text.Append('%').Append(b.ToString("X2", CultureInfo.InvariantCulture));
+            }
+        }
+
+        return text.ToString();
     }
 }
