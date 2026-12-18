@@ -88,6 +88,10 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     private const string Proxy = "127.0.0.1";
     private const string ClientIp = "10.20.30.40";
 
+    // HomePort's public URL is https here, so the gate's cookies carry the __Host- prefix.
+    private const string HostCookie = GateHandshake.SecurePrefix + GateHandshake.HostCookie;
+    private const string StateCookie = GateHandshake.SecurePrefix + GateHandshake.StateCookie;
+
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     private HomePortFactory Factory => fixture.Factory;
@@ -102,8 +106,9 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
 
         using var response = await SendAsync("sonarr.example.com", "/calendar?week=2",
             $"{session}; app_session=keep-me; {compatName}=x; jellyfin_credentials=y; {antiforgery}=a; connect.sid=z; mpt=p; " +
-            $"{GateHandshake.HostCookie}=h; {GateHandshake.StateCookie}=s; homeport_theme=dark",
-            headers: [("Remote-User", "evil"), ("Remote-Groups", "Admin"), ("X-HomePort-User", "evil"), ("X-Forwarded-User", "evil"), ("X-Real-IP", "1.2.3.4"), ("Forwarded", "for=1.2.3.4")]);
+            $"{GateHandshake.HostCookie}=h; {GateHandshake.StateCookie}=s; {HostCookie}=h; {StateCookie}=s; homeport_theme=dark",
+            headers: [("Remote-User", "evil"), ("Remote-Groups", "Admin"), ("X-HomePort-User", "evil"), ("X-Forwarded-User", "evil"), ("X-Real-IP", "1.2.3.4"), ("Forwarded", "for=1.2.3.4"),
+                ("Remote_User", "evil"), ("X_Forwarded_User", "evil"), ("HTTP_REMOTE_USER", "evil"), ("App_Header", "x"), ("App-Header", "kept")]);
         var echo = await EchoAsync(response);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -116,6 +121,8 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         Assert.Null(EchoHeader(echo, "x-homeport-user"));
         Assert.Null(EchoHeader(echo, "x-forwarded-user"));
         Assert.Null(EchoHeader(echo, "forwarded"));
+        Assert.DoesNotContain(echo.GetProperty("headers").EnumerateObject(), header => header.Name.Contains('_', StringComparison.Ordinal));
+        Assert.Equal("kept", EchoHeader(echo, "app-header"));
         Assert.Equal(ClientIp, EchoHeader(echo, "x-real-ip"));
         Assert.Equal(ClientIp, EchoHeader(echo, "x-forwarded-for"));
         Assert.Equal("https", EchoHeader(echo, "x-forwarded-proto"));
@@ -276,7 +283,7 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         var session = await SessionCookieAsync(await AddUserAsync("sso", GroupLevels.User));
         var compatName = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetCookieNameAsync(Cancel));
 
-        using var sso = await SendAsync("sso.example.com", "/", $"{session}; {compatName}=c; jellyfin_credentials=y; {GateHandshake.HostCookie}=z");
+        using var sso = await SendAsync("sso.example.com", "/", $"{session}; {compatName}=c; jellyfin_credentials=y; {HostCookie}=z");
         using var rewritten = await SendAsync("rewrite.example.com", "/", session);
 
         Assert.Equal($"{compatName}=c; jellyfin_credentials=y", EchoHeader(await EchoAsync(sso), "cookie"));
@@ -304,23 +311,26 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         // The portal's shared cookie isn't enough for a host-only app.
         using var start = await SendAsync("iso.example.com", "/calendar?week=2", session, html: true);
         var handshake = start.Headers.Location!;
-        var state = SetCookie(start, GateHandshake.StateCookie);
+        var state = SetCookie(start, StateCookie);
         using var issued = await SendRawAsync(handshake.PathAndQuery, session);
         var callback = issued.Headers.Location!;
-        using var redeemed = await SendAsync("iso.example.com", callback.PathAndQuery, $"{GateHandshake.StateCookie}={state}");
-        var hostCookie = SetCookie(redeemed, GateHandshake.HostCookie);
-        using var inside = await SendAsync("iso.example.com", "/calendar?week=2", $"{GateHandshake.HostCookie}={hostCookie}");
-        using var otherApp = await SendAsync("iso2.example.com", "/", $"{GateHandshake.HostCookie}={hostCookie}");
+        using var redeemed = await SendAsync("iso.example.com", callback.PathAndQuery, $"{StateCookie}={state}");
+        var hostCookie = SetCookie(redeemed, HostCookie);
+        using var inside = await SendAsync("iso.example.com", "/calendar?week=2", $"{HostCookie}={hostCookie}");
+        using var otherApp = await SendAsync("iso2.example.com", "/", $"{HostCookie}={hostCookie}");
+        // A sibling subdomain can set a Domain cookie under the plain name, never under __Host-; the plain name means nothing here.
+        using var planted = await SendAsync("iso.example.com", "/", $"{GateHandshake.HostCookie}={hostCookie}");
 
         Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
         Assert.Equal($"{GateFixture.PublicUrl}{GateHandshake.PortalPath}", handshake.GetLeftPart(UriPartial.Path));
-        Assert.Equal("/.homeport/", CookieAttribute(start, GateHandshake.StateCookie, "path"));
+        Assert.Equal("/", CookieAttribute(start, StateCookie, "path"));
+        Assert.NotNull(CookieAttribute(start, StateCookie, "secure"));
         Assert.Equal(HttpStatusCode.Redirect, issued.StatusCode);
         Assert.Equal($"https://iso.example.com{GateMiddleware.HandshakePath}", callback.GetLeftPart(UriPartial.Path));
         Assert.DoesNotContain(await SessionIdAsync(user), callback.OriginalString, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Redirect, redeemed.StatusCode);
         Assert.Equal("/calendar?week=2", redeemed.Headers.Location?.OriginalString);
-        var setCookie = Assert.Single(SigninFixture.SetCookies(redeemed), c => c.StartsWith(GateHandshake.HostCookie + "=", StringComparison.Ordinal));
+        var setCookie = Assert.Single(SigninFixture.SetCookies(redeemed), c => c.StartsWith(HostCookie + "=", StringComparison.Ordinal));
         Assert.Contains("httponly", setCookie, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("secure", setCookie, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("samesite=lax", setCookie, StringComparison.OrdinalIgnoreCase);
@@ -329,10 +339,11 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         Assert.Equal(user.Username, EchoHeader(await EchoAsync(inside), "remote-user"));
         Assert.Null(EchoHeader(await EchoAsync(inside), "cookie"));
         Assert.Equal(HttpStatusCode.Unauthorized, otherApp.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, planted.StatusCode);
 
         // The host cookie ends with the session.
         await WithScopeAsync(s => HomePort.Web.Users.UserRules.RevokeSessionsAsync(s.GetRequiredService<HomePortDb>(), user.Id, fixture.Clock.GetUtcNow().UtcDateTime, Cancel));
-        using var afterRevoke = await SendAsync("iso.example.com", "/", $"{GateHandshake.HostCookie}={hostCookie}");
+        using var afterRevoke = await SendAsync("iso.example.com", "/", $"{HostCookie}={hostCookie}");
         Assert.Equal(HttpStatusCode.Unauthorized, afterRevoke.StatusCode);
     }
 
@@ -343,6 +354,7 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
 
         var (code, state) = await NewCodeAsync(session);
         using var wrongState = await RedeemAsync("iso.example.com", code, "not-the-state");
+        using var plantedState = await SendAsync("iso.example.com", $"{GateMiddleware.HandshakePath}?code={Uri.EscapeDataString(code)}&rd=/", $"{GateHandshake.StateCookie}={state}");
         using var otherHost = await RedeemAsync("iso2.example.com", code, state);
         using var first = await RedeemAsync("iso.example.com", code, state);
         using var replay = await RedeemAsync("iso.example.com", code, state);
@@ -353,10 +365,11 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         using var notHostOnly = await RedeemAsync("sonarr.example.com", code, state);
 
         Assert.Equal(HttpStatusCode.BadRequest, wrongState.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, plantedState.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, otherHost.StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, replay.StatusCode);
-        Assert.Null(SigninFixture.FindCookie(replay, GateHandshake.HostCookie));
+        Assert.Null(SigninFixture.FindCookie(replay, HostCookie));
         Assert.Equal(HttpStatusCode.BadRequest, expired.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, garbage.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, notHostOnly.StatusCode);
@@ -412,14 +425,14 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     private async Task<(string Code, string State)> NewCodeAsync(string session)
     {
         using var start = await SendAsync("iso.example.com", "/", html: true);
-        var state = SetCookie(start, GateHandshake.StateCookie);
+        var state = SetCookie(start, StateCookie);
         using var issued = await SendRawAsync(start.Headers.Location!.PathAndQuery, session);
         var code = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(issued.Headers.Location!.Query)["code"].ToString();
         return (code, state);
     }
 
     private Task<HttpResponseMessage> RedeemAsync(string host, string code, string state, string rd = "/") =>
-        SendAsync(host, $"{GateMiddleware.HandshakePath}?code={Uri.EscapeDataString(code)}&rd={Uri.EscapeDataString(rd)}", $"{GateHandshake.StateCookie}={state}");
+        SendAsync(host, $"{GateMiddleware.HandshakePath}?code={Uri.EscapeDataString(code)}&rd={Uri.EscapeDataString(rd)}", $"{StateCookie}={state}");
 
     private Task<string> SessionIdAsync(User user) =>
         WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.Where(x => x.UserId == user.Id).Select(x => x.Id).FirstAsync(Cancel));

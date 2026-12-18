@@ -57,6 +57,50 @@ public sealed class GateStandaloneTests
     }
 
     [Fact]
+    public async Task Uploads_larger_than_kestrels_default_limit_stream_through()
+    {
+        const long size = 40L * 1024 * 1024;
+        await using var backend = await GateBackend.StartAsync();
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        factory.UseKestrel(0);
+        factory.StartServer();
+        var user = await factory.AddUserAsync("up-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
+        await GateOnAsync(factory, new GatedApp { Host = "upload.example.com", BackendUrl = backend.Url, AllowLocalBackend = true });
+        var address = new Uri(factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
+        using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false }) { BaseAddress = address, Timeout = TimeSpan.FromMinutes(2) };
+        using var signIn = await http.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
+        var session = SigninFixture.SetCookies(signIn).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal));
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/upload", UriKind.Relative)) { Content = new ZeroContent(size) };
+        request.Headers.Add("X-Forwarded-Host", "upload.example.com");
+        request.Headers.Add("Cookie", session);
+        using var response = await http.SendAsync(request, Cancel);
+        var body = System.Text.Json.JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(size, body.GetProperty("bytes").GetInt64());
+    }
+
+    /// <summary>A request body of zeros written in chunks as it is sent, never held in memory, with no length up front.</summary>
+    private sealed class ZeroContent(long size) : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
+        {
+            var chunk = new byte[64 * 1024];
+            for (var sent = 0L; sent < size; sent += chunk.Length)
+            {
+                await stream.WriteAsync(chunk.AsMemory(0, (int)Math.Min(chunk.Length, size - sent)));
+            }
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    [Fact]
     public async Task The_gate_is_off_by_default_and_needs_a_public_url()
     {
         await using var backend = await GateBackend.StartAsync();
@@ -229,6 +273,29 @@ public sealed class GateRulesTests
     [InlineData("/settings/a", true)]
     public void Path_prefixes_match_whole_segments_and_anything_ambiguous_is_protected(string path, bool expected) =>
         Assert.Equal(expected, GateRules.IsProtectedPath(new PathString(path), ["/admin", "/settings/"]));
+
+    [Theory]
+    [InlineData("Remote_User", true)]
+    [InlineData("X_Forwarded_User", true)]
+    [InlineData("HTTP_REMOTE_USER", true)]
+    [InlineData("Some_App_Header", true)]
+    [InlineData("Remote-User", true)]
+    [InlineData("x-auth-request-email", true)]
+    [InlineData("X-Api-Key", false)]
+    [InlineData("Authorization", false)]
+    public void Identity_headers_and_any_name_with_an_underscore_never_reach_the_app(string name, bool dropped) =>
+        Assert.Equal(dropped, GateTransforms.IsDropped(name));
+
+    [Theory]
+    [InlineData("https://portal.example.com", "__Host-homeport_gate")]
+    [InlineData("http://portal.example.com", "homeport_gate")]
+    public void The_gates_cookies_use_the_host_prefix_when_homeport_is_https(string publicUrl, string expected)
+    {
+        var services = new ServiceCollection().AddSingleton(new HomePortOptions { PublicUrl = publicUrl }).BuildServiceProvider();
+        var http = new DefaultHttpContext { RequestServices = services };
+
+        Assert.Equal(expected, GateHandshake.CookieName(http, GateHandshake.HostCookie));
+    }
 
     [Fact]
     public void A_slash_prefix_protects_everything() =>

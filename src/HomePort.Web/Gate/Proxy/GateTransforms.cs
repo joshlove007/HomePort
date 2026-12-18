@@ -44,13 +44,23 @@ internal sealed class GateTransforms : ITransformProvider
         context.AddResponseTransform(TransformResponseAsync);
     }
 
+    /// <summary>
+    /// A request header the app never gets: an identity header (above), or any name with an underscore. CGI and WSGI turn
+    /// both <c>Remote-User</c> and <c>Remote_User</c> into <c>HTTP_REMOTE_USER</c>, so underscores would sneak a spoofed
+    /// identity past the hyphen names (nginx drops them by default for the same reason).
+    /// </summary>
+    internal static bool IsDropped(string name) =>
+        name.Contains('_', StringComparison.Ordinal) ||
+        DroppedHeaders.Contains(name) ||
+        IdentityHeaderPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+
     private static ValueTask TransformRequestAsync(RequestTransformContext context)
     {
         var http = context.HttpContext;
         var headers = context.ProxyRequest.Headers;
         foreach (var name in http.Request.Headers.Keys)
         {
-            if (DroppedHeaders.Contains(name) || IdentityHeaderPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+            if (IsDropped(name))
             {
                 headers.Remove(name);
             }
@@ -106,6 +116,7 @@ internal sealed class GateTransforms : ITransformProvider
             {
                 var name = pair.Split('=', 2)[0].Trim();
                 if (name is AuthSetup.CookieName or GateHandshake.HostCookie or GateHandshake.StateCookie ||
+                    name is GateHandshake.SecurePrefix + GateHandshake.HostCookie or GateHandshake.SecurePrefix + GateHandshake.StateCookie ||
                     name == antiforgeryCookie ||
                     (!passCompatCookie && name.StartsWith(CompatKeys.CookiePrefix, StringComparison.Ordinal)))
                 {

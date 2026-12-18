@@ -69,19 +69,21 @@ On the way to the app HomePort:
 
 - removes identity headers the browser sent (`Remote-*`, `X-Remote-*`, `X-HomePort-*`, `X-Organizr-*`,
   `X-Auth-Request-*`, `X-Forwarded-User`, `-Email`, `-Groups`, `-Preferred-Username`, `X-WebAuth-User`) and
-  `Forwarded`, `X-Real-IP`, `X-Original-*`;
+  `Forwarded`, `X-Real-IP`, `X-Original-*`, and every header whose name contains an underscore (as nginx does by
+  default: CGI and WSGI apps read `Remote_User` and `Remote-User` as the same `HTTP_REMOTE_USER`);
 - sets `Remote-User`, `Remote-Email` and `Remote-Groups` (the group's name) for an allowed, signed-in person, encoded as
   in [forward auth](forward-auth.md); guests let in by `lan` or `paths` get none;
 - sets `X-Forwarded-For` (the client), `-Proto`, `-Host` and `X-Real-IP`, replacing whatever came in;
 - drops HomePort's own credentials: the HomePort session cookie (`homeport_session`), the gate's handshake and
-  host cookies (`homeport_gate_state`, `homeport_gate`) and HomePort's antiforgery cookie, always; and the
+  host cookies (`__Host-homeport_gate_state`, `__Host-homeport_gate`, or the names without `__Host-`) and HomePort's antiforgery cookie, always; and the
   Organizr-compatible `organizr_token_<uuid>` unless the app has **Pass the Organizr cookie** on (for Organizr-era apps
   that read it). Every other cookie passes, including the SSO cookies HomePort sets so the apps can sign people in
   (`connect.sid` for Seerr, `jellyfin_credentials` for Jellyfin, `mpt` for Plex) and the apps' own cookies.
 
 On the way back, gated responses get `Cache-Control: private, no-cache` (unless the app said `no-store`), so a browser
 checks access again before reusing them; open `paths` pages keep the app's own caching. HomePort's own security
-headers are not added to the app's responses. WebSockets, streaming and large uploads pass through.
+headers are not added to the app's responses. WebSockets and streaming pass through, and request bodies have no size
+limit on gated hosts (Kestrel's usual 30 MB doesn't apply), so large uploads reach the app as they arrive.
 
 ## Host-only cookie
 
@@ -92,8 +94,12 @@ app's own cookie goes through a short handshake:
    the app's host.
 2. HomePort (signing the person in first if needed) issues a code that is good once, for 60 seconds, for this app,
    this session and that state, and redirects to `https://<app host>/.homeport/handshake?code=..&rd=<path>`.
-3. The gate redeems the code (only one request can), checks the state cookie, sets `homeport_gate` (`HttpOnly`,
+3. The gate redeems the code (only one request can), checks the state cookie, sets the host cookie (`HttpOnly`,
    `Secure`, `SameSite=Lax`, this host only, at most 8 hours and never past the session) and returns to the page.
+
+When HomePort's public URL is https, both cookies are named `__Host-homeport_gate_state` and `__Host-homeport_gate`
+(`Secure`, `Path=/`, no `Domain`). Browsers only accept a `__Host-` cookie from the host itself, so a page on a sibling
+subdomain can't plant one, and a cookie under the plain name is ignored. Only an http public URL uses the plain names.
 
 The cookie names the session, so signing out or revoking the session ends it too. Return URLs never leave the app's
 host. `/.homeport/` on a gated host belongs to the gate.

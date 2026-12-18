@@ -177,6 +177,8 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         RouteId = route.RouteId,
         ClusterId = route.RouteId,
         Order = RouteOrder,
+        // No limit: apps behind the gate take uploads of any size, streamed through (Kestrel's default stops at 30 MB).
+        MaxRequestBodySize = -1,
         Match = new RouteMatch { Hosts = [route.Host], Path = "/{**catch-all}" },
         Metadata = new Dictionary<string, string> { [AppIdMetadata] = route.Id.ToString(CultureInfo.InvariantCulture) },
         Transforms =

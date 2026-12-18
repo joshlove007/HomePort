@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Hosting;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 
@@ -19,6 +20,13 @@ internal static class GateHandshake
 {
     public const string HostCookie = "homeport_gate";
     public const string StateCookie = "homeport_gate_state";
+
+    /// <summary>
+    /// Browsers only accept a <c>__Host-</c> cookie from the host itself (Secure, Path=/, no Domain), so a page on a sibling
+    /// subdomain can't plant one. Used whenever HomePort's public URL is https; the plain names only over plain http.
+    /// </summary>
+    public const string SecurePrefix = "__Host-";
+
     public const string PortalPath = "/gate/handshake";
 
     public static readonly TimeSpan CodeLifetime = TimeSpan.FromSeconds(60);
@@ -36,14 +44,7 @@ internal static class GateHandshake
     public static string StartUrl(HttpContext http, GateRoute route, string? returnUrl)
     {
         var state = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
-        http.Response.Cookies.Append(StateCookie, state, new CookieOptions
-        {
-            Path = "/.homeport/",
-            HttpOnly = true,
-            Secure = http.Request.IsHttps,
-            SameSite = SameSiteMode.Lax,
-            MaxAge = StateLifetime,
-        });
+        http.Response.Cookies.Append(CookieName(http, StateCookie), state, Options(http, maxAge: StateLifetime));
 
         var url = $"{SignInLinks.PortalBase(http)}{PortalPath}?app={route.Id.ToString(CultureInfo.InvariantCulture)}&state={state}";
         return returnUrl is null ? url : $"{url}&rd={Uri.EscapeDataString(returnUrl)}";
@@ -108,7 +109,7 @@ internal static class GateHandshake
         var parts = Unprotect(http, CodePurpose, code)?.Split('|');
         if (parts is not [var nonce, var app, var state, var exp] ||
             app != route.Id.ToString(CultureInfo.InvariantCulture) ||
-            !http.Request.Cookies.TryGetValue(StateCookie, out var expectedState) || state != expectedState ||
+            !http.Request.Cookies.TryGetValue(CookieName(http, StateCookie), out var expectedState) || state != expectedState ||
             !long.TryParse(exp, NumberStyles.None, CultureInfo.InvariantCulture, out var expiresAt) || DateTimeOffset.FromUnixTimeSeconds(expiresAt) <= now)
         {
             await GatePages.HandshakeFailedAsync(http);
@@ -137,9 +138,8 @@ internal static class GateHandshake
         var cookieEnd = now + CookieLifetime < sessionEnd ? now + CookieLifetime : sessionEnd;
         var value = Protector(http, CookiePurpose).Protect(string.Join('|', route.Id.ToString(CultureInfo.InvariantCulture), sessionId,
             cookieEnd.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
-        var secure = http.Request.IsHttps;
-        http.Response.Cookies.Append(HostCookie, value, new CookieOptions { Path = "/", HttpOnly = true, Secure = secure, SameSite = SameSiteMode.Lax, Expires = cookieEnd });
-        http.Response.Cookies.Delete(StateCookie, new CookieOptions { Path = "/.homeport/", HttpOnly = true, Secure = secure, SameSite = SameSiteMode.Lax });
+        http.Response.Cookies.Append(CookieName(http, HostCookie), value, Options(http, expires: cookieEnd));
+        http.Response.Cookies.Delete(CookieName(http, StateCookie), Options(http));
         http.Response.Headers.CacheControl = "no-store";
         var rd = http.Request.Query["rd"].ToString();
         http.Response.Redirect(rd.Length <= 4000 && ReturnUrls.IsLocalPath(rd) ? rd : "/");
@@ -148,7 +148,7 @@ internal static class GateHandshake
     /// <summary>Who the host cookie names, if it's valid for this app and its session is still active; else a guest.</summary>
     public static async Task<ForwardAuthIdentity> ReadHostCookieAsync(HttpContext http, GateRoute route, CancellationToken cancellationToken)
     {
-        if (!http.Request.Cookies.TryGetValue(HostCookie, out var cookie) ||
+        if (!http.Request.Cookies.TryGetValue(CookieName(http, HostCookie), out var cookie) ||
             Unprotect(http, CookiePurpose, cookie)?.Split('|') is not [var app, var sessionId, var exp] ||
             app != route.Id.ToString(CultureInfo.InvariantCulture) ||
             !long.TryParse(exp, NumberStyles.None, CultureInfo.InvariantCulture, out var expiresAt))
@@ -171,6 +171,24 @@ internal static class GateHandshake
         ReturnUrls.IsLocalPath(uri.PathAndQuery)
             ? uri.PathAndQuery
             : "/";
+
+    /// <summary><paramref name="name"/> with the <c>__Host-</c> prefix when HomePort's public URL is https.</summary>
+    public static string CookieName(HttpContext http, string name) =>
+        UsesSecureNames(http) ? SecurePrefix + name : name;
+
+    private static bool UsesSecureNames(HttpContext http) =>
+        http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl?.Trim().StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true;
+
+    // Host-only (no Domain) and Path=/, as the __Host- prefix requires; Secure whenever the names are prefixed.
+    private static CookieOptions Options(HttpContext http, DateTimeOffset? expires = null, TimeSpan? maxAge = null) => new()
+    {
+        Path = "/",
+        HttpOnly = true,
+        Secure = UsesSecureNames(http) || http.Request.IsHttps,
+        SameSite = SameSiteMode.Lax,
+        Expires = expires,
+        MaxAge = maxAge,
+    };
 
     private static IDataProtector Protector(HttpContext http, string purpose) =>
         http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(purpose);

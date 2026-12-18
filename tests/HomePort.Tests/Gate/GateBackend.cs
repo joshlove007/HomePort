@@ -2,13 +2,15 @@ using System.Net.WebSockets;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 
 namespace HomePort.Tests.Gate;
 
 /// <summary>
 /// A stand-in app behind the gate: a real Kestrel server on a loopback port that answers every path with what it
-/// received (method, path, query, headers) as JSON, echoes WebSocket messages on <c>/ws</c>, and sets
+/// received (method, path, query, headers) as JSON, echoes WebSocket messages on <c>/ws</c>, counts the bytes posted to
+/// <c>/upload</c>, and sets
 /// <c>Cache-Control: public</c> unless the path is <c>/no-store</c>.
 /// </summary>
 public sealed class GateBackend : IAsyncDisposable
@@ -39,6 +41,12 @@ public sealed class GateBackend : IAsyncDisposable
                 return;
             }
 
+            if (context.Request.Path == "/upload")
+            {
+                await CountAsync(context);
+                return;
+            }
+
             context.Response.Headers.CacheControl = context.Request.Path == "/no-store" ? "no-store" : "public, max-age=600";
             await context.Response.WriteAsJsonAsync(new Dictionary<string, object?>
             {
@@ -50,6 +58,21 @@ public sealed class GateBackend : IAsyncDisposable
         });
         await app.StartAsync();
         return new GateBackend(app, app.Urls.First().TrimEnd('/') + "/");
+    }
+
+    /// <summary>Reads the whole body (no size limit of its own) and answers how many bytes arrived.</summary>
+    private static async Task CountAsync(HttpContext context)
+    {
+        context.Features.Get<IHttpMaxRequestBodySizeFeature>()!.MaxRequestBodySize = null;
+        var buffer = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = await context.Request.Body.ReadAsync(buffer, context.RequestAborted)) > 0)
+        {
+            total += read;
+        }
+
+        await context.Response.WriteAsJsonAsync(new Dictionary<string, object?> { ["bytes"] = total });
     }
 
     private static async Task EchoAsync(HttpContext context)
