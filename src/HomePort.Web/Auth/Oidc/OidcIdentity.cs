@@ -23,7 +23,8 @@ internal sealed record OidcIdentity(
             ?? throw new OidcSignInException(OidcErrors.NoUserInfo);
 
         var preferred = NonEmpty(claims, "preferred_username");
-        var email = (NonEmpty(claims, "email") ?? (preferred is not null && IsEmail(preferred) ? preferred : null))?.Trim();
+        var emailClaim = NonEmpty(claims, "email")?.Trim();
+        var email = emailClaim ?? (preferred is not null && IsEmail(preferred) ? preferred.Trim() : null);
 
         var trustedUsername = preset switch
         {
@@ -32,17 +33,18 @@ internal sealed record OidcIdentity(
             _ => provider.TrustUsernames ? preferred ?? NonEmpty(claims, "username") : null,
         };
 
-        // Entra's email or UPN is set by the tenant's own admins; everyone else has to say the address is verified.
+        // Entra's email or UPN is set by the tenant's own admins. Everyone else has to say the address is verified, and
+        // that only ever vouches for the email claim itself, never for a username that happens to look like an address.
         var emailVerified = claims.TryGetProperty("email_verified", out var verified)
             ? verified.ValueKind == JsonValueKind.True || (verified.ValueKind == JsonValueKind.String && verified.GetString() == "true")
             : (bool?)null;
-        var emailTrusted = preset.IsEntra
-            ? IsHomeTenantUser(claims, issuer, provider)
-            : emailVerified ?? (preset.LoginClaim is null && provider.TrustUsernames);
+        var trustedEmail = preset.IsEntra
+            ? (IsHomeTenantUser(claims, issuer, provider) ? email : null)
+            : (emailVerified ?? (preset.LoginClaim is null && provider.TrustUsernames)) ? emailClaim : null;
 
         var username = trustedUsername ?? preferred ?? NonEmpty(claims, "username") ?? email ?? subject;
         return new OidcIdentity(
-            issuer, subject, username.Trim(), email, NonEmpty(claims, "picture"), GroupValues(claims, groupClaim), trustedUsername?.Trim(), emailTrusted ? email : null);
+            issuer, subject, username.Trim(), email, NonEmpty(claims, "picture"), GroupValues(claims, groupClaim), trustedUsername?.Trim(), trustedEmail);
     }
 
     /// <summary>

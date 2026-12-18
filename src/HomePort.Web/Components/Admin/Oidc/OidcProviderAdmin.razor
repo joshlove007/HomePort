@@ -24,8 +24,14 @@ else if (_provider is not null)
     <MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-4">@_preset.NameFor(_provider)</MudText>
     <OidcExpiryAlerts />
 
+    @if (!_isAdmin)
+    {
+        <MudAlert Severity="Severity.Info" Class="mb-4">Only Admins can change which identity providers HomePort trusts. This is a read-only view.</MudAlert>
+    }
+
     <MudCard Outlined="true" Class="mb-6">
         <MudCardContent>
+            <MudForm Disabled="@(!_isAdmin)">
             <MudSwitch @bind-Value="_provider.Enabled" Color="Color.Primary" Label="Show this provider on the sign-in page" />
             <MudTextField @bind-Value="_provider.Name" Label="Button name" Placeholder="@_preset.DefaultName" Class="mt-4" />
             @if (_preset.IsEntra)
@@ -69,9 +75,13 @@ else if (_provider is not null)
                 <MudSwitch @bind-Value="_provider.TrustUsernames" Color="Color.Warning" Class="mt-4"
                            Label="Trust usernames from this provider: link existing accounts by its preferred_username, and by email when it doesn't say whether the email is verified" />
             }
+            </MudForm>
         </MudCardContent>
         <MudCardActions>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+            @if (_isAdmin)
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+            }
             <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" Class="ml-2">Test discovery</MudButton>
         </MudCardActions>
     </MudCard>
@@ -105,7 +115,10 @@ else if (_provider is not null)
                 {
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Download">Download .cer</MudButton>
                 }
-                <MudButton Variant="Variant.Outlined" OnClick="CreateCertificateAsync" Disabled="_busy" Class="ml-2">@(_certificate is null ? "Create certificate" : "Replace certificate")</MudButton>
+                @if (_isAdmin)
+                {
+                    <MudButton Variant="Variant.Outlined" OnClick="CreateCertificateAsync" Disabled="_busy" Class="ml-2">@(_certificate is null ? "Create certificate" : "Replace certificate")</MudButton>
+                }
             </MudCardActions>
         </MudCard>
     }
@@ -119,16 +132,24 @@ else if (_provider is not null)
     {
         <MudSimpleTable Outlined="true">
             <thead>
-                <tr><th>HomePort user</th><th>Identity</th><th>Linked</th><th></th></tr>
+                <tr><th>HomePort user</th>@if (_isAdmin) { <th>Identity</th> }<th>Linked</th><th></th></tr>
             </thead>
             <tbody>
                 @foreach (var link in _links)
                 {
                     <tr>
-                        <td>@link.User?.Username</td>
-                        <td><code>@link.Subject</code></td>
+                        <td>@link.Username</td>
+                        @if (_isAdmin)
+                        {
+                            <td><code>@link.Subject</code></td>
+                        }
                         <td>@link.Linked.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</td>
-                        <td style="text-align: right"><MudButton Size="Size.Small" Color="Color.Error" OnClick="@(() => UnlinkAsync(link))" Disabled="_busy">Remove</MudButton></td>
+                        <td style="text-align: right">
+                            @if (_isAdmin)
+                            {
+                                <MudButton Size="Size.Small" Color="Color.Error" OnClick="@(() => UnlinkAsync(link.Id))" Disabled="_busy">Remove</MudButton>
+                            }
+                        </td>
                     </tr>
                 }
             </tbody>
@@ -147,10 +168,18 @@ else if (_provider is not null)
     private string? _scopes;
     private DateTime? _secretExpires;
     private System.Security.Cryptography.X509Certificates.X509Certificate2? _certificate;
-    private List<ExternalLogin> _links = [];
+    private List<LinkRow> _links = [];
+    private int? _userId;
+    private bool _isAdmin;
     private (int Status, string Message)? _testResult;
     private List<BreadcrumbItem> _breadcrumbs = [];
     private bool _busy;
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    // Subjects are only read for Admins, so they never reach a Co-Admin's browser.
+    private sealed record LinkRow(int Id, string? Username, string? Subject, DateTime Linked);
 
     private string RedirectUri =>
         OidcFlow.RedirectUri(string.IsNullOrWhiteSpace(Options.PublicUrl) ? Navigation.BaseUri : Options.PublicUrl, _preset!.Id);
@@ -171,7 +200,14 @@ else if (_provider is not null)
             return;
         }
 
-        _provider = await Settings.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset.Id));
+        _userId = CurrentUser.From((await AuthenticationState).User).Id;
+        _isAdmin = await OidcAdminActions.IsAdminAsync(Db, _userId, CancellationToken.None);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        _provider = await Settings.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
         _mappings = GroupMapper.Format(_provider.GroupMappings ?? []);
         _scopes = string.Join(",", _provider.Scopes);
         _secretExpires = _provider.ClientSecretExpiryDate?.ToDateTime(TimeOnly.MinValue);
@@ -182,7 +218,11 @@ else if (_provider is not null)
     }
 
     private async Task LoadLinksAsync() =>
-        _links = await Db.ExternalLogins.Include(l => l.User).Where(l => l.Provider == _preset!.Id).OrderBy(l => l.User!.Username).ToListAsync();
+        _links = await Db.ExternalLogins.AsNoTracking()
+            .Where(l => l.Provider == _preset!.Id)
+            .OrderBy(l => l.User!.Username)
+            .Select(l => new LinkRow(l.Id, l.User!.Username, _isAdmin ? l.Subject : null, l.Linked))
+            .ToListAsync();
 
     private async Task SaveAsync()
     {
@@ -210,10 +250,17 @@ else if (_provider is not null)
             _provider.TenantId = _provider.TenantId.Trim();
             _provider.DiscoveryUrl = _provider.DiscoveryUrl.Trim();
 
-            await Settings.SaveAsync(OidcProviderSettings.SectionFor(_preset!.Id), _provider);
-            await Secrets.ApplyAsync(OidcProviderSettings.SecretName(_preset.Id), _secret ?? string.Empty);
-            _secret = await Secrets.GetAsync(OidcProviderSettings.SecretName(_preset.Id)) is null ? string.Empty : SecretStore.Masked;
-            Snackbar.Add("Saved", Severity.Success);
+            if (await OidcAdminActions.SaveProviderAsync(Db, Settings, Secrets, _userId, _preset!.Id, _provider, _secret, CancellationToken.None) is { } refused)
+            {
+                _isAdmin = false;
+                Snackbar.Add(refused, Severity.Error);
+            }
+            else
+            {
+                Snackbar.Add("Saved", Severity.Success);
+            }
+
+            await LoadAsync();
         }
         finally
         {
@@ -226,7 +273,11 @@ else if (_provider is not null)
         _busy = true;
         try
         {
-            _testResult = await OidcEndpoints.TestDiscoveryAsync(Oidc, _preset!, _provider!, CancellationToken.None);
+            // Admins test what's in the form before saving it; everyone else only ever tests the saved settings.
+            var settings = await OidcAdminActions.IsAdminAsync(Db, _userId, CancellationToken.None)
+                ? _provider!
+                : await Settings.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
+            _testResult = await OidcEndpoints.TestDiscoveryAsync(Oidc, _preset!, settings, CancellationToken.None);
         }
         finally
         {
@@ -242,19 +293,28 @@ else if (_provider is not null)
             return;
         }
 
-        _certificate = Certificates.Create();
+        if (await OidcAdminActions.CreateEntraCertificateAsync(Db, Certificates, _userId, CancellationToken.None) is { } refused)
+        {
+            Snackbar.Add(refused, Severity.Error);
+            return;
+        }
+
+        _certificate = Certificates.Current;
         Snackbar.Add("Certificate created. Download it and upload it to the app registration.", Severity.Success);
     }
 
     private void Download() => Navigation.NavigateTo(OidcEndpoints.CertificatePath, forceLoad: true);
 
-    private async Task UnlinkAsync(ExternalLogin link)
+    private async Task UnlinkAsync(int linkId)
     {
         _busy = true;
         try
         {
-            Db.ExternalLogins.Remove(link);
-            await Db.SaveChangesAsync();
+            if (await OidcAdminActions.RemoveLinkAsync(Db, _userId, linkId, CancellationToken.None) is { } refused)
+            {
+                Snackbar.Add(refused, Severity.Error);
+            }
+
             await LoadLinksAsync();
         }
         finally

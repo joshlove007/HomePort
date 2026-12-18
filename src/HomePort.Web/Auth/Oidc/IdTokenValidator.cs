@@ -33,8 +33,10 @@ internal static class IdTokenValidator
         }
 
         var claims = Payload(token);
-        // With several audiences the token must say it was issued to HomePort (OpenID Connect Core 3.1.3.7).
-        if (token.Audiences.Count() > 1 && OidcHttp.StringOf(claims, "azp") != clientId)
+        // OpenID Connect Core 3.1.3.7: an azp must name HomePort, and a token for several audiences must carry one.
+        var hasAuthorizedParty = claims.TryGetProperty("azp", out var authorizedParty);
+        if ((hasAuthorizedParty && (authorizedParty.ValueKind != JsonValueKind.String || authorizedParty.GetString() != clientId)) ||
+            (!hasAuthorizedParty && token.Audiences.Count() > 1))
         {
             throw new OidcSignInException("The identity provider's sign-in token didn't pass HomePort's checks: it was issued for a different application.");
         }

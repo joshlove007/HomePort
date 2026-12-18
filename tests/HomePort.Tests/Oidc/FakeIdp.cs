@@ -35,7 +35,8 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>Graph's answer to transitiveMemberOf, as (id, displayName).</summary>
     public List<(string Id, string Name)> GraphGroups { get; } = [];
 
-    public string Audience { get; set; } = ClientId;
+    /// <summary>A string, or an array for a token issued to several audiences.</summary>
+    public object Audience { get; set; } = ClientId;
 
     /// <summary>The <c>issuer</c> the discovery document and ID tokens name; Entra's includes the tenant id.</summary>
     public string TokenIssuer { get; set; } = Issuer;

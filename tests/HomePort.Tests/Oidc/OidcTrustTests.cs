@@ -122,6 +122,107 @@ public sealed class OidcTrustTests : IDisposable
         Assert.Contains("account with your username already exists", await FailedAsync("entra"), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task An_account_another_provider_created_is_never_linked_automatically()
+    {
+        // An attacker signs in through a generic provider that doesn't verify emails, claiming the victim's address
+        // and UPN; HomePort creates that account.
+        await _test.ConfigureAsync("generic");
+        _test.Idp.Claims = new() { ["sub"] = "attacker", ["preferred_username"] = "victim@example.test", ["email"] = "victim@example.test" };
+        using (var created = await SignInAsync("generic"))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, created.StatusCode);
+        }
+
+        var planted = _test.SignIns[^1].User;
+        Assert.Equal("oidc", planted.AuthSource);
+
+        // The victim's Google sign-in with that address verified doesn't land in the planted account (and can't take
+        // its name for a new one either).
+        await _test.ConfigureAsync("google");
+        _test.Idp.Claims = new() { ["sub"] = "google-victim", ["email"] = "victim@example.test", ["email_verified"] = true, ["name"] = "Victim" };
+        Assert.Contains("already exists", await FailedAsync("google"), StringComparison.Ordinal);
+
+        // Nor does their Entra sign-in, whose UPN HomePort trusts and which matches the planted username.
+        const string Tenant = "7a3c0d55-0000-4000-8000-000000000001";
+        _test.Idp.TokenIssuer = $"{FakeIdp.Issuer}/{Tenant}/v2.0";
+        await _test.ConfigureAsync("entra", provider: p =>
+        {
+            p.TenantId = Tenant;
+            p.DiscoveryUrl = FakeIdp.DiscoveryUrl + "?tenant";
+        });
+        _test.Idp.Claims = new() { ["sub"] = "s", ["oid"] = "o-victim", ["tid"] = Tenant, ["preferred_username"] = "victim@example.test" };
+        Assert.Contains("created by single sign-on with another provider", await FailedAsync("entra"), StringComparison.Ordinal);
+        Assert.Equal(1, await _test.WithDbAsync(db => db.ExternalLogins.CountAsync(l => l.UserId == planted.Id, Ct)));
+    }
+
+    [Fact]
+    public async Task Addresses_on_accounts_sso_created_never_count_for_email_matching()
+    {
+        var victim = await _test.AddUserAsync("victim.local", GroupLevels.User, "victim@example.test");
+        await _test.ConfigureAsync("generic");
+        _test.Idp.Claims = new() { ["sub"] = "attacker", ["preferred_username"] = "attacker", ["email"] = "victim@example.test" };
+        using (var planted = await SignInAsync("generic"))
+        {
+            Assert.NotEqual(victim.Id, _test.SignIns[^1].User.Id);
+        }
+
+        // Only the victim's own account has the address as far as linking is concerned, so their verified sign-in finds it.
+        await _test.ConfigureAsync("google");
+        _test.Idp.Claims = new() { ["sub"] = "google-victim", ["email"] = "victim@example.test", ["email_verified"] = true };
+        using var google = await SignInAsync("google");
+        Assert.Equal(victim.Id, _test.SignIns[^1].User.Id);
+    }
+
+    [Fact]
+    public async Task A_different_userinfo_email_does_not_inherit_the_id_tokens_verification()
+    {
+        await _test.ConfigureAsync();
+        var other = await _test.AddUserAsync("other.local", GroupLevels.User, "other@example.test");
+
+        _test.Idp.Claims = new() { ["sub"] = "sub-1", ["preferred_username"] = "newbie", ["email"] = "me@example.test", ["email_verified"] = true };
+        _test.Idp.UserInfo = new() { ["sub"] = "sub-1", ["email"] = "other@example.test" };
+        using (var inherited = await SignInAsync())
+        {
+            Assert.NotEqual(other.Id, _test.SignIns[^1].User.Id);
+        }
+
+        _test.Idp.Claims = new() { ["sub"] = "sub-2", ["preferred_username"] = "newbie2", ["email"] = "me@example.test", ["email_verified"] = true };
+        _test.Idp.UserInfo = new() { ["sub"] = "sub-2", ["email"] = "other@example.test", ["email_verified"] = true };
+        using var own = await SignInAsync();
+        Assert.Equal(other.Id, _test.SignIns[^1].User.Id);
+    }
+
+    [Fact]
+    public async Task Email_verified_never_vouches_for_an_email_shaped_username()
+    {
+        await _test.ConfigureAsync();
+        var bob = await _test.AddUserAsync("bob.local", GroupLevels.User, "bob@example.test");
+        _test.Idp.Claims = new() { ["sub"] = "sub-bob", ["preferred_username"] = "bob@example.test", ["email_verified"] = true };
+
+        using var response = await SignInAsync();
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.NotEqual(bob.Id, _test.SignIns[^1].User.Id);
+    }
+
+    [Fact]
+    public async Task An_authorized_party_must_be_homeport()
+    {
+        await _test.ConfigureAsync();
+
+        _test.Idp.Claims["azp"] = "someone-else";
+        Assert.Contains("different application", await FailedAsync("keycloak"), StringComparison.Ordinal);
+
+        _test.Idp.Claims.Remove("azp");
+        _test.Idp.Audience = new[] { FakeIdp.ClientId, "another-api" };
+        Assert.Contains("different application", await FailedAsync("keycloak"), StringComparison.Ordinal);
+
+        _test.Idp.Claims["azp"] = FakeIdp.ClientId;
+        using var response = await SignInAsync();
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+    }
+
     [Theory]
     [InlineData("https://idp.example/.well-known/openid-configuration", true)]
     [InlineData("http://localhost:9000/.well-known/openid-configuration", true)]

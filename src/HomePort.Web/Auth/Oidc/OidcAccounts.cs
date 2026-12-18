@@ -7,10 +7,15 @@ namespace HomePort.Web.Auth.Oidc;
 /// Finds, links or creates the HomePort user for an SSO identity. Follows docs/spec/auth-and-sso.md §6.2 step 7 with
 /// the hardening from §9 items 7 and 9: once linked, only <c>(provider, issuer, subject)</c> counts, so a renamed
 /// username or email at the identity provider never moves the link; linking by username or email happens only for an
-/// account that has no link to this provider yet, never for admins; locked and disabled accounts are refused.
+/// account that has no link to this provider yet, never for admins, and only for accounts HomePort itself vouches for
+/// (<see cref="AutoLinkableSources"/>): an account another provider created, with whatever email that provider claimed,
+/// gains further links only through an explicit link by its signed-in owner. Locked and disabled accounts are refused.
 /// </summary>
 internal static class OidcAccounts
 {
+    /// <summary>Where an account must come from (<see cref="User.AuthSource"/>) for a first SSO sign-in to link to it automatically.</summary>
+    private static readonly string[] AutoLinkableSources = ["local", "ldap", "import"];
+
     public static async Task<User> FindOrCreateAsync(
         HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, CancellationToken cancellationToken)
     {
@@ -34,6 +39,12 @@ internal static class OidcAccounts
             {
                 throw new OidcSignInException(
                     $"An admin account is never linked to {providerName} automatically. Sign in another way first, then link {providerName} from the single sign-on settings.");
+            }
+
+            if (!AutoLinkableSources.Contains(candidate.AuthSource, StringComparer.OrdinalIgnoreCase))
+            {
+                throw new OidcSignInException(
+                    $"The matching HomePort account was created by single sign-on with another provider, so it isn't linked to {providerName} automatically. Sign in to it the usual way and link {providerName} from the single sign-on settings.");
             }
 
             conflictMessage = $"This HomePort account is already linked to a different {providerName} identity. Ask an admin to remove the old link.";
@@ -139,7 +150,8 @@ internal static class OidcAccounts
             return byName;
         }
 
-        var byEmail = await db.Users.Where(u => u.Email == email).Take(2).ToListAsync(cancellationToken);
+        // Addresses on accounts single sign-on created were never verified by HomePort, so they don't count.
+        var byEmail = await db.Users.Where(u => u.Email == email && AutoLinkableSources.Contains(u.AuthSource)).Take(2).ToListAsync(cancellationToken);
         return byEmail.Count == 1 ? byEmail[0] : null;
     }
 
