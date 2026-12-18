@@ -1,0 +1,168 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using System.Web;
+
+namespace HomePort.Tests.TautulliHomepage;
+
+/// <summary>
+/// A stand-in Tautulli with synthetic stats. Like the real one it answers every command at <c>/api/v2</c> in its
+/// <c>{"response": {...}}</c> envelope and refuses a missing or wrong API key (401, result error). Records every request.
+/// </summary>
+internal sealed class FakeTautulli : HttpMessageHandler
+{
+    public const string BaseUrl = "http://tautulli.test:8181";
+
+    public const string ApiKey = "synthetic-tautulli-key-7c1e";
+
+    /// <summary>Text in the exception thrown when <see cref="Down"/>; it must never reach a log or a response.</summary>
+    public const string ErrorDetail = "unreachable http://tautulli.test:8181/api/v2?apikey=leaky-detail";
+
+    public static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 4, 2, 4, 2];
+
+    public ConcurrentQueue<string> Requests { get; } = new();
+
+    public bool Down { get; set; }
+
+    /// <summary>Every answer is a 200 whose body breaks while it's read, as a corrupt gzip body does.</summary>
+    public bool Junk { get; set; }
+
+    /// <summary>Every answer sends its headers and then never sends the body.</summary>
+    public bool Stall { get; set; }
+
+    /// <summary>When set, the JSON commands answer with this body instead.</summary>
+    public string? RawBody { get; set; }
+
+    public object[] Users { get; set; } =
+    [
+        new { user_id = 1, username = "alice-viewer", friendly_name = "Alice", email = "alice@example.invalid", thumb = "https://plex.tv/users/a/avatar" },
+        new { user_id = 2, username = "bob-viewer", friendly_name = "", email = "bob@example.invalid" },
+    ];
+
+    public int Count(string command) => Requests.Count(request => request.Contains($"cmd={command}", StringComparison.Ordinal));
+
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var uri = request.RequestUri!;
+        Requests.Enqueue(uri.PathAndQuery);
+        if (Down)
+        {
+            throw new HttpRequestException(ErrorDetail);
+        }
+
+        if (Junk)
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BrokenStream()) });
+        }
+
+        if (Stall)
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
+        }
+
+        var query = HttpUtility.ParseQueryString(uri.Query);
+        var header = request.Headers.TryGetValues("X-Api-Key", out var values) ? values.Single() : null;
+        if (uri.AbsolutePath != "/api/v2" || (query["apikey"] ?? header) != ApiKey)
+        {
+            return Task.FromResult(Json(new { response = new { result = "error", message = "Invalid apikey", data = new { } } }, HttpStatusCode.Unauthorized));
+        }
+
+        if (query["cmd"] == "pms_image_proxy")
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Jpeg) });
+        }
+
+        if (RawBody is not null)
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(RawBody, Encoding.UTF8, "application/json") });
+        }
+
+        object? data = query["cmd"] switch
+        {
+            "get_home_stats" => HomeStats(),
+            "get_libraries_table" => new { draw = 1, recordsTotal = 3, recordsFiltered = 3, data = Libraries() },
+            "get_users" => Users,
+            _ => null,
+        };
+        return Task.FromResult(data is null
+            ? Json(new { response = new { result = "error", message = "Unknown command", data = new { } } })
+            : Json(new { response = new { result = "success", message = (string?)null, data } }));
+    }
+
+    private static object[] HomeStats() =>
+    [
+        new
+        {
+            stat_id = "top_movies", stat_type = "total_plays", rows = new object[]
+            {
+                new { title = "Synthetic Film", year = 2020, rating_key = 42, section_id = 1, thumb = "/library/metadata/42/thumb/9", total_plays = 12, total_duration = 36000, guid = "plex://movie/abc" },
+                new { title = "Hidden Home Video", year = 2019, rating_key = 44, section_id = 9, thumb = "/library/metadata/44/thumb/1", total_plays = 3, total_duration = 600 },
+            },
+        },
+        new
+        {
+            stat_id = "popular_tv", rows = new object[]
+            {
+                new { title = "Example Show", rating_key = 200, section_id = 2, thumb = "", grandparent_thumb = "/library/metadata/200/thumb/7", users_watched = 4, total_plays = 30 },
+            },
+        },
+        new
+        {
+            stat_id = "top_users", stat_type = "total_duration", rows = new object[]
+            {
+                new { user = "alice-viewer", friendly_name = "Alice", user_id = 1, user_thumb = "https://plex.tv/users/a/avatar", total_plays = 40, total_duration = 93_600 },
+            },
+        },
+        new
+        {
+            stat_id = "top_platforms", stat_type = "total_plays", rows = new object[]
+            {
+                new { platform = "android", platform_name = "Android", total_plays = 25, total_duration = 5000 },
+            },
+        },
+        new { stat_id = "last_watched", rows = new object[] { new { title = "Not shown", user = "carol-viewer", thumb = "/library/metadata/77/thumb/1" } } },
+    ];
+
+    private static object[] Libraries() =>
+    [
+        new { section_id = 1, section_name = "Films", section_type = "movie", count = 1234, plays = 772, duration = 1000, library_thumb = "/:/resources/movie.png" },
+        new { section_id = 2, section_name = "Series", section_type = "show", count = 62, parent_count = 240, child_count = 3745, plays = 1 },
+        new { section_id = 9, section_name = "Home videos", section_type = "movie", count = 5, plays = 0 },
+    ];
+
+    private static HttpResponseMessage Json(object body, HttpStatusCode status = HttpStatusCode.OK) =>
+        new(status) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
+
+    /// <summary>A body that fails like a corrupt compressed stream does.</summary>
+    private sealed class BrokenStream : MemoryStream
+    {
+        public BrokenStream()
+            : base([1, 2, 3])
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new InvalidDataException("corrupt gzip");
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<int>(new InvalidDataException("corrupt gzip"));
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            Task.FromException<int>(new InvalidDataException("corrupt gzip"));
+    }
+
+    /// <summary>A body that never arrives: reads wait until they're cancelled.</summary>
+    private sealed class StallingStream : MemoryStream
+    {
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException("Read asynchronously.");
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
+}
