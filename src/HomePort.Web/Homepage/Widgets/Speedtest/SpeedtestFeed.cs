@@ -24,7 +24,9 @@ internal sealed record SpeedtestPoint(string Id, double Download, double Upload)
 /// <summary>
 /// Fetches Speedtest-Tracker's latest result for every viewer of the card and the compat route. Results are shared for
 /// <see cref="CacheFor"/> (failures for <see cref="FailureCacheFor"/>) and only one fetch runs at a time, so however
-/// many people (or cross-site pages) ask, the app gets at most one call a minute. The tracker's public endpoint only
+/// many people (or cross-site pages) ask, the app gets at most one call a minute. The fetch belongs to no viewer: it
+/// runs with its own <see cref="FetchTimeout"/>, so the viewer who happened to start it leaving doesn't cancel it for
+/// everyone else, and each viewer stops waiting on their own. The tracker's public endpoint only
 /// has the latest test, so the chart's history is the distinct results seen since HomePort started, at most
 /// <see cref="MaxHistory"/>, and starts over when the URL changes.
 /// </summary>
@@ -37,6 +39,9 @@ internal sealed partial class SpeedtestFeed(TimeProvider time, ILogger<Speedtest
     public static readonly TimeSpan CacheFor = TimeSpan.FromSeconds(60);
 
     public static readonly TimeSpan FailureCacheFor = TimeSpan.FromSeconds(15);
+
+    /// <summary>How long one shared fetch may take, the body included, before it counts as unreachable.</summary>
+    internal TimeSpan FetchTimeout { get; init; } = IntegrationHttp.DefaultTimeout;
 
     private readonly SemaphoreSlim _fetch = new(1, 1);
     private readonly Lock _lock = new();
@@ -53,14 +58,23 @@ internal sealed partial class SpeedtestFeed(TimeProvider time, ILogger<Speedtest
         }
 
         await _fetch.WaitAsync(cancellationToken);
+        if (Cached(key) is { } fresh)
+        {
+            _fetch.Release();
+            return fresh;
+        }
+
+        // FetchAndCacheAsync releases _fetch when the fetch ends, not when this caller stops waiting for it, so there's
+        // still only one fetch at a time.
+        return await FetchAndCacheAsync(clients, server, key).WaitAsync(cancellationToken);
+    }
+
+    private async Task<SpeedtestReading> FetchAndCacheAsync(IntegrationClients clients, IntegrationServer server, string key)
+    {
         try
         {
-            if (Cached(key) is { } fresh)
-            {
-                return fresh;
-            }
-
-            var reading = await FetchAsync(clients, server, key, cancellationToken);
+            using var timeout = new CancellationTokenSource(FetchTimeout);
+            var reading = await FetchAsync(clients, server, key, timeout.Token);
             lock (_lock)
             {
                 _cached = (key, time.GetUtcNow() + (reading.Outcome == SpeedtestOutcome.Ok ? CacheFor : FailureCacheFor), reading);
@@ -101,9 +115,9 @@ internal sealed partial class SpeedtestFeed(TimeProvider time, ILogger<Speedtest
 
             return new SpeedtestReading(SpeedtestOutcome.Ok, body, Record(key, SpeedtestView.PointOf(body)));
         }
-        catch (Exception exception) when (exception is HttpRequestException or IOException ||
-                                          (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        catch (Exception exception) when (exception is HttpRequestException or IOException or OperationCanceledException)
         {
+            // Cancelled can only mean timed out here: HttpClient's timeout or the fetch's own, never a viewer leaving.
             // The message can carry the URL; the type says enough.
             LogUnreachable(logger, exception.GetType().Name);
             return new SpeedtestReading(SpeedtestOutcome.Unreachable, null, Record(key, null));
