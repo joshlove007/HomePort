@@ -9,6 +9,23 @@
 <script src="@Assets["js/plex-sso.js"]" data-plex-sso="@_plexSso"></script>
 <div class="hp-portal" data-theme="@(_header.Theme == HeaderTheme.System ? null : _header.Theme)" data-nav="@_menu.Navigation" data-enhance-nav="false">
     <HomePortHeader Model="_header" />
+    @if (!_menu.UsesSidebar && _menu.Tabs.Count > 0)
+    {
+        @* Launcher only: the launcher needs JavaScript to open, so without it the tabs are a plain list of links. *@
+        <noscript>
+            <nav class="hp-noscript-nav" aria-label="Tabs">
+                <ul class="hp-tablist">
+                    @foreach (var group in _menu.LauncherGroups)
+                    {
+                        @foreach (var tab in group.Tabs)
+                        {
+                            <TabLink Tab="tab" />
+                        }
+                    }
+                </ul>
+            </nav>
+        </noscript>
+    }
     <div class="hp-body">
         @if (_menu.UsesSidebar && _menu.Tabs.Count > 0)
         {
