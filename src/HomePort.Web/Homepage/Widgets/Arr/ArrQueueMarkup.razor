@@ -1,0 +1,54 @@
+@* The download queue card's markup, shared by the Sonarr, Radarr and Lidarr queue widgets. Filled in by homepage.js
+   from ArrCards.Queue's JSON. *@
+<style>
+    .hp-arrq [hidden] { display: none !important; }
+    .hp-arrq .hp-arrq-list { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .5rem .75rem;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+    .hp-arrq .hp-arrq-item { min-width: 0; padding: .6rem .75rem; border: 1px solid var(--hp-border);
+        border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); }
+    .hp-arrq .hp-arrq-row { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+    .hp-arrq .hp-arrq-name, .hp-arrq .hp-arrq-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hp-arrq .hp-arrq-name { font-weight: 600; }
+    .hp-arrq .hp-arrq-detail { color: var(--hp-muted); font-size: .85rem; }
+    .hp-arrq .hp-arrq-percent { flex: none; color: var(--hp-muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+    .hp-arrq .hp-arrq-item .hp-bar { margin: .4rem 0; }
+    .hp-arrq .hp-arrq-meta { display: flex; flex-wrap: wrap; gap: .15rem .75rem; color: var(--hp-muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+    .hp-arrq .hp-arrq-state { color: var(--hp-text); font-weight: 600; }
+    .hp-arrq .hp-arrq-paused .hp-bar > span { background: var(--hp-muted); }
+    .hp-arrq .hp-arrq-warning { border-color: #f59e0b; }
+    .hp-arrq .hp-arrq-error { border-color: #dc2626; }
+    .hp-arrq .hp-arrq-error .hp-bar > span { background: #dc2626; }
+</style>
+
+<div class="hp-arrq hp-widget-wide">
+    <h2 class="hp-widget-title" data-hp-text="title">@App.Name queue</h2>
+    <p class="hp-widget-error" role="status" data-hp-show="problem" data-hp-text="problem" hidden></p>
+    <ul class="hp-arrq-list" data-hp-list="items" aria-label="Downloads">
+        <template>
+            <li class="hp-arrq-item" data-hp-class="hp-arrq-error:error; hp-arrq-warning:warning; hp-arrq-paused:paused">
+                <div class="hp-arrq-row">
+                    <span class="hp-arrq-name" data-hp-text="name" data-hp-attr="title:name"></span>
+                    <span class="hp-arrq-percent" data-hp-text="percentText"></span>
+                </div>
+                <div class="hp-arrq-detail" data-hp-text="detail" data-hp-show="detail"></div>
+                <div class="hp-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" data-hp-attr="aria-label:name; aria-valuenow:percent; aria-valuetext:percentText">
+                    <span data-hp-percent="percent"></span>
+                </div>
+                <div class="hp-arrq-meta">
+                    <span class="hp-arrq-state" data-hp-text="state"></span>
+                    <span data-hp-show="eta">ETA <span data-hp-text="eta"></span></span>
+                    <span data-hp-text="size" data-hp-show="size"></span>
+                    <span data-hp-text="client" data-hp-show="client"></span>
+                </div>
+            </li>
+        </template>
+    </ul>
+    <p class="hp-muted" data-hp-text="more" data-hp-show="more" hidden></p>
+    <p class="hp-muted" data-hp-show="empty" hidden>Nothing is downloading.</p>
+</div>
+
+@code {
+    [Parameter]
+    [EditorRequired]
+    public ArrApp App { get; set; } = default!;
+}

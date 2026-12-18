@@ -459,7 +459,7 @@ internal sealed class ConfigPlan
         var items = await db.HomepageItems.OrderBy(i => i.Order).ThenBy(i => i.Id).ToListAsync(cancellationToken);
         foreach (var (widget, change) in _widgets)
         {
-            var defaultOrder = widget.OrderKeys.Min(k => k.Default);
+            var defaultOrder = widget.DefaultOrder;
             var item = items.Find(i => i.Type == widget.Type);
             // Without a row a widget reads as off, group 1 and its default position (ConfigView).
             var enabled = change.Enabled ?? item?.Enabled ?? false;

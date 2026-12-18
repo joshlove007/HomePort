@@ -1,0 +1,64 @@
+@attribute [HomepageWidget(TypeId, "Tautulli", Order = 21, RefreshSeconds = 60, EnabledKey = "homepageTautulliEnabled",
+    SettingsPage = SettingsPagePath, Description = "Library stats and the most watched and popular movies, TV, users and platforms from Tautulli.")]
+@inherits HomepageWidgetComponent
+
+@* Filled in by homepage.js from LoadAsync's JSON (see TautulliCard). Posters come through HomePort's image proxy;
+   the API key never leaves the server. *@
+<div class="hp-widget-wide">
+    <style>
+        .hp-widget-tautulli [hidden] { display: none !important; }
+        .hp-widget-tautulli .hp-tau-libraries { list-style: none; margin: .25rem 0 0; padding: 0; display: grid; gap: .5rem;
+            grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); }
+        .hp-widget-tautulli .hp-tau-library { padding: .55rem .7rem; border: 1px solid var(--hp-border);
+            border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); }
+        .hp-widget-tautulli .hp-tau-library-name { font-weight: 600; }
+        .hp-widget-tautulli .hp-tau-small { color: var(--hp-muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+        .hp-widget-tautulli .hp-tau-lists { margin-top: .75rem; display: grid; gap: .75rem;
+            grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); }
+        .hp-widget-tautulli .hp-tau-list h3 { margin: 0 0 .35rem; font-size: .95rem; }
+        .hp-widget-tautulli .hp-tau-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
+        .hp-widget-tautulli .hp-tau-row { display: flex; align-items: center; gap: .5rem; min-width: 0; }
+        .hp-widget-tautulli .hp-tau-rank { flex: none; width: 1.25rem; text-align: right; color: var(--hp-muted); font-variant-numeric: tabular-nums; }
+        .hp-widget-tautulli .hp-tau-poster { flex: none; width: 2rem; height: 3rem; object-fit: cover; border-radius: 3px; background: var(--hp-border); }
+        .hp-widget-tautulli .hp-tau-text { min-width: 0; display: flex; flex-direction: column; }
+        .hp-widget-tautulli .hp-tau-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    </style>
+
+    <h2 class="hp-widget-title" data-hp-text="title" data-hp-show="showTitle">Tautulli</h2>
+    <p class="hp-muted" data-hp-show="nothing" hidden>Nothing from Tautulli is shared with you here.</p>
+
+    <section data-hp-show="showLibraries" hidden aria-label="Libraries">
+        <p class="hp-muted" data-hp-show="noLibraries" hidden>No libraries to show.</p>
+        <ul class="hp-tau-libraries" data-hp-list="libraries">
+            <template>
+                <li class="hp-tau-library">
+                    <div class="hp-tau-library-name" data-hp-text="name"></div>
+                    <div class="hp-tau-small" data-hp-text="counts"></div>
+                    <div class="hp-tau-small" data-hp-text="plays"></div>
+                </li>
+            </template>
+        </ul>
+    </section>
+
+    <div class="hp-tau-lists" data-hp-list="lists">
+        <template>
+            <section class="hp-tau-list">
+                <h3 data-hp-text="title"></h3>
+                <p class="hp-muted" data-hp-hide="rows">Nothing in the last 30 days.</p>
+                <ol class="hp-tau-rows" data-hp-list="rows">
+                    <template>
+                        <li class="hp-tau-row">
+                            <span class="hp-tau-rank" data-hp-text="rank"></span>
+                            <img class="hp-tau-poster" alt="" loading="lazy" decoding="async" data-hp-show="image" data-hp-attr="src:image" />
+                            <span class="hp-tau-poster" data-hp-show="noImage" aria-hidden="true"></span>
+                            <span class="hp-tau-text">
+                                <span class="hp-tau-name" data-hp-text="name" data-hp-attr="title:name"></span>
+                                <span class="hp-tau-small"><span data-hp-text="year"></span> <span data-hp-text="detail"></span></span>
+                            </span>
+                        </li>
+                    </template>
+                </ol>
+            </section>
+        </template>
+    </div>
+</div>

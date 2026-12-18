@@ -1,0 +1,35 @@
+/* Download client cards (SABnzbd, NZBGet, Transmission, Deluge): Homepage/Widgets/Downloaders/DownloaderCard.razor.
+   The same look as the qBittorrent card. */
+.hp-dl [hidden] { display: none !important; }
+.hp-dl .hp-dl-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem 1rem; }
+.hp-dl .hp-dl-head .hp-widget-title { margin: 0; }
+.hp-dl .hp-dl-speeds { display: flex; gap: 1rem; margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.hp-dl .hp-dl-summary { display: flex; flex-wrap: wrap; gap: .25rem .75rem; margin: .25rem 0 0; font-size: .85rem; }
+.hp-dl .hp-dl-paused { color: var(--hp-text); }
+.hp-dl .hp-dl-actions { display: flex; gap: .5rem; margin: .5rem 0 0; }
+.hp-dl .hp-dl-button { padding: .25rem .75rem; border: 1px solid var(--hp-border); border-radius: 999px; background: var(--hp-bg);
+    color: var(--hp-text); font: inherit; font-size: .85rem; cursor: pointer; }
+.hp-dl .hp-dl-button:hover, .hp-dl .hp-dl-button:focus-visible { border-color: var(--hp-teal); }
+.hp-dl .hp-dl-button:disabled { opacity: .6; cursor: progress; }
+.hp-dl .hp-dl-list { list-style: none; margin: .75rem 0 0; padding: 0; display: grid; gap: .5rem .75rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.hp-dl .hp-dl-item { min-width: 0; padding: .6rem .75rem; border: 1px solid var(--hp-border);
+    border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); }
+.hp-dl .hp-dl-row { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+.hp-dl .hp-dl-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.hp-dl .hp-dl-percent { flex: none; color: var(--hp-muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+.hp-dl .hp-dl-item .hp-bar { margin: .4rem 0; }
+.hp-dl .hp-dl-meta { display: flex; flex-wrap: wrap; gap: .15rem .75rem; color: var(--hp-muted); font-size: .8rem;
+    font-variant-numeric: tabular-nums; }
+.hp-dl .hp-dl-state { color: var(--hp-text); font-weight: 600; }
+.hp-dl .hp-dl-category { padding: 0 .4rem; border: 1px solid var(--hp-border); border-radius: 999px; }
+.hp-dl .hp-dl-done .hp-bar > span { background: var(--hp-teal); }
+.hp-dl .hp-dl-paused-item .hp-bar > span { background: var(--hp-muted); }
+.hp-dl .hp-dl-error { border-color: #dc2626; }
+.hp-dl .hp-dl-error .hp-bar > span { background: #dc2626; }
+.hp-dl .hp-dl-history { margin-top: 1rem; }
+.hp-dl .hp-dl-subtitle { margin: 0 0 .4rem; font-size: .9rem; }
+.hp-dl .hp-dl-history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem; }
+.hp-dl .hp-dl-history-item { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .15rem .75rem;
+    min-width: 0; padding: .3rem 0; border-bottom: 1px solid var(--hp-border); }
+.hp-dl .hp-dl-history-item.hp-dl-error .hp-dl-state { color: #dc2626; }

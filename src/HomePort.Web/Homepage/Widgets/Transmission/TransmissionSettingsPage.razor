@@ -1,0 +1,10 @@
+@page "/admin/homepage/transmission"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Transmission", Group = "Homepage", Order = 52)]
+@using HomePort.Web.Homepage.Widgets.Downloaders
+
+<PageTitle>Transmission · Homepage · Admin · HomePort</PageTitle>
+
+<DownloaderSettingsForm App="TransmissionWidget.App" />

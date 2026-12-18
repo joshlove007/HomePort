@@ -1,0 +1,10 @@
+@page "/admin/homepage/nzbget"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("NZBGet", Group = "Homepage", Order = 51)]
+@using HomePort.Web.Homepage.Widgets.Downloaders
+
+<PageTitle>NZBGet · Homepage · Admin · HomePort</PageTitle>
+
+<DownloaderSettingsForm App="NzbgetWidget.App" />

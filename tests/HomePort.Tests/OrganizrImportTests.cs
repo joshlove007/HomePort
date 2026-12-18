@@ -23,7 +23,7 @@ public sealed class OrganizrImportTests
         Assert.Equal(3, report.Count("Users").Created);
         Assert.Equal(5, report.Count("Tabs").Created);
         Assert.Contains("ldap.bindPassword", report.Secrets);
-        Assert.Contains("sonarrURL", report.UnmappedKeys);
+        Assert.Contains("couchpotatoURL", report.UnmappedKeys);
         Assert.Contains(report.Mappings, m => m.From == "authBackendHost" && m.To == "settings ldap.hosts");
         await factory.UpdateAsync(async db =>
         {
@@ -121,7 +121,8 @@ public sealed class OrganizrImportTests
         Assert.Equal(OrganizrFixture.OrganizrHash, await secrets.GetAsync("compat.organizrHash", Cancel));
         Assert.Equal("fakeapikey0000000000", await secrets.GetAsync("compat.apiKey", Cancel));
         Assert.Equal("fake-plex-server-token", await secrets.GetAsync("homepage.plex.token", Cancel));
-        Assert.Equal("fake-sonarr-token", await secrets.GetAsync("unmapped.sonarrToken", Cancel));
+        Assert.Equal("fake-sonarr-token", await secrets.GetAsync("homepage.sonarr.token", Cancel));
+        Assert.Equal("fake-couchpotato-token", await secrets.GetAsync("unmapped.couchpotatoToken", Cancel));
         Assert.Contains("fake-nested-api-key", await secrets.GetAsync("unmapped.myPlugin", Cancel), StringComparison.Ordinal);
         Assert.Equal("FAKETOTPSECRET", await secrets.GetAsync("users.2.totpSecret", Cancel));
         Assert.Equal("fake-user-plex-token", await secrets.GetAsync("users.2.plexToken", Cancel));
@@ -165,10 +166,17 @@ public sealed class OrganizrImportTests
         Assert.True((await SectionAsync(factory, "bookmarks"))["pluginEnabled"]!.GetValue<bool>());
         Assert.Equal("11111111-2222-3333-4444-555555555555", (await SectionAsync(factory, "compat"))["uuid"]!.GetValue<string>());
 
+        var sonarr = await SectionAsync(factory, "homepage.sonarr");
+        Assert.Equal("http://sonarr.example.test", sonarr["url"]!.GetValue<string>());
+        Assert.False(sonarr["unmonitored"]!.GetValue<bool>());
+        Assert.Equal(60000, sonarr["queueRefreshMs"]!.GetValue<int>());
+        Assert.Equal(14, (await SectionAsync(factory, "homepage.calendar"))["pastDays"]!.GetValue<int>());
+
         var unmapped = await SectionAsync(factory, OrganizrImport.UnmappedSection);
-        Assert.Equal("http://sonarr.example.test", unmapped["sonarrURL"]!.GetValue<string>());
+        Assert.Equal("http://couchpotato.example.test", unmapped["couchpotatoURL"]!.GetValue<string>());
         Assert.Equal("x", unmapped["installedPlugins"]!["0"]!.GetValue<string>());
-        Assert.Null(unmapped["sonarrToken"]);
+        Assert.Null(unmapped["couchpotatoToken"]);
+        Assert.Null(unmapped["sonarrURL"]);
         Assert.Null(unmapped["myPlugin"]);
         Assert.Null(unmapped["title"]);
 
@@ -1070,15 +1078,15 @@ public sealed class OrganizrImportTests
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
         await RunAsync(factory, organizr, apply: true);
-        Assert.NotNull(await SecretAsync(factory, "unmapped.sonarrToken"));
-        organizr.EditConfig("'sonarrToken' => 'fake-sonarr-token'", "'sonarrToken' => ''");
+        Assert.NotNull(await SecretAsync(factory, "unmapped.couchpotatoToken"));
+        organizr.EditConfig("'couchpotatoToken' => 'fake-couchpotato-token'", "'couchpotatoToken' => ''");
         organizr.EditConfig("'myPlugin' =>", "'myPluginGone' => 'x', 'notUsed' =>");
 
         await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
-        Assert.NotNull(await SecretAsync(factory, "unmapped.sonarrToken"));
+        Assert.NotNull(await SecretAsync(factory, "unmapped.couchpotatoToken"));
 
         await RunAsync(factory, organizr, apply: true);
-        Assert.Null(await SecretAsync(factory, "unmapped.sonarrToken"));
+        Assert.Null(await SecretAsync(factory, "unmapped.couchpotatoToken"));
         Assert.Null(await SecretAsync(factory, "unmapped.myPlugin"));
     }
 

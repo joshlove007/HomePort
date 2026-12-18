@@ -354,6 +354,9 @@ Jellyfin widget reaches Jellyfin with those (an `apiKeyFile` there counts too). 
 Refresh intervals (`homepageStreamRefresh`, `homepageRecentRefresh`), `homepageRecentLimit`, `cacheImageSize` and the
 `homepageShowStreamNames*` keys are shared by Plex, Emby and Jellyfin in Organizr, so all three read them from
 `homepage.plex`. `libraryUser` (whose libraries the card shows; empty = the first administrator) is HomePort's own.
+It limits the card to the libraries that account can open (checked through each item's parent folders, failing
+closed). It doesn't apply per-item parental ratings or tag blocks on Jellyfin 10.8, and libraries the account sees
+only through Jellyfin's grouped views are hidden rather than shown.
 
 | Property | Type | From | Organizr default |
 | --- | --- | --- | --- |
@@ -381,6 +384,115 @@ The shared keys and `libraryUser` work as for `homepage.jellyfin`.
 | `link` | string | `homepageEmbyLink` | (left out when missing; empty = HomePort's own link) |
 | `tabUrl` | string | `embyTabURL` | empty |
 | `tabName` | string | `embyTabName` | empty |
+
+#### `homepage.sonarr`, `homepage.radarr`, `homepage.lidarr`
+
+`url` may list several servers, comma separated; the API key secret then holds one key per URL, in the same order (as
+Organizr keeps them). They pair up by position, so an empty place (`,secondKey`) means no key for that server, which
+then isn't called. `<app>Icon`, `<app>CalendarLink`, `<app>FrameTarget` and `<app>Socks*` stay in the unmapped bag.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `sonarrURL`, `radarrURL`, `lidarrURL` | empty |
+| `unmonitored` | bool | `sonarrUnmonitored`, `radarrUnmonitored` (Lidarr has none) | `false` |
+| `physicalRelease` | bool | `radarrPhysicalRelease` (Radarr only) | `true` |
+| `digitalRelease` | bool | `radarrDigitalRelease` (Radarr only) | `false` |
+| `cinemaRelease` | bool | `radarrCinemaRelease` (Radarr only) | `false` |
+| `disableCertCheck` | bool | `<app>DisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `<app>UseCustomCertificate` | `false` |
+| `queueRefreshMs` | int | `homepageSonarrQueueRefresh`, `homepageRadarrQueueRefresh` (Lidarr has none) | `60000` |
+
+`calendarRefreshMs` (the upcoming card's refresh, default `60000`) is HomePort's own and has no Organizr key.
+
+#### `homepage.calendar`
+
+The calendar window, shared by every app that feeds a calendar.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `pastDays` | int | `calendarStart` | `14` |
+| `futureDays` | int | `calendarEnd` | `14` |
+
+#### `homepage.sabnzbd`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `sabnzbdURL` (a comma-separated list is kept as is; the widget uses the first URL and the first API key) | empty |
+| `combine` | bool | `sabnzbdCombine` | `false` |
+| `disableCertCheck` | bool | `sabnzbdDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `sabnzbdUseCustomCertificate` | `false` |
+| `refreshMs` | int | `sabnzbdRefresh` | `60000` |
+| `socksEnabled` | bool | `sabnzbdSocksEnabled` | `false` |
+| `socksGroupId` | int | `sabnzbdSocksAuth` | `999` |
+
+#### `homepage.nzbget`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `nzbgetURL` | empty |
+| `username` | string | `nzbgetUsername` | empty |
+| `combine` | bool | `nzbgetCombine` | `false` |
+| `disableCertCheck` | bool | `nzbgetDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `nzbgetUseCustomCertificate` | `true` |
+| `refreshMs` | int | `nzbgetRefresh` | `60000` |
+| `socksEnabled` | bool | `nzbgetSocksEnabled` | `false` |
+| `socksGroupId` | int | `nzbgetSocksAuth` | `999` |
+
+#### `homepage.transmission`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `transmissionURL` | empty |
+| `username` | string | `transmissionUsername` | empty |
+| `hideSeeding` | bool | `transmissionHideSeeding` | `false` |
+| `hideCompleted` | bool | `transmissionHideCompleted` | `false` |
+| `combine` | bool | `transmissionCombine` | `false` |
+| `disableCertCheck` | bool | `transmissionDisableCertCheck` | `true` |
+| `useCustomCertificate` | bool | `transmissionUseCustomCertificate` | `false` |
+| `refreshMs` | int | `transmissionRefresh` | `60000` |
+
+#### `homepage.deluge`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `delugeURL` | empty |
+| `hideSeeding` | bool | `delugeHideSeeding` | `false` |
+| `hideCompleted` | bool | `delugeHideCompleted` | `false` |
+| `hideStatus` | bool | `delugeHideStatus` | `true` |
+| `combine` | bool | `delugeCombine` | `false` |
+| `disableCertCheck` | bool | `delugeDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `delugeUseCustomCertificate` | `false` |
+| `refreshMs` | int | `delugeRefresh` | `60000` |
+
+#### `homepage.tautulli`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `tautulliURL` (Organizr allows a comma separated list; HomePort uses the first URL and the first key) | empty |
+| `disableCertCheck` | bool | `tautulliDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `tautulliUseCustomCertificate` | `false` |
+| `refreshMs` | int | `homepageTautulliRefresh` | `60000` |
+| `libraryGroupId` | int | `homepageTautulliLibraryAuth` | `1` |
+| `libraryStatsExclude` | string | `homepageTautulliLibraryStatsExclude` (library section ids) | empty |
+| `viewsGroupId` | int | `homepageTautulliViewsAuth` | `1` |
+| `viewingStatsExclude` | string | `homepageTautulliViewingStatsExclude` (library section ids) | empty |
+| `miscGroupId` | int | `homepageTautulliMiscAuth` | `1` |
+| `libraries` | bool | `tautulliLibraries` | `true` |
+| `topMovies` | bool | `tautulliTopMovies` | `true` |
+| `topTv` | bool | `tautulliTopTV` | `true` |
+| `topUsers` | bool | `tautulliTopUsers` | `true` |
+| `topPlatforms` | bool | `tautulliTopPlatforms` | `true` |
+| `popularMovies` | bool | `tautulliPopularMovies` | `true` |
+| `popularTv` | bool | `tautulliPopularTV` | `true` |
+| `header` | string | `tautulliHeader` | `Tautulli` |
+| `headerToggle` | bool | `tautulliHeaderToggle` | `true` |
+| `friendlyName` | bool | `tautulliFriendlyName` | `true` |
+| `socksEnabled` | bool | `tautulliSocksEnabled` | `false` |
+| `socksGroupId` | int | `tautulliSocksAuth` | `999` |
+
+The same connection gives the Plex card's now playing Tautulli's friendly names when `homepage.plex`
+`useCustomStreamNames` is on. HomePort keeps them in memory (ten minutes) instead of writing
+`homepageCustomStreamNames`, which stays in the unmapped bag as imported.
 
 #### `homepage.uptimekuma`
 
@@ -535,9 +647,24 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `qbittorrent` | `homepageqBittorrentEnabled` | `homepageqBittorrentAuth` | `homepageOrderqBittorrent` (4) |
 | `emby` | `homepageEmbyEnabled` | `homepageEmbyAuth` | `homepageOrderembynowplaying` (11), `homepageOrderembyrecent` (12) |
 | `jellyfin` | `homepageJellyfinEnabled` | `homepageJellyfinAuth` | `homepageOrderjellyfinnowplaying` (29), `homepageOrderjellyfinrecent` (30) |
+| `sabnzbd` | `homepageSabnzbdEnabled` | `homepageSabnzbdAuth` | `homepageOrdersabnzbd` (7) |
+| `nzbget` | `homepageNzbgetEnabled` | `homepageNzbgetAuth` | `homepageOrdernzbget` (6) |
+| `transmission` | `homepageTransmissionEnabled` | `homepageTransmissionAuth` | `homepageOrdertransmission` (3) |
+| `deluge` | `homepageDelugeEnabled` | `homepageDelugeAuth` | `homepageOrderdeluge` (5) |
+| `tautulli` | `homepageTautulliEnabled` | `homepageTautulliAuth` | `homepageOrdertautulli` (21) |
 | `pihole` | `homepagePiholeEnabled` | `homepagePiholeAuth` | `homepageOrderPihole` (20) |
 | `adguard` | `homepageAdGuardEnabled` | `homepageAdGuardAuth` | `homepageOrderAdguard` (42) |
 | `bookmarks` | `homepageBookmarksEnabled` | `homepageBookmarksAuth` | `homepageOrderBookmarks` (40) |
+| `sonarr` | `homepageSonarrEnabled` | `homepageSonarrAuth` | none (see below) |
+| `radarr` | `homepageRadarrEnabled` | `homepageRadarrAuth` | none (see below) |
+| `lidarr` | `homepageLidarrEnabled` | `homepageLidarrAuth` | none (see below) |
+| `sonarrqueue` | `homepageSonarrQueueEnabled` | `homepageSonarrQueueAuth` | `homepageOrderSonarrQueue` (26) |
+| `radarrqueue` | `homepageRadarrQueueEnabled` | `homepageRadarrQueueAuth` | `homepageOrderRadarrQueue` (27) |
+
+Organizr shows Sonarr's, Radarr's and Lidarr's calendars inside its calendar item, so those three have no order key of
+their own: a new row goes to position 14 (the calendar's default) and an existing one keeps its place. In HomePort
+each is a card of upcoming episodes, movies or albums. Lidarr's queue card (`lidarrqueue`) is HomePort's own, so the
+importer never creates it.
 | `healthchecks` | `homepageHealthChecksEnabled` | `homepageHealthChecksAuth` | `homepageOrderhealthchecks` (17) |
 | `netdata` | `homepageNetdataEnabled` | `homepageNetdataAuth` | `homepageOrderNetdata` (25) |
 | `uptimekuma` | `homepageUptimeKumaEnabled` | `homepageUptimeKumaAuth` | `homepageOrderUptimeKuma` (44) |
@@ -564,6 +691,12 @@ secrets are skipped).
 | `homepage.unifi.password` | `unifiPassword` |
 | `homepage.qbittorrent.password` | `qBittorrentPassword` |
 | `homepage.emby.apiKey` | `embyToken` |
+| `homepage.sonarr.token`, `homepage.radarr.token`, `homepage.lidarr.token` | `sonarrToken`, `radarrToken`, `lidarrToken` (one key per URL, comma separated) |
+| `homepage.sabnzbd.apiKey` | `sabnzbdToken` |
+| `homepage.nzbget.password` | `nzbgetPassword` |
+| `homepage.transmission.password` | `transmissionPassword` |
+| `homepage.deluge.password` | `delugePassword` |
+| `homepage.tautulli.apiKey` | `tautulliApikey` |
 | `homepage.uptimekuma.apiKey` | `uptimeKumaToken` |
 | `homepage.healthchecks.apiKey` | `healthChecksToken` (comma-separated, one key per URL) |
 | `homepage.pihole.token` | `piholeToken` (the Pi-hole password or app password; with several Pi-holes, one per URL separated by commas, as Organizr keeps it) |
@@ -614,13 +747,15 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   `homepageAdGuardRefresh`), the sign-in page's wording and the SSO
   auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).
   Like the settings pages, a stored credential only follows its app's URL while the URL stays the same and the
-  certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `piholeURL`, `adguardURL`,
-  `embyURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL` or `healthChecksURL` (any URL in its list) (or loosening a
-  check: turning it off, or moving from the system's roots to the uploaded CA) needs `qBittorrentPassword`,
-  `unifiPassword`, `plexToken`, `piholeToken`, `adGuardPassword`, `embyToken`, `jellyfinToken`, `overseerrToken`,
-  `overseerrFallbackPassword`, `uptimeKumaToken` and `healthChecksToken` (whichever are stored) sent again or cleared
-  in the same request,
-  else it's refused with 422, for Admins and the API key too. A URL counts as unchanged only when the app's client
+  certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `tautulliURL`, `piholeURL`,
+  `adguardURL`, `embyURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL` or `healthChecksURL` (any URL in its list)
+  (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA) needs
+  `qBittorrentPassword`, `unifiPassword`, `plexToken`, `tautulliApikey`, `piholeToken`, `adGuardPassword`,
+  `embyToken`, `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken` and
+  `healthChecksToken` (whichever are stored) sent again or cleared in the same request,
+  else it's refused with 422, for Admins and the API key too. The download clients follow the same rule: `sabnzbdURL`
+  with `sabnzbdToken`, `nzbgetURL` with `nzbgetPassword`, `transmissionURL` with `transmissionPassword` and
+  `delugeURL` with `delugePassword`. A URL counts as unchanged only when the app's client
   reaches the same address with it: the homepage widgets ignore spaces and trailing slashes (a `piholeURL` list with
   several Pi-holes must stay exactly the same text), Jellyfin and Seerr don't
   (`/media server/` and `/mediaserver/`, or `/seerr/` and `/seerr//`, are different). Turning a check back on, even
@@ -628,6 +763,9 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   file (`apiKeyFile`, `fallbackPasswordFile`), which the config can't replace, those changes are refused outright:
   make them on the admin page. Every change is in the audit log as `config.update`,
   with key names only.
+- Sonarr, Radarr and Lidarr follow the same rule: changing `sonarrURL`, `radarrURL` or `lidarrURL` (or loosening
+  their certificate check) needs `sonarrToken`, `radarrToken` or `lidarrToken` sent again or cleared. A list of several
+  URLs is compared entry by entry, in order, each normalized like the client does.
 - Josh's NAS rotation script works as it did: `PUT /api/v2/config` with the API key and
   `{"oidcEntraClientSecret": "...", "oidcEntraClientSecretExpires": "YYYY-MM-DD"}` replaces the secret
   `oidc.entra.clientSecret` and the expiry the admin warnings read. A client secret file set on the provider still wins

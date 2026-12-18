@@ -1,0 +1,49 @@
+@* The upcoming card's markup, shared by the Sonarr, Radarr and Lidarr widgets. Filled in by homepage.js from
+   ArrCards.Calendar's JSON; days and times are in HomePort's time zone. *@
+<style>
+    .hp-arr [hidden] { display: none !important; }
+    .hp-arr .hp-arr-day { margin: .6rem 0 .25rem; font-size: .8rem; font-weight: 600; color: var(--hp-muted); text-transform: uppercase; letter-spacing: .03em; }
+    .hp-arr .hp-arr-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .35rem; }
+    .hp-arr .hp-arr-event { display: flex; align-items: baseline; gap: .6rem; padding: .4rem .6rem; border: 1px solid var(--hp-border);
+        border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); min-width: 0; }
+    .hp-arr .hp-arr-time { flex: none; min-width: 2.8rem; color: var(--hp-muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
+    .hp-arr .hp-arr-text { min-width: 0; display: grid; }
+    .hp-arr .hp-arr-title, .hp-arr .hp-arr-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hp-arr .hp-arr-title { font-weight: 600; }
+    .hp-arr .hp-arr-sub { color: var(--hp-muted); font-size: .85rem; }
+    .hp-arr .hp-arr-badge { margin-left: auto; flex: none; padding: 0 .4rem; border: 1px solid var(--hp-border); border-radius: 999px; font-size: .75rem; color: var(--hp-muted); }
+    .hp-arr .hp-arr-downloaded { border-color: var(--hp-teal); color: var(--hp-teal); }
+</style>
+
+<div class="hp-arr">
+    <h2 class="hp-widget-title" data-hp-text="title">@App.Name</h2>
+    <p class="hp-widget-error" role="status" data-hp-show="problem" data-hp-text="problem" hidden></p>
+    <div data-hp-list="days">
+        <template>
+            <section>
+                <h3 class="hp-arr-day" data-hp-text="label"></h3>
+                <ul class="hp-arr-list" data-hp-list="events">
+                    <template>
+                        <li class="hp-arr-event">
+                            <span class="hp-arr-time" data-hp-text="time"></span>
+                            <span class="hp-arr-text">
+                                <span class="hp-arr-title" data-hp-text="title" data-hp-attr="title:title"></span>
+                                <span class="hp-arr-sub" data-hp-text="subtitle" data-hp-show="subtitle"></span>
+                            </span>
+                            <span class="hp-arr-badge hp-arr-downloaded" data-hp-show="downloaded">Downloaded</span>
+                            <span class="hp-arr-badge" data-hp-show="unmonitored">Unmonitored</span>
+                        </li>
+                    </template>
+                </ul>
+            </section>
+        </template>
+    </div>
+    <p class="hp-muted" data-hp-text="more" data-hp-show="more" hidden></p>
+    <p class="hp-muted" data-hp-text="emptyText" data-hp-show="empty" hidden></p>
+</div>
+
+@code {
+    [Parameter]
+    [EditorRequired]
+    public ArrApp App { get; set; } = default!;
+}

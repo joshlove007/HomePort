@@ -1,0 +1,10 @@
+@page "/admin/homepage/sabnzbd"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("SABnzbd", Group = "Homepage", Order = 50)]
+@using HomePort.Web.Homepage.Widgets.Downloaders
+
+<PageTitle>SABnzbd · Homepage · Admin · HomePort</PageTitle>
+
+<DownloaderSettingsForm App="SabnzbdWidget.App" />

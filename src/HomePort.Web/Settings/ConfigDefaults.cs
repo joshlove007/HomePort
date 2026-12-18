@@ -87,7 +87,6 @@ internal static class ConfigDefaults
         ["defaultRequestService"] = "ombi",
         ["alternateHomepageHeaders"] = false,
         ["healthChecksTags"] = "",
-        ["tautulliHeader"] = "Tautulli",
         ["homepageJellyfinInstead"] = false,
         ["homepageOmbiEnabled"] = false,
         ["homepageOmbiAuth"] = "1",

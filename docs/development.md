@@ -278,8 +278,8 @@ A widget is one folder, `src/HomePort.Web/Homepage/Widgets/<Name>/`, and nothing
 ```
 
 The attribute is the registration; widgets are found at startup. Its `Type` is the widget's id (`HomepageItem.Type`,
-lower case, the importer's names: `plex`, `emby`, `jellyfin`, `speedtest`, `unifi`, `qbittorrent`, `bookmarks`). Optional properties:
-`Order` (position until an admin orders the homepage), `RefreshSeconds` (default interval, 0 = load once),
+lower case, the importer's names: `plex`, `emby`, `jellyfin`, `speedtest`, `unifi`, `qbittorrent`, `tautulli`, `bookmarks`). Optional
+properties: `Order` (position until an admin orders the homepage), `RefreshSeconds` (default interval, 0 = load once),
 `SettingsSection` (default `homepage.<type>`), `RefreshSetting` (the property in that section holding the interval in
 ms, default `refreshMs`), `EnabledKey` (Organizr's key named in "module is not enabled", for example
 `homepagePlexEnabled`), `SettingsPage` (the widget's admin page) and `Script` (an extra script under wwwroot).
@@ -339,6 +339,35 @@ How it fits together:
   hash, so after the app moves or is replaced, the old server's artwork is never served.
 
 `Homepage/Widgets/Welcome/WelcomeWidget.razor` is the working example, and the widget the homepage tests use.
+
+### Calendar events
+
+Apps that have a calendar (Sonarr, Radarr and Lidarr so far, in `Homepage/Widgets/Arr/`) turn it into
+`CalendarEvent`s, one shape for every source, so a calendar can merge them by concatenating and sorting. It's what
+`/api/v2/homepage/<app>/calendar` returns as `data`:
+
+```json
+{ "source": "sonarr", "kind": "episode", "id": "sonarr-0-123", "title": "Show", "subtitle": "S01E02 · Episode title",
+  "start": "2026-12-18T01:00:00Z", "allDay": false, "hasFile": false, "monitored": true, "releaseType": null }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `source` | The app (`sonarr`, `radarr`, `lidarr`). |
+| `kind` | `episode`, `movie` or `album`. |
+| `id` | Unique across apps and servers: `<source>-<server index>-<app's id>`, plus `-<releaseType>` for movies. |
+| `title`, `subtitle` | The main line (series, movie with year, artist) and the second one (episode code and title, release type, album), or null. |
+| `start` | A UTC time (`2026-12-18T01:00:00Z`), or a date (`2026-12-18`) when `allDay`. |
+| `allDay` | The app only knows the day (movie and album releases). |
+| `hasFile`, `monitored` | Already downloaded; the app is looking out for it. |
+| `releaseType` | Movies: `cinema`, `digital` or `physical` (one event each, as Radarr's settings choose); else null. |
+
+The window is the `homepage.calendar` section (`pastDays`, `futureDays`: Organizr's `calendarStart` and `calendarEnd`),
+whole days in HomePort's time zone (`TimeProvider.LocalTimeZone`, the container's `TZ`); `CalendarWindow` works it out
+and `CalendarEvent.StartsAt(zone)` / `Day(zone)` sort and group events in that zone. A merged calendar widget calls
+`ArrSource.CalendarAsync(services, ArrApp.Sonarr, ct)` (and Radarr, Lidarr) for each source whose own gate passes,
+concatenates the `Items` and sorts by `StartsAt`. Reads are shared and cached per app (`ArrFeed`), so that costs the
+apps nothing extra.
 
 ### Database changes and migrations
 
