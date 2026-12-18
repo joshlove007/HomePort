@@ -39,7 +39,7 @@ internal sealed class ConfigPlan
 
         if (key == ConfigUpdate.HashKey)
         {
-            return ConfigUpdate.Text(value) == SecretStore.Masked
+            return SecretStore.IsMasked(ConfigUpdate.Text(value))
                 ? null
                 : new AdminError(StatusCodes.Status422UnprocessableEntity, $"{key} can't be changed");
         }
@@ -79,7 +79,7 @@ internal sealed class ConfigPlan
         }
 
         // Bag or secret store is decided in ApplyAsync: a key already kept as a secret stays one.
-        if (ConfigUpdate.Text(value) != SecretStore.Masked)
+        if (!SecretStore.IsMasked(ConfigUpdate.Text(value)))
         {
             _unmapped[key] = value?.DeepClone();
         }
@@ -90,7 +90,7 @@ internal sealed class ConfigPlan
     private AdminError? AddSecret(string key, string name, JsonNode? value)
     {
         var text = ConfigUpdate.Text(value);
-        if (text == SecretStore.Masked)
+        if (SecretStore.IsMasked(text))
         {
             return null;
         }
@@ -470,6 +470,7 @@ internal sealed class ConfigPlan
                 continue;
             }
 
+            var reordered = item is not null && item.Order != order;
             if (item is null)
             {
                 item = new HomepageItem { Type = widget.Type };
@@ -478,7 +479,11 @@ internal sealed class ConfigPlan
             }
 
             (item.Enabled, item.RequiredGroupId, item.Order) = (enabled, groupId, order);
-            KeepFirst(db, items, item);
+            if (reordered)
+            {
+                RemoveLeftovers(db, items, item);
+            }
+
             Changed.AddRange(change.Keys);
         }
 
@@ -486,23 +491,15 @@ internal sealed class ConfigPlan
     }
 
     /// <summary>
-    /// Other rows for <paramref name="item"/>'s widget are leftovers the homepage ignores. One that a new order would put
-    /// first moves just behind <paramref name="item"/> (or goes, when nothing can come after it), so the row just
-    /// written stays the one that counts.
+    /// Other rows for <paramref name="item"/>'s widget are leftovers the homepage ignores. A new order could put one of
+    /// them first and make it the row that counts, so a reorder removes them and the row just written is the only one.
     /// </summary>
-    private static void KeepFirst(HomePortDb db, List<HomepageItem> items, HomepageItem item)
+    private static void RemoveLeftovers(HomePortDb db, List<HomepageItem> items, HomepageItem item)
     {
-        foreach (var other in items.Where(i => i.Type == item.Type && !ReferenceEquals(i, item) &&
-                                               (i.Order < item.Order || (i.Order == item.Order && i.Id < item.Id))))
+        foreach (var other in items.Where(i => i.Type == item.Type && !ReferenceEquals(i, item)).ToList())
         {
-            if (item.Order < int.MaxValue)
-            {
-                other.Order = item.Order + 1;
-            }
-            else
-            {
-                db.HomepageItems.Remove(other);
-            }
+            db.HomepageItems.Remove(other);
+            items.Remove(other);
         }
     }
 

@@ -73,12 +73,12 @@
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
-        var (settings, queue, failure) = await QBittorrentSource.LoadGatedAsync(context);
-        return failure is null ? QBittorrentCard.Build(queue!, settings) : throw HomepageGateSnapshot.Changed();
+        var (settings, queue) = await QBittorrentSource.LoadSavedAsync(context);
+        return QBittorrentCard.Build(queue, settings);
     }
 
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context) =>
-        QBittorrentSource.MissingSetting(await context.GetSettingsAsync<QBittorrentSettings>());
+        string.IsNullOrWhiteSpace((await QBittorrentSource.ReadSavedAsync(context)).Settings.Url) ? "qBittorrentURL" : null;
 
     public override void AddServices(WebApplicationBuilder builder)
     {

@@ -19,6 +19,13 @@ internal static class QBittorrentSource
         ), cancellationToken);
 
     /// <summary>
+    /// The request's snapshot of the saved settings and password (<see cref="HomepageWidgetContext.SnapshotAsync"/>): what
+    /// the gate checked is what the card and the compat route load with.
+    /// </summary>
+    public static Task<(QBittorrentSettings Settings, string? Password)> ReadSavedAsync(HomepageWidgetContext context) =>
+        context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
+
+    /// <summary>
     /// Signs in (or reuses the session <paramref name="sessions"/> keeps) and reads the queue. A URL that isn't a usable
     /// http(s) URL, or qBittorrent being unreachable, throws <see cref="HttpRequestException"/>.
     /// </summary>
@@ -30,29 +37,11 @@ internal static class QBittorrentSource
         return sessions.LoadQueueAsync(client, settings, password, cancellationToken);
     }
 
-    /// <summary>
-    /// The queue with the shared session, for a data route that passed the gate: the item and the saved settings and
-    /// password are read as one snapshot and the gate is checked again on it (<see cref="HomepageGateSnapshot"/>), so the
-    /// queue is only ever loaded with settings the caller passed the gate with. On a failure nothing is loaded.
-    /// </summary>
-    public static async Task<(QBittorrentSettings Settings, QBittorrentSnapshot? Queue, HomepageGateFailure? Failure)> LoadGatedAsync(HomepageWidgetContext context)
+    /// <summary>The queue with the request's snapshot of the saved settings and the shared session.</summary>
+    public static async Task<(QBittorrentSettings Settings, QBittorrentSnapshot Queue)> LoadSavedAsync(HomepageWidgetContext context)
     {
-        ArgumentNullException.ThrowIfNull(context);
-        var services = context.Services;
-        var (saved, failure) = await HomepageGateSnapshot.ReadAsync(context, async () =>
-        (
-            Settings: await services.GetRequiredService<SettingsStore>().GetAsync<QBittorrentSettings>(QBittorrentSettings.Section, context.Aborted),
-            Password: await services.GetRequiredService<SecretStore>().GetAsync(QBittorrentSettings.PasswordSecret, context.Aborted)
-        ), s => MissingSetting(s.Settings));
-        if (failure is not null)
-        {
-            return (saved.Settings, null, failure);
-        }
-
-        var queue = await LoadAsync(services, services.GetRequiredService<QBittorrentSessions>(), saved.Settings, saved.Password, context.Aborted);
-        return (saved.Settings, queue, null);
+        var (settings, password) = await ReadSavedAsync(context);
+        var queue = await LoadAsync(context.Services, context.Services.GetRequiredService<QBittorrentSessions>(), settings, password, context.Aborted);
+        return (settings, queue);
     }
-
-    /// <summary>Organizr's "not_empty" check: the URL.</summary>
-    public static string? MissingSetting(QBittorrentSettings settings) => string.IsNullOrWhiteSpace(settings.Url) ? "qBittorrentURL" : null;
 }

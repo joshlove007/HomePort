@@ -50,8 +50,9 @@ internal sealed class CronExpression
 
     /// <summary>
     /// The first time strictly after <paramref name="after"/> the expression matches in <paramref name="zone"/>, or null if
-    /// none within a few years. It walks real time, so when clocks go back an hour each pass of the repeated hour counts
-    /// (a match there runs once per pass), and a local time skipped when they go forward never matches.
+    /// none within a few years. It walks real time, so when clocks go back each pass of the repeated hours counts (a
+    /// match there runs once per pass), and a local time skipped when they go forward never matches. Jumps over local
+    /// times that can't match stop where the clock goes back, since the times it repeats may match again.
     /// </summary>
     public DateTimeOffset? Next(DateTimeOffset after, TimeZoneInfo zone)
     {
@@ -84,23 +85,71 @@ internal sealed class CronExpression
                 return new DateTimeOffset(utc, TimeSpan.Zero);
             }
 
-            var next = FirstUtcAt(skipTo, zone);
-            utc = next > utc ? next : utc.AddMinutes(1);
+            utc = FirstUtcAt(skipTo, zone, utc) is { } next ? UntilClockGoesBack(utc, next, zone) : utc.AddMinutes(1);
         }
 
         return null;
     }
 
-    /// <summary>The first moment the clock in <paramref name="zone"/> shows <paramref name="local"/>, or the first one after it that exists.</summary>
-    private static DateTime FirstUtcAt(DateTime local, TimeZoneInfo zone)
+    /// <summary>
+    /// The first moment after <paramref name="utc"/> the clock in <paramref name="zone"/> shows <paramref name="local"/>
+    /// (or the first local time after it that exists), or null when it doesn't come before the clock does.
+    /// </summary>
+    private static DateTime? FirstUtcAt(DateTime local, TimeZoneInfo zone, DateTime utc)
     {
         while (zone.IsInvalidTime(local))
         {
             local = local.AddMinutes(1);
         }
 
-        var offset = zone.IsAmbiguousTime(local) ? zone.GetAmbiguousTimeOffsets(local).Max() : zone.GetUtcOffset(local);
-        return DateTime.SpecifyKind(local - offset, DateTimeKind.Utc);
+        // A repeated time has one offset per pass; the bigger offset is the earlier pass.
+        TimeSpan[] offsets = zone.IsAmbiguousTime(local) ? [.. zone.GetAmbiguousTimeOffsets(local).OrderDescending()] : [zone.GetUtcOffset(local)];
+        foreach (var offset in offsets)
+        {
+            var candidate = DateTime.SpecifyKind(local - offset, DateTimeKind.Utc);
+            if (candidate > utc)
+            {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// <paramref name="to"/>, or the moment the clock goes back between <paramref name="from"/> and it: the local times
+    /// it repeats may be before the one skipped from, and match. Assumes at most one change of offset in between, which
+    /// holds for jumps of at most a month.
+    /// </summary>
+    private static DateTime UntilClockGoesBack(DateTime from, DateTime to, TimeZoneInfo zone)
+    {
+        var before = zone.GetUtcOffset(from);
+        if (zone.GetUtcOffset(to) >= before)
+        {
+            return to;
+        }
+
+        // Find the first minute with the new offset.
+        DateTime low = from, high = to;
+        while (true)
+        {
+            var half = (high - low).Ticks / 2;
+            half -= half % TimeSpan.TicksPerMinute;
+            if (half == 0)
+            {
+                return high;
+            }
+
+            var middle = low.AddTicks(half);
+            if (zone.GetUtcOffset(middle) == before)
+            {
+                low = middle;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
     }
 
     private bool DayMatches(DateTime time)

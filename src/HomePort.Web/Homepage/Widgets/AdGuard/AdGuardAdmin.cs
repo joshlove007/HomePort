@@ -167,7 +167,7 @@ internal static class AdGuardAdmin
         RefreshMs = form.RefreshMs,
     };
 
-    internal static bool KeepsPassword(string? password) => password is null || password == SecretStore.Masked;
+    internal static bool KeepsPassword(string? password) => SecretStore.KeepsStored(password);
 
     /// <summary>The same normalized URL and a certificate check at least as strict: where the stored password may go.</summary>
     internal static bool MayKeepPassword(AdGuardSettings saved, AdGuardSettings next) =>

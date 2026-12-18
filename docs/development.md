@@ -315,7 +315,9 @@ How it fits together:
   failure as Organizr's envelope via `failure.ToCompatResult()`; pass `HomepageGateRule`s for sub-blocks with their
   own switch and group), `LoadImageAsync`, `CanServeCachedImageAsync` and `ImageCacheScopeAsync` (artwork for the image proxy, below). Hooks run on a fresh instance,
   outside rendering, so use `context.Services` rather than `[Inject]` in them. `context.GetSettingsAsync<T>()` reads
-  the widget's settings section.
+  the widget's settings section. A widget that sends a credential reads its settings and secrets with
+  `context.SnapshotAsync(...)` in `MissingSettingAsync` (and any gate rule) and again when it loads: the gate runs in one
+  read snapshot, and later calls in the request return the same values, so the data is loaded from what was authorized.
 - **Settings page.** Add `Widgets/<Name>/<Name>SettingsPage.razor` with `@layout AdminLayout`,
   `@rendermode InteractiveServer`, `@attribute [RequireGroup(GroupLevels.CoAdmin)]`,
   `@attribute [AdminNav("<Name>", Group = "Homepage", Order = <n>)]` and `@inherits AdminPage`, and point the
@@ -325,7 +327,7 @@ How it fits together:
   width are rounded up to one of a few sizes (100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400) and `type` must be
   `Primary`, `Backdrop`, `Thumb`, `Logo` or `Banner` (else 422), so the request a widget gets is already one of those.
   Results are cached in `<DataPath>/cache/images` for 7 days under a hash of the request (a `$` in `key` forces a
-  refresh), within a total size cap (`ImageCacheMaxMegabytes`), and only served through this route. Only a request that is known to come from HomePort's own pages (`Sec-Fetch-Site: same-origin` or `none`, or, without that header, an `Origin`/`Referer` on HomePort's origin or `PublicUrl`) may make HomePort call the app; any other request (another site's page, a script) only gets cached copies. Only JPEG, PNG, GIF and WebP bytes are passed on; anything else, or no image, gives the
+  refresh), within a total size cap (`ImageCacheMaxMegabytes`), and only served through this route. Only a request that is known to come from HomePort's own pages (`Sec-Fetch-Site: same-origin` or `none`, or, without that header, an `Origin`/`Referer` on HomePort's origin or `PublicUrl`) may make HomePort call the app; any other request (another site's page, a script) only gets cached copies. Browsers only send `Sec-Fetch-Site` to HTTPS and localhost, so on a plain-HTTP install the `Origin`/`Referer` decides: HomePort's pages send their own (`Referrer-Policy: strict-origin-when-cross-origin`, and widget images don't turn it off), while a page on a sibling subdomain, whose requests still carry HomePort's `SameSite=Lax` cookies (it's the same site), sends its own origin or none at all and so only gets cached copies. Only JPEG, PNG, GIF and WebP bytes are passed on; anything else, or no image, gives the
   placeholder JPEG. A widget's `LoadImageAsync` must only ask its own app for the image (for Plex, an `img` that is a
   path on the server), never fetch a URL from the query. When the app is down (null or an exception), an expired
   cached copy is served instead. When the caller may not have the image (it belongs to something the widget hides),
@@ -392,9 +394,10 @@ it applies pending migrations.
 - Name a feature's secrets `<section>.<name>` after its settings section, for example `ldap.bindPassword` or
   `plex.token`.
 - Secret fields are write-only in the UI and API: they can be replaced, never read back. Show `***Secure***`
-  (`SecretStore.Masked`) when a value is stored. When a form or API call sends `***Secure***` back, keep the stored
-  value; an empty string clears it; anything else replaces it. `SecretStore.ApplyAsync(name, submitted)` does exactly
-  that.
+  (`SecretStore.Masked`) when a value is stored. When a form or API call sends `***Secure***` back (spaces around it
+  ignored), keep the stored value; an empty string clears it; anything else replaces it. `SecretStore.ApplyAsync(name, submitted)`
+  does exactly that; decide "keep the stored secret" (and "type it again for a new URL") with `SecretStore.KeepsStored`,
+  never with your own comparison, so the check and the save always agree.
 - Never log a secret value, never put one in an exception message, an audit entry, an export or a diagnostics page.
 - The Data Protection keys in `<DataPath>/keys` are what make the stored secrets readable. Back them up with the
   database; without them every stored secret has to be entered again.

@@ -24,10 +24,18 @@ internal static partial class UptimeKumaFeed
             await services.GetRequiredService<SecretStore>().GetAsync(UptimeKumaSettings.ApiKeySecret, cancellationToken)
         ), cancellationToken);
 
-    /// <summary>The monitors for the saved settings, from the shared cache or one fetch for everyone.</summary>
-    public static async Task<(UptimeKumaSettings Settings, UptimeKumaReading Reading)> LoadSavedAsync(IServiceProvider services, CancellationToken cancellationToken)
+    /// <summary>
+    /// The request's snapshot of the saved settings and API key (<see cref="HomepageWidgetContext.SnapshotAsync"/>): what
+    /// the gate checked is what the card and the compat route load with.
+    /// </summary>
+    public static Task<(UptimeKumaSettings Settings, string? ApiKey)> ReadSavedAsync(HomepageWidgetContext context) =>
+        context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
+
+    /// <summary>The monitors for the request's snapshot of the saved settings, from the shared cache or one fetch for everyone.</summary>
+    public static async Task<(UptimeKumaSettings Settings, UptimeKumaReading Reading)> LoadSavedAsync(HomepageWidgetContext context)
     {
-        var (settings, apiKey) = await ReadSavedAsync(services, cancellationToken);
+        var (services, cancellationToken) = (context.Services, context.Aborted);
+        var (settings, apiKey) = await ReadSavedAsync(context);
         // The gate checked the URL already; a change in between counts as not reachable.
         if (settings.Server() is not { } server)
         {

@@ -45,13 +45,8 @@ internal static partial class QBittorrentCompat
 
         try
         {
-            var (settings, queue, changed) = await QBittorrentSource.LoadGatedAsync(context!);
-            if (changed is not null)
-            {
-                return changed.ToCompatResult();
-            }
-
-            return queue!.Outcome switch
+            var (settings, queue) = await QBittorrentSource.LoadSavedAsync(context!);
+            return queue.Outcome switch
             {
                 QBittorrentOutcome.Ok => OrganizrResponse.Success(new Dictionary<string, object?>
                 {

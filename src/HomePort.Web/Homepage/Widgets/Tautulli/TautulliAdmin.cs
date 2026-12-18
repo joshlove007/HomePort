@@ -139,7 +139,7 @@ internal static partial class TautulliAdmin
         }
     }
 
-    internal static bool KeepsKey(string? apiKey) => apiKey is null || apiKey == SecretStore.Masked;
+    internal static bool KeepsKey(string? apiKey) => SecretStore.KeepsStored(apiKey);
 
     /// <summary>
     /// The settings page's form from the stored settings. An imported URL may be Organizr's comma-separated list, which
