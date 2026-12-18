@@ -71,18 +71,27 @@ internal static partial class HomepageImages
         var request = new HomepageImageRequest(query["img"].ToString(), Snap(height), Snap(width), imageType);
         var path = CachePath(options, widget.Type, request);
         var now = time.GetUtcNow().UtcDateTime;
+        var component = widget.Create();
         if (IsFromAnotherSite(http))
         {
             // <img> tags can't send a custom header, so this route can't require one like the data route. Instead a
             // request another site's page triggers (with the visitor's cookie) only gets what's already cached: it
-            // never makes HomePort call the app, and can't force a refresh.
-            return await ReadCachedAsync(path, http.RequestAborted) is { } cachedOnly ? ImageResult(http, cachedOnly) : PlaceholderResult();
+            // never makes HomePort call the app, and can't force a refresh. A widget that re-checks cached images
+            // might have to ask its app to do so, so it gets the placeholder here.
+            return !component.ChecksCachedImages && await ReadCachedAsync(path, http.RequestAborted) is { } cachedOnly
+                ? ImageResult(http, cachedOnly)
+                : PlaceholderResult();
         }
 
         // Organizr's clients add "$<random>" to the key to ask for a fresh copy.
         var forceRefresh = query["key"].ToString().Contains('$', StringComparison.Ordinal);
         if (!forceRefresh && IsFresh(path, now) && await ReadCachedAsync(path, http.RequestAborted) is { } cached)
         {
+            if (!await MayServeCachedAsync(widget.Type, component, request, context!, path, http, loggers))
+            {
+                return PlaceholderResult();
+            }
+
             MarkUsed(path, now);
             return ImageResult(http, cached);
         }
@@ -90,7 +99,13 @@ internal static partial class HomepageImages
         byte[]? loaded = null;
         try
         {
-            loaded = await widget.Create().LoadImageAsync(request, context!);
+            loaded = await component.LoadImageAsync(request, context!);
+        }
+        catch (HomepageImageRefusedException)
+        {
+            // Final: no stale copy for this caller, and none kept for anyone else.
+            TryDelete(new FileInfo(path));
+            return PlaceholderResult();
         }
         catch (Exception exception) when (HomepageEndpoints.IsWidgetFailure(exception, http))
         {
@@ -104,8 +119,42 @@ internal static partial class HomepageImages
             return ImageResult(http, loaded);
         }
 
-        // Upstream down or not an image: an expired copy beats the placeholder.
-        return await ReadCachedAsync(path, http.RequestAborted) is { } stale ? ImageResult(http, stale) : PlaceholderResult();
+        // Upstream down or not an image: an expired copy beats the placeholder, if the widget still allows it.
+        return await ReadCachedAsync(path, http.RequestAborted) is { } stale && await MayServeCachedAsync(widget.Type, component, request, context!, path, http, loggers)
+            ? ImageResult(http, stale)
+            : PlaceholderResult();
+    }
+
+    /// <summary>
+    /// The widget's <see cref="HomepageWidgetComponent.CanServeCachedImageAsync"/> for a cached copy: false (or a
+    /// refusal) deletes the copy; a failure only withholds it.
+    /// </summary>
+    private static async Task<bool> MayServeCachedAsync(
+        string source, HomepageWidgetComponent component, HomepageImageRequest request, HomepageWidgetContext context, string path, HttpContext http, ILoggerFactory loggers)
+    {
+        if (!component.ChecksCachedImages)
+        {
+            return true;
+        }
+
+        try
+        {
+            if (await component.CanServeCachedImageAsync(request, context))
+            {
+                return true;
+            }
+        }
+        catch (HomepageImageRefusedException)
+        {
+        }
+        catch (Exception exception) when (HomepageEndpoints.IsWidgetFailure(exception, http))
+        {
+            LogUpstreamFailed(loggers.CreateLogger(typeof(HomepageImages)), source, exception.GetType().Name);
+            return false;
+        }
+
+        TryDelete(new FileInfo(path));
+        return false;
     }
 
     /// <summary>

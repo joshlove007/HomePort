@@ -4,6 +4,7 @@ using HomePort.Data;
 using HomePort.Integrations.Plex;
 using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.Plex;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.PlexHomepage;
 
@@ -379,6 +380,62 @@ public sealed class PlexWidgetTests : IDisposable
         Assert.Equal(1, _app.Fake.CountPath("/library/metadata/42"));
         Assert.Equal(3, _app.Fake.CountPath("/photo/:/transcode"));
     }
+
+    [Fact]
+    public async Task A_cached_copy_of_artwork_from_a_library_excluded_later_is_never_served()
+    {
+        // Cached while nothing was excluded.
+        await _app.SetUpAsync(settings =>
+        {
+            settings.StreamsExclude = string.Empty;
+            settings.RecentExclude = string.Empty;
+        });
+        using var user = await _app.ClientAsync("plex-art-cached", GroupLevels.User);
+        const string fresh = "/library/metadata/44/thumb/1", aged = "/library/metadata/44/art/1", agedDown = "/library/metadata/44/banner/1";
+        foreach (var img in new[] { fresh, aged, agedDown })
+        {
+            Assert.Equal(FakePlex.Jpeg, await ImageAsync(user, img));
+            Assert.True(File.Exists(CacheFile(img)));
+        }
+
+        File.SetLastWriteTimeUtc(CacheFile(aged), DateTime.UtcNow - HomepageImages.CacheLifetime - TimeSpan.FromHours(1));
+        File.SetLastWriteTimeUtc(CacheFile(agedDown), DateTime.UtcNow - HomepageImages.CacheLifetime - TimeSpan.FromHours(1));
+
+        // Now item 44's library (9) is excluded.
+        await _app.SetUpAsync();
+
+        // Plex down: access can't be checked, so the expired copy isn't the fallback (but it isn't deleted either).
+        _app.Fake.Unreachable = true;
+        Assert.NotEqual(FakePlex.Jpeg, await ImageAsync(user, agedDown));
+        Assert.True(File.Exists(CacheFile(agedDown)));
+
+        _app.Fake.Unreachable = false;
+        Assert.NotEqual(FakePlex.Jpeg, await ImageAsync(user, fresh));
+        Assert.NotEqual(FakePlex.Jpeg, await ImageAsync(user, aged));
+        Assert.False(File.Exists(CacheFile(fresh)));
+        Assert.False(File.Exists(CacheFile(aged)));
+        Assert.Equal(3, _app.Fake.CountPath("/photo/:/transcode"));
+    }
+
+    [Fact]
+    public async Task An_expired_copy_of_allowed_artwork_still_covers_for_plex_being_down()
+    {
+        await _app.SetUpAsync(settings =>
+        {
+            settings.StreamsExclude = string.Empty;
+            settings.RecentExclude = string.Empty;
+        });
+        using var user = await _app.ClientAsync("plex-art-stale", GroupLevels.User);
+        const string img = "/library/metadata/42/thumb/9";
+        Assert.Equal(FakePlex.Jpeg, await ImageAsync(user, img));
+        File.SetLastWriteTimeUtc(CacheFile(img), DateTime.UtcNow - HomepageImages.CacheLifetime - TimeSpan.FromHours(1));
+        _app.Fake.Unreachable = true;
+
+        Assert.Equal(FakePlex.Jpeg, await ImageAsync(user, img));
+    }
+
+    private string CacheFile(string img) =>
+        HomepageImages.CachePath(_app.Factory.Services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>(), "plex", new HomepageImageRequest(img, 300, 600, null));
 
     [Fact]
     public async Task Playlist_artwork_needs_the_playlists_block()

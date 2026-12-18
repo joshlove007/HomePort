@@ -35,11 +35,23 @@ public sealed partial class PlexWidget
     public override void MapCompat(RouteGroupBuilder api) => PlexEndpoints.MapCompat(api);
 
     /// <summary>
-    /// Artwork from the configured server only: <c>img</c> must be one of Plex's own artwork paths, and the caller must
-    /// be allowed at least one of the card's blocks, and the item or playlist it belongs to must be one the card would
-    /// show (see <see cref="PlexImageAccess"/>). The token is added here, on the server.
+    /// Artwork from the configured server only: <c>img</c> must be one of Plex's own artwork paths, the caller must be
+    /// allowed at least one of the card's blocks, and the item or playlist it belongs to must be one the card would show
+    /// (see <see cref="PlexImageAccess"/>). Anything else is refused, which is final: no cached copy is served either.
+    /// The token is added here, on the server.
     /// </summary>
     public override async Task<byte[]?> LoadImageAsync(HomepageImageRequest request, HomepageWidgetContext context)
+    {
+        var source = await OpenAllowedAsync(request, context) ?? throw new HomepageImageRefusedException();
+        return await source.Client.GetPhotoAsync(source.Token, request.Image, request.Width, request.Height, context.Aborted);
+    }
+
+    /// <summary>The same rules for a cached copy, so a library excluded later or a playlist made private stops showing at once.</summary>
+    public override async Task<bool> CanServeCachedImageAsync(HomepageImageRequest request, HomepageWidgetContext context) =>
+        await OpenAllowedAsync(request, context) is not null;
+
+    /// <summary>The server, when the caller may have this image; null when they may not.</summary>
+    private static async Task<PlexSource?> OpenAllowedAsync(HomepageImageRequest request, HomepageWidgetContext context)
     {
         var settings = await context.GetSettingsAsync<PlexSettings>();
         if (!PlexClient.IsImagePath(request.Image) || !PlexAccess.AllowsAny(settings, context.CallerGroupId))
@@ -48,11 +60,8 @@ public sealed partial class PlexWidget
         }
 
         var source = await PlexSource.OpenAsync(context.Services, settings, 0, context.Aborted);
-        if (!await context.Services.GetRequiredService<PlexImageAccess>().AllowsAsync(source, request.Image, context.CallerGroupId, context.Aborted))
-        {
-            return null;
-        }
-
-        return await source.Client.GetPhotoAsync(source.Token, request.Image, request.Width, request.Height, context.Aborted);
+        return await context.Services.GetRequiredService<PlexImageAccess>().AllowsAsync(source, request.Image, context.CallerGroupId, context.Aborted)
+            ? source
+            : null;
     }
 }
