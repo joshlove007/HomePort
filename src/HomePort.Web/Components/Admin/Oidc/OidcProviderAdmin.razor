@@ -64,6 +64,11 @@ else if (_provider is not null)
                 <MudSelectItem Value="@OidcProviderSettings.UpdateOn">Yes</MudSelectItem>
                 <MudSelectItem Value="@OidcProviderSettings.UpdateOff">No</MudSelectItem>
             </MudSelect>
+            @if (_preset.LoginClaim is null)
+            {
+                <MudSwitch @bind-Value="_provider.TrustUsernames" Color="Color.Warning" Class="mt-4"
+                           Label="Trust usernames from this provider: link existing accounts by its preferred_username, and by email when it doesn't say whether the email is verified" />
+            }
         </MudCardContent>
         <MudCardActions>
             <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>

@@ -37,6 +37,12 @@ internal sealed class FakeIdp : HttpMessageHandler
 
     public string Audience { get; set; } = ClientId;
 
+    /// <summary>The <c>issuer</c> the discovery document and ID tokens name; Entra's includes the tenant id.</summary>
+    public string TokenIssuer { get; set; } = Issuer;
+
+    /// <summary>Publish the token endpoint as plain http on a host that isn't this machine.</summary>
+    public bool PlainHttpTokenEndpoint { get; set; }
+
     public string? NonceOverride { get; set; }
 
     /// <summary>Sign the next ID token with a key the JWKS doesn't publish.</summary>
@@ -85,9 +91,9 @@ internal sealed class FakeIdp : HttpMessageHandler
         {
             "/.well-known/openid-configuration" => Json(new Dictionary<string, string>
             {
-                ["issuer"] = Issuer,
+                ["issuer"] = TokenIssuer,
                 ["authorization_endpoint"] = Issuer + "/authorize",
-                ["token_endpoint"] = TokenEndpoint,
+                ["token_endpoint"] = PlainHttpTokenEndpoint ? "http://idp.test/token" : TokenEndpoint,
                 ["userinfo_endpoint"] = Issuer + "/userinfo",
                 ["jwks_uri"] = Issuer + "/jwks",
             }),
@@ -152,7 +158,7 @@ internal sealed class FakeIdp : HttpMessageHandler
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var payload = new Dictionary<string, object>(Claims)
         {
-            ["iss"] = Issuer,
+            ["iss"] = TokenIssuer,
             ["aud"] = Audience,
             ["iat"] = now,
             ["exp"] = now + 300,

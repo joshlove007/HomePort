@@ -18,6 +18,7 @@ internal static class OidcAccounts
             .FirstOrDefaultAsync(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
 
         User user;
+        var conflictMessage = $"{OidcErrors.CannotLink}. Please try again.";
         if (link?.User is { } linked)
         {
             user = linked;
@@ -35,10 +36,10 @@ internal static class OidcAccounts
                     $"An admin account is never linked to {providerName} automatically. Sign in another way first, then link {providerName} from the single sign-on settings.");
             }
 
+            conflictMessage = $"This HomePort account is already linked to a different {providerName} identity. Ask an admin to remove the old link.";
             if (await db.ExternalLogins.AnyAsync(l => l.UserId == candidate.Id && l.Provider == providerId, cancellationToken))
             {
-                throw new OidcSignInException(
-                    $"This HomePort account is already linked to a different {providerName} identity. Ask an admin to remove the old link.");
+                throw new OidcSignInException(conflictMessage);
             }
 
             user = candidate;
@@ -52,6 +53,13 @@ internal static class OidcAccounts
         }
         else if (settings.AutoCreateUsers)
         {
+            // The name wasn't trusted enough to link to that account, so it can't be used for a new one either.
+            if (await db.Users.AnyAsync(u => u.Username == identity.Username, cancellationToken))
+            {
+                throw new OidcSignInException(
+                    $"A HomePort account with your username already exists but can't be linked to {providerName} automatically. Sign in to it another way and link {providerName} from the single sign-on settings, or ask an admin.");
+            }
+
             user = new User
             {
                 Username = Truncate(identity.Username, 100)!,
@@ -76,8 +84,8 @@ internal static class OidcAccounts
         }
         catch (DbUpdateException)
         {
-            // For example the same person's first sign-in finishing twice at once (the link is unique).
-            throw new OidcSignInException($"{OidcErrors.CannotLink}. Please try again.");
+            // Another sign-in won the race: the link and (user, provider) are unique.
+            throw new OidcSignInException(conflictMessage);
         }
 
         return user;
@@ -107,20 +115,31 @@ internal static class OidcAccounts
         }
 
         db.ExternalLogins.Add(NewLink(providerId, identity, user, now));
-        await db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException)
+        {
+            // Another link finished first: (user, provider) and the identity are unique.
+            throw new OidcSignInException($"Your account is already linked to a different {providerName} identity. Remove that link first.");
+        }
     }
 
-    /// <summary>A user to link by username, then (when allowed) by email. Several users sharing the email means none.</summary>
+    /// <summary>
+    /// A user to link by the provider's trusted login name, then (when allowed) by a verified email. Several users
+    /// sharing the email means none.
+    /// </summary>
     private static async Task<User?> FindLinkCandidateAsync(HomePortDb db, OidcSettings settings, OidcIdentity identity, CancellationToken cancellationToken)
     {
         // Username and email use NOCASE collation, so these compare case-insensitively.
-        var byName = await db.Users.FirstOrDefaultAsync(u => u.Username == identity.Username, cancellationToken);
-        if (byName is not null || !settings.LinkExistingUsers || string.IsNullOrEmpty(identity.Email))
+        var byName = identity.TrustedUsername is { } name ? await db.Users.FirstOrDefaultAsync(u => u.Username == name, cancellationToken) : null;
+        if (byName is not null || !settings.LinkExistingUsers || identity.TrustedEmail is not { } email)
         {
             return byName;
         }
 
-        var byEmail = await db.Users.Where(u => u.Email == identity.Email).Take(2).ToListAsync(cancellationToken);
+        var byEmail = await db.Users.Where(u => u.Email == email).Take(2).ToListAsync(cancellationToken);
         return byEmail.Count == 1 ? byEmail[0] : null;
     }
 

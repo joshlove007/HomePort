@@ -84,6 +84,12 @@ internal sealed class OidcProviderSettings
     /// <summary><see cref="UpdateGlobal"/>, <see cref="UpdateOn"/> or <see cref="UpdateOff"/>.</summary>
     public string UpdateGroupsOnLogin { get; set; } = UpdateGlobal;
 
+    /// <summary>
+    /// HomePort's own, for generic providers only: trust their <c>preferred_username</c>/<c>username</c> to link existing
+    /// accounts by name, and their email when they don't say whether it's verified. Off unless an admin turns it on.
+    /// </summary>
+    public bool TrustUsernames { get; set; }
+
     /// <summary>HomePort's own: how it proves itself at the token endpoint, <see cref="AuthSecret"/> or, for Entra, <see cref="AuthCertificate"/>.</summary>
     public string ClientAuth { get; set; } = AuthSecret;
 

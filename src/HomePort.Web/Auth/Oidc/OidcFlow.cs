@@ -138,6 +138,10 @@ internal static partial class OidcFlow
         {
             discovery = await oidc.GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh: false, cancellationToken);
         }
+        catch (OidcConfigurationException exception)
+        {
+            throw new OidcSignInException(exception.Message);
+        }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             throw new OidcSignInException($"{name}'s discovery document couldn't be read. Try again in a moment.");
@@ -170,7 +174,7 @@ internal static partial class OidcFlow
         }
 
         var groupClaim = preset.GroupClaimFor(provider, settings);
-        var identity = OidcIdentity.From(claims, groupClaim, preset.IsEntra);
+        var identity = OidcIdentity.From(claims, groupClaim, preset, provider);
         var groups = identity.Groups;
         if (preset.IsEntra && !string.IsNullOrEmpty(tokens.AccessToken) && OidcIdentity.HasGroupOverage(claims, groupClaim))
         {

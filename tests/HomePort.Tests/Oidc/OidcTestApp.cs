@@ -56,6 +56,17 @@ internal sealed class OidcTestApp : IDisposable
 
     public HttpClient Client() => App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
 
+    /// <summary>A client with a session for <paramref name="user"/>, through the test-only sign-in endpoint.</summary>
+    public async Task<HttpClient> SignedInClientAsync(User user)
+    {
+        var client = Client();
+        using var response = await client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Ct);
+        response.EnsureSuccessStatusCode();
+        return client;
+    }
+
+    public string DatabasePath => _root.DatabasePath;
+
     /// <summary>The whole round trip: authorize, the person approves at the provider, the callback.</summary>
     public async Task<HttpResponseMessage> SignInAsync(HttpClient client, string providerId = "keycloak")
     {

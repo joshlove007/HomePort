@@ -38,7 +38,7 @@ internal static partial class OidcEndpoints
             catch (Exception exception) when (IsProviderFailure(exception))
             {
                 LogStartFailed(Logger(http), exception, provider);
-                return OidcErrors.Page(http, "The identity provider can't be reached right now. Try again in a moment.");
+                return OidcErrors.Page(http, exception is OidcConfigurationException ? exception.Message : "The identity provider can't be reached right now. Try again in a moment.");
             }
         }).RequireGroup(GroupLevels.AnySignedIn);
 
@@ -110,10 +110,19 @@ internal static partial class OidcEndpoints
             return (StatusCodes.Status422UnprocessableEntity, "Client ID not configured");
         }
 
+        if (!OidcHttp.IsSecureUrl(url))
+        {
+            return (StatusCodes.Status422UnprocessableEntity, $"Discovery URL must be an https address {OidcHttp.HttpsOnly}");
+        }
+
         OidcDiscovery discovery;
         try
         {
             discovery = await oidc.GetDiscoveryAsync(url, fresh: true, cancellationToken);
+        }
+        catch (OidcConfigurationException exception)
+        {
+            return (StatusCodes.Status500InternalServerError, exception.Message);
         }
         catch (Exception exception) when (IsProviderFailure(exception) && !cancellationToken.IsCancellationRequested)
         {

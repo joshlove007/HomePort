@@ -1,0 +1,244 @@
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Auth.Oidc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+
+namespace HomePort.Tests.Oidc;
+
+/// <summary>What HomePort believes from a provider: which names and emails may link existing accounts, and over what.</summary>
+public sealed class OidcTrustTests : IDisposable
+{
+    private readonly OidcTestApp _test = new();
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public void Dispose() => _test.Dispose();
+
+    [Fact]
+    public async Task The_display_name_never_links_an_account()
+    {
+        await _test.ConfigureAsync();
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User);
+        _test.Idp.Claims = new() { ["sub"] = "sub-x", ["name"] = "alice", ["email"] = "x@example.test" };
+
+        using var response = await SignInAsync();
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var created = Assert.Single(_test.SignIns).User;
+        Assert.NotEqual(alice.Id, created.Id);
+        Assert.Equal("x@example.test", created.Username);
+    }
+
+    [Fact]
+    public async Task Synology_trusts_its_username_claim_only()
+    {
+        await _test.ConfigureAsync("synology");
+        var erin = await _test.AddUserAsync("erin", GroupLevels.User);
+        _test.Idp.Claims = new() { ["sub"] = "syno-1", ["preferred_username"] = "erin" };
+
+        Assert.Contains("account with your username already exists", await FailedAsync("synology"), StringComparison.Ordinal);
+
+        _test.Idp.Claims = new() { ["sub"] = "syno-2", ["username"] = "erin" };
+        using var response = await SignInAsync("synology");
+        Assert.Equal(erin.Id, Assert.Single(_test.SignIns).User.Id);
+    }
+
+    [Fact]
+    public async Task Generic_providers_link_by_name_or_unverified_email_only_when_trusted()
+    {
+        await _test.ConfigureAsync("generic");
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User);
+        var bob = await _test.AddUserAsync("bob.local", GroupLevels.User, "bob@example.test");
+
+        Assert.Contains("account with your username already exists", await FailedAsync("generic"), StringComparison.Ordinal);
+        _test.Idp.Claims = new() { ["sub"] = "sub-bob-1", ["preferred_username"] = "bobby", ["email"] = "bob@example.test" };
+        using (var untrusted = await SignInAsync("generic"))
+        {
+            Assert.NotEqual(bob.Id, _test.SignIns[^1].User.Id);
+        }
+
+        await ForgetLastSignInAsync();
+
+        await _test.ConfigureAsync("generic", provider: p => p.TrustUsernames = true);
+        _test.Idp.Claims = FakeIdp.Person("sub-alice-2", "alice", null);
+        using (var byName = await SignInAsync("generic"))
+        {
+            Assert.Equal(alice.Id, _test.SignIns[^1].User.Id);
+        }
+
+        _test.Idp.Claims = new() { ["sub"] = "sub-bob-2", ["preferred_username"] = "bobby2", ["email"] = "bob@example.test" };
+        using var byEmail = await SignInAsync("generic");
+        Assert.Equal(bob.Id, _test.SignIns[^1].User.Id);
+    }
+
+    [Fact]
+    public async Task Email_links_only_when_the_provider_says_it_is_verified()
+    {
+        await _test.ConfigureAsync();
+        var local = await _test.AddUserAsync("alice.local", GroupLevels.User, "alice@example.test");
+
+        _test.Idp.Claims = new() { ["sub"] = "sub-1", ["preferred_username"] = "alice2", ["email"] = "alice@example.test" };
+        using (var unverified = await SignInAsync())
+        {
+            Assert.NotEqual(local.Id, _test.SignIns[^1].User.Id);
+        }
+
+        await ForgetLastSignInAsync();
+
+        _test.Idp.Claims = new() { ["sub"] = "sub-2", ["preferred_username"] = "alice3", ["email"] = "alice@example.test", ["email_verified"] = false };
+        using (var refused = await SignInAsync())
+        {
+            Assert.NotEqual(local.Id, _test.SignIns[^1].User.Id);
+        }
+
+        await ForgetLastSignInAsync();
+
+        _test.Idp.Claims = new() { ["sub"] = "sub-3", ["preferred_username"] = "alice4", ["email"] = "alice@example.test", ["email_verified"] = true };
+        using var verified = await SignInAsync();
+        Assert.Equal(local.Id, _test.SignIns[^1].User.Id);
+    }
+
+    [Fact]
+    public async Task Entra_trusts_the_upn_of_members_of_the_configured_tenant_only()
+    {
+        const string Tenant = "7a3c0d55-0000-4000-8000-000000000001";
+        _test.Idp.TokenIssuer = $"{FakeIdp.Issuer}/{Tenant}/v2.0";
+        await _test.ConfigureAsync("entra", provider: p => p.TenantId = Tenant);
+        var dana = await _test.AddUserAsync("dana@example.test", GroupLevels.User);
+        await _test.AddUserAsync("gus@example.test", GroupLevels.User);
+        await _test.AddUserAsync("other@example.test", GroupLevels.User);
+
+        _test.Idp.Claims = new() { ["sub"] = "s1", ["oid"] = "o-dana", ["tid"] = Tenant, ["preferred_username"] = "dana@example.test" };
+        using (var member = await SignInAsync("entra"))
+        {
+            Assert.Equal(dana.Id, Assert.Single(_test.SignIns).User.Id);
+        }
+
+        // A guest signed in by their own home tenant, and a token from another tenant, aren't trusted.
+        _test.Idp.Claims = new() { ["sub"] = "s2", ["oid"] = "o-gus", ["tid"] = Tenant, ["preferred_username"] = "gus@example.test", ["idp"] = "https://sts.windows.net/another-tenant/" };
+        Assert.Contains("account with your username already exists", await FailedAsync("entra"), StringComparison.Ordinal);
+        _test.Idp.Claims = new() { ["sub"] = "s3", ["oid"] = "o-other", ["tid"] = "11111111-0000-4000-8000-000000000002", ["preferred_username"] = "other@example.test" };
+        Assert.Contains("account with your username already exists", await FailedAsync("entra"), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("https://idp.example/.well-known/openid-configuration", true)]
+    [InlineData("http://localhost:9000/.well-known/openid-configuration", true)]
+    [InlineData("http://127.0.0.1/x", true)]
+    [InlineData("http://[::1]/x", true)]
+    [InlineData("http://idp.example/.well-known/openid-configuration", false)]
+    [InlineData("http://192.168.1.10/x", false)]
+    [InlineData("ftp://idp.example/x", false)]
+    [InlineData("/relative", false)]
+    public void Only_https_or_loopback_http_is_accepted(string url, bool secure) =>
+        Assert.Equal(secure, OidcHttp.IsSecureUrl(url));
+
+    [Fact]
+    public async Task Plain_http_discovery_or_endpoints_are_refused_with_a_reason()
+    {
+        using var admin = await _test.SignedInClientAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+
+        await _test.ConfigureAsync(provider: p => p.DiscoveryUrl = "http://idp.example/.well-known/openid-configuration");
+        using (var plainUrl = await admin.GetAsync(new Uri("/api/v2/oidc/keycloak/test", UriKind.Relative), Ct))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, plainUrl.StatusCode);
+            Assert.Contains("must be an https address", await plainUrl.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+
+        await _test.ConfigureAsync();
+        _test.Idp.PlainHttpTokenEndpoint = true;
+        using (var plainEndpoint = await admin.GetAsync(new Uri("/api/v2/oidc/keycloak/test", UriKind.Relative), Ct))
+        {
+            Assert.Contains("token_endpoint must be an https address", await plainEndpoint.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        }
+
+        using var anonymous = _test.Client();
+        using var authorize = await anonymous.GetAsync(new Uri("/api/v2/oidc/keycloak/authorize", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.InternalServerError, authorize.StatusCode);
+    }
+
+    [Fact]
+    public async Task Loopback_http_discovery_works_for_local_testing()
+    {
+        await _test.ConfigureAsync(provider: p => p.DiscoveryUrl = "http://localhost/.well-known/openid-configuration");
+
+        using var response = await SignInAsync();
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_link_that_loses_a_race_fails_readably()
+    {
+        await _test.ConfigureAsync();
+        var carol = await _test.AddUserAsync("carol", GroupLevels.User);
+        var dave = await _test.AddUserAsync("dave", GroupLevels.User);
+        var identity = new OidcIdentity(FakeIdp.Issuer, "sub-carol", "carol", null, null, [], TrustedUsername: "carol");
+
+        // Another sign-in attaches a keycloak identity to the account between HomePort's check and its save.
+        await using (var db = RacingDb(carol.Id))
+        {
+            var error = await Assert.ThrowsAsync<OidcSignInException>(() =>
+                OidcAccounts.FindOrCreateAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, DateTime.UtcNow, Ct));
+            Assert.Contains("already linked to a different Keycloak identity", error.Message, StringComparison.Ordinal);
+        }
+
+        await using (var db = RacingDb(dave.Id))
+        {
+            var error = await Assert.ThrowsAsync<OidcSignInException>(() =>
+                OidcAccounts.LinkToAsync(db, "keycloak", "Keycloak", identity with { Subject = "sub-dave" }, dave.Id, DateTime.UtcNow, Ct));
+            Assert.Contains("already linked to a different Keycloak identity", error.Message, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(1, await _test.WithDbAsync(db => db.ExternalLogins.CountAsync(l => l.UserId == carol.Id, Ct)));
+        Assert.Equal(1, await _test.WithDbAsync(db => db.ExternalLogins.CountAsync(l => l.UserId == dave.Id, Ct)));
+    }
+
+    private HomePortDb RacingDb(int userId) =>
+        new(new DbContextOptionsBuilder<HomePortDb>()
+            .UseSqlite($"Data Source={_test.DatabasePath}")
+            .AddInterceptors(new RacingLinkInterceptor(_test, userId))
+            .Options);
+
+    /// <summary>Deletes the account the last sign-in created, so its copy of a shared email doesn't make the next match ambiguous.</summary>
+    private Task<int> ForgetLastSignInAsync()
+    {
+        var id = _test.SignIns[^1].User.Id;
+        return _test.WithDbAsync(db => db.Users.Where(u => u.Id == id).ExecuteDeleteAsync(Ct));
+    }
+
+    private async Task<HttpResponseMessage> SignInAsync(string providerId = "keycloak")
+    {
+        using var client = _test.Client();
+        return await _test.SignInAsync(client, providerId);
+    }
+
+    private async Task<string> FailedAsync(string providerId)
+    {
+        using var response = await SignInAsync(providerId);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadAsStringAsync(Ct);
+    }
+
+    /// <summary>Saves a competing link for the user the first time the context saves, as a concurrent sign-in would.</summary>
+    private sealed class RacingLinkInterceptor(OidcTestApp test, int userId) : SaveChangesInterceptor
+    {
+        private bool _raced;
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (!_raced)
+            {
+                _raced = true;
+                await test.WithDbAsync(async db =>
+                {
+                    db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = $"winner-{userId}", UserId = userId, Linked = DateTime.UtcNow });
+                    return await db.SaveChangesAsync(cancellationToken);
+                });
+            }
+
+            return result;
+        }
+    }
+}

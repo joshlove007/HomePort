@@ -3,24 +3,66 @@ using System.Text.Json;
 
 namespace HomePort.Web.Auth.Oidc;
 
-/// <summary>Who signed in, as derived from the provider's claims (docs/spec/auth-and-sso.md §6.2 steps 3 to 6).</summary>
-internal sealed record OidcIdentity(string Issuer, string Subject, string Username, string? Email, string? Picture, IReadOnlyList<string> Groups)
+/// <summary>
+/// Who signed in, as derived from the provider's claims (docs/spec/auth-and-sso.md §6.2 steps 3 to 6).
+/// <see cref="Username"/> and <see cref="Email"/> are what a new account gets. <see cref="TrustedUsername"/> and
+/// <see cref="TrustedEmail"/> are the only values allowed to link an existing account, and are null when the provider
+/// doesn't vouch for them. The display name (<c>name</c>) is never used for either.
+/// </summary>
+internal sealed record OidcIdentity(
+    string Issuer, string Subject, string Username, string? Email, string? Picture, IReadOnlyList<string> Groups, string? TrustedUsername = null, string? TrustedEmail = null)
 {
     /// <summary>
     /// Builds the identity. The link key is <c>(issuer, sub)</c>, except for Entra where it is <c>(tenant issuer, oid)</c>
     /// because Entra's <c>sub</c> differs per application.
     /// </summary>
-    public static OidcIdentity From(JsonElement claims, string groupClaim, bool isEntra)
+    public static OidcIdentity From(JsonElement claims, string groupClaim, OidcPreset preset, OidcProviderSettings provider)
     {
         var issuer = OidcHttp.StringOf(claims, "iss") ?? string.Empty;
-        var subject = (isEntra ? NonEmpty(claims, "oid") : null) ?? NonEmpty(claims, "sub")
+        var subject = (preset.IsEntra ? NonEmpty(claims, "oid") : null) ?? NonEmpty(claims, "sub")
             ?? throw new OidcSignInException(OidcErrors.NoUserInfo);
 
-        var username = NonEmpty(claims, "preferred_username") ?? NonEmpty(claims, "username") ?? NonEmpty(claims, "name") ?? subject;
         var preferred = NonEmpty(claims, "preferred_username");
-        var email = NonEmpty(claims, "email") ?? (preferred is not null && IsEmail(preferred) ? preferred : null);
+        var email = (NonEmpty(claims, "email") ?? (preferred is not null && IsEmail(preferred) ? preferred : null))?.Trim();
 
-        return new OidcIdentity(issuer, subject, username.Trim(), email?.Trim(), NonEmpty(claims, "picture"), GroupValues(claims, groupClaim));
+        var trustedUsername = preset switch
+        {
+            { IsEntra: true } => IsHomeTenantUser(claims, issuer, provider) ? preferred : null,
+            { LoginClaim: { } claim } => NonEmpty(claims, claim),
+            _ => provider.TrustUsernames ? preferred ?? NonEmpty(claims, "username") : null,
+        };
+
+        // Entra's email or UPN is set by the tenant's own admins; everyone else has to say the address is verified.
+        var emailVerified = claims.TryGetProperty("email_verified", out var verified)
+            ? verified.ValueKind == JsonValueKind.True || (verified.ValueKind == JsonValueKind.String && verified.GetString() == "true")
+            : (bool?)null;
+        var emailTrusted = preset.IsEntra
+            ? IsHomeTenantUser(claims, issuer, provider)
+            : emailVerified ?? (preset.LoginClaim is null && provider.TrustUsernames);
+
+        var username = trustedUsername ?? preferred ?? NonEmpty(claims, "username") ?? email ?? subject;
+        return new OidcIdentity(
+            issuer, subject, username.Trim(), email, NonEmpty(claims, "picture"), GroupValues(claims, groupClaim), trustedUsername?.Trim(), emailTrusted ? email : null);
+    }
+
+    /// <summary>
+    /// An Entra member of the configured tenant: the token's tenant (<c>tid</c>) is the issuer's, matches the configured
+    /// tenant id when that is one, and the user wasn't signed in by another identity provider (<c>idp</c>, set for guests).
+    /// </summary>
+    private static bool IsHomeTenantUser(JsonElement claims, string issuer, OidcProviderSettings provider)
+    {
+        var tenant = NonEmpty(claims, "tid");
+        if (tenant is null || !issuer.Contains($"/{tenant}/", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (Guid.TryParse(provider.TenantId, out var configured) && (!Guid.TryParse(tenant, out var actual) || actual != configured))
+        {
+            return false;
+        }
+
+        return NonEmpty(claims, "idp") is not { } idp || string.Equals(idp, issuer, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

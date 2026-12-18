@@ -1,7 +1,11 @@
 namespace HomePort.Web.Auth.Oidc;
 
-/// <summary>A kind of identity provider HomePort knows, with its defaults (docs/spec/auth-and-sso.md §6.1).</summary>
-internal sealed record OidcPreset(string Id, string DefaultName, string DefaultScopes, string DefaultGroupClaim, int Order, string? FixedDiscoveryUrl = null)
+/// <summary>
+/// A kind of identity provider HomePort knows, with its defaults (docs/spec/auth-and-sso.md §6.1). <see cref="LoginClaim"/>
+/// is the claim holding the provider's own login name, the only one trusted to match an existing HomePort username; null
+/// for generic providers, whose usernames are trusted only when an admin says so.
+/// </summary>
+internal sealed record OidcPreset(string Id, string DefaultName, string DefaultScopes, string DefaultGroupClaim, int Order, string? LoginClaim, string? FixedDiscoveryUrl = null)
 {
     public bool IsEntra => Id == OidcPresets.Entra;
 
@@ -66,14 +70,14 @@ internal static class OidcPresets
     /// <summary>In sign-in button order. The first six are Organizr's; <c>google</c> and <c>generic</c> are HomePort's.</summary>
     public static IReadOnlyList<OidcPreset> All { get; } =
     [
-        new(Entra, "Microsoft", "openid,profile,email,User.Read", "groups", 10),
-        new(Synology, "Synology", "openid,email,groups", "groups", 20),
-        new("authentik", "Authentik", "openid,profile,email,groups", "groups", 30),
-        new("keycloak", "Keycloak", "openid,profile,email", "groups", 40),
-        new("pocketid", "PocketID", "openid,profile,email", "groups", 50),
-        new("zitadel", "Zitadel", "openid,profile,email,urn:zitadel:iam:org:project:roles", "urn:zitadel:iam:org:project:roles", 60),
-        new("google", "Google", "openid,profile,email", "groups", 70, "https://accounts.google.com/.well-known/openid-configuration"),
-        new("generic", "Single sign-on", "openid,profile,email", "groups", 80),
+        new(Entra, "Microsoft", "openid,profile,email,User.Read", "groups", 10, "preferred_username"),
+        new(Synology, "Synology", "openid,email,groups", "groups", 20, "username"),
+        new("authentik", "Authentik", "openid,profile,email,groups", "groups", 30, "preferred_username"),
+        new("keycloak", "Keycloak", "openid,profile,email", "groups", 40, "preferred_username"),
+        new("pocketid", "PocketID", "openid,profile,email", "groups", 50, "preferred_username"),
+        new("zitadel", "Zitadel", "openid,profile,email,urn:zitadel:iam:org:project:roles", "urn:zitadel:iam:org:project:roles", 60, "preferred_username"),
+        new("google", "Google", "openid,profile,email", "groups", 70, null, "https://accounts.google.com/.well-known/openid-configuration"),
+        new("generic", "Single sign-on", "openid,profile,email", "groups", 80, null),
     ];
 
     public static OidcPreset? Find(string? id) =>
