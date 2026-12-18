@@ -1,6 +1,8 @@
 using System.Net;
 using HomePort.Data;
 using HomePort.Web.Import;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 namespace HomePort.Tests;
 
@@ -22,6 +24,23 @@ public sealed class ImportEntryPointTests : IClassFixture<HomePortFactory>
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         Assert.Contains("Import from Organizr", await allowed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_unexpected_failure_prints_a_fixed_message_logs_it_and_writes_nothing()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(db => db.Database.ExecuteSqlRawAsync("DROP TABLE Categories", TestContext.Current.CancellationToken));
+        var command = ImportCli.Parse(["--db", organizr.DatabasePath, "--config", organizr.ConfigPath, "--apply"])!;
+        using var output = new StringWriter();
+
+        var exitCode = await ImportCli.RunAsync(command, factory.Services, factory.DataPath, output);
+
+        Assert.Equal(1, exitCode);
+        Assert.Equal("Import failed: " + ImportRunner.UnexpectedError, output.ToString().Trim());
+        Assert.Contains(factory.Logs.Entries, e => e.Level == LogLevel.Error && e.Category == typeof(ImportRunner).FullName);
+        await factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(TestContext.Current.CancellationToken)));
     }
 
     [Fact]

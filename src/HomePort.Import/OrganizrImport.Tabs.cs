@@ -42,13 +42,8 @@ public sealed partial class OrganizrImport
 
             if (category is null)
             {
+                // The row id is HomePort's own (the database assigns it); tabs refer to CategoryId, which is kept.
                 category = new Category { CategoryId = categoryId, Name = name };
-                // Keep Organizr's row id too when it's free: the category routes use it.
-                if (Int(row, "id") is { } rowId && rowId > 0 && categories.All(c => c.Id != rowId))
-                {
-                    category.Id = rowId;
-                }
-
                 db.Categories.Add(category);
                 categories.Add(category);
                 count.Created++;

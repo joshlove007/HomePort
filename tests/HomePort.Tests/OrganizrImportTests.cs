@@ -524,6 +524,25 @@ public sealed class OrganizrImportTests
     }
 
 
+    [Fact]
+    public async Task New_categories_get_database_row_ids_next_to_unmatched_existing_ones()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        // Row id 1 is taken by a category Organizr doesn't have; Organizr's rows 1 and 2 used to be inserted with explicit ids.
+        await factory.UpdateAsync(async db =>
+        {
+            db.Categories.Add(new Category { Id = 1, CategoryId = 10, Name = "Existing" });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.Equal(2, report.Count("Categories").Created);
+        await factory.UpdateAsync(async db =>
+            Assert.Equal([0, 3, 10], await db.Categories.OrderBy(c => c.CategoryId).Select(c => c.CategoryId).ToListAsync(Cancel)));
+    }
+
     private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();

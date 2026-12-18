@@ -37,28 +37,39 @@ internal static class ImportCli
             return 2;
         }
 
-        var builder = WebApplication.CreateBuilder();
-        builder.Logging.SetMinimumLevel(LogLevel.Warning);
-        var options = builder.AddHomePortHosting();
-        builder.AddHomePortData(options.ResolvedDataPath);
-        await using var app = builder.Build();
-        await app.MigrateHomePortDataAsync();
-
-        await using var scope = app.Services.CreateAsyncScope();
-        var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider);
         try
         {
-            var report = command.Apply
-                ? await importer.ApplyAsync(command.Database, command.Config, options.ResolvedDataPath, command.Options)
-                : await importer.DryRunAsync(command.Database, command.Config, options.ResolvedDataPath, command.Options);
-            await output.WriteLineAsync(report.ToText());
-            return 0;
+            var builder = WebApplication.CreateBuilder();
+            builder.Logging.SetMinimumLevel(LogLevel.Warning);
+            // An unexpected failure is reported with a fixed message; its exception (a stack trace) isn't printed.
+            builder.Logging.AddFilter(typeof(ImportRunner).FullName, LogLevel.None);
+            var options = builder.AddHomePortHosting();
+            builder.AddHomePortData(options.ResolvedDataPath);
+            await using var app = builder.Build();
+            await app.MigrateHomePortDataAsync();
+            return await RunAsync(command, app.Services, options.ResolvedDataPath, output);
         }
-        catch (ImportException exception)
+        catch (Exception exception) when (exception is not ImportException)
         {
-            await output.WriteLineAsync("Import failed: " + exception.Message);
+            // Starting HomePort's services failed (for example an unreadable data folder) before the import began.
+            await output.WriteLineAsync($"Import failed: {ImportRunner.UnexpectedError} ({exception.GetType().Name})");
             return 1;
         }
+    }
+
+    /// <summary>Runs the parsed command against HomePort's services and prints the report or the failure.</summary>
+    internal static async Task<int> RunAsync(Command command, IServiceProvider services, string dataPath, TextWriter output)
+    {
+        var (report, error) = await ImportRunner.RunAsync(
+            services.GetRequiredService<IServiceScopeFactory>(), command.Apply, command.Database, command.Config, dataPath, command.Options);
+        if (report is null)
+        {
+            await output.WriteLineAsync("Import failed: " + error);
+            return 1;
+        }
+
+        await output.WriteLineAsync(report.ToText());
+        return 0;
     }
 
     internal sealed record Command(string Database, string Config, bool Apply, ImportOptions Options);

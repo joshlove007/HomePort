@@ -235,17 +235,9 @@
                 ActorUsername = user.Username,
             };
 
-            // A fresh scope (and database context) per run, not one for the whole circuit.
-            await using var scope = ScopeFactory.CreateAsyncScope();
-            var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider);
-            _report = apply
-                ? await importer.ApplyAsync(_uploads.DatabasePath, _uploads.ConfigPath, Options.ResolvedDataPath, options)
-                : await importer.DryRunAsync(_uploads.DatabasePath, _uploads.ConfigPath, Options.ResolvedDataPath, options);
-        }
-        catch (ImportException exception)
-        {
-            _report = null;
-            _error = exception.Message;
+            var (report, error) = await ImportRunner.RunAsync(ScopeFactory, apply, _uploads.DatabasePath, _uploads.ConfigPath, Options.ResolvedDataPath, options);
+            _report = report;
+            _error = error is ImportRunner.UnexpectedError ? error + " The details are in HomePort's log." : error;
         }
         finally
         {

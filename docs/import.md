@@ -51,6 +51,9 @@ report shows exactly what applying would do, conflicts included. Applying commit
   an Entra client secret about to expire);
 - the names (never the values) of the secrets stored, and the config keys kept in the unmapped bag.
 
+If the import fails for any reason, the transaction rolls back and nothing is written. Unexpected errors are shown
+with a fixed message (the wizard logs the details; the command prints no stack trace).
+
 Running the import again updates rows by their Organizr ids instead of duplicating them, so it can be repeated right
 before the switch.
 
@@ -60,7 +63,7 @@ before the switch.
 | --- | --- | --- |
 | `groups` | `Groups` | `group_id` becomes the id. Exactly one default group is kept (the least privileged if several were flagged). Name clashes get the next free number: `Family (2)`, `Family (3)`, ... (also for categories and tabs). |
 | `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. If the id belongs to a different HomePort account (not imported before, or imported under another name), that account's sessions, SSO links and `users.<id>.*` secrets are removed, whatever the session option, its HomePort-only state (disabled flag, last sign-in) is reset, and the report says so. Re-importing the same person keeps that state. Names are compared like the database does (ASCII letters without case, so `Änne` and `änne` are two people). |
-| `categories` | `Categories` | `category_id` kept (and the row id when free). Exactly one default category. Names are HTML-decoded. |
+| `categories` | `Categories` | `category_id` kept (tabs refer to it); the row id is HomePort's own. Exactly one default category. Names are HTML-decoded. |
 | `tabs` | `Tabs` | `id`, order, group range, type, ping and timeout kept. A missing category becomes 0 (Unsorted). Type 3 becomes new window. Only one start-up tab is kept. |
 | `BOOKMARK-categories`, `BOOKMARK-tabs` | `BookmarkCategories`, `Bookmarks` | Only when `BOOKMARK-enabled` is on. |
 | `tokens` | `Sessions` | Only with the opt-in, see [Sessions](#sessions). |
