@@ -59,7 +59,8 @@ A provider that isn't switched on yet can be linked; the command says so.
 
 ## The same on the Users page
 
-Admins (not Co-Admins) also get these buttons on *Admin > People > Users*:
+Admins (not Co-Admins) also get these in each person's **More actions** menu (⋮) on *Admin > People > Users*, each
+asking for confirmation first:
 
 - **Reset two-factor sign-in**, for accounts that have it on.
 - **Link to directory**, while sign-in uses the directory and the account isn't linked to it under its own name.

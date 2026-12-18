@@ -1,0 +1,134 @@
+using HomePort.Data;
+
+namespace HomePort.Web.Components.Admin;
+
+/// <summary>What the users table's "More actions" menu can do for one person.</summary>
+internal enum UserAction
+{
+    ResetPassword,
+    Sessions,
+    SignOutEverywhere,
+    ResetTwoFactor,
+    LinkDirectory,
+    RemoveSsoLinks,
+    Delete,
+}
+
+/// <summary>The question asked before an action that ends sessions, weakens sign-in or can't be undone.</summary>
+internal sealed record UserConfirmation(string Title, string Message, string Yes);
+
+internal sealed record UserMenuItem(UserAction Action, string Label, string Icon, UserConfirmation? Confirm = null)
+{
+    /// <summary>Shown after a divider, at the bottom of the menu.</summary>
+    public bool Destructive => Action == UserAction.Delete;
+}
+
+/// <summary>What the menu needs to know about the person and the caller. Every action checks again on the server.</summary>
+internal sealed record UserMenuFacts(
+    string Username,
+    bool IsSelf,
+    bool CanManage,
+    bool CanSignOut,
+    bool CallerIsAdmin,
+    bool HasPassword,
+    bool HasTwoFactor,
+    bool CanLinkDirectory,
+    bool HasSsoLinks);
+
+/// <summary>
+/// The users table's per-person menu: labelled items instead of a row of icons, and a confirmation for everything that
+/// ends sessions, weakens how someone signs in or can't be undone. <see cref="RunAsync"/> is the only way the page runs
+/// an item, so no such action skips its question.
+/// </summary>
+internal static class UserMenu
+{
+    public static IReadOnlyList<UserMenuItem> For(UserMenuFacts user)
+    {
+        var name = user.Username;
+        var items = new List<UserMenuItem>();
+        if (user.CanManage && user.HasPassword)
+        {
+            // Opens the password dialog, which is its own confirmation.
+            items.Add(new(UserAction.ResetPassword, "Reset password…", MudBlazor.Icons.Material.Outlined.Password));
+        }
+
+        items.Add(new(UserAction.Sessions, "Sessions", MudBlazor.Icons.Material.Outlined.Devices));
+        if (user.CanSignOut)
+        {
+            items.Add(new(UserAction.SignOutEverywhere, "Sign out everywhere…", MudBlazor.Icons.Material.Outlined.Logout,
+                new("Sign out everywhere", user.IsSelf
+                    ? "End all of your sessions, this one included?"
+                    : $"End all of {name}'s sessions? They'll have to sign in again.", "Sign out")));
+        }
+
+        if (user.CallerIsAdmin && user.HasTwoFactor)
+        {
+            items.Add(new(UserAction.ResetTwoFactor, "Reset two-factor sign-in…", MudBlazor.Icons.Material.Outlined.PhonelinkErase,
+                new("Reset two-factor sign-in", $"Turn off {name}'s two-factor sign-in? They sign in with their password alone until they set it up again.", "Reset")));
+        }
+
+        if (user.CallerIsAdmin && user.CanLinkDirectory)
+        {
+            items.Add(new(UserAction.LinkDirectory, "Link to directory…", MudBlazor.Icons.Material.Outlined.AccountTree,
+                new("Link to directory", $"Let the directory account named '{name}' sign in to this account? Only do this when it's the same person: for an Admin or Co-Admin this is what lets their directory password in.", "Link")));
+        }
+
+        if (user.CallerIsAdmin && user.HasSsoLinks)
+        {
+            items.Add(new(UserAction.RemoveSsoLinks, "Remove single sign-on links…", MudBlazor.Icons.Material.Outlined.LinkOff,
+                new("Remove single sign-on links", $"Remove {name}'s single sign-on links? Signing in with those providers stops working for them, and isn't linked again automatically by their name or email: they or an admin have to link it explicitly.", "Remove")));
+        }
+
+        if (user.CanManage && !user.IsSelf)
+        {
+            items.Add(new(UserAction.Delete, "Delete user…", MudBlazor.Icons.Material.Outlined.Delete,
+                new("Delete user", $"Delete {name}? Their sessions end and this can't be undone.", "Delete")));
+        }
+
+        return items;
+    }
+
+    /// <summary>Asks <paramref name="confirm"/> first when the item needs it; runs it only when the answer is yes. True when it ran.</summary>
+    public static async Task<bool> RunAsync(UserMenuItem item, Func<UserConfirmation, Task<bool>> confirm, Func<Task> run)
+    {
+        if (item.Confirm is { } question && !await confirm(question))
+        {
+            return false;
+        }
+
+        await run();
+        return true;
+    }
+}
+
+/// <summary>One way someone can sign in, as the users table shows it.</summary>
+internal sealed record UserSignInMethod(string Label, string? ProviderId = null, string? Icon = null);
+
+internal static class UserSignInMethods
+{
+    /// <summary>
+    /// A HomePort password, the directory, then each single sign-on provider linked, by its button name.
+    /// <paramref name="providerNames"/> maps provider ids to names; unknown ids show as "Single sign-on".
+    /// </summary>
+    public static IReadOnlyList<UserSignInMethod> For(User user, IEnumerable<string> linkedProviders, IReadOnlyDictionary<string, string> providerNames)
+    {
+        var methods = new List<UserSignInMethod>();
+        var providers = linkedProviders.Distinct(StringComparer.Ordinal).ToList();
+        if (!string.IsNullOrEmpty(user.PasswordHash))
+        {
+            methods.Add(new("Password", Icon: MudBlazor.Icons.Material.Outlined.Password));
+        }
+
+        if (user.AuthSource == DirectoryIdentity.Provider || providers.Contains(DirectoryIdentity.Provider))
+        {
+            methods.Add(new("Directory", Icon: MudBlazor.Icons.Material.Outlined.AccountTree));
+        }
+
+        foreach (var provider in providers.Where(Auth.Oidc.ExternalLoginKinds.IsSso).Order(StringComparer.Ordinal))
+        {
+            methods.Add(new(providerNames.TryGetValue(provider, out var name) ? name : "Single sign-on", provider));
+        }
+
+        return methods;
+    }
+}
