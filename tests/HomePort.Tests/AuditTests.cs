@@ -54,6 +54,10 @@ public sealed class AuditTests
     [InlineData("token=\"hunter2", "hunter2")]
     [InlineData("password=\"Xy7 more", "Xy7")]
     [InlineData("key=\"a\"b9", "b9")]
+    [InlineData("login failed (password=\"correct horse battery\")", "horse")]
+    [InlineData("password='my pass phrase'.", "pass phrase")]
+    [InlineData("[token=\"x y z\"]", "y z")]
+    [InlineData("{\"detail\":\"password='a b c'\"}", "b c")]
     public void Secret_looking_values_are_masked(string value, string secret)
     {
         var redacted = AuditRedaction.Redact(value);

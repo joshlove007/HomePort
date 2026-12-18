@@ -34,9 +34,9 @@ internal static partial class AuditRedaction
     // password=..., token: ..., X-Api-Key: ..., ?apikey=...&, {"password":"..."}, Authorization: Basic ...
     // A quote around the name only counts as a JSON key ("password":), never a lone quote ('Auth': is a tab name).
     // (?(q)") rather than \k<q>: in .NET a backreference to a group that didn't match fails instead of matching nothing.
-    // A quoted value counts only when its closing quote ends it; otherwise (password='q9, key="a"b9) the catch-all takes it all.
+    // A quoted value counts only when no word character follows its closing quote; otherwise (password='q9, key="a"b9) the catch-all takes it all.
     [GeneratedRegex(
-        """(?<name>(?<q>")?\b(?:pass(?:word|wd)?|pwd|secret|client[_-]?secret|(?:access[_-]?|refresh[_-]?|id[_-]?)?token|api[_-]?key|key|auth(?:orization)?|cookie|credentials?)\b(?(q)"))(?<separator>\s*[:=]\s*)(?<value>(?:basic|bearer|digest|negotiate)\s+[^\s,;&]+|"[^"]*"(?=[\s,;&}]|$)|'[^']*'(?=[\s,;&}]|$)|[^\s,;&]+)""",
+        """(?<name>(?<q>")?\b(?:pass(?:word|wd)?|pwd|secret|client[_-]?secret|(?:access[_-]?|refresh[_-]?|id[_-]?)?token|api[_-]?key|key|auth(?:orization)?|cookie|credentials?)\b(?(q)"))(?<separator>\s*[:=]\s*)(?<value>(?:basic|bearer|digest|negotiate)\s+[^\s,;&]+|"[^"]*"(?!\w)|'[^']*'(?!\w)|[^\s,;&]+)""",
         RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex NamedValue();
 
