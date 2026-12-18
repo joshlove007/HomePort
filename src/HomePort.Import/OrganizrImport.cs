@@ -1,0 +1,154 @@
+using System.Globalization;
+using System.Net;
+using HomePort.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Import;
+
+/// <summary>
+/// Imports an Organizr install (docs/spec/compatibility.md §D): reads a snapshot of <c>organizr.db</c> and parses
+/// <c>config.php</c>, then upserts groups, users, categories, tabs, bookmarks, homepage widgets, settings and secrets by
+/// id, so it can be repeated right before the switch. Everything happens in one transaction: a dry run rolls it back,
+/// so its report shows exactly what an apply would do, conflicts included.
+/// </summary>
+public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, TimeProvider time)
+{
+    /// <summary>Folder under the data path for the database snapshot and uploads; everything in it is temporary.</summary>
+    public const string WorkFolderName = "import";
+
+    /// <summary>Settings section with every config key the importer didn't map, kept verbatim (secrets excepted).</summary>
+    public const string UnmappedSection = "unmapped";
+
+    public Task<ImportReport> DryRunAsync(string databasePath, string configPath, string dataPath, ImportOptions? options = null, CancellationToken cancellationToken = default) =>
+        RunAsync(databasePath, configPath, dataPath, options ?? new ImportOptions(), apply: false, cancellationToken);
+
+    public Task<ImportReport> ApplyAsync(string databasePath, string configPath, string dataPath, ImportOptions? options = null, CancellationToken cancellationToken = default) =>
+        RunAsync(databasePath, configPath, dataPath, options ?? new ImportOptions(), apply: true, cancellationToken);
+
+    private async Task<ImportReport> RunAsync(string databasePath, string configPath, string dataPath, ImportOptions options, bool apply, CancellationToken cancellationToken)
+    {
+        var report = new ImportReport { Applied = apply };
+        var config = OrganizrConfig.Load(configPath);
+        if (string.IsNullOrEmpty(Loose.Text(config.Values.GetValueOrDefault("organizrHash"))) ||
+            string.IsNullOrEmpty(Loose.Text(config.Values.GetValueOrDefault("uuid"))))
+        {
+            throw new ImportException("config.php has no organizrHash or uuid, so it isn't a finished Organizr install's config.");
+        }
+
+        var images = new ImageMapper(dataPath, options.WebRoot ?? GuessWebRoot(configPath), options.ImageFiles, report);
+        using var snapshot = OrganizrSnapshot.Create(databasePath, Path.Combine(dataPath, WorkFolderName));
+        var run = new Run(config, snapshot, images, report, options, time.GetUtcNow().UtcDateTime);
+        if (options.SkipSecrets)
+        {
+            report.Info("Secrets aren't imported, as asked; enter them again in HomePort's settings.");
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        try
+        {
+            await ImportGroupsAsync(run, cancellationToken);
+            await ImportUsersAsync(run, cancellationToken);
+            await ImportSessionsAsync(run, cancellationToken);
+            await ImportCategoriesAsync(run, cancellationToken);
+            await ImportTabsAsync(run, cancellationToken);
+            await ImportBookmarksAsync(run, cancellationToken);
+            await ImportWidgetsAsync(run, cancellationToken);
+            await ImportSettingsAsync(run, cancellationToken);
+            await ImportSecretsAsync(run, cancellationToken);
+            await ImportUnmappedAsync(run, cancellationToken);
+            images.ReportBundledImages();
+
+            if (apply)
+            {
+                db.AuditLog.Add(new AuditEntry
+                {
+                    Time = run.Now,
+                    UserId = options.ActorUserId,
+                    Username = options.ActorUsername,
+                    Action = "import.organizr",
+                    Detail = Summary(report),
+                });
+                await db.SaveChangesAsync(cancellationToken);
+                images.CopyFiles();
+                await transaction.CommitAsync(cancellationToken);
+            }
+            else
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                if (images.PendingCopies > 0)
+                {
+                    report.Info($"{images.PendingCopies} image file(s) will be copied into the data folder.");
+                }
+            }
+        }
+        finally
+        {
+            // Rolled-back or committed, the tracked entities must not leak into the caller's next use of the context.
+            db.ChangeTracker.Clear();
+        }
+
+        return report;
+    }
+
+    /// <summary>Organizr keeps config.php in <c>&lt;web root&gt;/data/config/</c> (older installs <c>api/config/</c>).</summary>
+    internal static string? GuessWebRoot(string configPath)
+    {
+        var configFolder = Path.GetDirectoryName(Path.GetFullPath(configPath));
+        var parent = configFolder is null ? null : Path.GetDirectoryName(configFolder);
+        if (parent is null || !string.Equals(Path.GetFileName(configFolder), "config", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var parentName = Path.GetFileName(parent);
+        return parentName.Equals("data", StringComparison.OrdinalIgnoreCase) || parentName.Equals("api", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetDirectoryName(parent)
+            : null;
+    }
+
+    private static string Summary(ImportReport report)
+    {
+        var text = string.Join("; ", report.Counts.Select(c => string.Create(CultureInfo.InvariantCulture, $"{c.What} {c.Created} new, {c.Updated} updated, {c.Skipped} skipped")));
+        return text.Length > 2000 ? text[..2000] : text;
+    }
+
+    /// <summary>A display name from Organizr (stored HTML-escaped), trimmed and cut to <paramref name="maxLength"/>; null when empty.</summary>
+    private static string? Name(object? raw, int maxLength, string what, ImportReport report)
+    {
+        var name = WebUtility.HtmlDecode(Loose.Text(raw) ?? string.Empty).Trim();
+        if (name.Length == 0)
+        {
+            return null;
+        }
+
+        if (name.Length > maxLength)
+        {
+            report.Warn($"{what} '{name}' is longer than {maxLength} characters and was shortened.");
+            name = name[..maxLength].TrimEnd();
+        }
+
+        return name;
+    }
+
+    /// <summary>Makes a clashing name unique by adding the row's id.</summary>
+    private static string Unique(string name, int id, int maxLength)
+    {
+        var suffix = string.Create(CultureInfo.InvariantCulture, $" ({id})");
+        return (name.Length + suffix.Length > maxLength ? name[..(maxLength - suffix.Length)] : name) + suffix;
+    }
+
+    private static string? Text(IReadOnlyDictionary<string, object?> row, string column)
+    {
+        var text = Loose.Text(row.GetValueOrDefault(column))?.Trim();
+        return string.IsNullOrEmpty(text) ? null : text;
+    }
+
+    private static int? Int(IReadOnlyDictionary<string, object?> row, string column) => Loose.Int(row.GetValueOrDefault(column));
+
+    private static bool Flag(IReadOnlyDictionary<string, object?> row, string column) => Loose.Bool(row.GetValueOrDefault(column)) == true;
+
+    private sealed record Run(OrganizrConfig Config, OrganizrSnapshot Snapshot, ImageMapper Images, ImportReport Report, ImportOptions Options, DateTime Now)
+    {
+        public string OrganizrHash => Loose.Text(Config.Values.GetValueOrDefault("organizrHash"))!;
+    }
+}

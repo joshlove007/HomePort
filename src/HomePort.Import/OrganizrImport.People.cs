@@ -1,0 +1,284 @@
+using System.Security.Cryptography;
+using System.Text;
+using HomePort.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Import;
+
+// Groups, users and (only when asked for) sessions.
+public sealed partial class OrganizrImport
+{
+    /// <summary><see cref="User.AuthSource"/> of imported accounts. Their <see cref="User.PasswordHash"/> may be an Organizr bcrypt hash (<see cref="IsBcryptHash"/>).</summary>
+    public const string ImportedAuthSource = "import";
+
+    /// <summary>
+    /// Organizr's PHP <c>password_hash</c> output (<c>$2y$10$...</c>, 60 characters, data-model.md §4). HomePort's own
+    /// hashes never start with <c>$</c>, so the hash itself says which way to verify it.
+    /// </summary>
+    public static bool IsBcryptHash(string? hash) =>
+        hash is { Length: 60 } && hash[0] == '$' && hash[1] == '2' && hash[2] is 'a' or 'b' or 'x' or 'y' && hash[3] == '$';
+
+    /// <summary>
+    /// The <see cref="Session.Id"/> of an imported Organizr session: lowercase hex SHA-256 of its token. The token itself
+    /// isn't stored; whoever checks an Organizr session cookie hashes it and looks the row up.
+    /// </summary>
+    public static string ImportedSessionId(string organizrToken) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(organizrToken)));
+
+    private async Task ImportGroupsAsync(Run run, CancellationToken cancellationToken)
+    {
+        var count = run.Report.Count("Groups");
+        run.Report.Mappings.Add(new("groups", "Groups (group_id kept as the id)"));
+        var groups = await db.Groups.ToDictionaryAsync(g => g.Id, cancellationToken);
+        var importedDefaults = new List<Group>();
+        foreach (var row in run.Snapshot.Read("groups"))
+        {
+            count.Read++;
+            var id = Int(row, "group_id");
+            var name = Name(row.GetValueOrDefault("group"), 50, "Group", run.Report);
+            if (id is not { } groupId || groupId is < 0 or > GroupLevels.Max || name is null)
+            {
+                count.Skipped++;
+                run.Report.Warn($"Skipped a group without a usable name or level (row {Text(row, "id")}).");
+                continue;
+            }
+
+            if (groups.Values.Any(g => g.Id != groupId && string.Equals(g.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                var unique = Unique(name, groupId, 50);
+                run.Report.Warn($"Group name '{name}' is already used by another group, so level {groupId} is named '{unique}'.");
+                name = unique;
+            }
+
+            if (!groups.TryGetValue(groupId, out var group))
+            {
+                group = new Group { Id = groupId, Name = name };
+                db.Groups.Add(group);
+                groups[groupId] = group;
+                count.Created++;
+            }
+            else
+            {
+                count.Updated++;
+            }
+
+            group.Name = name;
+            group.Image = run.Images.Map(Text(row, "image"), $"group '{name}'");
+            if (Flag(row, "default"))
+            {
+                importedDefaults.Add(group);
+            }
+        }
+
+        // Exactly one default group (§D.10). Several: the least privileged one, the safest for new accounts.
+        var chosen = importedDefaults.OrderByDescending(g => g.Id).FirstOrDefault();
+        if (importedDefaults.Count > 1)
+        {
+            run.Report.Warn($"Organizr had {importedDefaults.Count} default groups; '{chosen!.Name}' is the default now.");
+        }
+        else if (chosen is null && count.Read > 0)
+        {
+            chosen = groups.Values.FirstOrDefault(g => g.IsDefault) ?? groups.GetValueOrDefault(GroupLevels.User);
+            run.Report.Warn($"Organizr had no default group; new accounts get '{chosen?.Name}'.");
+        }
+
+        if (chosen is not null)
+        {
+            foreach (var group in groups.Values)
+            {
+                group.IsDefault = group == chosen;
+            }
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task ImportUsersAsync(Run run, CancellationToken cancellationToken)
+    {
+        var count = run.Report.Count("Users");
+        run.Report.Mappings.Add(new("users", "Users (ids, bcrypt hashes, groups, lock flag and avatars kept)"));
+        var users = await db.Users.ToDictionaryAsync(u => u.Id, cancellationToken);
+        var idsByName = users.Values.ToDictionary(u => u.Username, u => u.Id, StringComparer.OrdinalIgnoreCase);
+        var groupIds = await db.Groups.Select(g => g.Id).ToHashSetAsync(cancellationToken);
+        var defaultGroup = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
+        var userSecrets = new List<(string Name, string Value)>();
+        var bcryptCount = 0;
+
+        foreach (var row in run.Snapshot.Read("users"))
+        {
+            count.Read++;
+            var id = Int(row, "id");
+            var username = Text(row, "username");
+            if (id is not > 0 || username is null || username.Length > 100)
+            {
+                count.Skipped++;
+                run.Report.Warn($"Skipped a user without a usable id or name (row {Text(row, "id")}).");
+                continue;
+            }
+
+            var userId = id.Value;
+            if (idsByName.TryGetValue(username, out var otherId) && otherId != userId)
+            {
+                count.Skipped++;
+                run.Report.Warn($"Skipped user '{username}': HomePort account {otherId} already has that name.");
+                continue;
+            }
+
+            var groupId = Int(row, "group_id");
+            if (groupId is null || !groupIds.Contains(groupId.Value))
+            {
+                run.Report.Warn($"User '{username}' is in group {Text(row, "group_id") ?? "(none)"}, which doesn't exist; moved to the default group {defaultGroup}.");
+                groupId = defaultGroup;
+            }
+
+            var hash = Text(row, "password");
+            if (IsBcryptHash(hash))
+            {
+                bcryptCount++;
+            }
+            else if (hash is not null)
+            {
+                run.Report.Warn($"User '{username}' has a password hash in an unknown format; they need a password reset.");
+                hash = null;
+            }
+
+            if (!users.TryGetValue(userId, out var user))
+            {
+                user = new User { Id = userId, Username = username };
+                db.Users.Add(user);
+                users[userId] = user;
+                count.Created++;
+            }
+            else
+            {
+                if (user.AuthSource != ImportedAuthSource)
+                {
+                    run.Report.Warn($"HomePort account '{user.Username}' (id {userId}) is replaced by Organizr's user '{username}'.");
+                }
+
+                idsByName.Remove(user.Username);
+                count.Updated++;
+            }
+
+            idsByName[username] = userId;
+            var email = Text(row, "email");
+            user.Username = username;
+            user.Email = email is { Length: <= 254 } ? email : null;
+            user.PasswordHash = hash;
+            user.GroupId = groupId.Value;
+            user.Image = run.Images.Map(Text(row, "image"), $"user '{username}'");
+            user.Locked = Flag(row, "locked");
+            user.Created = Loose.Time(row.GetValueOrDefault("register_date")) ?? run.Now;
+            user.AuthSource = ImportedAuthSource;
+
+            var authService = Text(row, "auth_service") ?? "internal";
+            if (authService.StartsWith("google::", StringComparison.Ordinal) && authService.Length > 8)
+            {
+                userSecrets.Add(($"users.{userId}.totpSecret", authService[8..]));
+            }
+            else if (authService != "internal" && !authService.StartsWith("oidc::", StringComparison.Ordinal))
+            {
+                run.Report.Warn($"User '{username}' has an unknown sign-in service setting; ignored.");
+            }
+
+            if (Text(row, "plex_token") is { } plexToken)
+            {
+                userSecrets.Add(($"users.{userId}.plexToken", plexToken));
+            }
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+
+        if (bcryptCount > 0)
+        {
+            run.Report.Info($"{bcryptCount} user(s) keep their Organizr password hash; it's checked and replaced by a HomePort hash at their next sign-in.");
+        }
+
+        var totpCount = userSecrets.Count(s => s.Name.EndsWith(".totpSecret", StringComparison.Ordinal));
+        if (totpCount > 0)
+        {
+            run.Report.Info($"{totpCount} user(s) use two-factor sign-in; their TOTP secrets are stored encrypted for when HomePort supports it.");
+        }
+
+        foreach (var (name, value) in userSecrets)
+        {
+            await StoreSecretAsync(run, name, value, cancellationToken);
+        }
+    }
+
+    private async Task ImportSessionsAsync(Run run, CancellationToken cancellationToken)
+    {
+        var count = run.Report.Count("Sessions");
+        var rows = run.Snapshot.Read("tokens");
+        count.Read = rows.Count;
+        if (!run.Options.IncludeSessions)
+        {
+            count.Skipped = rows.Count;
+            if (rows.Count > 0)
+            {
+                run.Report.Info("Organizr sessions aren't carried over, so everyone signs in once after the switch.");
+            }
+
+            return;
+        }
+
+        run.Report.Mappings.Add(new("tokens", "Sessions (unexpired only, id = SHA-256 of the token, original expiry kept)"));
+        run.Report.Warn("Organizr sessions are carried over. Don't do this if the old server may have been compromised: a copied session token stays valid until it expires.");
+        var userIds = await db.Users.Select(u => u.Id).ToHashSetAsync(cancellationToken);
+        var orphans = 0;
+        var expired = 0;
+        foreach (var row in rows)
+        {
+            var token = Text(row, "token");
+            var userId = Int(row, "user_id");
+            var expires = Loose.Time(row.GetValueOrDefault("expires"));
+            if (token is null || userId is null || !userIds.Contains(userId.Value))
+            {
+                orphans++;
+                count.Skipped++;
+                continue;
+            }
+
+            if (expires is null || expires <= run.Now)
+            {
+                expired++;
+                count.Skipped++;
+                continue;
+            }
+
+            var id = ImportedSessionId(token);
+            var session = await db.Sessions.FindAsync([id], cancellationToken);
+            if (session is null)
+            {
+                session = new Session { Id = id };
+                db.Sessions.Add(session);
+                count.Created++;
+            }
+            else
+            {
+                count.Updated++;
+            }
+
+            session.UserId = userId.Value;
+            session.Created = Loose.Time(row.GetValueOrDefault("created")) ?? run.Now;
+            session.LastSeen = session.Created;
+            session.Expires = expires.Value;
+            session.IpAddress = Cut(Text(row, "ip"), 64);
+            session.UserAgent = Cut(Text(row, "browser"), 500);
+        }
+
+        if (orphans > 0)
+        {
+            run.Report.Info($"{orphans} session(s) belong to users that don't exist and were skipped.");
+        }
+
+        if (expired > 0)
+        {
+            run.Report.Info($"{expired} expired session(s) were skipped.");
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private static string? Cut(string? text, int maxLength) => text is null || text.Length <= maxLength ? text : text[..maxLength];
+}

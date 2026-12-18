@@ -1,0 +1,328 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using HomePort.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Import;
+
+// config.php: homepage widgets, settings sections, secrets and the unmapped bag.
+public sealed partial class OrganizrImport
+{
+    private async Task ImportWidgetsAsync(Run run, CancellationToken cancellationToken)
+    {
+        var count = run.Report.Count("Homepage widgets");
+        var items = await db.HomepageItems.ToListAsync(cancellationToken);
+        foreach (var widget in SettingsMap.Widgets)
+        {
+            var configured = run.Config.Has(widget.EnabledKey);
+            var enabled = Loose.Bool(run.Config.Take(widget.EnabledKey)) ?? false;
+            var groupId = Loose.Int(run.Config.Take(widget.GroupKey)) ?? GroupLevels.CoAdmin;
+            var order = widget.OrderKeys.Select(key => Loose.Int(run.Config.Take(key))).Min() ?? widget.DefaultOrder;
+            if (!configured)
+            {
+                continue;
+            }
+
+            count.Read++;
+            run.Report.Mappings.Add(new($"{widget.EnabledKey}, {widget.GroupKey}, {string.Join(", ", widget.OrderKeys)}", $"homepage widget '{widget.Type}'"));
+            var item = items.Find(i => i.Type == widget.Type);
+            if (item is null)
+            {
+                item = new HomepageItem { Type = widget.Type };
+                db.HomepageItems.Add(item);
+                items.Add(item);
+                count.Created++;
+            }
+            else
+            {
+                count.Updated++;
+            }
+
+            item.Enabled = enabled;
+            item.Order = order;
+            item.RequiredGroupId = groupId;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task ImportSettingsAsync(Run run, CancellationToken cancellationToken)
+    {
+        var sections = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var rule in SettingsMap.Settings)
+        {
+            var present = run.Config.Has(rule.Key);
+            var raw = run.Config.Take(rule.Key);
+            if (!present && rule.Default is null)
+            {
+                continue;
+            }
+
+            if (!sections.TryGetValue(rule.Section, out var section))
+            {
+                sections[rule.Section] = section = [];
+            }
+
+            section[rule.Property] = ToSetting(rule, present ? raw : rule.Default, run.Report);
+            if (present)
+            {
+                run.Report.Mappings.Add(new(rule.Key, $"settings {rule.Section}.{rule.Property}"));
+            }
+        }
+
+        MapLdapBackend(run, sections["ldap"]);
+        WarnAboutWeakSettings(run, sections);
+
+        foreach (var (name, values) in sections)
+        {
+            await MergeSectionAsync(name, values, run.Now, cancellationToken);
+        }
+
+        run.Report.Count("Settings sections").Read = sections.Count;
+        run.Report.Count("Settings sections").Created = sections.Count;
+    }
+
+    private static void MapLdapBackend(Run run, JsonObject ldap)
+    {
+        var authType = Loose.Text(run.Config.Values.GetValueOrDefault("authType")) ?? "internal";
+        var backend = Loose.Text(run.Config.Values.GetValueOrDefault("authBackend")) ?? string.Empty;
+        if (backend is "" or "ldap")
+        {
+            run.Config.Take("authBackend");
+        }
+        else if (authType != "internal")
+        {
+            // Left in the unmapped bag.
+            run.Report.Warn($"Organizr signs people in through '{backend}', which HomePort doesn't support yet; only local accounts work after the import.");
+        }
+
+        ldap["enabled"] = backend == "ldap" && authType is "both" or "external";
+        ldap["directoryType"] = Loose.Text(run.Config.Take("ldapType")) switch
+        {
+            "2" => "openLdap",
+            "3" => "freeIpa",
+            _ => "activeDirectory",
+        };
+    }
+
+    private static JsonNode? ToSetting(SettingRule rule, object? value, ImportReport report)
+    {
+        switch (rule.Kind)
+        {
+            case ValueKind.Flag:
+                var flag = Loose.Bool(value);
+                if (flag is null)
+                {
+                    report.Warn($"{rule.Key} isn't true or false; Organizr's default is used.");
+                }
+
+                return flag ?? rule.Default as bool? ?? false;
+            case ValueKind.Number:
+                var number = Loose.Int(value);
+                if (number is null && !string.IsNullOrWhiteSpace(Loose.Text(value)))
+                {
+                    report.Warn($"{rule.Key} isn't a whole number; Organizr's default is used.");
+                }
+
+                return number ?? rule.Default as int? ?? 0;
+            case ValueKind.List:
+                return new JsonArray([.. (Loose.Text(value) ?? string.Empty)
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(item => (JsonNode)item)]);
+            case ValueKind.JsonObject:
+                var text = Loose.Text(value);
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    return new JsonObject();
+                }
+
+                try
+                {
+                    if (JsonNode.Parse(text) is JsonObject map)
+                    {
+                        return map;
+                    }
+                }
+                catch (JsonException)
+                {
+                }
+
+                report.Warn($"{rule.Key} isn't a JSON object, so it was imported empty; set the group mappings again.");
+                return new JsonObject();
+            default:
+                return Loose.Text(value) ?? string.Empty;
+        }
+    }
+
+    /// <summary>Settings Organizr ran with that are weaker than what HomePort would choose.</summary>
+    private static void WarnAboutWeakSettings(Run run, Dictionary<string, JsonObject> sections)
+    {
+        foreach (var (name, section) in sections)
+        {
+            if (section["disableCertCheck"]?.GetValue<bool>() == true && !string.IsNullOrEmpty(section["url"]?.GetValue<string>()))
+            {
+                run.Report.Warn($"{name}: TLS certificate checks are off, as they were in Organizr. Turn them on or trust the certificate instead.");
+            }
+        }
+
+        var ldap = sections["ldap"];
+        var hosts = ldap["hosts"]!.AsArray().Select(h => h!.GetValue<string>()).ToList();
+        if (ldap["enabled"]!.GetValue<bool>() && !ldap["useSsl"]!.GetValue<bool>() && !ldap["useStartTls"]!.GetValue<bool>() &&
+            hosts.Any(h => !h.StartsWith("ldaps://", StringComparison.OrdinalIgnoreCase)))
+        {
+            run.Report.Warn("ldap: passwords go to the directory without TLS. Use ldaps:// or StartTLS.");
+        }
+
+        var signin = sections["signin"];
+        if (signin["rememberMeDays"]!.GetValue<int>() > 30)
+        {
+            run.Report.Warn($"signin: \"remember me\" keeps people signed in for {signin["rememberMeDays"]} days; HomePort suggests 30 at most.");
+        }
+
+        if (signin["maxLoginAttempts"]!.GetValue<int>() is <= 0 or > 10)
+        {
+            run.Report.Warn($"signin: {signin["maxLoginAttempts"]} failed sign-ins are allowed before a lockout; HomePort suggests 5.");
+        }
+
+        if (sections["oidc"]["linkExistingUsers"]!.GetValue<bool>())
+        {
+            run.Report.Info("oidc: HomePort links an SSO sign-in to an existing account by email only the first time, and never automatically for admins.");
+        }
+
+        var entra = sections["oidc.entra"];
+        if (entra["enabled"]!.GetValue<bool>() &&
+            DateTime.TryParse(entra["clientSecretExpires"]?.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var expires) &&
+            expires < run.Now.AddDays(30))
+        {
+            run.Report.Warn($"oidc.entra: the client secret expires on {expires:yyyy-MM-dd}. HomePort can use a certificate credential instead.");
+        }
+    }
+
+    /// <summary>Sets the imported properties on a settings section, keeping any others already there.</summary>
+    private async Task MergeSectionAsync(string name, JsonObject values, DateTime now, CancellationToken cancellationToken)
+    {
+        var row = await db.Settings.FindAsync([name], cancellationToken);
+        var merged = row is null ? [] : ParseObject(row.Json);
+        foreach (var (property, value) in values)
+        {
+            merged[property] = value?.DeepClone();
+        }
+
+        if (row is null)
+        {
+            db.Settings.Add(new SettingsSection { Name = name, Json = merged.ToJsonString(), Updated = now });
+        }
+        else
+        {
+            row.Json = merged.ToJsonString();
+            row.Updated = now;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private static JsonObject ParseObject(string json)
+    {
+        try
+        {
+            return JsonNode.Parse(json) as JsonObject ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
+    private async Task ImportSecretsAsync(Run run, CancellationToken cancellationToken)
+    {
+        foreach (var rule in SettingsMap.Secrets)
+        {
+            var value = run.Config.Text(rule.Key);
+            if (!string.IsNullOrEmpty(value))
+            {
+                run.Report.Mappings.Add(new(rule.Key, $"secret {rule.Name}"));
+                await StoreSecretAsync(run, rule.Name, Reveal(run, rule.Key, value), cancellationToken);
+            }
+        }
+    }
+
+    /// <summary>Keeps every config key the importer didn't use; secrets among them go to the secret store, never into settings.</summary>
+    private async Task ImportUnmappedAsync(Run run, CancellationToken cancellationToken)
+    {
+        var bag = new JsonObject();
+        foreach (var (key, value) in run.Config.Values)
+        {
+            if (run.Config.IsUsed(key))
+            {
+                continue;
+            }
+
+            if (OrganizrConfig.IsSecret(key))
+            {
+                if (Loose.Text(value) is { Length: > 0 } secret)
+                {
+                    var name = $"{UnmappedSection}.{key}";
+                    run.Report.Mappings.Add(new(key, $"secret {name}"));
+                    await StoreSecretAsync(run, name, Reveal(run, key, secret), cancellationToken);
+                }
+
+                continue;
+            }
+
+            bag[key] = ToJson(value);
+            run.Report.UnmappedKeys.Add(key);
+        }
+
+        var row = await db.Settings.FindAsync([UnmappedSection], cancellationToken);
+        if (row is null)
+        {
+            db.Settings.Add(new SettingsSection { Name = UnmappedSection, Json = bag.ToJsonString(), Updated = run.Now });
+        }
+        else
+        {
+            row.Json = bag.ToJsonString();
+            row.Updated = run.Now;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>Decrypts an <c>enc</c> value (data-model.md §3). One that won't decrypt was most likely never encrypted, so it's kept as written and flagged.</summary>
+    private static string Reveal(Run run, string key, string value)
+    {
+        if (!OrganizrConfig.IsEncrypted(key))
+        {
+            return value;
+        }
+
+        if (OrganizrCrypto.TryDecrypt(run.OrganizrHash, value, out var plaintext))
+        {
+            return plaintext;
+        }
+
+        run.Report.Warn($"{key} couldn't be decrypted with organizrHash, so it was imported as written (probably never encrypted). Check that it works.");
+        return value;
+    }
+
+    private async Task StoreSecretAsync(Run run, string name, string value, CancellationToken cancellationToken)
+    {
+        if (run.Options.SkipSecrets)
+        {
+            return;
+        }
+
+        await secrets.SetAsync(name, value, cancellationToken);
+        run.Report.Secrets.Add(name);
+    }
+
+    private static JsonNode? ToJson(object? value) => value switch
+    {
+        null => null,
+        bool flag => flag,
+        long number => number,
+        double number => number,
+        OrderedDictionary<string, object?> map => new JsonObject(map.Select(entry => KeyValuePair.Create(entry.Key, ToJson(entry.Value)))),
+        _ => Loose.Text(value),
+    };
+}

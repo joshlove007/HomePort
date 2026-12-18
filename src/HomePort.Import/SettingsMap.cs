@@ -1,0 +1,220 @@
+namespace HomePort.Import;
+
+/// <summary>How a config value is converted for its HomePort setting.</summary>
+internal enum ValueKind
+{
+    Text,
+    Flag,
+    Number,
+
+    /// <summary>Comma-separated text, becomes a JSON array of trimmed, non-empty strings.</summary>
+    List,
+
+    /// <summary>JSON object text (group mappings), becomes a JSON object; empty text becomes <c>{}</c>.</summary>
+    JsonObject,
+}
+
+/// <summary>
+/// Organizr config key <see cref="Key"/> becomes property <see cref="Property"/> of settings section
+/// <see cref="Section"/>. <see cref="Default"/> is Organizr's default (settings.md), used when the key isn't in the file
+/// so the section holds the values Organizr actually ran with; null leaves the property out instead.
+/// </summary>
+internal sealed record SettingRule(string Section, string Property, string Key, ValueKind Kind, object? Default);
+
+/// <summary>Organizr config key <see cref="Key"/> is stored in HomePort's secret store as <see cref="Name"/>.</summary>
+internal sealed record SecretRule(string Name, string Key);
+
+/// <summary>A homepage widget: HomePort's type, Organizr's enabled and group keys and its order keys (the lowest wins).</summary>
+internal sealed record WidgetRule(string Type, string EnabledKey, string GroupKey, int DefaultOrder, params string[] OrderKeys);
+
+/// <summary>The mapping from Organizr's config keys to HomePort settings sections. Documented in docs/import.md; keep the two in step.</summary>
+internal static class SettingsMap
+{
+    private const ValueKind Text = ValueKind.Text;
+    private const ValueKind Flag = ValueKind.Flag;
+    private const ValueKind Number = ValueKind.Number;
+    private const ValueKind List = ValueKind.List;
+    private const ValueKind JsonObject = ValueKind.JsonObject;
+
+    public const string DefaultSandbox = "allow-presentation,allow-forms,allow-same-origin,allow-pointer-lock,allow-scripts,allow-popups,allow-modals,allow-top-navigation,allow-downloads,allow-orientation-lock,allow-popups-to-escape-sandbox,allow-top-navigation-by-user-activation";
+    public const string DefaultIframeAllow = "fullscreen,autoplay,clipboard-read,clipboard-write,camera,microphone,speaker-selection,display-capture,web-share,encrypted-media,picture-in-picture";
+
+    public static readonly SettingRule[] Settings =
+    [
+        // ldap: "enabled" and "directoryType" are worked out in code from authBackend/authType and ldapType.
+        new("ldap", "mode", "authType", Text, "internal"),
+        new("ldap", "hosts", "authBackendHost", List, ""),
+        new("ldap", "userPrefix", "authBackendHostPrefix", Text, ""),
+        new("ldap", "userSuffix", "authBackendHostSuffix", Text, ""),
+        new("ldap", "bindUsername", "ldapBindUsername", Text, ""),
+        new("ldap", "useSsl", "ldapSSL", Flag, false),
+        new("ldap", "useStartTls", "ldapTLS", Flag, false),
+        new("ldap", "baseDn", "authBaseDN", Text, ""),
+
+        new("oidc", "enabled", "oidcEnabled", Flag, false),
+        new("oidc", "autoRedirect", "oidcAutoRedirect", Flag, false),
+        new("oidc", "autoRedirectProvider", "oidcAutoRedirectProvider", Text, ""),
+        new("oidc", "autoRedirectLogoutUrl", "oidcAutoRedirectLogoutUrl", Text, ""),
+        new("oidc", "autoCreateUsers", "oidcAutoCreateUsers", Flag, true),
+        new("oidc", "linkExistingUsers", "oidcLinkExistingUsers", Flag, true),
+        new("oidc", "defaultGroupId", "oidcDefaultGroupId", Number, 4),
+        new("oidc", "groupClaim", "oidcGroupClaimName", Text, "groups"),
+        new("oidc", "groupMappings", "oidcGroupMappings", JsonObject, "{}"),
+        new("oidc", "groupMappingMode", "oidcGroupMappingMode", Text, "first"),
+        new("oidc", "updateGroupsOnLogin", "oidcUpdateGroupsOnLogin", Flag, false),
+
+        new("oidc.entra", "enabled", "oidcEntraEnabled", Flag, false),
+        new("oidc.entra", "name", "oidcEntraName", Text, "Microsoft"),
+        new("oidc.entra", "tenantId", "oidcEntraTenantId", Text, ""),
+        new("oidc.entra", "clientId", "oidcEntraClientId", Text, ""),
+        new("oidc.entra", "clientSecretExpires", "oidcEntraClientSecretExpires", Text, ""),
+        new("oidc.entra", "discoveryUrl", "oidcEntraDiscoveryUrl", Text, ""),
+        new("oidc.entra", "scopes", "oidcEntraScopes", List, "openid,profile,email,User.Read"),
+        new("oidc.entra", "groupClaim", "oidcEntraGroupClaim", Text, ""),
+        new("oidc.entra", "groupMappings", "oidcEntraGroupMappings", JsonObject, ""),
+        new("oidc.entra", "updateGroupsOnLogin", "oidcEntraUpdateGroupsOnLogin", Text, "global"),
+
+        new("oidc.synology", "enabled", "oidcSynologyEnabled", Flag, false),
+        new("oidc.synology", "name", "oidcSynologyName", Text, "Synology"),
+        new("oidc.synology", "clientId", "oidcSynologyClientId", Text, ""),
+        new("oidc.synology", "discoveryUrl", "oidcSynologyDiscoveryUrl", Text, ""),
+        new("oidc.synology", "scopes", "oidcSynologyScopes", List, "openid,email,groups"),
+        new("oidc.synology", "groupClaim", "oidcSynologyGroupClaim", Text, ""),
+        new("oidc.synology", "groupMappings", "oidcSynologyGroupMappings", JsonObject, ""),
+        new("oidc.synology", "updateGroupsOnLogin", "oidcSynologyUpdateGroupsOnLogin", Text, "global"),
+
+        new("signin", "layout", "oidcLoginLayout", Text, "classic"),
+        new("signin", "resetUrl", "loginResetUrl", Text, ""),
+        new("signin", "resetText", "loginResetText", Text, ""),
+        new("signin", "registerUrl", "loginRegisterUrl", Text, ""),
+        new("signin", "registerText", "loginRegisterText", Text, ""),
+        new("signin", "newTab", "loginLinksNewTab", Flag, true),
+        new("signin", "rememberMeDays", "rememberMeDays", Number, 7),
+        new("signin", "rememberMeDefault", "rememberMe", Flag, true),
+        new("signin", "maxLoginAttempts", "loginAttempts", Number, 5),
+        new("signin", "lockoutMs", "loginLockout", Number, 60000),
+        new("signin", "matchUserAgent", "matchUserAgents", Flag, false),
+        new("signin", "matchUserIp", "matchUserIP", Flag, false),
+
+        new("sso.jellyfin", "enabled", "ssoJellyfin", Flag, false),
+        new("sso.jellyfin", "url", "jellyfinURL", Text, ""),
+        new("sso.jellyfin", "publicUrl", "jellyfinSSOURL", Text, ""),
+        new("sso.jellyfin", "quickConnectForOidc", "jellyfinOIDCQuickConnect", Flag, true),
+        new("sso.jellyfin", "disableCertCheck", "jellyfinDisableCertCheck", Flag, false),
+        new("sso.jellyfin", "useCustomCertificate", "jellyfinUseCustomCertificate", Flag, false),
+        new("sso.jellyfin", "pluginRepository", "jellyfinPluginRepository", Text, null),
+
+        new("sso.seerr", "enabled", "ssoOverseerr", Flag, false),
+        new("sso.seerr", "url", "overseerrURL", Text, ""),
+        new("sso.seerr", "authType", "overseerrAuthType", Text, "auto"),
+        new("sso.seerr", "fallbackUser", "overseerrFallbackUser", Text, ""),
+        new("sso.seerr", "disableCertCheck", "overseerrDisableCertCheck", Flag, false),
+        new("sso.seerr", "useCustomCertificate", "overseerrUseCustomCertificate", Flag, false),
+
+        new("sso.plex", "enabled", "ssoPlex", Flag, false),
+
+        new("homepage.plex", "url", "plexURL", Text, ""),
+        new("homepage.plex", "tabUrl", "plexTabURL", Text, ""),
+        new("homepage.plex", "tabName", "plexTabName", Text, ""),
+        new("homepage.plex", "disableCertCheck", "plexDisableCertCheck", Flag, false),
+        new("homepage.plex", "useCustomCertificate", "plexUseCustomCertificate", Flag, false),
+        new("homepage.plex", "streams", "homepagePlexStreams", Flag, false),
+        new("homepage.plex", "streamsGroupId", "homepagePlexStreamsAuth", Number, 1),
+        new("homepage.plex", "streamsExclude", "homepagePlexStreamsExclude", Text, ""),
+        new("homepage.plex", "recent", "homepagePlexRecent", Flag, false),
+        new("homepage.plex", "recentGroupId", "homepagePlexRecentAuth", Number, 1),
+        new("homepage.plex", "recentExclude", "homepagePlexRecentExclude", Text, ""),
+        new("homepage.plex", "playlist", "homepagePlexPlaylist", Flag, false),
+        new("homepage.plex", "playlistGroupId", "homepagePlexPlaylistAuth", Number, 1),
+        new("homepage.plex", "searchExclude", "homepagePlexSearchExclude", Text, ""),
+        new("homepage.plex", "recentlyAddedMethod", "homepagePlexRecentlyAddedMethod", Text, "legacy"),
+        new("homepage.plex", "streamRefreshMs", "homepageStreamRefresh", Number, 60000),
+        new("homepage.plex", "recentRefreshMs", "homepageRecentRefresh", Number, 60000),
+        new("homepage.plex", "recentLimit", "homepageRecentLimit", Number, 50),
+        new("homepage.plex", "showStreamNames", "homepageShowStreamNames", Flag, false),
+        new("homepage.plex", "showStreamNamesGroupId", "homepageShowStreamNamesAuth", Number, 1),
+        new("homepage.plex", "showStreamNamesWithoutIp", "homepageShowStreamNamesWithoutIp", Flag, false),
+        new("homepage.plex", "showStreamNamesWithoutIpGroupId", "homepageShowStreamNamesWithoutIpAuth", Number, 1),
+        new("homepage.plex", "useCustomStreamNames", "homepageUseCustomStreamNames", Flag, false),
+        new("homepage.plex", "cacheImageSize", "cacheImageSize", Number, 2),
+
+        new("homepage.speedtest", "url", "speedtestURL", Text, ""),
+        new("homepage.speedtest", "header", "speedtestHeader", Text, "Speedtest"),
+        new("homepage.speedtest", "headerToggle", "speedtestHeaderToggle", Flag, true),
+        new("homepage.speedtest", "disableCertCheck", "speedtestDisableCertCheck", Flag, false),
+        new("homepage.speedtest", "useCustomCertificate", "speedtestUseCustomCertificate", Flag, false),
+        new("homepage.speedtest", "refreshMs", "homepageSpeedtestRefresh", Number, 1800000),
+
+        new("homepage.unifi", "url", "unifiURL", Text, ""),
+        new("homepage.unifi", "username", "unifiUsername", Text, ""),
+        new("homepage.unifi", "siteName", "unifiSiteName", Text, ""),
+        new("homepage.unifi", "disableCertCheck", "unifiDisableCertCheck", Flag, true),
+        new("homepage.unifi", "useCustomCertificate", "unifiUseCustomCertificate", Flag, false),
+        new("homepage.unifi", "refreshMs", "homepageUnifiRefresh", Number, 600000),
+
+        new("homepage.qbittorrent", "url", "qBittorrentURL", Text, ""),
+        new("homepage.qbittorrent", "username", "qBittorrentUsername", Text, ""),
+        new("homepage.qbittorrent", "hideSeeding", "qBittorrentHideSeeding", Flag, false),
+        new("homepage.qbittorrent", "hideCompleted", "qBittorrentHideCompleted", Flag, false),
+        new("homepage.qbittorrent", "sortOrder", "qBittorrentSortOrder", Text, "eta"),
+        new("homepage.qbittorrent", "reverseSorting", "qBittorrentReverseSorting", Flag, false),
+        new("homepage.qbittorrent", "combine", "qBittorrentCombine", Flag, false),
+        new("homepage.qbittorrent", "apiVersion", "qBittorrentApiVersion", Text, "1"),
+        new("homepage.qbittorrent", "disableCertCheck", "qBittorrentDisableCertCheck", Flag, false),
+        new("homepage.qbittorrent", "useCustomCertificate", "qBittorrentUseCustomCertificate", Flag, false),
+        new("homepage.qbittorrent", "refreshMs", "qBittorrentRefresh", Number, 60000),
+        new("homepage.qbittorrent", "socksEnabled", "qBittorrentSocksEnabled", Flag, false),
+        new("homepage.qbittorrent", "socksGroupId", "qBittorrentSocksAuth", Number, 999),
+
+        new("bookmarks", "pluginEnabled", "BOOKMARK-enabled", Flag, false),
+        new("bookmarks", "header", "homepageBookmarksHeader", Text, null),
+        new("bookmarks", "headerToggle", "homepageBookmarksHeaderToggle", Flag, null),
+        new("bookmarks", "refreshMs", "homepageBookmarksRefresh", Number, 3600000),
+
+        new("speedtest", "enabled", "SPEEDTEST-enabled", Flag, false),
+        new("speedtest", "menuGroupId", "SPEEDTEST-Auth-include", Number, 1),
+
+        new("compat", "uuid", "uuid", Text, null),
+        new("compat", "forwardAuthRedirect", "traefikAuthEnable", Flag, false),
+        new("compat", "forwardAuthRedirectUrl", "traefikDomainOverride", Text, ""),
+
+        new("portal", "title", "title", Text, null),
+        new("portal", "unsortedTabs", "unsortedTabs", Text, "top"),
+        new("portal", "sandbox", "sandbox", Text, DefaultSandbox),
+        new("portal", "iframeAllow", "iframeAllow", Text, DefaultIframeAllow),
+        new("portal", "expandCategoriesByDefault", "expandCategoriesByDefault", Flag, false),
+        new("portal", "autoCollapseCategories", "autoCollapseCategories", Flag, false),
+        new("portal", "autoExpandNavBar", "autoExpandNavBar", Flag, true),
+
+        new("avatars", "sync", "syncUserAvatars", Flag, true),
+        new("avatars", "overwrite", "syncUserAvatarsOverwrite", Flag, false),
+        new("avatars", "fromDirectory", "syncUserAvatarsFromDirectory", Flag, true),
+        new("avatars", "cronEnabled", "avatarSyncCronEnabled", Flag, false),
+        new("avatars", "cronSchedule", "avatarSyncCronSchedule", Text, "30 3 * * *"),
+    ];
+
+    public static readonly SecretRule[] Secrets =
+    [
+        new("ldap.bindPassword", "ldapBindPassword"),
+        new("oidc.entra.clientSecret", "oidcEntraClientSecret"),
+        new("oidc.synology.clientSecret", "oidcSynologyClientSecret"),
+        new("sso.jellyfin.apiKey", "jellyfinToken"),
+        new("sso.seerr.apiKey", "overseerrToken"),
+        new("sso.seerr.fallbackPassword", "overseerrFallbackPassword"),
+        new("homepage.plex.token", "plexToken"),
+        new("homepage.plex.machineId", "plexID"),
+        new("homepage.unifi.password", "unifiPassword"),
+        new("homepage.qbittorrent.password", "qBittorrentPassword"),
+        new("compat.organizrHash", "organizrHash"),
+        new("compat.apiKey", "organizrAPI"),
+    ];
+
+    public static readonly WidgetRule[] Widgets =
+    [
+        new("plex", "homepagePlexEnabled", "homepagePlexAuth", 8, "homepageOrderplexnowplaying", "homepageOrderplexrecent", "homepageOrderplexplaylist"),
+        new("speedtest", "homepageSpeedtestEnabled", "homepageSpeedtestAuth", 24, "homepageOrderSpeedtest"),
+        new("unifi", "homepageUnifiEnabled", "homepageUnifiAuth", 19, "homepageOrderunifi"),
+        new("qbittorrent", "homepageqBittorrentEnabled", "homepageqBittorrentAuth", 4, "homepageOrderqBittorrent"),
+        new("bookmarks", "homepageBookmarksEnabled", "homepageBookmarksAuth", 40, "homepageOrderBookmarks"),
+    ];
+}

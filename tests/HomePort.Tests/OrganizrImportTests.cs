@@ -1,0 +1,279 @@
+using System.Text.Json.Nodes;
+using HomePort.Data;
+using HomePort.Import;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests;
+
+public sealed class OrganizrImportTests
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_dry_run_reports_everything_and_writes_nothing()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+
+        var report = await RunAsync(factory, organizr, apply: false);
+
+        Assert.False(report.Applied);
+        Assert.Equal(3, report.Count("Users").Created);
+        Assert.Equal(5, report.Count("Tabs").Created);
+        Assert.Contains("ldap.bindPassword", report.Secrets);
+        Assert.Contains("sonarrURL", report.UnmappedKeys);
+        Assert.Contains(report.Mappings, m => m.From == "authBackendHost" && m.To == "settings ldap.hosts");
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.Empty(await db.Users.ToListAsync(Cancel));
+            Assert.Empty(await db.Tabs.ToListAsync(Cancel));
+            Assert.Empty(await db.Secrets.ToListAsync(Cancel));
+            Assert.Empty(await db.Settings.ToListAsync(Cancel));
+            Assert.Empty(await db.AuditLog.ToListAsync(Cancel));
+        });
+        Assert.False(Directory.Exists(Path.Combine(factory.DataPath, "images")));
+        Assert.Empty(Directory.GetFiles(Path.Combine(factory.DataPath, OrganizrImport.WorkFolderName)));
+    }
+
+    [Fact]
+    public async Task Apply_imports_groups_users_tabs_and_bookmarks_keeping_ids()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.True(report.Applied);
+        await factory.UpdateAsync(async db =>
+        {
+            var groups = await db.Groups.OrderBy(g => g.Id).ToListAsync(Cancel);
+            Assert.Equal([0, 1, 2, 3, 4, 5, 999], groups.Select(g => g.Id));
+            Assert.Equal(4, Assert.Single(groups, g => g.IsDefault).Id);
+
+            var users = await db.Users.OrderBy(u => u.Id).ToListAsync(Cancel);
+            Assert.Equal(["admin", "alice", "carol"], users.Select(u => u.Username));
+            Assert.All(users, u => Assert.Equal(OrganizrImport.ImportedAuthSource, u.AuthSource));
+            Assert.Equal(OrganizrFixture.BcryptHash, users[0].PasswordHash);
+            Assert.True(OrganizrImport.IsBcryptHash(users[0].PasswordHash));
+            Assert.Equal("https://www.gravatar.com/avatar/0", users[0].Image);
+            Assert.Equal("images/avatars/abc123.png", users[1].Image);
+            Assert.True(users[1].Locked);
+            Assert.Equal(new DateTime(2024, 2, 3, 4, 5, 6, DateTimeKind.Utc), users[1].Created);
+            Assert.Equal(GroupLevels.User, users[2].GroupId);
+            Assert.Null(users[2].PasswordHash);
+
+            var categories = await db.Categories.OrderBy(c => c.Order).ToListAsync(Cancel);
+            Assert.Equal("Media & Fun", categories[1].Name);
+            Assert.Equal(3, categories[1].CategoryId);
+            Assert.Equal("fontawesome::film", categories[1].Image);
+            Assert.True(Assert.Single(categories, c => c.IsDefault).CategoryId == 3);
+
+            var tabs = await db.Tabs.OrderBy(t => t.Id).ToDictionaryAsync(t => t.Name, Cancel);
+            Assert.Equal("/homepage", tabs["Homepage"].Url);
+            Assert.Equal(TabType.Internal, tabs["Homepage"].Type);
+            Assert.Equal("dashboard-icons::homepage", tabs["Homepage"].Image);
+            Assert.Equal("/admin", tabs["Settings"].Url);
+            Assert.Equal("dashboard-icons::plex", tabs["Plex"].Image);
+            Assert.True(tabs["Plex"].IsDefault);
+            Assert.Equal(3, tabs["Plex"].CategoryId);
+            Assert.Equal(0, tabs["My App"].CategoryId);
+            Assert.Equal(TabType.NewWindow, tabs["My App"].Type);
+            Assert.Equal("images/tabs/myapp.png", tabs["My App"].Image);
+            Assert.False(tabs["Legacy"].Enabled);
+
+            Assert.Equal("Docs", Assert.Single(await db.Bookmarks.ToListAsync(Cancel)).Name);
+            Assert.Equal("Links", Assert.Single(await db.BookmarkCategories.ToListAsync(Cancel)).Name);
+
+            var plex = Assert.Single(await db.HomepageItems.ToListAsync(Cancel));
+            Assert.Equal(("plex", true, 3, 4), (plex.Type, plex.Enabled, plex.Order, plex.RequiredGroupId));
+
+            Assert.Empty(await db.Sessions.ToListAsync(Cancel));
+            Assert.Equal("import.organizr", Assert.Single(await db.AuditLog.ToListAsync(Cancel)).Action);
+        });
+
+        Assert.True(File.Exists(Path.Combine(factory.DataPath, "images", "tabs", "myapp.png")));
+        Assert.True(File.Exists(Path.Combine(factory.DataPath, "images", "avatars", "abc123.png")));
+        Assert.Contains(report.Warnings, w => w.Message.Contains("'carol' is in group 42", StringComparison.Ordinal));
+        Assert.Contains(report.Warnings, w => w.Message.Contains("'My App' is in category 99", StringComparison.Ordinal));
+        Assert.Contains(report.Warnings, w => w.Message.Contains("group 'Admin'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Secrets_are_decrypted_and_re_protected_and_never_land_in_settings()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
+        Assert.Equal(OrganizrFixture.BindPassword, await secrets.GetAsync("ldap.bindPassword", Cancel));
+        Assert.Equal("fake-entra-secret", await secrets.GetAsync("oidc.entra.clientSecret", Cancel));
+        Assert.Equal(OrganizrFixture.OrganizrHash, await secrets.GetAsync("compat.organizrHash", Cancel));
+        Assert.Equal("fakeapikey0000000000", await secrets.GetAsync("compat.apiKey", Cancel));
+        Assert.Equal("fake-plex-server-token", await secrets.GetAsync("homepage.plex.token", Cancel));
+        Assert.Equal("fake-sonarr-token", await secrets.GetAsync("unmapped.sonarrToken", Cancel));
+        Assert.Equal("FAKETOTPSECRET", await secrets.GetAsync("users.2.totpSecret", Cancel));
+        Assert.Equal("fake-user-plex-token", await secrets.GetAsync("users.2.plexToken", Cancel));
+
+        // An enc value that won't decrypt was never encrypted: kept as written, and flagged.
+        Assert.Equal("fake-never-encrypted", await secrets.GetAsync("homepage.unifi.password", Cancel));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("unifiPassword couldn't be decrypted", StringComparison.Ordinal));
+
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        foreach (var section in await db.Settings.ToListAsync(Cancel))
+        {
+            Assert.DoesNotContain("fake-", section.Json, StringComparison.Ordinal);
+            Assert.DoesNotContain(OrganizrFixture.OrganizrHash, section.Json, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain("fake-", report.ToText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Settings_land_in_the_documented_sections_with_organizr_defaults_filled_in()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        var ldap = await SectionAsync(factory, "ldap");
+        Assert.True(ldap["enabled"]!.GetValue<bool>());
+        Assert.Equal("both", ldap["mode"]!.GetValue<string>());
+        Assert.Equal(["ldap://dc1.example.test", "ldaps://dc2.example.test"], ldap["hosts"]!.AsArray().Select(h => h!.GetValue<string>()));
+        Assert.Equal("activeDirectory", ldap["directoryType"]!.GetValue<string>());
+
+        var portal = await SectionAsync(factory, "portal");
+        Assert.Equal("Test Portal", portal["title"]!.GetValue<string>());
+        Assert.Equal("bottom", portal["unsortedTabs"]!.GetValue<string>());
+        Assert.Contains("allow-scripts", portal["sandbox"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.False(portal["expandCategoriesByDefault"]!.GetValue<bool>());
+
+        Assert.Equal(90, (await SectionAsync(factory, "signin"))["rememberMeDays"]!.GetValue<int>());
+        Assert.Equal(["openid", "profile", "email", "User.Read"], (await SectionAsync(factory, "oidc.entra"))["scopes"]!.AsArray().Select(s => s!.GetValue<string>()));
+        Assert.True((await SectionAsync(factory, "bookmarks"))["pluginEnabled"]!.GetValue<bool>());
+        Assert.Equal("11111111-2222-3333-4444-555555555555", (await SectionAsync(factory, "compat"))["uuid"]!.GetValue<string>());
+
+        var unmapped = await SectionAsync(factory, OrganizrImport.UnmappedSection);
+        Assert.Equal("http://sonarr.example.test", unmapped["sonarrURL"]!.GetValue<string>());
+        Assert.Equal("x", unmapped["installedPlugins"]!["0"]!.GetValue<string>());
+        Assert.Null(unmapped["sonarrToken"]);
+        Assert.Null(unmapped["title"]);
+
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: passwords go to the directory without TLS", StringComparison.Ordinal));
+        Assert.Contains(report.Warnings, w => w.Message.Contains("for 90 days", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Existing_properties_of_a_section_are_kept()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = "portal", Json = """{"title":"Old","theme":"dark"}""", Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await RunAsync(factory, organizr, apply: true);
+
+        var portal = await SectionAsync(factory, "portal");
+        Assert.Equal("Test Portal", portal["title"]!.GetValue<string>());
+        Assert.Equal("dark", portal["theme"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Running_it_again_updates_instead_of_duplicating()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+
+        await RunAsync(factory, organizr, apply: true);
+        var second = await RunAsync(factory, organizr, apply: true);
+
+        Assert.Equal((0, 3), (second.Count("Users").Created, second.Count("Users").Updated));
+        Assert.Equal((0, 5), (second.Count("Tabs").Created, second.Count("Tabs").Updated));
+        Assert.DoesNotContain(second.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.Equal(3, await db.Users.CountAsync(Cancel));
+            Assert.Equal(2, await db.Categories.CountAsync(Cancel));
+            Assert.Single(await db.HomepageItems.ToListAsync(Cancel));
+        });
+    }
+
+    [Fact]
+    public async Task Sessions_come_over_only_when_asked_and_only_unexpired_ones_of_known_users()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { IncludeSessions = true });
+
+        var count = report.Count("Sessions");
+        Assert.Equal((3, 1, 2), (count.Read, count.Created, count.Skipped));
+        await factory.UpdateAsync(async db =>
+        {
+            var session = Assert.Single(await db.Sessions.ToListAsync(Cancel));
+            Assert.Equal(OrganizrImport.ImportedSessionId(OrganizrFixture.ImportedToken), session.Id);
+            Assert.Equal(2, session.UserId);
+            Assert.Equal(new DateTime(2999, 1, 1, 0, 0, 0, DateTimeKind.Utc), session.Expires);
+            Assert.Equal("192.0.2.10", session.IpAddress);
+        });
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("Organizr sessions are carried over", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Skipping_secrets_stores_none()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
+
+        Assert.Empty(report.Secrets);
+        await factory.UpdateAsync(async db => Assert.Empty(await db.Secrets.ToListAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task A_config_without_organizr_hash_is_refused()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await File.WriteAllTextAsync(organizr.ConfigPath, "<?php return ['uuid' => 'x'];", Cancel);
+
+        var error = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: false));
+
+        Assert.Contains("organizrHash", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_file_that_isnt_sqlite_is_refused()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await File.WriteAllTextAsync(organizr.DatabasePath, "not a database, just text that is long enough to have a header", Cancel);
+
+        await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: false));
+    }
+
+    private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider);
+        return apply
+            ? await importer.ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, options, Cancel)
+            : await importer.DryRunAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, options, Cancel);
+    }
+
+    private static async Task<JsonObject> SectionAsync(HomePortFactory factory, string name)
+    {
+        JsonObject? section = null;
+        await factory.UpdateAsync(async db =>
+            section = JsonNode.Parse((await db.Settings.SingleAsync(s => s.Name == name, Cancel)).Json)!.AsObject());
+        return section!;
+    }
+}
