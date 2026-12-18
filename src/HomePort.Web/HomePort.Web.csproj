@@ -31,4 +31,10 @@
     <InternalsVisibleTo Include="HomePort.Parity" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Icon-font name lists (Icons/IconFonts.cs) and the notices that ship with the bundled fonts. -->
+    <EmbeddedResource Include="Icons\Fonts\*.txt" LogicalName="IconFonts.%(Filename).txt" />
+    <None Include="..\..\THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>
