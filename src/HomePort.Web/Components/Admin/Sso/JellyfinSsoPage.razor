@@ -51,6 +51,7 @@ else
                 <MudSwitch @bind-Value="_settings.QuickConnectForOidc" Color="Color.Primary" Class="mt-4"
                            Label="Sign single sign-on users in to Jellyfin and Seerr with Quick Connect (their Jellyfin account is found by the names their identity provider or an admin confirmed)" />
                 <MudSwitch @bind-Value="_settings.DisableCertCheck" Color="Color.Warning" Class="mt-2" Label="Accept any TLS certificate from the API URL" />
+                <MudSwitch @bind-Value="_settings.UseCustomCertificate" Color="Color.Primary" Class="mt-2" Label="Check the API URL's certificate against the CA uploaded in the homepage settings" />
                 <MudTextField @bind-Value="_settings.PluginRepository" Label="Plugin repository" Class="mt-4"
                               HelperText="The manifest the plugin install adds to Jellyfin. Jellyfin runs code from it, so only use one you trust." />
             </MudForm>

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Integrations;
 using HomePort.Web.Auth;
 using HomePort.Web.Sso;
 using HomePort.Web.Sso.Jellyfin;
@@ -33,18 +34,24 @@ public sealed class SsoFixture : IDisposable
             Settings = [("HomePort:CookieDomain", CookieDomain)],
             ConfigureServices = services =>
             {
-                foreach (var name in new[] { SsoHttp.Jellyfin, SsoHttp.JellyfinInsecure })
-                {
-                    services.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(() => Jellyfin);
-                }
-
-                foreach (var name in new[] { SsoHttp.Seerr, SsoHttp.SeerrInsecure })
-                {
-                    services.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(() => Seerr);
-                }
+                Route(services, SsoHttp.Jellyfin, Jellyfin);
+                Route(services, SsoHttp.Seerr, Seerr);
             },
         };
     }
+
+    /// <summary>Sends every TLS mode's client of integration <paramref name="name"/> to <paramref name="app"/>.</summary>
+    internal static void Route(IServiceCollection services, string name, FakeApp app)
+    {
+        foreach (var tls in Enum.GetValues<IntegrationTls>())
+        {
+            Route(services, name, tls, app);
+        }
+    }
+
+    /// <summary>Sends integration <paramref name="name"/>'s client for one TLS mode to <paramref name="app"/>.</summary>
+    internal static void Route(IServiceCollection services, string name, IntegrationTls tls, FakeApp app) =>
+        services.AddHttpClient(IntegrationHttp.ClientName(name, tls)).ConfigurePrimaryHttpMessageHandler(() => app);
 
     public HomePortFactory Factory { get; }
 

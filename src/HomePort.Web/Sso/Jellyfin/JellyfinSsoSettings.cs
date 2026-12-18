@@ -26,10 +26,10 @@ internal sealed class JellyfinSsoSettings
     /// <summary><c>jellyfinOIDCQuickConnect</c>: sign single sign-on users in to Jellyfin and Seerr with Quick Connect.</summary>
     public bool QuickConnectForOidc { get; set; } = true;
 
-    /// <summary><c>jellyfinDisableCertCheck</c>: accept any TLS certificate from <see cref="Url"/>.</summary>
+    /// <summary><c>jellyfinDisableCertCheck</c>: accept any TLS certificate from <see cref="Url"/> (wins over <see cref="UseCustomCertificate"/>).</summary>
     public bool DisableCertCheck { get; set; }
 
-    /// <summary><c>jellyfinUseCustomCertificate</c>: kept from an import; HomePort has no uploaded CA yet, so it uses the system's.</summary>
+    /// <summary><c>jellyfinUseCustomCertificate</c>: check <see cref="Url"/>'s TLS certificate against the CA uploaded on the homepage settings page instead of the system's roots.</summary>
     public bool UseCustomCertificate { get; set; }
 
     /// <summary><c>jellyfinPluginRepository</c>: the manifest the one-click plugin install adds to Jellyfin.</summary>

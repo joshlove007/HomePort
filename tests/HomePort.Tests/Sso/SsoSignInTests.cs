@@ -264,7 +264,7 @@ public sealed class SsoSignInTests : IClassFixture<SsoFixture>
         var jellyfin = new FakeApp();
         using var factory = new HomePortFactory
         {
-            ConfigureServices = services => services.AddHttpClient(SsoHttp.Jellyfin).ConfigurePrimaryHttpMessageHandler(() => jellyfin),
+            ConfigureServices = services => SsoFixture.Route(services, SsoHttp.Jellyfin, jellyfin),
         };
         await using var scope = factory.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(

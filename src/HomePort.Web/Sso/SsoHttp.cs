@@ -1,3 +1,4 @@
+using HomePort.Integrations;
 using HomePort.Integrations.Jellyfin;
 using HomePort.Integrations.Seerr;
 using HomePort.Web.Sso.Jellyfin;
@@ -6,49 +7,35 @@ using HomePort.Web.Sso.Seerr;
 namespace HomePort.Web.Sso;
 
 /// <summary>
-/// The HTTP clients for Jellyfin and Seerr, from <see cref="IHttpClientFactory"/>. Each app has a second client that
-/// accepts any TLS certificate, used only when an admin turned the certificate check off for it. None follows
-/// redirects or keeps cookies: every answer is read as the app sent it.
+/// The HTTP clients for Jellyfin and Seerr, from the shared integration plumbing (<see cref="IntegrationHttp"/>): no
+/// redirects, no shared cookie jar, HomePort's User-Agent, and each app's TLS choice (verify, trust the uploaded CA with
+/// <c>UseCustomCertificate</c>, or skip with <c>DisableCertCheck</c>). The only thing added here is a smaller response
+/// limit than the shared one, since sign-in answers are small.
 /// </summary>
 internal static class SsoHttp
 {
     public const string Jellyfin = "sso.jellyfin";
-    public const string JellyfinInsecure = "sso.jellyfin.insecure";
     public const string Seerr = "sso.seerr";
-    public const string SeerrInsecure = "sso.seerr.insecure";
 
     public static void AddSsoHttpClients(this IServiceCollection services)
     {
-        Add(services, Jellyfin, JellyfinClient.Timeout, JellyfinClient.MaxResponseBytes, insecure: false);
-        Add(services, JellyfinInsecure, JellyfinClient.Timeout, JellyfinClient.MaxResponseBytes, insecure: true);
-        Add(services, Seerr, SeerrClient.Timeout, SeerrClient.MaxResponseBytes, insecure: false);
-        Add(services, SeerrInsecure, SeerrClient.Timeout, SeerrClient.MaxResponseBytes, insecure: true);
+        services.AddIntegrationClient(Jellyfin);
+        services.AddIntegrationClient(Seerr);
     }
 
     public static JellyfinClient JellyfinFor(IServiceProvider services, JellyfinSsoSettings settings) =>
-        new(services.GetRequiredService<IHttpClientFactory>().CreateClient(settings.DisableCertCheck ? JellyfinInsecure : Jellyfin));
+        new(Create(services, Jellyfin, JellyfinClient.App, settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate, JellyfinClient.Timeout, JellyfinClient.MaxResponseBytes));
 
     public static SeerrClient SeerrFor(IServiceProvider services, SeerrSsoSettings settings) =>
-        new(services.GetRequiredService<IHttpClientFactory>().CreateClient(settings.DisableCertCheck ? SeerrInsecure : Seerr));
+        new(Create(services, Seerr, SeerrClient.App, settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate, SeerrClient.Timeout, SeerrClient.MaxResponseBytes));
 
-    private static void Add(IServiceCollection services, string name, TimeSpan timeout, int maxResponseBytes, bool insecure) =>
-        services.AddHttpClient(name, client =>
-            {
-                client.Timeout = timeout;
-                client.MaxResponseContentBufferSize = maxResponseBytes;
-                client.DefaultRequestHeaders.UserAgent.ParseAdd("HomePort");
-            })
-            .ConfigurePrimaryHttpMessageHandler(() =>
-            {
-                var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, ConnectTimeout = TimeSpan.FromSeconds(10) };
-                if (insecure)
-                {
-                    // The admin chose this for an app with a self-signed certificate (jellyfinDisableCertCheck and the like).
-#pragma warning disable CA5359
-                    handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
-#pragma warning restore CA5359
-                }
-
-                return handler;
-            });
+    private static HttpClient Create(
+        IServiceProvider services, string name, string app, string url, bool disableCertCheck, bool useCustomCertificate, TimeSpan timeout, int maxResponseBytes)
+    {
+        var server = IntegrationServer.Create(url, disableCertCheck, useCustomCertificate, timeout)
+            ?? throw new IntegrationException($"The {app} URL isn't a usable http(s) address.");
+        var http = services.GetRequiredService<IntegrationClients>().CreateHttpClient(name, server);
+        http.MaxResponseContentBufferSize = maxResponseBytes;
+        return http;
+    }
 }

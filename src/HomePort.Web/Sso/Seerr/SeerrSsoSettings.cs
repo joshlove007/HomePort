@@ -29,10 +29,10 @@ internal sealed class SeerrSsoSettings
     /// <summary><c>overseerrFallbackUser</c>: the Seerr account (email) people get when their own sign-in fails. Empty for none.</summary>
     public string FallbackUser { get; set; } = string.Empty;
 
-    /// <summary><c>overseerrDisableCertCheck</c>: accept any TLS certificate from <see cref="Url"/>.</summary>
+    /// <summary><c>overseerrDisableCertCheck</c>: accept any TLS certificate from <see cref="Url"/> (wins over <see cref="UseCustomCertificate"/>).</summary>
     public bool DisableCertCheck { get; set; }
 
-    /// <summary><c>overseerrUseCustomCertificate</c>: kept from an import; HomePort has no uploaded CA yet, so it uses the system's.</summary>
+    /// <summary><c>overseerrUseCustomCertificate</c>: check <see cref="Url"/>'s TLS certificate against the CA uploaded on the homepage settings page instead of the system's roots.</summary>
     public bool UseCustomCertificate { get; set; }
 
     /// <summary>Optional <c>file:/run/secrets/...</c> to read the API key from instead of storing it.</summary>

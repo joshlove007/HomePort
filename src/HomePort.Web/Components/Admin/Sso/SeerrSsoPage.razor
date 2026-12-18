@@ -61,6 +61,7 @@ else
                               HelperText="Write-only. Not needed for sign-in; kept for the homepage. Leave as is to keep the stored key, clear it to remove it." />
                 <MudTextField @bind-Value="_settings.ApiKeyFile" Label="Or read the API key from a file" Placeholder="file:/run/secrets/seerr_api_key" Class="mt-4" />
                 <MudSwitch @bind-Value="_settings.DisableCertCheck" Color="Color.Warning" Class="mt-4" Label="Accept any TLS certificate from the Seerr URL" />
+                <MudSwitch @bind-Value="_settings.UseCustomCertificate" Color="Color.Primary" Class="mt-2" Label="Check the Seerr URL's certificate against the CA uploaded in the homepage settings" />
             </MudForm>
         </MudCardContent>
         <MudCardActions>

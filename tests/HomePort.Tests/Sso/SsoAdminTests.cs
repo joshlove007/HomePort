@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Integrations;
 using HomePort.Web.Sso;
 using HomePort.Web.Sso.Jellyfin;
 using HomePort.Web.Sso.Seerr;
@@ -187,6 +188,57 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
         Assert.Contains(text, await allowed.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.Contains(HomePort.Web.Components.Admin.AdminNav.Items, item => item.Href == path);
+    }
+
+    [Theory]
+    [InlineData(true, IntegrationTls.CustomCa)]
+    [InlineData(false, IntegrationTls.Verify)]
+    public async Task Use_custom_certificate_checks_jellyfin_and_seerr_against_the_uploaded_ca(bool useCustomCertificate, IntegrationTls expected)
+    {
+        var apps = Enum.GetValues<IntegrationTls>().ToDictionary(tls => tls, _ => (Jellyfin: new FakeApp(), Seerr: new FakeApp()));
+        foreach (var (jellyfin, seerr) in apps.Values)
+        {
+            jellyfin.On("GET /System/Info/Public", _ => FakeApp.Json("""{"ServerName":"Media","Version":"10.11.0"}"""));
+            seerr.On("GET /api/v1/status", _ => FakeApp.Json("""{"version":"2.7.0"}"""));
+        }
+
+        using var factory = new HomePortFactory
+        {
+            ConfigureServices = services =>
+            {
+                foreach (var (tls, app) in apps)
+                {
+                    SsoFixture.Route(services, SsoHttp.Jellyfin, tls, app.Jellyfin);
+                    SsoFixture.Route(services, SsoHttp.Seerr, tls, app.Seerr);
+                }
+            },
+        };
+        WriteCustomCa(factory.DataPath);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        await store.SaveAsync(JellyfinSsoSettings.Section, new JellyfinSsoSettings { Url = "https://jellyfin.example.test", UseCustomCertificate = useCustomCertificate }, Ct);
+        await store.SaveAsync(SeerrSsoSettings.Section, new SeerrSsoSettings { Url = "https://seerr.example.test", UseCustomCertificate = useCustomCertificate }, Ct);
+
+        await JellyfinConnectionTest.RunAsync(scope.ServiceProvider, Ct);
+        await SeerrConnectionTest.RunAsync(scope.ServiceProvider, Ct);
+
+        foreach (var (tls, app) in apps)
+        {
+            Assert.Equal(tls == expected, app.Jellyfin.Called("GET /System/Info/Public"));
+            Assert.Equal(tls == expected, app.Seerr.Called("GET /api/v1/status"));
+        }
+    }
+
+    // A synthetic CA where the homepage settings page stores the uploaded one.
+    private static void WriteCustomCa(string dataPath)
+    {
+        using var key = System.Security.Cryptography.ECDsa.Create();
+        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=HomePort test CA", key, System.Security.Cryptography.HashAlgorithmName.SHA256);
+        request.CertificateExtensions.Add(new System.Security.Cryptography.X509Certificates.X509BasicConstraintsExtension(true, false, 0, true));
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var path = Path.Combine(dataPath, "certs", "custom-ca.pem");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, certificate.ExportCertificatePem());
     }
 
     private Task<T> ReadAsync<T>(string section)
