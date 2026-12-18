@@ -1,0 +1,131 @@
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Components.Admin;
+using HomePort.Web.Components.Layout;
+using HomePort.Web.Homepage;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests;
+
+/// <summary>The admin shell: menu arrangement, the Homepage page's widget list, and light/dark on the first paint.</summary>
+public sealed class AdminShellTests : IClassFixture<HomePortFactory>
+{
+    private readonly HomePortFactory _factory;
+
+    public AdminShellTests(HomePortFactory factory) => _factory = factory;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public void The_menu_puts_the_most_used_groups_first_and_homepage_under_portal()
+    {
+        var groups = AdminNav.Arrange(AdminNav.Items).Select(g => g.Group).ToList();
+
+        Assert.Equal([null, "People", "Portal", "Sign-in & SSO", "Settings"], groups.Take(5));
+        Assert.DoesNotContain(AdminNav.HomepageGroup, groups);
+        var portal = AdminNav.Arrange(AdminNav.Items).Single(g => g.Group == "Portal").Items.Select(i => i.Href).ToList();
+        Assert.Equal(["/admin/tabs", "/admin/categories", HomepagePage.Path], portal.Take(3));
+    }
+
+    [Fact]
+    public void Every_menu_entry_and_widget_settings_page_has_an_icon() =>
+        Assert.All(AdminNav.Items, item => Assert.False(string.IsNullOrEmpty(item.Icon), $"{item.Href} has no icon"));
+
+    [Fact]
+    public async Task Widget_settings_pages_are_listed_on_the_homepage_page_not_in_the_drawer()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-widgets", GroupLevels.CoAdmin));
+
+        var drawer = Drawer(await GetHtmlAsync(client, "/admin"));
+        var homepage = await GetHtmlAsync(client, HomepagePage.Path);
+
+        var widgetPages = AdminNav.HomepageSettings(AdminNav.Items);
+        Assert.NotEmpty(widgetPages);
+        Assert.Contains($"href=\"{HomepagePage.Path}\"", drawer, StringComparison.Ordinal);
+        Assert.All(widgetPages, page =>
+        {
+            Assert.DoesNotContain($"href=\"{page.Href}\"", drawer, StringComparison.Ordinal);
+            Assert.Contains($"href=\"{page.Href}\"", homepage, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task Co_admins_still_do_not_see_admin_only_pages_in_the_drawer()
+    {
+        using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-co", GroupLevels.CoAdmin));
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-admin", GroupLevels.Admin));
+
+        var coAdminDrawer = Drawer(await GetHtmlAsync(coAdmin, "/admin"));
+        var adminDrawer = Drawer(await GetHtmlAsync(admin, "/admin"));
+
+        var adminOnly = AdminNav.Items.Where(item => item.MaxLevel == GroupLevels.Admin).ToList();
+        Assert.NotEmpty(adminOnly);
+        Assert.All(adminOnly, item =>
+        {
+            Assert.DoesNotContain($"href=\"{item.Href}\"", coAdminDrawer, StringComparison.Ordinal);
+            Assert.Contains($"href=\"{item.Href}\"", adminDrawer, StringComparison.Ordinal);
+        });
+        Assert.Contains("href=\"/admin/users\"", coAdminDrawer, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_widget_links_its_settings_page_and_icon_from_the_menu_registration()
+    {
+        var widgets = _factory.Services.GetRequiredService<HomepageWidgets>();
+        var plex = widgets.Find("plex")!;
+        var visible = AdminNav.Items.Where(item => item.MaxLevel >= GroupLevels.CoAdmin).ToList();
+
+        var (href, icon) = WidgetSettingsLinks.For(plex, visible);
+
+        Assert.Equal(plex.Attribute.SettingsPage, href);
+        Assert.Equal(Assert.Single(AdminNav.Items, i => i.Href == href).Icon, icon);
+        Assert.Empty(WidgetSettingsLinks.Unclaimed(visible, widgets.All));
+    }
+
+    [Theory]
+    [InlineData("dark")]
+    [InlineData("light")]
+    public async Task The_theme_cookie_is_read_while_prerendering(string theme)
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"shell-theme-{theme}", GroupLevels.CoAdmin));
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/admin", UriKind.Relative));
+        request.Headers.Add("Cookie", $"homeport_theme={theme}");
+
+        using var response = await client.SendAsync(request, Ct);
+        var html = await response.Content.ReadAsStringAsync(Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains($"class=\"hp-admin\" data-theme=\"{theme}\"", html, StringComparison.Ordinal);
+        var palette = theme == "dark" ? HomePortTheme.Theme.PaletteDark : HomePortTheme.Theme.PaletteLight;
+        Assert.Contains($"--mud-palette-background: {palette.Background}", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("prefers-color-scheme", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_the_cookie_the_first_paint_follows_the_system_setting()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-theme-system", GroupLevels.CoAdmin));
+
+        var html = await GetHtmlAsync(client, "/admin");
+
+        Assert.Contains("class=\"hp-admin\">", html, StringComparison.Ordinal);
+        Assert.Contains("@media (prefers-color-scheme: dark)", html, StringComparison.Ordinal);
+        Assert.Contains($"--mud-palette-background: {HomePortTheme.Theme.PaletteDark.Background}", html, StringComparison.Ordinal);
+    }
+
+    private static async Task<string> GetHtmlAsync(HttpClient client, string path)
+    {
+        using var response = await client.GetAsync(new Uri(path, UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadAsStringAsync(Ct);
+    }
+
+    // The drawer's menu: from the nav element to its end.
+    private static string Drawer(string html)
+    {
+        var start = html.IndexOf("hp-admin-nav", StringComparison.Ordinal);
+        Assert.True(start >= 0, "No admin menu in the page");
+        var end = html.IndexOf("</nav>", start, StringComparison.Ordinal);
+        return html[start..end];
+    }
+}

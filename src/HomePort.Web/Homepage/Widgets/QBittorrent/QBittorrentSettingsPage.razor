@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("qBittorrent", Group = "Homepage", Order = 40)]
+@attribute [AdminNav("qBittorrent", Icon = Icons.Material.Filled.Download, Group = "Homepage", EditsRefresh = true, Order = 40)]
 @inherits AdminPage
 @using HomePort.Integrations.QBittorrent
 @using HomePort.Web.Admin
@@ -112,6 +112,7 @@ else
             if (error is null)
             {
                 Snackbar.Add("qBittorrent settings saved", Severity.Success);
+                Changes.Raise(this);
                 await LoadAsync();
             }
             else

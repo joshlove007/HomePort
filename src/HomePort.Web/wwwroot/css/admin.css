@@ -1,0 +1,268 @@
+/* Admin shell (AdminLayout). The header is the portal's (HomePortHeader, styled by app.css; contract in
+   docs/development.md, "Header"); this file only fits it above MudBlazor's layout and styles what the admin adds.
+   MudBlazor's own colors come from HomePortTheme.cs, which mirrors app.css's --hp-* tokens. */
+
+/* The shared header, fixed above the drawer. */
+.hp-admin-header {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: var(--mud-zindex-appbar);
+}
+
+.hp-admin .mud-main-content {
+  padding-top: var(--hp-header-height, 64px);
+}
+
+.hp-admin .mud-drawer-fixed.mud-drawer-clipped-always {
+  top: var(--hp-header-height, 64px);
+  height: calc(100% - var(--hp-header-height, 64px));
+}
+
+/* What the admin puts first in the header: the drawer button (phones only) and the way back to the portal. */
+.hp-admin-menu-button {
+  display: none;
+}
+
+.hp-admin-portal-link {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: .35rem;
+  height: 36px;
+  margin-right: .25rem;
+  padding: 0 .85rem 0 .6rem;
+  border: 1px solid var(--hp-header-border, var(--hp-border));
+  border-radius: 999px;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.hp-admin-portal-link svg {
+  width: 20px;
+  height: 20px;
+}
+
+.hp-admin-portal-link:hover {
+  background: var(--hp-hover);
+}
+
+.hp-admin-portal-link:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 2px;
+}
+/* Sidebar: section headings and one rounded pill for the current page. */
+.hp-admin-drawer {
+  border-right: 1px solid var(--mud-palette-lines-default);
+}
+
+.hp-admin-nav {
+  padding: .5rem .75rem 1.5rem;
+}
+
+.hp-admin-nav-heading {
+  margin: .9rem .75rem .2rem;
+  color: var(--mud-palette-text-secondary);
+  font-size: .72rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.hp-admin-nav .mud-nav-link {
+  margin: 1px 0;
+  padding: 7px 12px;
+  border-radius: 999px;
+  color: var(--mud-palette-drawer-text);
+}
+
+.hp-admin-nav .mud-nav-link .mud-nav-link-icon {
+  color: var(--mud-palette-drawer-icon);
+}
+
+.hp-admin-nav .mud-nav-link:hover {
+  background-color: var(--hp-hover, var(--mud-palette-action-default-hover));
+}
+
+/* Specific enough to beat MudBlazor's own active and hover backgrounds, so it's one pill, not two shades. */
+.hp-admin .hp-admin-nav.mud-navmenu .mud-nav-link.active:not(.mud-nav-link-disabled),
+.hp-admin .hp-admin-nav.mud-navmenu .mud-nav-link.active:not(.mud-nav-link-disabled):hover {
+  background-color: var(--hp-selected-bg, rgba(var(--mud-palette-primary-rgb), .14));
+  color: var(--hp-selected-text, var(--mud-palette-primary));
+  font-weight: 600;
+}
+
+.hp-admin-nav .mud-nav-link.active .mud-nav-link-icon {
+  color: var(--hp-selected-text, var(--mud-palette-primary));
+}
+
+.hp-admin-nav .mud-nav-link:focus-visible {
+  outline: 2px solid var(--hp-focus, var(--mud-palette-primary));
+  outline-offset: -2px;
+}
+/* Breadcrumb on a widget's settings page: Portal › Homepage › Plex */
+.hp-admin-breadcrumb ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+  color: var(--mud-palette-text-secondary);
+  font-size: .875rem;
+}
+
+.hp-admin-breadcrumb li + li::before {
+  content: "›";
+  margin-right: .4rem;
+}
+
+/* Cards that link to settings (Overview and Homepage pages). */
+.hp-admin-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin-top: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hp-admin-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: var(--mud-default-borderradius);
+  background: var(--mud-palette-surface);
+}
+
+.hp-admin-card-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgba(var(--mud-palette-primary-rgb), .12);
+  color: var(--mud-palette-primary);
+}
+
+.hp-admin-card-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.hp-admin-card-title {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-admin-state {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8rem;
+}
+
+.hp-admin-state::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mud-palette-text-disabled);
+}
+
+.hp-admin-state-on,
+.hp-admin-state-setup {
+  color: var(--mud-palette-text-primary);
+}
+
+.hp-admin-state-on::before {
+  background: var(--mud-palette-success);
+}
+
+.hp-admin-state-setup::before {
+  background: var(--mud-palette-warning);
+}
+
+.hp-admin-card-text {
+  margin-top: .15rem;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8rem;
+  line-height: 1.35;
+}
+
+.hp-admin-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-top: .6rem;
+}
+
+.hp-admin-gallery-card {
+  align-items: flex-start;
+}
+
+.hp-admin-section-links {
+  margin: .25rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hp-admin-section-links a {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  padding: .35rem .5rem;
+  border-radius: 8px;
+  color: var(--mud-palette-text-primary);
+  text-decoration: none;
+}
+
+.hp-admin-section-links a:hover {
+  background: var(--mud-palette-action-default-hover);
+}
+
+.hp-admin-section-links .mud-icon-root {
+  color: var(--mud-palette-text-secondary);
+}
+
+/* Phones: the sidebar becomes a drawer behind the menu button, and the header keeps only what fits. */
+@media (max-width: 599.98px) {
+  .hp-admin-menu-button.hp-icon-button {
+    display: inline-flex;
+  }
+
+  .hp-admin .hp-brand-name {
+    display: none;
+  }
+}
+
+/* Very narrow phones: the labelled Portal link already leads home, so drop the logo link to keep every action on screen. */
+@media (max-width: 379.98px) {
+  .hp-admin .hp-brand {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hp-admin *,
+  .hp-admin *::before,
+  .hp-admin *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
+
+.hp-admin-section {
+  align-items: flex-start;
+}
+

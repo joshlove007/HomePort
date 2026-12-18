@@ -1,15 +1,51 @@
 @page "/admin"
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Overview", Icon = Icons.Material.Filled.Dashboard, Order = 0)]
+@attribute [AdminNav("Overview", Icon = Icons.Material.Filled.SpaceDashboard, Order = 0)]
 
 <PageTitle>Admin · HomePort</PageTitle>
 
 <HomePort.Web.Components.Admin.Oidc.OidcExpiryAlerts />
 
-<MudCard Outlined="true">
-    <MudCardContent>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Admin</MudText>
-        <MudText Class="mud-text-secondary">Tabs, categories, users, groups and settings will be managed here.</MudText>
-    </MudCardContent>
-</MudCard>
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Admin</MudText>
+<MudText Class="mud-text-secondary mb-6">Everything HomePort lets you set up, the same as in the menu.</MudText>
+
+@* The menu's groups, so a new admin page shows up here too. *@
+<div class="hp-admin-cards">
+    @foreach (var (group, items) in _sections)
+    {
+        <section class="hp-admin-card hp-admin-section" aria-labelledby="@SectionId(group)">
+            <div class="hp-admin-card-body">
+                <MudText Typo="Typo.subtitle1" HtmlTag="h2" id="@SectionId(group)" Class="hp-admin-card-title">@group</MudText>
+                <ul class="hp-admin-section-links">
+                    @foreach (var item in items)
+                    {
+                        <li>
+                            <a href="@item.Href">
+                                <MudIcon Icon="@(item.Icon ?? Icons.Material.Filled.ChevronRight)" Size="Size.Small" aria-hidden="true" />
+                                <span>@item.Title</span>
+                            </a>
+                        </li>
+                    }
+                </ul>
+            </div>
+        </section>
+    }
+</div>
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private List<(string Group, IReadOnlyList<AdminNavItem> Items)> _sections = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = CurrentUser.From((await AuthenticationState).User);
+        _sections = [.. AdminNav.Arrange(AdminNav.Items.Where(item => user.Meets(item.MaxLevel)))
+            .Where(section => section.Group is not null)
+            .Select(section => (section.Group!, section.Items))];
+    }
+
+    private static string SectionId(string group) => "admin-section-" + string.Concat(group.Where(char.IsLetterOrDigit)).ToLowerInvariant();
+}
