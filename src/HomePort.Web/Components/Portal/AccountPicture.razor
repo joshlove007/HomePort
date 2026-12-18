@@ -1,0 +1,86 @@
+@page "/account/picture"
+@attribute [RequireGroup(GroupLevels.AnySignedIn)]
+@attribute [AccountLink("Profile picture", "Upload or remove the picture shown next to your name", Order = 30)]
+@using HomePort.Web.Users.Avatars
+@using Microsoft.EntityFrameworkCore
+@inject HomePortDb Db
+@inject SettingsStore Settings
+
+<PageTitle>Profile picture · HomePort</PageTitle>
+<HeadContent>
+    <link rel="stylesheet" href="@Assets["signin.css"]" />
+</HeadContent>
+
+<section class="hp-card hp-narrow hp-account">
+    <h1>Profile picture</h1>
+
+    @if (Message(Result) is { } message)
+    {
+        <p class="@(message.Error ? "hp-signin-error" : null)" role="@(message.Error ? "alert" : "status")">@message.Text</p>
+    }
+
+    @if (_picture is not null)
+    {
+        <img class="hp-avatar" src="@_picture" alt="Your profile picture" width="96" height="96" referrerpolicy="no-referrer" />
+    }
+    else
+    {
+        <p class="hp-muted">You don't have a profile picture.</p>
+    }
+
+    @if (_settings.Sync && _settings.Overwrite)
+    {
+        <p class="hp-muted">Pictures from your sign-in (Microsoft, single sign-on or the directory) replace this one the next time you sign in.</p>
+    }
+    else if (_settings.Sync)
+    {
+        <p class="hp-muted">A picture you upload stays; pictures from your sign-in are only used while you have none of your own.</p>
+    }
+
+    <form method="post" action="@AvatarEndpoints.UploadPath" enctype="multipart/form-data" class="hp-signin-form" data-enhance="false">
+        <AntiforgeryToken />
+        <label for="avatar-picture">A JPEG, PNG, GIF or WebP image of at most 5 MB</label>
+        <input id="avatar-picture" name="picture" type="file" accept="image/jpeg,image/png,image/gif,image/webp" required />
+        <button type="submit" class="hp-button">Upload</button>
+    </form>
+
+    @if (_hasPicture)
+    {
+        <form method="post" action="@AvatarEndpoints.RemovePath" class="hp-signin-form" data-enhance="false">
+            <AntiforgeryToken />
+            <button type="submit" class="hp-button">Remove my picture</button>
+        </form>
+    }
+</section>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromQuery]
+    private string? Result { get; set; }
+
+    private AvatarSettings _settings = new();
+    private string? _picture;
+    private bool _hasPicture;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var id = CurrentUser.From(HttpContext).Id;
+        var image = id is null ? null : await Db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => u.Image).FirstOrDefaultAsync(HttpContext.RequestAborted);
+        _hasPicture = !string.IsNullOrWhiteSpace(image);
+        _picture = PortalMenu.AvatarUrl(image);
+        _settings = await Settings.GetAsync<AvatarSettings>(AvatarSettings.Section, HttpContext.RequestAborted);
+    }
+
+    private static (string Text, bool Error)? Message(string? result) => result switch
+    {
+        "saved" => ("Your new picture is saved.", false),
+        "removed" => ("Your picture is removed.", false),
+        "missing" => ("Choose a picture to upload.", true),
+        "too-big" => ("That picture is too big. The limit is 5 MB.", true),
+        "not-image" => ("That isn't a JPEG, PNG, GIF or WebP image.", true),
+        "try-again" => ("Your picture changed meanwhile. Please try again.", true),
+        _ => null,
+    };
+}

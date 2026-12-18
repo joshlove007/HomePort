@@ -16,7 +16,8 @@ internal enum LdapBindStatus
 /// <summary>What to read after a successful bind: the entry at <see cref="Dn"/>, or a search for <see cref="LoginName"/> under <see cref="BaseDn"/>.</summary>
 internal sealed record LdapLookup(string? Dn, string? LoginName, string BaseDn, bool IncludePhoto);
 
-internal sealed record LdapPerson(string? Email, string? DisplayName, byte[]? Photo);
+/// <summary><see cref="PhotoRead"/>: the photo attributes were asked for, so a null <see cref="Photo"/> means the person has none.</summary>
+internal sealed record LdapPerson(string? Email, string? DisplayName, byte[]? Photo, bool PhotoRead = false);
 
 /// <summary><see cref="Error"/> is the directory's own message (never contains the password); <see cref="Server"/> the configured host that answered (or was tried last).</summary>
 internal sealed record LdapBindResult(LdapBindStatus Status, string? Error = null, LdapPerson? Person = null, string? Server = null);
@@ -218,7 +219,7 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
             }
 
             var entry = response.Entries[0];
-            return new LdapPerson(Text(entry, "mail"), Text(entry, "displayName"), lookup.IncludePhoto ? Bytes(entry, "thumbnailPhoto") ?? Bytes(entry, "jpegPhoto") : null);
+            return new LdapPerson(Text(entry, "mail"), Text(entry, "displayName"), lookup.IncludePhoto ? Bytes(entry, "thumbnailPhoto") ?? Bytes(entry, "jpegPhoto") : null, lookup.IncludePhoto);
         }
         catch (DirectoryException)
         {
