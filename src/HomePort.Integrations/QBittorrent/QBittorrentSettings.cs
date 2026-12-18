@@ -51,7 +51,9 @@ public sealed class QBittorrentSettings
     /// <summary>A method, not a property, so it isn't written into the settings JSON.</summary>
     public bool UsesCurrentApi() => string.Equals(ApiVersion?.Trim(), CurrentApi, StringComparison.Ordinal);
 
-    /// <summary>Where qBittorrent is and how to reach it; null when the URL is empty or not a usable http(s) URL.</summary>
-    public IntegrationServer? Server() =>
-        IntegrationServer.Create(Url, DisableCertCheck, UseCustomCertificate, RefreshMs > 0 ? TimeSpan.FromMilliseconds(RefreshMs) : null);
+    /// <summary>
+    /// Where qBittorrent is and how to reach it; null when the URL is empty or not a usable http(s) URL. Requests get the
+    /// shared fixed timeout (<see cref="IntegrationHttp.DefaultTimeout"/>), not one derived from the refresh interval.
+    /// </summary>
+    public IntegrationServer? Server() => IntegrationServer.Create(Url, DisableCertCheck, UseCustomCertificate);
 }

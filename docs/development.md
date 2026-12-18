@@ -237,14 +237,14 @@ Every call to an app goes through the shared plumbing in `HomePort.Integrations/
 
 ```csharp
 builder.Services.AddIntegrationClient("speedtest");                       // once, at startup
-var server = IntegrationServer.Create(settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate,
-    TimeSpan.FromMilliseconds(settings.RefreshMs));                         // null when the URL is empty or invalid
+var server = IntegrationServer.Create(settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate); // null when the URL is empty or invalid
 var client = context.Services.GetRequiredService<IntegrationClients>().Create<SpeedtestClient>("speedtest", server);
 ```
 
 `SpeedtestClient` is a plain class whose constructor takes an `HttpClient`; it gets `BaseAddress` = the app's
 normalized URL with a trailing `/` (so request paths are relative, without a leading `/`), a 5 s connect timeout, a
-1 to 120 s request timeout (30 s by default), HomePort's User-Agent, no cookie jar and no automatic redirects (ask
+1 to 120 s request timeout (30 s by default; widgets keep the default rather than deriving it from their refresh
+interval, which can be a few seconds or many minutes), HomePort's User-Agent, no cookie jar and no automatic redirects (ask
 with `followRedirects: true`). TLS follows the app's settings: `DisableCertCheck` (and, as the spec says, any https
 URL with a literal IPv4 host) skips verification; `UseCustomCertificate` checks the chain against the CA uploaded on
 the Homepage admin page (`<DataPath>/certs/custom-ca.pem`), host name not checked but the certificate must allow server authentication. Each mode is a separate pooled
@@ -318,7 +318,7 @@ How it fits together:
   width are rounded up to one of a few sizes (100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400) and `type` must be
   `Primary`, `Backdrop`, `Thumb`, `Logo` or `Banner` (else 422), so the request a widget gets is already one of those.
   Results are cached in `<DataPath>/cache/images` for 7 days under a hash of the request (a `$` in `key` forces a
-  refresh), within a total size cap (`ImageCacheMaxMegabytes`), and only served through this route. A request another site's page made (`Sec-Fetch-Site: cross-site` or `same-site`) only gets cached copies, never an upstream call. Only JPEG, PNG, GIF and WebP bytes are passed on; anything else, or no image, gives the
+  refresh), within a total size cap (`ImageCacheMaxMegabytes`), and only served through this route. Only a request that is known to come from HomePort's own pages (`Sec-Fetch-Site: same-origin` or `none`, or, without that header, an `Origin`/`Referer` on HomePort's origin or `PublicUrl`) may make HomePort call the app; any other request (another site's page, a script) only gets cached copies. Only JPEG, PNG, GIF and WebP bytes are passed on; anything else, or no image, gives the
   placeholder JPEG. A widget's `LoadImageAsync` must only ask its own app for the image (for Plex, an `img` that is a
   path on the server), never fetch a URL from the query. When the app is down (null or an exception), an expired
   cached copy is served instead. When the caller may not have the image (it belongs to something the widget hides),

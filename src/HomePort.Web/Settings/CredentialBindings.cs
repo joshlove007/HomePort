@@ -46,21 +46,15 @@ internal static class CredentialBindings
         var url = Text(after("url"));
         return url.Trim().Length > 0 && (
             !SameAddress(binding, Text(before("url")), url) ||
-            CertificateCheck(after) < CertificateCheck(before));
+            Homepage.CertificateCheck.Weakens(
+                (IsOn(before("disableCertCheck")), IsOn(before("useCustomCertificate"))),
+                (IsOn(after("disableCertCheck")), IsOn(after("useCustomCertificate")))));
     }
 
     /// <summary>The config key a secret is sent and read as.</summary>
     public static string KeyOf(string secretName) => Array.Find(SettingsMap.Secrets, rule => rule.Name == secretName)?.Key ?? secretName;
 
-    /// <summary>
-    /// How strictly the client checks the server's certificate, weakest first: not at all (<c>disableCertCheck</c>, which
-    /// wins), against the uploaded CA (<c>useCustomCertificate</c>), against the system's roots. So turning the check
-    /// back on with the uploaded CA is tightening, while moving from the system's roots to the uploaded CA loosens it.
-    /// </summary>
-    private static int CertificateCheck(Func<string, JsonNode?> settings) =>
-        SettingsMap.Scalar(settings("disableCertCheck")) is true ? 0
-        : SettingsMap.Scalar(settings("useCustomCertificate")) is true ? 1
-        : 2;
+    private static bool IsOn(JsonNode? value) => SettingsMap.Scalar(value) is true;
 
     /// <summary>Whether both URLs reach the same address the way the binding's client reads them; unusable ones must match exactly.</summary>
     private static bool SameAddress(Binding binding, string before, string after) =>

@@ -37,6 +37,9 @@ internal sealed class FakeQBittorrent : HttpMessageHandler
 
     public JsonArray Torrents { get; set; } = Sample();
 
+    /// <summary>Runs while a login request is being answered, before the answer is sent.</summary>
+    public Func<Task>? DuringLogin { get; set; }
+
     /// <summary>A raw torrent list body sent instead of <see cref="Torrents"/>, for malformed answers.</summary>
     public string? RawTorrents { get; set; }
 
@@ -71,6 +74,11 @@ internal sealed class FakeQBittorrent : HttpMessageHandler
 
         if (path is "/api/v2/auth/login" or "/login")
         {
+            if (DuringLogin is { } duringLogin)
+            {
+                await duringLogin();
+            }
+
             var form = HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(cancellationToken));
             if (request.Method != HttpMethod.Post || form["username"] != Username || form["password"] != Password)
             {

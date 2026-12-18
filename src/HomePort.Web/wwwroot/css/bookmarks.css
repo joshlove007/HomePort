@@ -96,6 +96,11 @@ span.hp-bookmark {
   color: #0f172a;
 }
 
+/* .hp-icon-text sets display, which would otherwise show the widget's letter icon even while it's hidden. */
+.hp-icon-text[hidden] {
+  display: none;
+}
+
 .hp-bookmark-name {
   overflow: hidden;
   text-overflow: ellipsis;

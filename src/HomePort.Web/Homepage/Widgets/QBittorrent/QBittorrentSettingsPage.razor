@@ -37,7 +37,7 @@ else
             </MudSelect>
             <MudTextField @bind-Value="_form.Username" Label="Username" Class="mt-4" />
             <MudTextField @bind-Value="_password" Label="Password" InputType="InputType.Password" Class="mt-4"
-                          HelperText="Write-only. Leave as is to keep the stored password, clear it to remove it. Type it again when you change the URL or the certificate options." />
+                          HelperText="Write-only. Leave as is to keep the stored password, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
             <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Label="Don't check the HTTPS certificate" />
             <MudSwitch @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Label="Check the HTTPS certificate against the custom CA uploaded under Homepage widgets" />
 

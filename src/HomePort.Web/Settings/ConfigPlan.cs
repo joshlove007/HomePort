@@ -470,10 +470,32 @@ internal sealed class ConfigPlan
             }
 
             (item.Enabled, item.RequiredGroupId, item.Order) = (enabled, groupId, order);
+            KeepFirst(db, items, item);
             Changed.AddRange(change.Keys);
         }
 
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Other rows for <paramref name="item"/>'s widget are leftovers the homepage ignores. One that a new order would put
+    /// first moves just behind <paramref name="item"/> (or goes, when nothing can come after it), so the row just
+    /// written stays the one that counts.
+    /// </summary>
+    private static void KeepFirst(HomePortDb db, List<HomepageItem> items, HomepageItem item)
+    {
+        foreach (var other in items.Where(i => i.Type == item.Type && !ReferenceEquals(i, item) &&
+                                               (i.Order < item.Order || (i.Order == item.Order && i.Id < item.Id))))
+        {
+            if (item.Order < int.MaxValue)
+            {
+                other.Order = item.Order + 1;
+            }
+            else
+            {
+                db.HomepageItems.Remove(other);
+            }
+        }
     }
 
     private static string Issuer(JsonObject ldap) =>

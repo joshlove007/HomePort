@@ -204,8 +204,10 @@ public sealed class HomepageTests
             Assert.Equal("Test broken couldn't be reached.", (await ReadJsonAsync(data)).GetProperty("error").GetString());
         }
 
-        using (var image = await guest.GetAsync(new Uri("/api/v2/homepage/image?source=test-broken&img=a&height=10&width=10", UriKind.Relative), Cancel))
+        using (var imageRequest = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/v2/homepage/image?source=test-broken&img=a&height=10&width=10", UriKind.Relative)))
         {
+            imageRequest.Headers.Add("Sec-Fetch-Site", "same-origin");
+            using var image = await guest.SendAsync(imageRequest, Cancel);
             Assert.Equal(HttpStatusCode.OK, image.StatusCode);
             Assert.Equal(HomepageImages.Placeholder, await image.Content.ReadAsByteArrayAsync(Cancel));
         }

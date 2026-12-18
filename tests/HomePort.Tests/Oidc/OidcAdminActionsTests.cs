@@ -343,7 +343,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.True(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(l => l.UserId == 2 && l.Provider == "keycloak", Ct)));
         var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
         Assert.Null(await HomePort.Web.Components.Admin.AdminPage.RunAsCallerAsync(_test.Scopes, admin, TimeProvider.System, async (services, current) =>
-            (await HomePort.Web.Users.UserSignIns.RemoveLinksAsync(services, current, 2, null, Ct)).Error));
+            (await HomePort.Web.Users.UserSignIns.RemoveLinksAsync(services, current, 2, null, SecretFiles.None, Ct)).Error));
 
         await ImportAsync(organizr);
         await _test.ConfigureAsync();

@@ -34,9 +34,12 @@ public sealed partial class UnifiSettings
     [JsonIgnore]
     public string Site => string.IsNullOrWhiteSpace(SiteName) ? DefaultSite : SiteName.Trim();
 
-    /// <summary>Where the controller is and how to connect, or null when the URL isn't usable.</summary>
-    public IntegrationServer? Server() =>
-        IntegrationServer.Create(Url, DisableCertCheck, UseCustomCertificate, RefreshMs > 0 ? TimeSpan.FromMilliseconds(RefreshMs) : null);
+    /// <summary>
+    /// Where the controller is and how to connect, or null when the URL isn't usable. Requests get the shared fixed
+    /// timeout (<see cref="IntegrationHttp.DefaultTimeout"/>), not one derived from the refresh interval, which can be
+    /// anything from a few seconds to many minutes.
+    /// </summary>
+    public IntegrationServer? Server() => IntegrationServer.Create(Url, DisableCertCheck, UseCustomCertificate);
 
     /// <summary>Site names are short ids such as <c>default</c> or <c>a1b2c3d4</c>; anything else never goes into a path.</summary>
     public static bool IsValidSite(string? site) => site is not null && SitePattern().IsMatch(site);
