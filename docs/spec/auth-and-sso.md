@@ -463,5 +463,11 @@ where listed in settings.md.
    old host may have been compromised). Opted-in sessions keep their original expiry, are never
    extended, and are revoked if the user's group changes.
 9. OIDC sign-ins honour the locked flag and disabled accounts like every other sign-in.
+10. **Parent-domain cookies are a compatibility trade-off.** Cookies on `.<domain>` reach every app
+    under that domain, and the script-readable `jellyfin_credentials` cookie can be read by any page
+    there. HomePort sets these only when the matching feature is enabled, always marks its own session
+    cookie `HttpOnly` + `Secure` on HTTPS, makes the cookie domain an explicit setting, and (with the
+    built-in gate) should offer a host-only mode where each gated host gets its own short-lived cookie
+    through a redirect handshake instead of sharing the portal session.
 Each divergence must be listed in HomePort's compatibility notes and covered by a parity test that
 expects the *documented* difference.
