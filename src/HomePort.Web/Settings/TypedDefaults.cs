@@ -1,7 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using HomePort.Integrations.QBittorrent;
+using HomePort.Integrations.UniFi;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Plugins.Speedtest;
+using HomePort.Web.Sso.Jellyfin;
+using HomePort.Web.Sso.Seerr;
 using HomePort.Web.Tabs;
 
 namespace HomePort.Web.Settings;
@@ -35,6 +40,11 @@ internal static class TypedDefaults
             [OidcSettings.Section] = Typed(new OidcSettings()),
             [PortalSettings.Section] = Typed(new PortalSettings()),
             [CompatSettings.Section] = Typed(new CompatSettings()),
+            [SpeedtestSettings.Section] = Typed(new SpeedtestSettings()),
+            [QBittorrentSettings.Section] = Typed(new QBittorrentSettings()),
+            [UnifiSettings.Section] = Typed(new UnifiSettings()),
+            [JellyfinSsoSettings.Section] = Typed(new JellyfinSsoSettings()),
+            [SeerrSsoSettings.Section] = Typed(new SeerrSsoSettings()),
         };
         foreach (var preset in OidcPresets.All)
         {
