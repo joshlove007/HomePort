@@ -202,11 +202,12 @@
       });
     }
 
-    async function saveResult(result) {
+    async function saveResult(result, signal) {
       const response = await checkedFetch('results', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(result),
+        signal,
       });
       addHistoryRow(await response.json());
     }
@@ -266,7 +267,7 @@
 
         progress(1);
         show('status', 'Saving the result...');
-        await saveResult({ downloadMbps: download, uploadMbps: upload, pingMs: ping, jitterMs: jitter });
+        await saveResult({ downloadMbps: download, uploadMbps: upload, pingMs: ping, jitterMs: jitter }, signal);
         show('status', 'Done.');
       } catch (error) {
         show('status', error.name === 'AbortError' ? 'Stopped.' : `The test failed. ${error.message}`);

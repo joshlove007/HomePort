@@ -7,6 +7,7 @@ using HomePort.Data;
 using HomePort.Web.Plugins.Speedtest;
 using HomePort.Web.Tabs;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests;
 
@@ -257,6 +258,35 @@ public sealed class SpeedtestTests : IClassFixture<HomePortFactory>
         Assert.Contains(999, kept);
         Assert.DoesNotContain(0, kept);
         Assert.Equal(1, await _factory.QueryAsync(db => db.SpeedtestResults.CountAsync(r => r.UserId == other.Id, Ct)));
+    }
+
+    [Fact]
+    public async Task Overlapping_saves_for_one_user_all_succeed_and_keep_the_cap()
+    {
+        var user = await _factory.AddUserAsync(CompatCalls.Unique("rush"), GroupLevels.Admin);
+        await _factory.UpdateAsync(async db =>
+        {
+            for (var i = 0; i < SpeedtestHistory.KeepPerUser; i++)
+            {
+                db.SpeedtestResults.Add(new SpeedtestResult { UserId = user.Id, Time = DateTime.UtcNow, DownloadMbps = i });
+            }
+
+            await db.SaveChangesAsync(Ct);
+        });
+        // Straight to the save, each in its own scope like separate requests: over HTTP the overlap is too rare to test.
+        const int saves = 40;
+        await Task.WhenAll(Enumerable.Range(1, saves).Select(i => Task.Run(async () =>
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            await SpeedtestHistory.AddAsync(
+                scope.ServiceProvider.GetRequiredService<HomePortDb>(),
+                new SpeedtestResult { UserId = user.Id, Time = DateTime.UtcNow, DownloadMbps = 1000 + i },
+                Ct);
+        }, Ct)));
+        var kept = await _factory.QueryAsync(db => db.SpeedtestResults.Where(r => r.UserId == user.Id).Select(r => r.DownloadMbps).ToListAsync(Ct));
+
+        Assert.Equal(SpeedtestHistory.KeepPerUser, kept.Count);
+        Assert.All(Enumerable.Range(1, saves), i => Assert.Contains(1000 + i, kept));
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Plugins.Speedtest;
@@ -36,23 +37,30 @@ internal static class SpeedtestHistory
             .ToListAsync(cancellationToken))
         .ConvertAll(SpeedtestHistoryRow.From);
 
-    /// <summary>Saves <paramref name="result"/> and drops that user's results beyond the newest <see cref="KeepPerUser"/>.</summary>
-    public static async Task AddAsync(HomePortDb db, SpeedtestResult result, CancellationToken cancellationToken)
-    {
-        db.SpeedtestResults.Add(result);
-        await db.SaveChangesAsync(cancellationToken);
-
-        var old = await db.SpeedtestResults
-            .Where(r => r.UserId == result.UserId)
-            .OrderByDescending(r => r.Id)
-            .Skip(KeepPerUser)
-            .ToListAsync(cancellationToken);
-        if (old.Count > 0)
+    /// <summary>
+    /// Saves <paramref name="result"/> and drops that user's results beyond the newest <see cref="KeepPerUser"/>, as one
+    /// serialized transaction (see <see cref="AdminWrite"/>): overlapping saves for one user wait for each other instead
+    /// of pruning the same rows, and a failed prune rolls the insert back.
+    /// </summary>
+    public static async Task AddAsync(HomePortDb db, SpeedtestResult result, CancellationToken cancellationToken) =>
+        await AdminWrite.RunAsync(db, async () =>
         {
-            db.SpeedtestResults.RemoveRange(old);
+            db.SpeedtestResults.Add(result);
             await db.SaveChangesAsync(cancellationToken);
-        }
-    }
+
+            var old = await db.SpeedtestResults
+                .Where(r => r.UserId == result.UserId)
+                .OrderByDescending(r => r.Id)
+                .Skip(KeepPerUser)
+                .ToListAsync(cancellationToken);
+            if (old.Count > 0)
+            {
+                db.SpeedtestResults.RemoveRange(old);
+                await db.SaveChangesAsync(cancellationToken);
+            }
+
+            return null;
+        }, cancellationToken);
 
     public static double Round(double value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 }
