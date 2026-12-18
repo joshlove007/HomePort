@@ -273,8 +273,10 @@ public sealed class SpeedtestWidgetTests : IDisposable
         Assert.Null(SpeedtestView.PointOf(JsonElement.Parse("""{"data":{"id":1,"download":0,"upload":0,"failed":true}}""")));
     }
 
-    [Fact]
-    public async Task A_gzip_body_that_does_not_decompress_is_a_cached_failed_answer()
+    [Theory]
+    [InlineData("gzip")]
+    [InlineData("br")]
+    public async Task A_compressed_body_that_does_not_decompress_is_a_cached_failed_answer(string encoding)
     {
         // A real tracker stand-in on loopback, so the response goes through the shared handler's decompression.
         var calls = 0;
@@ -285,8 +287,8 @@ public sealed class SpeedtestWidgetTests : IDisposable
         {
             Interlocked.Increment(ref calls);
             http.Response.ContentType = "application/json";
-            http.Response.Headers.ContentEncoding = "gzip";
-            await http.Response.Body.WriteAsync("this is not gzip at all"u8.ToArray());
+            http.Response.Headers.ContentEncoding = encoding;
+            await http.Response.Body.WriteAsync("this is not compressed at all"u8.ToArray());
         });
         await tracker.StartAsync(Cancel);
         var url = tracker.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();

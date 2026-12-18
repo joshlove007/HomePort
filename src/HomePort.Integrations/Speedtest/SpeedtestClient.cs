@@ -36,9 +36,10 @@ public sealed class SpeedtestClient(HttpClient http)
             var bytes = await ReadAtMostAsync(stream, MaxResponseBytes, cancellationToken);
             return new SpeedtestAnswer(response.StatusCode, bytes is null ? null : Parse(bytes));
         }
-        catch (InvalidDataException)
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            // A compressed body that doesn't decompress (the handler unpacks gzip, deflate and brotli) isn't a result.
+            // Anything that goes wrong reading the body (a compressed body that doesn't decompress throws different
+            // exceptions per encoding and runtime, a dropped connection) means there's no result.
             return new SpeedtestAnswer(response.StatusCode, null);
         }
     }
