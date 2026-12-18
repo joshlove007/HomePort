@@ -51,11 +51,11 @@ internal sealed record MediaSource(
 
     public MediaView ViewFor(int callerGroupId) => MediaAccess.ViewFor(App, Settings, Shared, Connection, callerGroupId);
 
-    /// <summary>What's playing now, only items the library account can see.</summary>
+    /// <summary>What's playing now: library items the library account can see, never live TV.</summary>
     public async Task<IReadOnlyList<MediaItem>> StreamsAsync(MediaView view, CancellationToken cancellationToken)
     {
         var sessions = (await Client.GetSessionsAsync(Auth, cancellationToken))
-            .Where(session => session?.NowPlayingItem is { } item && MediaServerClient.IsItemId(item.Id))
+            .Where(session => session?.NowPlayingItem is { } item && MediaServerClient.IsItemId(item.Id) && !IsLiveTv(item))
             .Take(MaxSessions)
             .ToList();
         if (sessions.Count == 0)
@@ -67,6 +67,13 @@ internal sealed record MediaSource(
         var visible = await Library.VisibleAsync(this, userId, [.. sessions.Select(session => session.NowPlayingItem!.Id!)], cancellationToken);
         return [.. sessions.Where(session => visible.Contains(session.NowPlayingItem!.Id!)).Select(session => MediaItems.From(session, view))];
     }
+
+    /// <summary>
+    /// Live TV channels and programs (and channel plugins' items, which carry a channel id too) aren't library items, so
+    /// they're never shown, whatever their ids look like.
+    /// </summary>
+    internal static bool IsLiveTv(MediaServerItem item) =>
+        item.Type is "TvChannel" or "LiveTvChannel" or "LiveTvProgram" or "Program" or "Channel" || !string.IsNullOrEmpty(item.ChannelId);
 
     /// <summary>The library account's newest movies, shows and albums, newest first.</summary>
     public async Task<IReadOnlyList<MediaItem>> RecentAsync(MediaView view, CancellationToken cancellationToken)

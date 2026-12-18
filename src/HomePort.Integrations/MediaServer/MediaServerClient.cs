@@ -8,7 +8,7 @@ namespace HomePort.Integrations.MediaServer;
 
 /// <summary>
 /// The parts of the Jellyfin and Emby REST APIs the homepage uses (from their public API docs): sessions, users, the
-/// newest items of a user's libraries, one item's details, which items a user can see, and artwork. Jellyfin gets its
+/// newest items of a user's libraries, one item's details, which libraries a user can open and which library an item is in, and artwork. Jellyfin gets its
 /// <c>Authorization: MediaBrowser ... Token="..."</c> header, Emby its <c>X-Emby-Token</c> header; the key never goes
 /// in a URL. Jellyfin 10.9 moved the per-user routes (<c>/Users/&lt;id&gt;/Items/...</c>) to <c>/Items/...?userId=</c>,
 /// so those are tried first and the old ones on a 404 or a 405 (10.8 only has DELETE on <c>/Items/&lt;id&gt;</c>). A non-2xx answer throws <see cref="HttpRequestException"/> with
@@ -21,8 +21,6 @@ public sealed partial class MediaServerClient(HttpClient http)
     /// <summary>Largest image passed on; the homepage image proxy has the same limit.</summary>
     public const int MaxImageBytes = 10 * 1024 * 1024;
 
-    /// <summary>Most ids asked about in one visibility query.</summary>
-    public const int MaxIdsPerQuery = 100;
 
     /// <summary>The device Jellyfin lists the homepage's calls under.</summary>
     public const string DeviceId = "HomePort-Homepage";
@@ -74,29 +72,43 @@ public sealed partial class MediaServerClient(HttpClient http)
     }
 
     /// <summary>
-    /// Which of <paramref name="itemIds"/> (at most <see cref="MaxIdsPerQuery"/>) <paramref name="userId"/> can see, spelled
-    /// as asked. Jellyfin answers with dashless lower-case GUIDs whatever spelling it was asked with, so GUIDs are compared
-    /// by value; other ids (Emby's are numbers) as they are.
+    /// The libraries <paramref name="userId"/> can open (their views: <c>/UserViews</c>, before Jellyfin 10.9 and on Emby
+    /// <c>/Users/&lt;id&gt;/Views</c>), as <see cref="SameItem"/> ids.
     /// </summary>
-    public async Task<IReadOnlySet<string>> GetVisibleIdsAsync(MediaServerAuth auth, string userId, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken)
+    public async Task<IReadOnlySet<string>> GetViewIdsAsync(MediaServerAuth auth, string userId, CancellationToken cancellationToken)
     {
         RequireId(userId);
-        var ids = itemIds.Where(IsItemId).Distinct(StringComparer.Ordinal).Take(MaxIdsPerQuery).ToList();
-        if (ids.Count == 0)
-        {
-            return new HashSet<string>(StringComparer.Ordinal);
-        }
-
-        var query = $"Ids={string.Join(',', ids)}&Recursive=true&EnableImages=false&EnableUserData=false";
         var result = await PerUserAsync(
             auth,
-            () => GetJsonAsync<ItemsResult>(auth, $"Items?userId={userId}&{query}", cancellationToken),
-            () => GetJsonAsync<ItemsResult>(auth, $"Users/{userId}/Items?{query}", cancellationToken));
-        // Only ids that were asked about count, whatever else the server sends back.
-        var returned = (result.Items ?? []).OfType<MediaServerItem>().Select(item => item.Id).OfType<string>().Select(SameItem).ToHashSet(StringComparer.Ordinal);
-        return ids.Where(id => returned.Contains(SameItem(id))).ToHashSet(StringComparer.Ordinal);
+            () => GetJsonAsync<ItemsResult>(auth, $"UserViews?userId={userId}", cancellationToken),
+            () => GetJsonAsync<ItemsResult>(auth, $"Users/{userId}/Views", cancellationToken));
+        return (result.Items ?? []).OfType<MediaServerItem>().Select(item => item.Id).Where(IsItemId).Select(id => SameItem(id!)).ToHashSet(StringComparer.Ordinal);
     }
 
+    /// <summary>
+    /// The ids of the folders above <paramref name="itemId"/> as <paramref name="userId"/> sees them
+    /// (<c>/Items/&lt;id&gt;/Ancestors?userId=</c>): its library is among them only when the user can open it. Empty
+    /// when the server doesn't know the item. Unlike a <c>Ids=</c> query, which Jellyfin answers without checking the
+    /// user's libraries, this tells which library an item is in.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> GetAncestorIdsAsync(MediaServerAuth auth, string userId, string itemId, CancellationToken cancellationToken)
+    {
+        RequireId(userId);
+        if (!IsItemId(itemId))
+        {
+            return [];
+        }
+
+        try
+        {
+            var ancestors = await GetJsonAsync<List<MediaServerItem>>(auth, $"Items/{itemId}/Ancestors?userId={userId}", cancellationToken);
+            return [.. ancestors.OfType<MediaServerItem>().Select(item => item.Id).OfType<string>()];
+        }
+        catch (HttpRequestException exception) when (exception.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.BadRequest)
+        {
+            return [];
+        }
+    }
     /// <summary>An id in the form two spellings of the same item share: a GUID as dashless lower case, anything else as it is.</summary>
     public static string SameItem(string id) => Guid.TryParse(id, out var guid) ? guid.ToString("N", CultureInfo.InvariantCulture) : id;
 

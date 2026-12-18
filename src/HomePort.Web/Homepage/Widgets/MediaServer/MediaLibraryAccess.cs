@@ -6,12 +6,20 @@ namespace HomePort.Web.Homepage.Widgets.MediaServer;
 /// <summary>
 /// Which library account the homepage shows (see <see cref="MediaServerWidgetSettings.LibraryUser"/>) and which items
 /// that account can see. Now playing, item details and artwork only show items it can see, so a caller allowed one
-/// block can't step through ids to items from libraries the account hasn't got. Anything not confirmed visible counts
-/// as hidden. Answers are kept briefly per server and account in a size-limited cache; failures aren't kept.
+/// block can't step through ids to items from libraries the account hasn't got. An item counts as visible only when one
+/// of its ancestors (as the account sees them) is one of the libraries the account can open; anything else, unknown
+/// included, counts as hidden. Answers are kept briefly per server and account in a size-limited cache; failures aren't
+/// kept.
 /// </summary>
 internal sealed class MediaLibraryAccess : IDisposable
 {
     public const int MaxEntries = 4096;
+
+    /// <summary>Most items checked for one call; more count as hidden.</summary>
+    public const int MaxChecked = 100;
+
+    /// <summary>How many items are looked up at the same time.</summary>
+    private const int Parallel = 8;
 
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
 
@@ -43,7 +51,7 @@ internal sealed class MediaLibraryAccess : IDisposable
             : usable.FirstOrDefault(user => user.Policy?.IsAdministrator == true);
     }
 
-    /// <summary>Which of <paramref name="itemIds"/> the account can see; ids beyond one query's worth count as hidden.</summary>
+    /// <summary>Which of <paramref name="itemIds"/> the account can see; ids beyond <see cref="MaxChecked"/> count as hidden.</summary>
     public async Task<IReadOnlySet<string>> VisibleAsync(MediaSource source, string userId, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken)
     {
         var prefix = $"item\n{source.App.Type}\n{source.Connection.ServerKey}\n{userId}\n";
@@ -58,7 +66,7 @@ internal sealed class MediaLibraryAccess : IDisposable
                     visible.Add(id);
                 }
             }
-            else if (unknown.Count < MediaServerClient.MaxIdsPerQuery)
+            else if (unknown.Count < MaxChecked)
             {
                 unknown.Add(id);
             }
@@ -66,19 +74,38 @@ internal sealed class MediaLibraryAccess : IDisposable
 
         if (unknown.Count > 0)
         {
-            var found = await source.Client.GetVisibleIdsAsync(source.Auth, userId, unknown, cancellationToken);
-            foreach (var id in unknown)
+            var libraries = await LibrariesAsync(source, userId, cancellationToken);
+            foreach (var chunk in unknown.Chunk(Parallel))
             {
-                var shown = found.Contains(id);
-                Keep(prefix + id, shown);
-                if (shown)
+                var answers = await Task.WhenAll(chunk.Select(async id =>
+                    (Id: id, Shown: (await source.Client.GetAncestorIdsAsync(source.Auth, userId, id, cancellationToken))
+                        .Any(ancestor => libraries.Contains(MediaServerClient.SameItem(ancestor))))));
+                foreach (var (id, shown) in answers)
                 {
-                    visible.Add(id);
+                    Keep(prefix + id, shown);
+                    if (shown)
+                    {
+                        visible.Add(id);
+                    }
                 }
             }
         }
 
         return visible;
+    }
+
+    /// <summary>The libraries the account can open.</summary>
+    private async Task<IReadOnlySet<string>> LibrariesAsync(MediaSource source, string userId, CancellationToken cancellationToken)
+    {
+        var key = $"views\n{source.App.Type}\n{source.Connection.ServerKey}\n{userId}";
+        if (_cache.TryGetValue(key, out IReadOnlySet<string>? cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        var libraries = await source.Client.GetViewIdsAsync(source.Auth, userId, cancellationToken);
+        Keep(key, libraries);
+        return libraries;
     }
 
     public void Dispose() => _cache.Dispose();

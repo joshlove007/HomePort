@@ -77,6 +77,12 @@ public sealed record MediaServerItem
 
     public string? Container { get; init; }
 
+    /// <summary>Set for live TV channels and programs (and channel plugins), which aren't library items.</summary>
+    public string? ChannelId { get; init; }
+
+    /// <summary><c>Video</c>, <c>Audio</c>, ...</summary>
+    public string? MediaType { get; init; }
+
     public string? Album { get; init; }
 
     public string? AlbumId { get; init; }

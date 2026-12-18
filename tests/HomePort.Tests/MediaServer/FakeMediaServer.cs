@@ -9,9 +9,12 @@ namespace HomePort.Tests.MediaServer;
 /// <summary>
 /// A stand-in Jellyfin or Emby server with synthetic content. Like the real ones it refuses calls without the API key
 /// (Jellyfin in its <c>Authorization: MediaBrowser ... Token="..."</c> header, which 10.11 insists on; Emby in
-/// <c>X-Emby-Token</c>) and answers per-user routes only for the accounts' own libraries: "kid" can't see the home
-/// video. Jellyfin has the current <c>/Items...?userId=</c> routes (and, with <see cref="LegacyOnly"/>, only the old
-/// <c>/Users/&lt;id&gt;/Items</c> ones, like 10.8, which answers 405 to the new ones); Emby only has the old ones. As on the real servers, the old per-user item route returns any item, whatever the user can see. Records every request.
+/// <c>X-Emby-Token</c>). Items live in four libraries; "kid" can't open the home videos one. Per-user lists (latest
+/// items, views) and ancestors only show the user's libraries, but as on the real servers an <c>Ids=</c> query and the
+/// old per-user item route return any item, whatever the user can open. Jellyfin has the current
+/// <c>/Items...?userId=</c> and <c>/UserViews</c> routes (and, with <see cref="LegacyOnly"/>, only the old
+/// <c>/Users/&lt;id&gt;/...</c> ones, like 10.8, which answers 405 to <c>GET /Items/&lt;id&gt;</c>); Emby only has the
+/// old ones. Two live TV sessions play items filed under the films library. Records every request.
 /// </summary>
 internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpMessageHandler
 {
@@ -28,6 +31,14 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
     public const string OlderMovieId = "d0000000000000000000000000000002";
     public const string NewMovieId = "d0000000000000000000000000000003";
     public const string AlbumId = "ab000000000000000000000000000001";
+    public const string LiveChannelId = "7c000000000000000000000000000001";
+    public const string LiveProgramId = "7c000000000000000000000000000002";
+
+    public const string FilmsLibraryId = "11000000000000000000000000000001";
+    public const string ShowsLibraryId = "11000000000000000000000000000002";
+    public const string MusicLibraryId = "11000000000000000000000000000003";
+    public const string HomeVideosLibraryId = "11000000000000000000000000000004";
+    private const string RootFolderId = "10000000000000000000000000000000";
 
     public static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 4, 5, 6];
 
@@ -121,6 +132,12 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
                 });
             case ["Sessions"]:
                 return Json(Sessions());
+            case ["UserViews"] when modern:
+                return Views(query["userId"]);
+            case ["Users", var user, "Views"] when !modern:
+                return Views(user);
+            case ["Items", var id, "Ancestors"]:
+                return Ancestors(query["userId"] ?? query["UserId"], Canonical(id));
             case ["Items", "Latest"] when modern:
                 return Latest(query["userId"], query);
             case ["Items"] when modern:
@@ -144,6 +161,45 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
 
     private static bool Sees(string? user, string id) => user == AdminId || (user == KidId && id != HiddenMovieId);
 
+    private static readonly Dictionary<string, string> Library = new()
+    {
+        [SeriesId] = ShowsLibraryId, [EpisodeId] = ShowsLibraryId, [HiddenMovieId] = HomeVideosLibraryId, [OlderMovieId] = FilmsLibraryId,
+        [NewMovieId] = FilmsLibraryId, [AlbumId] = MusicLibraryId, [LiveChannelId] = FilmsLibraryId, [LiveProgramId] = FilmsLibraryId,
+    };
+
+    private static string[] LibrariesOf(string? user) => user switch
+    {
+        AdminId => [FilmsLibraryId, ShowsLibraryId, MusicLibraryId, HomeVideosLibraryId],
+        KidId => [FilmsLibraryId, ShowsLibraryId, MusicLibraryId],
+        _ => [],
+    };
+
+    private static HttpResponseMessage? Views(string? user) =>
+        user is AdminId or KidId ? Json(new { Items = LibrariesOf(user).Select(id => new { Id = id, Type = "CollectionFolder" }).ToArray() }) : null;
+
+    /// <summary>The folders above an item; its library only when the user can open it (as Jellyfin translates it per user).</summary>
+    private static HttpResponseMessage? Ancestors(string? user, string id)
+    {
+        if (!Library.TryGetValue(id, out var library))
+        {
+            return null;
+        }
+
+        var ancestors = new List<object>();
+        if (id == EpisodeId)
+        {
+            ancestors.Add(new { Id = SeriesId, Type = "Series" });
+        }
+
+        if (LibrariesOf(user).Contains(library))
+        {
+            ancestors.Add(new { Id = library, Type = "CollectionFolder" });
+        }
+
+        ancestors.Add(new { Id = RootFolderId, Type = "AggregateFolder" });
+        return Json(ancestors);
+    }
+
     private static HttpResponseMessage? Latest(string? user, System.Collections.Specialized.NameValueCollection query)
     {
         if (user is not (AdminId or KidId))
@@ -159,10 +215,13 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
     /// <summary>Jellyfin takes a GUID in any spelling and answers with its own (dashless, lower case).</summary>
     private string Canonical(string id) => IsJellyfin && Guid.TryParse(id, out var guid) ? guid.ToString("N") : id;
 
+    /// <summary>Like Jellyfin, a query by ids skips the user's library scope: every known item comes back.</summary>
     private static HttpResponseMessage? Visible(string? user, System.Collections.Specialized.NameValueCollection query, Func<string, string> canonical)
     {
         var ids = (query["Ids"] ?? query["ids"] ?? string.Empty).Split(',').Select(canonical).ToArray();
-        return Json(new { Items = ids.Where(id => Items.ContainsKey(id) && Sees(user, id)).Select(id => new { Id = id }).ToArray(), TotalRecordCount = ids.Length });
+        return user is AdminId or KidId
+            ? Json(new { Items = ids.Where(Items.ContainsKey).Select(id => new { Id = id }).ToArray(), TotalRecordCount = ids.Length })
+            : null;
     }
 
     private static HttpResponseMessage? Item(string? user, string id) =>
@@ -222,6 +281,18 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
             NowPlayingItem = new { Id = HiddenMovieId, ServerId, Name = "Hidden Home Video", Type = "Movie", ImageTags = new { Primary = "p" } },
         },
         new { Id = "s3", UserName = "idle-viewer", Client = "TV app", DeviceName = "Box", DeviceId = "player-3", RemoteEndPoint = "10.4.4.4" },
+        new
+        {
+            Id = "s4", UserName = "live-viewer", Client = "TV app", DeviceName = "Box", DeviceId = "player-4", RemoteEndPoint = "10.5.5.5",
+            PlayState = new { PositionTicks = 0L, IsPaused = false, PlayMethod = "Transcode" },
+            NowPlayingItem = new { Id = LiveChannelId, ServerId, Name = "Channel 5", Type = "TvChannel", MediaType = "Video" },
+        },
+        new
+        {
+            Id = "s5", UserName = "program-viewer", Client = "TV app", DeviceName = "Box", DeviceId = "player-5", RemoteEndPoint = "10.6.6.6",
+            PlayState = new { PositionTicks = 0L, IsPaused = false, PlayMethod = "DirectStream" },
+            NowPlayingItem = new { Id = LiveProgramId, ServerId, Name = "Evening Film", Type = "Movie", ChannelId = LiveChannelId, ImageTags = new { Primary = "p" } },
+        },
     ];
 
     private string? KeyOf(HttpRequestMessage request)

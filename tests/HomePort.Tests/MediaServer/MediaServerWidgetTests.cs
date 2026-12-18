@@ -324,6 +324,53 @@ public sealed class MediaServerWidgetTests
     }
 
     [Theory]
+    [InlineData("jellyfin", false)]
+    [InlineData("jellyfin", true)]
+    [InlineData("emby", false)]
+    public async Task Items_from_a_library_the_account_cant_open_stay_hidden_though_an_ids_query_would_list_them(string type, bool legacy)
+    {
+        using var app = new MediaTestApp(type);
+        await app.SetUpAsync();
+        using var user = await app.ClientAsync("library", GroupLevels.User);
+        app.Fake.LegacyOnly = legacy;
+
+        var streams = await CompatCalls.GetAsync(user, $"/api/v2/homepage/{type}/streams");
+        var metadata = await CompatCalls.PostAsync(user, $"/api/v2/homepage/{type}/metadata", new { key = FakeMediaServer.HiddenMovieId });
+        var image = await ImageAsync(user, type, FakeMediaServer.HiddenMovieId);
+        var shown = await ImageAsync(user, type, FakeMediaServer.NewMovieId);
+
+        Assert.DoesNotContain("Hidden Home Video", streams.Data.GetRawText(), StringComparison.Ordinal);
+        Assert.Equal(0, metadata.Data.GetProperty("content").GetArrayLength());
+        Assert.Equal(HomepageImages.Placeholder, image);
+        Assert.Equal(FakeMediaServer.Jpeg, shown);
+        Assert.DoesNotContain(app.Fake.Requests, request => request.PathAndQuery.Contains("Ids=", StringComparison.OrdinalIgnoreCase));
+        // Jellyfin is asked on /UserViews first; 10.8 and Emby answer on /Users/<id>/Views.
+        Assert.Equal(type == "jellyfin" ? 1 : 0, app.Fake.Count("/UserViews"));
+        Assert.Equal(type == "jellyfin" && !legacy ? 0 : 1, app.Fake.Count($"/Users/{FakeMediaServer.KidId}/Views"));
+        Assert.Equal(0, app.Fake.Count($"/Items/{FakeMediaServer.HiddenMovieId}/Images/Primary"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Apps))]
+    public async Task Live_tv_is_never_shown_as_playing_even_when_its_item_passes_the_library_check(string type)
+    {
+        using var app = new MediaTestApp(type);
+        await app.SetUpAsync(settings => settings.LibraryUser = string.Empty);
+        using var user = await app.ClientAsync("live", GroupLevels.User);
+
+        var (status, body) = await GetAsync(user, $"/homepage/{type}/streams");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal([FakeMediaServer.EpisodeId, FakeMediaServer.HiddenMovieId],
+            JsonElement.Parse(body).GetProperty("items").EnumerateArray().Select(item => item.GetProperty("ratingKey").GetString()));
+        Assert.DoesNotContain("Channel 5", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("Evening Film", body, StringComparison.Ordinal);
+        // Left out before the library check, so the server isn't even asked about them.
+        Assert.Equal(0, app.Fake.Count($"/Items/{FakeMediaServer.LiveChannelId}/Ancestors"));
+        Assert.Equal(0, app.Fake.Count($"/Items/{FakeMediaServer.LiveProgramId}/Ancestors"));
+    }
+
+    [Theory]
     [MemberData(nameof(Apps))]
     public async Task Metadata_needs_an_item_id_and_hides_items_the_library_account_cant_see(string type)
     {
@@ -409,7 +456,7 @@ public sealed class MediaServerWidgetTests
         Assert.StartsWith($"{(type == "jellyfin" ? "/jellyfin" : string.Empty)}/Items/{FakeMediaServer.SeriesId}/Images/Backdrop?maxWidth=200&maxHeight=300",
             images[0].PathAndQuery, StringComparison.Ordinal);
         Assert.All(images, request => Assert.Equal(FakeMediaServer.ApiKey, request.Key));
-        Assert.Equal(2, app.Fake.Requests.Count(request => request.PathAndQuery.Contains("Ids=", StringComparison.Ordinal)));
+        Assert.Equal(2, app.Fake.Requests.Count(request => request.PathAndQuery.Contains("/Ancestors", StringComparison.Ordinal)));
 
         // Nobody in the caller's group may see a block: refused before the server is asked.
         await app.SetUpAsync(settings =>
