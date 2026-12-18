@@ -5,7 +5,7 @@ Status: **approved by Josh on 2026-12-17.** Nothing beyond the scaffold is built
 HomePort is an original homepage portal in C#: tabs, a homepage with widgets, users and groups, single sign-on and a
 forward-auth gate. It's for anyone who wants their web apps in one place (a home server, a family, a small business,
 a team), not only homelabs. It is compatible with Organizr where that matters (importing an existing install, the forward-auth
-endpoint and the endpoints the Jellyfin SSO plugin calls) and otherwise free to do things its own way. It is built from
+endpoint and the `jellyfin_credentials` cookie the Jellyfin SSO plugin reads) and otherwise free to do things its own way. It is built from
 the behavior spec in [`docs/spec/`](spec) under the clean-room rules in [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Goals
@@ -92,7 +92,11 @@ Four source projects is the most it should need. A feature that is only a page a
   `auth_request`): reads `X-Forwarded-Host`/`-Uri` and returns `Remote-User`, `Remote-Email`, `Remote-Groups`
   headers. A denied check answers **401** (not signed in) or **403** (signed in, not allowed), never a redirect,
   because nginx `auth_request` treats a redirect from the check as an error. The proxy sends the browser to
-  HomePort's sign-in page itself (for nginx: `error_page 401 =302 https://portal/signin?rd=$scheme://$host$request_uri`).
+  HomePort's sign-in page itself. So that the return URL survives intact (query strings included), the 401 response
+  carries an `X-HomePort-Signin` header with the complete, percent-encoded sign-in URL that HomePort built from
+  `X-Forwarded-*`/`X-Original-URI`; nginx copies it with `auth_request_set $signin $upstream_http_x_homeport_signin;`
+  and redirects with `error_page 401 = @signin;` + `location @signin { return 302 $signin; }`. HomePort only accepts
+  return URLs on hosts it is configured to protect.
   An optional `?redirect=1` mode answers with a 302 for proxies that support it (Traefik `forwardAuth`, Caddy).
 - **Built-in gate (replaces `organizr-gate`):** DSM's reverse proxy can't call an auth endpoint, which is why the nginx
   container exists. HomePort can optionally do that job itself with Microsoft's YARP reverse-proxy library: a table of
@@ -153,11 +157,16 @@ Blazor, with the render mode chosen per page:
 
 - Organizr-compatible routes live in `HomePort.Web/Compat/`, one file per area, implemented only from `docs/spec/`.
   They share one helper that builds Organizr's response envelope.
-- MVP set: forward auth, everything the Jellyfin SSO plugin calls, and the sign-in/session routes they depend on. The
-  rest of the ~224 routes follow in batches, ordered by how likely something external calls them.
-- Parity tests run a **separate, throwaway upstream Organizr container** (a different port, seeded with fake users),
-  never Josh's dev container on port 8091 or the NAS. Each test sends the same request to both apps and compares the
-  observable result.
+- MVP compatibility surface: `/api/v2/auth/<group>` for the nginx gate; the `jellyfin_credentials` cookie contract
+  (set at sign-in, cleared at sign-out, on the parent domain, as `docs/spec/compatibility.md` §B describes; the plugin
+  itself calls no HomePort endpoint); and the sign-in/session routes behind them. The optional plugin-management
+  admin routes come later. The rest of the 264 routes follow in batches, ordered by how likely something external
+  calls them.
+- Parity tests run **separate, throwaway Organizr containers** (other ports, seeded with fake users), never Josh's dev
+  container on port 8091 or the NAS. Two baselines: Josh's fork built from the commit the spec pins (`2853c13`), which
+  is the reference for MVP behavior including the fork-only Entra and Seerr/Jellyfin SSO; and the official upstream
+  image for upstream-only behavior. The harness builds the fork image from the Git URL without anyone reading its
+  source. Each test sends the same request to both apps and compares the observable result.
 
 ## SHIP integration
 
@@ -171,7 +180,7 @@ Blazor, with the render mode chosen per page:
 1. **Foundation:** data model, local sign-in, groups, tabs, categories, the portal shell UI and admin pages, importer
    with dry run. Prove it with your real export (on your machine, never committed).
 2. **Identity:** LDAP/AD and "both" mode, Entra OIDC, SSO-first sign-in page, cross-subdomain cookie,
-   `/api/v2/auth/<group>`, Jellyfin plugin endpoints, first parity tests.
+   `/api/v2/auth/<group>`, the `jellyfin_credentials` cookie, first parity tests.
 3. **Homepage:** Bookmarks, Plex, Speedtest, UniFi and qBittorrent widgets, the Speedtest plugin, SSO into Plex,
    Jellyfin and Overseerr. This completes the MVP.
 4. **Gate:** built-in YARP gate and the native forward-auth endpoint; cutover plan from `organizr-gate`.
