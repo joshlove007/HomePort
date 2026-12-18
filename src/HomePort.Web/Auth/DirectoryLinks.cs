@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth;
 
-/// <summary>Keeps directory (LDAP) links pointing at the configured directory.</summary>
+/// <summary>Keeps directory (LDAP) links pointing at the configured directory, and makes them when an admin says so.</summary>
 internal static class DirectoryLinks
 {
     /// <summary>
@@ -41,5 +41,48 @@ internal static class DirectoryLinks
 
         await db.SaveChangesAsync(cancellationToken);
         return moved;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="user"/> a directory account linked to the directory <paramref name="ldap"/> describes under
+    /// its own user name: what sign-in checks before the directory may reach an Admin or Co-Admin (docs/spec/auth-and-sso.md
+    /// §9 item 11), and what the importer writes. An admin vouches for it. The account's one directory link moves here if
+    /// it had one elsewhere. Returns why not, or null; saves.
+    /// </summary>
+    public static async Task<string?> LinkAsync(HomePortDb db, LdapSettings ldap, User user, DateTime now, CancellationToken cancellationToken)
+    {
+        if (!ldap.IsConfigured)
+        {
+            return "Directory sign-in isn't set up: add the LDAP servers in the sign-in settings first.";
+        }
+
+        var issuer = PasswordSignIn.DirectoryIssuer(ldap);
+        var subject = PasswordSignIn.DirectorySubject(DirectoryIdentity.NormalizeName(user.Username));
+        var holder = await db.ExternalLogins.FirstOrDefaultAsync(
+            l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && l.Subject == subject, cancellationToken);
+        if (holder is not null && holder.UserId != user.Id)
+        {
+            return $"Another account (id {holder.UserId.ToString(System.Globalization.CultureInfo.InvariantCulture)}) already signs in with the directory name '{subject}'.";
+        }
+
+        if (holder is null)
+        {
+            if (await db.ExternalLogins.FirstOrDefaultAsync(l => l.UserId == user.Id && l.Provider == DirectoryIdentity.Provider, cancellationToken) is { } previous)
+            {
+                previous.Issuer = issuer;
+                previous.Subject = subject;
+                previous.Linked = now;
+            }
+            else
+            {
+                db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = issuer, Subject = subject, UserId = user.Id, Linked = now });
+            }
+        }
+
+        user.AuthSource = DirectoryIdentity.Provider;
+        // A new way into the account: whatever was pending for it (a two-factor challenge) starts over.
+        user.RotateSecurityStamp();
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
     }
 }
