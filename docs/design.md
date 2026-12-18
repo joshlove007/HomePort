@@ -68,12 +68,20 @@ Four source projects is the most it should need. A feature that is only a page a
   hashes are verified in their original format on the user's next sign-in and then rehashed.
 - **Session:** a HomePort cookie (ASP.NET Core cookie authentication, encrypted by Data Protection) with a configurable
   cookie domain (`.josh-nas.com`) so it works across subdomains. Server-side session rows allow revocation.
-- **Compatibility token:** where other software reads Organizr's own session cookie (the gate and the Jellyfin plugin),
-  HomePort also issues a cookie with the name, format and claims the spec describes, so those keep working unchanged.
-  It's signed with a key HomePort owns (or, after import, the key from your existing install if the spec says that's
-  needed for a seamless cutover).
-- **SSO into Plex, Jellyfin and Overseerr:** after sign-in HomePort obtains each app's token as described in the spec
-  and the apps' public API docs, and sets the cookies or storage those apps expect for the shared domain.
+- **Compatibility token:** where other software reads Organizr's own session cookie (the nginx gate), HomePort also
+  issues a cookie with the name, format and claims the spec describes, so it keeps working unchanged. HomePort, unlike
+  Organizr, verifies the token's signature on every request. Old Organizr sessions are **not** carried over by
+  default: everyone signs in once after the switch (safer after this week's incident); the importer can opt in.
+- **SSO into other apps** depends on how each app keeps its sign-in, because a shared parent domain shares
+  cookies but not browser storage (`localStorage` belongs to one origin):
+  - *Cookie-based* apps (Seerr/Overseerr): HomePort gets the app's session through its API and sets the cookie on
+    the shared domain.
+  - *Storage-based* apps need a handoff that runs on the app's own origin. Jellyfin already has one: Josh's
+    Jellyfin SSO plugin runs a small script on Jellyfin's origin that reads a parent-domain cookie
+    (`jellyfin_credentials`) and signs the web client in. HomePort sets that cookie exactly as the spec describes.
+  - Plex Web keeps its token in its own origin's storage and has no such hook, so Plex SSO only works when Plex is
+    served under the portal's origin or through Plex's own sign-in. The spec notes it is effectively inactive in
+    Josh's setup today; it stays "best effort" until there's a supported handoff.
 - 2FA (TOTP) for local accounts, and rate limiting on every sign-in path.
 
 ## Forward auth and the built-in gate
@@ -81,8 +89,11 @@ Four source projects is the most it should need. A feature that is only a page a
 - **Compatible endpoint:** `GET /api/v2/auth/{group}` returns 200 or 401 exactly as the spec says, reading the session
   cookie, so `organizr-gate` keeps working on day one.
 - **Native endpoint:** `GET /auth/check?group=..` with the usual reverse-proxy conventions (Traefik/Caddy/nginx
-  `auth_request`): reads `X-Forwarded-Host`/`-Uri`, returns `Remote-User`, `Remote-Email`, `Remote-Groups` headers,
-  and a redirect to the sign-in page with a return URL.
+  `auth_request`): reads `X-Forwarded-Host`/`-Uri` and returns `Remote-User`, `Remote-Email`, `Remote-Groups`
+  headers. A denied check answers **401** (not signed in) or **403** (signed in, not allowed), never a redirect,
+  because nginx `auth_request` treats a redirect from the check as an error. The proxy sends the browser to
+  HomePort's sign-in page itself (for nginx: `error_page 401 =302 https://portal/signin?rd=$scheme://$host$request_uri`).
+  An optional `?redirect=1` mode answers with a 302 for proxies that support it (Traefik `forwardAuth`, Caddy).
 - **Built-in gate (replaces `organizr-gate`):** DSM's reverse proxy can't call an auth endpoint, which is why the nginx
   container exists. HomePort can optionally do that job itself with Microsoft's YARP reverse-proxy library: a table of
   host → backend, mode (`gate`, `lan`, `paths`) and minimum group, edited in the admin UI, with a trusted-networks LAN
