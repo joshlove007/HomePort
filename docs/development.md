@@ -102,13 +102,19 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
 - Pages: `@attribute [RequireGroup(GroupLevels.CoAdmin)]`.
 - Sessions are rows in `Sessions`; the cookie only names one. Every request re-checks the row and reads the user's
   current group, so revoking a session or changing a group applies at once. Sign-in flows call
-  `Sessions.StartAsync(...)`; sign-out calls `Sessions.EndAsync(...)`.
+  `Sessions.StartAsync(...)`; sign-out calls `Sessions.EndAsync(...)`. A session's "last seen" is never written on the
+  request path (it would wait for SQLite's writer lock): code that uses a session calls `Sessions.Touch(...)`, which
+  only notes it, and `SessionTouches` writes the notes every few seconds, one update per session.
 - Code that changes a user's password, locks or disables the account, or changes two-factor sign-in calls
   `user.RotateSecurityStamp()` (`UserRules.RevokeSessionsAsync` does it for "sign out everywhere"). A pending
   two-factor challenge is void once the stamp changed.
 - Forward auth keeps sessions in memory for a few seconds and drops them whenever `AccessGeneration` changes. Saving
   changed or deleted users and sessions through `SaveChanges` changes it on its own; code that changes them with
   `ExecuteUpdate`/`ExecuteDelete` (revoking sessions, for example) calls `db.AccessChanged()` afterwards.
+  `AccessGeneration` only lives in one process, so the `admin` and `import` commands, which run beside the web app,
+  call `AccessGeneration.PublishAsync` when they're done: if they changed access, it writes a new random stamp to the
+  `accessGeneration` settings row, which forward auth reads at most once a second and treats as part of the
+  generation. A command's revocation therefore reaches forward auth within a second.
 - People see and end their own sessions at `/account/sessions`; admins and co-admins see anyone's from the users page
   (`Users/Sessions/`). Session ids never reach the browser: pages name a session by `SessionConsole.Handle(id)` and
   only match it against the owner's own sessions.
@@ -175,7 +181,9 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   signed-in users; `users.Image` reads `images/avatars/<file>?v=<version>`. A signed-in hook copies them from the
   directory, Microsoft Graph or the OIDC `picture` claim (HTTPS only, 5 MiB, sniffed, no loopback/link-local, private
   addresses only on the provider's own host). People upload their own on `/account/picture` (those files start with
-  `upload-`, which is how sync tells them apart); admins set the rules on `/admin/avatars`.
+  `upload-`, which is how sync tells them apart); admins set the rules on `/admin/avatars`. While sync is on, an
+  account SSO creates starts without a picture rather than with the bare `picture` URL, so a later sign-in with a
+  changed URL still retries; with sync off it keeps the URL.
 
 ### Organizr-compatible routes
 
@@ -231,14 +239,14 @@ Every call to an app goes through the shared plumbing in `HomePort.Integrations/
 
 ```csharp
 builder.Services.AddIntegrationClient("speedtest");                       // once, at startup
-var server = IntegrationServer.Create(settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate,
-    TimeSpan.FromMilliseconds(settings.RefreshMs));                         // null when the URL is empty or invalid
+var server = IntegrationServer.Create(settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate); // null when the URL is empty or invalid
 var client = context.Services.GetRequiredService<IntegrationClients>().Create<SpeedtestClient>("speedtest", server);
 ```
 
 `SpeedtestClient` is a plain class whose constructor takes an `HttpClient`; it gets `BaseAddress` = the app's
 normalized URL with a trailing `/` (so request paths are relative, without a leading `/`), a 5 s connect timeout, a
-1 to 120 s request timeout (30 s by default), HomePort's User-Agent, no cookie jar and no automatic redirects (ask
+1 to 120 s request timeout (30 s by default; widgets keep the default rather than deriving it from their refresh
+interval, which can be a few seconds or many minutes), HomePort's User-Agent, no cookie jar and no automatic redirects (ask
 with `followRedirects: true`). TLS follows the app's settings: `DisableCertCheck` (and, as the spec says, any https
 URL with a literal IPv4 host) skips verification; `UseCustomCertificate` checks the chain against the CA uploaded on
 the Homepage admin page (`<DataPath>/certs/custom-ca.pem`), host name not checked but the certificate must allow server authentication. Each mode is a separate pooled
@@ -312,7 +320,7 @@ How it fits together:
   width are rounded up to one of a few sizes (100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400) and `type` must be
   `Primary`, `Backdrop`, `Thumb`, `Logo` or `Banner` (else 422), so the request a widget gets is already one of those.
   Results are cached in `<DataPath>/cache/images` for 7 days under a hash of the request (a `$` in `key` forces a
-  refresh), within a total size cap (`ImageCacheMaxMegabytes`), and only served through this route. A request another site's page made (`Sec-Fetch-Site: cross-site` or `same-site`) only gets cached copies, never an upstream call. Only JPEG, PNG, GIF and WebP bytes are passed on; anything else, or no image, gives the
+  refresh), within a total size cap (`ImageCacheMaxMegabytes`), and only served through this route. Only a request that is known to come from HomePort's own pages (`Sec-Fetch-Site: same-origin` or `none`, or, without that header, an `Origin`/`Referer` on HomePort's origin or `PublicUrl`) may make HomePort call the app; any other request (another site's page, a script) only gets cached copies. Only JPEG, PNG, GIF and WebP bytes are passed on; anything else, or no image, gives the
   placeholder JPEG. A widget's `LoadImageAsync` must only ask its own app for the image (for Plex, an `img` that is a
   path on the server), never fetch a URL from the query. When the app is down (null or an exception), an expired
   cached copy is served instead. When the caller may not have the image (it belongs to something the widget hides),

@@ -333,20 +333,72 @@ public sealed class SpeedtestTests : IClassFixture<HomePortFactory>
 
             await db.SaveChangesAsync(Ct);
         });
+        var sessionId = await AddSessionAsync(user);
         // Straight to the save, each in its own scope like separate requests: over HTTP the overlap is too rare to test.
         const int saves = 40;
         await Task.WhenAll(Enumerable.Range(1, saves).Select(i => Task.Run(async () =>
         {
             await using var scope = _factory.Services.CreateAsyncScope();
-            await SpeedtestHistory.AddAsync(
+            Assert.True(await SpeedtestHistory.AddAsync(
                 scope.ServiceProvider.GetRequiredService<HomePortDb>(),
                 new SpeedtestResult { UserId = user.Id, Time = DateTime.UtcNow, DownloadMbps = 1000 + i },
-                Ct);
+                sessionId,
+                DateTime.UtcNow,
+                Ct));
         }, Ct)));
         var kept = await _factory.QueryAsync(db => db.SpeedtestResults.Where(r => r.UserId == user.Id).Select(r => r.DownloadMbps).ToListAsync(Ct));
 
         Assert.Equal(SpeedtestHistory.KeepPerUser, kept.Count);
         Assert.All(Enumerable.Range(1, saves), i => Assert.Contains(1000 + i, kept));
+    }
+
+    [Theory]
+    [InlineData("revoked")]
+    [InlineData("other user")]
+    [InlineData("deleted user")]
+    public async Task A_save_is_refused_when_the_session_no_longer_belongs_to_the_caller(string change)
+    {
+        var user = await _factory.AddUserAsync(CompatCalls.Unique("gone"), GroupLevels.Admin);
+        var other = await _factory.AddUserAsync(CompatCalls.Unique("new-owner"), GroupLevels.Admin);
+        var sessionId = await AddSessionAsync(user);
+        // What an import or an admin can do between the request's sign-in check and its save.
+        await _factory.UpdateAsync(async db =>
+        {
+            switch (change)
+            {
+                case "revoked":
+                    await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct);
+                    break;
+                case "other user":
+                    await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.UserId, other.Id), Ct);
+                    break;
+                default:
+                    await db.Users.Where(u => u.Id == user.Id).ExecuteDeleteAsync(Ct);
+                    break;
+            }
+        });
+
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var saved = await SpeedtestHistory.AddAsync(
+            scope.ServiceProvider.GetRequiredService<HomePortDb>(),
+            new SpeedtestResult { UserId = user.Id, Time = DateTime.UtcNow, DownloadMbps = 5 },
+            sessionId,
+            DateTime.UtcNow,
+            Ct);
+
+        Assert.False(saved);
+        Assert.Equal(0, await _factory.QueryAsync(db => db.SpeedtestResults.CountAsync(r => r.UserId == user.Id || r.UserId == other.Id, Ct)));
+    }
+
+    private async Task<string> AddSessionAsync(User user)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        await _factory.UpdateAsync(db =>
+        {
+            db.Sessions.Add(new Session { Id = id, UserId = user.Id, Created = DateTime.UtcNow, Expires = DateTime.UtcNow.AddHours(1), LastSeen = DateTime.UtcNow });
+            return db.SaveChangesAsync(Ct);
+        });
+        return id;
     }
 
     [Fact]

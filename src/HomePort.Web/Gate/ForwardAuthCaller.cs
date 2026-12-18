@@ -58,19 +58,20 @@ internal static class ForwardAuthCaller
         }
 
         var key = "session:" + sessionId;
+        var db = http.RequestServices.GetRequiredService<HomePortDb>();
         // Taken before reading, so a change saved meanwhile makes this entry stale at once.
-        var generation = AccessGeneration.Current;
+        var generation = await cache.GenerationAsync(() => AccessGeneration.ReadSharedAsync(db, cancellationToken));
         if (cache.TryGet(key, generation, out var cached))
         {
             return cached;
         }
 
-        var db = http.RequestServices.GetRequiredService<HomePortDb>();
         if (await Sessions.FindActiveAsync(db, sessionId, now.UtcDateTime, cancellationToken) is not { } active)
         {
             return null;
         }
 
+        Sessions.Touch(http.RequestServices, sessionId, active, now.UtcDateTime);
         var identity = await LoadAsync(db, active, cancellationToken);
         cache.Add(key, identity, generation, Earliest(SessionEnd(active), ticket.Properties.ExpiresUtc));
         return identity;
@@ -94,20 +95,22 @@ internal static class ForwardAuthCaller
         // The answer can depend on the browser and address (matchUserAgent / matchUserIP), so they're part of the key.
         var key = "compat:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             $"{token}\n{http.Request.Headers.UserAgent}\n{http.Connection.RemoteIpAddress}")));
+        var db = http.RequestServices.GetRequiredService<HomePortDb>();
         // Taken before reading, so a change saved meanwhile makes this entry stale at once.
-        var generation = AccessGeneration.Current;
+        var generation = await cache.GenerationAsync(() => AccessGeneration.ReadSharedAsync(db, cancellationToken));
         if (cache.TryGet(key, generation, out var cached))
         {
             return cached;
         }
 
         var check = await CompatSession.CheckAsync(http, token, cancellationToken);
-        if (check is not { State: CompatSession.TokenState.Valid, Session: { } active, Claims: { } claims })
+        if (check is not { State: CompatSession.TokenState.Valid, Session: { } active, Claims: { } claims, SessionId: { } sessionId })
         {
             return ForwardAuthIdentity.Guest with { StaleCookie = true };
         }
 
-        var identity = await LoadAsync(http.RequestServices.GetRequiredService<HomePortDb>(), active, cancellationToken);
+        Sessions.Touch(http.RequestServices, sessionId, active, now.UtcDateTime);
+        var identity = await LoadAsync(db, active, cancellationToken);
         cache.Add(key, identity, generation, Earliest(SessionEnd(active), claims.Expires));
         return identity;
     }

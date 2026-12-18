@@ -8,8 +8,8 @@ namespace HomePort.Web.Homepage.Widgets.QBittorrent;
 
 /// <summary>
 /// What the qBittorrent settings page does, testable without a browser. The stored password is only ever sent to the
-/// connection it was saved for: changing the URL or the certificate options needs the password typed again, so nobody
-/// can point HomePort somewhere else and collect it.
+/// address it was saved for, with at least as strict a certificate check: changing the URL or weakening the check needs
+/// the password typed again, so nobody can point HomePort somewhere else and collect it.
 /// </summary>
 internal static partial class QBittorrentAdmin
 {
@@ -21,7 +21,7 @@ internal static partial class QBittorrentAdmin
         ("priority", "Queue position"), ("num_seeds", "Seeds"), ("num_leechs", "Peers"),
     ];
 
-    public const string ReenterPassword = "Enter the password again when you change the URL or the certificate options.";
+    public const string ReenterPassword = "Enter the password again when you change the URL or weaken the certificate check.";
 
     public const int MaxRefreshMs = HomepageRules.MaxRefreshSeconds * 1000;
 
@@ -38,7 +38,7 @@ internal static partial class QBittorrentAdmin
         }
 
         var saved = await settings.GetAsync<QBittorrentSettings>(QBittorrentSettings.Section, cancellationToken);
-        if (KeepsPassword(password) && !string.IsNullOrWhiteSpace(submitted.Url) && !SameConnection(saved, submitted) &&
+        if (KeepsPassword(password) && !string.IsNullOrWhiteSpace(submitted.Url) && !MayKeepPassword(saved, submitted) &&
             await secrets.ExistsAsync(QBittorrentSettings.PasswordSecret, cancellationToken))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterPassword);
@@ -82,14 +82,21 @@ internal static partial class QBittorrentAdmin
 
         if (KeepsPassword(password))
         {
-            var saved = await services.GetRequiredService<SettingsStore>().GetAsync<QBittorrentSettings>(QBittorrentSettings.Section, cancellationToken);
+            // The connection the password was saved for and the password itself from one snapshot, so a save in between
+            // can't make this send a new password to the old address.
             var secrets = services.GetRequiredService<SecretStore>();
-            if (!SameConnection(saved, form) && await secrets.ExistsAsync(QBittorrentSettings.PasswordSecret, cancellationToken))
+            var (saved, stored, hasStored) = await SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
+            (
+                await services.GetRequiredService<SettingsStore>().GetAsync<QBittorrentSettings>(QBittorrentSettings.Section, cancellationToken),
+                await secrets.GetAsync(QBittorrentSettings.PasswordSecret, cancellationToken),
+                await secrets.ExistsAsync(QBittorrentSettings.PasswordSecret, cancellationToken)
+            ), cancellationToken);
+            if (!MayKeepPassword(saved, form) && hasStored)
             {
                 return (false, ReenterPassword);
             }
 
-            password = await secrets.GetAsync(QBittorrentSettings.PasswordSecret, cancellationToken);
+            password = stored;
         }
 
         try
@@ -140,11 +147,10 @@ internal static partial class QBittorrentAdmin
 
     internal static bool KeepsPassword(string? password) => password is null || password == SecretStore.Masked;
 
-    /// <summary>Same normalized URL and same certificate options: where the stored password may go.</summary>
-    internal static bool SameConnection(QBittorrentSettings saved, QBittorrentSettings next) =>
+    /// <summary>Same normalized URL and a certificate check at least as strict: where the stored password may go.</summary>
+    internal static bool MayKeepPassword(QBittorrentSettings saved, QBittorrentSettings next) =>
         string.Equals(Address(saved), Address(next), StringComparison.Ordinal) &&
-        saved.DisableCertCheck == next.DisableCertCheck &&
-        saved.UseCustomCertificate == next.UseCustomCertificate;
+        !CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (next.DisableCertCheck, next.UseCustomCertificate));
 
     private static string Address(QBittorrentSettings settings) =>
         IntegrationServer.TryNormalize(settings.Url, out var uri) ? uri.ToString() : (settings.Url ?? string.Empty).Trim();

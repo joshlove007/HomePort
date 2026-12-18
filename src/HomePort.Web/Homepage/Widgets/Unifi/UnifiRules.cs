@@ -57,10 +57,12 @@ internal static class UnifiRules
 
     /// <summary>
     /// The settings and password a connection test or site lookup from the form runs with, under the same rule as
-    /// saving: the stored password only goes where it went before.
+    /// saving: the stored password only goes where it went before. The stored settings and password are read as one
+    /// snapshot (<see cref="SettingsSnapshot"/>, on <paramref name="db"/>, the stores' database), so the check and the
+    /// password belong together; it has ended before the caller talks to the controller.
     /// </summary>
     public static async Task<(UnifiSettings? Settings, string? Password, AdminError? Error)> ForTestAsync(
-        SettingsStore settings, SecretStore secrets, UnifiForm form, CancellationToken cancellationToken)
+        HomePortDb db, SettingsStore settings, SecretStore secrets, UnifiForm form, CancellationToken cancellationToken)
     {
         if (Validate(form) is { } invalid)
         {
@@ -72,7 +74,11 @@ internal static class UnifiRules
             return (null, null, new AdminError(StatusCodes.Status422UnprocessableEntity, "Enter the controller URL and user name."));
         }
 
-        var stored = await settings.GetAsync<UnifiSettings>(UnifiSettings.Section, cancellationToken);
+        var (stored, storedPassword) = await SettingsSnapshot.ReadAsync(db, async () =>
+        (
+            await settings.GetAsync<UnifiSettings>(UnifiSettings.Section, cancellationToken),
+            await secrets.GetAsync(UnifiSettings.PasswordSecret, cancellationToken)
+        ), cancellationToken);
         var password = form.Password;
         if (KeepsStoredPassword(form))
         {
@@ -81,7 +87,7 @@ internal static class UnifiRules
                 return (null, null, new AdminError(StatusCodes.Status422UnprocessableEntity, PasswordAgainMessage));
             }
 
-            password = await secrets.GetAsync(UnifiSettings.PasswordSecret, cancellationToken);
+            password = storedPassword;
         }
 
         if (string.IsNullOrEmpty(password))
@@ -108,8 +114,7 @@ internal static class UnifiRules
     public static bool NeedsPasswordAgain(UnifiSettings stored, UnifiForm form) =>
         !string.IsNullOrWhiteSpace(form.Url) && (
             !SameUrl(stored.Url, form.Url) ||
-            (form.DisableCertCheck && !stored.DisableCertCheck) ||
-            (form.UseCustomCertificate && !stored.UseCustomCertificate));
+            CertificateCheck.Weakens((stored.DisableCertCheck, stored.UseCustomCertificate), (form.DisableCertCheck, form.UseCustomCertificate)));
 
     /// <summary>The sites in a classic controller's <c>/api/self/sites</c> answer.</summary>
     public static IReadOnlyList<UnifiSite> Sites(JsonElement? body)

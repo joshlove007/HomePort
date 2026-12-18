@@ -939,7 +939,8 @@ public sealed class OrganizrImportTests
         {
             var carol = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
             Assert.True(carol.Disabled);
-            Assert.True(carol.IdentifiersTrusted);
+            // Her own edit made her name and email untrusted; the re-import doesn't vouch for them again.
+            Assert.False(carol.IdentifiersTrusted);
             Assert.True(await db.Sessions.AnyAsync(s => s.Id == "carol-session", Cancel));
             Assert.Equal(2, await db.ExternalLogins.CountAsync(l => l.UserId == 3, Cancel));
         });

@@ -298,11 +298,7 @@ public sealed class PlexWidgetTests : IDisposable
     [Fact]
     public async Task A_plex_that_sends_headers_and_then_stalls_fails_within_the_timeout()
     {
-        await _app.SetUpAsync(settings =>
-        {
-            settings.StreamRefreshMs = 1000;
-            settings.RecentRefreshMs = 1000;
-        });
+        await _app.SetUpAsync();
         using var user = await _app.ClientAsync("plex-stall", GroupLevels.User);
         _app.Fake.Stall = true;
         var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -528,10 +524,37 @@ public sealed class PlexWidgetTests : IDisposable
         Assert.Empty(_app.Fake.Requests);
     }
 
+    [Fact]
+    public async Task Artwork_decisions_are_kept_per_server_so_a_replaced_server_is_asked_again()
+    {
+        using var access = new PlexImageAccess();
+        using var http = new HttpClient(_app.Fake, disposeHandler: false) { BaseAddress = new Uri("http://plex.test:32400/") };
+        var client = new PlexClient(http);
+        PlexSource Source(string url, string machineId) =>
+            new(new PlexSettings { Url = url, Playlist = true, PlaylistGroupId = GroupLevels.User, StreamsExclude = "9" }, client, FakePlex.Token, machineId);
+        Task<bool> AllowsAsync(PlexSource source, string path) => access.AllowsAsync(source, path, GroupLevels.User, Cancel);
+
+        // The first server: item 44 is in the excluded library and playlist 20 doesn't exist.
+        Assert.False(await AllowsAsync(Source("http://plex.test:32400", "server-a"), "/library/metadata/44/thumb/1"));
+        Assert.False(await AllowsAsync(Source("http://plex.test:32400", "server-a"), "/playlists/20/composite/1"));
+        // The same server written another way is the same cache entry.
+        Assert.False(await AllowsAsync(Source(" http://plex.test:32400/ ", "server-a"), "/library/metadata/44/thumb/1"));
+        Assert.Equal(1, _app.Fake.CountPath("/library/metadata/44"));
+
+        // Another server at the same URL, where item 44 is in a library that's shown and playlist 20 is visible.
+        _app.Fake.RawBody = """{"MediaContainer":{"Metadata":[{"ratingKey":"44","type":"movie","title":"Shown","librarySectionID":1},{"ratingKey":"20","key":"/playlists/20/items","title":"Shared","playlistType":"video"}]}}""";
+        Assert.True(await AllowsAsync(Source("http://plex.test:32400", "server-b"), "/library/metadata/44/thumb/1"));
+        Assert.True(await AllowsAsync(Source("http://plex.test:32400", "server-b"), "/playlists/20/composite/1"));
+        Assert.Equal(2, _app.Fake.CountPath("/library/metadata/44"));
+    }
+
     private static async Task<byte[]> ImageAsync(HttpClient client, string img, int width = 600)
     {
-        using var response = await client.GetAsync(
-            new Uri($"/api/v2/homepage/image?source=plex&img={Uri.EscapeDataString(img)}&height=300&width={width}&key=k", UriKind.Relative), Cancel);
+        // As the homepage's own <img> asks: only first-party requests may make HomePort call Plex.
+        using var request = new HttpRequestMessage(HttpMethod.Get,
+            new Uri($"/api/v2/homepage/image?source=plex&img={Uri.EscapeDataString(img)}&height=300&width={width}&key=k", UriKind.Relative));
+        request.Headers.Add("Sec-Fetch-Site", "same-origin");
+        using var response = await client.SendAsync(request, Cancel);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return await response.Content.ReadAsByteArrayAsync(Cancel);
     }

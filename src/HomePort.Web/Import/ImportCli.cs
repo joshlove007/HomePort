@@ -58,7 +58,17 @@ internal static class ImportCli
             builder.AddHomePortData(options.ResolvedDataPath);
             await using var app = builder.Build();
             await app.MigrateHomePortDataAsync();
-            return await RunAsync(command, app.Services, options.ResolvedDataPath, output);
+            var since = AccessGeneration.Current;
+            var exitCode = await RunAsync(command, app.Services, options.ResolvedDataPath, output);
+            // The web app may be running: tell its forward-auth cache about revoked sessions and replaced accounts. Only
+            // an applied import that succeeded wrote anything; a dry run's (or a failed run's) rolled-back transaction can
+            // still have moved this process's counter.
+            if (command.Apply && exitCode == 0)
+            {
+                await AccessGeneration.PublishAsync(app.Services, since, CancellationToken.None);
+            }
+
+            return exitCode;
         }
         catch (Exception exception) when (exception is not ImportException)
         {

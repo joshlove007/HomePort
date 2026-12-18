@@ -224,7 +224,7 @@ internal sealed partial class AvatarHttp(HttpClient http, ILogger<AvatarHttp> lo
         var bytes = buffer.ToArray();
         if (AvatarFiles.Sniff(bytes) is null)
         {
-            LogRefused(logger, source, "something that isn't a JPEG, PNG, GIF or WebP image");
+            LogRefused(logger, source, "something that isn't a complete JPEG, PNG, GIF or WebP image");
             return null;
         }
 

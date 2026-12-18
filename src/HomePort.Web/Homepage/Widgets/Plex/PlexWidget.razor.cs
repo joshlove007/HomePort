@@ -67,7 +67,7 @@ public sealed partial class PlexWidget
             return null;
         }
 
-        var source = await PlexSource.OpenAsync(context.Services, settings, 0, context.Aborted);
+        var source = await PlexSource.OpenAsync(context.Services, settings, context.Aborted);
         return await context.Services.GetRequiredService<PlexImageAccess>().AllowsAsync(source, request.Image, context.CallerGroupId, context.Aborted)
             ? source
             : null;
