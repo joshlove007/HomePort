@@ -107,6 +107,21 @@ public static class KnownDivergences
         ],
     };
 
+    /// <summary>
+    /// Organizr tells every caller, guests included, each SSO app's URL and whether its token is stored; HomePort only
+    /// a caller the SSO is on for, everyone else gets <c>false</c>.
+    /// </summary>
+    public static Divergence SsoUrlsForAllowedCallers { get; } = new(
+        "sso-urls-for-allowed-callers", "auth-and-sso.md §9.17; api/misc.md, settings.sso", "SSO app URLs and token flags in /launch only go to callers the SSO is on for.")
+    {
+        IgnoredPaths =
+        [
+            .. new[] { "tautulli", "overseerr", "petio", "ombi", "komga" }.SelectMany(app => new[] { $"$.response.data.settings.sso.{app}.url", $"$.response.data.settings.sso.{app}.api" }),
+            "$.response.data.settings.sso.jellyfin.url",
+            "$.response.data.settings.sso.jellyfin.ssoUrl",
+        ],
+    };
+
     /// <summary>The same for <c>GET /api/v2/plugins</c>, whose <c>data</c> is the plugin list itself.</summary>
     public static Divergence LaterPlugins { get; } = LaterFeatures with
     {

@@ -226,6 +226,48 @@ public sealed class LaunchCompatTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Sso_app_urls_and_token_flags_only_go_to_callers_the_sso_is_on_for()
+    {
+        using var factory = new HomePortFactory();
+        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        using var guest = factory.AnonymousClient();
+        (await PutAsync(admin, "/api/v2/config", new
+        {
+            overseerrURL = "http://seerr.internal.test:5055",
+            overseerrToken = "synthetic-seerr-key",
+            tautulliURL = "http://tautulli.internal.test",
+            ssoTautulliAuth = "1",
+            jellyfinURL = "http://jellyfin.internal.test",
+        })).AssertSuccess("Config items updated");
+
+        using var offResponse = await guest.GetAsync(new Uri("/api/v2/launch", UriKind.Relative), Cancel);
+        var off = await offResponse.Content.ReadAsStringAsync(Cancel);
+        (await PutAsync(admin, "/api/v2/config", new { ssoOverseerr = true, ssoTautulli = true })).AssertSuccess("Config items updated");
+        var on = (await GetAsync(guest, "/api/v2/launch")).Data.GetProperty("settings").GetProperty("sso");
+
+        Assert.DoesNotContain("internal.test", off, StringComparison.Ordinal);
+        var offSso = JsonElement.Parse(off).GetProperty("response").GetProperty("data").GetProperty("settings").GetProperty("sso");
+        Assert.Equal(JsonValueKind.False, offSso.GetProperty("overseerr").GetProperty("api").ValueKind);
+        Assert.Equal("http://seerr.internal.test:5055", on.GetProperty("overseerr").GetProperty("url").GetString());
+        Assert.True(on.GetProperty("overseerr").GetProperty("api").GetBoolean());
+        // Tautulli SSO is for Co-Admins and up here, so a guest still doesn't learn its address.
+        Assert.Equal(JsonValueKind.False, on.GetProperty("tautulli").GetProperty("url").ValueKind);
+        Assert.Equal(JsonValueKind.False, on.GetProperty("jellyfin").GetProperty("url").ValueKind);
+    }
+
+    [Fact]
+    public async Task Access_url_falls_back_to_the_local_url_when_a_tab_has_only_that()
+    {
+        var tab = await AddTabAsync(Unique("local"), GroupLevels.Guest, 1, url: "");
+        await _factory.UpdateAsync(db => db.Tabs.Where(t => t.Id == tab.Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.LocalUrl, "http://{domain}/local"), Cancel));
+        using var guest = _factory.AnonymousClient();
+
+        var row = (await GetAsync(guest, "/api/v2/launch")).Data.GetProperty("tabs").EnumerateArray().Single(t => t.GetProperty("name").GetString() == tab.Name);
+
+        Assert.Equal("http://localhost/local", row.GetProperty("access_url").GetString());
+    }
+
+    [Fact]
     public async Task The_api_key_launches_as_admin()
     {
         var prefix = Unique("K");

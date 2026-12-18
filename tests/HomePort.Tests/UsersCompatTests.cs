@@ -82,6 +82,21 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Nobody_gets_the_guest_address_forward_auth_reports_for_stale_cookies()
+    {
+        var (_, client) = await SignInAsync(GroupLevels.Admin);
+        using var disposeFirst = client;
+        var target = await _factory.AddUserAsync(Unique("t"), GroupLevels.User);
+
+        (await PostAsync(client, "/api/v2/users", new { username = Unique("g"), password = "a-good-password", email = "Guest@Guest.COM" }))
+            .AssertError(HttpStatusCode.Conflict, "Email: Guest@Guest.COM is reserved");
+        (await PutAsync(client, $"/api/v2/users/{target.Id}", new { email = "guest@guest.com" }))
+            .AssertError(HttpStatusCode.Conflict, "Email: guest@guest.com is reserved");
+
+        Assert.NotEqual("guest@guest.com", await _factory.QueryAsync(db => db.Users.Where(u => u.Id == target.Id).Select(u => u.Email).SingleAsync()));
+    }
+
+    [Fact]
     public async Task Empty_group_id_is_refused()
     {
         var (_, client) = await SignInAsync(GroupLevels.Admin);

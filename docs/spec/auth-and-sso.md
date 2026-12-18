@@ -523,5 +523,13 @@ where listed in settings.md.
     curl) isn't a cross-site browser request and passes. Browsers send these headers on cross-site POSTs, which matters
     because the Organizr-compatible cookie is `SameSite=None` over HTTPS. The API key works in place of the form key,
     as in Organizr.
+17. **SSO app addresses only go to the people they're for.** Organizr's `/api/v2/launch` tells every caller, guests
+    included, the URL of each SSO app (Tautulli, Overseerr/Seerr, Petio, Ombi, Komga, Jellyfin) and whether its API
+    token is stored, even with that SSO switched off. HomePort sends them only to a caller the SSO is on for (and
+    within its group setting, where it has one); everyone else gets `false`, so internal addresses don't leak.
+18. **Nobody can be the stale-cookie guest.** Forward auth reports a guest with an invalid session cookie as
+    `guest@guest.com`, as Organizr does. HomePort refuses that address (in any case) when an account is created or its
+    email changed, and doesn't store it from a directory, single sign-on or an import, so `X-Organizr-Email` never
+    makes such a guest look like a real person.
 Each divergence must be listed in HomePort's compatibility notes and covered by a parity test that
 expects the *documented* difference.

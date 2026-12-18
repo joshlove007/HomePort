@@ -67,7 +67,7 @@ internal static class ForwardAuthEndpoints
         var caller = await ForwardAuthCaller.ResolveAsync(http, allowApiKey: true, cancellationToken);
         var clientIp = ClientLists.ClientIp(http);
         // A stale Organizr cookie makes the caller a guest; Organizr then reports this address, in the body and the header.
-        var email = caller.StaleCookie ? "guest@guest.com" : caller.Email;
+        var email = caller.StaleCookie ? User.GuestEmail : caller.Email;
         var data = new Dictionary<string, object?>
         {
             ["user"] = caller.Username,

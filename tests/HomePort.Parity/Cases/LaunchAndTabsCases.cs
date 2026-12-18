@@ -9,7 +9,7 @@ public sealed class LaunchAndTabsCases(ParityEnvironment env)
     private static readonly ParityRules Launch = new()
     {
         SameValues = ["response.data.user.username", "response.data.user.groupID", "response.data.user.loggedin"],
-        Divergences = [KnownDivergences.StatusOmitsHostDetails, KnownDivergences.NoSecretsInApi, KnownDivergences.LaterFeatures],
+        Divergences = [KnownDivergences.StatusOmitsHostDetails, KnownDivergences.NoSecretsInApi, KnownDivergences.LaterFeatures, KnownDivergences.SsoUrlsForAllowedCallers],
     };
 
     [ParityFact]

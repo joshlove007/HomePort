@@ -513,7 +513,7 @@ internal sealed partial class PasswordSignIn(
     /// </summary>
     private async Task<(User? User, CreateOutcome Outcome)> CreateDirectoryUserAsync(string name, string password, string issuer, string subject, LdapPerson person, CancellationToken cancellationToken)
     {
-        var email = string.IsNullOrWhiteSpace(person.Email) ? null : person.Email.Trim();
+        var email = string.IsNullOrWhiteSpace(person.Email) || User.IsReservedEmail(person.Email) ? null : person.Email.Trim();
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         if (await db.Users.AnyAsync(u => u.Username == name, cancellationToken) || await LinkedUserAsync(issuer, subject, cancellationToken) is not null)
         {

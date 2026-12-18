@@ -47,6 +47,7 @@ internal static class LaunchSettings
         var cookies = http.Request.Cookies;
         var ip = http.Connection.RemoteIpAddress;
         var oAuthLogin = cookies.ContainsKey("oAuth");
+        var jellyfin = config.Flag("ssoJellyfin");
         return new Dictionary<string, object?>
         {
             ["homepage"] = Homepage(http, config),
@@ -75,9 +76,9 @@ internal static class LaunchSettings
                 ["ombi"] = App(config, config.Flag("ssoOmbi"), cookies.ContainsKey("Auth"), "ombiURL", "ombiToken"),
                 ["jellyfin"] = new Dictionary<string, object?>
                 {
-                    ["enabled"] = config.Flag("ssoJellyfin"),
-                    ["url"] = TextOrFalse(config, "jellyfinURL"),
-                    ["ssoUrl"] = TextOrFalse(config, "jellyfinSSOURL"),
+                    ["enabled"] = jellyfin,
+                    ["url"] = jellyfin ? TextOrFalse(config, "jellyfinURL") : false,
+                    ["ssoUrl"] = jellyfin ? TextOrFalse(config, "jellyfinSSOURL") : false,
                 },
                 ["komga"] = App(config, config.Flag("ssoKomga") && config.Meets("ssoKomgaAuth"), cookies.ContainsKey("komga_token"), "komgaURL", null),
             },
@@ -190,18 +191,22 @@ internal static class LaunchSettings
         return requests;
     }
 
-    /// <summary>An SSO target as <c>settings.sso</c> describes it: flags and the app's URL, never its token.</summary>
+    /// <summary>
+    /// An SSO target as <c>settings.sso</c> describes it: flags and the app's URL, never its token. The URL and whether a
+    /// token is stored are only told to a caller the SSO is on for; Organizr sends them to everyone, guests included
+    /// (auth-and-sso.md §9 item 17).
+    /// </summary>
     private static Dictionary<string, object?> App(LaunchConfig config, bool enabled, bool cookie, string urlKey, string? tokenKey)
     {
         var app = new Dictionary<string, object?>
         {
             ["enabled"] = enabled,
             ["cookie"] = cookie,
-            ["url"] = TextOrFalse(config, urlKey),
+            ["url"] = enabled ? TextOrFalse(config, urlKey) : false,
         };
         if (tokenKey is not null)
         {
-            app["api"] = config.HasSecret(tokenKey);
+            app["api"] = enabled && config.HasSecret(tokenKey);
         }
 
         return app;

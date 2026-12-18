@@ -126,10 +126,11 @@ Cases opt into these:
 
 | Id | Spec | What it allows |
 | --- | --- | --- |
-| `§9.1` ... `§9.10` | auth-and-sso.md §9 | One entry per deliberate security divergence (§9.14 needs none; §9.15 and §9.16 are `speedtest-access` and `csrf-instead-of-form-key` below). `§9.2` lets HomePort leave out `password` and `plex_token`; `§9.10` lets it mark `organizr_token_<uuid>` and `lockout` (not script-readable, §4.2) HttpOnly/Secure/SameSite where Organizr doesn't. The others relax nothing: the case asserts HomePort's documented behaviour itself. |
+| `§9.1` ... `§9.10` | auth-and-sso.md §9 | One entry per deliberate security divergence (§9.14 and §9.18 need none; §9.15, §9.16 and §9.17 are `speedtest-access`, `csrf-instead-of-form-key` and `sso-urls-for-allowed-callers` below). `§9.2` lets HomePort leave out `password` and `plex_token`; `§9.10` lets it mark `organizr_token_<uuid>` and `lockout` (not script-readable, §4.2) HttpOnly/Secure/SameSite where Organizr doesn't. The others relax nothing: the case asserts HomePort's documented behaviour itself. |
 | `explicit-cookie-domain` | auth-and-sso.md §9.10, development.md (`CookieDomain`) | HomePort never derives the parent domain; without `HomePort__CookieDomain` its compat and SSO cookies are host-only, so their domain isn't compared. |
 | `status-host-details` | api/misc.md | HomePort may leave out `php`, `php_user`, `userConfigPath` and the PHP extension lists `dependenciesActive`/`dependenciesInactive`. |
 | `later-features` | features.md, import.md (The config API) | `/launch` may leave out `settings.homepage.refresh`/`order` keys and `plugins` keys of features HomePort doesn't have; `/plugins` may list only Bookmark and SpeedTest, and Bookmark's `api` (Organizr's settings form route, which HomePort doesn't have) isn't compared. Members both sides have still are. |
+| `sso-urls-for-allowed-callers` | auth-and-sso.md §9.17, api/misc.md | `/launch` sends `settings.sso.<app>.url`/`api` (and Jellyfin's `url`/`ssoUrl`) only to callers the SSO is on for, `false` to everyone else; Organizr sends them to every caller. Those values aren't compared. |
 | `csrf-instead-of-form-key` | auth-and-sso.md §9.16, api/index.md FK column, §E #30 | HomePort checks the browser's origin headers instead of a form key and may answer 401 or 403; the body isn't compared then (even when Organizr also answers 401), cookies still are. |
 | `masked-config-secrets` | api/settings.md, §E #43 | HomePort returns `***Secure***` instead of ciphertext. |
 | `no-forward-auth-cookies` | compatibility.md §A.10, §E #23 | Forward auth sets no cookies, so it doesn't delete a stale `organizr_token_<uuid>`; the case asserts HomePort sends none. |
@@ -165,7 +166,7 @@ Last run: 2026-12-18, fork `2853c13` against HomePort `main` plus the fixes on `
 | 18, 19 allow/deny lists | pass | `§9.3` (loopback is a trusted proxy) |
 | 23 stale cookie | pass | `§9.1`, `no-forward-auth-cookies` |
 | 24 logout then gate | pass | `no-forward-auth-cookies` |
-| 25, 26 launch | pass | `status-host-details`, `§9.2`, `later-features` |
+| 25, 26 launch | pass | `status-host-details`, `§9.2`, `later-features`, `sso-urls-for-allowed-callers` (§9.17) |
 | 27, 29, 31-36, 38, 39, 41, 42, 44, 45 | pass | |
 | 40 group with members | pass | none needed; HomePort also refuses deleting built-in groups 1-4 without members (§9.14), which no case covers |
 | 28 tab editor | pass | `§9.2` |
@@ -193,7 +194,7 @@ What the first run on `main` found (11 failures) and how each was settled:
 | 12, 25 | HomePort | `tokenList[].id` is a number, as Organizr's row ids are (still derived from a hash of the session id). |
 | 23 | HomePort | A stale `organizr_token_<uuid>` gives `X-Organizr-Email: guest@guest.com`, like `data.email` already did. |
 | 24 | HomePort, harness, divergence | Logout deletes `komga_token` only when the browser sent it (as Organizr does); the comparer no longer compares `SameSite` on deletions; `homeport_sso_noredirect` is a documented HomePort flag. |
-| 25, 26 | HomePort, divergence | `/launch` gained `categories[].count` and `tabs[].access_url`, Organizr's object shapes for `settings.sso.*` and `settings.homepage.{ombi,overseerr,jackett,prowlarr}`, `false` for empty URLs and a missing Referer, `[]` for no expiring secrets, and empty install details for non-admins. Keys of Later features stay out (`later-features`). |
+| 25, 26 | HomePort, divergence | `/launch` gained `categories[].count` and `tabs[].access_url`, Organizr's object shapes for `settings.sso.*` and `settings.homepage.{ombi,overseerr,jackett,prowlarr}`, `false` for empty URLs (and, per §9.17, for apps whose SSO isn't on for the caller) and a missing Referer, `[]` for no expiring secrets, and empty install details for non-admins. Keys of Later features stay out (`later-features`). |
 | 40 | HomePort | Deleting a built-in group that has members answers "still has users assigned" first, as Organizr does; HomePort's own rules (built-in groups 1-4, §9.14, and the default group) come after. |
 | 59 | HomePort, divergence | SpeedTest no longer sends `dbPrefix: null`; other plugins and Bookmark's settings route are `later-features`. |
 | 5, 63 | divergence | `§9.10` (lockout cookie), `explicit-cookie-domain`. |
@@ -241,6 +242,8 @@ Black-box notes for the spec owner (from the containers' answers, not their code
 - `settings.misc.installedPlugins`, `docker`, `githubCommit` and `installType` are empty strings for everyone but
   admins; `settings.sso.{tautulli,overseerr,petio,ombi,komga}` are objects (`enabled`, `cookie`, `url`, and `api` where
   the app has a token), with `false` for an unset URL.
+- `settings.sso.<app>.url` and `api` (and Jellyfin's `url`) are sent to every caller, guests included, whether or not
+  that SSO is on.
 - `GET /api/v2/logout` deletes `komga_token` only when the request carries it.
 - `GET /api/v2/config/<flag>` reads a flag saved as `false` back as `null` or `""`.
 - `GET /api/v2/homepage/plex/streams` needs `homepagePlexStreams` as well as `homepagePlexEnabled` before the level

@@ -93,8 +93,9 @@ internal static class LaunchCompatEndpoints
     }
 
     /// <summary>
-    /// Tab rows with the URL variables filled in, plus <c>access_url</c>, the address the caller should open. Organizr
-    /// picks <c>url_local</c> there for local clients; HomePort has no local URLs yet, so it's always <c>url</c>.
+    /// Tab rows with the URL variables filled in, plus <c>access_url</c>, the address the caller should open: the
+    /// <c>url</c>, or <c>url_local</c> when the tab has only that, as the portal menu does. HomePort doesn't switch to
+    /// <c>url_local</c> for clients on the local network (Organizr's local URL feature, Later).
     /// </summary>
     private static async Task<List<JsonObject>> TabRowsAsync(HttpContext http, HomePortDb db, CurrentUser caller, List<Tab> tabs, CancellationToken cancellationToken)
     {
@@ -104,7 +105,8 @@ internal static class LaunchCompatEndpoints
         return [.. tabs.Select(tab =>
         {
             var row = JsonSerializer.SerializeToNode(CompatRows.Tab(tab, variables), OrganizrResponse.JsonOptions)!.AsObject();
-            row["access_url"] = row["url"]?.DeepClone();
+            var url = TabUrls.Substitute(tab.Url, variables);
+            row["access_url"] = string.IsNullOrWhiteSpace(url) ? TabUrls.Substitute(tab.LocalUrl, variables) : url;
             return row;
         })];
     }
