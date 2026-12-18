@@ -74,6 +74,7 @@ public sealed class UsersAndGroupsCases(ParityEnvironment env)
     private async Task<(ResponseSnapshot Baseline, ResponseSnapshot HomePort)> PerGroupRowAsync(int level, Func<string, ParityRequest> request)
     {
         var cancellationToken = TestContext.Current.CancellationToken;
+        env.SkipUnlessApiKeyAccepted(request("{row}"));
         var answers = new Dictionary<string, ResponseSnapshot>();
         foreach (var target in new[] { env.HomePort, env.Fork })
         {
@@ -81,7 +82,6 @@ public sealed class UsersAndGroupsCases(ParityEnvironment env)
             if (target.IsHomePort)
             {
                 ParityAssert.SkipIfMissing(groups, ParityRequest.Get("/api/v2/groups"));
-                await target.SkipIfApiKeyIgnoredAsync(ParityRequest.Get("/api/v2/groups") with { WithApiKey = true }, groups, cancellationToken);
             }
 
             var list = groups.Node("response.data.groups") as JsonArray ?? groups.Node("response.data") as JsonArray;

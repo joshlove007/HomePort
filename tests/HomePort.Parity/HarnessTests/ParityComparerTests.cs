@@ -100,11 +100,27 @@ public sealed class ParityComparerTests
         Assert.True(parsed.IsThisHost);
         Assert.True(parsed.IsRunning);
         Assert.False((current with { Host = current.Host + "-elsewhere" }).IsThisHost);
-        Assert.False((current with { BootTime = current.BootTime - 3600 }).IsThisHost);
+        Assert.False((current with { Boot = "a-different-boot" }).IsThisHost);
         Assert.False((current with { StartTime = 1 }).IsRunning);
         Assert.False((current with { ProcessId = int.MaxValue }).IsRunning);
         Assert.Null(ContainerOwner.Parse("12345:1797571741"));
         Assert.Null(ContainerOwner.Parse("|1|2|3"));
+        Assert.Null(ContainerOwner.Parse("host||2|3"));
+    }
+
+    [Fact]
+    public void Boot_ids_compare_exactly_and_windows_boot_times_within_a_minute()
+    {
+        const string BootId = "3f1c2a8e-5b7d-4c11-9a0e-2d6f8b9c1e47";
+
+        Assert.True(ContainerOwner.SameBoot(BootId, BootId, tolerant: false));
+        Assert.False(ContainerOwner.SameBoot(BootId, "3f1c2a8e-5b7d-4c11-9a0e-2d6f8b9c1e48", tolerant: false));
+        Assert.False(ContainerOwner.SameBoot("1765432100", "1765432130", tolerant: false));
+        Assert.True(ContainerOwner.SameBoot("1765432100", "1765432130", tolerant: true));
+        Assert.False(ContainerOwner.SameBoot("1765432100", "1765435700", tolerant: true));
+        Assert.False(ContainerOwner.SameBoot(BootId, "1765432100", tolerant: true));
+        Assert.Equal("1765432100", ContainerOwner.ParseMacBootTime("{ sec = 1765432100, usec = 452113 } Thu Dec 11 05:48:20 2025"));
+        Assert.Null(ContainerOwner.ParseMacBootTime("kern.boottime: unknown"));
     }
 
     [Fact]

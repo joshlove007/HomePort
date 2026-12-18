@@ -33,7 +33,8 @@ The first run builds the fork image (a minute or two); later runs reuse it and t
 ## What a run does
 
 1. **Removes leftovers** from earlier runs on this host that were killed: containers labelled `homeport.parity` whose
-   owner label names this machine and boot, and a test process (id and start time, so a reused id doesn't count) that
+   owner label names this machine and boot (Linux `boot_id`, macOS `kern.boottime`, on Windows the boot time from the
+   uptime counter within a minute), and a test process (id and start time, so a reused id doesn't count) that
    no longer runs. Containers started from other hosts or users of the same Docker engine are never touched, and neither
    is anything else. Leftovers from before a reboot need the manual command in step 6.
 2. **Starts two Organizr containers**, published on `127.0.0.1` only, on a port Docker picks (the harness refuses 8091,
@@ -99,8 +100,9 @@ When HomePort answers a route with its catch-all 404 ("Endpoint Not Found or Def
 case is **skipped** with "HomePort doesn't answer ... yet". So each case starts running by itself the day its feature
 lands; nobody has to remove a `Skip`. Sign-in works the same way: a case that signs in skips until HomePort answers
 `POST /api/v2/login` and issues an `organizr_token_...` cookie; one under any name but `organizr_token_<install uuid>`
-fails. A case sent with the API key skips while HomePort answers it 401 both with and without the key (the key makes
-no difference, so HomePort doesn't handle it yet).
+fails. Whether HomePort accepts the install's API key is decided once per run: `GET /api/v2/auth/0` must answer 200 with
+the `Token` header and 401 without it. Until it does, every case sent with the API key skips; once it does, a 401 to
+the key is an ordinary failure.
 
 ### Documented divergences
 

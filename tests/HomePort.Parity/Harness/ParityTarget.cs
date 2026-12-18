@@ -57,23 +57,4 @@ public sealed class ParityTarget(string name, HttpClient client, FakeInstall ins
 
         return snapshot.CookieHeader();
     }
-
-    /// <summary>
-    /// Skips the case while HomePort ignores the install's API key: it answered <paramref name="answer"/> 401 to
-    /// <paramref name="request"/> sent with the key, and answers 401 without the key too, so the key made no difference
-    /// (no compat API-key handling yet). A key that changes the answer but still gets a 401 is a real failure.
-    /// </summary>
-    public async Task SkipIfApiKeyIgnoredAsync(ParityRequest request, ResponseSnapshot answer, CancellationToken cancellationToken)
-    {
-        if (!IsHomePort || !request.WithApiKey || answer.Status != 401)
-        {
-            return;
-        }
-
-        var withoutKey = await SendAsync(request with { WithApiKey = false }, cancellationToken);
-        if (withoutKey.Status == 401)
-        {
-            Assert.Skip($"HomePort doesn't accept the install's API key on {request.Method} {request.Path.Split('?')[0]} yet; this case runs once it does.");
-        }
-    }
 }

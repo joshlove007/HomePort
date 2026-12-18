@@ -39,6 +39,7 @@ public sealed class ParityEnvironment : IAsyncLifetime
     private ParityTarget? _fork;
     private ParityTarget? _upstream;
     private ParityTarget? _homePort;
+    private bool _homePortAcceptsApiKey;
 
     public FakeInstall Install { get; } = new();
 
@@ -112,6 +113,18 @@ public sealed class ParityEnvironment : IAsyncLifetime
             _homePort = new ParityTarget("Organizr upstream (in HomePort's place)", _upstream.Client, Install, isHomePort: true);
         }
 
+        if (failure is null)
+        {
+            try
+            {
+                _homePortAcceptsApiKey = await ProbeApiKeyAsync(HomePort, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+            }
+        }
+
         if (failure is not null)
         {
             await DisposeAsync();
@@ -151,6 +164,7 @@ public sealed class ParityEnvironment : IAsyncLifetime
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         rules ??= ParityRules.Default;
+        SkipUnlessApiKeyAccepted(request);
 
         var homePort = await HomePort.SendAsync(request, cancellationToken);
         var answers = new List<ResponseSnapshot>();
@@ -158,11 +172,6 @@ public sealed class ParityEnvironment : IAsyncLifetime
         {
             var baseline = await target.SendAsync(request, cancellationToken);
             ParityAssert.SkipIfMissing(homePort, request, baseline);
-            if (baseline.Status != 401)
-            {
-                await HomePort.SkipIfApiKeyIgnoredAsync(request, homePort, cancellationToken);
-            }
-
             ParityAssert.Same(request, baseline, homePort, rules);
             answers.Add(baseline);
         }
@@ -184,6 +193,18 @@ public sealed class ParityEnvironment : IAsyncLifetime
         return new ParityResult(homePort, answers);
     }
 
+    /// <summary>
+    /// Skips a case sent with the API key while HomePort doesn't accept the key. Decided once per run by
+    /// <see cref="ProbeApiKeyAsync"/>; once the probe passes, a 401 to the key is an ordinary failure.
+    /// </summary>
+    public void SkipUnlessApiKeyAccepted(ParityRequest request)
+    {
+        if (request.WithApiKey && !_homePortAcceptsApiKey)
+        {
+            Assert.Skip("HomePort doesn't accept the install's API key yet (GET /api/v2/auth/0 isn't 200 with the Token header and 401 without); this case runs once it does.");
+        }
+    }
+
     public IEnumerable<ParityTarget> Targets(Baselines baselines)
     {
         if (baselines.HasFlag(Baselines.Fork))
@@ -195,6 +216,15 @@ public sealed class ParityEnvironment : IAsyncLifetime
         {
             yield return Upstream;
         }
+    }
+
+    /// <summary>The key works when the forward-auth check for Admins (level 0) passes with it and fails without it.</summary>
+    private static async Task<bool> ProbeApiKeyAsync(ParityTarget homePort, CancellationToken cancellationToken)
+    {
+        var probe = ParityRequest.Get("/api/v2/auth/0");
+        var withKey = await homePort.SendAsync(probe with { WithApiKey = true }, cancellationToken);
+        var withoutKey = await homePort.SendAsync(probe, cancellationToken);
+        return withKey.Status == 200 && withoutKey.Status == 401;
     }
 
     private static bool SelfCheck => Environment.GetEnvironmentVariable(CandidateVariable) == "upstream";

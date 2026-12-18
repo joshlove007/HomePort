@@ -33,6 +33,7 @@ public sealed class HomePortInstance(string dataPath) : WebApplicationFactory<Pr
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var now = DateTime.UtcNow;
 
+        // TODO: switch to the CompatKeys constants (feat/signin Auth/CompatKeys.cs, docs/import.md) once they're on main.
         await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync("compat", new { uuid = install.Uuid }, cancellationToken);
         var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
         await secrets.SetAsync("compat.organizrHash", install.OrganizrHash, cancellationToken);
