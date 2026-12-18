@@ -74,7 +74,7 @@ else
         <MudTd DataLabel="Jitter">@Number(context.JitterMs) ms</MudTd>
     </RowTemplate>
     <NoRecordsContent>
-        <EmptyState Icon="@Icons.Material.Outlined.Speed" Text="No one has run a speed test yet." Action="@(_settings is { Enabled: true } ? RunTest : null)" />
+        <EmptyState Icon="@Icons.Material.Outlined.Speed" Text="No one has run a speed test yet." Action="@(_canRunTest ? RunTest : null)" />
     </NoRecordsContent>
 </MudTable>
 
@@ -90,13 +90,18 @@ else
     private List<Group> _groups = [];
     private List<SpeedtestResult>? _results;
     private bool _hasTab;
+    // From the saved settings, not the form: an unsaved switch or a group the caller isn't in would lead to a 404 or 403.
+    private bool _canRunTest;
 
-    private protected override async Task LoadAsync() =>
+    private protected override async Task LoadAsync()
+    {
         (_settings, _groups, _results, _hasTab) = await ReadAsync(async db => (
             await new SettingsStore(db, Time).GetAsync<SpeedtestSettings>(SpeedtestSettings.Section),
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
             await db.SpeedtestResults.AsNoTracking().OrderByDescending(r => r.Id).Take(RecentLimit).ToListAsync(),
             await HasTabAsync(db)));
+        _canRunTest = SpeedtestAccess.Check(_settings, Caller) == SpeedtestAccessResult.Allowed;
+    }
 
     private static Task<bool> HasTabAsync(HomePortDb db) =>
         db.Tabs.AnyAsync(t => t.Type == TabType.Internal && t.Url == SpeedtestPage.Path);
