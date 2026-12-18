@@ -462,6 +462,12 @@ public sealed class TautulliWidgetTests : IDisposable
             (await InScopeAsync(s => TautulliAdmin.SaveAsync(s, admin, Settings(s => s.Url = "http://elsewhere.test"), SecretStore.Masked, Cancel)))?.Message);
         Assert.Equal(TautulliAdmin.ReenterKey,
             (await InScopeAsync(s => TautulliAdmin.SaveAsync(s, admin, Settings(s => s.DisableCertCheck = true), null, Cancel)))?.Message);
+        // A mask with spaces around it is still the mask, not a new key.
+        Assert.Equal(TautulliAdmin.ReenterKey,
+            (await InScopeAsync(s => TautulliAdmin.SaveAsync(s, admin, Settings(s => s.Url = "http://elsewhere.test"), $" {SecretStore.Masked} ", Cancel)))?.Message);
+        Assert.Equal((false, TautulliAdmin.ReenterKey),
+            await InScopeAsync(s => TautulliAdmin.TestAsync(s, admin, Settings(s => s.Url = "http://elsewhere.test"), $" {SecretStore.Masked}\t", Cancel)));
+        Assert.Equal(FakeTautulli.BaseUrl, (await InScopeAsync(s => s.GetRequiredService<SettingsStore>().GetAsync<TautulliSettings>(TautulliSettings.Section, Cancel))).Url);
         Assert.Equal((false, TautulliAdmin.ReenterKey),
             await InScopeAsync(s => TautulliAdmin.TestAsync(s, admin, Settings(s => s.Url = "http://elsewhere.test"), SecretStore.Masked, Cancel)));
         Assert.NotNull(await InScopeAsync(s => TautulliAdmin.SaveAsync(s, admin, Settings(s => s.Url = "http://a.test,http://b.test"), "k", Cancel)));

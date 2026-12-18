@@ -37,6 +37,8 @@ internal static partial class TautulliAdmin
     /// </summary>
     public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser opener, TautulliSettings form, string? apiKey, CancellationToken cancellationToken)
     {
+        // Normalized once: the mask check, the re-entry rule and what's stored all see the same value.
+        apiKey = apiKey?.Trim();
         var db = services.GetRequiredService<HomePortDb>();
         var time = services.GetRequiredService<TimeProvider>();
         var store = services.GetRequiredService<SettingsStore>();
@@ -67,7 +69,7 @@ internal static partial class TautulliAdmin
             if (isAdmin && !KeepsKey(apiKey))
             {
                 changed.Add("apiKey");
-                await secrets.ApplyAsync(TautulliSettings.ApiKeySecret, apiKey!.Trim(), cancellationToken);
+                await secrets.ApplyAsync(TautulliSettings.ApiKeySecret, apiKey, cancellationToken);
             }
 
             AdminAudit.Add(db, caller, time, "homepage.tautulli.update",
@@ -84,6 +86,7 @@ internal static partial class TautulliAdmin
     public static async Task<(bool Ok, string Message)> TestAsync(
         IServiceProvider services, CurrentUser opener, TautulliSettings form, string? apiKey, CancellationToken cancellationToken)
     {
+        apiKey = apiKey?.Trim();
         var db = services.GetRequiredService<HomePortDb>();
         var caller = await AdminPage.ResolveCallerAsync(db, opener, services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime, cancellationToken);
         if (caller is not { GroupId: GroupLevels.Admin })
