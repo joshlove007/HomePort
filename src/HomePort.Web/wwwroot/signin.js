@@ -6,7 +6,30 @@
 (function () {
   var page = document.querySelector('.hp-signin-page');
 
-  // System / Light / Dark, in the same homeport_theme cookie the portal reads; System deletes it.
+  // System / Light / Dark, in the same homeport_theme cookie the portal reads; System deletes it. The browser's
+  // <meta name="theme-color"> follows, as js/header.js does it: one tag for a choice, a light and a dark one for System.
+  function setThemeColor(choice) {
+    var colors = { light: '#ffffff', dark: '#0b1220' };
+    document.querySelectorAll('meta[name="theme-color"]').forEach(function (meta) {
+      meta.parentNode.removeChild(meta);
+    });
+    function add(content, media) {
+      var meta = document.createElement('meta');
+      meta.name = 'theme-color';
+      meta.content = content;
+      if (media) {
+        meta.media = media;
+      }
+      document.head.appendChild(meta);
+    }
+    if (choice === 'light' || choice === 'dark') {
+      add(colors[choice]);
+    } else {
+      add(colors.light, '(prefers-color-scheme: light)');
+      add(colors.dark, '(prefers-color-scheme: dark)');
+    }
+  }
+
   function setUpThemeSwitch() {
     if (!page) {
       return;
@@ -24,6 +47,7 @@
           page.removeAttribute('data-theme');
           document.cookie = 'homeport_theme=; path=/; max-age=0; samesite=lax' + secure;
         }
+        setThemeColor(choice);
 
         buttons.forEach(function (other) {
           other.setAttribute('aria-pressed', other === button ? 'true' : 'false');
