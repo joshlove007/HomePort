@@ -11,8 +11,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261218083344_AddSignInSecurity")]
-partial class _20261218083344_AddSignInSecurity
+[Migration("20261218084721_AddSignInSecurity")]
+partial class _20261218084721_AddSignInSecurity
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -466,6 +466,9 @@ partial class _20261218083344_AddSignInSecurity
                     .UseCollation("NOCASE");
 
                 b.Property<int>("GroupId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("IdentifiersTrusted")
                     .HasColumnType("INTEGER");
 
                 b.Property<string>("Image")
