@@ -173,6 +173,14 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 - **Add a personal page to the `/account` hub the same way**: `@attribute [AccountLink("Sessions", "Where you're
   signed in", Order = 20)]` on a `Components/Portal/` page (the user menu's "Account" entry opens the hub).
 - Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor.
+- The sign-in pages (`/signin` with its two-factor step, `/signin/continue`, `/sso/plex/continue`) use
+  `Components/Layout/SignInLayout.razor`: no header or menu, the brand above one card, a System / Light / Dark switch
+  (the same `homeport_theme` cookie), styles in `wwwroot/signin.css` and behavior in `wwwroot/signin.js`. The single sign-on
+  error page (`Auth/Oidc/OidcErrors.cs`) builds the same markup through `SignInChrome`. Each step has exactly one filled
+  (`hp-button`) action; everything else is outlined (`hp-signin-secondary`) or a link. Admins can upload a background
+  photo on `/admin/signin` (JPEG, PNG or WebP up to 8 MB, checked with `ImageCheck`); it's kept in
+  `<DataPath>/images/signin` under its content hash and served to everyone at `/signin/background/<hash>.<ext>`, cached
+  for a year (settings section `signin.background`: `file`, `dim`).
 - The tab shell is `Components/Portal/Home.razor` (`/`, `/tab/{name}` and `/#<name>`) in `PortalLayout`; the rules
   behind it (visibility, URL variables, icon references) live in `Tabs/`. `wwwroot/js/portal.js` switches panes
   without reloading iframes and stores the light/dark choice in the `homeport_theme` cookie. Tab icons are image URLs,
