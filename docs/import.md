@@ -421,14 +421,16 @@ a warning when secrets are skipped.
 HomePort has no `config.php`, but scripts that call Organizr's `/api/v2/config` routes keep working: they read and
 write through the same mapping as the importer (`SettingsMap`), in reverse. See [spec/api/settings.md](spec/api/settings.md).
 
-- `GET /api/v2/config` returns every key above (a mapped setting nobody saved reads as Organizr's default), the homepage
+- `GET /api/v2/config` returns every key above (a mapped setting nobody saved reads as what HomePort runs with: its
+  settings class's default where the section has one, for example `oidcLoginLayout` = `sso_first`, else Organizr's), the homepage
   widget keys, the unmapped bag, the secrets and Organizr's defaults for the keys `/api/v2/launch` reports. `authBackend`
   reads `ldap` while the `ldap` section is enabled, and `ldapType` comes from `directoryType`.
   `/config/{item}` and `/config/search/{term}` read the same.
 - **Every secret reads `***Secure***`** when one is stored and empty when not. Organizr returns its ciphertext and
   API tokens in clear; HomePort never sends a secret back (a deliberate divergence).
 - `PUT /api/v2/config` writes each key where the tables above say. `***Secure***` leaves a secret as it is and `""`
-  clears it, so a script can read the config and save it back. Password keys go to the secret store as sent; they are
+  clears it, so a script can read the config and save it back; a key sent back at the value it reads isn't written at all, so a
+  read-then-save changes nothing. Password keys go to the secret store as sent; they are
   never encrypted Organizr's way. Any other key goes to the unmapped bag, or to the secret store as `unmapped.<key>`
   (the whole value, as JSON when it's an object) when its name looks like a secret, when anything inside its value
   does, or when it's kept there already; it's never in both. A bag value with a secret-looking property inside reads

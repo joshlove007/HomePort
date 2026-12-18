@@ -352,33 +352,82 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
-    public async Task A_config_read_and_saved_back_changes_nothing()
+    public async Task A_config_read_and_saved_back_changes_nothing_on_a_fresh_install_or_a_configured_one()
     {
-        using var client = await SignedInAsync(GroupLevels.Admin);
-        await SetSecretAsync("homepage.plex.token", "synthetic-roundtrip-plex");
-        await SetSecretAsync(SettingsMap.UnmappedSecretName("sabnzbdToken"), "synthetic-roundtrip-sab");
-        await SetSecretAsync(SettingsMap.UnmappedSecretName("oldThing"), "synthetic-roundtrip-old");
-        (await PutAsync(client, "/api/v2/config", new { sonarrURL = "https://sonarr.example.test", title = "Round trip" })).AssertSuccess("Config items updated");
-        var secretsBefore = await _factory.QueryAsync(db => db.Secrets.OrderBy(s => s.Name).Select(s => s.Name).ToListAsync(Cancel));
-        var widgetsBefore = await _factory.QueryAsync(db => db.HomepageItems.CountAsync(Cancel));
-        using var read = await client.GetAsync(new Uri("/api/v2/config", UriKind.Relative), Cancel);
-        var before = JsonElement.Parse(await read.Content.ReadAsStringAsync(Cancel)).GetProperty("response").GetProperty("data").GetRawText();
+        using var factory = new HomePortFactory();
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+
+        await AssertSaveBackChangesNothingAsync(factory, client);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
+            await secrets.SetAsync("homepage.plex.token", "synthetic-roundtrip-plex", Cancel);
+            await secrets.SetAsync(SettingsMap.UnmappedSecretName("oldThing"), "synthetic-roundtrip-old", Cancel);
+            await scope.ServiceProvider.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(Cancel);
+            // Saved by HomePort's own pages: typed classes write every property, nulls included.
+            await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(SigninSettings.Section, new SigninSettings { Title = "Welcome", RememberMeDays = 14 }, Cancel);
+        }
+
+        (await PutAsync(client, "/api/v2/config", new
+        {
+            authBackend = "ldap",
+            authType = "both",
+            authBackendHost = "ldaps://dc1.example.test, ldaps://dc2.example.test",
+            ldapType = "2",
+            oidcGroupMappings = """{"family":4,"admins":"0"}""",
+            oidcEntraScopes = "openid,email",
+            homepagePlexEnabled = true,
+            homepageOrderplexrecent = 5,
+            sonarrURL = "https://sonarr.example.test",
+            sabnzbdToken = "synthetic-roundtrip-sab",
+            nested = JsonNode.Parse("""{"list":[1,2]}"""),
+            title = "Round trip",
+        })).AssertSuccess("Config items updated");
+
+        await AssertSaveBackChangesNothingAsync(factory, client);
+    }
+
+    /// <summary>GET then PUT of the very same body leaves every settings row, secret and widget row byte for byte as it was.</summary>
+    private static async Task AssertSaveBackChangesNothingAsync(HomePortFactory factory, HttpClient client)
+    {
+        Task<List<string>> SnapshotAsync() => factory.QueryAsync(async db =>
+        {
+            var settings = await db.Settings.AsNoTracking().OrderBy(s => s.Name).Select(s => s.Name + "=" + s.Json).ToListAsync(Cancel);
+            var secrets = await db.Secrets.AsNoTracking().OrderBy(s => s.Name).Select(s => s.Name + "=" + s.ProtectedValue).ToListAsync(Cancel);
+            var widgets = await db.HomepageItems.AsNoTracking().OrderBy(i => i.Id).Select(i => $"{i.Type}={i.Enabled},{i.RequiredGroupId},{i.Order}").ToListAsync(Cancel);
+            return (List<string>)[.. settings, .. secrets, .. widgets];
+        });
+        var audits = (await factory.AuditAsync("config.update")).Count;
+        var before = await SnapshotAsync();
+        var config = (await GetAsync(client, "/api/v2/config")).Data.GetRawText();
 
         var request = new HttpRequestMessage(HttpMethod.Put, new Uri("/api/v2/config", UriKind.Relative))
         {
-            Content = new StringContent(before, System.Text.Encoding.UTF8, "application/json"),
+            Content = new StringContent(config, System.Text.Encoding.UTF8, "application/json"),
         };
         (await SendAsync(client, request)).AssertSuccess("Config items updated");
 
-        Assert.Equal(before, (await GetAsync(client, "/api/v2/config")).Data.GetRawText());
-        Assert.Equal(secretsBefore, await _factory.QueryAsync(db => db.Secrets.OrderBy(s => s.Name).Select(s => s.Name).ToListAsync(Cancel)));
-        Assert.Equal("synthetic-roundtrip-plex", await SecretAsync("homepage.plex.token"));
-        Assert.Equal("synthetic-roundtrip-sab", await SecretAsync(SettingsMap.UnmappedSecretName("sabnzbdToken")));
-        Assert.Equal("synthetic-roundtrip-old", await SecretAsync(SettingsMap.UnmappedSecretName("oldThing")));
-        Assert.DoesNotContain(Masked, await SectionAsync(SettingsMap.UnmappedSection) ?? string.Empty, StringComparison.Ordinal);
-        Assert.Equal(widgetsBefore, await _factory.QueryAsync(db => db.HomepageItems.CountAsync(Cancel)));
+        Assert.Equal(before, await SnapshotAsync());
+        Assert.Equal(config, (await GetAsync(client, "/api/v2/config")).Data.GetRawText());
+        Assert.Equal(audits, (await factory.AuditAsync("config.update")).Count);
     }
 
+    [Fact]
+    public async Task Unsaved_settings_read_as_what_homeport_runs_with()
+    {
+        using var factory = new HomePortFactory();
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+
+        var config = (await GetAsync(client, "/api/v2/config")).Data;
+
+        // Typed settings classes win over Organizr's defaults where they differ.
+        Assert.Equal(new SigninSettings().Layout, config.GetProperty("oidcLoginLayout").GetString());
+        Assert.Equal(string.Empty, config.GetProperty("oidcEntraName").GetString());
+        Assert.Equal(string.Empty, config.GetProperty("oidcEntraScopes").GetString());
+        // Sections without a typed class yet keep Organizr's default.
+        Assert.True(config.GetProperty("unifiDisableCertCheck").GetBoolean());
+    }
     [Fact]
     public void Every_mapped_default_survives_a_round_trip_through_the_map()
     {

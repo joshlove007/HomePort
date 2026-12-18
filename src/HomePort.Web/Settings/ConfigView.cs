@@ -32,21 +32,14 @@ internal static class ConfigView
 
         foreach (var rule in SettingsMap.Settings)
         {
-            if (SectionOf(sections, rule.Section).TryGetPropertyValue(rule.Property, out var stored))
+            if (Effective(rule, SectionOf(sections, rule.Section)) is { } value)
             {
-                config[rule.Key] = SettingsMap.ToConfigValue(rule, stored);
-            }
-            else if (rule.Default is not null)
-            {
-                config[rule.Key] = SettingsMap.ToConfigValue(rule, null);
+                config[rule.Key] = SettingsMap.ToConfigValue(rule, value);
             }
         }
 
-        var ldap = SectionOf(sections, SettingsMap.LdapSection);
-        config[SettingsMap.AuthBackendKey] = SettingsMap.Scalar(ldap["enabled"]) is true
-            ? "ldap"
-            : SettingsMap.Scalar(unmapped[SettingsMap.AuthBackendKey]) as string ?? string.Empty;
-        config[SettingsMap.LdapTypeKey] = SettingsMap.LdapTypeFor(SettingsMap.Scalar(ldap["directoryType"]) as string);
+        config[SettingsMap.AuthBackendKey] = AuthBackend(SectionOf(sections, SettingsMap.LdapSection), unmapped);
+        config[SettingsMap.LdapTypeKey] = LdapType(SectionOf(sections, SettingsMap.LdapSection));
 
         await AddWidgetsAsync(db, config, cancellationToken);
         await AddSecretsAsync(db, config, cancellationToken);
@@ -54,6 +47,39 @@ internal static class ConfigView
         config[ConfigUpdate.HashKey] = SecretStore.Masked;
         return config;
     }
+
+    /// <summary>
+    /// What HomePort runs with for <paramref name="rule"/>, in stored form: the saved property, else the typed settings
+    /// class's default (<see cref="TypedDefaults"/>), else Organizr's default; null when there's none (the key is left out).
+    /// </summary>
+    internal static JsonNode? Effective(SettingRule rule, JsonObject section)
+    {
+        if (section.TryGetPropertyValue(rule.Property, out var stored))
+        {
+            return stored ?? JsonValue.Create(string.Empty);
+        }
+
+        return TypedDefaults.Property(rule.Section, rule.Property)
+            ?? (rule.Default is null ? null : SettingsMap.ToSetting(rule, rule.Default, out _));
+    }
+
+    /// <summary><c>authBackend</c>: <c>ldap</c> while the directory is on, else another backend kept in the unmapped bag, else empty.</summary>
+    internal static string AuthBackend(JsonObject ldap, JsonObject unmapped) =>
+        SettingsMap.Scalar(EffectiveProperty(ldap, SettingsMap.LdapSection, "enabled")) is true
+            ? "ldap"
+            : SettingsMap.Scalar(unmapped[SettingsMap.AuthBackendKey]) as string ?? string.Empty;
+
+    internal static string LdapType(JsonObject ldap) =>
+        SettingsMap.LdapTypeFor(SettingsMap.Scalar(EffectiveProperty(ldap, SettingsMap.LdapSection, "directoryType")) as string);
+
+    private static JsonNode? EffectiveProperty(JsonObject section, string sectionName, string property) =>
+        section.TryGetPropertyValue(property, out var stored) ? stored : TypedDefaults.Property(sectionName, property);
+
+    /// <summary>What an unknown key reads as: its bag value, else Organizr's default from <see cref="ConfigDefaults"/>; null when neither.</summary>
+    internal static JsonNode? Unmapped(string key, JsonObject unmapped) =>
+        unmapped.TryGetPropertyValue(key, out var value)
+            ? value
+            : ConfigDefaults.Values.TryGetValue(key, out var fallback) ? JsonSerializer.SerializeToNode(fallback) : null;
 
     /// <summary>The settings rows as JSON objects, by section name.</summary>
     internal static async Task<Dictionary<string, JsonObject>> ReadSectionsAsync(HomePortDb db, CancellationToken cancellationToken)

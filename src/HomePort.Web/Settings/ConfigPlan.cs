@@ -16,14 +16,17 @@ namespace HomePort.Web.Settings;
 internal sealed class ConfigPlan
 {
     private readonly List<(SettingRule Rule, JsonNode Value)> _settings = [];
-    private readonly List<(string Name, string Value)> _secrets = [];
+    private readonly List<(string Key, string Name, string Value)> _secrets = [];
     private readonly Dictionary<WidgetRule, WidgetChange> _widgets = [];
     private readonly Dictionary<string, JsonNode?> _unmapped = new(StringComparer.Ordinal);
     private string? _authBackend;
     private string? _ldapType;
     private string? _uuid;
 
-    /// <summary>The keys that change something, for the audit log (secrets sent back masked don't).</summary>
+    /// <summary>
+    /// The keys whose value <see cref="ApplyAsync"/> actually changed, for the audit log. A key sent back as it reads
+    /// (a secret masked, a setting at its current value) changes nothing and isn't written at all.
+    /// </summary>
     public List<string> Changed { get; } = [];
 
     public AdminError? Add(string key, JsonNode? value)
@@ -60,14 +63,12 @@ internal sealed class ConfigPlan
         if (key == SettingsMap.AuthBackendKey)
         {
             _authBackend = ConfigUpdate.Text(value).Trim();
-            Changed.Add(key);
             return null;
         }
 
         if (key == SettingsMap.LdapTypeKey)
         {
             _ldapType = ConfigUpdate.Text(value).Trim();
-            Changed.Add(key);
             return SettingsMap.DirectoryTypes.Any(t => t.LdapType == _ldapType) ? null : AdminError.Invalid(key);
         }
 
@@ -80,7 +81,6 @@ internal sealed class ConfigPlan
         if (ConfigUpdate.Text(value) != SecretStore.Masked)
         {
             _unmapped[key] = value?.DeepClone();
-            Changed.Add(key);
         }
 
         return null;
@@ -100,8 +100,7 @@ internal sealed class ConfigPlan
             return AdminError.Invalid(key);
         }
 
-        _secrets.Add((name, text));
-        Changed.Add(key);
+        _secrets.Add((key, name, text));
         return null;
     }
 
@@ -124,7 +123,6 @@ internal sealed class ConfigPlan
         }
 
         _settings.Add((rule, setting));
-        Changed.Add(rule.Key);
         return null;
     }
 
@@ -135,7 +133,7 @@ internal sealed class ConfigPlan
             _widgets[widget] = change = new WidgetChange();
         }
 
-        Changed.Add(key);
+        change.Keys.Add(key);
         if (key == widget.EnabledKey)
         {
             var flag = SettingsMap.ToSetting(new SettingRule(string.Empty, string.Empty, key, ValueKind.Flag, false), ConfigUpdate.Raw(value), out var valid);
@@ -220,7 +218,10 @@ internal sealed class ConfigPlan
         return value.DeepClone();
     }
 
-    /// <summary>Writes the planned changes (inside the caller's transaction). Returns an error when the uuid was changed.</summary>
+    /// <summary>
+    /// Writes the planned changes that differ from what HomePort runs with now (inside the caller's transaction), so a
+    /// row or secret is only rewritten when its value really changes. Returns an error when the uuid was changed.
+    /// </summary>
     public async Task<AdminError?> ApplyAsync(HomePortDb db, SecretStore secrets, DateTime now, CancellationToken cancellationToken)
     {
         var rows = await db.Settings.ToDictionaryAsync(row => row.Name, StringComparer.Ordinal, cancellationToken);
@@ -234,8 +235,7 @@ internal sealed class ConfigPlan
             return new AdminError(StatusCodes.Status422UnprocessableEntity, $"{ConfigUpdate.UuidKey} can't be changed");
         }
 
-        var ldapChanged = _authBackend is not null || _ldapType is not null || _settings.Any(s => s.Rule.Section == SettingsMap.LdapSection);
-        var oldIssuer = ldapChanged ? Issuer(Section(SettingsMap.LdapSection)) : null;
+        var oldIssuer = Issuer(Section(SettingsMap.LdapSection));
         var touched = new HashSet<string>(StringComparer.Ordinal);
         JsonObject Change(string name)
         {
@@ -243,51 +243,74 @@ internal sealed class ConfigPlan
             return Section(name);
         }
 
+        void Set(string section, string property, JsonNode value)
+        {
+            if (!Same(Section(section)[property], value))
+            {
+                Change(section)[property] = value;
+            }
+        }
+
         foreach (var (rule, value) in _settings)
         {
-            Change(rule.Section)[rule.Property] = value;
+            // Compared as the config reads, so null and "" (or 7 and "7") count as the same value.
+            var current = ConfigView.Effective(rule, Section(rule.Section));
+            if (current is null || !Same(SettingsMap.ToConfigValue(rule, current), SettingsMap.ToConfigValue(rule, value)))
+            {
+                Change(rule.Section)[rule.Property] = value;
+                Changed.Add(rule.Key);
+            }
         }
 
-        if (_authBackend is { } backend)
+        if (_authBackend is { } backend && backend != ConfigView.AuthBackend(Section(SettingsMap.LdapSection), Section(SettingsMap.UnmappedSection)))
         {
-            Change(SettingsMap.LdapSection)["enabled"] = backend == "ldap";
-            var bag = Change(SettingsMap.UnmappedSection);
+            Set(SettingsMap.LdapSection, "enabled", backend == "ldap");
             if (backend is "ldap" or "")
             {
-                bag.Remove(SettingsMap.AuthBackendKey);
-            }
-            else
-            {
-                // Another backend (Plex, Jellyfin, ...) isn't supported; kept like the importer keeps it.
-                bag[SettingsMap.AuthBackendKey] = backend;
-            }
-        }
-
-        if (_ldapType is not null)
-        {
-            Change(SettingsMap.LdapSection)["directoryType"] = SettingsMap.DirectoryTypeFor(_ldapType);
-        }
-
-        // An unknown key goes to the secret store when its name or anything inside it looks secret, or when it's kept
-        // there already (so a saved-back ***Secure*** never lands in the bag); never in both places.
-        var unmappedNames = _unmapped.Keys.Select(SettingsMap.UnmappedSecretName).ToList();
-        var storedSecrets = (await db.Secrets.Where(s => unmappedNames.Contains(s.Name)).Select(s => s.Name).ToListAsync(cancellationToken))
-            .ToHashSet(StringComparer.Ordinal);
-        var unmappedSecrets = new List<(string Name, string Value)>();
-        foreach (var (key, value) in _unmapped)
-        {
-            var name = SettingsMap.UnmappedSecretName(key);
-            if (SettingsMap.IsSecretKey(key) || SettingsMap.ContainsSecret(value) || storedSecrets.Contains(name))
-            {
-                unmappedSecrets.Add((name, ConfigUpdate.Text(value)));
-                if (Section(SettingsMap.UnmappedSection).ContainsKey(key))
+                if (Section(SettingsMap.UnmappedSection).ContainsKey(SettingsMap.AuthBackendKey))
                 {
-                    Change(SettingsMap.UnmappedSection).Remove(key);
+                    Change(SettingsMap.UnmappedSection).Remove(SettingsMap.AuthBackendKey);
                 }
             }
             else
             {
-                Change(SettingsMap.UnmappedSection)[key] = Unmapped(key, value);
+                // Another backend (Plex, Jellyfin, ...) isn't supported; kept like the importer keeps it.
+                Change(SettingsMap.UnmappedSection)[SettingsMap.AuthBackendKey] = backend;
+            }
+
+            Changed.Add(SettingsMap.AuthBackendKey);
+        }
+
+        if (_ldapType is not null && _ldapType != ConfigView.LdapType(Section(SettingsMap.LdapSection)))
+        {
+            Set(SettingsMap.LdapSection, "directoryType", SettingsMap.DirectoryTypeFor(_ldapType));
+            Changed.Add(SettingsMap.LdapTypeKey);
+        }
+
+        var secretNames = _secrets.Select(s => s.Name).Concat(_unmapped.Keys.Select(SettingsMap.UnmappedSecretName)).ToList();
+        var storedSecrets = (await db.Secrets.Where(s => secretNames.Contains(s.Name)).Select(s => s.Name).ToListAsync(cancellationToken))
+            .ToHashSet(StringComparer.Ordinal);
+        var secretChanges = _secrets.ToList();
+
+        // An unknown key goes to the secret store when its name or anything inside it looks secret, or when it's kept
+        // there already (so a saved-back ***Secure*** never lands in the bag); never in both places.
+        foreach (var (key, value) in _unmapped)
+        {
+            var name = SettingsMap.UnmappedSecretName(key);
+            var bag = Section(SettingsMap.UnmappedSection);
+            if (SettingsMap.IsSecretKey(key) || SettingsMap.ContainsSecret(value) || storedSecrets.Contains(name))
+            {
+                secretChanges.Add((key, name, ConfigUpdate.Text(value)));
+                if (bag.ContainsKey(key))
+                {
+                    Change(SettingsMap.UnmappedSection).Remove(key);
+                    Changed.Add(key);
+                }
+            }
+            else if (Unmapped(key, value) is var normalised && !Same(ConfigView.Unmapped(key, bag), normalised))
+            {
+                Change(SettingsMap.UnmappedSection)[key] = normalised;
+                Changed.Add(key);
             }
         }
 
@@ -306,13 +329,18 @@ internal sealed class ConfigPlan
         }
 
         await db.SaveChangesAsync(cancellationToken);
-        foreach (var (name, value) in _secrets.Concat(unmappedSecrets))
+        foreach (var (key, name, value) in secretChanges)
         {
-            await secrets.ApplyAsync(name, value, cancellationToken);
+            // Clearing a secret that isn't there changes nothing.
+            if (value.Length > 0 || storedSecrets.Contains(name))
+            {
+                await secrets.ApplyAsync(name, value, cancellationToken);
+                Changed.Add(key);
+            }
         }
 
         await ApplyWidgetsAsync(db, cancellationToken);
-        if (oldIssuer is not null)
+        if (touched.Contains(SettingsMap.LdapSection))
         {
             // As on the sign-in settings page: an Admin pointing HomePort at the directory under a new address moves its links.
             await DirectoryLinks.MoveToIssuerAsync(db, oldIssuer, Issuer(Section(SettingsMap.LdapSection)), now, cancellationToken);
@@ -320,6 +348,8 @@ internal sealed class ConfigPlan
 
         return null;
     }
+
+    private static bool Same(JsonNode? a, JsonNode? b) => a is not null && b is not null && a.ToJsonString() == b.ToJsonString();
 
     private async Task ApplyWidgetsAsync(HomePortDb db, CancellationToken cancellationToken)
     {
@@ -331,27 +361,26 @@ internal sealed class ConfigPlan
         var items = await db.HomepageItems.OrderBy(i => i.Id).ToListAsync(cancellationToken);
         foreach (var (widget, change) in _widgets)
         {
-            var item = items.Find(i => i.Type == widget.Type);
             var defaultOrder = widget.OrderKeys.Min(k => k.Default);
+            var item = items.Find(i => i.Type == widget.Type);
+            // Without a row a widget reads as off, group 1 and its default position (ConfigView).
+            var enabled = change.Enabled ?? item?.Enabled ?? false;
+            var groupId = change.GroupId ?? item?.RequiredGroupId ?? GroupLevels.CoAdmin;
+            var order = change.Order ?? item?.Order ?? defaultOrder;
+            if ((item?.Enabled ?? false) == enabled && (item?.RequiredGroupId ?? GroupLevels.CoAdmin) == groupId && (item?.Order ?? defaultOrder) == order)
+            {
+                continue;
+            }
+
             if (item is null)
             {
-                // A saved-back config sends every widget's defaults; only make a row when something differs.
-                var unchanged = change.Enabled != true &&
-                                (change.GroupId ?? GroupLevels.CoAdmin) == GroupLevels.CoAdmin &&
-                                (change.Order ?? defaultOrder) == defaultOrder;
-                if (unchanged)
-                {
-                    continue;
-                }
-
-                item = new HomepageItem { Type = widget.Type, RequiredGroupId = GroupLevels.CoAdmin, Order = defaultOrder };
+                item = new HomepageItem { Type = widget.Type };
                 db.HomepageItems.Add(item);
                 items.Add(item);
             }
 
-            item.Enabled = change.Enabled ?? item.Enabled;
-            item.RequiredGroupId = change.GroupId ?? item.RequiredGroupId;
-            item.Order = change.Order ?? item.Order;
+            (item.Enabled, item.RequiredGroupId, item.Order) = (enabled, groupId, order);
+            Changed.AddRange(change.Keys);
         }
 
         await db.SaveChangesAsync(cancellationToken);
@@ -367,5 +396,7 @@ internal sealed class ConfigPlan
         public int? GroupId { get; set; }
 
         public int? Order { get; set; }
+
+        public List<string> Keys { get; } = [];
     }
 }
