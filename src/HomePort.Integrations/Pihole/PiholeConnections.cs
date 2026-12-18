@@ -147,8 +147,20 @@ public sealed class PiholeConnections(TimeProvider time)
 
             if (summary.Status == HttpStatusCode.Unauthorized)
             {
-                // Without a password: this Pi-hole has one. With one: it took the password but not the session.
-                entry.Sid = null;
+                // Without a password: this Pi-hole has one. With one: it just took the password but not the session it
+                // gave out. End that session there (or it holds one of Pi-hole's few seats until it expires) and pause
+                // like after a refused sign-in, so refreshes don't sign in again and again.
+                if (entry.Sid is { } issued)
+                {
+                    entry.Sid = null;
+                    await LogoutAsync(client, issued);
+                }
+
+                if (password is not null)
+                {
+                    entry.RefusedUntil = time.GetUtcNow() + RefusedLoginPause;
+                }
+
                 return new PiholeResult(PiholeOutcome.CredentialsRejected);
             }
 
@@ -204,7 +216,7 @@ public sealed class PiholeConnections(TimeProvider time)
         return null;
     }
 
-    /// <summary>Best effort: a Pi-hole that doesn't answer keeps the session until it expires there.</summary>
+    /// <summary>Ends the sessions of dropped entries, each at the address it was opened at.</summary>
     private static async Task LogoutAsync(Func<IntegrationServer, PiholeClient> clients, IReadOnlyList<Entry> dropped)
     {
         foreach (var entry in dropped)
@@ -215,15 +227,21 @@ public sealed class PiholeConnections(TimeProvider time)
             }
 
             entry.Sid = null;
-            using var timeout = new CancellationTokenSource(LogoutTimeout);
-            try
-            {
-                await clients(entry.Server).LogoutAsync(sid, timeout.Token);
-            }
-            catch (Exception exception) when (exception is not OutOfMemoryException)
-            {
-                // Nothing to do about it; the session expires on the Pi-hole.
-            }
+            await LogoutAsync(clients(entry.Server), sid);
+        }
+    }
+
+    /// <summary>Best effort, within <see cref="LogoutTimeout"/>: a Pi-hole that doesn't answer keeps the session until it expires there.</summary>
+    private static async Task LogoutAsync(PiholeClient client, string sid)
+    {
+        using var timeout = new CancellationTokenSource(LogoutTimeout);
+        try
+        {
+            await client.LogoutAsync(sid, timeout.Token);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // Nothing to do about it; the session expires on the Pi-hole.
         }
     }
 

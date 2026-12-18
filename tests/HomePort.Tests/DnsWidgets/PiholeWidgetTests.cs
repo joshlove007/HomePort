@@ -310,6 +310,38 @@ public sealed class PiholeWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task A_session_pi_hole_refuses_right_after_sign_in_is_logged_out_and_not_signed_in_again_at_once()
+    {
+        var clock = new ManualClock(DateTimeOffset.UnixEpoch);
+        var (connections, clients, server) = Direct(clock);
+        _pihole.RejectSessions = true;
+
+        Assert.Equal(PiholeOutcome.CredentialsRejected, (await connections.GetStatsAsync(clients, server, FakePihole.Password, false, false, Cancel)).Outcome);
+        Assert.Equal((1, 1, 0), (_pihole.Logins, _pihole.Logouts, _pihole.OpenSessions));
+
+        // Past the cached answer but within the pause: no new sign-in, so no new seat.
+        clock.Advance(PiholeConnections.ResultLifetime);
+        Assert.Equal(PiholeOutcome.CredentialsRejected, (await connections.GetStatsAsync(clients, server, FakePihole.Password, false, false, Cancel)).Outcome);
+        Assert.Equal(1, _pihole.Logins);
+
+        // A connection test signs in on its own and ends that session too.
+        Assert.Equal(PiholeOutcome.CredentialsRejected, (await connections.GetStatsAsync(clients, server, FakePihole.Password, false, true, Cancel)).Outcome);
+        Assert.Equal((2, 2, 0), (_pihole.Logins, _pihole.Logouts, _pihole.OpenSessions));
+
+        // A reused session that stops working: the second sign-in's session is ended as well.
+        _pihole.RejectSessions = false;
+        clock.Advance(PiholeConnections.RefusedLoginPause);
+        Assert.Equal(PiholeOutcome.Ok, (await connections.GetStatsAsync(clients, server, FakePihole.Password, false, false, Cancel)).Outcome);
+        _pihole.RejectSessions = true;
+        clock.Advance(PiholeConnections.ResultLifetime);
+        Assert.Equal(PiholeOutcome.CredentialsRejected, (await connections.GetStatsAsync(clients, server, FakePihole.Password, false, false, Cancel)).Outcome);
+        Assert.Equal((4, 3), (_pihole.Logins, _pihole.Logouts));
+        clock.Advance(PiholeConnections.ResultLifetime);
+        await connections.GetStatsAsync(clients, server, FakePihole.Password, false, false, Cancel);
+        Assert.Equal(4, _pihole.Logins);
+    }
+
+    [Fact]
     public async Task A_connection_test_signs_in_on_its_own_and_logs_out_again()
     {
         var (connections, clients, server) = Direct(new ManualClock(DateTimeOffset.UnixEpoch));

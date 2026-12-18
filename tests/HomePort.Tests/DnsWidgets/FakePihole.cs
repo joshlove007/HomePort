@@ -49,6 +49,9 @@ internal sealed class FakePihole : HttpMessageHandler
     /// <summary>The summary body never finishes arriving.</summary>
     public bool StallSummary { get; set; }
 
+    /// <summary>Sign-ins work, but every other call is refused with 401 as if the session weren't valid.</summary>
+    public bool RejectSessions { get; set; }
+
     public void ExpireSessions() => _sessions.Clear();
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -66,7 +69,7 @@ internal sealed class FakePihole : HttpMessageHandler
             return request.Method == HttpMethod.Post ? await LoginAsync(request, host, cancellationToken) : Logout(request);
         }
 
-        if (!Open.Contains(host) && !HasSession(request, host))
+        if (RejectSessions || (!Open.Contains(host) && !HasSession(request, host)))
         {
             return Json(HttpStatusCode.Unauthorized, """{"error":{"key":"unauthorized","message":"Unauthorized","hint":null},"took":0.001}""");
         }
