@@ -99,7 +99,7 @@ public sealed class UserSignInsTests : IDisposable
         UserSignIns.Removal? removal = null;
         Assert.Null(await AdminPage.RunAsCallerAsync(Scopes, caller, TimeProvider.System, async (services, current) =>
         {
-            (removal, var error) = await UserSignIns.RemoveLinksAsync(services, current, other.Id, null, Ct);
+            (removal, var error) = await UserSignIns.RemoveLinksAsync(services, current, other.Id, null, SecretFiles.None, Ct);
             return error;
         }));
         Assert.Equal(new UserSignIns.Removal(1, CanStillSignIn: false), removal);
@@ -118,7 +118,7 @@ public sealed class UserSignInsTests : IDisposable
         UserSignIns.Removal? removal = null;
         Assert.Null(await AdminPage.RunAsCallerAsync(Scopes, admin, TimeProvider.System, async (services, current) =>
         {
-            (removal, var error) = await UserSignIns.RemoveLinksAsync(services, current, bob.Id, null, Ct);
+            (removal, var error) = await UserSignIns.RemoveLinksAsync(services, current, bob.Id, null, SecretFiles.None, Ct);
             return error;
         }));
 
@@ -153,7 +153,7 @@ public sealed class UserSignInsTests : IDisposable
     ];
 
     private static Func<IServiceProvider, CurrentUser, Task<AdminError?>> RemoveSso(int userId) =>
-        async (services, caller) => (await UserSignIns.RemoveLinksAsync(services, caller, userId, null, Ct)).Error;
+        async (services, caller) => (await UserSignIns.RemoveLinksAsync(services, caller, userId, null, SecretFiles.None, Ct)).Error;
 
     private IServiceScopeFactory Scopes => _factory.Services.GetRequiredService<IServiceScopeFactory>();
 

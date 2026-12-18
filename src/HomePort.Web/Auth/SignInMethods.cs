@@ -16,10 +16,12 @@ internal static class SignInMethods
 {
     /// <summary>
     /// True when <paramref name="user"/> could still sign in without the links in <paramref name="withoutLinkIds"/>. Uses
-    /// the database, settings and discovery cache of <paramref name="services"/> (one scope); never goes to the network,
-    /// so call <see cref="LoadDiscoveryAsync"/> first.
+    /// the database, settings and discovery cache of <paramref name="services"/> (one scope) and the client secret files
+    /// <paramref name="files"/> holds; never goes to the network or reads a file, so it may run inside a write transaction.
+    /// Call <see cref="PrepareAsync"/> first.
     /// </summary>
-    public static async Task<bool> HasAnyAsync(IServiceProvider services, User user, IReadOnlyCollection<int> withoutLinkIds, CancellationToken cancellationToken)
+    public static async Task<bool> HasAnyAsync(
+        IServiceProvider services, User user, IReadOnlyCollection<int> withoutLinkIds, SecretFiles files, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var settings = services.GetRequiredService<SettingsStore>();
@@ -33,7 +35,7 @@ internal static class SignInMethods
         var secrets = services.GetRequiredService<SecretStore>();
         foreach (var link in links.Where(l => ExternalLoginKinds.IsSso(l.Provider)))
         {
-            if (await SsoLinkWorksAsync(oidc, cache, certificates, secrets, link, cancellationToken))
+            if (await SsoLinkWorksAsync(oidc, cache, certificates, secrets, files, link, cancellationToken))
             {
                 return true;
             }
@@ -80,20 +82,35 @@ internal static class SignInMethods
     }
 
     /// <summary>
-    /// Reads every usable provider's discovery document into sign-in's cache (a cached one is reused), so that
-    /// <see cref="HasAnyAsync"/> right after can tell which links work. A provider that can't be read is skipped: sign-in
-    /// couldn't use it either, so its links don't count. May wait on the network, so call it before a write transaction.
+    /// What <see cref="HasAnyAsync"/> needs from outside the database, read before a write transaction (both may wait):
+    /// every usable provider's discovery document, into sign-in's cache (a cached one is reused), and whether each
+    /// usable provider's client secret file can be read. A provider whose document can't be read is skipped: sign-in
+    /// couldn't use it either, so its links don't count.
     /// </summary>
-    public static async Task LoadDiscoveryAsync(IServiceScopeFactory scopes, CancellationToken cancellationToken)
+    public static async Task<SecretFiles> PrepareAsync(IServiceScopeFactory scopes, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
-        var oidc = scope.ServiceProvider.GetService<OidcHttp>();
-        if (oidc is null)
+        var config = await OidcConfig.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), cancellationToken);
+        var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
+        var files = new Dictionary<string, SecretFiles.Read>(StringComparer.Ordinal);
+        foreach (var (preset, provider) in config.UsableProviders())
         {
-            return;
+            if (SecretFileReference(provider) is { } reference)
+            {
+                files[preset.Id] = new(reference, await secrets.ResolveAsync(OidcProviderSettings.SecretName(preset.Id), reference, cancellationToken) is { Length: > 0 });
+            }
         }
 
-        var config = await OidcConfig.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), cancellationToken);
+        if (scope.ServiceProvider.GetService<OidcHttp>() is { } oidc)
+        {
+            await LoadDiscoveryAsync(oidc, config, cancellationToken);
+        }
+
+        return new SecretFiles(files);
+    }
+
+    private static async Task LoadDiscoveryAsync(OidcHttp oidc, OidcConfig config, CancellationToken cancellationToken)
+    {
         await Task.WhenAll(config.UsableProviders()
             .Where(p => !string.IsNullOrWhiteSpace(p.Settings.ClientId))
             .Select(p => p.Preset.DiscoveryUrlFor(p.Settings))
@@ -122,7 +139,7 @@ internal static class SignInMethods
     /// cached document the issuer isn't known, so the link doesn't count.
     /// </summary>
     private static async Task<bool> SsoLinkWorksAsync(
-        OidcConfig oidc, IMemoryCache? cache, EntraCertificate? certificates, SecretStore secrets, ExternalLogin link, CancellationToken cancellationToken)
+        OidcConfig oidc, IMemoryCache? cache, EntraCertificate? certificates, SecretStore secrets, SecretFiles files, ExternalLogin link, CancellationToken cancellationToken)
     {
         if (!oidc.IsUsable(link.Provider) || OidcPresets.Find(link.Provider) is not { } preset)
         {
@@ -153,7 +170,29 @@ internal static class SignInMethods
             return true;
         }
 
-        var fileReference = string.IsNullOrWhiteSpace(provider.ClientSecretFile) ? null : provider.ClientSecretFile.Trim();
-        return await secrets.ResolveAsync(OidcProviderSettings.SecretName(preset.Id), fileReference, cancellationToken) is { Length: > 0 };
+        // The file as read before the transaction, and only while the settings still name that same file.
+        return SecretFileReference(provider) is { } reference
+            ? files.IsReadable(preset.Id, reference)
+            : await secrets.GetAsync(OidcProviderSettings.SecretName(preset.Id), cancellationToken) is { Length: > 0 };
     }
+
+    /// <summary>The <c>file:</c> reference sign-in reads the client secret from (<see cref="SecretStore.ResolveAsync"/>), or null.</summary>
+    private static string? SecretFileReference(OidcProviderSettings provider) =>
+        provider.ClientSecretFile.Trim() is { Length: > 0 } reference && reference.StartsWith(SecretStore.FileReferencePrefix, StringComparison.Ordinal)
+            ? reference
+            : null;
+}
+
+/// <summary>
+/// Whether each provider's client secret file could be read when <see cref="SignInMethods.PrepareAsync"/> looked, keyed by
+/// provider id and the reference it read. <see cref="None"/> counts no file-backed secret.
+/// </summary>
+internal sealed class SecretFiles(IReadOnlyDictionary<string, SecretFiles.Read> reads)
+{
+    public static SecretFiles None { get; } = new(new Dictionary<string, Read>());
+
+    internal sealed record Read(string Reference, bool Readable);
+
+    public bool IsReadable(string providerId, string reference) =>
+        reads.TryGetValue(providerId, out var read) && read.Reference == reference && read.Readable;
 }

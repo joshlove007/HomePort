@@ -388,11 +388,11 @@
             return;
         }
 
-        // No discovery read needed: every single sign-on link goes, so only the password and directory are left to count.
+        // No discovery or secret file read needed: every single sign-on link goes, so only the password and directory are left to count.
         UserSignIns.Removal? removal = null;
         var error = await ChangeInScopeAsync(async (services, caller) =>
         {
-            (removal, var refused) = await UserSignIns.RemoveLinksAsync(services, caller, user.Id, null, CancellationToken.None);
+            (removal, var refused) = await UserSignIns.RemoveLinksAsync(services, caller, user.Id, null, SecretFiles.None, CancellationToken.None);
             return refused;
         }, $"Removed {user.Username}'s single sign-on links");
         if (error is null && removal is { CanStillSignIn: false })

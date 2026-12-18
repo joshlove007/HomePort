@@ -106,12 +106,12 @@ internal static class OidcAdminActions
     /// <summary>
     /// Removes a single sign-on link. Anyone may remove their own, but not their last way to sign in; only Admins
     /// someone else's. Directory and import records stay. The account's username and email stop counting for automatic
-    /// linking. The providers' discovery documents are read (or taken from the cache) before the write transaction, so
-    /// the last-way check knows which other links work.
+    /// linking. The providers' discovery documents and client secret files are read (or taken from the cache) before the
+    /// write transaction, so the last-way check knows which other links work.
     /// </summary>
     public static async Task<string?> RemoveLinkAsync(IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken)
     {
-        await SignInMethods.LoadDiscoveryAsync(scopes, cancellationToken);
+        var files = await SignInMethods.PrepareAsync(scopes, cancellationToken);
         return await InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
         {
             if (await CurrentGroupAsync(db, caller, Now(services), cancellationToken) is not { } group)
@@ -136,7 +136,7 @@ internal static class OidcAdminActions
             }
 
             if (link.UserId == caller.Id &&
-                !await SignInMethods.HasAnyAsync(services, link.User!, [link.Id], cancellationToken))
+                !await SignInMethods.HasAnyAsync(services, link.User!, [link.Id], files, cancellationToken))
             {
                 return LastSignInMethod;
             }

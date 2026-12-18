@@ -45,16 +45,16 @@ internal static class AdminCommands
     /// <summary>Runs <paramref name="command"/>, prints what happened and returns the exit code (0 done, 1 refused).</summary>
     public static async Task<int> RunAsync(Command command, IServiceProvider services, TextReader input, TextWriter output)
     {
-        // Whether a single sign-on link still gets someone in depends on the provider's discovery document; read it the
-        // way sign-in does first (this is a separate process with its own cache).
-        if (command.Name is "list-admins" or "unlink")
-        {
-            await SignInMethods.LoadDiscoveryAsync(services.GetRequiredService<IServiceScopeFactory>(), CancellationToken.None);
-        }
+        // Whether a single sign-on link still gets someone in depends on the provider's discovery document and client
+        // secret file; read them the way sign-in does first (this is a separate process with its own cache), before any
+        // write transaction.
+        var files = command.Name is "list-admins" or "unlink"
+            ? await SignInMethods.PrepareAsync(services.GetRequiredService<IServiceScopeFactory>(), CancellationToken.None)
+            : SecretFiles.None;
 
         if (command.Name == "list-admins")
         {
-            await ListAdminsAsync(services, output);
+            await ListAdminsAsync(services, files, output);
             return 0;
         }
 
@@ -100,7 +100,7 @@ internal static class AdminCommands
                         $"Two-factor sign-in is off for {user.Username}. They sign in with their password alone until they set it up again."),
                     "link-ldap" => await LinkDirectoryAsync(scope, user),
                     "link-oidc" => await LinkOidcAsync(scope, db, user, command, issuer!),
-                    _ => await UnlinkAsync(scope, user, command),
+                    _ => await UnlinkAsync(scope, user, command, files),
                 };
             return outcome.Error;
         }, CancellationToken.None));
@@ -114,7 +114,7 @@ internal static class AdminCommands
         return 0;
     }
 
-    private static async Task ListAdminsAsync(IServiceProvider services, TextWriter output)
+    private static async Task ListAdminsAsync(IServiceProvider services, SecretFiles files, TextWriter output)
     {
         var lines = await InScopeAsync(services, async (scope, db) =>
         {
@@ -133,7 +133,7 @@ internal static class AdminCommands
             var usable = 0;
             foreach (var admin in admins)
             {
-                var canSignIn = !admin.Disabled && !admin.Locked && await SignInMethods.HasAnyAsync(scope, admin, [], CancellationToken.None);
+                var canSignIn = !admin.Disabled && !admin.Locked && await SignInMethods.HasAnyAsync(scope, admin, [], files, CancellationToken.None);
                 usable += canSignIn && admin.GroupId == GroupLevels.Admin ? 1 : 0;
                 var own = links.Where(l => l.UserId == admin.Id && l.Provider != HomePort.Import.OrganizrImport.ImportProvenanceProvider).Select(l => l.Provider).Order(StringComparer.Ordinal).ToList();
                 var flags = string.Concat(admin.Disabled ? ", disabled" : string.Empty, admin.Locked ? ", locked" : string.Empty);
@@ -397,9 +397,9 @@ internal static class AdminCommands
         return new Outcome(message + BlockedNote(user));
     }
 
-    private static async Task<Outcome> UnlinkAsync(IServiceProvider scope, User user, Command command)
+    private static async Task<Outcome> UnlinkAsync(IServiceProvider scope, User user, Command command, SecretFiles files)
     {
-        var (removal, refused) = await UserSignIns.RemoveLinksAsync(scope, Caller, user.Id, command.Provider, CancellationToken.None);
+        var (removal, refused) = await UserSignIns.RemoveLinksAsync(scope, Caller, user.Id, command.Provider, files, CancellationToken.None);
         if (refused is not null)
         {
             return Outcome.Refused(refused.Message);
