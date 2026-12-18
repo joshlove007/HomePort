@@ -35,6 +35,9 @@ public sealed record HeaderModel
     /// <summary>A word after the brand name, such as "Admin".</summary>
     public string? Tag { get; init; }
 
+    /// <summary>The "Search" pill (wide screens) that opens the quick switcher, <c>#hp-palette</c>, which the page renders.</summary>
+    public bool ShowSearch { get; init; }
+
     /// <summary>
     /// Reload and open-in-a-new-window buttons for the open iframe tab. Rendered when true, shown while
     /// <see cref="FrameUrl"/> is set; portal.js keeps them current as tabs change (<c>hp:tabshown</c>).

@@ -217,6 +217,10 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   portal's origin, render `data-frame-hint="blocked"` on that tab's `section.hp-pane` in `Home.razor`: `portal.js`
   then shows the failure panel straight away instead of loading the app (Try again still loads it). The panel's Edit
   tab link is `/admin/tabs?edit=<tab id>` (`FramePaneStatus.EditHref`); the tabs page should open that tab's editor.
+- **Quick switcher.** Ctrl+K / Cmd+K, `/` (when not typing) or the header's Search pill (wide screens) opens
+  `Components/Portal/QuickSwitcher.razor` (`js/palette.js`): every tab the caller can see and, for Co-Admin and up, the
+  admin pages from `AdminNav` (`QuickSwitcherEntries.For`). Rows are links; tab rows carry `data-hp-tab`, so Enter
+  opens them the way the sidebar does. Portal pages only for now; the admin layout could render the same markup.
 - **Remembered categories.** The sidebar's open and closed categories are kept in `localStorage` under
   `homeport.menu.<hash>` (`data-hp-store` on `#hp-sidebar`: the first 16 hex digits of SHA-256 of
   `homeport-menu:<user id>`, `guest` for guests), by category name. Only what people click counts, so the admin's
@@ -232,7 +236,7 @@ exactly) so moving between the portal and admin feels like one app.
 | --- | --- |
 | Height | 64px (`--hp-header-height`; MudBlazor `AppbarHeight`). |
 | Colours | Light: `--hp-surface` (#ffffff) background, `--hp-text` (#0f172a) text, 1px `--hp-border` (#e2e8f0) bottom divider. Dark: #0b1220 background, #e2e8f0 text, 1px #1e293b divider. Tokens `--hp-header-bg`, `--hp-header-text`, `--hp-header-border`. |
-| Order | `[menu, narrow screens with a sidebar only] [apps 9-dot] [logo 32px + "HomePort" (+ open tab name on narrow screens)] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [admin gear, Co-Admin and up] [avatar menu]`. Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. |
+| Order | `[menu, narrow screens with a sidebar only] [apps 9-dot] [logo 32px + "HomePort" (+ open tab name on narrow screens)] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [Search pill, wide screens, when the page has a quick switcher] [admin gear, Co-Admin and up] [avatar menu]`. Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. |
 | Brand | `a.hp-brand` to `/`: `homeport-logo.svg` at 32x32, then `span.hp-brand-name` "HomePort" (Inter 700, 1.25rem), optional `span.hp-brand-tag` (e.g. "Admin"). |
 | Icon buttons | `.hp-icon-button`: 40px circle, Material icon at 24px (`currentColor`), hover and open state `--hp-hover`, focus ring 2px `--hp-focus`, `aria-label` and `title` on each. |
 | Account menu | `details.hp-usermenu[data-hp-popup]`, avatar 32px; panel `.hp-usermenu-panel` (240px, radius 12px, `--hp-shadow`): name, Account, Admin, speed test, Theme, Sign out. |

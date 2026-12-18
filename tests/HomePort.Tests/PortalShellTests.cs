@@ -226,6 +226,55 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Quick_switcher_lists_only_visible_tabs_and_admin_pages_only_for_co_admins()
+    {
+        await _factory.UpdateAsync(db =>
+        {
+            db.Categories.Add(new Category { CategoryId = 52, Name = "Switch Media", Order = 1 });
+            return db.SaveChangesAsync(Ct);
+        });
+        await SeedAsync(
+            Iframe("Switch Movies", GroupLevels.User, order: 1, categoryId: 52),
+            Iframe("Switch Secret", GroupLevels.CoAdmin, order: 2),
+            new Tab { Name = "Switch Docs", Url = "https://switch-docs.example.test", Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.User, Order = 3 });
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("switch-user", GroupLevels.User));
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("switch-admin", GroupLevels.CoAdmin));
+
+        var userSwitcher = Switcher(await user.GetStringAsync(new Uri("/", UriKind.Relative), Ct));
+        var adminSwitcher = Switcher(await admin.GetStringAsync(new Uri("/account", UriKind.Relative), Ct));
+
+        Assert.Contains("href=\"/tab/Switch%20Movies\" data-hp-tab=\"Switch Movies\" data-hp-name=\"Switch Movies\" data-hp-detail=\"Switch Media\"", userSwitcher, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://switch-docs.example.test\" data-hp-name=\"Switch Docs\" target=\"_blank\" rel=\"noopener\"", userSwitcher, StringComparison.Ordinal);
+        Assert.DoesNotContain("Switch Secret", userSwitcher, StringComparison.Ordinal);
+        Assert.DoesNotContain("/admin", userSwitcher, StringComparison.Ordinal);
+        Assert.Contains("placeholder=\"Search apps\"", userSwitcher, StringComparison.Ordinal);
+        Assert.Contains("data-hp-name=\"Switch Secret\"", adminSwitcher, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/tabs\" data-hp-name=\"Tabs\" data-hp-detail=\"Admin · Portal\"", adminSwitcher, StringComparison.Ordinal);
+        Assert.Contains("placeholder=\"Search apps and admin pages\"", adminSwitcher, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task No_quick_switcher_without_anything_to_switch_to()
+    {
+        using var factory = new HomePortFactory();
+        using var user = await factory.SignedInClientAsync(await factory.AddUserAsync("switch-nothing", GroupLevels.User));
+
+        var html = await user.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+
+        Assert.DoesNotContain("id=\"hp-palette\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-hp-palette-open", html, StringComparison.Ordinal);
+    }
+
+    // The quick switcher's markup, decoded (Razor writes the middle dot as an entity).
+    private static string Switcher(string html)
+    {
+        var match = Regex.Match(html, "<div id=\"hp-palette\".*?</ul>", RegexOptions.Singleline);
+        Assert.True(match.Success, "No quick switcher on the page.");
+        Assert.Contains("data-hp-palette-open", html, StringComparison.Ordinal);
+        return WebUtility.HtmlDecode(match.Value);
+    }
+
+    [Fact]
     public async Task Unsorted_tabs_go_below_the_categories_when_set_to_bottom()
     {
         await using var scope = _factory.Services.CreateAsyncScope();

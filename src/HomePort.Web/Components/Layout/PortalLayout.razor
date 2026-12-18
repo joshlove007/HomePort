@@ -11,6 +11,10 @@
 <script src="@Assets["js/frame-watch.js"]"></script>
 <div class="hp-portal" data-theme="@(_header.Theme == HeaderTheme.System ? null : _header.Theme)" data-nav="@_menu.Navigation" data-enhance-nav="false">
     <HomePortHeader Model="_header" />
+    @if (_switcher.Count > 0)
+    {
+        <QuickSwitcher Entries="_switcher" />
+    }
     @if (!_menu.UsesSidebar && _menu.Tabs.Count > 0)
     {
         @* Launcher only: the launcher needs JavaScript to open, so without it the tabs are a plain list of links. *@
@@ -65,6 +69,7 @@
 </div>
 <script src="@Assets["js/header.js"]"></script>
 <script src="@Assets["js/portal.js"]"></script>
+<script src="@Assets["js/palette.js"]"></script>
 
 @code {
 
@@ -73,6 +78,7 @@
 
     private PortalMenu _menu = default!;
     private HeaderModel _header = default!;
+    private IReadOnlyList<QuickSwitcherEntry> _switcher = [];
     private string _storeKey = "guest";
     private string? _plexSso;
 
@@ -90,6 +96,8 @@
         _menu = failed ? PortalMenu.Empty : await PortalMenu.GetAsync(HttpContext);
         _plexSso = failed ? null : await HomePort.Web.Sso.Plex.PlexSso.PortalFlagAsync(HttpContext);
         _header = await HeaderModel.ForPortalAsync(HttpContext, _menu, failed);
+        _switcher = QuickSwitcherEntries.For(_menu);
+        _header = _header with { ShowSearch = _switcher.Count > 0 };
         _storeKey = StoreKey(_menu.Caller.Id);
     }
 

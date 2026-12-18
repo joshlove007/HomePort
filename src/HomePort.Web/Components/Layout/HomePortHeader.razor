@@ -41,6 +41,14 @@
             </a>
         </div>
     }
+    @if (Model.ShowSearch)
+    {
+        <button type="button" class="hp-search-pill" data-hp-palette-open aria-haspopup="dialog" aria-controls="hp-palette" aria-keyshortcuts="Control+K Meta+K /">
+            @Svg(Icons.Material.Filled.Search)
+            <span class="hp-search-pill-text">Search</span>
+            <kbd data-hp-palette-key>Ctrl K</kbd>
+        </button>
+    }
     @if (Model.ShowAdmin)
     {
         <a href="/admin" class="hp-icon-button" aria-label="Admin" title="Admin">

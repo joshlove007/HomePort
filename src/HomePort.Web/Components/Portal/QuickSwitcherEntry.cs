@@ -1,0 +1,39 @@
+using HomePort.Data;
+using HomePort.Web.Components.Admin;
+using HomePort.Web.Tabs;
+
+namespace HomePort.Web.Components.Portal;
+
+/// <summary>
+/// One row of the quick switcher (Ctrl+K): a tab, or an admin page for Co-Admins and up. Exactly one of
+/// <see cref="Icon"/> (an app logo) and <see cref="Svg"/> (a Material icon's markup, admin pages) is set.
+/// </summary>
+/// <param name="TabName">Set for tabs shown inside the portal; portal.js then switches panes instead of loading a page.</param>
+public sealed record QuickSwitcherEntry(string Name, string? Detail, string Href, string? TabName, bool NewWindow, TabIcon? Icon, string? Svg);
+
+internal static class QuickSwitcherEntries
+{
+    /// <summary>The caller's tabs in menu order, then the admin pages their group can open.</summary>
+    public static IReadOnlyList<QuickSwitcherEntry> For(PortalMenu menu)
+    {
+        var categoryOf = menu.Categories
+            .SelectMany(category => category.Tabs.Select(tab => (tab, category.Name)))
+            .ToDictionary(pair => pair.tab, pair => pair.Name);
+        List<QuickSwitcherEntry> entries = [.. menu.Tabs.Select(tab => ForTab(tab, categoryOf.GetValueOrDefault(tab)))];
+        if (menu.Caller.Meets(GroupLevels.CoAdmin))
+        {
+            entries.AddRange(AdminNav.Arrange(AdminNav.Items.Where(item => menu.Caller.Meets(item.MaxLevel)))
+                .SelectMany(group => group.Items)
+                .Select(item => new QuickSwitcherEntry(item.Title, item.Group is null ? "Admin" : $"Admin · {item.Group}", "/" + item.Href.TrimStart('/'), null, false, null, item.Icon ?? MudBlazor.Icons.Material.Filled.Settings)));
+        }
+
+        return entries;
+    }
+
+    private static QuickSwitcherEntry ForTab(MenuTab tab, string? category) => tab.Kind switch
+    {
+        TabKind.NewWindow => new(tab.Name, category, tab.Url!, null, true, tab.Icon, null),
+        TabKind.AdminSettings => new(tab.Name, category, "/admin", null, false, tab.Icon, null),
+        _ => new(tab.Name, category, TabLink.Href(tab.Name), tab.Name, false, tab.Icon, null),
+    };
+}
