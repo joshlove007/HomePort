@@ -32,7 +32,7 @@ internal static class ArrCompat
     internal static async Task<IResult> CalendarAsync(HttpContext http, ArrApp app)
     {
         http.Response.Headers.CacheControl = "private, no-cache";
-        var (_, failure) = await HomepageGate.CheckCompatAsync(http, app.CalendarType);
+        var (context, failure) = await HomepageGate.CheckCompatAsync(http, app.CalendarType);
         if (failure is not null)
         {
             return failure.ToCompatResult();
@@ -44,14 +44,20 @@ internal static class ArrCompat
             return CompatFormKey.NotAuthorized(http.Request);
         }
 
-        var (_, result) = await ArrSource.CalendarAsync(http.RequestServices, app, http.RequestAborted);
+        var (saved, changed) = await ArrSource.ReadGatedAsync(context!, app);
+        if (changed is not null)
+        {
+            return changed.ToCompatResult();
+        }
+
+        var (_, result) = await ArrSource.CalendarAsync(http.RequestServices, app, saved, http.RequestAborted);
         return result.AnyOk ? OrganizrResponse.Success(result.Items) : Failed(app, result.Failure);
     }
 
     internal static async Task<IResult> QueueAsync(HttpContext http, ArrApp app)
     {
         http.Response.Headers.CacheControl = "private, no-cache";
-        var (_, failure) = await HomepageGate.CheckCompatAsync(http, app.QueueType);
+        var (context, failure) = await HomepageGate.CheckCompatAsync(http, app.QueueType);
         if (failure is not null)
         {
             return failure.ToCompatResult();
@@ -62,7 +68,13 @@ internal static class ArrCompat
             return CompatFormKey.NotAuthorized(http.Request);
         }
 
-        var result = await ArrSource.QueueAsync(http.RequestServices, app, http.RequestAborted);
+        var (saved, changed) = await ArrSource.ReadGatedAsync(context!, app);
+        if (changed is not null)
+        {
+            return changed.ToCompatResult();
+        }
+
+        var result = await ArrSource.QueueAsync(http.RequestServices, app, saved, http.RequestAborted);
         return result.AnyOk
             ? OrganizrResponse.Success(new Dictionary<string, object?>
             {

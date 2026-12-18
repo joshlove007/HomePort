@@ -30,11 +30,29 @@ internal static class QBittorrentSource
         return sessions.LoadQueueAsync(client, settings, password, cancellationToken);
     }
 
-    /// <summary>The queue with the saved settings and the shared session.</summary>
-    public static async Task<(QBittorrentSettings Settings, QBittorrentSnapshot Queue)> LoadSavedAsync(IServiceProvider services, CancellationToken cancellationToken)
+    /// <summary>
+    /// The queue with the shared session, for a data route that passed the gate: the item and the saved settings and
+    /// password are read as one snapshot and the gate is checked again on it (<see cref="HomepageGateSnapshot"/>), so the
+    /// queue is only ever loaded with settings the caller passed the gate with. On a failure nothing is loaded.
+    /// </summary>
+    public static async Task<(QBittorrentSettings Settings, QBittorrentSnapshot? Queue, HomepageGateFailure? Failure)> LoadGatedAsync(HomepageWidgetContext context)
     {
-        var (settings, password) = await ReadSavedAsync(services, cancellationToken);
-        var queue = await LoadAsync(services, services.GetRequiredService<QBittorrentSessions>(), settings, password, cancellationToken);
-        return (settings, queue);
+        ArgumentNullException.ThrowIfNull(context);
+        var services = context.Services;
+        var (saved, failure) = await HomepageGateSnapshot.ReadAsync(context, async () =>
+        (
+            Settings: await services.GetRequiredService<SettingsStore>().GetAsync<QBittorrentSettings>(QBittorrentSettings.Section, context.Aborted),
+            Password: await services.GetRequiredService<SecretStore>().GetAsync(QBittorrentSettings.PasswordSecret, context.Aborted)
+        ), s => MissingSetting(s.Settings));
+        if (failure is not null)
+        {
+            return (saved.Settings, null, failure);
+        }
+
+        var queue = await LoadAsync(services, services.GetRequiredService<QBittorrentSessions>(), saved.Settings, saved.Password, context.Aborted);
+        return (saved.Settings, queue, null);
     }
+
+    /// <summary>Organizr's "not_empty" check: the URL.</summary>
+    public static string? MissingSetting(QBittorrentSettings settings) => string.IsNullOrWhiteSpace(settings.Url) ? "qBittorrentURL" : null;
 }

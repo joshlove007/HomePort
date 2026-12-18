@@ -85,6 +85,24 @@ internal static partial class ArrSource
             await settings.GetAsync<CalendarWindowSettings>(CalendarWindowSettings.Section, cancellationToken)), cancellationToken);
     }
 
+    /// <summary>
+    /// The saved settings for a data route that passed the gate (<paramref name="context"/>'s item is the calendar or the
+    /// queue card): the item, the settings, the key(s) and the window are read as one snapshot and the gate is checked
+    /// again on it (<see cref="HomepageGateSnapshot"/>), so an app is only ever asked with settings the caller passed the
+    /// gate with. Load nothing when there's a failure.
+    /// </summary>
+    public static Task<(ArrSaved Saved, HomepageGateFailure? Failure)> ReadGatedAsync(HomepageWidgetContext context, ArrApp app)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var services = context.Services;
+        var settings = services.GetRequiredService<SettingsStore>();
+        return HomepageGateSnapshot.ReadAsync(context, async () => new ArrSaved(
+            await settings.GetAsync<ArrSettings>(app.Section, context.Aborted),
+            await services.GetRequiredService<SecretStore>().GetAsync(app.TokenSecret, context.Aborted),
+            await settings.GetAsync<CalendarWindowSettings>(CalendarWindowSettings.Section, context.Aborted)),
+            saved => MissingSetting(app, saved.Settings, saved.Token));
+    }
+
     /// <summary>Organizr's not_empty check: the URL, then the API key.</summary>
     public static string? MissingSetting(ArrApp app, ArrSettings settings, string? token) =>
         !ArrSettings.HasAny(settings.Url) ? app.UrlKey
@@ -108,9 +126,8 @@ internal static partial class ArrSource
     }
 
     /// <summary>The calendar in the saved window, merged over the servers and sorted by start, shared through <see cref="ArrFeed"/>.</summary>
-    public static async Task<(CalendarWindow Window, ArrResult<CalendarEvent> Result)> CalendarAsync(IServiceProvider services, ArrApp app, CancellationToken cancellationToken)
+    public static async Task<(CalendarWindow Window, ArrResult<CalendarEvent> Result)> CalendarAsync(IServiceProvider services, ArrApp app, ArrSaved saved, CancellationToken cancellationToken)
     {
-        var saved = await ReadSavedAsync(services, app, cancellationToken);
         var time = services.GetRequiredService<TimeProvider>();
         var window = CalendarWindow.For(time.GetUtcNow(), time.LocalTimeZone, saved.Window.PastDays, saved.Window.FutureDays);
         var settings = saved.Settings;
@@ -144,9 +161,8 @@ internal static partial class ArrSource
     }
 
     /// <summary>The download queue, merged over the servers, shared through <see cref="ArrFeed"/>.</summary>
-    public static async Task<ArrResult<ArrQueueItem>> QueueAsync(IServiceProvider services, ArrApp app, CancellationToken cancellationToken)
+    public static async Task<ArrResult<ArrQueueItem>> QueueAsync(IServiceProvider services, ArrApp app, ArrSaved saved, CancellationToken cancellationToken)
     {
-        var saved = await ReadSavedAsync(services, app, cancellationToken);
         var servers = Servers(saved.Settings, saved.Token);
         var result = await services.GetRequiredService<ArrFeed>().GetAsync($"{app.Id}.queue", Key(saved.Settings, saved.Token), token => ReadAsync(
             services, app, servers,

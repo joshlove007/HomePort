@@ -15,7 +15,13 @@ public abstract class ArrCalendarWidget : HomepageWidgetComponent
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
-        var (window, result) = await ArrSource.CalendarAsync(context.Services, App, context.Aborted);
+        var (saved, failure) = await ArrSource.ReadGatedAsync(context, App);
+        if (failure is not null)
+        {
+            throw HomepageGateSnapshot.Changed();
+        }
+
+        var (window, result) = await ArrSource.CalendarAsync(context.Services, App, saved, context.Aborted);
         return ArrCards.Calendar(App, window, result);
     }
 
@@ -43,8 +49,13 @@ public abstract class ArrQueueWidget : HomepageWidgetComponent
 {
     public abstract ArrApp App { get; }
 
-    public override async Task<object?> LoadAsync(HomepageWidgetContext context) =>
-        ArrCards.Queue(App, await ArrSource.QueueAsync(context.Services, App, context.Aborted));
+    public override async Task<object?> LoadAsync(HomepageWidgetContext context)
+    {
+        var (saved, failure) = await ArrSource.ReadGatedAsync(context, App);
+        return failure is null
+            ? ArrCards.Queue(App, await ArrSource.QueueAsync(context.Services, App, saved, context.Aborted))
+            : throw HomepageGateSnapshot.Changed();
+    }
 
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context)
     {

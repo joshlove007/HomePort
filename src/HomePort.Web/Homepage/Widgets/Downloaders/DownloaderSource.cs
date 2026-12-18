@@ -15,12 +15,30 @@ internal static class DownloaderSource
             await services.GetRequiredService<SecretStore>().GetAsync(app.SecretName, cancellationToken)
         ), cancellationToken);
 
-    /// <summary>The queue with the saved settings and the shared sessions.</summary>
-    public static async Task<(DownloaderSettings Settings, DownloaderSnapshot Queue)> LoadSavedAsync(IServiceProvider services, DownloaderApp app, CancellationToken cancellationToken)
+    /// <summary>
+    /// The queue for a data route that passed the gate: the item and the saved settings and credential are read as one
+    /// snapshot and the gate is checked again on it (<see cref="HomepageGateSnapshot"/>), so the queue is only ever
+    /// loaded with settings the caller passed the gate with. On a failure nothing is loaded and the queue is null.
+    /// </summary>
+    public static async Task<(DownloaderSettings Settings, DownloaderSnapshot? Queue, HomepageGateFailure? Failure)> LoadGatedAsync(
+        HomepageWidgetContext context, DownloaderApp app)
     {
-        var (settings, secret) = await ReadSavedAsync(services, app, cancellationToken);
-        var queue = await app.Load(services, services.GetRequiredService<DownloaderSessions>(), settings, secret, cancellationToken);
-        return (settings, queue);
+        ArgumentNullException.ThrowIfNull(context);
+        var services = context.Services;
+        var secrets = services.GetRequiredService<SecretStore>();
+        var (saved, failure) = await HomepageGateSnapshot.ReadAsync(context, async () =>
+        (
+            Settings: await app.ReadSettings(services.GetRequiredService<SettingsStore>(), context.Aborted),
+            Secret: await secrets.GetAsync(app.SecretName, context.Aborted),
+            HasSecret: await secrets.ExistsAsync(app.SecretName, context.Aborted)
+        ), s => MissingSetting(app, s.Settings, s.HasSecret));
+        if (failure is not null)
+        {
+            return (saved.Settings, null, failure);
+        }
+
+        var queue = await app.Load(services, services.GetRequiredService<DownloaderSessions>(), saved.Settings, saved.Secret, context.Aborted);
+        return (saved.Settings, queue, null);
     }
 
     /// <summary>
@@ -44,6 +62,12 @@ internal static class DownloaderSource
 
         return app.SecretKey is { } key && !await context.Services.GetRequiredService<SecretStore>().ExistsAsync(app.SecretName, context.Aborted) ? key : null;
     }
+
+    /// <summary><see cref="MissingSettingAsync"/> on settings already read.</summary>
+    private static string? MissingSetting(DownloaderApp app, DownloaderSettings settings, bool hasSecret) =>
+        string.IsNullOrWhiteSpace(settings.Url) ? app.UrlKey
+        : app.SecretKey is { } key && !hasSecret ? key
+        : null;
 
     /// <summary>An app that couldn't be reached or answered in time (as opposed to one that answered something odd).</summary>
     public static bool IsTransport(Exception exception) => exception is HttpRequestException or TaskCanceledException or IOException;

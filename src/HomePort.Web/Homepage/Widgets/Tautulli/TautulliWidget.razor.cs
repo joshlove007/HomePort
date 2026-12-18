@@ -12,9 +12,13 @@ public sealed partial class TautulliWidget
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
-        // The gate checked the settings a moment ago; a change in between counts as not set up (a 502 for the card).
-        var connection = await TautulliConnection.OpenSavedAsync(context.Services, context.Aborted)
-            ?? throw new HttpRequestException("Tautulli isn't set up.");
+        // The gate checked the item and settings a moment ago; a change in between counts as not set up (a 502 for the card).
+        var (connection, _) = await TautulliConnection.OpenGatedAsync(context);
+        if (connection is null)
+        {
+            throw HomepageGateSnapshot.Changed();
+        }
+
         var stats = await context.Services.GetRequiredService<TautulliFeed>().GetStatsAsync(context.Services, connection, context.Aborted);
         return stats.Outcome == TautulliOutcome.Ok
             ? TautulliCard.Build(stats, connection.Settings, context.CallerGroupId)
@@ -80,7 +84,7 @@ public sealed partial class TautulliWidget
             return (null, false);
         }
 
-        if (await TautulliConnection.OpenSavedAsync(context.Services, context.Aborted) is not { } connection)
+        if (await TautulliConnection.OpenGatedAsync(context) is not ({ } connection, _))
         {
             return (null, false);
         }
