@@ -1,6 +1,6 @@
 # HomePort design proposal
 
-Status: **proposal, waiting for Josh's final review.** Nothing beyond the scaffold is built yet.
+Status: **approved by Josh on 2026-12-17.** Nothing beyond the scaffold is built yet.
 
 HomePort is an original homepage portal in C#: tabs, a homepage with widgets, users and groups, single sign-on and a
 forward-auth gate. It's for anyone who wants their web apps in one place (a home server, a family, a small business,
@@ -184,3 +184,7 @@ Blazor, with the render mode chosen per page:
 - Parity tests may run a separate throwaway Organizr container (approved).
 - Built-in gate: optional, after the forward-auth endpoints; cutover from `organizr-gate` decided later.
 - Product wording: "Homepage Portal", not "Homelab Portal".
+- Plex SSO: each user can link their Plex account once (Plex's PIN sign-in); HomePort stores that user's Plex token
+  encrypted and uses it for SSO where Plex supports it.
+- Sign-in page: SSO-first layout with a big "Sign in with Microsoft" button, no automatic redirect.
+- Bookmarks page access: keep Organizr's behavior (visible to everyone once a Bookmarks tab exists).
