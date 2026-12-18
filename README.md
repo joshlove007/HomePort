@@ -33,6 +33,15 @@ dotnet run --project src/HomePort.Web
 
 See [docs/development.md](docs/development.md) for settings, project layout and the conventions features follow.
 
+To try the image, keep its data in a volume and, if it sits behind a reverse proxy, name the proxy's network so its
+`X-Forwarded-*` headers are trusted (only loopback is trusted by default):
+
+```bash
+docker run -d -p 8080:8080 -v homeport-config:/config \
+  -e HomePort__TrustedProxyNetworks__0=172.16.0.0/12 \
+  joshlove007/homeport
+```
+
 The Docker image is built from `docker/Dockerfile` and published to Docker Hub as
 [`joshlove007/homeport`](https://hub.docker.com/r/joshlove007/homeport) from the `main` branch.
 

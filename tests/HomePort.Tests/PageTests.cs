@@ -99,12 +99,30 @@ public sealed partial class PageTests : IClassFixture<HomePortFactory>
         Assert.Contains("Nothing here", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task Api_paths_get_bare_status_codes_not_pages()
+    [Theory]
+    [InlineData("GET")]
+    [InlineData("POST")]
+    [InlineData("PUT")]
+    [InlineData("DELETE")]
+    public async Task Unknown_compat_routes_answer_with_the_organizr_envelope(string method)
     {
         using var client = _factory.AnonymousClient();
 
-        using var response = await client.GetAsync(new Uri("/api/v2/no-such-route", UriKind.Relative), TestContext.Current.CancellationToken);
+        using var response = await client.SendAsync(new HttpRequestMessage(new HttpMethod(method), new Uri("/api/v2/no-such-route/x.y", UriKind.Relative)), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("application/json; charset=UTF-8", response.Content.Headers.ContentType?.ToString());
+        Assert.Equal(
+            $$$$"""{"response":{"result":"error","message":"Endpoint Not Found or Defined","data":{"endpoint":"/api/v2/no-such-route/x.y","method":"{{{{method}}}}"}}}""",
+            await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task Other_api_paths_get_bare_status_codes_not_pages()
+    {
+        using var client = _factory.AnonymousClient();
+
+        using var response = await client.GetAsync(new Uri("/api/no-such-route", UriKind.Relative), TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Empty(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));

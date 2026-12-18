@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using Microsoft.AspNetCore.Builder;
@@ -8,6 +10,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace HomePort.Tests;
 
@@ -40,12 +43,27 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
 
     public string DataPath => _data.Path;
 
+    /// <summary>Request header that sets the connection's remote address, as a real client or proxy would have.</summary>
+    public const string RemoteAddressHeader = "X-Test-Remote-Address";
+
     public string DatabasePath => Path.Combine(DataPath, DatabaseSetup.DatabaseFileName);
+
+    /// <summary>Extra configuration, for example <c>("HomePort:TrustedProxyNetworks:0", "10.0.0.0/8")</c>.</summary>
+    public (string Key, string Value)[] Settings { get; init; } = [];
+
+    /// <summary>Everything the app logged.</summary>
+    public ListLoggerProvider Logs { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("HomePort:DataPath", _data.Path);
-        builder.ConfigureTestServices(services => services.AddTransient<IStartupFilter, TestSignInStartupFilter>());
+        foreach (var (key, value) in Settings)
+        {
+            builder.UseSetting(key, value);
+        }
+
+        builder.ConfigureLogging(logging => logging.AddProvider(Logs));
+        builder.ConfigureTestServices(services => services.AddTransient<IStartupFilter, TestHooksStartupFilter>());
     }
 
     public async Task<User> AddUserAsync(string username, int groupId)
@@ -84,13 +102,18 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
         }
     }
 
-    private sealed class TestSignInStartupFilter : IStartupFilter
+    private sealed class TestHooksStartupFilter : IStartupFilter
     {
         public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
         {
             // Not app.Map: that would set PathBase, and with it the cookie path.
             app.Use(async (context, nextMiddleware) =>
             {
+                if (context.Request.Headers.TryGetValue(RemoteAddressHeader, out var remote))
+                {
+                    context.Connection.RemoteIpAddress = IPAddress.Parse(remote.ToString());
+                }
+
                 if (context.Request.Path != "/test/signin")
                 {
                     await nextMiddleware(context);
@@ -104,5 +127,30 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
             });
             next(app);
         };
+    }
+}
+
+/// <summary>Collects log entries in memory so tests can assert on them.</summary>
+public sealed class ListLoggerProvider : ILoggerProvider
+{
+    private readonly ConcurrentQueue<(LogLevel Level, string Category, string Message)> _entries = new();
+
+    public IReadOnlyList<(LogLevel Level, string Category, string Message)> Entries => [.. _entries];
+
+    public ILogger CreateLogger(string categoryName) => new ListLogger(this, categoryName);
+
+    public void Dispose()
+    {
+    }
+
+    private sealed class ListLogger(ListLoggerProvider owner, string category) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            owner._entries.Enqueue((logLevel, category, formatter(state, exception)));
     }
 }

@@ -17,8 +17,9 @@ internal sealed class HomePortOptions
     public string? DataPath { get; set; }
 
     /// <summary>
-    /// Networks whose X-Forwarded-For / -Proto / -Host headers are trusted (the reverse proxy).
-    /// Defaults to loopback and the private ranges Docker and home networks use.
+    /// Networks whose X-Forwarded-For / -Proto / -Host headers are trusted (the reverse proxy). Defaults to loopback
+    /// only, so nobody else on the network can fake their address, scheme or host. Behind a proxy in another container
+    /// or on another machine, add its network, for example <c>HomePort__TrustedProxyNetworks__0=172.16.0.0/12</c>.
     /// </summary>
     public IList<string> TrustedProxyNetworks { get; } = [];
 
@@ -38,13 +39,10 @@ internal sealed class HomePortOptions
     [
         "127.0.0.0/8",
         "::1/128",
-        "10.0.0.0/8",
-        "172.16.0.0/12",
-        "192.168.0.0/16",
     ];
 
-    internal IEnumerable<IPNetwork> GetTrustedProxyNetworks() =>
-        (TrustedProxyNetworks.Count > 0 ? TrustedProxyNetworks : DefaultTrustedProxyNetworks).Select(IPNetwork.Parse);
+    internal IReadOnlyList<IPNetwork> GetTrustedProxyNetworks() =>
+        [.. (TrustedProxyNetworks.Count > 0 ? TrustedProxyNetworks : DefaultTrustedProxyNetworks).Select(IPNetwork.Parse)];
 
     /// <summary>The data folder as a full path; set once at startup.</summary>
     internal string ResolvedDataPath { get; private set; } = string.Empty;

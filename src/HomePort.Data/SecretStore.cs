@@ -60,8 +60,16 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
         }
     }
 
-    public async Task RemoveAsync(string name, CancellationToken cancellationToken = default) =>
-        await db.Secrets.Where(s => s.Name == name).ExecuteDeleteAsync(cancellationToken);
+    public async Task RemoveAsync(string name, CancellationToken cancellationToken = default)
+    {
+        // Through the change tracker, so a later SetAsync in the same scope doesn't find a stale tracked row.
+        var secret = await db.Secrets.FindAsync([name], cancellationToken);
+        if (secret is not null)
+        {
+            db.Secrets.Remove(secret);
+            await db.SaveChangesAsync(cancellationToken);
+        }
+    }
 
     /// <summary>
     /// The value for a secret setting. If the setting holds a file reference such as <c>file:/run/secrets/plex_token</c>,

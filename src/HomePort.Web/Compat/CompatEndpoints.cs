@@ -12,6 +12,10 @@ internal static class CompatEndpoints
     public static RouteGroupBuilder MapCompatEndpoints(this IEndpointRouteBuilder app)
     {
         var api = app.MapGroup(BasePath);
+
+        // Anything under /api/v2 that no compat route matched, any method. Fallbacks run after every other route.
+        api.MapFallback("{**path}", (HttpContext context) =>
+            OrganizrResponse.EndpointNotFound(context.Request.PathBase + context.Request.Path, context.Request.Method));
         return api;
     }
 }

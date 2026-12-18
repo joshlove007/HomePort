@@ -30,10 +30,20 @@ edited in the UI and stored in the database.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `DataPath` | `/config` in the image, else `App_Data` under the content root | Database, `keys/` (mode 700) and `backups/`. |
-| `TrustedProxyNetworks__0..n` | loopback + 10/8, 172.16/12, 192.168/16 | Only these may set `X-Forwarded-For/-Proto/-Host`. |
+| `TrustedProxyNetworks__0..n` | loopback only (`127.0.0.0/8`, `::1`) | Only these may set `X-Forwarded-For/-Proto/-Host`. |
 | `PublicUrl` | empty | Absolute URL people use, for links HomePort builds for others. |
 | `CookieDomain` | empty (host-only) | Set `.example.com` to share the session with sibling subdomains. |
 | `FrameAncestors__0..n` | empty (HomePort only) | Origins allowed to frame HomePort. |
+
+**Behind a reverse proxy**, tell HomePort the proxy's network, or it ignores the proxy's `X-Forwarded-*` headers (client
+IPs, https and the public host name) and logs one warning naming the address it didn't trust. Only loopback is trusted
+by default so nobody else on the LAN can fake those headers. For a proxy on the Docker bridge network:
+
+```bash
+docker run -e HomePort__TrustedProxyNetworks__0=172.16.0.0/12 ...
+```
+
+Use the narrowest network that contains the proxy (a single address like `172.17.0.1/32` is fine).
 
 ## Projects
 
@@ -91,7 +101,8 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
 
 - They live in `HomePort.Web/Compat/`, one file per area (`AuthCompatEndpoints.cs`, `TabsCompatEndpoints.cs`, ...),
   each with a `Map<Area>Compat(this RouteGroupBuilder api)` that `CompatEndpoints.MapCompatEndpoints` calls. The group
-  is already mapped at `/api/v2`.
+  is already mapped at `/api/v2`, with a fallback that answers any unmatched `/api/v2/...` request (any method) with
+  Organizr's 404 "Endpoint Not Found or Defined" envelope. Other `/api` paths get bare status codes.
 - Answer through `OrganizrResponse` (the envelope from docs/spec/api/index.md) and guard with
   `.RequireCompatGroup(level)`, which answers Organizr's 401 "Not Authorized" envelope.
 - Implement only from `docs/spec/`. If the spec doesn't say, ask for it to be extended; don't go looking.

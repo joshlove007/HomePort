@@ -38,6 +38,7 @@ internal static class HostingSetup
     /// <summary>The first middleware: forwarded headers, error pages and security headers.</summary>
     public static void UseHomePortHosting(this WebApplication app, HomePortOptions options)
     {
+        app.UseUntrustedProxyWarning(options.GetTrustedProxyNetworks());
         app.UseForwardedHeaders();
         if (!app.Environment.IsDevelopment())
         {

@@ -27,6 +27,20 @@ public sealed class SecretStoreTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Set_remove_set_works_in_one_scope()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
+        var cancel = TestContext.Current.CancellationToken;
+
+        await secrets.SetAsync("seerr.apiKey", "old", cancel);
+        await secrets.RemoveAsync("seerr.apiKey", cancel);
+        await secrets.SetAsync("seerr.apiKey", "new", cancel);
+
+        Assert.Equal("new", await secrets.GetAsync("seerr.apiKey", cancel));
+    }
+
+    [Fact]
     public async Task Stored_values_are_not_in_the_database_file_in_plain_text()
     {
         const string plaintext = "very-recognisable-api-key-4b1d";
