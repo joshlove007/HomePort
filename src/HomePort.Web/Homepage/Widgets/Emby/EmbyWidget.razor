@@ -1,0 +1,6 @@
+@attribute [HomepageWidget(Type, "Emby", Order = 11, RefreshSeconds = 0, EnabledKey = "homepageEmbyEnabled",
+    SettingsPage = SettingsPagePath, Description = "Now playing and recently added from an Emby server.")]
+@inherits HomepageWidgetComponent
+@using HomePort.Web.Homepage.Widgets.MediaServer
+
+<MediaServerCard AppType="@Type" />
