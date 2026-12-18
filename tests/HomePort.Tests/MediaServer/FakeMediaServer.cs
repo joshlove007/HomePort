@@ -11,7 +11,7 @@ namespace HomePort.Tests.MediaServer;
 /// (Jellyfin in its <c>Authorization: MediaBrowser ... Token="..."</c> header, which 10.11 insists on; Emby in
 /// <c>X-Emby-Token</c>) and answers per-user routes only for the accounts' own libraries: "kid" can't see the home
 /// video. Jellyfin has the current <c>/Items...?userId=</c> routes (and, with <see cref="LegacyOnly"/>, only the old
-/// <c>/Users/&lt;id&gt;/Items</c> ones, like 10.8); Emby only has the old ones. Records every request.
+/// <c>/Users/&lt;id&gt;/Items</c> ones, like 10.8, which answers 405 to the new ones); Emby only has the old ones. As on the real servers, the old per-user item route returns any item, whatever the user can see. Records every request.
 /// </summary>
 internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpMessageHandler
 {
@@ -127,12 +127,16 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
                 return Visible(query["userId"], query);
             case ["Items", var id] when modern:
                 return Item(query["userId"], id);
+            case ["Items", _] when IsJellyfin:
+                // Jellyfin 10.8 only has DELETE on /Items/{id}, so GET /Items/Latest and /Items/{id} answer 405.
+                return new HttpResponseMessage(HttpStatusCode.MethodNotAllowed);
             case ["Users", var user, "Items", "Latest"] when !modern:
                 return Latest(user, query);
             case ["Users", var user, "Items"] when !modern:
                 return Visible(user, query);
-            case ["Users", var user, "Items", var id] when !modern:
-                return Item(user, id);
+            case ["Users", var user, "Items", var id] when !modern && user is AdminId or KidId:
+                // Like the real one, the old per-user item route ignores the user's library access.
+                return Item(AdminId, id);
             default:
                 return null;
         }

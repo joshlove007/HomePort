@@ -81,10 +81,18 @@ internal sealed record MediaSource(
             .OrderByDescending(item => item.AddedAt)];
     }
 
-    /// <summary>One item's details; empty when the library account can't see it.</summary>
+    /// <summary>
+    /// One item's details; empty when the library account can't see it. Visibility is checked first: the per-user item
+    /// route of Emby and Jellyfin 10.8 returns any item, whatever the user's library access.
+    /// </summary>
     public async Task<IReadOnlyList<MediaItem>> MetadataAsync(string itemId, MediaView view, CancellationToken cancellationToken)
     {
         var userId = await Library.UserIdAsync(this, cancellationToken);
+        if (!(await Library.VisibleAsync(this, userId, [itemId], cancellationToken)).Contains(itemId))
+        {
+            return [];
+        }
+
         // Jellyfin takes a GUID with or without dashes and answers without.
         return await Client.GetItemAsync(Auth, userId, itemId, cancellationToken) is { } item &&
                string.Equals(item.Id?.Replace("-", string.Empty, StringComparison.Ordinal), itemId.Replace("-", string.Empty, StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase)

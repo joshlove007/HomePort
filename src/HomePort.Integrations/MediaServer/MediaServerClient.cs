@@ -11,7 +11,7 @@ namespace HomePort.Integrations.MediaServer;
 /// newest items of a user's libraries, one item's details, which items a user can see, and artwork. Jellyfin gets its
 /// <c>Authorization: MediaBrowser ... Token="..."</c> header, Emby its <c>X-Emby-Token</c> header; the key never goes
 /// in a URL. Jellyfin 10.9 moved the per-user routes (<c>/Users/&lt;id&gt;/Items/...</c>) to <c>/Items/...?userId=</c>,
-/// so those are tried first and the old ones on a 404. A non-2xx answer throws <see cref="HttpRequestException"/> with
+/// so those are tried first and the old ones on a 404 or a 405 (10.8 only has DELETE on <c>/Items/&lt;id&gt;</c>). A non-2xx answer throws <see cref="HttpRequestException"/> with
 /// its status; an answer that can't be read (broken compression, bad JSON, too big, too slow) throws one without.
 /// </summary>
 public sealed partial class MediaServerClient(HttpClient http)
@@ -125,7 +125,7 @@ public sealed partial class MediaServerClient(HttpClient http)
         }
     }
 
-    /// <summary>Jellyfin's current route, then its pre-10.9 one if that's missing; Emby only has the old one.</summary>
+    /// <summary>Jellyfin's current route, then its pre-10.9 one if that's missing (404) or only takes other methods (405); Emby only has the old one.</summary>
     private static async Task<T> PerUserAsync<T>(MediaServerAuth auth, Func<Task<T>> current, Func<Task<T>> legacy)
     {
         if (auth.Kind == MediaServerKind.Emby)
@@ -137,7 +137,7 @@ public sealed partial class MediaServerClient(HttpClient http)
         {
             return await current();
         }
-        catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.NotFound)
+        catch (HttpRequestException exception) when (exception.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)
         {
             return await legacy();
         }

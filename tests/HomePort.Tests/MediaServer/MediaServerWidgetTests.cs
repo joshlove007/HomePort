@@ -266,10 +266,16 @@ public sealed class MediaServerWidgetTests
 
         var recent = await CompatCalls.GetAsync(user, "/api/v2/homepage/jellyfin/recent");
         var metadata = await CompatCalls.PostAsync(user, "/api/v2/homepage/jellyfin/metadata", new { key = FakeMediaServer.NewMovieId });
+        // The old item route returns any item; the library account's view still decides.
+        var hidden = await CompatCalls.PostAsync(user, "/api/v2/homepage/jellyfin/metadata", new { key = FakeMediaServer.HiddenMovieId });
 
+        recent.AssertSuccess(null);
         Assert.Equal(4, recent.Data.GetProperty("content").GetArrayLength());
         Assert.Equal("Brand New Film", Assert.Single(metadata.Data.GetProperty("content").EnumerateArray()).GetProperty("title").GetString());
+        hidden.AssertSuccess(null);
+        Assert.Equal(0, hidden.Data.GetProperty("content").GetArrayLength());
         Assert.Equal(3, app.Fake.Count($"/Users/{FakeMediaServer.KidId}/Items/Latest"));
+        Assert.Equal(0, app.Fake.Count($"/Users/{FakeMediaServer.KidId}/Items/{FakeMediaServer.HiddenMovieId}"));
     }
 
     [Theory]
