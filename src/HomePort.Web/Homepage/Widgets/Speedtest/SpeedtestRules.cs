@@ -109,7 +109,7 @@ internal static class SpeedtestRules
                 _ => "Couldn't reach Speedtest-Tracker.",
             });
         }
-        catch (Exception exception) when (exception is IOException || (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        catch (Exception exception) when (exception is IOException || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return (false, "Speedtest-Tracker didn't answer in time.");
         }

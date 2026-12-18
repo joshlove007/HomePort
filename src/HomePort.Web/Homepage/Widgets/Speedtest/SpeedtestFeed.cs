@@ -102,7 +102,7 @@ internal sealed partial class SpeedtestFeed(TimeProvider time, ILogger<Speedtest
             return new SpeedtestReading(SpeedtestOutcome.Ok, body, Record(key, SpeedtestView.PointOf(body)));
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException ||
-                                          (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+                                          (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             // The message can carry the URL; the type says enough.
             LogUnreachable(logger, exception.GetType().Name);

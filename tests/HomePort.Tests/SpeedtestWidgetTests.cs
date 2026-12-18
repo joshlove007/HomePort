@@ -273,6 +273,55 @@ public sealed class SpeedtestWidgetTests : IDisposable
         Assert.Null(SpeedtestView.PointOf(JsonElement.Parse("""{"data":{"id":1,"download":0,"upload":0,"failed":true}}""")));
     }
 
+    [Fact]
+    public async Task A_tracker_that_stalls_after_the_headers_times_out_and_frees_the_feed()
+    {
+        var calls = 0;
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var tracker = builder.Build();
+        tracker.MapGet("/api/speedtest/latest", async (HttpContext http) =>
+        {
+            Interlocked.Increment(ref calls);
+            http.Response.ContentType = "application/json";
+            await http.Response.WriteAsync("{\"data\":", http.RequestAborted);
+            await http.Response.Body.FlushAsync(http.RequestAborted);
+            await Task.Delay(Timeout.Infinite, http.RequestAborted);
+        });
+        await tracker.StartAsync(Cancel);
+        var url = tracker.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+
+        using var factory = new HomePortFactory
+        {
+            TestServices = services => services.AddSingleton(provider => new SpeedtestFeed(_clock, provider.GetRequiredService<ILogger<SpeedtestFeed>>())),
+        };
+        await factory.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "speedtest", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync();
+            // A 1 second refresh gives the shortest request timeout (1 s).
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(SpeedtestWidget.SettingsSection, new SpeedtestSettings { Url = url, RefreshMs = 1000 }, Cancel);
+        });
+        using var guest = factory.AnonymousClient();
+        guest.Timeout = TimeSpan.FromSeconds(15);
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        using (var card = await guest.GetAsync(new Uri("/homepage/data/speedtest", UriKind.Relative), Cancel))
+        {
+            Assert.Equal(HttpStatusCode.BadGateway, card.StatusCode);
+        }
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"Took {watch.Elapsed}");
+
+        // The feed is free again: once the failure's cache runs out, the next viewer gets a fresh call, not a wait.
+        _clock.Advance(SpeedtestFeed.FailureCacheFor);
+        (await CompatCalls.GetAsync(guest, "/api/v2/homepage/speedtest/data")).AssertError(HttpStatusCode.InternalServerError, SpeedtestWidget.ConnectionError);
+        Assert.Equal(2, calls);
+
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await tracker.StopAsync(stop.Token);
+    }
+
     [Theory]
     [InlineData("gzip")]
     [InlineData("br")]

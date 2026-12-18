@@ -17,14 +17,19 @@ public sealed class SpeedtestClient(HttpClient http)
     public const int MaxResponseBytes = 256 * 1024;
 
     /// <summary>
-    /// The latest result. Throws <see cref="HttpRequestException"/>, <see cref="TaskCanceledException"/> or
-    /// <see cref="IOException"/> when the app can't be reached; an answer that isn't a usable result has no body.
+    /// The latest result. Throws <see cref="HttpRequestException"/>, <see cref="IOException"/> or an
+    /// <see cref="OperationCanceledException"/> when the app can't be reached or doesn't finish answering within the
+    /// client's timeout; an answer that isn't a usable result has no body.
     /// </summary>
     public async Task<SpeedtestAnswer> GetLatestAsync(CancellationToken cancellationToken)
     {
+        // HttpClient.Timeout stops at the headers with ResponseHeadersRead; this one also covers reading the body, so a
+        // tracker that sends headers and then stalls can't hold the call open.
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(http.Timeout);
         using var request = new HttpRequestMessage(HttpMethod.Get, LatestPath);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxResponseBytes)
         {
             return new SpeedtestAnswer(response.StatusCode, null);
@@ -32,8 +37,8 @@ public sealed class SpeedtestClient(HttpClient http)
 
         try
         {
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            var bytes = await ReadAtMostAsync(stream, MaxResponseBytes, cancellationToken);
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+            var bytes = await ReadAtMostAsync(stream, MaxResponseBytes, timeout.Token);
             return new SpeedtestAnswer(response.StatusCode, bytes is null ? null : Parse(bytes));
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
