@@ -1,7 +1,7 @@
 @page "/admin/sso/jellyfin"
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Jellyfin", Icon = Icons.Material.Filled.Movie, Group = "Single sign-on", Order = 10)]
+@attribute [AdminNav("Jellyfin", Icon = Icons.Material.Filled.Movie, Group = "Sign-in & SSO", Order = 33)]
 @using HomePort.Web.Sso
 @using HomePort.Web.Sso.Jellyfin
 @inject IServiceScopeFactory Scopes

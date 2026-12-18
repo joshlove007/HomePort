@@ -16,7 +16,10 @@ internal sealed class AdminNavAttribute(string title) : Attribute
     /// <summary>A MudBlazor icon, for example <c>Icons.Material.Filled.People</c>.</summary>
     public string? Icon { get; set; }
 
-    /// <summary>Menu group the link sits in; null puts it at the top level.</summary>
+    /// <summary>
+    /// Menu group the link sits in; null puts it at the top level. <see cref="AdminNav.HomepageGroup"/> ("Homepage")
+    /// keeps a widget's settings page out of the menu and lists it on the Homepage admin page instead.
+    /// </summary>
     public string? Group { get; set; }
 
     /// <summary>Lower comes first, within its group. A group sorts by its lowest item.</summary>
@@ -28,6 +31,9 @@ internal sealed record AdminNavItem(string Title, string? Icon, string? Group, i
 /// <summary>Finds the admin menu entries by looking for <see cref="AdminNavAttribute"/> on routable components.</summary>
 internal static class AdminNav
 {
+    /// <summary>The group of the homepage widgets' settings pages, which the Homepage page lists instead of the menu.</summary>
+    public const string HomepageGroup = "Homepage";
+
     /// <summary>Every entry in HomePort.Web, found once.</summary>
     public static IReadOnlyList<AdminNavItem> Items { get; } = Discover(typeof(AdminNav).Assembly);
 
@@ -47,10 +53,13 @@ internal static class AdminNav
             .OrderBy(item => item.Order)
             .ThenBy(item => item.Title, StringComparer.OrdinalIgnoreCase)];
 
-    /// <summary>Top-level links first, then each group (ordered by its lowest item), as (group or null, items).</summary>
+    /// <summary>
+    /// The menu: top-level links first, then each group (ordered by its lowest item), as (group or null, items).
+    /// Widget settings pages (<see cref="HomepageGroup"/>) aren't in it; see <see cref="HomepageSettings"/>.
+    /// </summary>
     public static IEnumerable<(string? Group, IReadOnlyList<AdminNavItem> Items)> Arrange(IEnumerable<AdminNavItem> items)
     {
-        var grouped = items.GroupBy(item => item.Group).ToList();
+        var grouped = items.Where(item => !IsHomepageSettings(item)).GroupBy(item => item.Group).ToList();
         foreach (var top in grouped.Where(g => g.Key is null))
         {
             yield return (null, [.. top]);
@@ -61,6 +70,15 @@ internal static class AdminNav
             yield return (group.Key, [.. group]);
         }
     }
+
+    /// <summary>The widget settings pages among <paramref name="items"/>, listed on the Homepage admin page.</summary>
+    public static IReadOnlyList<AdminNavItem> HomepageSettings(IEnumerable<AdminNavItem> items) => [.. items.Where(IsHomepageSettings)];
+
+    /// <summary>The widget settings page at <paramref name="path"/> (for its "Portal › Homepage" breadcrumb), or null.</summary>
+    public static AdminNavItem? HomepageSettingsAt(string path) =>
+        Items.FirstOrDefault(item => IsHomepageSettings(item) && string.Equals(item.Href, path.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
+
+    private static bool IsHomepageSettings(AdminNavItem item) => string.Equals(item.Group, HomepageGroup, StringComparison.Ordinal);
 
     // A menu can only link to a route without parameters.
     private static string? FirstPlainRoute(Type type) =>

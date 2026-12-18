@@ -17,7 +17,7 @@ public sealed class AdminNavTests
     }
 
     [Fact]
-    public void Pages_are_found_by_attribute_and_arranged_top_level_first_then_groups_by_their_lowest_order()
+    public void Pages_are_found_by_attribute_and_arranged_top_level_first_then_groups_by_their_lowest_order_without_widget_pages()
     {
         var items = AdminNav.Discover(typeof(AdminNavTests).Assembly);
 
@@ -27,6 +27,7 @@ public sealed class AdminNavTests
             [(null, "Dashboard"), ("Portal", "Tabs,Categories"), ("Settings", "Single sign-on,Users")],
             arranged);
         Assert.DoesNotContain(items, item => item.Title == "Needs an id");
+        Assert.Equal(["Widget settings"], AdminNav.HomepageSettings(items).Select(i => i.Title));
         Assert.Equal(GroupLevels.AnySignedIn, items.Single(i => i.Title == "Dashboard").MaxLevel);
     }
 
@@ -64,6 +65,10 @@ public sealed class AdminNavTests
     [Route("/fake/categories")]
     [AdminNav("Categories", Group = "Portal", Order = 11)]
     private sealed class FakeCategories : ComponentBase;
+
+    [Route("/fake/widget")]
+    [AdminNav("Widget settings", Group = AdminNav.HomepageGroup, Order = 1)]
+    private sealed class FakeWidgetSettings : ComponentBase;
 
     [Route("/fake/users/{id:int}")]
     [AdminNav("Needs an id")]
