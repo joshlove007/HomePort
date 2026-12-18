@@ -4,6 +4,7 @@ using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.Pihole;
 using HomePort.Web.Auth;
+using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.Pihole;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -203,6 +204,7 @@ public sealed class PiholeWidgetTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Contains("refused the password", JsonElement.Parse(body).GetProperty("problem").GetString(), StringComparison.Ordinal);
+        Assert.Equal(HomepageCardFailure.Credentials, JsonElement.Parse(body).GetProperty("failure").GetString());
         Assert.Equal(1, _pihole.Logins);
         Assert.DoesNotContain(_pihole.Requests, r => r.Contains("stats", StringComparison.Ordinal));
     }

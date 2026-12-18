@@ -195,6 +195,7 @@ public sealed class QBittorrentWidgetTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Contains("didn't accept the username and password", JsonElement.Parse(body).GetProperty("problem").GetString(), StringComparison.Ordinal);
+        Assert.Equal(HomepageCardFailure.Credentials, JsonElement.Parse(body).GetProperty("failure").GetString());
         Assert.Equal(1, _qbt.Logins);
         Assert.DoesNotContain(_qbt.Requests, r => r.Contains("torrents", StringComparison.Ordinal));
     }

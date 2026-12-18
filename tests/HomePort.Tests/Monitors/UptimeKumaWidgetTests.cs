@@ -138,6 +138,7 @@ public sealed class UptimeKumaWidgetTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal("Uptime Kuma didn't accept the API key.", JsonElement.Parse(body).GetProperty("problem").GetString());
+        Assert.Equal(HomepageCardFailure.Credentials, JsonElement.Parse(body).GetProperty("failure").GetString());
         compat.AssertError(HttpStatusCode.Conflict, UptimeKumaCompat.ConnectionError);
     }
 

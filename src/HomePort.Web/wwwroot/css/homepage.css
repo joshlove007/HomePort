@@ -1,15 +1,62 @@
-/* Homepage cards. Widgets style their own content with classes under .hp-widget-<type>; these are the shared basics. */
+/* Homepage: the page header, the card grid and the card chrome HomepageView draws around every widget (header row,
+   skeleton, problem panel, ghost cards). Widgets style their own content under .hp-widget-<type>. Spacing is on a 4px
+   grid; colours are app.css tokens, status colours the --hp-ok/warn/error/info set. */
+.hp-home {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 1600px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+/* Page header (the Welcome widget): greeting and today's date in the browser's own time and language. */
+.hp-home-header {
+  margin: 4px 0 24px;
+}
+
+.hp-home-greeting {
+  margin: 0;
+  font-family: var(--hp-heading-font);
+  font-size: 1.75rem;
+  font-weight: 650;
+  letter-spacing: -.02em;
+  line-height: 1.25;
+}
+
+.hp-home-date {
+  margin: 4px 0 0;
+  color: var(--hp-muted);
+  font-size: .9375rem;
+}
+
+.hp-home-date:has(time:empty) {
+  display: none;
+}
+
+/* The grid: equal columns of at least 320px, 16px apart. A widget with a .hp-widget-wide child spans two columns
+   once there's room for two, never the whole row of a wide screen. */
 .hp-homepage {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
-  gap: 1rem;
-  padding: 1.5rem;
-  align-content: start;
+  grid-auto-flow: row dense;
+  gap: 16px;
+  align-items: start;
+}
+
+@container (min-width: 656px) {
+  .hp-widget:has(.hp-widget-wide) {
+    grid-column: span 2;
+  }
 }
 
 .hp-widget {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   min-width: 0;
-  padding: 1.25rem;
+  padding: 16px 20px 20px;
   border: 1px solid var(--hp-border);
   border-radius: var(--hp-radius);
   background: var(--hp-surface);
@@ -17,43 +64,345 @@
   overflow-wrap: anywhere;
 }
 
-/* A widget that needs the whole row (a media carousel, a long queue) can add this class to itself. */
-.hp-widget:has(> .hp-widget-wide) {
-  grid-column: 1 / -1;
+/* Header row: logo tile, name, status dot and "updated" time, refresh. */
+.hp-widget-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
 }
 
-.hp-widget-title {
+.hp-widget-head .hp-icon-tile {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+.hp-widget-head .hp-icon-tile .hp-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.hp-widget-head .hp-icon-tile .hp-glyph {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.hp-widget-name {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
   font-family: var(--hp-heading-font);
-  font-size: 1.1rem;
-  margin: 0 0 .5rem;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.hp-widget p {
-  margin: .35rem 0;
+.hp-widget-meta {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  color: var(--hp-muted);
+  font-size: .8125rem;
+  font-variant-numeric: tabular-nums;
 }
 
-.hp-widget[data-hp-state="loading"] {
-  opacity: .75;
+.hp-widget-updated:empty {
+  display: none;
 }
 
-.hp-widget-error {
-  color: #b91c1c;
-  font-size: .9rem;
+/* Status dot: grey while loading, then ok / warn (couldn't refresh) / error (blocking: needs someone to act). */
+.hp-status-dot {
+  display: inline-block;
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--hp-muted);
 }
 
-.hp-portal[data-theme="dark"] .hp-widget-error {
-  color: #fca5a5;
+.hp-status-dot[data-status="ok"] {
+  background: var(--hp-ok);
 }
 
-@media (prefers-color-scheme: dark) {
-  .hp-portal:not([data-theme="light"]) .hp-widget-error {
-    color: #fca5a5;
+.hp-status-dot[data-status="warn"] {
+  background: var(--hp-warn);
+}
+
+.hp-status-dot[data-status="error"] {
+  background: var(--hp-error);
+}
+
+.hp-widget-refresh.hp-icon-button {
+  width: 32px;
+  height: 32px;
+  margin: -4px -8px -4px 0;
+  color: var(--hp-muted);
+}
+
+.hp-widget-refresh.hp-icon-button svg {
+  width: 20px;
+  height: 20px;
+}
+
+.hp-widget-refresh:hover {
+  color: var(--hp-text);
+}
+
+.hp-widget-refresh:focus-visible,
+.hp-widget-action:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 2px;
+}
+
+/* The widget's own heading is replaced by the header row (homepage.js copies a custom title into it). */
+.hp-widget-body .hp-widget-title {
+  display: none;
+}
+
+.hp-widget-body {
+  min-width: 0;
+  max-height: 36rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.hp-widget-body p {
+  margin: 4px 0;
+}
+
+.hp-widget-body > :first-child,
+.hp-widget-body > :first-child > :first-child {
+  margin-top: 0;
+}
+
+/* Loading: grey blocks in the card's place until the first data arrives, never a faded card. */
+.hp-skeleton {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hp-skeleton > span {
+  display: block;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--hp-hover);
+}
+
+.hp-skeleton > span:nth-child(1) {
+  width: 55%;
+  height: 20px;
+  border-radius: 8px;
+}
+
+.hp-skeleton > span:nth-child(2) {
+  width: 90%;
+}
+
+.hp-skeleton > span:nth-child(3) {
+  width: 75%;
+}
+
+.hp-skeleton > span:nth-child(4) {
+  width: 40%;
+}
+
+/* A card with its own refreshing regions (Emby, Jellyfin, Plex) keeps its body: the regions load by themselves. */
+.hp-widget[data-hp-state="loading"]:not([data-hp-loaded], [data-hp-regions]) > .hp-skeleton {
+  display: flex;
+}
+
+.hp-widget:not([data-hp-loaded], [data-hp-regions]) > .hp-widget-body {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hp-skeleton > span {
+    background: linear-gradient(90deg, var(--hp-hover) 0%, var(--hp-border) 50%, var(--hp-hover) 100%);
+    background-size: 200% 100%;
+    animation: hp-shimmer 1.2s linear infinite;
   }
+
+  .hp-status-dot[data-status="loading"] {
+    animation: hp-pulse 1.2s ease-in-out infinite;
+  }
+
+  .hp-widget[aria-busy="true"] .hp-widget-refresh svg {
+    animation: hp-spin .8s linear infinite;
+  }
+}
+
+@keyframes hp-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}
+
+@keyframes hp-pulse {
+  50% { opacity: .35; }
+}
+
+@keyframes hp-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Problems: a calm amber panel with the cause and Retry; red only when someone has to act (not set up, no access). */
+.hp-widget-problem {
+  display: flex;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid color-mix(in srgb, var(--hp-warn) 35%, transparent);
+  border-radius: 8px;
+  background: var(--hp-warn-bg);
+  color: var(--hp-text);
+}
+
+.hp-widget-problem[hidden] {
+  display: none;
+}
+
+.hp-widget-problem > svg {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  color: var(--hp-warn);
+}
+
+.hp-widget-problem[data-severity="error"] {
+  border-color: color-mix(in srgb, var(--hp-error) 35%, transparent);
+  background: var(--hp-error-bg);
+}
+
+.hp-widget-problem[data-severity="error"] > svg {
+  color: var(--hp-error);
+}
+
+.hp-widget-problem-text {
+  margin: 0;
+  font-size: .9375rem;
+  line-height: 1.5;
+}
+
+.hp-widget-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 8px;
+}
+
+/* Text-style actions: Retry, Fix in settings, Set it up. */
+.hp-widget-action {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--hp-border);
+  border-radius: 8px;
+  background: var(--hp-surface);
+  color: var(--hp-text);
+  font: inherit;
+  font-size: .875rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.hp-widget-action:hover {
+  background: var(--hp-hover);
+}
+
+.hp-widget-link {
+  color: var(--hp-selected-text);
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+/* Inline problems inside a widget (a part of a card that refreshes on its own, a widget's own notice). */
+.hp-widget-error {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--hp-warn);
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.hp-widget-error::before {
+  content: "!";
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--hp-warn);
+  color: var(--hp-surface);
+  font-size: .6875rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.hp-widget-error[hidden] {
+  display: none;
+}
+
+/* Ghost cards (Co-Admins and up): a switched-on widget that can't show yet, and how to fix it. */
+.hp-widget-ghost {
+  border: 2px dashed var(--hp-border);
+  background: transparent;
+}
+
+.hp-widget-ghost .hp-widget-name {
+  color: var(--hp-muted);
+}
+
+.hp-widget-ghost-reason {
+  margin: 0;
+  color: var(--hp-muted);
+  font-size: .9375rem;
+}
+
+.hp-chip {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--hp-info-bg);
+  color: var(--hp-info);
+  font-size: .75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Nothing to show: a muted icon, one sentence and (for admins) the way to add widgets. */
+.hp-home-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 48px 16px;
+  color: var(--hp-muted);
+  text-align: center;
+}
+
+.hp-home-empty svg {
+  width: 48px;
+  height: 48px;
+}
+
+.hp-home-empty p {
+  margin: 0;
 }
 
 /* A progress bar: <div class="hp-bar"><span data-hp-percent="progress"></span></div> */
 .hp-bar {
-  height: .4rem;
+  height: 6px;
   border-radius: 999px;
   background: var(--hp-border);
   overflow: hidden;
@@ -67,7 +416,19 @@
 }
 
 @media (max-width: 700px) {
-  .hp-homepage {
-    padding: 1rem;
+  .hp-home {
+    padding: 16px;
+  }
+
+  .hp-home-header {
+    margin-bottom: 16px;
+  }
+
+  .hp-home-greeting {
+    font-size: 1.5rem;
+  }
+
+  .hp-widget {
+    padding: 12px 16px 16px;
   }
 }
