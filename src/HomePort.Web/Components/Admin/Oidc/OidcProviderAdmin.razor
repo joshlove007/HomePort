@@ -10,6 +10,8 @@
 @inject NavigationManager Navigation
 
 <PageTitle>@(_preset?.DefaultName ?? "Provider") · Single sign-on · HomePort</PageTitle>
+@* In the body: a page's HeadContent would replace the layout's (only one shows). *@
+<link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
 @if (_preset is null)
 {
@@ -17,8 +19,21 @@
 }
 else if (_provider is not null)
 {
-    <MudBreadcrumbs Items="_breadcrumbs" Class="px-0" />
-    <MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-4">@_preset.NameFor(_provider)</MudText>
+    <nav class="hp-admin-breadcrumb" aria-label="Breadcrumb">
+        <ol>
+            <li><a href="/admin/oidc">Single sign-on</a></li>
+            <li aria-current="page">@_preset.NameFor(_provider)</li>
+        </ol>
+    </nav>
+    <div class="hp-access-head">
+        <div class="hp-access-person">
+            <span class="hp-access-tile hp-access-tile-large hp-access-tile-logo" aria-hidden="true"><ProviderLogo ProviderId="@_preset.Id" Size="28" /></span>
+            <div>
+                <MudText Typo="Typo.h5" HtmlTag="h1">@_preset.NameFor(_provider)</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">@(!_provider.Enabled ? "Not on the sign-in page" : _ssoEnabled ? "On the sign-in page" : "Paused: single sign-on is off")</MudText>
+            </div>
+        </div>
+    </div>
     <OidcExpiryAlerts />
 
     @if (!_isAdmin)
@@ -30,18 +45,18 @@ else if (_provider is not null)
         <MudCardContent>
             <MudForm Disabled="@(!_isAdmin)">
             <MudSwitch @bind-Value="_provider.Enabled" Color="Color.Primary" Label="Show this provider on the sign-in page" />
-            <MudTextField @bind-Value="_provider.Name" Label="Button name" Placeholder="@_preset.DefaultName" Class="mt-4" />
+            <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.Name" Label="Button name" Placeholder="@_preset.DefaultName" Class="mt-4" />
             @if (_preset.IsEntra)
             {
-                <MudTextField @bind-Value="_provider.TenantId" Label="Tenant id" HelperText="Directory (tenant) id or primary domain. Required unless a discovery URL is set." Class="mt-4" />
+                <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.TenantId" Label="Tenant id" HelperText="Directory (tenant) id or primary domain. Required unless a discovery URL is set." Class="mt-4" />
             }
-            <MudTextField @bind-Value="_provider.DiscoveryUrl" Label="Discovery URL" Class="mt-4"
+            <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.DiscoveryUrl" Label="Discovery URL" Class="mt-4"
                           Placeholder="@(_preset.DiscoveryUrlFor(new OidcProviderSettings { TenantId = _provider.TenantId }) ?? "https://idp.example.com/.well-known/openid-configuration")"
                           HelperText="@DiscoveryHelp" />
-            <MudTextField @bind-Value="_provider.ClientId" Label="Client id" Class="mt-4" />
-            <MudTextField Value="@RedirectUri" Label="Redirect URI to register at the provider" ReadOnly="true" Class="mt-4" />
+            <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.ClientId" Label="Client id" Class="mt-4" />
+            <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" Value="@RedirectUri" Label="Redirect URI to register at the provider" ReadOnly="true" Class="mt-4" />
 
-            <MudSelect T="string" @bind-Value="_provider.ClientAuth" Label="HomePort proves itself with" Class="mt-4">
+            <MudSelect Variant="Variant.Outlined" Margin="Margin.Dense" T="string" @bind-Value="_provider.ClientAuth" Label="HomePort proves itself with" Class="mt-4">
                 @if (_preset.IsEntra)
                 {
                     <MudSelectItem Value="@OidcProviderSettings.AuthCertificate">A certificate HomePort makes (recommended: no secret to leak, valid two years)</MudSelectItem>
@@ -56,18 +71,22 @@ else if (_provider is not null)
 
             @if (!(_preset.IsEntra && _provider.UsesCertificate) && !_provider.IsPublicClient)
             {
-                <MudTextField @bind-Value="_secret" Label="Client secret" InputType="InputType.Password" Class="mt-4"
+                <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_secret" Label="Client secret" InputType="InputType.Password" Class="mt-4"
                               HelperText="Write-only. Leave as is to keep the stored secret, clear it to remove it." />
-                <MudTextField @bind-Value="_provider.ClientSecretFile" Label="Or read the secret from a file" Placeholder="file:/run/secrets/oidc_client_secret" Class="mt-4" />
-                <MudDatePicker @bind-Date="_secretExpires" Label="Client secret expires" Editable="true" Clearable="true" Class="mt-4"
+                <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.ClientSecretFile" Label="Or read the secret from a file" Placeholder="file:/run/secrets/oidc_client_secret" Class="mt-4" />
+                <MudDatePicker Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Date="_secretExpires" Label="Client secret expires" Editable="true" Clearable="true" Class="mt-4"
                                HelperText="Admins are warned 30 days before." />
             }
 
-            <MudTextField @bind-Value="_scopes" Label="Scopes" Placeholder="@_preset.DefaultScopes" HelperText="Comma-separated." Class="mt-4" />
-            <MudTextField @bind-Value="_provider.GroupClaim" Label="Group claim" Placeholder="@(_preset.DefaultGroupClaim == "groups" ? "" : _preset.DefaultGroupClaim)" HelperText="Leave empty to use the global group claim." Class="mt-4" />
-            <MudTextField @bind-Value="_mappings" Label="Group mappings" Lines="4" Class="mt-4"
-                          HelperText='Leave empty to use the global mappings. JSON, for example {"HomePort Admins": 0}.' />
-            <MudSelect T="string" @bind-Value="_provider.UpdateGroupsOnLogin" Label="Update the group on every sign-in" Class="mt-4">
+            <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_scopes" Label="Scopes" Placeholder="@_preset.DefaultScopes" HelperText="Comma-separated." Class="mt-4" />
+            <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.GroupClaim" Label="Group claim" Placeholder="@(_preset.DefaultGroupClaim == "groups" ? "" : _preset.DefaultGroupClaim)" HelperText="Leave empty to use the global group claim." Class="mt-4" />
+            <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="mt-6">Group mappings</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                Only for people signing in with @_preset.NameFor(_provider). Leave this empty to use the <MudLink Href="/admin/oidc">global mappings</MudLink>.
+            </MudText>
+            <GroupMappingEditor Rows="_mappingRows" Groups="_groups" Mode="@_mappingMode" ReadOnly="@(!_isAdmin)"
+                                Fallback="the global mappings and default group decide." EmptyText="None of its own: the global mappings apply." />
+            <MudSelect Variant="Variant.Outlined" Margin="Margin.Dense" T="string" @bind-Value="_provider.UpdateGroupsOnLogin" Label="Update the group on every sign-in" Class="mt-4">
                 <MudSelectItem Value="@OidcProviderSettings.UpdateGlobal">As the global setting says</MudSelectItem>
                 <MudSelectItem Value="@OidcProviderSettings.UpdateOn">Yes</MudSelectItem>
                 <MudSelectItem Value="@OidcProviderSettings.UpdateOff">No</MudSelectItem>
@@ -108,7 +127,7 @@ else if (_provider is not null)
                 else
                 {
                     <MudText>Thumbprint: <code>@_certificate.Thumbprint</code></MudText>
-                    <MudText>Valid until @_certificate.NotAfter.ToUniversalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</MudText>
+                    <MudText>Valid until @_certificate.NotAfter.ToUniversalTime().ToString("d MMM yyyy", CultureInfo.InvariantCulture)</MudText>
                     <MudText Class="mud-text-secondary mt-2">Upload this certificate to the app registration under Certificates &amp; secrets, Certificates.</MudText>
                 }
             </MudCardContent>
@@ -145,11 +164,11 @@ else if (_provider is not null)
                         {
                             <td><code>@link.Subject</code></td>
                         }
-                        <td>@link.Linked.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</td>
+                        <td><LocalTime Value="link.Linked" /></td>
                         <td style="text-align: right">
                             @if (_isAdmin)
                             {
-                                <MudButton Size="Size.Small" Color="Color.Error" OnClick="@(() => UnlinkAsync(link.Id))" Disabled="_busy">Remove</MudButton>
+                                <MudButton Size="Size.Small" OnClick="@(() => UnlinkAsync(link.Id, link.Username))" Disabled="_busy" aria-label="@($"Remove the link for {link.Username}")">Remove</MudButton>
                             }
                         </td>
                     </tr>
@@ -167,7 +186,10 @@ else if (_provider is not null)
     private OidcProviderSettings? _provider;
     private bool _clientAuthNotChosen;
     private string? _secret;
-    private string? _mappings;
+    private List<GroupMappingRow> _mappingRows = [];
+    private List<Group> _groups = [];
+    private string _mappingMode = OidcSettings.ModeFirst;
+    private bool _ssoEnabled;
     private string? _scopes;
     private DateTime? _secretExpires;
     private System.Security.Cryptography.X509Certificates.X509Certificate2? _certificate;
@@ -175,7 +197,6 @@ else if (_provider is not null)
     private CurrentUser _caller = CurrentUser.Guest;
     private bool _isAdmin;
     private (int Status, string Message)? _testResult;
-    private List<BreadcrumbItem> _breadcrumbs = [];
     private bool _busy;
 
     [CascadingParameter]
@@ -219,12 +240,14 @@ else if (_provider is not null)
             _provider.ClientAuth = OidcProviderSettings.AuthSecret;
         }
         _clientAuthNotChosen = !_provider.ClientAuthChosen;
-        _mappings = GroupMapper.Format(_provider.GroupMappings ?? []);
+        _mappingRows = GroupMappingRows.From(_provider.GroupMappings);
+        _groups = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
+        var global = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcSettings>(OidcSettings.Section);
+        (_mappingMode, _ssoEnabled) = (global.GroupMappingMode, global.Enabled);
         _scopes = string.Join(",", _provider.Scopes);
         _secretExpires = _provider.ClientSecretExpiryDate?.ToDateTime(TimeOnly.MinValue);
         _secret = await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(OidcProviderSettings.SecretName(_preset.Id)) is null ? string.Empty : SecretStore.Masked;
         _certificate = _preset.IsEntra ? Certificates.Current : null;
-        _breadcrumbs = [new("Single sign-on", "/admin/oidc"), new(_preset.NameFor(_provider), null, disabled: true)];
         await LoadLinksAsync();
     }
 
@@ -240,7 +263,7 @@ else if (_provider is not null)
 
     private async Task SaveAsync()
     {
-        if (!GroupMapper.TryParse(_mappings, out var mappings, out var error))
+        if (!GroupMappingRows.TryBuild(_mappingRows, out var mappings, out var error))
         {
             Snackbar.Add(error, Severity.Error);
             return;
@@ -327,8 +350,13 @@ else if (_provider is not null)
 
     private void Download() => Navigation.NavigateTo(OidcEndpoints.CertificatePath, forceLoad: true);
 
-    private async Task UnlinkAsync(int linkId)
+    private async Task UnlinkAsync(int linkId, string? username)
     {
+        if (!await UserConfirmDialog.AskAsync(Dialogs, new("Remove linked account", $"Stop {username ?? "this account"} signing in with {_preset!.NameFor(_provider!)}? They aren't linked again automatically by name or email.", "Remove")))
+        {
+            return;
+        }
+
         _busy = true;
         try
         {

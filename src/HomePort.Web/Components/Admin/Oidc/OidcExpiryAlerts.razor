@@ -8,13 +8,13 @@
     <MudAlert Severity="@(warning.DaysLeft < 0 ? Severity.Error : Severity.Warning)" Class="mb-4">
         @if (warning.DaysLeft < 0)
         {
-            <text>The @warning.What for @warning.Name expired on @warning.Expires.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture). Sign-in with @warning.Name fails until it is replaced.</text>
+            <text>The @warning.What for @warning.Name expired on @warning.Expires.ToString("d MMM yyyy", CultureInfo.InvariantCulture). Sign-in with @warning.Name fails until it is replaced.</text>
         }
         else
         {
-            <text>The @warning.What for @warning.Name expires on @warning.Expires.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) (in @warning.DaysLeft days).</text>
+            <text>The @warning.What for @warning.Name expires on @warning.Expires.ToString("d MMM yyyy", CultureInfo.InvariantCulture) (in @warning.DaysLeft day@(warning.DaysLeft == 1 ? "" : "s")).</text>
         }
-        <MudLink Href="@($"/admin/oidc/{warning.ProviderId}")">Renew it</MudLink>
+        <MudLink Href="@($"/admin/oidc/{warning.ProviderId}")" Class="ml-1">Renew it</MudLink>
     </MudAlert>
 }
 
