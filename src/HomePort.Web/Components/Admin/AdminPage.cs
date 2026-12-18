@@ -17,7 +17,7 @@ namespace HomePort.Web.Components.Admin;
 public abstract class AdminPage : ComponentBase
 {
     [Inject]
-    private IServiceScopeFactory Scopes { get; set; } = default!;
+    private protected IServiceScopeFactory Scopes { get; set; } = default!;
 
     [Inject]
     private protected TimeProvider Time { get; set; } = default!;
@@ -53,19 +53,16 @@ public abstract class AdminPage : ComponentBase
     /// Runs a change as the caller (as they are in the database now) in one transaction (see <see cref="AdminWrite"/>),
     /// shows its error or <paramref name="success"/>, and reloads the page's data. Returns the error, or null when it worked.
     /// </summary>
-    private protected async Task<AdminError?> ChangeAsync(Func<HomePortDb, CurrentUser, Task<AdminError?>> change, string success)
-    {
-        AdminError? error;
-        await using (var scope = Scopes.CreateAsyncScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-            error = await AdminWrite.RunAsync(db, async () =>
-                await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is { } caller
-                    ? await change(db, caller)
-                    : AdminError.NotAuthorized,
-                CancellationToken.None);
-        }
+    private protected Task<AdminError?> ChangeAsync(Func<HomePortDb, CurrentUser, Task<AdminError?>> change, string success) =>
+        ChangeInScopeAsync((services, caller) => change(services.GetRequiredService<HomePortDb>(), caller), success);
 
+    /// <summary>
+    /// <see cref="ChangeAsync"/> for changes that need more of the scope than the database (<c>SecretStore</c>,
+    /// <c>SettingsStore</c>); they share its database, so the same transaction covers them.
+    /// </summary>
+    private protected async Task<AdminError?> ChangeInScopeAsync(Func<IServiceProvider, CurrentUser, Task<AdminError?>> change, string success)
+    {
+        var error = await RunAsCallerAsync(Scopes, Caller, Time, change);
         if (error is null)
         {
             Snackbar.Add(success, Severity.Success);
@@ -77,6 +74,22 @@ public abstract class AdminPage : ComponentBase
         }
 
         return error;
+    }
+
+    /// <summary>
+    /// What every change on an admin page goes through: a fresh scope, one write transaction, and the caller re-read
+    /// (<see cref="ResolveCallerAsync"/>) before <paramref name="change"/> runs with them as they are now.
+    /// </summary>
+    internal static async Task<AdminError?> RunAsCallerAsync(
+        IServiceScopeFactory scopes, CurrentUser caller, TimeProvider time, Func<IServiceProvider, CurrentUser, Task<AdminError?>> change)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        return await AdminWrite.RunAsync(db, async () =>
+                await ResolveCallerAsync(db, caller, time.GetUtcNow().UtcDateTime, CancellationToken.None) is { } current
+                    ? await change(scope.ServiceProvider, current)
+                    : AdminError.NotAuthorized,
+            CancellationToken.None);
     }
 
     /// <summary>Asks before something that can't be undone.</summary>

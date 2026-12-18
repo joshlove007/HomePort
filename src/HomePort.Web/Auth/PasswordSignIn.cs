@@ -108,6 +108,14 @@ internal sealed partial class PasswordSignIn(
             for (var attempt = 0; attempt < 2; attempt++)
             {
                 var linkedTo = await LinkedUserAsync(issuer, subject, cancellationToken);
+                if (local is null && linkedTo is not null)
+                {
+                    // Linked, but there was no account when this name was looked up before the bind: another first
+                    // sign-in for it may have created both meanwhile. Look again; it's checked like any existing account.
+                    local = await FindUserAsync(name, cancellationToken);
+                    account = local is null ? account : SignInThrottle.AccountKey(local.Id);
+                }
+
                 try
                 {
                     if (local is null && linkedTo is null)

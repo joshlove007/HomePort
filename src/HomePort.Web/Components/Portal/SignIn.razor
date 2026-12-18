@@ -1,4 +1,5 @@
 @page "/signin"
+@using HomePort.Web.Auth.Oidc
 @inject PasswordSignIn PasswordSignIn
 @inject SignInHooks Hooks
 @inject TwoFactorPending Pending
@@ -10,7 +11,7 @@
     <link rel="stylesheet" href="@Assets["signin.css"]" />
 </HeadContent>
 
-<section class="hp-card hp-narrow hp-signin">
+<section class="hp-card hp-narrow hp-signin" data-auto-redirect="@_autoRedirect">
     <h1>@(string.IsNullOrWhiteSpace(_settings.Title) ? "Sign in" : _settings.Title)</h1>
     @if (!string.IsNullOrWhiteSpace(_settings.Text))
     {
@@ -131,6 +132,7 @@
     private SigninSettings _settings = new();
     private IReadOnlyList<SignInButton> _buttons = [];
     private string _layout = SigninSettings.LayoutClassic;
+    private string? _autoRedirect;
     private string _returnTo = "/";
     private bool _showLocal;
     private bool _remember;
@@ -148,10 +150,18 @@
         _settings = await PasswordSignIn.GetSettingsAsync(Aborted);
         _returnTo = await ReturnUrls.ResolveAsync(HttpContext, ReturnUrl, _settings, Aborted);
         _buttons = await Hooks.GetButtonsAsync(HttpContext, Aborted);
-        _layout = _buttons.Count == 0 || _settings.Layout is not (SigninSettings.LayoutSsoFirst or SigninSettings.LayoutSsoOnly)
+        // The layout and auto-redirect come from the single sign-on settings: classic and no redirect unless a provider
+        // is usable, and no redirect right after signing out (docs/spec/auth-and-sso.md §6.3).
+        var (layout, autoRedirect) = await OidcSetup.GetSignInPageOptionsAsync(HttpContext, Aborted);
+        _layout = _buttons.Count == 0 || layout is not (SigninSettings.LayoutSsoFirst or SigninSettings.LayoutSsoOnly)
             ? SigninSettings.LayoutClassic
-            : _settings.Layout;
+            : layout;
         _showLocal = Local == "1";
+        // Only a fresh page goes on to the provider. signin.js does it, unless the address ends in #local or #noredirect,
+        // which only the browser sees.
+        _autoRedirect = HttpMethods.IsGet(HttpContext.Request.Method) && !_showLocal && autoRedirect is not null
+            ? ButtonUrl(autoRedirect, _returnTo)
+            : null;
         // The default only applies to a fresh page; after a post, show what was submitted (unticked boxes aren't sent).
         _remember = HttpMethods.IsGet(HttpContext.Request.Method) ? _settings.RememberMeDefault : Remember == true;
         // Blazor only runs a form's handler if that form is on the page, so keep the code form while it's posted.
