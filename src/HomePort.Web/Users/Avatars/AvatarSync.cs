@@ -78,7 +78,8 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
     }
 
     /// <summary>
-    /// Re-reads every enabled user's directory photo with the lookup account. Returns how many pictures changed; 0 when
+    /// Re-reads the directory photo of every enabled user whose directory name is vouched for (<see cref="LookupNames"/>)
+    /// with the lookup account. Returns how many pictures changed; 0 when
     /// sync is off or there's no directory. Stops at the first bind the directory refuses or can't answer, so a stale
     /// lookup password costs one failed bind, not one per user (which could lock the account).
     /// </summary>
@@ -99,18 +100,26 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
         var users = await db.Users.AsNoTracking()
             .Where(u => !u.Disabled)
             .OrderBy(u => u.Id)
-            .Select(u => new { u.Id, u.Username, u.Email })
+            .Select(u => new { u.Id, u.Username, u.Email, u.IdentifiersTrusted })
             .ToListAsync(cancellationToken);
+        var issuer = PasswordSignIn.DirectoryIssuer(ldap);
+        var linkedNames = (await db.ExternalLogins.AsNoTracking()
+                .Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer)
+                .Select(l => new { l.UserId, l.Subject })
+                .ToListAsync(cancellationToken))
+            .GroupBy(l => l.UserId)
+            .ToDictionary(g => g.Key, g => g.First().Subject);
 
         var updated = 0;
         foreach (var user in users)
         {
-            if (!settings.Overwrite && !await IsReplaceableAsync(db, user.Id, null, cancellationToken))
+            var names = LookupNames(linkedNames.GetValueOrDefault(user.Id), user.IdentifiersTrusted, user.Username, user.Email);
+            if (names.Count == 0 || (!settings.Overwrite && !await IsReplaceableAsync(db, user.Id, null, cancellationToken)))
             {
                 continue;
             }
 
-            var (photo, bindStatus) = await DirectoryPhotoAsync(directory, user.Username, user.Email, cancellationToken);
+            var (photo, bindStatus) = await DirectoryPhotoAsync(directory, names, cancellationToken);
             if (bindStatus is LdapBindStatus.InvalidCredentials or LdapBindStatus.Unreachable)
             {
                 LogRefreshStopped(logger, bindStatus);
@@ -194,7 +203,7 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
                 return own.Photo is not null && AvatarFiles.Sniff(own.Photo) is not null ? own.Photo : null;
             }
 
-            return (await DirectoryPhotoAsync(directory, signIn.User.Username, signIn.User.Email, cancellationToken)).Photo;
+            return (await DirectoryPhotoAsync(directory, await LookupNamesAsync(services, signIn.User.Id, cancellationToken), cancellationToken)).Photo;
         }
 
         if (!signIn.Method.StartsWith(OidcMethodPrefix, StringComparison.Ordinal))
@@ -217,24 +226,69 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
 
         if (photo is null && settings.FromDirectory)
         {
-            photo = (await DirectoryPhotoAsync(directory, signIn.User.Username, signIn.User.Email, cancellationToken)).Photo;
+            photo = (await DirectoryPhotoAsync(directory, await LookupNamesAsync(services, signIn.User.Id, cancellationToken), cancellationToken)).Photo;
         }
 
         return photo;
     }
 
     /// <summary>
-    /// The directory photo found by user name, else by email (null when there's none or it isn't a usable image), and
-    /// how the lookup account's bind went. The email isn't tried after a refused or unanswered bind.
+    /// The names the lookup account may search the directory for on a user's behalf: the login name of their link to the
+    /// current directory (the directory vouched for it at sign-in), else their user name and email while those are
+    /// trusted (set by the directory, an import or an admin). Names people typed for themselves are never used, or
+    /// anyone could take a colleague's name and get their photo. Empty means don't look.
     /// </summary>
-    private static async Task<(byte[]? Photo, LdapBindStatus Status)> DirectoryPhotoAsync(LdapDirectory directory, string username, string? email, CancellationToken cancellationToken)
+    internal static IReadOnlyList<string> LookupNames(string? linkedName, bool identifiersTrusted, string username, string? email)
     {
-        var result = await directory.GetPhotoAsync(username, cancellationToken);
-        if (result.Status == LdapBindStatus.Ok && result.Person?.Photo is null &&
-            !string.IsNullOrWhiteSpace(email) && !email.EndsWith("@placeholder.eml", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(email, username, StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(linkedName))
         {
-            result = await directory.GetPhotoAsync(email, cancellationToken);
+            return [linkedName];
+        }
+
+        if (!identifiersTrusted || string.IsNullOrWhiteSpace(username))
+        {
+            return [];
+        }
+
+        return !string.IsNullOrWhiteSpace(email) && !email.EndsWith("@placeholder.eml", StringComparison.OrdinalIgnoreCase) &&
+               !string.Equals(email, username, StringComparison.OrdinalIgnoreCase)
+            ? [username, email]
+            : [username];
+    }
+
+    /// <summary><see cref="LookupNames"/> for one user, read from the database now.</summary>
+    private static async Task<IReadOnlyList<string>> LookupNamesAsync(IServiceProvider services, int userId, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var ldap = await services.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        var issuer = PasswordSignIn.DirectoryIssuer(ldap);
+        var user = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.Username, u.Email, u.IdentifiersTrusted }).FirstOrDefaultAsync(cancellationToken);
+        if (user is null)
+        {
+            return [];
+        }
+
+        var linked = await db.ExternalLogins.AsNoTracking()
+            .Where(l => l.UserId == userId && l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer)
+            .Select(l => l.Subject)
+            .FirstOrDefaultAsync(cancellationToken);
+        return LookupNames(linked, user.IdentifiersTrusted, user.Username, user.Email);
+    }
+
+    /// <summary>
+    /// The first directory photo found for <paramref name="names"/> with the lookup account (null when there's none or it
+    /// isn't a usable image), and how the last bind went. Stops at a refused or unanswered bind.
+    /// </summary>
+    private static async Task<(byte[]? Photo, LdapBindStatus Status)> DirectoryPhotoAsync(LdapDirectory directory, IReadOnlyList<string> names, CancellationToken cancellationToken)
+    {
+        var result = new LdapBindResult(LdapBindStatus.Ok);
+        foreach (var name in names)
+        {
+            result = await directory.GetPhotoAsync(name, cancellationToken);
+            if (result.Status != LdapBindStatus.Ok || result.Person?.Photo is not null)
+            {
+                break;
+            }
         }
 
         var photo = result.Person?.Photo;

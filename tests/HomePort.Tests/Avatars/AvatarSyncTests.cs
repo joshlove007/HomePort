@@ -34,12 +34,13 @@ public sealed class AvatarFixture : IDisposable
 
     internal StubHttpHandler Http { get; } = new();
 
-    public async Task<User> AddUserAsync(string username, string? image = null, string? email = null, string? password = null)
+    /// <summary>A user; <paramref name="trusted"/> as if the directory, an import or an admin set the name and email.</summary>
+    public async Task<User> AddUserAsync(string username, string? image = null, string? email = null, string? password = null, bool trusted = true)
     {
         User user = null!;
         await Factory.UpdateAsync(async db =>
         {
-            user = new User { Username = username, Email = email, Image = image, Created = DateTime.UtcNow };
+            user = new User { Username = username, Email = email, Image = image, Created = DateTime.UtcNow, IdentifiersTrusted = trusted };
             if (password is not null)
             {
                 user.PasswordHash = LocalPasswords.Hash(user, password);
@@ -367,6 +368,41 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
         Assert.Null(await _fixture.ImageOfAsync(disabled.Id));
         Assert.Contains(_fixture.Ldap.Binds, b => b.Lookup is { IncludePhoto: true, LoginName: "refresh.one" });
     }
+
+    [Fact]
+    public async Task Self_chosen_names_never_fetch_someone_elses_photo_but_a_directory_link_does()
+    {
+        // "renamed" changed their own name to a colleague's; "linked" has a different name but a link the directory made.
+        var renamed = await _fixture.AddUserAsync("ceo.person", email: "ceo.person@corp.test", trusted: false);
+        var linked = await _fixture.AddUserAsync("nickname", trusted: false);
+        _fixture.Ldap.People["ceo.person"] = new LdapPerson(null, null, AvatarFixture.Png);
+        _fixture.Ldap.People["ceo.person@corp.test"] = new LdapPerson(null, null, AvatarFixture.Png);
+        _fixture.Ldap.People["linked.login"] = new LdapPerson(null, null, AvatarFixture.Jpeg);
+        var ldap = await _fixture.WithScopeAsync(s => s.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section));
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = PasswordSignIn.DirectoryIssuer(ldap), Subject = "linked.login", UserId = linked.Id, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await _fixture.SignedInAsync(renamed, "oidc:entra", new() { ["graph"] = "synthetic-access-token" });
+        await _fixture.SignedInAsync(renamed, PasswordSignIn.LdapMethod);
+        await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel));
+
+        Assert.Null(await _fixture.ImageOfAsync(renamed.Id));
+        Assert.DoesNotContain(_fixture.Ldap.Binds, b => b.Lookup?.LoginName is "ceo.person" or "ceo.person@corp.test");
+        Assert.Equal(AvatarFixture.Jpeg, await File.ReadAllBytesAsync(_fixture.FileFor(await _fixture.ImageOfAsync(linked.Id)), Cancel));
+        Assert.DoesNotContain(_fixture.Ldap.Binds, b => b.Lookup?.LoginName == "nickname");
+    }
+
+    [Theory]
+    [InlineData("linked", true, "name", "name@corp.test", new[] { "linked" })]
+    [InlineData("linked", false, "name", null, new[] { "linked" })]
+    [InlineData(null, true, "name", "name@corp.test", new[] { "name", "name@corp.test" })]
+    [InlineData(null, true, "name", "name@placeholder.eml", new[] { "name" })]
+    [InlineData(null, false, "name", "name@corp.test", new string[0])]
+    public void Only_linked_or_trusted_names_are_looked_up(string? linked, bool trusted, string username, string? email, string[] expected) =>
+        Assert.Equal(expected, AvatarSync.LookupNames(linked, trusted, username, email));
 
     [Fact]
     public async Task A_refused_lookup_account_stops_the_refresh_after_one_bind()
