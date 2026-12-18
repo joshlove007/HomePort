@@ -1,0 +1,91 @@
+using HomePort.Data;
+using HomePort.Web.Admin;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Tabs;
+
+/// <summary>Defaults and validation for tabs, shared by the admin page and the compat routes (docs/spec/api/tabs.md).</summary>
+internal static class TabRules
+{
+    public const int NameLimit = 50;
+
+    /// <summary>A tab with the defaults a new one gets: default group and category, disabled, iframe, last in order.</summary>
+    public static async Task<Tab> NewAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        var groupId = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
+        var categoryId = await db.Categories.Where(c => c.IsDefault).Select(c => (int?)c.CategoryId).FirstOrDefaultAsync(cancellationToken) ?? 0;
+        var order = await db.Tabs.MaxAsync(t => (int?)t.Order, cancellationToken) ?? 0;
+        return new Tab
+        {
+            Name = string.Empty,
+            GroupId = groupId,
+            CategoryId = categoryId,
+            Enabled = false,
+            IsDefault = false,
+            Type = TabType.Iframe,
+            Order = order + 1,
+        };
+    }
+
+    /// <summary>Every rule a complete tab must pass, in the order the compat routes check them.</summary>
+    public static async Task<AdminError?> ValidateAsync(HomePortDb db, Tab tab, CancellationToken cancellationToken) =>
+        await CheckNameAsync(db, tab.Name, tab.Id, cancellationToken)
+        ?? CheckUrls(tab)
+        ?? CheckImage(tab.Image)
+        ?? CheckRange(tab);
+
+    /// <summary>Required, at most 50 characters and unique ignoring case. <paramref name="tabId"/> is the tab being edited (0 for a new one).</summary>
+    public static async Task<AdminError?> CheckNameAsync(HomePortDb db, string? name, int tabId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return AdminError.NotSupplied("Tab name");
+        }
+
+        if (name.Length > NameLimit)
+        {
+            return AdminError.OverLimit(NameLimit);
+        }
+
+        // The column is NOCASE, so this compares without regard to case.
+        return await db.Tabs.AnyAsync(t => t.Name == name && t.Id != tabId, cancellationToken)
+            ? new AdminError(StatusCodes.Status409Conflict, $"Tab name: {name} is already taken")
+            : null;
+    }
+
+    public static AdminError? CheckUrls(Tab tab) =>
+        string.IsNullOrWhiteSpace(tab.Url) && string.IsNullOrWhiteSpace(tab.LocalUrl) ? AdminError.NotSupplied("Tab url or url_local") : null;
+
+    public static AdminError? CheckImage(string? image) =>
+        string.IsNullOrWhiteSpace(image) ? AdminError.NotSupplied("Tab image") : null;
+
+    /// <summary>The least privileged group must not be more privileged than the most privileged one.</summary>
+    public static AdminError? CheckRange(Tab tab) =>
+        tab.GroupId < tab.GroupIdMax
+            ? new AdminError(StatusCodes.Status409Conflict, "Tab group_id must be greater than or equal to group_id_max")
+            : null;
+
+    /// <summary>Only one tab is the default: clears it on every other tab when <paramref name="tab"/> has it.</summary>
+    public static async Task ClearOtherDefaultsAsync(HomePortDb db, Tab tab, CancellationToken cancellationToken)
+    {
+        if (tab.IsDefault)
+        {
+            await db.Tabs.Where(t => t.Id != tab.Id && t.IsDefault).ExecuteUpdateAsync(s => s.SetProperty(t => t.IsDefault, false), cancellationToken);
+        }
+    }
+
+    /// <summary>Gives the tabs orders 1, 2, 3... in the sequence given (drag and drop on the admin page).</summary>
+    public static async Task ReorderAsync(HomePortDb db, IReadOnlyList<int> tabIds, CancellationToken cancellationToken)
+    {
+        var tabs = await db.Tabs.Where(t => tabIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, cancellationToken);
+        for (var i = 0; i < tabIds.Count; i++)
+        {
+            if (tabs.TryGetValue(tabIds[i], out var tab))
+            {
+                tab.Order = i + 1;
+            }
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+    }
+}

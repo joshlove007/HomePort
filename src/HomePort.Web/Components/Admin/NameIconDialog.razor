@@ -1,0 +1,71 @@
+@* Add or edit something that has a name, an icon and a "default" flag: categories and groups. *@
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <MudTextField @bind-Value="_name" Label="Name" Required="true" MaxLength="50" Variant="Variant.Outlined" AutoFocus="true" />
+            <IconPicker @bind-Value="_image" />
+            @if (CanBeDefault)
+            {
+                <MudSwitch T="bool" @bind-Value="_isDefault" Label="@DefaultLabel" Color="Color.Primary" Disabled="LockDefault" />
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_saving" OnClick="SaveAsync">@(IsNew ? "Add" : "Save")</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter]
+    public string Name { get; set; } = string.Empty;
+
+    [Parameter]
+    public string? Image { get; set; }
+
+    [Parameter]
+    public bool IsDefault { get; set; }
+
+    [Parameter]
+    public bool IsNew { get; set; }
+
+    [Parameter]
+    public bool CanBeDefault { get; set; } = true;
+
+    /// <summary>The default moves by making something else the default, so the current one can't be switched off.</summary>
+    [Parameter]
+    public bool LockDefault { get; set; }
+
+    [Parameter]
+    public string DefaultLabel { get; set; } = "Default";
+
+    /// <summary>Stores (name, image, default); true when it worked. The dialog stays open otherwise.</summary>
+    [Parameter, EditorRequired]
+    public Func<string, string?, bool, Task<bool>> Save { get; set; } = default!;
+
+    private string _name = string.Empty;
+    private string? _image;
+    private bool _isDefault;
+    private bool _saving;
+
+    protected override void OnInitialized() => (_name, _image, _isDefault) = (Name, Image, IsDefault);
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        try
+        {
+            if (await Save(_name.Trim(), _image, _isDefault))
+            {
+                Dialog.Close(DialogResult.Ok(true));
+            }
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

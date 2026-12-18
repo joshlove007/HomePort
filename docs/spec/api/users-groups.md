@@ -33,7 +33,7 @@ Conventions: [index.md](index.md). Tables: [../data-model.md](../data-model.md).
 ## GET /api/v2/users
 
 * **Auth:** 1. Query flag `includeGroups` (presence) adds groups.
-* **200**; `data` = `{"users": [user rows]}` or `{"users": [...], "groups": [group rows by group_id]}`.
+* **200**; `data` = a bare JSON array of user rows (ordered by `id`) without `includeGroups`, or `{"users": [...], "groups": [group rows by group_id]}` with it. Correction 2026-12-18: the bare array was observed by black-box parity testing against the upstream and fork containers (tests/HomePort.Parity); the earlier `{"users": [...]}` wording was wrong.
 
 ## GET /api/v2/users/{id}
 

@@ -1,0 +1,129 @@
+@using HomePort.Web.Tabs
+
+<MudDialog>
+    <DialogContent>
+        <MudGrid Spacing="2">
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="Tab.Name" Label="Name" Required="true" MaxLength="TabRules.NameLimit" Variant="Variant.Outlined" AutoFocus="true" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudSelect T="TabType" @bind-Value="Tab.Type" Label="Opens" Variant="Variant.Outlined">
+                    @foreach (var type in Enum.GetValues<TabType>())
+                    {
+                        <MudSelectItem Value="type">@TabsPage.TypeName(type)</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="Tab.Url" Label="URL" Variant="Variant.Outlined"
+                              HelperText="May use {domain}, {username}, {username_lower}, {email}, {group}, {group_id}" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="Tab.LocalUrl" Label="Local URL" Variant="Variant.Outlined" HelperText="Used instead on the local network (optional)" />
+            </MudItem>
+            <MudItem xs="12">
+                <IconPicker @bind-Value="Tab.Image" Required="true" />
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudSelect T="int" @bind-Value="Tab.CategoryId" Label="Category" Variant="Variant.Outlined">
+                    @if (!Categories.Any(c => c.CategoryId == 0))
+                    {
+                        <MudSelectItem Value="0">@CategoryRules.UnsortedName</MudSelectItem>
+                    }
+                    @foreach (var category in Categories)
+                    {
+                        <MudSelectItem Value="category.CategoryId">@category.Name</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudSelect T="int" @bind-Value="Tab.GroupId" Label="Visible up to" Variant="Variant.Outlined" HelperText="The least privileged group that sees it">
+                    @foreach (var group in Groups)
+                    {
+                        <MudSelectItem Value="group.Id">@group.Name</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" sm="4">
+                <MudSelect T="int" @bind-Value="Tab.GroupIdMax" Label="Visible from" Variant="Variant.Outlined" HelperText="The most privileged group that sees it">
+                    @foreach (var group in Groups)
+                    {
+                        <MudSelectItem Value="group.Id">@group.Name</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudSwitch T="bool" @bind-Value="Tab.Enabled" Label="Enabled" Color="Color.Primary" />
+                <MudSwitch T="bool" @bind-Value="Tab.IsDefault" Label="Open at start-up (default tab)" Color="Color.Primary" />
+                <MudSwitch T="bool" @bind-Value="Tab.AddToAdmin" Label="Always show to admins and co-admins" Color="Color.Primary" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudSwitch T="bool" @bind-Value="Tab.Preload" Label="Load when the portal opens" Color="Color.Primary" />
+                <MudSwitch T="bool" @bind-Value="Tab.Splash" Label="Show on the launcher" Color="Color.Primary" />
+                <MudSwitch T="bool" @bind-Value="Tab.Ping" Label="Show up/down status" Color="Color.Primary" />
+            </MudItem>
+            @if (Tab.Ping)
+            {
+                <MudItem xs="12">
+                    <MudTextField @bind-Value="Tab.PingUrl" Label="Status address" Variant="Variant.Outlined" HelperText="host, host:port or URL to check" />
+                </MudItem>
+            }
+            <MudItem xs="12" sm="6">
+                <MudSelect T="TabTimeout" @bind-Value="Tab.Timeout" Label="When idle" Variant="Variant.Outlined">
+                    <MudSelectItem Value="TabTimeout.None">Do nothing</MudSelectItem>
+                    <MudSelectItem Value="TabTimeout.Close">Close the tab</MudSelectItem>
+                    <MudSelectItem Value="TabTimeout.Reload">Reload the tab</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+            @if (Tab.Timeout != TabTimeout.None)
+            {
+                <MudItem xs="12" sm="6">
+                    <MudNumericField T="int" @bind-Value="Tab.TimeoutMs" Label="After (milliseconds)" Min="0" Variant="Variant.Outlined" />
+                </MudItem>
+            }
+        </MudGrid>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_saving" OnClick="SaveAsync">@(IsNew ? "Add" : "Save")</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public Tab Tab { get; set; } = default!;
+
+    [Parameter]
+    public bool IsNew { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<Category> Categories { get; set; } = [];
+
+    [Parameter]
+    public IReadOnlyList<Group> Groups { get; set; } = [];
+
+    /// <summary>Validates and stores <see cref="Tab"/>; true when it worked. The dialog stays open otherwise.</summary>
+    [Parameter, EditorRequired]
+    public Func<Task<bool>> Save { get; set; } = default!;
+
+    private bool _saving;
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        try
+        {
+            if (await Save())
+            {
+                Dialog.Close(DialogResult.Ok(true));
+            }
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}
