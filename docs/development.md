@@ -173,7 +173,9 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   signed-in users; `users.Image` reads `images/avatars/<file>?v=<version>`. A signed-in hook copies them from the
   directory, Microsoft Graph or the OIDC `picture` claim (HTTPS only, 5 MiB, sniffed, no loopback/link-local, private
   addresses only on the provider's own host). People upload their own on `/account/picture` (those files start with
-  `upload-`, which is how sync tells them apart); admins set the rules on `/admin/avatars`.
+  `upload-`, which is how sync tells them apart); admins set the rules on `/admin/avatars`. While sync is on, an
+  account SSO creates starts without a picture rather than with the bare `picture` URL, so a later sign-in with a
+  changed URL still retries; with sync off it keeps the URL.
 
 ### Organizr-compatible routes
 
