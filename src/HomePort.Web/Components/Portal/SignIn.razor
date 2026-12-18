@@ -248,9 +248,28 @@
         ? "Too many attempts. Please wait a minute and try again."
         : "That user name and password didn't work.";
 
-    private string StartUrl(SignInButton button) =>
-        _returnTo == "/" ? button.StartUrl
-        : button.StartUrl + (button.StartUrl.Contains('?', StringComparison.Ordinal) ? "&" : "?") + AuthSetup.ReturnUrlParameter + "=" + Uri.EscapeDataString(_returnTo);
+    private string StartUrl(SignInButton button) => ButtonUrl(button.StartUrl, _returnTo);
+
+    /// <summary>
+    /// A single sign-on button's URL carrying where to go afterwards: any <c>rd</c> it already has is replaced (never a
+    /// second one), and another host goes through <see cref="SignInContinue"/>, since sign-in flows only accept local paths.
+    /// </summary>
+    internal static string ButtonUrl(string startUrl, string returnTo)
+    {
+        if (returnTo == "/")
+        {
+            return startUrl;
+        }
+
+        var queryStart = startUrl.IndexOf('?', StringComparison.Ordinal);
+        var path = queryStart < 0 ? startUrl : startUrl[..queryStart];
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(queryStart < 0 ? string.Empty : startUrl[queryStart..]);
+        var kept = query
+            .Where(pair => !string.Equals(pair.Key, AuthSetup.ReturnUrlParameter, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(pair => pair.Value.Select(value => new KeyValuePair<string, string?>(pair.Key, value)))
+            .Append(new KeyValuePair<string, string?>(AuthSetup.ReturnUrlParameter, SignInContinue.AfterPost(returnTo)));
+        return Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(path, kept);
+    }
 
     private static string? SafeLink(string? url) =>
         Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) ? uri.AbsoluteUri : null;

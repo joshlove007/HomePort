@@ -184,6 +184,10 @@ public sealed partial class OrganizrImport
                     replaced.Add((userId, user.Username, username));
                     user.Disabled = false;
                     user.LastLogin = null;
+                    // Anything the old owner had pending (a two-factor challenge) ends, and their 2FA state goes too.
+                    user.RotateSecurityStamp();
+                    user.TotpRecoveryCodes = null;
+                    user.TotpLastStep = null;
                 }
 
                 idsByName.Remove(FoldAscii(user.Username));

@@ -784,6 +784,48 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
+    public async Task Replacing_an_account_voids_the_old_owners_pending_two_factor_challenge()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            var old = new User { Id = 2, Username = "old-owner", GroupId = GroupLevels.User, Created = DateTime.UtcNow, TotpRecoveryCodes = HomePort.Web.Auth.Totp.HashRecoveryCodes(["qqqqq-rrrrr"]), TotpLastStep = 5 };
+            old.PasswordHash = HomePort.Web.Auth.LocalPasswords.Hash(old, "Old-owner-pass-1");
+            db.Users.Add(old);
+            await db.SaveChangesAsync(Cancel);
+        });
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(HomePort.Web.Auth.PasswordSignIn.TotpSecretName(2), HomePort.Web.Auth.Totp.NewSecret(), Cancel);
+        }
+
+        using var client = factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        using var step1 = await SigninFixture.PostSignInPageAsync(client, ip, string.Empty, "signin", ("Username", "old-owner"), ("Password", "Old-owner-pass-1"));
+        var html = await step1.Content.ReadAsStringAsync(Cancel);
+        var stampBefore = string.Empty;
+        await factory.UpdateAsync(async db => stampBefore = (await db.Users.SingleAsync(u => u.Id == 2, Cancel)).SecurityStamp);
+
+        // Organizr's alice now owns row 2.
+        await RunAsync(factory, organizr, apply: true);
+        var pendingKey = System.Text.RegularExpressions.Regex.Match(html, "name=\"PendingKey\" value=\"([^\"]+)\"").Groups[1].Value;
+        using var step2 = await SigninFixture.PostFormAsync(client, ip, new Uri("/signin", UriKind.Relative), html, "signin-2fa", ("PendingKey", pendingKey), ("Code", "qqqqq-rrrrr"));
+
+        Assert.NotEmpty(pendingKey);
+        Assert.Contains("That took too long. Please sign in again.", await step2.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Null(SigninFixture.FindCookie(step2, HomePort.Web.Auth.AuthSetup.CookieName));
+        await factory.UpdateAsync(async db =>
+        {
+            var row = await db.Users.SingleAsync(u => u.Id == 2, Cancel);
+            Assert.Equal("alice", row.Username);
+            Assert.NotEqual(stampBefore, row.SecurityStamp);
+            Assert.Null(row.TotpRecoveryCodes);
+            Assert.Null(row.TotpLastStep);
+        });
+    }
+
+    [Fact]
     public async Task Re_importing_with_another_server_string_moves_each_users_one_directory_link()
     {
         using var factory = new HomePortFactory();

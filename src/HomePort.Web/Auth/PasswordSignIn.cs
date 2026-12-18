@@ -90,6 +90,10 @@ internal sealed partial class PasswordSignIn(
             return await FailAsync(ip, account, local, settings, cancellationToken);
         }
 
+        // What the account looked like before the (slow) directory bind: a password reset or sign-out-everywhere that
+        // commits meanwhile makes this sign-in stale.
+        var (loadedId, loadedHash, loadedStamp) = (local?.Id, local?.PasswordHash, local?.SecurityStamp);
+
         // One snapshot of the directory settings for the whole sign-in: the bind, the issuer of any link and the account
         // checks all refer to the same directory, even if an admin changes the settings meanwhile.
         var directory = await settingsStore.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
@@ -122,50 +126,28 @@ internal sealed partial class PasswordSignIn(
                         continue;
                     }
 
-                    // The name the directory accepted belongs to the account it's linked to, never to another one that
-                    // merely shares it (as a user name or email); admin accounts additionally need it as their primary link.
-                    var byUsername = local is not null && SameUsername(local.Username, subject);
-                    if (local is null || (linkedTo is not null && linkedTo != local.Id) ||
-                        (local.GroupId <= GroupLevels.CoAdmin && !IsPrimaryDirectoryLink(local, byUsername, linkedTo)))
+                    if (local is null)
                     {
-                        LogDirectoryMatchRefused(logger, local?.Id, linkedTo);
-                        Audit(local, "signin.directory-refused", "the directory accepted this name, but it isn't linked to this account");
+                        LogDirectoryMatchRefused(logger, null, linkedTo);
+                        Audit(null, "signin.directory-refused", "the directory accepted this name, but it isn't linked to this account");
                         break;
                     }
 
-                    // Disabled and locked accounts don't sign in, and nothing about them changes.
-                    if (local.Disabled || local.Locked)
+                    // Compared against what was read before the bind, unless this account only appeared since (a race).
+                    var readBeforeBind = local.Id == loadedId;
+                    var result = await UseExistingAccountAsync(
+                        local, password, issuer, subject, readBeforeBind ? loadedHash : null, readBeforeBind ? loadedStamp : null, cancellationToken);
+                    switch (result)
                     {
-                        return await FailAsync(ip, account, local, settings, cancellationToken);
+                        case DirectoryOutcome.Accepted:
+                            return await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
+                        case DirectoryOutcome.Blocked:
+                            return await FailAsync(ip, account, local, settings, cancellationToken);
                     }
 
-                    // Only the account's own user name links it; an email match signs in (as Organizr does) but links nothing.
-                    // An account has one directory link; one made under other servers moves to this directory (only an
-                    // ordinary account gets here without the link: admins need it already).
-                    if (linkedTo is null && byUsername)
-                    {
-                        if (await db.ExternalLogins.FirstOrDefaultAsync(l => l.UserId == local.Id && l.Provider == LdapMethod, cancellationToken) is { } previous)
-                        {
-                            previous.Issuer = issuer;
-                            previous.Subject = subject;
-                            previous.Linked = time.GetUtcNow().UtcDateTime;
-                        }
-                        else
-                        {
-                            db.ExternalLogins.Add(NewLink(local, issuer, subject));
-                        }
-
-                        await db.SaveChangesAsync(cancellationToken);
-                    }
-
-                    // Likewise only the account's own name refreshes its local password: someone else's directory password
-                    // must not become a way into this account once the directory is bypassed.
-                    if (byUsername)
-                    {
-                        SyncDirectoryPassword(local, password);
-                    }
-
-                    return await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
+                    LogDirectoryMatchRefused(logger, local.Id, linkedTo);
+                    Audit(local, "signin.directory-refused", "the directory accepted this name, but it isn't linked to this account");
+                    break;
                 }
                 catch (DbUpdateException exception)
                 {
@@ -199,9 +181,10 @@ internal sealed partial class PasswordSignIn(
             return await FailAsync(ip, account, local, settings, cancellationToken);
         }
 
-        if (needsRehash)
+        // The bcrypt -> PBKDF2 upgrade only lands on the hash it was checked against; a reset meanwhile refuses this one.
+        if (needsRehash && !await WriteHashAsync(local, LocalPasswords.Hash(local, password), rotateStamp: false, cancellationToken))
         {
-            local.PasswordHash = LocalPasswords.Hash(local, password);
+            return await FailAsync(ip, account, local, settings, cancellationToken);
         }
 
         return await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LocalMethod), cancellationToken);
@@ -376,28 +359,112 @@ internal sealed partial class PasswordSignIn(
         return true;
     }
 
-    /// <summary>
-    /// Keeps an ordinary account's local password in line with the directory's, so <c>both</c> keeps working while the
-    /// directory is down (docs/spec/auth-and-sso.md §2.1). Admin and Co-Admin hashes are never written from a directory
-    /// sign-in (§9): admins keep their own local password.
-    /// </summary>
-    private static void SyncDirectoryPassword(User user, string password)
+    private enum DirectoryOutcome
     {
-        if (user.GroupId <= GroupLevels.CoAdmin)
+        Accepted,
+        Refused,
+        Blocked,
+    }
+
+    /// <summary>
+    /// A directory sign-in to an existing account, after the bind, as one serialized write (SQLite <c>BEGIN IMMEDIATE</c>):
+    /// the account is read again, so a promotion, block, password reset or sign-out-everywhere that committed during
+    /// the bind applies. <see cref="DirectoryOutcome.Refused"/> when the directory name may not reach this account (linked
+    /// elsewhere, or an Admin/Co-Admin without its primary link): the mode decides whether the local password may still
+    /// work. <see cref="DirectoryOutcome.Blocked"/> when it's disabled, locked or changed since it was read before the bind
+    /// (<paramref name="loadedHash"/>/<paramref name="loadedStamp"/>, when it was).
+    /// </summary>
+    private async Task<DirectoryOutcome> UseExistingAccountAsync(
+        User local, string password, string issuer, string subject, string? loadedHash, string? loadedStamp, CancellationToken cancellationToken)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        await db.Entry(local).ReloadAsync(cancellationToken);
+        if (db.Entry(local).State == EntityState.Detached)
         {
-            return;
+            return DirectoryOutcome.Refused;
         }
 
-        var same = LocalPasswords.Verify(user, password, out var needsRehash);
-        if (!same || needsRehash)
+        // The name the directory accepted belongs to the account it's linked to, never to another one that merely shares
+        // it (as a user name or email); admin accounts additionally need it as their primary link.
+        var linkedTo = await LinkedUserAsync(issuer, subject, cancellationToken);
+        var byUsername = SameUsername(local.Username, subject);
+        if ((linkedTo is not null && linkedTo != local.Id) ||
+            (local.GroupId <= GroupLevels.CoAdmin && !IsPrimaryDirectoryLink(local, byUsername, linkedTo)))
+        {
+            return DirectoryOutcome.Refused;
+        }
+
+        // Disabled and locked accounts don't sign in, and nothing about them changes. Neither does an account whose
+        // password or sessions were reset while the directory was answering.
+        if (local.Disabled || local.Locked ||
+            (loadedStamp is not null && (local.PasswordHash != loadedHash || local.SecurityStamp != loadedStamp)))
+        {
+            return DirectoryOutcome.Blocked;
+        }
+
+        // Only the account's own user name links it; an email match signs in (as Organizr does) but links nothing.
+        // An account has one directory link; one made under other servers moves to this directory (only an ordinary
+        // account gets here without the link: admins need it already).
+        if (linkedTo is null && byUsername)
+        {
+            if (await db.ExternalLogins.FirstOrDefaultAsync(l => l.UserId == local.Id && l.Provider == LdapMethod, cancellationToken) is { } previous)
+            {
+                previous.Issuer = issuer;
+                previous.Subject = subject;
+                previous.Linked = time.GetUtcNow().UtcDateTime;
+            }
+            else
+            {
+                db.ExternalLogins.Add(NewLink(local, issuer, subject));
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        // Likewise only the account's own name refreshes its local password: someone else's directory password must not
+        // become a way into this account once the directory is bypassed. Admin and Co-Admin hashes are never written
+        // from a directory sign-in (docs/spec/auth-and-sso.md §9 item 11).
+        if (byUsername && local.GroupId > GroupLevels.CoAdmin)
+        {
+            var same = LocalPasswords.Verify(local, password, out var needsRehash);
+            if ((!same || needsRehash) && !await WriteHashAsync(local, LocalPasswords.Hash(local, password), rotateStamp: !same, cancellationToken))
+            {
+                return DirectoryOutcome.Blocked;
+            }
+        }
+
+        await transaction.CommitAsync(cancellationToken);
+        return DirectoryOutcome.Accepted;
+    }
+
+    /// <summary>
+    /// Replaces <paramref name="user"/>'s password hash, but only while the stored hash and security stamp are still the
+    /// ones this sign-in read (so a reset that committed meanwhile wins). A different password also rotates the stamp
+    /// (see <see cref="User.SecurityStamp"/>). False when the account changed and nothing was written.
+    /// </summary>
+    private async Task<bool> WriteHashAsync(User user, string newHash, bool rotateStamp, CancellationToken cancellationToken)
+    {
+        var (oldHash, oldStamp) = (user.PasswordHash, user.SecurityStamp);
+        var newStamp = rotateStamp ? User.NewSecurityStamp() : oldStamp;
+        var changed = await db.Users
+            .Where(u => u.Id == user.Id && u.PasswordHash == oldHash && u.SecurityStamp == oldStamp)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, newHash).SetProperty(x => x.SecurityStamp, newStamp), cancellationToken);
+        if (changed != 1)
+        {
+            return false;
+        }
+
+        SyncTracked(user, nameof(User.PasswordHash), newHash);
+        SyncTracked(user, nameof(User.SecurityStamp), newStamp);
+        return true;
+    }
+
+    /// <summary>A new directory account below Co-Admin keeps the directory password locally, for <c>both</c> (§2.1).</summary>
+    private static void SetDirectoryPassword(User user, string password)
+    {
+        if (user.GroupId > GroupLevels.CoAdmin)
         {
             user.PasswordHash = LocalPasswords.Hash(user, password);
-        }
-
-        // A different password is a password change (see User.SecurityStamp); a rehash of the same one isn't.
-        if (!same && user.Id > 0)
-        {
-            user.RotateSecurityStamp();
         }
     }
 
@@ -453,7 +520,7 @@ internal sealed partial class PasswordSignIn(
             // The directory vouches for this name and email.
             IdentifiersTrusted = true,
         };
-        SyncDirectoryPassword(user, password);
+        SetDirectoryPassword(user, password);
         db.Users.Add(user);
         db.ExternalLogins.Add(NewLink(user, issuer, subject));
         await db.SaveChangesAsync(cancellationToken);

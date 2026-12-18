@@ -223,7 +223,7 @@
         _caller = CurrentUser.From((await AuthenticationState).User);
         _isAdmin = await AccessNowAsync() == SettingsAccess.Admin;
         _hasApiKey = _isAdmin && await CompatKeys.GetApiKeyAsync(CancellationToken.None) is not null;
-        _suggestedCookieDomain = CompatCookies.SuggestCookieDomain(new Uri(Navigation.BaseUri).Host);
+        _suggestedCookieDomain = CompatCookies.UsableCookieDomainSuggestion(new Uri(Navigation.BaseUri).Host);
     }
 
     internal enum SettingsAccess

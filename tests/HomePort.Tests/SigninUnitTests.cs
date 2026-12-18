@@ -65,6 +65,17 @@ public sealed class SigninUnitTests
         Assert.Equal(expected, CompatCookies.SuggestCookieDomain(host));
 
     [Theory]
+    [InlineData("homepage.example.com", ".example.com")]
+    [InlineData("home.myds.me", ".home.myds.me")]
+    [InlineData("portal.services.home.example.com", null)]
+    [InlineData("a.b.c.d.e", null)]
+    [InlineData("example.com", ".example.com")]
+    [InlineData("localhost", null)]
+    [InlineData("10.0.0.5", null)]
+    public void Only_cookie_domains_the_host_is_in_are_suggested(string host, string? expected) =>
+        Assert.Equal(expected, CompatCookies.UsableCookieDomainSuggestion(host));
+
+    [Theory]
     [InlineData("/admin", true)]
     [InlineData("/", true)]
     [InlineData("//evil.example", false)]

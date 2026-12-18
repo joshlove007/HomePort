@@ -83,6 +83,25 @@ internal static class CompatCookies
         }
     }
 
+    /// <summary>
+    /// <see cref="SuggestCookieDomain"/>, but only when the browser would actually accept it for <paramref name="host"/>:
+    /// the host is that domain or under it, and it's more than a single label. Organizr's rule keeps at most three labels
+    /// after the first, which for longer host names gives a domain the host isn't in; then there's no suggestion.
+    /// </summary>
+    public static string? UsableCookieDomainSuggestion(string host)
+    {
+        if (SuggestCookieDomain(host) is not { } suggestion)
+        {
+            return null;
+        }
+
+        var domain = suggestion.TrimStart('.');
+        var name = host.Trim().TrimEnd('.').ToLowerInvariant();
+        return domain.Contains('.', StringComparison.Ordinal) && (name == domain || name.EndsWith("." + domain, StringComparison.Ordinal))
+            ? suggestion
+            : null;
+    }
+
     /// <summary>The domains to write to: the configured cookie domain and the host, or one host-only cookie when none is configured.</summary>
     internal static IReadOnlyList<string?> Domains(HttpContext http)
     {

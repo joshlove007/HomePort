@@ -888,6 +888,59 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task A_promotion_during_the_directory_bind_applies_the_admin_rules()
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        var user = await _fixture.AddUserAsync("promoted-midway", "Local-pass-1");
+        _fixture.Ldap.Accounts["promoted-midway@corp.test"] = "Dir-pass-1";
+        _fixture.Ldap.DuringBind = () => _fixture.Factory.UpdateAsync(db =>
+            db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.Admin), Cancel));
+
+        using var response = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "promoted-midway"), ("password", "Dir-pass-1"));
+
+        // Now an admin without a primary directory link: the directory can't sign in to it, and the directory password
+        // isn't its local one.
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.False(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().ExternalLogins.AnyAsync(l => l.UserId == user.Id, Cancel)));
+        Assert.True(LocalPasswords.Verify(await _fixture.ReloadAsync(user.Id), "Local-pass-1", out _));
+    }
+
+    [Fact]
+    public async Task A_password_reset_during_the_directory_bind_wins()
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        var user = await _fixture.AddUserAsync("reset-midway-bind", "Old-pass-1");
+        _fixture.Ldap.Accounts["reset-midway-bind@corp.test"] = "Dir-pass-1";
+        _fixture.Ldap.DuringBind = () => _fixture.Factory.UpdateAsync(async db =>
+        {
+            var row = await db.Users.SingleAsync(u => u.Id == user.Id, Cancel);
+            row.PasswordHash = LocalPasswords.Hash(row, "Reset-pass-1");
+            row.RotateSecurityStamp();
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        using var response = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "reset-midway-bind"), ("password", "Dir-pass-1"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        var after = await _fixture.ReloadAsync(user.Id);
+        Assert.True(LocalPasswords.Verify(after, "Reset-pass-1", out _));
+        Assert.False(LocalPasswords.Verify(after, "Dir-pass-1", out _));
+    }
+
+    [Fact]
+    public void Single_sign_on_buttons_carry_one_local_rd()
+    {
+        var local = HomePort.Web.Components.Portal.SignIn.ButtonUrl("/api/v2/oidc/entra/authorize?rd=%2Fold&x=1", "/tabs/1?view=full");
+        var external = HomePort.Web.Components.Portal.SignIn.ButtonUrl("/api/v2/oidc/entra/authorize", "https://sonarr.example.com/calendar?week=2");
+        var home = HomePort.Web.Components.Portal.SignIn.ButtonUrl("/api/v2/oidc/entra/authorize?rd=%2Fold", "/");
+
+        Assert.Equal("/api/v2/oidc/entra/authorize?x=1&rd=%2Ftabs%2F1%3Fview%3Dfull", local);
+        var rd = Assert.Single(Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri("http://h" + external).Query)["rd"]);
+        Assert.Equal("/signin/continue?rd=https%3A%2F%2Fsonarr.example.com%2Fcalendar%3Fweek%3D2", rd);
+        Assert.Equal("/api/v2/oidc/entra/authorize?rd=%2Fold", home);
+    }
+
+    [Fact]
     public async Task Only_admins_can_reset_someones_two_factor_sign_in()
     {
         await UseSettingsAsync();

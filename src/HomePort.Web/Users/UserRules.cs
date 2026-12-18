@@ -24,10 +24,13 @@ internal static class UserRules
     public const string LocalSource = "local";
 
     /// <summary>
-    /// Accounts whose password HomePort checks, so an admin can reset it: local ones and imported Organizr ones (their
-    /// bcrypt hash, or none when it was in an unknown format). They keep their <see cref="User.AuthSource"/>.
+    /// Accounts whose password HomePort checks, so an admin can reset it: local ones, imported Organizr ones (their
+    /// bcrypt hash, or none when it was in an unknown format) and directory ones (their local password is what <c>both</c>
+    /// falls back to while the directory is down, and an admin's is never synced from the directory). They keep their
+    /// <see cref="User.AuthSource"/>. Accounts single sign-on created have no password.
     /// </summary>
-    public static bool HasHomePortPassword(User user) => user.AuthSource is LocalSource or HomePort.Import.OrganizrImport.ImportedAuthSource;
+    public static bool HasHomePortPassword(User user) =>
+        user.AuthSource is LocalSource or HomePort.Import.OrganizrImport.ImportedAuthSource or DirectoryIdentity.Provider;
 
     private static readonly PasswordHasher<User> Hasher = new();
 
