@@ -2,6 +2,25 @@ namespace HomePort.Web.Hosting;
 
 internal static class SecurityHeaders
 {
+    public const string PermissionsPolicyHeader = "Permissions-Policy";
+
+    /// <summary>Powerful browser features HomePort's own pages never use; switched off on every response by default.</summary>
+    internal static readonly string[] RestrictedFeatures = ["camera", "microphone", "geolocation", "payment", "usb"];
+
+    internal static readonly string DefaultPermissionsPolicy = BuildPermissionsPolicy([], []);
+
+    /// <summary>
+    /// The Permissions-Policy header. A page can only hand a feature to an iframe (its <c>allow</c> attribute) if the
+    /// page's own policy allows the iframe's origin, so the tab shell passes the features in <c>iframeAllow</c> and its
+    /// tabs' origins: <c>camera=(self "https://app.example")</c>. Every other restricted feature stays <c>()</c> (off).
+    /// </summary>
+    internal static string BuildPermissionsPolicy(IReadOnlyCollection<string> delegatedFeatures, IEnumerable<string> frameOrigins)
+    {
+        var allowList = string.Join(' ', ["self", .. frameOrigins.Distinct(StringComparer.OrdinalIgnoreCase).Select(origin => $"\"{origin}\"")]);
+        return string.Join(", ", RestrictedFeatures.Select(feature =>
+            delegatedFeatures.Contains(feature, StringComparer.OrdinalIgnoreCase) ? $"{feature}=({allowList})" : $"{feature}=()"));
+    }
+
     /// <summary>
     /// Builds the Content-Security-Policy. Scripts, styles and connections stay on HomePort's own origin (MudBlazor needs
     /// inline styles). Frames and images may come from anywhere because tabs embed other apps and show their icons.
@@ -48,7 +67,7 @@ internal static class SecurityHeaders
             headers.ContentSecurityPolicy = csp;
             headers.XContentTypeOptions = "nosniff";
             headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
-            headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
+            headers[PermissionsPolicyHeader] = DefaultPermissionsPolicy;
             // X-Frame-Options can't express a list of origins, so only send it when framing is limited to HomePort itself.
             if (!allowFramingElsewhere)
             {

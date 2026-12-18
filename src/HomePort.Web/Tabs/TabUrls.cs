@@ -1,0 +1,58 @@
+using System.Globalization;
+
+namespace HomePort.Web.Tabs;
+
+/// <summary>The caller's values for the tab URL variables.</summary>
+internal sealed record TabUrlContext(string Domain, string Username, string Email, string GroupName, int GroupId, string Komga);
+
+/// <summary>Tab URLs as shown to the caller. Variables: docs/spec/api/tabs.md "URL variables".</summary>
+internal static class TabUrls
+{
+    /// <summary>
+    /// Replaces <c>{domain}</c>, <c>{username}</c>, <c>{username_lower}</c>, <c>{email}</c>, <c>{group}</c>,
+    /// <c>{group_id}</c> and <c>{komga}</c>. Values go in as they are, like Organizr, except that
+    /// <c>{username_lower}</c> really is lowercased here (Organizr leaves it as typed).
+    /// </summary>
+    public static string? Substitute(string? url, TabUrlContext caller)
+    {
+        if (string.IsNullOrEmpty(url) || !url.Contains('{', StringComparison.Ordinal))
+        {
+            return url;
+        }
+
+        return url
+            .Replace("{domain}", caller.Domain, StringComparison.Ordinal)
+            .Replace("{username_lower}", caller.Username.ToLowerInvariant(), StringComparison.Ordinal)
+            .Replace("{username}", caller.Username, StringComparison.Ordinal)
+            .Replace("{email}", caller.Email, StringComparison.Ordinal)
+            .Replace("{group_id}", caller.GroupId.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal)
+            .Replace("{group}", caller.GroupName, StringComparison.Ordinal)
+            .Replace("{komga}", caller.Komga, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The URL if a browser may be sent there: http(s) or relative. Anything else (<c>javascript:</c>, <c>data:</c>,
+    /// control characters) gives null, so a bad tab is left out instead of becoming a script link.
+    /// </summary>
+    public static string? Safe(string? url)
+    {
+        url = url?.Trim();
+        if (string.IsNullOrEmpty(url) || url.Any(char.IsControl))
+        {
+            return null;
+        }
+
+        // A scheme is whatever comes before the first ':' as long as no '/', '?' or '#' came first.
+        var colon = url.IndexOf(':', StringComparison.Ordinal);
+        var firstDelimiter = url.IndexOfAny(['/', '?', '#']);
+        if (colon < 0 || (firstDelimiter >= 0 && firstDelimiter < colon))
+        {
+            return url;
+        }
+
+        var scheme = url[..colon];
+        return scheme.Equals("http", StringComparison.OrdinalIgnoreCase) || scheme.Equals("https", StringComparison.OrdinalIgnoreCase)
+            ? url
+            : null;
+    }
+}
