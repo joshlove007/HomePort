@@ -1,12 +1,20 @@
+using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.Speedtest;
+using HomePort.Web.Auth;
 using HomePort.Web.Compat;
+using HomePort.Web.Plugins.Speedtest;
+using SpeedtestSettings = HomePort.Integrations.Speedtest.SpeedtestSettings;
+using PluginSettings = HomePort.Web.Plugins.Speedtest.SpeedtestSettings;
 
 namespace HomePort.Web.Homepage.Widgets.Speedtest;
 
 /// <summary>
 /// The Speedtest card (docs/spec/homepage.md, "Speedtest"): the latest result from Speedtest-Tracker
-/// (<c>GET {url}/api/speedtest/latest</c>) and Organizr's <c>/api/v2/homepage/speedtest/data</c>.
+/// (<c>GET {url}/api/speedtest/latest</c>) and Organizr's <c>/api/v2/homepage/speedtest/data</c>. Without a tracker
+/// URL, and only on HomePort's own card, it shows the Speedtest plugin's stored results instead: the caller's own, and
+/// only for callers the plugin itself lets run the test (the plugin keeps history per person and never shows anyone
+/// else's).
 /// </summary>
 public partial class SpeedtestWidget
 {
@@ -19,9 +27,21 @@ public partial class SpeedtestWidget
     /// <summary>Organizr's message for both a failed answer (409) and no answer (500).</summary>
     public const string ConnectionError = "SpeedTest connection error";
 
+    /// <summary>How many of the caller's plugin results the card reads: the chart's length.</summary>
+    public const int PluginResults = SpeedtestFeed.MaxHistory;
+
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
         var settings = await context.GetSettingsAsync<SpeedtestSettings>();
+        if (SpeedtestFeed.ServerFor(settings) is null)
+        {
+            // Checked again here rather than trusting the gate's earlier read: no plugin access, no results.
+            var results = await PluginCallerAsync(context) is { } userId
+                ? await SpeedtestHistory.ForUserAsync(context.Services.GetRequiredService<HomePortDb>(), userId, PluginResults, context.Aborted)
+                : [];
+            return SpeedtestView.PluginCard(settings, results);
+        }
+
         var reading = await ReadAsync(context, settings);
         return reading is { Outcome: SpeedtestOutcome.Ok, Body: { } body }
             ? SpeedtestView.Card(settings, body, reading.History)
@@ -29,8 +49,22 @@ public partial class SpeedtestWidget
             : throw new HttpRequestException("Speedtest-Tracker had no result.");
     }
 
+    /// <summary>
+    /// Set up when there's a tracker URL, or the Speedtest plugin is on and this caller may use it (signed in, within
+    /// the plugin's group). For anyone else the card stays hidden and its routes answer 422 for the URL.
+    /// </summary>
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context) =>
-        SpeedtestFeed.ServerFor(await context.GetSettingsAsync<SpeedtestSettings>()) is null ? "speedtestURL" : null;
+        SpeedtestFeed.ServerFor(await context.GetSettingsAsync<SpeedtestSettings>()) is not null || await PluginCallerAsync(context) is not null
+            ? null
+            : "speedtestURL";
+
+    /// <summary>The caller's user id when the Speedtest plugin is on and lets them run the test, else null.</summary>
+    internal static async Task<int?> PluginCallerAsync(HomepageWidgetContext context)
+    {
+        var plugin = await context.Services.GetRequiredService<SettingsStore>().GetAsync<PluginSettings>(PluginSettings.Section, context.Aborted);
+        var caller = CurrentUser.From(context.Http);
+        return SpeedtestAccess.Check(plugin, caller) == SpeedtestAccessResult.Allowed ? caller.Id : null;
+    }
 
     public override void AddServices(WebApplicationBuilder builder)
     {
@@ -42,7 +76,8 @@ public partial class SpeedtestWidget
 
     /// <summary>
     /// <c>GET /api/v2/homepage/speedtest/data</c>: the item gate, then the tracker's latest result in Organizr's shape.
-    /// A failed answer is 409 and no answer 500, both <see cref="ConnectionError"/>.
+    /// A failed answer is 409 and no answer 500, both <see cref="ConnectionError"/>. The spec makes this route the
+    /// tracker's only (the plugin is "unrelated"), so without a URL it's 422 even when the plugin is on.
     /// </summary>
     internal static async Task<IResult> GetCompatDataAsync(HttpContext http)
     {
@@ -54,6 +89,11 @@ public partial class SpeedtestWidget
         }
 
         var settings = await context!.GetSettingsAsync<SpeedtestSettings>();
+        if (SpeedtestFeed.ServerFor(settings) is null)
+        {
+            return OrganizrResponse.Error("speedtestURL was not supplied", StatusCodes.Status422UnprocessableEntity);
+        }
+
         var reading = await ReadAsync(context, settings);
         return reading switch
         {

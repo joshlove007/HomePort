@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using HomePort.Integrations.Speedtest;
+using SpeedtestHistoryRow = HomePort.Web.Plugins.Speedtest.SpeedtestHistoryRow;
 
 namespace HomePort.Web.Homepage.Widgets.Speedtest;
 
@@ -25,20 +26,53 @@ internal static class SpeedtestView
         {
             if (names.Select(name => Object(body, name)).FirstOrDefault(block => block is not null) is { } block)
             {
-                stats.Add(new { label, download = Format(Number(block, "download")), upload = Format(Number(block, "upload")), ping = Format(Number(block, "ping")) });
+                stats.Add(Stat(label, Number(block, "download"), Number(block, "upload"), Number(block, "ping")));
             }
         }
 
+        var failed = current is { } test && test.TryGetProperty("failed", out var flag) && flag.ValueKind == JsonValueKind.True;
+        return Shape(settings, Number(current, "download"), Number(current, "upload"), Number(current, "ping"), failed, TestedAt(current), stats, history, note: null);
+    }
+
+    /// <summary>
+    /// The card from the Speedtest plugin's stored results, <paramref name="results"/> being the caller's own, newest
+    /// first. The plugin measures the link between the browser and HomePort, so the card says so.
+    /// </summary>
+    public static object PluginCard(SpeedtestSettings settings, IReadOnlyList<SpeedtestHistoryRow> results)
+    {
+        var history = results.Reverse().Select(r => new SpeedtestPoint(r.Id.ToString(CultureInfo.InvariantCulture), r.DownloadMbps, r.UploadMbps)).ToList();
+        var stats = results.Count < 2 ? [] : new List<object>
+        {
+            Stat("Average", results.Average(r => r.DownloadMbps), results.Average(r => r.UploadMbps), results.Average(r => r.PingMs)),
+            Stat("Maximum", results.Max(r => r.DownloadMbps), results.Max(r => r.UploadMbps), results.Max(r => r.PingMs)),
+            Stat("Minimum", results.Min(r => r.DownloadMbps), results.Min(r => r.UploadMbps), results.Min(r => r.PingMs)),
+        };
+        var latest = results.Count > 0 ? results[0] : null;
+        var testedAt = latest is null ? null : new DateTimeOffset(DateTime.SpecifyKind(latest.Time, DateTimeKind.Utc)).ToString("O", CultureInfo.InvariantCulture);
+        var note = latest is null
+            ? "No results yet. Run the speed test from your user menu."
+            : "Your connection to HomePort, from the speed test in your user menu.";
+        return Shape(settings, latest?.DownloadMbps, latest?.UploadMbps, latest?.PingMs, failed: false, testedAt, stats, history, note);
+    }
+
+    private static object Stat(string label, double? download, double? upload, double? ping) =>
+        new { label, download = Format(download), upload = Format(upload), ping = Format(ping) };
+
+    private static object Shape(
+        SpeedtestSettings settings, double? download, double? upload, double? ping, bool failed, string? testedAt,
+        List<object> stats, IReadOnlyList<SpeedtestPoint> history, string? note)
+    {
         var peak = history.Count == 0 ? 0 : history.Max(p => Math.Max(p.Download, p.Upload));
         return new
         {
             title = settings.Header,
             showTitle = settings.HeaderToggle && !string.IsNullOrWhiteSpace(settings.Header),
-            download = Format(Number(current, "download")),
-            upload = Format(Number(current, "upload")),
-            ping = Format(Number(current, "ping")),
-            failed = current is { } test && test.TryGetProperty("failed", out var failed) && failed.ValueKind == JsonValueKind.True,
-            testedAt = TestedAt(current),
+            download = Format(download),
+            upload = Format(upload),
+            ping = Format(ping),
+            failed,
+            testedAt,
+            note,
             stats,
             chart = new
             {

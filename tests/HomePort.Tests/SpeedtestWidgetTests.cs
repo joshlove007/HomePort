@@ -143,6 +143,90 @@ public sealed class SpeedtestWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task Without_a_url_the_card_shows_each_callers_own_plugin_results()
+    {
+        await SetUpAsync(GroupLevels.Guest, new SpeedtestSettings());
+        var alice = await _factory.AddUserAsync("st-alice", GroupLevels.User);
+        var bob = await _factory.AddUserAsync("st-bob", GroupLevels.User);
+        using var aliceClient = await _factory.SignedInClientAsync(alice);
+        using var carol = await _factory.SignedInClientAsync(await _factory.AddUserAsync("st-carol", GroupLevels.User));
+        using var guest = _factory.AnonymousClient();
+        var card = new Uri("/homepage/data/speedtest", UriKind.Relative);
+        const string compat = "/api/v2/homepage/speedtest/data";
+
+        // Plugin off: not set up, for everyone.
+        using (var off = await aliceClient.GetAsync(card, Cancel))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, off.StatusCode);
+        }
+
+        await _factory.UpdateAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync("speedtest", new { enabled = true, menuGroupId = GroupLevels.User }, Cancel);
+            var start = new DateTime(2026, 12, 18, 9, 0, 0, DateTimeKind.Utc);
+            db.SpeedtestResults.AddRange(
+                new SpeedtestResult { Time = start, UserId = alice.Id, Username = alice.Username, ClientNetwork = "198.51.100.0/24", DownloadMbps = 100, UploadMbps = 20, PingMs = 10, JitterMs = 1 },
+                new SpeedtestResult { Time = start.AddHours(1), UserId = bob.Id, Username = bob.Username, ClientNetwork = "203.0.113.0/24", DownloadMbps = 777, UploadMbps = 77, PingMs = 7, JitterMs = 1 },
+                new SpeedtestResult { Time = start.AddHours(2), UserId = alice.Id, Username = alice.Username, ClientNetwork = "198.51.100.0/24", DownloadMbps = 300, UploadMbps = 40, PingMs = 20, JitterMs = 2 });
+            await db.SaveChangesAsync();
+        });
+
+        var mine = await CardAsync(aliceClient);
+        Assert.Equal("300", mine.GetProperty("download").GetString());
+        Assert.Equal("40.0", mine.GetProperty("upload").GetString());
+        Assert.Equal("20.0", mine.GetProperty("ping").GetString());
+        Assert.Equal("2026-12-18T11:00:00.0000000+00:00", mine.GetProperty("testedAt").GetString());
+        Assert.StartsWith("Your connection to HomePort", mine.GetProperty("note").GetString(), StringComparison.Ordinal);
+        Assert.Equal(["200", "300", "100"], mine.GetProperty("stats").EnumerateArray().Select(s => s.GetProperty("download").GetString()));
+        Assert.Equal(2, mine.GetProperty("chart").GetProperty("tests").GetInt32());
+        Assert.DoesNotContain("777", mine.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("198.51.100", mine.GetRawText(), StringComparison.Ordinal);
+
+        var empty = await CardAsync(carol);
+        Assert.Equal("–", empty.GetProperty("download").GetString());
+        Assert.StartsWith("No results yet", empty.GetProperty("note").GetString(), StringComparison.Ordinal);
+
+        // The plugin needs a signed-in caller within its group; the compat route stays the tracker's only.
+        using (var anonymous = await guest.GetAsync(card, Cancel))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, anonymous.StatusCode);
+        }
+
+        (await CompatCalls.GetAsync(aliceClient, compat)).AssertError(HttpStatusCode.UnprocessableEntity, "speedtestURL was not supplied");
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync("speedtest", new { enabled = true, menuGroupId = GroupLevels.PowerUser }, Cancel));
+        using (var outside = await aliceClient.GetAsync(card, Cancel))
+        {
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, outside.StatusCode);
+        }
+
+        Assert.Empty(_tracker.Requests);
+
+        // A tracker URL wins over the plugin.
+        await SaveSettingsAsync(new SpeedtestSettings { Url = TrackerUrl });
+        _tracker.Respond = _ => Json(ClassicBody);
+        var tracker = await CardAsync(aliceClient);
+        Assert.Equal("512", tracker.GetProperty("download").GetString());
+        Assert.Equal(JsonValueKind.Null, tracker.GetProperty("note").ValueKind);
+    }
+
+    [Fact]
+    public async Task The_plugin_card_is_only_on_the_homepage_of_people_who_may_run_the_test()
+    {
+        await SetUpAsync(GroupLevels.Guest, new SpeedtestSettings());
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Homepage", Type = TabType.Internal, Url = "api/v2/page/homepage", Enabled = true, IsDefault = true, GroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync();
+            await new SettingsStore(db, TimeProvider.System).SaveAsync("speedtest", new { enabled = true, menuGroupId = GroupLevels.User }, Cancel);
+        });
+        using var guest = _factory.AnonymousClient();
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("st-home", GroupLevels.User));
+
+        Assert.DoesNotContain("data-hp-widget=\"speedtest\"", await guest.GetStringAsync(new Uri("/", UriKind.Relative), Cancel), StringComparison.Ordinal);
+        Assert.Contains("data-hp-widget=\"speedtest\"", await user.GetStringAsync(new Uri("/", UriKind.Relative), Cancel), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Viewers_share_one_upstream_call_per_minute()
     {
         await SetUpAsync(GroupLevels.Guest, new SpeedtestSettings { Url = TrackerUrl });

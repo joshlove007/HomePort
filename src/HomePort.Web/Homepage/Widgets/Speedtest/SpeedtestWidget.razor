@@ -1,6 +1,6 @@
 @attribute [HomepageWidget(WidgetType, "Speedtest", Order = 24, RefreshSeconds = SpeedtestSettings.DefaultRefreshMs / 1000,
     EnabledKey = "homepageSpeedtestEnabled", SettingsPage = SettingsPath,
-    Description = "The latest download, upload and ping from Speedtest-Tracker, with a small chart of recent tests.")]
+    Description = "The latest download, upload and ping from Speedtest-Tracker (or, without one, each person's own results from the Speedtest plugin), with a small chart of recent tests.")]
 @inherits HomepageWidgetComponent
 @using HomePort.Integrations.Speedtest
 @inject SettingsStore Settings
@@ -33,6 +33,7 @@
     <p class="hp-speedtest-value"><span class="hp-speedtest-label">Ping</span><strong data-hp-text="ping">–</strong><span class="hp-speedtest-unit">ms</span></p>
 </div>
 <p class="hp-widget-error" data-hp-show="failed" hidden>The latest test failed.</p>
+<p class="hp-muted" data-hp-show="note" data-hp-text="note" hidden></p>
 <figure class="hp-speedtest-chart" data-hp-show="chart.show" hidden>
     <svg viewBox="0 0 @SpeedtestView.ChartWidth @SpeedtestView.ChartHeight" preserveAspectRatio="none" role="img" aria-label="Download and upload in recent tests">
         <polyline class="hp-speedtest-down" data-hp-attr="points:chart.download" />
