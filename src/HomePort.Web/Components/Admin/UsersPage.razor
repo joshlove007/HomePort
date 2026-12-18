@@ -75,6 +75,24 @@
             <MudTooltip Text="Sign out everywhere">
                 <MudIconButton Icon="@Icons.Material.Filled.Logout" aria-label="@($"Sign {context.Username} out everywhere")" Disabled="!manageable" OnClick="() => SignOutEverywhereAsync(context)" />
             </MudTooltip>
+            @if (CallerIsAdmin && _twoFactor.Contains(context.Id))
+            {
+                <MudTooltip Text="Reset two-factor sign-in">
+                    <MudIconButton Icon="@Icons.Material.Filled.PhonelinkErase" aria-label="@($"Reset two-factor sign-in of {context.Username}")" OnClick="() => ResetTwoFactorAsync(context)" />
+                </MudTooltip>
+            }
+            @if (CallerIsAdmin && _directoryReady && !_directoryLinked.Contains(context.Id))
+            {
+                <MudTooltip Text="Link to directory">
+                    <MudIconButton Icon="@Icons.Material.Filled.AccountTree" aria-label="@($"Link {context.Username} to the directory")" OnClick="() => LinkDirectoryAsync(context)" />
+                </MudTooltip>
+            }
+            @if (CallerIsAdmin && _ssoLinks.Contains(context.Id))
+            {
+                <MudTooltip Text="Remove single sign-on links">
+                    <MudIconButton Icon="@Icons.Material.Filled.LinkOff" aria-label="@($"Remove the single sign-on links of {context.Username}")" OnClick="() => RemoveSsoLinksAsync(context)" />
+                </MudTooltip>
+            }
             <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Username}")"
                            Disabled="!manageable || context.Id == Caller.Id" OnClick="() => DeleteAsync(context)" />
         </MudTd>
@@ -88,11 +106,41 @@
     private List<User>? _users;
     private List<Group> _groups = [];
     private string? _search;
+    private HashSet<int> _twoFactor = [];
+    private HashSet<int> _ssoLinks = [];
+    private HashSet<int> _directoryLinked = [];
+    private bool _directoryReady;
 
-    private protected override async Task LoadAsync() =>
+    // Only decides which buttons show; every change checks the caller's group again on the server.
+    private bool CallerIsAdmin => Caller.GroupId == GroupLevels.Admin;
+
+    private protected override async Task LoadAsync()
+    {
         (_users, _groups) = await ReadAsync(async db => (
             await db.Users.AsNoTracking().OrderBy(u => u.Username).ToListAsync(),
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
+        if (!CallerIsAdmin)
+        {
+            return;
+        }
+
+        await ReadAsync(async db =>
+        {
+            _twoFactor = await UserSignIns.WithTwoFactorAsync(db, CancellationToken.None);
+            var links = await db.ExternalLogins.AsNoTracking().Select(l => new { l.UserId, l.Provider, l.Issuer, l.Subject }).ToListAsync();
+            _ssoLinks = [.. links.Where(l => HomePort.Web.Auth.Oidc.ExternalLoginKinds.IsSso(l.Provider)).Select(l => l.UserId)];
+            var ldap = await new SettingsStore(db, Time).GetAsync<LdapSettings>(LdapSettings.Section);
+            _directoryReady = ldap.UsedForSignIn;
+            var issuer = PasswordSignIn.DirectoryIssuer(ldap);
+            var usernames = _users!.ToDictionary(u => u.Id);
+            _directoryLinked = [.. links
+                .Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer &&
+                            usernames.TryGetValue(l.UserId, out var user) && user.AuthSource == DirectoryIdentity.Provider &&
+                            l.Subject == PasswordSignIn.DirectorySubject(DirectoryIdentity.NormalizeName(user.Username)))
+                .Select(l => l.UserId)];
+            return true;
+        });
+    }
 
     private bool Matches(User user) =>
         string.IsNullOrWhiteSpace(_search) ||
@@ -317,5 +365,48 @@
             await db.SaveChangesAsync();
             return null;
         }, $"Deleted {user.Username}");
+    }
+
+    private async Task ResetTwoFactorAsync(User user)
+    {
+        if (await ConfirmAsync("Reset two-factor sign-in", $"Turn off {user.Username}'s two-factor sign-in? They sign in with their password alone until they set it up again.", yes: "Reset"))
+        {
+            await ChangeInScopeAsync((services, caller) => UserSignIns.ResetTwoFactorAsync(services, caller, user.Id, CancellationToken.None),
+                $"Two-factor sign-in turned off for {user.Username}");
+        }
+    }
+
+    private async Task LinkDirectoryAsync(User user)
+    {
+        if (await ConfirmAsync("Link to directory",
+                $"Let the directory account named '{user.Username}' sign in to this account? Only do this when it's the same person: for an Admin or Co-Admin this is what lets their directory password in.",
+                yes: "Link"))
+        {
+            await ChangeInScopeAsync((services, caller) => UserSignIns.LinkDirectoryAsync(services, caller, user.Id, CancellationToken.None),
+                $"{user.Username} now signs in through the directory");
+        }
+    }
+
+    private async Task RemoveSsoLinksAsync(User user)
+    {
+        if (!await ConfirmAsync("Remove single sign-on links",
+                $"Remove {user.Username}'s single sign-on links? Signing in with those providers stops working for them, and isn't linked again automatically by their name or email: they or an admin have to link it explicitly.",
+                yes: "Remove"))
+        {
+            return;
+        }
+
+        // Read before the change's transaction: which of their other links still work depends on the providers' documents.
+        await SignInMethods.LoadDiscoveryAsync(Scopes, CancellationToken.None);
+        UserSignIns.Removal? removal = null;
+        var error = await ChangeInScopeAsync(async (services, caller) =>
+        {
+            (removal, var refused) = await UserSignIns.RemoveLinksAsync(services, caller, user.Id, null, CancellationToken.None);
+            return refused;
+        }, $"Removed {user.Username}'s single sign-on links");
+        if (error is null && removal is { CanStillSignIn: false })
+        {
+            Snackbar.Add($"{user.Username} has no other way to sign in now. Set a password or link the directory for them.", Severity.Warning);
+        }
     }
 }

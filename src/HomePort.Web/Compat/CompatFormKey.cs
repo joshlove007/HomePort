@@ -8,14 +8,20 @@ namespace HomePort.Web.Compat;
 /// </summary>
 internal static class CompatFormKey
 {
+    /// <summary>
+    /// Refuses a browser request from another origin with Organizr's 401 envelope. Put it on POST routes and on GET
+    /// routes that change something (logout), since another site can trigger those with a link or an image.
+    /// </summary>
     public static TBuilder RequireCompatFormKey<TBuilder>(this TBuilder builder)
         where TBuilder : IEndpointConventionBuilder =>
         builder.AddEndpointFilter((context, next) =>
-            !HttpMethods.IsPost(context.HttpContext.Request.Method) || IsSameOrigin(context.HttpContext.Request)
+            IsSameOrigin(context.HttpContext.Request)
                 ? next(context)
-                : ValueTask.FromResult<object?>(OrganizrResponse.Error(
-                    $"Not authorized for current Route: {context.HttpContext.Request.PathBase}{context.HttpContext.Request.Path}",
-                    StatusCodes.Status401Unauthorized)));
+                : ValueTask.FromResult<object?>(NotAuthorized(context.HttpContext.Request)));
+
+    /// <summary>Organizr's answer to a route the caller may not use.</summary>
+    internal static IResult NotAuthorized(HttpRequest request) =>
+        OrganizrResponse.Error($"Not authorized for current Route: {request.PathBase}{request.Path}", StatusCodes.Status401Unauthorized);
 
     internal static bool IsSameOrigin(HttpRequest request)
     {
