@@ -12,15 +12,12 @@
 
 @if (_selected is null)
 {
-    <section class="hp-hero">
+    <section class="hp-hero hp-stack">
         <img src="homeport-logo.svg" alt="" width="72" height="72" />
         <h1>HomePort</h1>
         <p class="hp-muted">Every SHIP has a HomePort.</p>
-        @if (!_menu.Caller.IsSignedIn)
-        {
-            <p><a href="@AuthSetup.SignInPath" class="hp-button">Sign in</a></p>
-        }
-        else if (_menu.Tabs.Count == 0)
+        @* Guests sign in with the header's button; with nothing to show them they never get here (see below). *@
+        @if (_menu.Caller.IsSignedIn && _menu.Tabs.Count == 0)
         {
             <p class="hp-muted">No tabs to show yet.</p>
         }
@@ -78,6 +75,13 @@ else
     protected override async Task OnInitializedAsync()
     {
         _menu = await PortalMenu.GetAsync(HttpContext);
+        if (Name is null && !_menu.Caller.IsSignedIn && _menu.Tabs.Count == 0)
+        {
+            // Nothing here for guests: straight to the sign-in page, which comes back to / by default.
+            Navigation.NavigateTo(AuthSetup.SignInPath, forceLoad: true);
+            return;
+        }
+
         _selected = Name is null ? _menu.DefaultTab : SelectOrRedirect(Name);
         if (_selected is not null)
         {

@@ -1,5 +1,7 @@
 @page "/account"
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
+@inject SettingsStore Settings
+@inject NavigationManager Navigation
 
 <PageTitle>Account · HomePort</PageTitle>
 <HeadContent>
@@ -19,9 +21,70 @@
             </li>
         }
     </ul>
+
+    @* Posted as a normal form and answered with a redirect, so the page (and its header) is drawn again with the new choice. *@
+    <form method="post" @formname="account-navigation" @onsubmit="SaveNavigationAsync" data-enhance="false" class="hp-account-navigation">
+        <AntiforgeryToken />
+        <fieldset>
+            <legend>Navigation</legend>
+            <p class="hp-muted">How you switch between tabs. The app launcher is the 9-dot button in the header.</p>
+            @foreach (var (value, label) in Choices)
+            {
+                <label>
+                    <input type="radio" name="NavigationChoice" value="@value" checked="@(_choice == value)" />
+                    @label
+                </label>
+            }
+        </fieldset>
+        <button type="submit" class="hp-button-quiet">Save</button>
+        @if (Saved == "navigation")
+        {
+            <span role="status" class="hp-muted">Saved.</span>
+        }
+    </form>
 </section>
 
 @code {
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "account-navigation")]
+    private string? NavigationChoice { get; set; }
+
+    [SupplyParameterFromQuery]
+    private string? Saved { get; set; }
+
+    private string _choice = string.Empty;
+    private string _siteDefault = PortalNavigation.Sidebar;
+
+    private IEnumerable<(string Value, string Label)> Choices =>
+    [
+        (string.Empty, $"Site default ({Describe(_siteDefault).ToLowerInvariant()})"),
+        (PortalNavigation.Sidebar, Describe(PortalNavigation.Sidebar)),
+        (PortalNavigation.Launcher, Describe(PortalNavigation.Launcher)),
+    ];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _siteDefault = PortalNavigation.Resolve((await Settings.GetAsync<PortalSettings>(PortalSettings.Section, HttpContext.RequestAborted)).NavigationStyle, null);
+        if (CurrentUser.From(HttpContext).Id is { } id)
+        {
+            var mine = await Settings.GetAsync<UserPortalSettings>(PortalNavigation.UserSection(id), HttpContext.RequestAborted);
+            _choice = PortalNavigation.Normalize(mine.NavigationStyle) ?? string.Empty;
+        }
+    }
+
+    private async Task SaveNavigationAsync()
+    {
+        if (CurrentUser.From(HttpContext).Id is not { } id)
+        {
+            return;
+        }
+
+        var choice = PortalNavigation.Normalize(NavigationChoice) ?? string.Empty;
+        await Settings.SaveAsync(PortalNavigation.UserSection(id), new UserPortalSettings { NavigationStyle = choice }, HttpContext.RequestAborted);
+        Navigation.NavigateTo("/account?saved=navigation", forceLoad: true);
+    }
+
+    private static string Describe(string style) => style == PortalNavigation.Launcher ? "App launcher" : "Sidebar";
 }

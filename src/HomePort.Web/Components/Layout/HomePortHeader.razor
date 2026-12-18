@@ -1,0 +1,113 @@
+@using HomePort.Web.Components.Portal
+@using HomePort.Web.Plugins.Speedtest
+
+@* The HomePort header, shared by every layout. Contract (classes, sizes, colours, script) in docs/development.md,
+   "Header". Plain HTML; js/header.js makes the launcher, the menus and the theme choice work, by event delegation so
+   it also survives interactive re-renders. *@
+<header class="hp-header">
+    @Leading
+    @if (Model.ShowMenuButton)
+    {
+        <button type="button" class="hp-icon-button hp-menu-button" data-hp-menu-toggle aria-controls="hp-sidebar" aria-expanded="false" aria-label="Menu" title="Menu">
+            @Svg(Icons.Material.Filled.Menu)
+        </button>
+    }
+    @if (Model.Launcher.Count > 0)
+    {
+        <div class="hp-launcher-anchor">
+            <button type="button" class="hp-icon-button" data-hp-launcher-toggle aria-controls="hp-launcher" aria-expanded="false" aria-haspopup="dialog" aria-label="Apps" title="Apps">
+                @Svg(Icons.Material.Filled.Apps)
+            </button>
+            <AppLauncher Groups="Model.Launcher" />
+        </div>
+    }
+    <a href="/" class="hp-brand" aria-label="HomePort home">
+        <img src="homeport-logo.svg" alt="" width="32" height="32" />
+        <span class="hp-brand-name">HomePort</span>
+        @if (Model.Tag is { } tag)
+        {
+            <span class="hp-brand-tag">@tag</span>
+        }
+    </a>
+    <span class="hp-header-title" data-hp-header-title>@Model.Title</span>
+    <span class="hp-spacer"></span>
+    @if (Model.ShowAdmin)
+    {
+        <a href="/admin" class="hp-icon-button" aria-label="Admin" title="Admin">
+            @Svg(Icons.Material.Outlined.Settings)
+        </a>
+    }
+    @if (Model.SignedIn)
+    {
+        <details class="hp-usermenu" data-hp-popup>
+            <summary class="hp-usermenu-button" aria-label="@($"Account menu for {Model.DisplayName}")" title="@Model.DisplayName">
+                @if (Model.Avatar is { } avatar)
+                {
+                    <img class="hp-avatar" src="@avatar" alt="" width="32" height="32" referrerpolicy="no-referrer" />
+                }
+                else
+                {
+                    <span class="hp-avatar hp-avatar-letter" aria-hidden="true">@Initial</span>
+                }
+            </summary>
+            <div class="hp-usermenu-panel">
+                <p class="hp-usermenu-name">@Model.DisplayName</p>
+                <a href="/account">Account</a>
+                @if (Model.ShowAdmin)
+                {
+                    <a href="/admin">Admin</a>
+                }
+                @if (Model.ShowSpeedtest)
+                {
+                    <a href="@SpeedtestPage.Path">Test server speed</a>
+                }
+                @ThemeChoice
+                <form method="post" action="@SignOutEndpoints.SignOutPath">
+                    <AntiforgeryToken />
+                    <button type="submit">Sign out</button>
+                </form>
+            </div>
+        </details>
+    }
+    else
+    {
+        <details class="hp-usermenu" data-hp-popup>
+            <summary class="hp-icon-button" aria-label="Theme" title="Theme">@Svg(Icons.Material.Outlined.Contrast)</summary>
+            <div class="hp-usermenu-panel">
+                @ThemeChoice
+            </div>
+        </details>
+        @if (Model.ShowSignIn)
+        {
+            <a href="@AuthSetup.SignInPath" class="hp-button hp-signin-button">Sign in</a>
+        }
+    }
+</header>
+
+@code {
+    [Parameter, EditorRequired]
+    public HeaderModel Model { get; set; } = default!;
+
+    /// <summary>Anything a layout puts first, such as the admin pages' menu button and their way back to the portal.</summary>
+    [Parameter]
+    public RenderFragment? Leading { get; set; }
+
+    private string Initial => Model.DisplayName.Length > 0 ? Model.DisplayName[..1].ToUpperInvariant() : "?";
+
+    private RenderFragment ThemeChoice => @<div class="hp-theme-choice" role="group" aria-labelledby="hp-theme-label">
+        <span id="hp-theme-label" class="hp-usermenu-label">Theme</span>
+        <div class="hp-segmented">
+            @foreach (var (value, label) in Themes)
+            {
+                <button type="button" data-hp-theme-choice="@value" aria-pressed="@(Model.Theme == value ? "true" : "false")">@label</button>
+            }
+        </div>
+    </div>;
+
+    private static readonly (string Value, string Label)[] Themes =
+        [(HeaderTheme.System, "System"), (HeaderTheme.Light, "Light"), (HeaderTheme.Dark, "Dark")];
+
+    // MudBlazor's Material icons (Apache-2.0, bundled with the package), the same set the admin pages use.
+    internal static RenderFragment Svg(string icon) =>
+        @<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true" focusable="false">@((MarkupString)icon)</svg>;
+}

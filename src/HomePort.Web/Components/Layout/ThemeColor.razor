@@ -1,0 +1,20 @@
+@* Browser chrome colour (<meta name="theme-color">) for the shared light/dark choice; in App.razor's <head> so pages'
+   own HeadContent can't replace it. js/header.js swaps it when the choice changes. *@
+@if (_theme == HeaderTheme.System)
+{
+    <meta name="theme-color" content="@HeaderTheme.LightColor" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="@HeaderTheme.DarkColor" media="(prefers-color-scheme: dark)" />
+}
+else
+{
+    <meta name="theme-color" content="@(_theme == HeaderTheme.Dark ? HeaderTheme.DarkColor : HeaderTheme.LightColor)" />
+}
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string _theme = HeaderTheme.System;
+
+    protected override void OnInitialized() => _theme = HttpContext is null ? HeaderTheme.System : HeaderTheme.From(HttpContext);
+}

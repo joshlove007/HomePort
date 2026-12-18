@@ -23,7 +23,8 @@ public sealed partial class PageTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task Home_page_is_static_html_with_the_product_name_and_security_headers()
     {
-        using var client = _factory.AnonymousClient();
+        // Signed in: with no tabs for guests, a guest would be sent to the sign-in page instead.
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("home-viewer", GroupLevels.User));
 
         using var response = await client.GetAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
         var html = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
@@ -40,7 +41,7 @@ public sealed partial class PageTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task The_blazor_script_the_home_page_references_downloads()
     {
-        using var client = _factory.AnonymousClient();
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("script-viewer", GroupLevels.User));
         var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
 
         var script = BlazorScript().Match(html);

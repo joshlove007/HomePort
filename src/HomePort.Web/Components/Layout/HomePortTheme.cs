@@ -13,8 +13,6 @@ internal static class HomePortTheme
     private static readonly string[] FontStack =
         ["\"Inter\"", "\"Segoe UI Variable Text\"", "\"Segoe UI\"", "system-ui", "-apple-system", "Roboto", "\"Helvetica Neue\"", "Arial", "sans-serif"];
 
-    private static readonly string[] HeadingFontStack = ["\"Sora\"", .. FontStack];
-
     public static MudTheme Theme { get; } = new()
     {
         PaletteLight = new PaletteLight
@@ -65,9 +63,9 @@ internal static class HomePortTheme
         Typography = new Typography
         {
             Default = new DefaultTypography { FontFamily = FontStack },
-            H4 = new H4Typography { FontFamily = HeadingFontStack, FontWeight = "650", LetterSpacing = "-.02em" },
-            H5 = new H5Typography { FontFamily = HeadingFontStack, FontWeight = "600", LetterSpacing = "-.01em" },
-            H6 = new H6Typography { FontFamily = HeadingFontStack, FontWeight = "600" },
+            H4 = new H4Typography { FontFamily = FontStack, FontWeight = "650", LetterSpacing = "-.02em" },
+            H5 = new H5Typography { FontFamily = FontStack, FontWeight = "600", LetterSpacing = "-.01em" },
+            H6 = new H6Typography { FontFamily = FontStack, FontWeight = "600" },
             Button = new ButtonTypography { FontFamily = FontStack, FontWeight = "600", TextTransform = "none" },
         },
     };

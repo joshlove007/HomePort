@@ -165,7 +165,7 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   @page "/admin/tabs"
   @rendermode InteractiveServer
   @attribute [RequireGroup(GroupLevels.CoAdmin)]
-  @attribute [AdminNav("Tabs", Icon = Icons.Material.Filled.Tab, Group = "Portal", Order = 10)]
+  @attribute [AdminNav("Tabs", Icon = Icons.Material.Filled.Tab, Group = "Portal", Order = 20)]
   ```
 
   Links without a `Group` come first; groups sort by their lowest `Order`, links inside by `Order` then title. Pages
@@ -174,19 +174,44 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   (50s), System (60s). `Group = "Homepage"` (`AdminNav.HomepageGroup`) is special: a homepage widget's settings page
   isn't in the menu but on *Portal > Homepage*, which lists every widget with that page's icon and a Settings link, and
   the page itself gets a "Portal › Homepage" breadcrumb and the widget's switch, who-sees-it and refresh at the top.
-- The admin shell (`Components/Layout/AdminLayout.razor`, `wwwroot/css/admin.css`) mirrors the portal header: 64px,
-  white with a divider in light mode and navy in dark, "← Portal", the logo with an "Admin" tag, and the same user menu
-  (Account, Appearance: System / Light / Dark, Sign out). Light/dark is the `homeport_theme` cookie shared with the
-  portal (`light`, `dark`, or absent for the system setting): AdminLayout reads it while prerendering, so the first
-  paint is right, and `wwwroot/js/admin-theme.js` writes it with portal.js's attributes. `.hp-admin[data-theme]` makes
-  app.css's `--hp-*` tokens follow that choice, as `.hp-portal[data-theme]` does on the portal.
+- The admin shell (`Components/Layout/AdminLayout.razor`, `wwwroot/css/admin.css`) renders the shared
+  `HomePortHeader` (see [Header](#header)) with the tag "Admin", and puts a drawer button (phones) and "← Portal" in
+  its `Leading` slot. The drawer is always there from 600px up. Light/dark is the header's `homeport_theme` choice:
+  AdminLayout reads the cookie while prerendering (so MudBlazor's first paint is right; with no cookie a
+  `prefers-color-scheme` stylesheet covers it until the live connection asks the browser) and
+  `wwwroot/js/admin-theme.js` passes header.js's `hp:themechange` to MudBlazor. Snackbars are bottom centre.
 - **Add a personal page to the `/account` hub the same way**: `@attribute [AccountLink("Sessions", "Where you're
   signed in", Order = 20)]` on a `Components/Portal/` page (the user menu's "Account" entry opens the hub).
-- Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor.
+- Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor. The font is
+  Inter, self-hosted (`wwwroot/fonts/InterVariable.woff2`, SIL OFL 1.1, license beside it); there is no second heading
+  font. `.hp-stack` spaces its direct children evenly (`--hp-stack-space`, default 1rem).
 - The tab shell is `Components/Portal/Home.razor` (`/`, `/tab/{name}` and `/#<name>`) in `PortalLayout`; the rules
   behind it (visibility, URL variables, icon references) live in `Tabs/`. `wwwroot/js/portal.js` switches panes
-  without reloading iframes and stores the light/dark choice in the `homeport_theme` cookie. Tab icons are image URLs,
-  uploads in `<DataPath>/images/tabs` (served at `/images/tabs/<file>`) or dashboard-icons names such as `plex`.
+  without reloading iframes. Tab icons are image URLs, uploads in `<DataPath>/images/tabs` (served at
+  `/images/tabs/<file>`) or dashboard-icons names such as `plex`. Guests at `/` with no tab of their own are sent to
+  the sign-in page.
+- Tabs are reached through the sidebar or the app launcher (the 9-dot button, `Components/Portal/AppLauncher.razor`).
+  The `portal` section's `navigationStyle` (`sidebar`, the default, or `launcher`: no sidebar, content full width) is
+  the default, set on *Admin > Portal > Menu*; signed-in people can pick their own on `/account`, stored in their own
+  section `portal.user.<id>` (`UserPortalSettings`). `PortalNavigation.Resolve` decides; guests get the default.
+
+### Header
+
+One header for the whole product: `Components/Layout/HomePortHeader.razor`, given a `HeaderModel`
+(`HeaderModel.ForPortalAsync` builds the portal's). The admin layout renders the same component (or matches it
+exactly) so moving between the portal and admin feels like one app.
+
+| | |
+| --- | --- |
+| Height | 64px (`--hp-header-height`; MudBlazor `AppbarHeight`). |
+| Colours | Light: `--hp-surface` (#ffffff) background, `--hp-text` (#0f172a) text, 1px `--hp-border` (#e2e8f0) bottom divider. Dark: #0b1220 background, #e2e8f0 text, 1px #1e293b divider. Tokens `--hp-header-bg`, `--hp-header-text`, `--hp-header-border`. |
+| Order | `[menu, narrow screens with a sidebar only] [apps 9-dot] [logo 32px + "HomePort" (+ open tab name on narrow screens)] [spacer] [admin gear, Co-Admin and up] [avatar menu]`. Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. |
+| Brand | `a.hp-brand` to `/`: `homeport-logo.svg` at 32x32, then `span.hp-brand-name` "HomePort" (Inter 700, 1.25rem), optional `span.hp-brand-tag` (e.g. "Admin"). |
+| Icon buttons | `.hp-icon-button`: 40px circle, Material icon at 24px (`currentColor`), hover and open state `--hp-hover`, focus ring 2px `--hp-focus`, `aria-label` and `title` on each. |
+| Account menu | `details.hp-usermenu[data-hp-popup]`, avatar 32px; panel `.hp-usermenu-panel` (240px, radius 12px, `--hp-shadow`): name, Account, Admin, speed test, Theme, Sign out. |
+| Theme | Three states in the menus: System / Light / Dark (`button[data-hp-theme-choice]`, `aria-pressed`). Cookie `homeport_theme` = `light` or `dark`, `Path=/`, `SameSite=Lax`, one year, `Secure` on https; absent means System. The server renders `data-theme` on `.hp-portal`; `<meta name="theme-color">` comes from `Components/Layout/ThemeColor.razor` in `App.razor`. |
+| Script | `wwwroot/js/header.js` (load once per page). Event delegation on `document`, so it survives interactive re-renders. Emits `hp:launcheropen` and `hp:themechange` (`detail: { choice, dark }`, for MudBlazor's dark mode); listens for `hp:tabshown` (`detail: { name }`). `window.HomePortHeader.applyTheme('system'|'light'|'dark')`. |
+| Links | Plain `href`s (`/`, `/admin`, `/account`, `/tab/<name>`); inside an interactive layout wrap the header in `data-enhance-nav="false"` so portal links do a full page load. |
 - Profile pictures (`Users/Avatars/`) are files in `<DataPath>/images/avatars`, served at `/images/avatars/<file>` to
   signed-in users; `users.Image` reads `images/avatars/<file>?v=<version>`. A signed-in hook copies them from the
   directory, Microsoft Graph or the OIDC `picture` claim (HTTPS only, 5 MiB, sniffed, no loopback/link-local, private

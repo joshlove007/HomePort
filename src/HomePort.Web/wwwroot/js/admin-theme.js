@@ -1,16 +1,20 @@
-// Admin light/dark: the same homeport_theme cookie, with the same attributes, as portal.js, so one choice holds for
-// the portal and the admin pages and is remembered between visits. AdminLayout reads it on the server.
-const themeCookie = 'homeport_theme';
+// Admin light/dark: js/header.js (the shared header) owns the homeport_theme cookie; this tells AdminLayout when the
+// choice changes so MudBlazor's colors follow.
+import './header.js';
 
-// 'light' or 'dark' saves the choice; anything else removes it, so the system setting decides again.
-export function saveTheme(theme) {
-  const secure = location.protocol === 'https:' ? '; secure' : '';
-  const value = theme === 'light' || theme === 'dark' ? `${theme}; max-age=31536000` : '; max-age=0';
-  document.cookie = `${themeCookie}=${value}; path=/; samesite=lax${secure}`;
+let handler = null;
+
+// Returns the current choice: 'system', 'light' or 'dark'.
+export function listen(dotnet) {
+  stop();
+  handler = event => dotnet.invokeMethodAsync('OnThemeChange', event.detail.choice, event.detail.dark);
+  document.addEventListener('hp:themechange', handler);
+  return window.HomePortHeader?.currentChoice() ?? 'system';
 }
 
-// Only needed when the page wasn't prerendered: 'light', 'dark' or '' (follow the system).
-export function readTheme() {
-  const match = document.cookie.match(/(?:^|;\s*)homeport_theme=(light|dark)(?:;|$)/);
-  return match ? match[1] : '';
+export function stop() {
+  if (handler) {
+    document.removeEventListener('hp:themechange', handler);
+    handler = null;
+  }
 }

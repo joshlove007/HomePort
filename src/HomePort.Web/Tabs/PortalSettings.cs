@@ -30,6 +30,12 @@ internal sealed class PortalSettings
     /// <summary>Opening a menu category closes the others.</summary>
     public bool AutoCollapseCategories { get; set; }
 
+    /// <summary>
+    /// <c>sidebar</c> or <c>launcher</c>: the default way to switch tabs (people can pick their own). HomePort's own,
+    /// not an Organizr key. See <see cref="PortalNavigation"/>.
+    /// </summary>
+    public string NavigationStyle { get; set; } = PortalNavigation.Sidebar;
+
     [JsonIgnore]
     public bool UnsortedAtBottom => string.Equals(UnsortedTabs?.Trim(), "bottom", StringComparison.OrdinalIgnoreCase);
 

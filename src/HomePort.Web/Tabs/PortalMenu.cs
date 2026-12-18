@@ -31,6 +31,9 @@ public sealed record MenuTab(Tab Tab, string Name, TabKind Kind, string? Url, Ta
 
 internal sealed record MenuCategory(string Name, TabIcon Icon, IReadOnlyList<MenuTab> Tabs);
 
+/// <summary>A run of tiles in the app launcher: a category's tabs under its name, or the unsorted ones.</summary>
+public sealed record LauncherGroup(string? Heading, IReadOnlyList<MenuTab> Tabs);
+
 /// <summary>
 /// Everything the portal layout and shell page need for the current request: the caller, their visible tabs grouped
 /// for the menu, and the default tab. Built once per request (layout and page share it).
@@ -50,6 +53,11 @@ internal sealed class PortalMenu
 
     public required PortalSettings Settings { get; init; }
 
+    /// <summary><see cref="PortalNavigation.Sidebar"/> or <see cref="PortalNavigation.Launcher"/>, for this caller.</summary>
+    public string Navigation { get; init; } = PortalNavigation.Sidebar;
+
+    public bool UsesSidebar => Navigation == PortalNavigation.Sidebar;
+
     /// <summary>All visible tabs in menu order.</summary>
     public required IReadOnlyList<MenuTab> Tabs { get; init; }
 
@@ -60,6 +68,24 @@ internal sealed class PortalMenu
     public required IReadOnlyList<MenuCategory> Categories { get; init; }
 
     public IEnumerable<MenuTab> PortalTabs => Tabs.Where(tab => tab.OpensInPortal);
+
+    /// <summary>
+    /// The launcher's groups, in sidebar order. Unsorted tabs have no heading above the categories, and are "Other"
+    /// below them.
+    /// </summary>
+    public IReadOnlyList<LauncherGroup> LauncherGroups
+    {
+        get
+        {
+            List<LauncherGroup> groups = [.. Categories.Select(c => new LauncherGroup(c.Name, c.Tabs))];
+            if (Unsorted.Count > 0)
+            {
+                groups.Insert(Settings.UnsortedAtBottom ? groups.Count : 0, new LauncherGroup(Settings.UnsortedAtBottom && groups.Count > 0 ? "Other" : null, Unsorted));
+            }
+
+            return groups;
+        }
+    }
 
     /// <summary>
     /// Origins of the caller's iframe tabs. Each URL is resolved against <paramref name="requestUrl"/> (the page's own
@@ -127,6 +153,7 @@ internal sealed class PortalMenu
         var user = caller.Id is { } id ? await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) : null;
         var groupName = await db.Groups.AsNoTracking().Where(g => g.Id == caller.GroupId).Select(g => g.Name).FirstOrDefaultAsync(cancellationToken);
         var settings = await settingsStore.GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken);
+        var navigation = await PortalNavigation.ForAsync(settingsStore, settings, user?.Id, cancellationToken);
         var tabs = await db.Tabs.AsNoTracking().Where(t => t.Enabled).ToListAsync(cancellationToken);
         var categories = await db.Categories.AsNoTracking().ToListAsync(cancellationToken);
 
@@ -155,6 +182,7 @@ internal sealed class PortalMenu
             DisplayName = user?.Username ?? caller.Username ?? string.Empty,
             Avatar = AvatarUrl(user?.Image),
             Settings = settings,
+            Navigation = navigation,
             Tabs = visible,
             Unsorted = [.. visible.Where(tab => !knownIds.Contains(tab.Tab.CategoryId))],
             Categories = menuCategories,

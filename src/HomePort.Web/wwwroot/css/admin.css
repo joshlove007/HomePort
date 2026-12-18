@@ -1,53 +1,26 @@
-/* Admin shell (AdminLayout). The header mirrors the portal's (docs/development.md, "Header") and uses its classes
-   (.hp-header, .hp-icon-button, .hp-brand, .hp-usermenu) and the shared --hp-* tokens from app.css; var() fallbacks
-   are for tokens that may not exist yet. MudBlazor's own colors come from HomePortTheme.cs, which mirrors app.css. */
+/* Admin shell (AdminLayout). The header is the portal's (HomePortHeader, styled by app.css; contract in
+   docs/development.md, "Header"); this file only fits it above MudBlazor's layout and styles what the admin adds.
+   MudBlazor's own colors come from HomePortTheme.cs, which mirrors app.css's --hp-* tokens. */
 
-/* Header: 64px, fixed above the drawer. White with a divider in light mode, navy in dark mode. */
-.hp-admin .hp-admin-header {
+/* The shared header, fixed above the drawer. */
+.hp-admin-header {
   position: fixed;
   top: 0;
   right: 0;
   left: 0;
   z-index: var(--mud-zindex-appbar);
-  gap: .25rem;
-  height: var(--hp-header-height, 64px);
-  padding: 0 .75rem 0 .5rem;
-  box-sizing: border-box;
-  border-bottom: 1px solid var(--hp-border);
-  background: var(--hp-surface);
-  color: var(--hp-text);
-  font-family: var(--hp-font);
 }
 
-.hp-admin[data-theme="dark"] .hp-admin-header {
-  background: var(--hp-navy);
+.hp-admin .mud-main-content {
+  padding-top: var(--hp-header-height, 64px);
 }
 
-@media (prefers-color-scheme: dark) {
-  .hp-admin:not([data-theme="light"]) .hp-admin-header {
-    background: var(--hp-navy);
-  }
+.hp-admin .mud-drawer-fixed.mud-drawer-clipped-always {
+  top: var(--hp-header-height, 64px);
+  height: calc(100% - var(--hp-header-height, 64px));
 }
 
-/* Header controls take a tint of the text color on hover, so they work on white and on navy. */
-.hp-admin-header .hp-icon-button:hover,
-.hp-admin-header .hp-brand:hover,
-.hp-admin-header .hp-usermenu-button:hover,
-.hp-admin-portal-link:hover {
-  background: color-mix(in srgb, currentColor 10%, transparent);
-}
-
-.hp-admin-header a:focus-visible,
-.hp-admin-header button:focus-visible,
-.hp-admin .hp-usermenu-panel :focus-visible {
-  outline: 2px solid var(--hp-focus, var(--mud-palette-primary));
-  outline-offset: 2px;
-}
-
-.hp-admin-header .hp-icon-button {
-  border-radius: 50%;
-}
-
+/* What the admin puts first in the header: the drawer button (phones only) and the way back to the portal. */
 .hp-admin-menu-button {
   display: none;
 }
@@ -58,8 +31,9 @@
   align-items: center;
   gap: .35rem;
   height: 36px;
+  margin-right: .25rem;
   padding: 0 .85rem 0 .6rem;
-  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border: 1px solid var(--hp-header-border, var(--hp-border));
   border-radius: 999px;
   color: inherit;
   font-weight: 600;
@@ -67,102 +41,18 @@
   white-space: nowrap;
 }
 
-.hp-admin-header .hp-brand {
-  margin: 0 .5rem 0 .25rem;
-  padding: .25rem .4rem;
-  border-radius: 8px;
-  white-space: nowrap;
+.hp-admin-portal-link svg {
+  width: 20px;
+  height: 20px;
 }
 
-.hp-admin .hp-brand-tag {
-  display: inline-block;
-  padding: .1rem .5rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, currentColor 10%, transparent);
-  font-size: .72rem;
-  font-weight: 600;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  opacity: 1;
+.hp-admin-portal-link:hover {
+  background: var(--hp-hover);
 }
 
-/* MudBlazor's layout, under a 64px header that isn't a MudAppBar. */
-.hp-admin .mud-main-content {
-  padding-top: var(--hp-header-height, 64px);
-}
-
-.hp-admin .mud-drawer-fixed.mud-drawer-clipped-always {
-  top: var(--hp-header-height, 64px);
-  height: calc(100% - var(--hp-header-height, 64px));
-}
-
-/* User menu: the portal's, as a button (the panel opens from the live connection). */
-.hp-admin .hp-usermenu-button {
-  margin-left: .25rem;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-}
-
-.hp-admin-menu-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 35;
-}
-
-.hp-admin .hp-usermenu-panel {
-  z-index: 40;
-  min-width: 240px;
-  color: var(--hp-text);
-}
-
-.hp-admin-theme {
-  margin: .25rem 0;
-  padding: .5rem .75rem;
-  border-top: 1px solid var(--hp-border);
-  border-bottom: 1px solid var(--hp-border);
-}
-
-.hp-admin-theme-label {
-  display: block;
-  margin-bottom: .4rem;
-  color: var(--hp-muted);
-  font-size: .75rem;
-  font-weight: 700;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-}
-
-.hp-admin-theme-options {
-  display: flex;
-  gap: 4px;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--hp-bg);
-}
-
-.hp-admin .hp-usermenu-panel .hp-admin-theme-option {
-  display: inline-flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  width: auto;
-  padding: .35rem .25rem;
-  border-radius: 8px;
-  font-size: .8rem;
-  text-align: center;
-}
-
-.hp-admin .hp-usermenu-panel .hp-admin-theme-option[aria-pressed="true"] {
-  background: var(--hp-surface);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, .2);
-  font-weight: 600;
-}
-
-.hp-admin-signout {
-  margin: 0;
+.hp-admin-portal-link:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 2px;
 }
 /* Sidebar: section headings and one rounded pill for the current page. */
 .hp-admin-drawer {
@@ -347,7 +237,7 @@
 
 /* Phones: the sidebar becomes a drawer behind the menu button, and the header keeps only what fits. */
 @media (max-width: 599.98px) {
-  .hp-admin-menu-button {
+  .hp-admin-menu-button.hp-icon-button {
     display: inline-flex;
   }
 

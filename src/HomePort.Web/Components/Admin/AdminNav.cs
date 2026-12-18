@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Components;
 namespace HomePort.Web.Components.Admin;
 
 /// <summary>
-/// Puts an admin page in the admin menu: <c>@attribute [AdminNav("Tabs", Icon = Icons.Material.Filled.Tab, Group = "Portal", Order = 10)]</c>.
+/// Puts an admin page in the admin menu: <c>@attribute [AdminNav("Tabs", Icon = Icons.Material.Filled.Tab, Group = "Portal", Order = 20)]</c>.
 /// Add a page by adding this attribute; never edit AdminLayout's menu by hand.
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]

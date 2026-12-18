@@ -1,40 +1,39 @@
 @inherits LayoutComponentBase
 @implements IAsyncDisposable
+@using HomePort.Web.Tabs
 @inject NavigationManager Navigation
 @inject IJSRuntime JS
 @inject ISnackbar Snackbar
 
-@* Interactive (the admin pages set @rendermode InteractiveServer), so MudBlazor's providers work. Light or dark is the
-   one choice shared with the portal (the homeport_theme cookie: light, dark, or absent for the system setting), read
-   while prerendering so the first paint is right. The header mirrors the portal's (docs/development.md, "Header"). *@
+@* Interactive (the admin pages set @rendermode InteractiveServer), so MudBlazor's providers work. The header is the
+   portal's own (HomePortHeader, docs/development.md "Header"), so admin and portal are one app; light or dark is its
+   shared choice (the homeport_theme cookie), read while prerendering so the first paint is right. *@
 <HeadContent>
     <link rel="stylesheet" href="@Assets["css/admin.css"]" />
+    <script src="@Assets["js/header.js"]" defer></script>
 </HeadContent>
-<MudThemeProvider @ref="_themeProvider" Theme="HomePortTheme.Theme" IsDarkMode="_isDarkMode" IsDarkModeChanged="OnSystemDarkModeChanged"
-                  ObserveSystemDarkModeChange="FollowsSystem" />
+<MudThemeProvider @ref="_themeProvider" Theme="HomePortTheme.Theme" IsDarkMode="_isDarkMode" ObserveSystemDarkModeChange="false" />
 @((MarkupString)ThemeStyle)
 <MudPopoverProvider />
 <MudDialogProvider />
 <MudSnackbarProvider />
 
-<div class="hp-admin" data-theme="@(FollowsSystem ? null : ThemeChoice)">
-    <header class="hp-header hp-admin-header">
-        <button type="button" class="hp-icon-button hp-admin-menu-button" @onclick="ToggleDrawer" aria-label="Admin menu" title="Admin menu"
-                aria-expanded="@(_drawerOpen ? "true" : "false")">
-            <MudIcon Icon="@Icons.Material.Filled.Menu" aria-hidden="true" />
-        </button>
-        <a href="/" class="hp-admin-portal-link" data-enhance-nav="false" title="Back to the portal">
-            <MudIcon Icon="@Icons.Material.Filled.ArrowBack" Size="Size.Small" aria-hidden="true" />
-            <span>Portal</span>
-        </a>
-        <a href="/admin" class="hp-brand" aria-label="HomePort admin overview">
-            <img src="homeport-logo.svg" alt="" width="32" height="32" />
-            <span class="hp-brand-name">HomePort</span>
-            <span class="hp-brand-tag">Admin</span>
-        </a>
-        <span class="hp-spacer"></span>
-        <AdminUserMenu Theme="@(ThemeChoice ?? "")" ThemeChanged="SetThemeAsync" />
-    </header>
+<div class="hp-admin" data-theme="@(FollowsSystem ? null : Theme)">
+    @* Portal links in the header are full page loads, not interactive navigation. *@
+    <div class="hp-admin-header" data-enhance-nav="false">
+        <HomePortHeader Model="Header!">
+            <Leading>
+                <button type="button" class="hp-icon-button hp-admin-menu-button" @onclick="ToggleDrawer" aria-label="Admin menu" title="Admin menu"
+                        aria-expanded="@(_drawerOpen ? "true" : "false")">
+                    @HomePortHeader.Svg(Icons.Material.Filled.Menu)
+                </button>
+                <a href="/" class="hp-admin-portal-link" title="Back to the portal">
+                    @HomePortHeader.Svg(Icons.Material.Filled.ArrowBack)
+                    <span>Portal</span>
+                </a>
+            </Leading>
+        </HomePortHeader>
+    </div>
     <MudLayout>
         @* Always there from tablet width up; on a phone it slides over the content from the menu button. *@
         <MudDrawer @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Variant="DrawerVariant.Responsive" Breakpoint="Breakpoint.Sm"
@@ -86,37 +85,43 @@
     [CascadingParameter]
     private HttpContext? HttpContext { get; set; }
 
-    /// <summary>"light" or "dark" when chosen, "" to follow the system. Read from the cookie while prerendering and carried over to the live connection.</summary>
+    /// <summary>The shared header, built while prerendering (it needs the request) and carried over to the live connection.</summary>
     [PersistentState]
-    public string? ThemeChoice { get; set; }
+    public HeaderModel? Header { get; set; }
 
     private MudThemeProvider? _themeProvider;
     private IJSObjectReference? _themeScript;
+    private DotNetObjectReference<AdminLayout>? _self;
     private bool _isDarkMode;
     private bool _systemKnown;
     private bool _drawerOpen = true;
     private IReadOnlyList<AdminNavItem> _visibleItems = [];
 
-    private bool FollowsSystem => ThemeChoice is not ("light" or "dark");
+    private string Theme => Header?.Theme ?? HeaderTheme.System;
+
+    private bool FollowsSystem => Theme is not (HeaderTheme.Light or HeaderTheme.Dark);
 
     private string CurrentPath => "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0];
 
     // Until the live connection knows the system setting, the dark colors follow it in CSS so nothing flashes.
     private string ThemeStyle => FollowsSystem
         ? _systemKnown ? string.Empty : $"<style>{HomePortTheme.SystemDarkCss}</style>"
-        : $"<style>:root {{ color-scheme: {ThemeChoice}; }}</style>";
+        : $"<style>:root {{ color-scheme: {Theme}; }}</style>";
 
     protected override async Task OnInitializedAsync()
     {
+        var user = CurrentUser.From((await AuthenticationState).User);
         if (HttpContext is not null)
         {
-            ThemeChoice = HttpContext.Request.Cookies[PortalLayout.ThemeCookie] is "light" or "dark" ? HttpContext.Request.Cookies[PortalLayout.ThemeCookie] : "";
+            var portal = await HeaderModel.ForPortalAsync(HttpContext, await PortalMenu.GetAsync(HttpContext), failed: false);
+            Header = portal with { Tag = "Admin", ShowMenuButton = false, Title = null, ShowSignIn = false };
         }
 
-        _isDarkMode = ThemeChoice == "dark";
+        // Not prerendered: what the live connection knows; the launcher stays empty and header.js reports the theme.
+        Header ??= new HeaderModel { SignedIn = user.IsSignedIn, DisplayName = user.Username ?? string.Empty, ShowAdmin = true, Tag = "Admin" };
+        _isDarkMode = Theme == HeaderTheme.Dark;
         // Bottom centre, so messages never cover the header.
         Snackbar.Configuration.PositionClass = Defaults.Classes.Position.BottomCenter;
-        var user = CurrentUser.From((await AuthenticationState).User);
         _visibleItems = [.. AdminNav.Items.Where(item => user.Meets(item.MaxLevel))];
     }
 
@@ -127,39 +132,26 @@
             return;
         }
 
-        if (ThemeChoice is null)
+        _self = DotNetObjectReference.Create(this);
+        if (await CallThemeScriptAsync("listen", _self) is { } choice && choice != Theme)
         {
-            // Not prerendered, so the cookie wasn't read on the server.
-            ThemeChoice = await CallThemeScriptAsync("readTheme") ?? "";
-            _isDarkMode = ThemeChoice == "dark";
+            Header = Header! with { Theme = choice };
         }
 
-        if (FollowsSystem)
-        {
-            _isDarkMode = await _themeProvider.GetSystemDarkModeAsync();
-        }
-
+        _isDarkMode = FollowsSystem ? await _themeProvider.GetSystemDarkModeAsync() : Theme == HeaderTheme.Dark;
         _systemKnown = true;
         StateHasChanged();
     }
 
-    /// <summary>"light", "dark" or "" (follow the system), saved in the cookie the portal reads too.</summary>
-    private async Task SetThemeAsync(string choice)
+    /// <summary>header.js changed the shared choice (or the system setting changed while following it).</summary>
+    [JSInvokable]
+    public Task OnThemeChange(string choice, bool dark) => InvokeAsync(() =>
     {
-        ThemeChoice = choice is "light" or "dark" ? choice : "";
-        _isDarkMode = FollowsSystem ? _themeProvider is not null && await _themeProvider.GetSystemDarkModeAsync() : ThemeChoice == "dark";
+        Header = Header! with { Theme = choice is HeaderTheme.Light or HeaderTheme.Dark ? choice : HeaderTheme.System };
+        _isDarkMode = dark;
         _systemKnown = true;
-        await CallThemeScriptAsync("saveTheme", ThemeChoice);
-    }
-
-    // Only while following the system: MudBlazor then reports when it changes.
-    private void OnSystemDarkModeChanged(bool dark)
-    {
-        if (FollowsSystem)
-        {
-            _isDarkMode = dark;
-        }
-    }
+        StateHasChanged();
+    });
 
     private void ToggleDrawer() => _drawerOpen = !_drawerOpen;
 
@@ -172,7 +164,7 @@
         }
         catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
         {
-            // The page still switches; the choice just isn't remembered.
+            // MudBlazor then just keeps the colors it started with.
             return null;
         }
     }
@@ -183,12 +175,15 @@
         {
             try
             {
+                await _themeScript.InvokeVoidAsync("stop");
                 await _themeScript.DisposeAsync();
             }
-            catch (JSDisconnectedException)
+            catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
             {
-                // The circuit is gone, and the module with it.
+                // The circuit is gone, and the listener with it.
             }
         }
+
+        _self?.Dispose();
     }
 }
