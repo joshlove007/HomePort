@@ -1,0 +1,133 @@
+@page "/admin/homepage/uptimekuma"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Uptime Kuma", Icon = Icons.Material.Filled.MonitorHeart, Group = "Homepage", Order = 44)]
+@inherits AdminPage
+@using HomePort.Integrations.UptimeKuma
+@using HomePort.Web.Admin
+@using Microsoft.AspNetCore.DataProtection
+@inject IServiceScopeFactory ScopeFactory
+@inject IDataProtectionProvider Protection
+@inject ILogger<SecretStore> SecretLogger
+
+<PageTitle>Uptime Kuma · Homepage · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Uptime Kuma</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    Shows which monitors are up or down, read from Uptime Kuma's Prometheus metrics (<code>/metrics</code>). Create an API
+    key under Settings, API Keys in Uptime Kuma; HomePort sends it from the server, so it never reaches anyone's
+    browser. Switch the card on and choose who sees it under <MudLink Href="/admin/homepage">Widgets</MudLink>.
+</MudText>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudCard Outlined="true" Class="mb-4">
+        <MudCardContent>
+            <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+            <MudTextField @bind-Value="_form.Url" Label="Uptime Kuma URL" Placeholder="http://uptime-kuma.lan:3001" Class="mt-2" Disabled="!_isAdmin"
+                          MaxLength="UptimeKumaAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach Uptime Kuma." />
+            <MudTextField @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin" autocomplete="new-password"
+                          MaxLength="UptimeKumaAdmin.MaxApiKeyLength"
+                          HelperText="Write-only. Leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
+            <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+            <MudSwitch @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
+                       Label="Check the HTTPS certificate against the custom CA uploaded under Widgets" />
+            @if (!_isAdmin)
+            {
+                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change the connection.</MudText>
+            }
+
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Card</MudText>
+            <MudTextField @bind-Value="_form.Header" Label="Title" Class="mt-2" MaxLength="UptimeKumaAdmin.MaxHeaderLength" />
+            <MudSwitch @bind-Value="_form.HeaderToggle" Color="Color.Primary" Class="mt-4" Label="Show the title" />
+            <MudSwitch @bind-Value="_form.Compact" Color="Color.Primary" Label="Compact tiles" />
+            <MudSwitch @bind-Value="_form.ShowLatency" Color="Color.Primary" Label="Show response times" />
+            <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
+                             HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+        </MudCardContent>
+        <MudCardActions>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" Class="ml-2">Test connection</MudButton>
+        </MudCardActions>
+    </MudCard>
+
+    @if (_test is { } test)
+    {
+        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
+    }
+}
+
+@code {
+    private UptimeKumaSettings? _form;
+    private string? _apiKey;
+    private int _refreshSeconds;
+    private bool _isAdmin;
+    private (bool Ok, string Message)? _test;
+    private bool _busy;
+
+    private protected override async Task LoadAsync()
+    {
+        (_form, var hasKey) = await ReadAsync(async db =>
+            (await new SettingsStore(db, Time).GetAsync<UptimeKumaSettings>(UptimeKumaSettings.Section),
+             await Secrets(db).ExistsAsync(UptimeKumaSettings.ApiKeySecret)));
+        _apiKey = hasKey ? SecretStore.Masked : string.Empty;
+        _refreshSeconds = _form.RefreshMs / 1000;
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
+    }
+
+    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, SecretLogger);
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            _form!.RefreshMs = _refreshSeconds * 1000;
+            var (form, apiKey) = (_form, _apiKey);
+            await ChangeAsync((db, caller) =>
+                UptimeKumaAdmin.SaveAsync(db, new SettingsStore(db, Time), Secrets(db), Time, caller, form, apiKey, CancellationToken.None),
+                "Uptime Kuma settings saved");
+        }
+        catch (Exception)
+        {
+            _test = (false, "The settings couldn't be saved. Try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        _test = null;
+        try
+        {
+            _form!.RefreshMs = _refreshSeconds * 1000;
+            // A fresh scope per test; the caller is checked again first, as for every change.
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            if (await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is not { } caller)
+            {
+                _test = (false, AdminError.NotAuthorized.Message);
+                return;
+            }
+
+            _test = await UptimeKumaAdmin.TestAsync(scope.ServiceProvider, caller, _form, _apiKey, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            _test = (false, "Something went wrong while testing. Check the URL and try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
