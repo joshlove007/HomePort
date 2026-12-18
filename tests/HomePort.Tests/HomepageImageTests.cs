@@ -209,6 +209,46 @@ public sealed class HomepageImageTests : IDisposable
         Assert.Equal(1, TestArtWidget.Calls["script-reader"]);
     }
 
+    [Fact]
+    public async Task On_plain_http_a_sibling_subdomain_only_gets_images_shown_first_party()
+    {
+        // Over plain HTTP browsers send no Sec-Fetch-Site, so only the Referer tells HomePort's page from a sibling's.
+        using var factory = new HomePortFactory
+        {
+            Settings = [("HomePort:PublicUrl", "http://portal.example.com")],
+            TestServices = services => services.AddSingleton(TestArtWidget.Catalog()),
+        };
+        await factory.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "test-art", Enabled = true, RequiredGroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync();
+            await new SettingsStore(db, TimeProvider.System).SaveAsync("homepage.test-art", new TestArtWidget.Settings { Url = "http://art.test" }, Cancel);
+        });
+        using var guest = factory.AnonymousClient();
+        var shown = $"shown-{Guid.NewGuid():N}";
+        var unseen = $"unseen-{Guid.NewGuid():N}";
+        async Task<byte[]> FromAsync(string page, string img, string key = "k")
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, ImageUri(img, key: key));
+            request.Headers.Referrer = new Uri(page);
+            using var response = await guest.SendAsync(request, Cancel);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            return await response.Content.ReadAsByteArrayAsync(Cancel);
+        }
+
+        var firstParty = await FromAsync("http://portal.example.com/", shown);
+        var sibling = await FromAsync("http://apps.example.com/page", shown);
+        var siblingRefresh = await FromAsync("http://apps.example.com/page", shown, key: "k$force");
+        var siblingUnseen = await FromAsync("http://apps.example.com/page", unseen);
+
+        Assert.False(firstParty.SequenceEqual(HomepageImages.Placeholder));
+        Assert.Equal(firstParty, sibling);
+        Assert.Equal(firstParty, siblingRefresh);
+        Assert.Equal(1, TestArtWidget.Calls[shown]);
+        Assert.Equal(HomepageImages.Placeholder, siblingUnseen);
+        Assert.False(TestArtWidget.Calls.ContainsKey(unseen));
+    }
+
     private static async Task<byte[]> GetFromAnotherSiteAsync(HttpClient client, Uri uri, string fetchSite)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, uri);
