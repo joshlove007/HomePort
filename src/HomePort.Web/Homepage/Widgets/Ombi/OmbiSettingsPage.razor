@@ -1,0 +1,162 @@
+@page "/admin/homepage/ombi"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Ombi requests", Group = "Homepage", Order = 61)]
+@inherits AdminPage
+@using HomePort.Integrations.Ombi
+@using HomePort.Web.Admin
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Ombi requests · Homepage · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Ombi requests</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    Movie and series requests from Ombi on the homepage, with a search to request more and approve, decline and delete
+    buttons for Co-Admins and Admins. HomePort talks to Ombi from the server, so the API key never reaches anyone's
+    browser. Switch the card on and choose who sees it under <MudLink Href="/admin/homepage">Homepage widgets</MudLink>.
+</MudText>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudCard Outlined="true" Class="mb-4">
+        <MudCardContent>
+            <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+            @if (!_isAdmin)
+            {
+                <MudAlert Severity="Severity.Info" Class="mt-2">Only Admins can change Ombi's URL, API key and certificate options.</MudAlert>
+            }
+            <MudTextField @bind-Value="_form.Url" Label="Ombi URL" Placeholder="http://ombi.lan:3579" Class="mt-2" Disabled="!_isAdmin"
+                          HelperText="The address HomePort's server uses to reach Ombi." />
+            <MudTextField @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
+                          HelperText="Write-only. Leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
+            <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+            <MudSwitch @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin" Label="Check the HTTPS certificate against the custom CA uploaded under Homepage widgets" />
+
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Requests</MudText>
+            <MudSelect T="int" @bind-Value="_form.RequestGroupId" Label="Who may search and request" Class="mt-2"
+                       HelperText="Requests are made as the person's own Ombi account (same email or user name), so Ombi's roles and limits apply.">
+                @foreach (var (id, name) in GroupChoices())
+                {
+                    <MudSelectItem T="int" Value="id">@name</MudSelectItem>
+                }
+            </MudSelect>
+            <MudSwitch @bind-Value="_form.LimitUser" Color="Color.Primary" Class="mt-4" Label="Show people only their own requests (Co-Admins and Admins see everyone's)" />
+            <MudSwitch @bind-Value="_form.Alias" Color="Color.Primary" Label="Name people by their Ombi alias" />
+            <MudSelect T="string" @bind-Value="_form.TvDefault" Label="A series request asks for" Class="mt-2">
+                <MudSelectItem T="string" Value="@("all")">Every season</MudSelectItem>
+                <MudSelectItem T="string" Value="@("first")">The first season</MudSelectItem>
+                <MudSelectItem T="string" Value="@("last")">The latest season</MudSelectItem>
+            </MudSelect>
+            <MudNumericField T="int" @bind-Value="_form.Limit" Label="Requests listed" Min="1" Max="Requests.RequestOptions.MaxLimit" Class="mt-2" HideSpinButtons="true" />
+
+            <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mt-4">Show</MudText>
+            <MudSwitch @bind-Value="_form.DefaultFilterAvailable" Color="Color.Primary" Label="Available" />
+            <MudSwitch @bind-Value="_form.DefaultFilterUnavailable" Color="Color.Primary" Label="Not available yet" />
+            <MudSwitch @bind-Value="_form.DefaultFilterApproved" Color="Color.Primary" Label="Approved" />
+            <MudSwitch @bind-Value="_form.DefaultFilterUnapproved" Color="Color.Primary" Label="Waiting for approval" />
+            <MudSwitch @bind-Value="_form.DefaultFilterDenied" Color="Color.Primary" Label="Declined" />
+
+            <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
+                             HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+        </MudCardContent>
+        <MudCardActions>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" Class="ml-2">Test connection</MudButton>
+        </MudCardActions>
+    </MudCard>
+
+    @if (_test is { } test)
+    {
+        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)">@test.Message</MudAlert>
+    }
+}
+
+@code {
+    private OmbiSettings? _form;
+    private string? _apiKey;
+    private int _refreshSeconds;
+    private List<Group> _groups = [];
+    private bool _isAdmin;
+    private (bool Ok, string Message)? _test;
+    private bool _busy;
+
+    private protected override async Task LoadAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomePortDb>();
+        _form = await services.GetRequiredService<SettingsStore>().GetAsync<OmbiSettings>(OmbiSettings.Section);
+        _apiKey = await services.GetRequiredService<SecretStore>().ExistsAsync(OmbiSettings.ApiKeySecret) ? SecretStore.Masked : string.Empty;
+        _refreshSeconds = _form.RefreshMs / 1000;
+        _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
+        _isAdmin = await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is { GroupId: GroupLevels.Admin };
+    }
+
+    private IEnumerable<(int Id, string Name)> GroupChoices()
+    {
+        foreach (var group in _groups.Where(g => g.Id != GroupLevels.Guest))
+        {
+            yield return (group.Id, group.Id == GroupLevels.Admin ? group.Name : $"{group.Name} and above");
+        }
+
+        yield return (GroupLevels.AnySignedIn, "Anyone signed in");
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            _form!.RefreshMs = _refreshSeconds * 1000;
+            AdminError? error;
+            await using (var scope = Scopes.CreateAsyncScope())
+            {
+                error = await OmbiAdmin.SaveAsync(scope.ServiceProvider, Caller, _form, _apiKey, CancellationToken.None);
+            }
+
+            if (error is null)
+            {
+                Snackbar.Add("Ombi settings saved", Severity.Success);
+                await LoadAsync();
+            }
+            else
+            {
+                Snackbar.Add(error.Message, Severity.Error);
+            }
+        }
+        catch (Exception)
+        {
+            // An exception here would end the page's connection; nothing about it is shown.
+            Snackbar.Add("Something went wrong. Reload the page and try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        _test = null;
+        try
+        {
+            _form!.RefreshMs = _refreshSeconds * 1000;
+            await using var scope = Scopes.CreateAsyncScope();
+            _test = await OmbiAdmin.TestAsync(scope.ServiceProvider, Caller, _form, _apiKey, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            _test = (false, "The test couldn't run. Reload the page and try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

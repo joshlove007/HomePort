@@ -173,6 +173,34 @@ public static partial class SettingsMap
         new("homepage.qbittorrent", "socksEnabled", "qBittorrentSocksEnabled", Flag, false),
         new("homepage.qbittorrent", "socksGroupId", "qBittorrentSocksAuth", Number, 999),
 
+        new("homepage.ombi", "url", "ombiURL", Text, ""),
+        new("homepage.ombi", "alias", "ombiAlias", Flag, false),
+        new("homepage.ombi", "disableCertCheck", "ombiDisableCertCheck", Flag, false),
+        new("homepage.ombi", "useCustomCertificate", "ombiUseCustomCertificate", Flag, false),
+        new("homepage.ombi", "requestGroupId", "homepageOmbiRequestAuth", Number, 1),
+        new("homepage.ombi", "limitUser", "ombiLimitUser", Flag, false),
+        new("homepage.ombi", "refreshMs", "ombiRefresh", Number, 600000),
+        new("homepage.ombi", "tvDefault", "ombiTvDefault", Text, "all"),
+        new("homepage.ombi", "limit", "ombiLimit", Number, 50),
+        new("homepage.ombi", "defaultFilterAvailable", "ombiDefaultFilterAvailable", Flag, true),
+        new("homepage.ombi", "defaultFilterUnavailable", "ombiDefaultFilterUnavailable", Flag, true),
+        new("homepage.ombi", "defaultFilterApproved", "ombiDefaultFilterApproved", Flag, true),
+        new("homepage.ombi", "defaultFilterUnapproved", "ombiDefaultFilterUnapproved", Flag, true),
+        new("homepage.ombi", "defaultFilterDenied", "ombiDefaultFilterDenied", Flag, true),
+
+        // Seerr's URL, API key and certificate options are sso.seerr's: Organizr uses one set for both.
+        new("homepage.overseerr", "requestGroupId", "homepageOverseerrRequestAuth", Number, 1),
+        new("homepage.overseerr", "limitUser", "overseerrLimitUser", Flag, false),
+        new("homepage.overseerr", "refreshMs", "overseerrRefresh", Number, 600000),
+        new("homepage.overseerr", "tvDefault", "overseerrTvDefault", Text, "all"),
+        new("homepage.overseerr", "prefer4k", "overseerrPrefer4K", Flag, false),
+        new("homepage.overseerr", "limit", "overseerrLimit", Number, 50),
+        new("homepage.overseerr", "defaultFilterAvailable", "overseerrDefaultFilterAvailable", Flag, true),
+        new("homepage.overseerr", "defaultFilterUnavailable", "overseerrDefaultFilterUnavailable", Flag, true),
+        new("homepage.overseerr", "defaultFilterApproved", "overseerrDefaultFilterApproved", Flag, true),
+        new("homepage.overseerr", "defaultFilterUnapproved", "overseerrDefaultFilterUnapproved", Flag, true),
+        new("homepage.overseerr", "defaultFilterDenied", "overseerrDefaultFilterDenied", Flag, true),
+
         new("bookmarks", "pluginEnabled", "BOOKMARK-enabled", Flag, false),
         new("bookmarks", "header", "homepageBookmarksHeader", Text, null),
         new("bookmarks", "headerToggle", "homepageBookmarksHeaderToggle", Flag, null),
@@ -212,6 +240,7 @@ public static partial class SettingsMap
         new("homepage.plex.machineId", "plexID"),
         new("homepage.unifi.password", "unifiPassword"),
         new("homepage.qbittorrent.password", "qBittorrentPassword"),
+        new("homepage.ombi.apiKey", "ombiToken"),
         new("compat.organizrHash", "organizrHash"),
         new("compat.apiKey", "organizrAPI"),
     ];
@@ -224,5 +253,7 @@ public static partial class SettingsMap
         new("unifi", "homepageUnifiEnabled", "homepageUnifiAuth", new OrderKey("homepageOrderunifi", 19)),
         new("qbittorrent", "homepageqBittorrentEnabled", "homepageqBittorrentAuth", new OrderKey("homepageOrderqBittorrent", 4)),
         new("bookmarks", "homepageBookmarksEnabled", "homepageBookmarksAuth", new OrderKey("homepageOrderBookmarks", 40)),
+        new("ombi", "homepageOmbiEnabled", "homepageOmbiAuth", new OrderKey("homepageOrderombi", 13)),
+        new("overseerr", "homepageOverseerrEnabled", "homepageOverseerrAuth", new OrderKey("homepageOrderoverseerr", 39)),
     ];
 }

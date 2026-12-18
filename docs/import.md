@@ -345,6 +345,36 @@ directory with a publicly trusted certificate needs no upload. With one uploaded
 | `socksEnabled` | bool | `qBittorrentSocksEnabled` | `false` |
 | `socksGroupId` | int | `qBittorrentSocksAuth` | `999` |
 
+#### `homepage.ombi`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `ombiURL` | empty |
+| `alias` | bool | `ombiAlias` | `false` |
+| `disableCertCheck` | bool | `ombiDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `ombiUseCustomCertificate` | `false` |
+| `requestGroupId` | int | `homepageOmbiRequestAuth` | `1` |
+| `limitUser` | bool | `ombiLimitUser` | `false` |
+| `refreshMs` | int | `ombiRefresh` | `600000` |
+| `tvDefault` | string | `ombiTvDefault` | `all` |
+| `limit` | int | `ombiLimit` | `50` |
+| `defaultFilterAvailable`, `defaultFilterUnavailable`, `defaultFilterApproved`, `defaultFilterUnapproved`, `defaultFilterDenied` | bool | `ombiDefaultFilterAvailable`, ... `ombiDefaultFilterDenied` | `true` |
+
+#### `homepage.overseerr`
+
+Seerr's (Overseerr's) URL, API key and certificate options are in `sso.seerr`: Organizr uses one `overseerrURL` and
+`overseerrToken` for single sign-on and the request widget, and so does HomePort.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `requestGroupId` | int | `homepageOverseerrRequestAuth` | `1` |
+| `limitUser` | bool | `overseerrLimitUser` | `false` |
+| `refreshMs` | int | `overseerrRefresh` | `600000` |
+| `tvDefault` | string | `overseerrTvDefault` | `all` |
+| `prefer4k` | bool | `overseerrPrefer4K` | `false` |
+| `limit` | int | `overseerrLimit` | `50` |
+| `defaultFilterAvailable`, `defaultFilterUnavailable`, `defaultFilterApproved`, `defaultFilterUnapproved`, `defaultFilterDenied` | bool | `overseerrDefaultFilterAvailable`, ... `overseerrDefaultFilterDenied` | `true` |
+
 #### `bookmarks`
 
 | Property | Type | From | Organizr default |
@@ -407,6 +437,8 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `unifi` | `homepageUnifiEnabled` | `homepageUnifiAuth` | `homepageOrderunifi` (19) |
 | `qbittorrent` | `homepageqBittorrentEnabled` | `homepageqBittorrentAuth` | `homepageOrderqBittorrent` (4) |
 | `bookmarks` | `homepageBookmarksEnabled` | `homepageBookmarksAuth` | `homepageOrderBookmarks` (40) |
+| `ombi` | `homepageOmbiEnabled` | `homepageOmbiAuth` | `homepageOrderombi` (13) |
+| `overseerr` | `homepageOverseerrEnabled` | `homepageOverseerrAuth` | `homepageOrderoverseerr` (39) |
 
 ## Secrets
 
@@ -429,6 +461,7 @@ secrets are skipped).
 | `homepage.plex.machineId` | `plexID` |
 | `homepage.unifi.password` | `unifiPassword` |
 | `homepage.qbittorrent.password` | `qBittorrentPassword` |
+| `homepage.ombi.apiKey` | `ombiToken` |
 | `compat.organizrHash` | `organizrHash` (signs and verifies Organizr-compatible session tokens) |
 | `compat.apiKey` | `organizrAPI` (the global API key scripts and the gate may send) |
 | `users.<id>.totpSecret`, `users.<id>.plexToken` | `users.auth_service`, `users.plex_token` |
@@ -473,9 +506,9 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   `sandbox`, ...), bookmarks and speedtest settings, the homepage widget keys, the sign-in page's wording and the SSO
   auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).
   Like the settings pages, a stored credential only follows its app's URL while the URL stays the same and the
-  certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `jellyfinURL` or `overseerrURL`
+  certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `ombiURL`, `jellyfinURL` or `overseerrURL`
   (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA)
-  needs `qBittorrentPassword`, `unifiPassword`, `plexToken`, `jellyfinToken`,
+  needs `qBittorrentPassword`, `unifiPassword`, `plexToken`, `ombiToken`, `jellyfinToken`,
   `overseerrToken` and `overseerrFallbackPassword` (whichever are stored) sent again or cleared in the same request,
   else it's refused with 422, for Admins and the API key too. A URL counts as unchanged only when the app's client
   reaches the same address with it: the homepage widgets ignore spaces and trailing slashes, Jellyfin and Seerr don't

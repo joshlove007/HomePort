@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using HomePort.Integrations.Ombi;
 using HomePort.Integrations.QBittorrent;
+using HomePort.Integrations.Seerr;
 using HomePort.Integrations.UniFi;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
@@ -49,6 +51,8 @@ internal static class TypedDefaults
             [UnifiSettings.Section] = Typed(new UnifiSettings()),
             [JellyfinSsoSettings.Section] = Typed(new JellyfinSsoSettings()),
             [SeerrSsoSettings.Section] = Typed(new SeerrSsoSettings()),
+            [OmbiSettings.Section] = Typed(new OmbiSettings()),
+            [OverseerrSettings.Section] = Typed(new OverseerrSettings()),
         };
         foreach (var preset in OidcPresets.All)
         {

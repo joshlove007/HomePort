@@ -1,0 +1,7 @@
+@attribute [HomepageWidget(TypeId, "Seerr requests", Order = 39, RefreshSeconds = 600, EnabledKey = "homepageOverseerrEnabled",
+    SettingsPage = "/admin/homepage/overseerr", Script = "js/widgets/requests.js",
+    Description = "Movie and series requests from Seerr (or Overseerr): the list, a search to request more, and approve, decline and delete for Co-Admins.")]
+@inherits HomepageWidgetComponent
+@using HomePort.Web.Homepage.Widgets.Requests
+
+<RequestsCard Title="Seerr requests" />

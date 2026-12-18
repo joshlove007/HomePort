@@ -1,0 +1,74 @@
+@* The request cards' markup (Seerr and Ombi), filled in by homepage.js from RequestCard's JSON. The search box and
+   the buttons are run by js/widgets/requests.js; what each caller may do comes from the server (canRequest,
+   canApprove, canDelete), and the routes check it again. *@
+
+<div class="hp-widget-wide hp-requests">
+    <style>
+        .hp-requests [hidden] { display: none !important; }
+        .hp-requests .hp-requests-search { display: flex; flex-wrap: wrap; gap: .5rem; margin: .5rem 0 0; }
+        .hp-requests .hp-requests-search input { flex: 1 1 12rem; min-width: 0; padding: .4rem .6rem; border: 1px solid var(--hp-border);
+            border-radius: calc(var(--hp-radius) - 6px); background: var(--hp-bg); color: var(--hp-text); font: inherit; }
+        .hp-requests button { padding: .3rem .7rem; border: 1px solid var(--hp-border); border-radius: calc(var(--hp-radius) - 6px);
+            background: var(--hp-surface, var(--hp-bg)); color: var(--hp-text); font: inherit; font-size: .85rem; cursor: pointer; }
+        .hp-requests button:disabled { opacity: .6; cursor: default; }
+        .hp-requests .hp-requests-message { margin: .5rem 0 0; font-size: .85rem; }
+        .hp-requests .hp-requests-results, .hp-requests .hp-requests-list { list-style: none; margin: .75rem 0 0; padding: 0; display: grid; gap: .5rem .75rem;
+            grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+        .hp-requests .hp-requests-item { min-width: 0; padding: .6rem .75rem; border: 1px solid var(--hp-border);
+            border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); }
+        .hp-requests .hp-requests-row { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem; }
+        .hp-requests .hp-requests-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+        .hp-requests .hp-requests-year { flex: none; color: var(--hp-muted); font-size: .85rem; }
+        .hp-requests .hp-requests-meta { display: flex; flex-wrap: wrap; gap: .15rem .75rem; margin-top: .25rem; color: var(--hp-muted); font-size: .8rem; }
+        .hp-requests .hp-requests-status { color: var(--hp-text); font-weight: 600; }
+        .hp-requests .hp-requests-pending .hp-requests-status { color: #b45309; }
+        .hp-requests .hp-requests-available .hp-requests-status { color: var(--hp-teal); }
+        .hp-requests .hp-requests-declined { border-color: #dc2626; }
+        .hp-requests .hp-requests-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
+        .hp-requests .hp-requests-actions:not(:has(button:not([hidden]))) { display: none; }
+    </style>
+
+    <h2 class="hp-widget-title" data-hp-text="title">@Title</h2>
+    <p class="hp-muted" data-hp-text="notice" data-hp-show="notice" role="status" hidden></p>
+
+    <form class="hp-requests-search" role="search" data-hp-show="canRequest" hidden>
+        <input type="search" name="q" minlength="2" maxlength="100" autocomplete="off" required
+               aria-label="Search for a movie or series to request" placeholder="Search for a movie or series to request" />
+        <button type="submit">Search</button>
+    </form>
+    <p class="hp-requests-message hp-muted" role="status" hidden></p>
+    <ul class="hp-requests-results" aria-label="Search results" hidden></ul>
+
+    <ul class="hp-requests-list" data-hp-list="requests" aria-label="Requests">
+        <template>
+            <li class="hp-requests-item" data-hp-attr="data-rq-id:id; data-rq-type:type"
+                data-hp-class="hp-requests-pending:pending; hp-requests-declined:declined; hp-requests-available:available">
+                <div class="hp-requests-row">
+                    <span class="hp-requests-title" data-hp-text="title" data-hp-attr="title:title"></span>
+                    <span class="hp-requests-year" data-hp-text="year"></span>
+                </div>
+                <div class="hp-requests-meta">
+                    <span class="hp-requests-status" data-hp-text="status"></span>
+                    <span data-hp-text="typeLabel"></span>
+                    <span data-hp-show="is4k" hidden>4K</span>
+                    <span data-hp-show="requestedBy" hidden>by <span data-hp-text="requestedBy"></span></span>
+                    <span data-hp-datetime="requested"></span>
+                </div>
+                <div class="hp-requests-actions">
+                    <button type="button" data-rq-action="approve" data-hp-show="canApprove" hidden>Approve</button>
+                    <button type="button" data-rq-action="deny" data-hp-show="canApprove" hidden>Decline</button>
+                    <button type="button" data-rq-action="delete" data-hp-show="canDelete" hidden>Delete</button>
+                </div>
+            </li>
+        </template>
+    </ul>
+    <p class="hp-muted" data-hp-text="more" data-hp-show="more" hidden></p>
+    <p class="hp-muted" data-hp-show="empty" hidden>No requests to show.</p>
+</div>
+
+@code {
+    /// <summary>The card's heading until its data arrives.</summary>
+    [Parameter]
+    [EditorRequired]
+    public string Title { get; set; } = string.Empty;
+}
