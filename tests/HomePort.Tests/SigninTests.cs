@@ -606,6 +606,24 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task A_late_confirmation_asks_to_start_again_instead_of_failing()
+    {
+        await UseSettingsAsync();
+        var user = await _fixture.AddUserAsync("late-enroller", "Correct-horse-1");
+        using var client = await _fixture.Factory.SignedInClientAsync(user);
+        var url = new Uri("/account/security", UriKind.Relative);
+        var page = await client.GetStringAsync(url, Cancel);
+
+        using var late = await SigninFixture.PostFormAsync(client, SigninFixture.NewIp(), url, page, "totp-confirm", ("EnrollToken", "expired-or-tampered"), ("ConfirmCode", "123456"));
+        var html = await late.Content.ReadAsStringAsync(Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, late.StatusCode);
+        Assert.Contains("That took too long. Please start again.", html, StringComparison.Ordinal);
+        Assert.Contains("Set up two-factor sign-in", html, StringComparison.Ordinal);
+        Assert.False(await _fixture.WithScopeAsync(s => s.GetRequiredService<SecretStore>().ExistsAsync(PasswordSignIn.TotpSecretName(user.Id), Cancel)));
+    }
+
+    [Fact]
     public async Task Only_admins_can_reset_someones_two_factor_sign_in()
     {
         await UseSettingsAsync();

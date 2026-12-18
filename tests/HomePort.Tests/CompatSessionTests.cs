@@ -6,6 +6,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Compat;
+using HomePort.Web.Components.Admin;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -203,6 +204,96 @@ public sealed class CompatSessionTests : IClassFixture<SigninFixture>
         Assert.False(after.GetProperty("loggedin").GetBoolean());
         Assert.True(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.Where(x => x.Id == CompatSession.ImportedSessionId(token)).Select(x => x.Revoked).SingleAsync(Cancel)));
     }
+
+    [Fact]
+    public async Task The_api_key_works_inside_compat_handlers_too()
+    {
+        var key = await _fixture.WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(Cancel));
+        var target = await _fixture.AddUserAsync("api-edited", "Correct-horse-1");
+        var tabId = 0;
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            var tab = new Tab { Name = "Admins only " + Guid.NewGuid().ToString("N")[..6], Url = "https://x.test", GroupId = GroupLevels.CoAdmin, Enabled = true };
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Cancel);
+            tabId = tab.Id;
+        });
+        using var client = _fixture.Factory.AnonymousClient();
+
+        using var put = new HttpRequestMessage(HttpMethod.Put, new Uri($"/api/v2/users/{target.Id}", UriKind.Relative))
+        {
+            Content = new StringContent("""{"email":"api-edited@example.test"}""", Encoding.UTF8, "application/json"),
+        };
+        put.Headers.Add("Token", key);
+        using var updated = await client.SendAsync(put, Cancel);
+        using var getTab = new HttpRequestMessage(HttpMethod.Get, new Uri($"/api/v2/tabs/{tabId}", UriKind.Relative));
+        getTab.Headers.Add("Token", key);
+        using var tabResponse = await client.SendAsync(getTab, Cancel);
+        using var withoutKey = await client.GetAsync(new Uri($"/api/v2/tabs/{tabId}", UriKind.Relative), Cancel);
+        // The key is for the compat API only, not HomePort's own pages.
+        using var adminPage = await client.GetAsync(new Uri("/admin?apikey=" + key, UriKind.Relative), Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.Equal("api-edited@example.test", (await _fixture.ReloadAsync(target.Id)).Email);
+        Assert.True(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().AuditLog.AnyAsync(a => a.Action == "user.update" && a.Username == "Organizr API" && a.UserId == null, Cancel)));
+        Assert.Equal(HttpStatusCode.OK, tabResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, withoutKey.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, adminPage.StatusCode);
+    }
+
+    [Fact]
+    public async Task Cross_site_browsers_cannot_run_the_ldap_tests()
+    {
+        await _fixture.SaveAsync(LdapSettings.Section, new LdapSettings());
+        using var admin = await _fixture.Factory.SignedInClientAsync(await _fixture.AddUserAsync("ldap-csrf-admin", null, GroupLevels.Admin));
+
+        foreach (var path in new[] { "/api/v2/test/ldap", "/api/v2/test/ldap/login" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(path, UriKind.Relative)) { Content = Form(("username", "x"), ("password", "y")) };
+            request.Headers.Add("Origin", "https://evil.example");
+            using var crossSite = await admin.SendAsync(request, Cancel);
+            using var sameSite = await admin.PostAsync(new Uri(path, UriKind.Relative), Form(("username", "x"), ("password", "y")), Cancel);
+
+            Assert.Equal(HttpStatusCode.Unauthorized, crossSite.StatusCode);
+            Assert.Contains("Not authorized for current Route: " + path, await crossSite.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+            Assert.DoesNotContain("Not authorized for current Route", await sameSite.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Settings_page_actions_use_the_callers_current_session_and_group()
+    {
+        var admin = await _fixture.AddUserAsync("access-admin", null, GroupLevels.Admin);
+        var coAdmin = await _fixture.AddUserAsync("access-coadmin", null, GroupLevels.CoAdmin);
+        using var adminClient = await _fixture.Factory.SignedInClientAsync(admin);
+        using var coAdminClient = await _fixture.Factory.SignedInClientAsync(coAdmin);
+        var adminCaller = await CallerAsync(admin);
+        var coAdminCaller = await CallerAsync(coAdmin);
+
+        var asAdmin = await AccessAsync(adminCaller);
+        var asCoAdmin = await AccessAsync(coAdminCaller);
+        await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.CoAdmin), Cancel));
+        var demotedToCoAdmin = await AccessAsync(adminCaller);
+        await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.User), Cancel));
+        var demotedToUser = await AccessAsync(adminCaller);
+        await _fixture.Factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == coAdmin.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
+        var revoked = await AccessAsync(coAdminCaller);
+
+        Assert.Equal(SigninSettingsPage.SettingsAccess.Admin, asAdmin);
+        Assert.Equal(SigninSettingsPage.SettingsAccess.CoAdmin, asCoAdmin);
+        Assert.Equal(SigninSettingsPage.SettingsAccess.CoAdmin, demotedToCoAdmin);
+        Assert.Equal(SigninSettingsPage.SettingsAccess.None, demotedToUser);
+        Assert.Equal(SigninSettingsPage.SettingsAccess.None, revoked);
+    }
+
+    private async Task<CurrentUser> CallerAsync(User user)
+    {
+        var sessionId = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.Where(x => x.UserId == user.Id).Select(x => x.Id).FirstAsync(Cancel));
+        return new CurrentUser(user.Id, user.Username, user.GroupId, sessionId);
+    }
+
+    private Task<SigninSettingsPage.SettingsAccess> AccessAsync(CurrentUser caller) =>
+        _fixture.WithScopeAsync(s => SigninSettingsPage.AccessAsync(s.GetRequiredService<HomePortDb>(), caller, DateTime.UtcNow, Cancel));
 
     [Fact]
     public async Task The_sign_in_settings_page_opens_for_co_admins_but_only_admins_see_the_api_key()

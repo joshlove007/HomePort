@@ -31,7 +31,7 @@ internal static class AuthCompatEndpoints
     private static async Task<IResult> LoginAsync(HttpContext http, PasswordSignIn signIn, CancellationToken cancellationToken)
     {
         // Another site's page must not be able to sign its visitor in to an account of its choosing (login CSRF).
-        if (!IsSameOrigin(http.Request))
+        if (!CompatFormKey.IsSameOrigin(http.Request))
         {
             return OrganizrResponse.Error($"Not authorized for current Route: {http.Request.PathBase}{http.Request.Path}", StatusCodes.Status401Unauthorized);
         }
@@ -81,26 +81,6 @@ internal static class AuthCompatEndpoints
 
         await signIn.CompleteAsync(http, settings, check, password, remember: body.ContainsKey("remember"), cancellationToken);
         return OrganizrResponse.Success();
-    }
-
-    /// <summary>
-    /// A browser request must come from HomePort's own origin (scheme, host and port); requests without browser origin
-    /// headers (scripts, curl) pass. The same rule as <c>CompatFormKey</c> in the admin routes.
-    /// </summary>
-    internal static bool IsSameOrigin(HttpRequest request)
-    {
-        // "same-site" is a sibling subdomain, which a shared cookie domain would otherwise let in.
-        if (request.Headers["Sec-Fetch-Site"].ToString() is "cross-site" or "same-site")
-        {
-            return false;
-        }
-
-        var origin = request.Headers.Origin.ToString();
-        return origin.Length == 0 ||
-               (Uri.TryCreate(origin, UriKind.Absolute, out var uri) &&
-                string.Equals(uri.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(uri.Host, request.Host.Host, StringComparison.OrdinalIgnoreCase) &&
-                uri.Port == (request.Host.Port ?? (request.IsHttps ? 443 : 80)));
     }
 
     private static IResult LockedOut(HttpContext http, SigninSettings settings)

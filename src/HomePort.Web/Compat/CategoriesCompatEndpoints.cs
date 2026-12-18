@@ -42,7 +42,7 @@ internal static class CategoriesCompatEndpoints
             await CategoryRules.ClearOtherDefaultsAsync(db, category, cancellationToken);
             db.Categories.Add(category);
             await db.SaveChangesAsync(cancellationToken);
-            AdminAudit.Add(db, CurrentUser.From(http), time, "category.create", AdminAudit.Describe("Category", category.Id, category.Name));
+            AdminAudit.Add(db, CompatCaller.From(http), time, "category.create", AdminAudit.Describe("Category", category.Id, category.Name));
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
@@ -80,7 +80,7 @@ internal static class CategoriesCompatEndpoints
             }
 
             await CategoryRules.ClearOtherDefaultsAsync(db, category, cancellationToken);
-            AdminAudit.Add(db, CurrentUser.From(http), time, "category.update", AdminAudit.Describe("Category", category.Id, category.Name, changed));
+            AdminAudit.Add(db, CompatCaller.From(http), time, "category.update", AdminAudit.Describe("Category", category.Id, category.Name, changed));
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
@@ -97,7 +97,7 @@ internal static class CategoriesCompatEndpoints
         }
 
         // The valid elements before a malformed one still apply (the spec), together with their audit entry.
-        await ApplyOrderAsync(db, order.Items, CurrentUser.From(http), time, cancellationToken);
+        await ApplyOrderAsync(db, order.Items, CompatCaller.From(http), time, cancellationToken);
         return order.Malformed
             ? OrganizrResponse.Error("data is malformed", StatusCodes.Status422UnprocessableEntity)
             : OrganizrResponse.Success(message: "Category Order updated");
@@ -127,7 +127,7 @@ internal static class CategoriesCompatEndpoints
         }
 
         db.Categories.Remove(category);
-        AdminAudit.Add(db, CurrentUser.From(http), time, "category.delete", AdminAudit.Describe("Category", category.Id, category.Name));
+        AdminAudit.Add(db, CompatCaller.From(http), time, "category.delete", AdminAudit.Describe("Category", category.Id, category.Name));
         await db.SaveChangesAsync(cancellationToken);
         return OrganizrResponse.Success(message: "Category deleted", statusCode: StatusCodes.Status204NoContent);
     }

@@ -20,6 +20,27 @@ internal static class CompatAccess
     /// The caller's level (docs/spec/api/index.md, "Identity and authorization"): 0 with the API key, else the session's
     /// group (HomePort or Organizr-compatible cookie, see <see cref="CompatAuthenticationHandler"/>), else guest.
     /// </summary>
-    internal static int GroupOf(HttpContext context) =>
-        CompatSession.IsApiKey(context) ? Data.GroupLevels.Admin : CurrentUser.From(context).GroupId;
+    internal static int GroupOf(HttpContext context) => CompatCaller.From(context).GroupId;
+}
+
+/// <summary>
+/// Who is calling a compat route, for checks inside the handler. Like <see cref="CurrentUser.From(HttpContext)"/>, but
+/// the install API key counts as level 0 (it wins over a session's group): with a session it's that user at level 0,
+/// without one the synthetic <c>Organizr API</c> caller with no user id, so rules about "your own account" never match
+/// it. Only compat routes use this; the API key grants nothing on HomePort's own pages and endpoints.
+/// </summary>
+internal static class CompatCaller
+{
+    public const string ApiKeyUsername = "Organizr API";
+
+    public static CurrentUser From(HttpContext context)
+    {
+        var user = CurrentUser.From(context);
+        if (!CompatSession.IsApiKey(context))
+        {
+            return user;
+        }
+
+        return user.IsSignedIn ? user with { GroupId = Data.GroupLevels.Admin } : new CurrentUser(null, ApiKeyUsername, Data.GroupLevels.Admin, null);
+    }
 }

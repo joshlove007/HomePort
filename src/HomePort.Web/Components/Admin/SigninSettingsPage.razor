@@ -11,6 +11,7 @@
 @inject HomePortDb Db
 @inject HomePort.Web.Hosting.HomePortOptions Options
 @inject NavigationManager Navigation
+@inject TimeProvider Time
 
 <PageTitle>Sign-in · Admin · HomePort</PageTitle>
 
@@ -195,6 +196,7 @@
     private string? _newApiKey;
     private bool _hasApiKey;
     private bool _isAdmin;
+    private CurrentUser _caller = CurrentUser.Guest;
     private string? _suggestedCookieDomain;
 
     [CascadingParameter]
@@ -208,25 +210,49 @@
         _returnHosts = string.Join(", ", _signin.ReturnHosts);
         _hosts = string.Join(", ", _ldap.Hosts);
         _bindPassword = await Secrets.GetAsync(LdapSettings.BindPasswordSecret) is null ? string.Empty : SecretStore.Masked;
-        _isAdmin = await IsAdminAsync();
+        _caller = CurrentUser.From((await AuthenticationState).User);
+        _isAdmin = await AccessNowAsync() == SettingsAccess.Admin;
         _hasApiKey = _isAdmin && await CompatKeys.GetApiKeyAsync(CancellationToken.None) is not null;
         _suggestedCookieDomain = CompatCookies.SuggestCookieDomain(new Uri(Navigation.BaseUri).Host);
     }
 
-    // The API key acts as an admin, and the directory settings decide who can sign in as whom, so only admins (group 0,
-    // checked against the database at the time of the action) may change them. Co-admins edit the page's wording.
-    private async Task<bool> IsAdminAsync()
+    internal enum SettingsAccess
     {
-        var caller = CurrentUser.From((await AuthenticationState).User);
-        return caller.Id is { } id && await Db.Users.AsNoTracking().AnyAsync(u => u.Id == id && u.GroupId == GroupLevels.Admin);
+        None,
+        CoAdmin,
+        Admin,
     }
+
+    /// <summary>
+    /// What <paramref name="caller"/> may do here right now: the page stays open as long as its connection, so every
+    /// action re-reads the caller (active session, not locked or disabled, current group). The API key acts as an
+    /// admin and the directory settings decide who can sign in as whom, so only admins change those; co-admins edit
+    /// the page's wording.
+    /// </summary>
+    internal static async Task<SettingsAccess> AccessAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>
+        await AdminPage.ResolveCallerAsync(db, caller, now, cancellationToken) switch
+        {
+            null => SettingsAccess.None,
+            { GroupId: GroupLevels.Admin } => SettingsAccess.Admin,
+            _ => SettingsAccess.CoAdmin,
+        };
+
+    private Task<SettingsAccess> AccessNowAsync() => AccessAsync(Db, _caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
 
     private async Task SaveAsync()
     {
         _busy = true;
         try
         {
-            if (!await IsAdminAsync())
+            var access = await AccessNowAsync();
+            if (access == SettingsAccess.None)
+            {
+                _isAdmin = false;
+                Snackbar.Add("Your session ended or you can no longer change these settings.", Severity.Error);
+                return;
+            }
+
+            if (access == SettingsAccess.CoAdmin)
             {
                 _isAdmin = false;
                 var stored = await Settings.GetAsync<SigninSettings>(SigninSettings.Section);
@@ -312,7 +338,7 @@
 
     private async Task<bool> RequireAdminAsync()
     {
-        if (await IsAdminAsync())
+        if (await AccessNowAsync() == SettingsAccess.Admin)
         {
             return true;
         }

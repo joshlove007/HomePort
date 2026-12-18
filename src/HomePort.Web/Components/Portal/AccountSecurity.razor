@@ -69,6 +69,13 @@
         </form>
     }
 
+    @if (_expiredConfirmPosted)
+    {
+        @* Blazor only runs a form's handler if that form is on the page: keep an empty one for a confirmation posted after
+           its set-up expired, so the person gets the "start again" message instead of an error page. *@
+        <form method="post" @formname="totp-confirm" @onsubmit="ConfirmAsync" hidden></form>
+    }
+
     <h2>Sign out</h2>
     <form method="post" action="@SignOutEndpoints.SignOutPath" class="hp-signin-form" data-enhance="false">
         <AntiforgeryToken />
@@ -93,6 +100,7 @@
 
     private User? _user;
     private bool _hasTwoFactor;
+    private bool _expiredConfirmPosted;
     private string? _enrollSecret;
     private string? _enrollUri;
     private string? _enrollToken;
@@ -117,6 +125,8 @@
         {
             ShowEnrollment(secret);
         }
+
+        _expiredConfirmPosted = EnrollToken is not null && _enrollSecret is null;
     }
 
     private void Start()
@@ -131,9 +141,10 @@
 
     private async Task ConfirmAsync()
     {
-        if (_user is null || ReadEnrollToken() is not { } secret)
+        _expiredConfirmPosted = false;
+        if (_user is null || _hasTwoFactor || ReadEnrollToken() is not { } secret)
         {
-            _error = "That took too long. Please start again.";
+            _error = _hasTwoFactor ? "Two-factor sign-in is already on." : "That took too long. Please start again.";
             return;
         }
 

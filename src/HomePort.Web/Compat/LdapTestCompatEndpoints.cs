@@ -10,8 +10,8 @@ internal static class LdapTestCompatEndpoints
 
     public static RouteGroupBuilder MapLdapTestCompat(this RouteGroupBuilder api)
     {
-        api.MapPost("/test/ldap", TestConnectionAsync).RequireCompatGroup(GroupLevels.CoAdmin);
-        api.MapPost("/test/ldap/login", TestLoginAsync).RequireCompatGroup(GroupLevels.CoAdmin);
+        api.MapPost("/test/ldap", TestConnectionAsync).RequireCompatGroup(GroupLevels.CoAdmin).RequireCompatFormKey();
+        api.MapPost("/test/ldap/login", TestLoginAsync).RequireCompatGroup(GroupLevels.CoAdmin).RequireCompatFormKey();
         return api;
     }
 
