@@ -37,10 +37,19 @@ public sealed class ArrClient(HttpClient http)
     public const int MaxResponseBytes = 16 * 1024 * 1024;
 
     /// <summary>
-    /// How many queue records one call asks for: all HomePort keeps, in one page. The answer's <c>totalRecords</c> says
+    /// The most queue records one call asks for: all HomePort keeps, in one page. The answer's <c>totalRecords</c> says
     /// how many there are in all.
     /// </summary>
     public const int QueuePageSize = 500;
+
+    /// <summary>
+    /// Lidarr's page: the names shown need the artist and album embedded, and an album carries its releases and media,
+    /// so 500 of them could pass <see cref="MaxResponseBytes"/>. 100 stays well within it.
+    /// </summary>
+    public const int LidarrQueuePageSize = 100;
+
+    /// <summary>How many queue records one call asks <paramref name="kind"/> for.</summary>
+    public static int QueuePageSizeFor(ArrKind kind) => kind == ArrKind.Lidarr ? LidarrQueuePageSize : QueuePageSize;
 
     public Task<ArrReply> GetCalendarAsync(ArrKind kind, string apiKey, DateTimeOffset start, DateTimeOffset end, bool? unmonitored, CancellationToken cancellationToken)
     {
@@ -59,6 +68,10 @@ public sealed class ArrClient(HttpClient http)
         return GetJsonAsync(ApiBase(kind) + query, apiKey, cancellationToken);
     }
 
+    /// <summary>
+    /// The queue's first page. Only the objects whose names the card shows are embedded: the series and episode, the
+    /// movie, the artist and album. Lidarr asks for a smaller page (<see cref="LidarrQueuePageSize"/>).
+    /// </summary>
     public Task<ArrReply> GetQueueAsync(ArrKind kind, string apiKey, CancellationToken cancellationToken)
     {
         var include = kind switch
@@ -67,7 +80,7 @@ public sealed class ArrClient(HttpClient http)
             ArrKind.Radarr => "&includeMovie=true",
             _ => "&includeArtist=true&includeAlbum=true",
         };
-        return GetJsonAsync($"{ApiBase(kind)}queue?page=1&pageSize={QueuePageSize}{include}", apiKey, cancellationToken);
+        return GetJsonAsync($"{ApiBase(kind)}queue?page=1&pageSize={QueuePageSizeFor(kind)}{include}", apiKey, cancellationToken);
     }
 
     /// <summary>The connection test: a cheap authenticated call.</summary>

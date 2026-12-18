@@ -157,7 +157,7 @@ internal static class ArrAdmin
 
         var settings = new ArrSettings { Url = form.Url!, DisableCertCheck = form.DisableCertCheck, UseCustomCertificate = form.UseCustomCertificate };
         var result = await ArrSource.TestAsync(services, app, settings, token, cancellationToken);
-        var failed = result.Servers.Select((outcome, index) => (Outcome: outcome, Number: index + 1)).FirstOrDefault(s => s.Outcome != ArrOutcome.Ok);
+        var failed = result.Servers.Select((outcome, index) => (Outcome: outcome, Number: result.NumberOf(index))).FirstOrDefault(s => s.Outcome != ArrOutcome.Ok);
         if (failed.Number == 0)
         {
             return (true, result.Servers.Count == 1 ? $"Connected to {app.Name}." : $"Connected to all {result.Servers.Count} {app.Name} servers.");

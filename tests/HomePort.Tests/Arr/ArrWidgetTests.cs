@@ -706,6 +706,35 @@ public sealed class ArrWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task The_admin_test_names_a_server_by_its_place_in_the_list()
+    {
+        _arr.DownHosts.Add("sonarr3.test");
+        await SetUpAsync(ArrApp.Sonarr, url: $"{FakeArr.SonarrUrl},,http://sonarr3.test:8989", token: $"{FakeArr.ApiKey},,{FakeArr.ApiKey}");
+        var admin = await CallerAsync(GroupLevels.Admin);
+        await using var scope = _factory.Services.CreateAsyncScope();
+
+        var test = await ArrAdmin.TestAsync(scope.ServiceProvider, admin, ArrApp.Sonarr,
+            new ArrForm($"{FakeArr.SonarrUrl},,http://sonarr3.test:8989", SecretStore.Masked, false, false, false, false, false, true, 14, 14), Cancel);
+
+        Assert.Equal((false, "Sonarr server 3 couldn't be reached. Check the URL and the certificate options."), test);
+        Assert.Contains(_factory.Logs.Entries, e => e.Message.Contains("Sonarr server 3 couldn't be read", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Lidarr_asks_for_a_smaller_queue_page()
+    {
+        await SetUpAsync(ArrApp.Lidarr);
+        await SetUpAsync(ArrApp.Radarr);
+        using var user = await UserAsync();
+
+        Assert.Equal(HttpStatusCode.OK, (await DataAsync(user, "/homepage/data/lidarrqueue")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await DataAsync(user, "/homepage/data/radarrqueue")).Status);
+
+        Assert.Contains($"GET lidarr.test/api/v1/queue?page=1&pageSize={ArrClient.LidarrQueuePageSize}&includeArtist=true&includeAlbum=true key=yes", _arr.Requests);
+        Assert.Contains($"GET radarr.test/api/v3/queue?page=1&pageSize={ArrClient.QueuePageSize}&includeMovie=true key=yes", _arr.Requests);
+    }
+
+    [Fact]
     public void The_settings_classes_default_to_organizrs_defaults()
     {
         var typed = new Dictionary<string, JsonObject>

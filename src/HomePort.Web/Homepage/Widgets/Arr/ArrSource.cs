@@ -29,8 +29,14 @@ internal enum ArrOutcome
 /// What every configured server gave, in order, and the items of those that answered. <see cref="Reported"/> is how
 /// many items the servers said they have in all (a queue's <c>totalRecords</c>), when they said.
 /// </summary>
-internal sealed record ArrResult<T>(IReadOnlyList<ArrOutcome> Servers, IReadOnlyList<T> Items, long? Reported = null)
+internal sealed record ArrResult<T>(IReadOnlyList<ArrOutcome> Servers, IReadOnlyList<T> Items, long? Reported = null, IReadOnlyList<int>? Places = null)
 {
+    /// <summary>
+    /// The number people know server <paramref name="i"/> of <see cref="Servers"/> by: its place in the URL list, counting
+    /// from 1 and counting empty places (<see cref="Places"/>), as the log names it.
+    /// </summary>
+    public int NumberOf(int i) => (Places is { } places && i < places.Count ? places[i] : i) + 1;
+
     public bool AnyOk => Servers.Contains(ArrOutcome.Ok);
 
     /// <summary>How many items there are in all: what the servers reported, never fewer than <see cref="Items"/>.</summary>
@@ -173,7 +179,7 @@ internal static partial class ArrSource
             server.Server is null ? null : clients.Create<ArrClient>(app.ClientName, server.Server), server, app, call, read, logger, cancellationToken)).ToList();
         var results = await Task.WhenAll(reads);
         var reported = results.Any(r => r.Reported is not null) ? results.Sum(r => r.Reported ?? r.Items.Count) : (long?)null;
-        return new ArrResult<T>([.. results.Select(r => r.Outcome)], [.. results.SelectMany(r => r.Items)], reported);
+        return new ArrResult<T>([.. results.Select(r => r.Outcome)], [.. results.SelectMany(r => r.Items)], reported, [.. servers.Select(s => s.Index)]);
     }
 
     private static async Task<(ArrOutcome Outcome, IReadOnlyList<T> Items, long? Reported)> OneAsync<T>(
