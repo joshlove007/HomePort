@@ -80,6 +80,37 @@ public sealed class ConfigTrustTests : IDisposable
             .AssertSuccess("Config items updated");
     }
 
+    [Fact]
+    public async Task The_speedtest_widgets_certificate_options_are_for_admins_only()
+    {
+        using var coAdmin = await SignedInAsync(GroupLevels.CoAdmin);
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        async Task<HomePort.Integrations.Speedtest.SpeedtestSettings> StoredAsync()
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<SettingsStore>()
+                .GetAsync<HomePort.Integrations.Speedtest.SpeedtestSettings>(HomePort.Web.Homepage.Widgets.Speedtest.SpeedtestWidget.SettingsSection, Cancel);
+        }
+
+        // As the widget's page does: a Co-Admin may change the address and title, not which certificates are trusted.
+        (await CompatCalls.PutAsync(coAdmin, "/api/v2/config", new { speedtestURL = "http://speedtest.lan:8080", speedtestHeader = "Internet" }))
+            .AssertSuccess("Config items updated");
+        foreach (var key in new[] { "speedtestDisableCertCheck", "speedtestUseCustomCertificate" })
+        {
+            (await CompatCalls.PutAsync(coAdmin, "/api/v2/config", new JsonObject { ["speedtestHeader"] = "Changed", [key] = true }))
+                .AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        }
+
+        var afterCoAdmin = await StoredAsync();
+        Assert.Equal(("http://speedtest.lan:8080", "Internet", false, false), (afterCoAdmin.Url, afterCoAdmin.Header, afterCoAdmin.DisableCertCheck, afterCoAdmin.UseCustomCertificate));
+        // Unsaved properties read as the widget's own defaults.
+        Assert.Equal(HomePort.Integrations.Speedtest.SpeedtestSettings.DefaultRefreshMs, (await GetAsync(admin, "/api/v2/config/homepageSpeedtestRefresh")).Data.GetInt32());
+
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { speedtestDisableCertCheck = true, speedtestUseCustomCertificate = true })).AssertSuccess("Config items updated");
+        var afterAdmin = await StoredAsync();
+        Assert.True(afterAdmin.DisableCertCheck && afterAdmin.UseCustomCertificate);
+    }
+
     // The settings key holding the URL and the credential(s) sent to it.
     public static TheoryData<string, string> Credentials => new()
     {
