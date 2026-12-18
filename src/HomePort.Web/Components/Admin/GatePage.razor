@@ -1,0 +1,262 @@
+@page "/admin/gate"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Gate", Icon = Icons.Material.Filled.Shield, Group = "Settings", Order = 35)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.Gate
+@using HomePort.Web.Gate.Proxy
+@using Microsoft.EntityFrameworkCore
+@inject HomePort.Web.Hosting.HomePortOptions Options
+@inject GateConfig Config
+@inject GateHealth Health
+@inject GateDenials Denials
+
+<PageTitle>Gate · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Built-in gate</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    HomePort can proxy your apps itself and decide who may open them from the HomePort session, instead of an nginx gate.
+    Point your reverse proxy (DSM, for example) at HomePort for these hosts. See docs/gate.md.
+</MudText>
+
+@if (!_isAdmin)
+{
+    <MudAlert Severity="Severity.Info" Class="mb-4">Only an Admin can change the gate.</MudAlert>
+}
+
+@if (string.IsNullOrWhiteSpace(Options.PublicUrl))
+{
+    <MudAlert Severity="Severity.Warning" Class="mb-4">Set <code>HomePort__PublicUrl</code> before turning the gate on: it sends people to HomePort's sign-in page there.</MudAlert>
+}
+
+@if (_apps is not null)
+{
+    <MudStack Spacing="4">
+        <MudCard Outlined="true">
+            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Gate</MudText></MudCardHeader>
+            <MudCardContent>
+                <MudSwitch T="bool" @bind-Value="_proxyEnabled" Color="Color.Primary" Disabled="!_isAdmin" Label="Proxy the hosts below" />
+                <MudTextField T="string" Label="LAN networks" @bind-Value="_lan" Lines="2" Disabled="!_isAdmin"
+                              HelperText="CIDRs that LAN mode lets in without signing in, for example 192.168.0.0/24. An app can list its own instead." />
+            </MudCardContent>
+            @if (_isAdmin)
+            {
+                <MudCardActions><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveSettingsAsync" Disabled="_busy">Save</MudButton></MudCardActions>
+            }
+        </MudCard>
+
+        <MudStack Row="true" AlignItems="AlignItems.Center">
+            <MudText Typo="Typo.h6" HtmlTag="h2">Apps</MudText>
+            <MudSpacer />
+            <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Refresh" OnClick="LoadAsync">Refresh</MudButton>
+            @if (_isAdmin)
+            {
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="() => Edit(null)">Add app</MudButton>
+            }
+        </MudStack>
+
+        @foreach (var warning in _apps.SelectMany(app => new[] { GateAdmin.PortWarning(app.Host, app.HostOnlyCookie), GateAdmin.CrossSiteWarning(app.Host, app.HostOnlyCookie, Config.PortalHost, _framedTabs) }).OfType<string>())
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true">@warning</MudAlert>
+        }
+
+        <MudTable T="GatedApp" Items="_apps" Hover="true" Outlined="true" Elevation="0" Dense="true">
+            <HeaderContent>
+                <MudTh>Host</MudTh>
+                <MudTh>Backend</MudTh>
+                <MudTh>Mode</MudTh>
+                <MudTh>Group</MudTh>
+                <MudTh>Status</MudTh>
+                <MudTh>Denied this hour</MudTh>
+                <MudTh></MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Host">@context.Host</MudTd>
+                <MudTd DataLabel="Backend"><code>@context.BackendUrl</code></MudTd>
+                <MudTd DataLabel="Mode">@context.Mode.ToString().ToLowerInvariant()@(context.HostOnlyCookie ? ", host cookie" : string.Empty)</MudTd>
+                <MudTd DataLabel="Group">@GroupName(context.MinGroupId)</MudTd>
+                <MudTd DataLabel="Status">@StatusText(context)</MudTd>
+                <MudTd DataLabel="Denied this hour">@Denials.ThisHour(context.Id)</MudTd>
+                <MudTd Style="text-align: right; white-space: nowrap">
+                    @if (_isAdmin)
+                    {
+                        <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Host}")" OnClick="() => Edit(context)" />
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Host}")" OnClick="() => DeleteAsync(context)" />
+                    }
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent><MudText>No gated apps yet.</MudText></NoRecordsContent>
+        </MudTable>
+
+        @if (_form is not null)
+        {
+            <MudCard Outlined="true">
+                <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">@(_form.Id is null ? "Add app" : $"Edit {_form.Host}")</MudText></MudCardHeader>
+                <MudCardContent>
+                    <MudTextField T="string" Label="Host" @bind-Value="_form.Host" HelperText="The public name people open, for example sonarr.example.com." />
+                    <MudTextField T="string" Label="Backend URL" @bind-Value="_form.BackendUrl" HelperText="Where the app really runs, for example http://192.168.1.10:8989." />
+                    <MudSwitch T="bool" @bind-Value="_form.AllowLocalBackend" Label="Allow a local backend (loopback or link-local)" />
+                    <MudSwitch T="bool" @bind-Value="_form.AcceptAnyCertificate" Label="Accept any certificate from an https backend" />
+                    <MudSelect T="GateMode" Label="Mode" @bind-Value="_form.Mode">
+                        <MudSelectItem Value="GateMode.Gate">gate: sign-in needed everywhere</MudSelectItem>
+                        <MudSelectItem Value="GateMode.Lan">lan: LAN clients pass, others sign in</MudSelectItem>
+                        <MudSelectItem Value="GateMode.Paths">paths: only the listed paths need sign-in</MudSelectItem>
+                    </MudSelect>
+                    <MudSelect T="int" Label="Highest group allowed" @bind-Value="_form.MinGroupId">
+                        @foreach (var (id, name) in _groups.Where(g => g.Id < GroupLevels.AnySignedIn))
+                        {
+                            <MudSelectItem Value="id">@id · @name</MudSelectItem>
+                        }
+                        <MudSelectItem Value="GroupLevels.AnySignedIn">998 · Anyone signed in</MudSelectItem>
+                    </MudSelect>
+                    <MudSelect T="int" Label="Also allow these users" MultiSelection="true" @bind-SelectedValues="_form.AllowedUserIds"
+                               ToStringFunc="@(id => _users.GetValueOrDefault(id, string.Empty))" HelperText="Let in even if their group is above the one allowed.">
+                        @foreach (var (id, name) in _users)
+                        {
+                            <MudSelectItem Value="id">@name</MudSelectItem>
+                        }
+                    </MudSelect>
+                    <MudSelect T="int" Label="Also allow these groups" MultiSelection="true" @bind-SelectedValues="_form.AllowedGroupIds"
+                               ToStringFunc="@(id => GroupName(id))">
+                        @foreach (var (id, name) in _groups)
+                        {
+                            <MudSelectItem Value="id">@id · @name</MudSelectItem>
+                        }
+                    </MudSelect>
+                    @if (_form.Mode == GateMode.Lan)
+                    {
+                        <MudTextField T="string" Label="LAN networks for this app" @bind-Value="_form.LanCidrs" HelperText="Empty uses the gate's LAN networks." />
+                    }
+                    @if (_form.Mode == GateMode.Paths)
+                    {
+                        <MudTextField T="string" Label="Paths that need sign-in" @bind-Value="_form.PathPrefixes" HelperText="For example /admin, /settings." />
+                    }
+                    <MudSwitch T="bool" @bind-Value="_form.PreserveHost" Label="Send the public host name to the app" />
+                    <MudSwitch T="bool" @bind-Value="_form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
+                    @foreach (var formWarning in new[] { GateAdmin.PortWarning(_form.Host, _form.HostOnlyCookie), GateAdmin.CrossSiteWarning(_form.Host, _form.HostOnlyCookie, Config.PortalHost, _framedTabs) }.OfType<string>())
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2">@formWarning</MudAlert>
+                    }
+                    <MudSwitch T="bool" @bind-Value="_form.PassPortalCookies" Label="Pass the Organizr-compatible cookie (organizr_token_...) to the app (only for apps that read it)" />
+                    <MudSwitch T="bool" @bind-Value="_form.Enabled" Color="Color.Primary" Label="Enabled" />
+                    <MudSwitch T="bool" @bind-Value="_form.Maintenance" Color="Color.Warning" Label="Maintenance (show a maintenance page)" />
+                    @if (_form.Maintenance)
+                    {
+                        <MudTextField T="string" Label="Maintenance message" @bind-Value="_form.MaintenanceMessage" MaxLength="500" />
+                    }
+                </MudCardContent>
+                <MudCardActions>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAppAsync" Disabled="_busy">Save</MudButton>
+                    <MudButton Variant="Variant.Text" OnClick="() => _form = null">Cancel</MudButton>
+                </MudCardActions>
+            </MudCard>
+        }
+    </MudStack>
+}
+
+@code {
+    private List<GatedApp>? _apps;
+    private List<Tab> _framedTabs = [];
+    private List<(int Id, string Name)> _groups = [];
+    private Dictionary<int, string> _users = [];
+    private bool _proxyEnabled;
+    private string? _lan;
+    private GateAppForm? _form;
+    private bool _busy;
+    private bool _isAdmin;
+
+    private protected override async Task LoadAsync()
+    {
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
+        (_apps, _groups, _users, _framedTabs, var gate) = await ReadAsync(async db =>
+        {
+            var apps = await db.GatedApps.AsNoTracking().OrderBy(a => a.Host).ToListAsync();
+            var groups = (await db.Groups.AsNoTracking().OrderBy(g => g.Id).Select(g => new { g.Id, g.Name }).ToListAsync())
+                .Select(g => (g.Id, g.Name)).ToList();
+            var users = (await db.Users.AsNoTracking().Select(u => new { u.Id, u.Username }).ToListAsync())
+                .OrderBy(u => u.Username, StringComparer.OrdinalIgnoreCase).ToDictionary(u => u.Id, u => u.Username);
+            var framedTabs = await db.Tabs.AsNoTracking().Where(t => t.Type == TabType.Iframe).ToListAsync();
+            return (apps, groups, users, framedTabs, await new SettingsStore(db, Time).GetAsync<GateSettings>(GateSettings.Section));
+        });
+        _proxyEnabled = gate.ProxyEnabled;
+        _lan = string.Join(Environment.NewLine, gate.LanNetworks);
+    }
+
+    private string GroupName(int id) =>
+        id == GroupLevels.AnySignedIn ? "Anyone signed in" : _groups.FirstOrDefault(g => g.Id == id).Name is { } name ? $"{id} · {name}" : id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    private string StatusText(GatedApp app)
+    {
+        if (!app.Enabled || !Config.Enabled)
+        {
+            return "Off";
+        }
+
+        if (app.Maintenance)
+        {
+            return "Maintenance";
+        }
+
+        return Health.Status(app.Id) switch
+        {
+            null => "Not checked yet",
+            { Up: true } status => $"Up ({status.StatusCode})",
+            { } status => $"Down ({status.Problem})",
+        };
+    }
+
+    private void Edit(GatedApp? app) => _form = app is null ? new GateAppForm() : GateAdmin.ToForm(app, _users.Keys.ToHashSet(), _groups.Select(g => g.Id).ToHashSet());
+
+    private Task SaveSettingsAsync() =>
+        RunAsync(() => ChangeInScopeAsync((services, caller) =>
+            GateAdmin.SaveSettingsAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, _proxyEnabled, _lan), "Saved"));
+
+    private Task SaveAppAsync()
+    {
+        var form = _form!;
+        return RunAsync(async () =>
+        {
+            var error = await ChangeInScopeAsync((services, caller) =>
+                GateAdmin.SaveAppAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, form), $"Saved {form.Host}");
+            if (error is null)
+            {
+                _form = null;
+            }
+
+            return error;
+        });
+    }
+
+    private async Task DeleteAsync(GatedApp app)
+    {
+        if (await ConfirmAsync("Delete app", $"Stop gating {app.Host}? Requests for it go to HomePort again."))
+        {
+            await RunAsync(() => ChangeInScopeAsync((services, caller) =>
+                GateAdmin.DeleteAppAsync(services.GetRequiredService<HomePortDb>(), caller, Time, app.Id), $"Deleted {app.Host}"));
+        }
+    }
+
+    /// <summary>Runs a change, then applies it to the running gate. Unexpected failures show a message, not a broken page.</summary>
+    private async Task RunAsync(Func<Task<AdminError?>> change)
+    {
+        _busy = true;
+        try
+        {
+            if (await change() is null)
+            {
+                await Config.ReloadAsync();
+                _ = Health.CheckAllAsync(CancellationToken.None);
+                await LoadAsync();
+            }
+        }
+        catch (Exception)
+        {
+            Snackbar.Add("Something went wrong. Reload the page to see what was saved.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
