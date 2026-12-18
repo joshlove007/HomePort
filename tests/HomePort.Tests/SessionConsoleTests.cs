@@ -107,7 +107,7 @@ public sealed partial class SessionConsoleTests : IClassFixture<HomePortFactory>
         Assert.Equal(HttpStatusCode.Redirect, (await third.GetAsync(SessionsPage, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(SessionsPage, Ct)).StatusCode);
         Assert.Equal("2 session(s)", Assert.Single(await AuditAsync(user.Id, "session.revoke-others")).Detail);
-        await _factory.UpdateAsync(async db => Assert.False((await db.Sessions.SingleAsync(s => s.Id == "expired-others", Ct)).Revoked));
+        await _factory.UpdateAsync(async db => Assert.True((await db.Sessions.SingleAsync(s => s.Id == "expired-others", Ct)).Revoked));
     }
 
     [Fact]
@@ -234,7 +234,7 @@ public sealed partial class SessionConsoleTests : IClassFixture<HomePortFactory>
         using var coAdminClient = await SignInAsync(coAdmin, "203.0.113.80", FirefoxOnWindows);
         using var protectedClient = await SignInAsync(otherCoAdmin, "203.0.113.81", FirefoxOnWindows);
         using var userClient = await SignInAsync(user, "203.0.113.82", FirefoxOnWindows);
-        await AddExpiredSessionAsync(user, "expired-everywhere");
+        await AddExpiredSessionAsync(user, "organizr:expired-everywhere");
 
         Assert.NotNull(await AsStaffAsync(coAdmin, (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, otherCoAdmin.Id, TimeProvider.System, Ct)));
         Assert.NotNull(await AsStaffAsync(coAdmin, (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, coAdmin.Id, TimeProvider.System, Ct)));
@@ -244,6 +244,7 @@ public sealed partial class SessionConsoleTests : IClassFixture<HomePortFactory>
         Assert.Equal(HttpStatusCode.OK, (await protectedClient.GetAsync(SessionsPage, Ct)).StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, (await userClient.GetAsync(SessionsPage, Ct)).StatusCode);
         Assert.Equal($"User {user.Id} 'console-everywhere': 1 session(s)", Assert.Single(await AuditAsync(coAdmin.Id, "user.signout-all")).Detail);
+        await _factory.UpdateAsync(async db => Assert.True((await db.Sessions.SingleAsync(s => s.Id == "organizr:expired-everywhere", Ct)).Revoked));
     }
 
     [Fact]
@@ -290,7 +291,7 @@ public sealed partial class SessionConsoleTests : IClassFixture<HomePortFactory>
         return client;
     }
 
-    // A session that ran out on its own: nothing to sign out, so it is neither revoked nor counted.
+    // A session that ran out on its own: still revoked (a re-import could extend an imported one), but not counted.
     private Task AddExpiredSessionAsync(User user, string id) => _factory.UpdateAsync(async db =>
     {
         db.Sessions.Add(new Session
