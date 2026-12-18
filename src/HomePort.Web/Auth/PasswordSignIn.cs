@@ -53,6 +53,13 @@ internal sealed partial class PasswordSignIn(
     public Task<bool> HasTwoFactorAsync(User user, CancellationToken cancellationToken) =>
         secrets.ExistsAsync(TotpSecretName(user.Id), cancellationToken);
 
+    /// <summary>
+    /// Whether codes from the user's authenticator app can be checked: the stored TOTP secret decrypts and is base32.
+    /// When it isn't, <see cref="CheckTwoFactorAsync"/> only takes recovery codes.
+    /// </summary>
+    public async Task<bool> CanCheckTotpCodesAsync(User user, CancellationToken cancellationToken) =>
+        Totp.IsUsableSecret(await secrets.GetAsync(TotpSecretName(user.Id), cancellationToken));
+
     /// <summary>Longest user name or email accepted; anything longer is refused before any lookup.</summary>
     public const int MaxNameLength = 256;
 
