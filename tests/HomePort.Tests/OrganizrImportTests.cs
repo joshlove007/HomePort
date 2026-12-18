@@ -945,6 +945,47 @@ public sealed class OrganizrImportTests
         });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Re_importing_recognises_a_renamed_account_by_its_provenance(bool renamedInHomePort)
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await factory.UpdateAsync(async db =>
+        {
+            var carol = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
+            carol.Disabled = true;
+            if (renamedInHomePort)
+            {
+                carol.Username = "caroline";
+            }
+
+            db.Sessions.Add(new Session { Id = "carol-session", UserId = 3, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
+            await db.SaveChangesAsync(Cancel);
+        });
+        if (!renamedInHomePort)
+        {
+            organizr.Execute("UPDATE users SET username = 'caroline' WHERE id = 3");
+        }
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Warnings, w => w.Message.StartsWith("Skipped user", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db =>
+        {
+            var carol = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
+            Assert.Equal(renamedInHomePort ? "carol" : "caroline", carol.Username);
+            Assert.True(carol.Disabled);
+            Assert.True(await db.Sessions.AnyAsync(s => s.Id == "carol-session" && !s.Revoked, Cancel));
+            // One directory link, under the name Organizr has now.
+            var link = await db.ExternalLogins.SingleAsync(l => l.UserId == 3 && l.Provider == DirectoryIdentity.Provider, Cancel);
+            Assert.Equal(carol.Username, link.Subject);
+        });
+    }
+
     [Fact]
     public async Task Re_importing_keeps_one_directory_link_per_user_and_leaves_names_someone_else_holds()
     {
@@ -1005,6 +1046,21 @@ public sealed class OrganizrImportTests
         Assert.Contains(report.Warnings, w => w.Message.StartsWith("1 session(s) carried over by an earlier import were ended", StringComparison.Ordinal));
         await factory.UpdateAsync(async db => Assert.Equal(["native-session"], await db.Sessions.Select(s => s.Id).ToListAsync(Cancel)));
         Assert.StartsWith(OrganizrImport.ImportedSessionPrefix, OrganizrImport.ImportedSessionId(OrganizrFixture.ImportedToken), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_revoked_imported_session_stays_revoked_through_later_imports()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        var id = OrganizrImport.ImportedSessionId(OrganizrFixture.ImportedToken);
+        await RunAsync(factory, organizr, apply: true, new ImportOptions { IncludeSessions = true });
+        await factory.UpdateAsync(db => db.Sessions.Where(s => s.Id == id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
+
+        await RunAsync(factory, organizr, apply: true);
+        await RunAsync(factory, organizr, apply: true, new ImportOptions { IncludeSessions = true });
+
+        await factory.UpdateAsync(async db => Assert.True((await db.Sessions.SingleAsync(s => s.Id == id, Cancel)).Revoked));
     }
 
     [Fact]

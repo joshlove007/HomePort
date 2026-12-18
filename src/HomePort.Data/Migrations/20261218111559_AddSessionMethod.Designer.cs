@@ -11,8 +11,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261218112251_AddAuditIndexes")]
-partial class _20261218112251_AddAuditIndexes
+[Migration("20261218111559_AddSessionMethod")]
+partial class _20261218111559_AddSessionMethod
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -48,10 +48,6 @@ partial class _20261218112251_AddAuditIndexes
                 b.HasKey("Id");
 
                 b.HasIndex("Time");
-
-                b.HasIndex("Action", "Time");
-
-                b.HasIndex("UserId", "Time");
 
                 b.ToTable("AuditLog");
             });
@@ -335,6 +331,10 @@ partial class _20261218112251_AddAuditIndexes
                     .HasColumnType("TEXT");
 
                 b.Property<DateTime>("LastSeen")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Method")
+                    .HasMaxLength(50)
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("Revoked")

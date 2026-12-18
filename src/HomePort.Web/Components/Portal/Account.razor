@@ -1,0 +1,27 @@
+@page "/account"
+@attribute [RequireGroup(GroupLevels.AnySignedIn)]
+
+<PageTitle>Account · HomePort</PageTitle>
+<HeadContent>
+    <link rel="stylesheet" href="@Assets["signin.css"]" />
+    <link rel="stylesheet" href="@Assets["account.css"]" />
+</HeadContent>
+
+<section class="hp-card hp-narrow hp-account">
+    <h1>Your account</h1>
+    <p class="hp-muted">Signed in as @CurrentUser.From(HttpContext).Username</p>
+    <ul class="hp-account-links">
+        @foreach (var link in AccountLinks.Items)
+        {
+            <li>
+                <a href="@link.Href">@link.Title</a>
+                <span class="hp-muted">@link.Description</span>
+            </li>
+        }
+    </ul>
+</section>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+}

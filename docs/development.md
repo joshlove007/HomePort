@@ -94,6 +94,9 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
 - Code that changes a user's password, locks or disables the account, or changes two-factor sign-in calls
   `user.RotateSecurityStamp()` (`UserRules.RevokeSessionsAsync` does it for "sign out everywhere"). A pending
   two-factor challenge is void once the stamp changed.
+- People see and end their own sessions at `/account/sessions`; admins and co-admins see anyone's from the users page
+  (`Users/Sessions/`). Session ids never reach the browser: pages name a session by `SessionConsole.Handle(id)` and
+  only match it against the owner's own sessions.
 
 ### Sign-in hooks
 
@@ -118,7 +121,10 @@ await http.RequestServices.GetRequiredService<SignInHooks>()
 
 `Sessions.EndAsync` runs the signing-out hooks before it revokes the session. Hooks run in registration order; one
 that throws is logged and skipped. `SignInEvent.Password` is only there for SSO into apps that need it: never store
-or log it, and keep secrets out of exception messages.
+or log it, and keep secrets out of exception messages. OIDC sign-ins put the names their provider vouches for in
+`SignInEvent.ProviderTokens` as `trustedUsername` and `trustedEmail` (absent when it doesn't vouch for them); SSO that
+picks an account in another app by name (Jellyfin Quick Connect in `Sso/`) must use only those and, when
+`User.IdentifiersTrusted` is set, the HomePort username and email.
 
 Every request is authenticated by the HomePort cookie or, failing that, the Organizr-compatible
 `organizr_token_<uuid>` cookie (`Auth/CompatAuthenticationHandler.cs`), so `CurrentUser.From` works the same for
@@ -141,6 +147,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 
   Links without a `Group` come first; groups sort by their lowest `Order`, links inside by `Order` then title. Pages
   whose route has parameters aren't listed, and links the caller's group can't open are hidden.
+- **Add a personal page to the `/account` hub the same way**: `@attribute [AccountLink("Sessions", "Where you're
+  signed in", Order = 20)]` on a `Components/Portal/` page (the user menu's "Account" entry opens the hub).
 - Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor.
 - The tab shell is `Components/Portal/Home.razor` (`/`, `/tab/{name}` and `/#<name>`) in `PortalLayout`; the rules
   behind it (visibility, URL variables, icon references) live in `Tabs/`. `wwwroot/js/portal.js` switches panes

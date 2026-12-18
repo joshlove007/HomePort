@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Admin.Audit;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
@@ -8,7 +9,10 @@ using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Import;
 using HomePort.Web.Plugins.Speedtest;
+using HomePort.Web.Sso;
+using HomePort.Web.Sso.Plex;
 using HomePort.Web.Tabs;
+using HomePort.Web.Users;
 
 // The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
 if (args is ["--healthcheck", ..])
@@ -21,6 +25,11 @@ if (await ImportCli.TryRunAsync(args) is { } importExitCode)
     return importExitCode;
 }
 
+if (await AdminCli.TryRunAsync(args) is { } adminExitCode)
+{
+    return adminExitCode;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // One line per feature: each feature folder has a <Feature>Setup (services, middleware) and/or <Feature>Endpoints (routes).
@@ -29,6 +38,9 @@ builder.AddHomePortData(options.ResolvedDataPath);
 builder.AddHomePortAuth(options);
 builder.AddHomePortSignin();
 builder.AddHomePortOidc();
+builder.AddHomePortSessionConsole();
+builder.AddHomePortSso();
+builder.AddHomePortPlexSso();
 builder.AddHomePortUi();
 builder.AddHomePortAudit();
 builder.AddHomepage(options);
@@ -39,12 +51,15 @@ await app.MigrateHomePortDataAsync();
 
 app.UseHomePortHosting(options);
 app.UseAuthentication();
+app.UseHomePortSso();
+app.UsePlexSso();
 app.UseAuthorization();
 app.UseAntiforgery();
 
 app.MapHealthChecks("/healthz");
 app.MapCompatEndpoints();
 app.MapOidcEndpoints();
+app.MapPlexSsoEndpoints();
 app.MapSignOutEndpoints();
 app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();

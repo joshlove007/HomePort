@@ -38,6 +38,9 @@ internal sealed class CompatAuthenticationHandler(IOptionsMonitor<Authentication
             return AuthenticateResult.NoResult();
         }
 
+        var services = Context.RequestServices;
+        await Sessions.TouchAsync(
+            services.GetRequiredService<Data.HomePortDb>(), sessionId, active, services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime, Context.RequestAborted);
         var principal = Sessions.CreatePrincipal(active.UserId, active.Username, active.GroupId, sessionId);
         return AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName));
     }
