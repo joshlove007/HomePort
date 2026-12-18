@@ -300,6 +300,7 @@ public sealed partial class OrganizrImport
         var sessions = await db.Sessions.Where(s => s.UserId == id).ExecuteDeleteAsync(cancellationToken);
         var links = await db.ExternalLogins.Where(l => l.UserId == id).ExecuteDeleteAsync(cancellationToken);
         var secretCount = await db.Secrets.Where(s => s.Name.StartsWith(secretPrefix)).ExecuteDeleteAsync(cancellationToken);
+        db.AccessChanged();
         run.Report.Warn($"HomePort account '{oldName}' (id {id}) is replaced by Organizr's user '{newName}'; its {sessions} session(s), {links} SSO link(s) and {secretCount} stored secret(s) were removed.");
     }
 
@@ -399,6 +400,7 @@ public sealed partial class OrganizrImport
         }
 
         await db.Sessions.Where(s => stale.Contains(s.Id)).ExecuteDeleteAsync(cancellationToken);
+        db.AccessChanged();
         run.Report.Info($"{stale.Count} session(s) carried over by an earlier import were ended: this import doesn't carry them over.");
     }
 

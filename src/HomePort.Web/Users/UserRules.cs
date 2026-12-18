@@ -226,8 +226,10 @@ internal static class UserRules
     {
         var stamp = User.NewSecurityStamp();
         await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, stamp), cancellationToken);
-        return await db.Sessions.Where(s => s.UserId == userId && !s.Revoked && s.Id != keepSessionId)
+        var revoked = await db.Sessions.Where(s => s.UserId == userId && !s.Revoked && s.Id != keepSessionId)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+        db.AccessChanged();
+        return revoked;
     }
 
     /// <summary>

@@ -13,9 +13,11 @@ internal sealed record ForwardAuthIdentity(int? UserId, string Username, string?
 
 /// <summary>
 /// Sessions forward auth checked in the last few seconds. A reverse proxy asks about every request a browser makes
-/// (pages, scripts, images), so without this each would cost a database query. The price: revoking a session, signing
-/// out, locking a user or changing their group reaches forward auth up to <see cref="Lifetime"/> later. Only valid
-/// sessions are kept, and never more than <see cref="MaxEntries"/>, so callers can't fill it with made-up cookies.
+/// (pages, scripts, images), so without this each would cost a database query. Each entry remembers the
+/// <see cref="Data.AccessGeneration"/> it was read under and is ignored once that changed, so signing out, revoking
+/// sessions, locking, disabling or deleting a user, or changing their group or security stamp applies at once. Only a
+/// change made outside HomePort (directly in the database) waits up to <see cref="Lifetime"/>. Only valid sessions are
+/// kept, and never more than <see cref="MaxEntries"/>, so callers can't fill it with made-up cookies.
 /// </summary>
 internal sealed class ForwardAuthCache(TimeProvider time)
 {
@@ -23,27 +25,29 @@ internal sealed class ForwardAuthCache(TimeProvider time)
 
     public const int MaxEntries = 10_000;
 
-    private readonly ConcurrentDictionary<string, (DateTimeOffset Expires, ForwardAuthIdentity Identity)> _entries = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private CachedName? _cookieName;
 
-    public bool TryGet(string key, out ForwardAuthIdentity identity)
+    /// <summary>The identity cached under <paramref name="key"/>, if it's recent and was read under <paramref name="generation"/>.</summary>
+    public bool TryGet(string key, long generation, out ForwardAuthIdentity identity)
     {
         if (_entries.TryGetValue(key, out var entry))
         {
-            if (entry.Expires > time.GetUtcNow())
+            if (entry.Generation == generation && entry.Expires > time.GetUtcNow())
             {
                 identity = entry.Identity;
                 return true;
             }
 
-            _entries.TryRemove(key, out _);
+            _entries.TryRemove(KeyValuePair.Create(key, entry));
         }
 
         identity = ForwardAuthIdentity.Guest;
         return false;
     }
 
-    public void Add(string key, ForwardAuthIdentity identity)
+    /// <summary>Remembers <paramref name="identity"/>, read from the database under <paramref name="generation"/> (taken before the read).</summary>
+    public void Add(string key, ForwardAuthIdentity identity, long generation)
     {
         if (_entries.Count >= MaxEntries)
         {
@@ -51,9 +55,8 @@ internal sealed class ForwardAuthCache(TimeProvider time)
             _entries.Clear();
         }
 
-        _entries[key] = (time.GetUtcNow() + Lifetime, identity);
+        _entries[key] = new Entry(time.GetUtcNow() + Lifetime, generation, identity);
     }
-
     /// <summary>The compat cookie's name (<c>organizr_token_&lt;uuid&gt;</c>), read from the settings at most every <see cref="Lifetime"/>.</summary>
     public async Task<string> CookieNameAsync(Func<Task<string>> read)
     {
@@ -72,4 +75,6 @@ internal sealed class ForwardAuthCache(TimeProvider time)
 
     // A class, so readers on other threads always see a whole value.
     private sealed record CachedName(DateTimeOffset Expires, string Name);
+
+    private sealed record Entry(DateTimeOffset Expires, long Generation, ForwardAuthIdentity Identity);
 }

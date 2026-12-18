@@ -63,7 +63,8 @@ internal sealed class FakeHostNameLookups(TimeProvider time) : HostNameLookups(t
 
     public System.Collections.Concurrent.ConcurrentQueue<string> Calls { get; } = new();
 
-    /// <summary>When set, lookups of names starting with <c>slow</c> wait for it.</summary>
+    /// <summary>When set, lookups of names starting with <c>slow</c> wait for it (until they time out), and of names starting
+    /// with <c>stuck</c> wait for it regardless of any timeout.</summary>
     public TaskCompletionSource? Hold { get; set; }
 
     /// <summary>Names whose lookup times out.</summary>
@@ -78,6 +79,11 @@ internal sealed class FakeHostNameLookups(TimeProvider time) : HostNameLookups(t
         if (Hold is { } hold && name.StartsWith("slow", StringComparison.Ordinal))
         {
             await hold.Task.WaitAsync(cancellationToken);
+        }
+
+        if (Hold is { } stuck && name.StartsWith("stuck", StringComparison.Ordinal))
+        {
+            await stuck.Task;
         }
 
         if (TimingOut.ContainsKey(name))
@@ -542,23 +548,72 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         using var response = await client.SendAsync(request, Cancel);
 
         Assert.Equal("https://homepage.example.com/signin", Header(response, ForwardAuthEndpoints.SignInHeader));
+
+        // Without X-Forwarded-Host the forwarded-headers step leaves X-Original-Host alone, so a client could send one.
+        using var spoofing = new HttpRequestMessage(HttpMethod.Get, new Uri("/auth/check", UriKind.Relative));
+        spoofing.Headers.Host = "homepage.example.com";
+        spoofing.Headers.Add(HomePortFactory.RemoteAddressHeader, Proxy);
+        spoofing.Headers.Add("X-Forwarded-Proto", "https");
+        spoofing.Headers.Add("X-Original-Host", "evil.example");
+        using var spoofed = await client.SendAsync(spoofing, Cancel);
+
+        Assert.Equal("https://homepage.example.com/signin", Header(spoofed, ForwardAuthEndpoints.SignInHeader));
     }
 
     [Fact]
-    public async Task A_revoked_session_stops_working_once_the_short_cache_expires()
+    public async Task A_session_changed_outside_homeport_stops_working_once_the_short_cache_expires()
     {
         var user = await AddUserAsync("cached", GroupLevels.User);
         var cookie = await SessionCookieAsync(user);
 
         using var first = await SendAsync("/auth/check?group=4", cookie);
+        // Straight in the database, so nothing tells the cache.
         await Factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
-        using var cached = await SendAsync("/auth/check?group=4", cookie);
         fixture.Clock.Advance(ForwardAuthCache.Lifetime + TimeSpan.FromSeconds(1));
         using var expired = await SendAsync("/auth/check?group=4", cookie);
 
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, cached.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, expired.StatusCode);
+    }
+
+    [Fact]
+    public async Task Revoking_signing_out_locking_or_demoting_applies_to_forward_auth_at_once()
+    {
+        var revoked = await AddUserAsync("revoked", GroupLevels.User);
+        var signedOut = await AddUserAsync("signedout", GroupLevels.User);
+        var locked = await AddUserAsync("locked", GroupLevels.User);
+        var demoted = await AddUserAsync("demoted", GroupLevels.User);
+        var cookies = new Dictionary<int, string>();
+        foreach (var user in new[] { revoked, signedOut, locked, demoted })
+        {
+            cookies[user.Id] = await SessionCookieAsync(user);
+            using var warm = await SendAsync("/auth/check?group=4", cookies[user.Id]);
+            Assert.Equal(HttpStatusCode.OK, warm.StatusCode);
+        }
+
+        await WithScopeAsync(s => HomePort.Web.Users.UserRules.RevokeSessionsAsync(s.GetRequiredService<HomePortDb>(), revoked.Id, Cancel));
+        using var afterRevoke = await SendAsync("/auth/check?group=4", cookies[revoked.Id]);
+        (await SendAsync("/test/signout", cookies[signedOut.Id])).Dispose();
+        using var afterSignOut = await SendAsync("/auth/check?group=4", cookies[signedOut.Id]);
+        await Factory.UpdateAsync(async db =>
+        {
+            var user = await db.Users.FirstAsync(u => u.Id == locked.Id, Cancel);
+            user.Locked = true;
+            user.RotateSecurityStamp();
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var afterLock = await SendAsync("/auth/check?group=4", cookies[locked.Id]);
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.FirstAsync(u => u.Id == demoted.Id, Cancel)).GroupId = 5;
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var afterDemotion = await SendAsync("/auth/check?group=4", cookies[demoted.Id]);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, afterRevoke.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, afterSignOut.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, afterLock.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, afterDemotion.StatusCode);
     }
 
     [Fact]
@@ -570,6 +625,66 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Empty(await response.Content.ReadAsStringAsync(Cancel));
         Assert.Equal($"{ForwardAuthFixture.PublicUrl}/?return={Uri.EscapeDataString("https://sonarr.example.com/x?y=1")}", response.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task Only_a_trusted_proxy_can_ask_for_traefik_mode()
+    {
+        using var response = await SendAsync("/api/v2/auth/0", from: "192.168.1.50", headers: [("X-Forwarded-Server", "traefik")]);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+        Assert.Equal("User is not Authorized or User is locked", (await EnvelopeAsync(response)).GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task Every_entry_of_a_long_list_counts()
+    {
+        // 50 query entries plus the inert address the path form adds: the client is the 51st entry of the deny list.
+        var deny = string.Join(',', Enumerable.Range(1, 49).Select(i => $"10.99.0.{i}").Append(ClientIp));
+        var allow = string.Join(',', Enumerable.Range(1, 99).Select(i => $"10.98.0.{i}").Append(ClientIp));
+        (string, string)[] client = [("X-Forwarded-For", ClientIp)];
+
+        using var denied = await SendAsync($"/api/v2/auth/999?blacklist={deny}", headers: client);
+        using var allowed = await SendAsync($"/api/v2/auth/0/allow/{allow}", headers: client);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        Assert.Equal("User is blacklisted", (await EnvelopeAsync(denied)).GetProperty("message").GetString());
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+    }
+
+    [Fact]
+    public async Task Fifty_slow_listed_names_are_looked_up_together_within_the_time_budget()
+    {
+        var names = Enumerable.Range(0, GateSettings.MaxResolvableHostNames).Select(i => NewHostName($"stuck{i}")).ToList();
+        var list = string.Join(',', names);
+        (string, string)[] client = [("X-Forwarded-For", ClientIp)];
+        await SaveGateAsync([.. names]);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Lookups.Hold = hold;
+        try
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var deny = SendAsync($"/api/v2/auth/999/deny/{list}", headers: client);
+            var allow = SendAsync($"/api/v2/auth/0/allow/{list}", headers: client);
+            using var denied = await deny;
+            using var allowed = await allow;
+            watch.Stop();
+
+            // One after another, these lookups would never finish; together they end with the 3-second budget.
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"took {watch.Elapsed}");
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+            Assert.Equal("User is blacklisted", (await EnvelopeAsync(denied)).GetProperty("message").GetString());
+            Assert.Equal(HttpStatusCode.Unauthorized, allowed.StatusCode);
+            Assert.Equal("User is not Authorized or User is locked", (await EnvelopeAsync(allowed)).GetProperty("message").GetString());
+            Assert.All(names, name => Assert.Equal(1, fixture.Lookups.Calls.Count(n => n == name)));
+        }
+        finally
+        {
+            hold.TrySetResult();
+            fixture.Lookups.Hold = null;
+            await SaveGateAsync();
+        }
     }
 
     [Fact]
@@ -794,23 +909,26 @@ public sealed class ForwardAuthUnitTests
     }
 
     [Fact]
-    public void The_cache_forgets_after_its_lifetime_and_never_grows_past_its_cap()
+    public void The_cache_forgets_after_its_lifetime_or_an_access_change_and_never_grows_past_its_cap()
     {
         var clock = new ManualClock(DateTimeOffset.UtcNow);
         var cache = new ForwardAuthCache(clock);
         var identity = new ForwardAuthIdentity(1, "alice", null, GroupLevels.User, "User");
 
-        cache.Add("a", identity);
-        var hit = cache.TryGet("a", out var found);
+        cache.Add("a", identity, generation: 7);
+        var hit = cache.TryGet("a", 7, out var found);
+        var newerGeneration = cache.TryGet("a", 8, out _);
+        cache.Add("b", identity, generation: 7);
         clock.Advance(ForwardAuthCache.Lifetime);
-        var afterLifetime = cache.TryGet("a", out _);
+        var afterLifetime = cache.TryGet("b", 7, out _);
         for (var i = 0; i <= ForwardAuthCache.MaxEntries; i++)
         {
-            cache.Add($"k{i}", identity);
+            cache.Add($"k{i}", identity, generation: 7);
         }
 
         Assert.True(hit);
         Assert.Same(identity, found);
+        Assert.False(newerGeneration);
         Assert.False(afterLifetime);
         Assert.True(cache.Count <= ForwardAuthCache.MaxEntries);
     }

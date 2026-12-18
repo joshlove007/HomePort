@@ -58,7 +58,9 @@ internal static class ForwardAuthCaller
         }
 
         var key = "session:" + sessionId;
-        if (cache.TryGet(key, out var cached))
+        // Taken before reading, so a change saved meanwhile makes this entry stale at once.
+        var generation = AccessGeneration.Current;
+        if (cache.TryGet(key, generation, out var cached))
         {
             return cached;
         }
@@ -70,7 +72,7 @@ internal static class ForwardAuthCaller
         }
 
         var identity = await LoadAsync(db, active, cancellationToken);
-        cache.Add(key, identity);
+        cache.Add(key, identity, generation);
         return identity;
     }
 
@@ -92,7 +94,9 @@ internal static class ForwardAuthCaller
         // The answer can depend on the browser and address (matchUserAgent / matchUserIP), so they're part of the key.
         var key = "compat:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             $"{token}\n{http.Request.Headers.UserAgent}\n{http.Connection.RemoteIpAddress}")));
-        if (cache.TryGet(key, out var cached))
+        // Taken before reading, so a change saved meanwhile makes this entry stale at once.
+        var generation = AccessGeneration.Current;
+        if (cache.TryGet(key, generation, out var cached))
         {
             return cached;
         }
@@ -104,7 +108,7 @@ internal static class ForwardAuthCaller
         }
 
         var identity = await LoadAsync(http.RequestServices.GetRequiredService<HomePortDb>(), active, cancellationToken);
-        cache.Add(key, identity);
+        cache.Add(key, identity, generation);
         return identity;
     }
 

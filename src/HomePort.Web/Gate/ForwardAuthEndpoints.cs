@@ -98,7 +98,8 @@ internal static class ForwardAuthEndpoints
         }
 
         var redirect = await http.RequestServices.GetRequiredService<SettingsStore>().GetAsync<ForwardAuthRedirectSettings>(ForwardAuthRedirectSettings.Section, cancellationToken);
-        if (redirect.ForwardAuthRedirect || http.Request.Headers["X-Forwarded-Server"].ToString() == "traefik")
+        // The header only counts from a trusted proxy; anyone else could ask for a redirect answer.
+        if (redirect.ForwardAuthRedirect || (Hosting.TrustedProxy.IsDirectPeer(http) && http.Request.Headers["X-Forwarded-Server"].ToString() == "traefik"))
         {
             // Organizr's "Traefik mode": an empty 401 whose Location points at the portal, with the page asked for.
             var target = Uri.TryCreate(redirect.ForwardAuthRedirectUrl?.Trim(), UriKind.Absolute, out var configured) && configured.Scheme is "http" or "https"

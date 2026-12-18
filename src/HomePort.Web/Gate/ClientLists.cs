@@ -10,7 +10,8 @@ internal static class ClientLists
     /// <summary>The list Organizr uses when the path names none: an address nobody has, so the list never matches.</summary>
     public const string InertList = "192.0.0.0";
 
-    private const int MaxEntries = 50;
+    /// <summary>How long one list may spend on DNS altogether; names still unanswered then are unknown.</summary>
+    private static readonly TimeSpan LookupBudget = TimeSpan.FromSeconds(3);
 
     private static readonly HashSet<string> AllowWords = new(StringComparer.Ordinal) { "whitelist", "white", "w", "wl", "allow" };
     private static readonly HashSet<string> DenyWords = new(StringComparer.Ordinal) { "blacklist", "black", "b", "bl", "deny" };
@@ -19,9 +20,12 @@ internal static class ClientLists
     public static bool? IsAllowList(string type) =>
         AllowWords.Contains(type) ? true : DenyWords.Contains(type) ? false : null;
 
-    /// <summary>The entries of every list given (path and query values), trimmed, at most <see cref="MaxEntries"/>.</summary>
+    /// <summary>
+    /// The entries of every list given (path and query values), trimmed. All of them count: comparing addresses is cheap,
+    /// the request line's size limit bounds how many there are, and a deny list must never lose an entry.
+    /// </summary>
     public static List<string> Combine(params IEnumerable<string?> lists) =>
-        [.. lists.SelectMany(list => (list ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Distinct(StringComparer.Ordinal).Take(MaxEntries)];
+        [.. lists.SelectMany(list => (list ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Distinct(StringComparer.Ordinal)];
 
     /// <summary>
     /// The client's address. <c>UseForwardedHeaders</c> already took it from <c>X-Forwarded-For</c> when (and only
@@ -42,8 +46,8 @@ internal static class ClientLists
     /// Whether <paramref name="clientIp"/> is on the list. Entries are compared as text; host names an admin listed in
     /// <paramref name="resolvable"/> (<see cref="GateSettings.ResolvableHostNames"/>) are also looked up. Any other host
     /// name is never looked up and never equals an address. A listed name with no usable answer (the lookup timed out or
-    /// failed) counts as on the list when <paramref name="unknownIsListed"/>: a deny list fails closed, an allow list
-    /// doesn't let anyone in on a guess.
+    /// failed, or didn't answer within the list's time budget) counts as on the list when
+    /// <paramref name="unknownIsListed"/>: a deny list fails closed, an allow list doesn't let anyone in on a guess.
     /// </summary>
     public static async Task<bool> ContainsAsync(
         IReadOnlyList<string> entries, string clientIp, IReadOnlySet<string> resolvable, HostNameLookups lookups, bool unknownIsListed, CancellationToken cancellationToken)
@@ -53,20 +57,35 @@ internal static class ClientLists
             return true;
         }
 
-        var unknown = false;
-        foreach (var name in entries.Where(resolvable.Contains))
+        var names = entries.Where(resolvable.Contains).ToList();
+        if (names.Count == 0)
         {
-            var match = await lookups.MatchAsync(name, clientIp, cancellationToken);
-            if (match == HostNameMatch.Match)
-            {
-                return true;
-            }
-
-            unknown |= match == HostNameMatch.Unknown;
+            return false;
         }
 
-        return unknown && unknownIsListed;
+        // At most the admin's 50 names, all at once, within one time budget.
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(LookupBudget);
+        var matches = await Task.WhenAll(names.Select(async name =>
+        {
+            try
+            {
+                return await lookups.MatchAsync(name, clientIp, budget.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                return HostNameMatch.Unknown;
+            }
+        }));
+
+        if (matches.Contains(HostNameMatch.Match))
+        {
+            return true;
+        }
+
+        return unknownIsListed && matches.Contains(HostNameMatch.Unknown);
     }
+
     /// <summary>An entry Organizr would look up in DNS: it doesn't start with a digit and looks like a host name.</summary>
     internal static bool IsHostName(string entry) =>
         entry.Length is > 0 and <= 253 &&

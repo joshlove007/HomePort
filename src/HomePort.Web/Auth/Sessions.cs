@@ -61,6 +61,7 @@ internal static class Sessions
         if (caller.SessionId is { } sessionId)
         {
             await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), context.RequestAborted);
+            db.AccessChanged();
         }
 
         await context.SignOutAsync(AuthSetup.Scheme);

@@ -94,6 +94,9 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
 - Code that changes a user's password, locks or disables the account, or changes two-factor sign-in calls
   `user.RotateSecurityStamp()` (`UserRules.RevokeSessionsAsync` does it for "sign out everywhere"). A pending
   two-factor challenge is void once the stamp changed.
+- Forward auth keeps sessions in memory for a few seconds and drops them whenever `AccessGeneration` changes. Saving
+  changed or deleted users and sessions through `SaveChanges` changes it on its own; code that changes them with
+  `ExecuteUpdate`/`ExecuteDelete` (revoking sessions, for example) calls `db.AccessChanged()` afterwards.
 
 ### Sign-in hooks
 

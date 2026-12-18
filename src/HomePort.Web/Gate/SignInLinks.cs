@@ -18,16 +18,9 @@ internal static class SignInLinks
             return publicUrl.TrimEnd('/');
         }
 
-        // A trusted proxy that sent X-Forwarded-Host made Request.Host the protected app's host; the host it called
-        // HomePort by is kept in X-Original-Host.
-        var host = http.Request.Host.Value;
-        if (TrustedProxy.IsDirectPeer(http) && http.Request.Headers["X-Original-Host"].ToString() is { Length: > 0 } original && HostString.FromUriComponent(original) is { HasValue: true } parsed &&
-            parsed.Host.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or ':' or '[' or ']'))
-        {
-            host = parsed.Value;
-        }
-
-        return $"{http.Request.Scheme}://{host}{http.Request.PathBase}";
+        // A trusted proxy that sent X-Forwarded-Host made Request.Host the protected app's host; use the host the proxy
+        // called HomePort by, as it was before forwarded headers were applied.
+        return $"{http.Request.Scheme}://{TrustedProxy.OriginalHost(http).Value}{http.Request.PathBase}";
     }
 
     /// <summary>The absolute sign-in URL, with <c>rd</c> percent-encoded when there is a return URL.</summary>

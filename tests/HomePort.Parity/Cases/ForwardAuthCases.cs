@@ -144,9 +144,10 @@ public sealed class ForwardAuthCases(ParityEnvironment env)
         var (homePortLogout, homePortAfter) = answers[env.HomePort.Name];
         var (forkLogout, forkAfter) = answers[env.Fork.Name];
         ParityAssert.Same(ParityRequest.Get("/api/v2/logout"), forkLogout, homePortLogout, ParityRules.Default);
-        ParityAssert.Same(ParityRequest.Get("/api/v2/auth/4"), forkAfter, homePortAfter, Identity);
+        ParityAssert.Same(ParityRequest.Get("/api/v2/auth/4"), forkAfter, homePortAfter, Identity with { Divergences = [KnownDivergences.NoForwardAuthCookies] });
         Assert.Equal(200, homePortLogout.Status);
         Assert.Equal(401, homePortAfter.Status);
+        Assert.Empty(homePortAfter.Cookies);
     }
 
     private static Dictionary<string, string> FromClient() => new() { ["X-Forwarded-For"] = ClientIp, ["X-Real-IP"] = ClientIp };
