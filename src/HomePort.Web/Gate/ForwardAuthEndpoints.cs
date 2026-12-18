@@ -74,12 +74,12 @@ internal static class ForwardAuthEndpoints
         };
 
         var lookups = await ListLookupsAsync(http, allow, deny, cancellationToken);
-        if (await ClientLists.ContainsAsync(allow, clientIp, lookups, cancellationToken))
+        if (await ClientLists.ContainsAsync(allow, clientIp, lookups, unknownIsListed: false, cancellationToken))
         {
             return OrganizrResponse.Success(data, "User is whitelisted");
         }
 
-        if (await ClientLists.ContainsAsync(deny, clientIp, lookups, cancellationToken))
+        if (await ClientLists.ContainsAsync(deny, clientIp, lookups, unknownIsListed: true, cancellationToken))
         {
             return OrganizrResponse.Error("User is blacklisted", StatusCodes.Status401Unauthorized, data);
         }

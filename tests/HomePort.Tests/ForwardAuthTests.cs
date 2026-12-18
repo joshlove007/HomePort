@@ -66,12 +66,28 @@ internal sealed class FakeHostNameLookups(TimeProvider time) : HostNameLookups(t
     /// <summary>When set, lookups of names starting with <c>slow</c> wait for it.</summary>
     public TaskCompletionSource? Hold { get; set; }
 
+    /// <summary>Names whose lookup times out.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<string, bool> TimingOut { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Names DNS says don't exist.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<string, bool> NotFound { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     protected override async Task<IPAddress[]> ResolveAsync(string name, CancellationToken cancellationToken)
     {
         Calls.Enqueue(name);
         if (Hold is { } hold && name.StartsWith("slow", StringComparison.Ordinal))
         {
             await hold.Task.WaitAsync(cancellationToken);
+        }
+
+        if (TimingOut.ContainsKey(name))
+        {
+            throw new OperationCanceledException("synthetic timeout");
+        }
+
+        if (NotFound.ContainsKey(name))
+        {
+            throw new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.HostNotFound);
         }
 
         return Answers.TryGetValue(name, out var address) ? [IPAddress.Parse(address)] : [];
@@ -333,6 +349,46 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         Assert.Equal(HttpStatusCode.Unauthorized, off.StatusCode);
         Assert.Equal(HttpStatusCode.OK, offBlocked.StatusCode);
         Assert.Equal(0, callsWhileOff);
+    }
+
+    [Fact]
+    public async Task A_lookup_that_times_out_or_finds_no_free_slot_denies_on_a_deny_list_and_never_allows()
+    {
+        var timingOut = $"timeout-{Guid.NewGuid():N}.example.test";
+        var busy = $"busy-{Guid.NewGuid():N}.example.test";
+        fixture.Lookups.TimingOut[timingOut] = true;
+        fixture.Lookups.Answers[busy] = ClientIp;
+        (string, string)[] client = [("X-Forwarded-For", ClientIp)];
+        await SaveGateAsync(resolveListHostNames: true);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Lookups.Hold = hold;
+        var slow = Enumerable.Range(0, HostNameLookups.MaxConcurrent)
+            .Select(i => fixture.Lookups.MatchAsync($"slow-{Guid.NewGuid():N}.example.test", ClientIp, true, Cancel)).ToList();
+        try
+        {
+            using var deniedWhileBusy = await SendAsync($"/api/v2/auth/999/deny/{busy}", headers: client);
+            using var allowedWhileBusy = await SendAsync($"/api/v2/auth/0/allow/{busy}", headers: client);
+            hold.SetResult();
+            await Task.WhenAll(slow);
+            using var deniedOnTimeout = await SendAsync($"/api/v2/auth/999/deny/{timingOut}", headers: client);
+            using var allowedOnTimeout = await SendAsync($"/api/v2/auth/0/allow/{timingOut}", headers: client);
+            using var allowedOnceFree = await SendAsync($"/api/v2/auth/0/allow/{busy}", headers: client);
+
+            Assert.Equal(HttpStatusCode.Unauthorized, deniedWhileBusy.StatusCode);
+            Assert.Equal("User is blacklisted", (await EnvelopeAsync(deniedWhileBusy)).GetProperty("message").GetString());
+            Assert.Equal(HttpStatusCode.Unauthorized, allowedWhileBusy.StatusCode);
+            Assert.Equal("User is not Authorized or User is locked", (await EnvelopeAsync(allowedWhileBusy)).GetProperty("message").GetString());
+            Assert.Equal(HttpStatusCode.Unauthorized, deniedOnTimeout.StatusCode);
+            Assert.Equal("User is blacklisted", (await EnvelopeAsync(deniedOnTimeout)).GetProperty("message").GetString());
+            Assert.Equal(HttpStatusCode.Unauthorized, allowedOnTimeout.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, allowedOnceFree.StatusCode);
+        }
+        finally
+        {
+            hold.TrySetResult();
+            fixture.Lookups.Hold = null;
+            await SaveGateAsync(resolveListHostNames: false);
+        }
     }
 
     private async Task SaveGateAsync(bool resolveListHostNames) =>
@@ -616,36 +672,89 @@ public sealed class ForwardAuthUnitTests
     }
 
     [Fact]
-    public async Task Host_name_lookups_are_cached_bounded_and_few_at_a_time()
+    public async Task Host_name_lookups_are_cached_and_few_at_a_time_and_unknown_when_busy()
     {
         var cancel = TestContext.Current.CancellationToken;
         var clock = new ManualClock(DateTimeOffset.UtcNow);
         var lookups = new FakeHostNameLookups(clock) { Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
         lookups.Answers["nas.example.test"] = "10.0.0.5";
 
-        var slow = Enumerable.Range(0, HostNameLookups.MaxConcurrent).Select(i => lookups.MatchesAsync($"slow{i}.example.test", "10.0.0.5", cancel)).ToList();
-        var whileBusy = await lookups.MatchesAsync("nas.example.test", "10.0.0.5", cancel);
+        var slow = Enumerable.Range(0, HostNameLookups.MaxConcurrent).Select(i => lookups.MatchAsync($"slow{i}.example.test", "10.0.0.5", true, cancel)).ToList();
+        var whileBusy = await lookups.MatchAsync("nas.example.test", "10.0.0.5", true, cancel);
         lookups.Hold.SetResult();
         await Task.WhenAll(slow);
-        var first = await lookups.MatchesAsync("nas.example.test", "10.0.0.5", cancel);
-        var cached = await lookups.MatchesAsync("NAS.example.test", "10.0.0.5", cancel);
-        var otherClient = await lookups.MatchesAsync("nas.example.test", "10.0.0.6", cancel);
+        var notAllowedToLookUp = await lookups.MatchAsync("nas.example.test", "10.0.0.5", false, cancel);
+        var first = await lookups.MatchAsync("nas.example.test", "10.0.0.5", true, cancel);
+        var cached = await lookups.MatchAsync("NAS.example.test", "10.0.0.5", false, cancel);
+        var otherClient = await lookups.MatchAsync("nas.example.test", "10.0.0.6", true, cancel);
         var callsBeforeExpiry = lookups.Calls.Count(n => n.Equals("nas.example.test", StringComparison.OrdinalIgnoreCase));
         clock.Advance(HostNameLookups.Lifetime);
-        var afterExpiry = await lookups.MatchesAsync("nas.example.test", "10.0.0.5", cancel);
-        for (var i = 0; i <= HostNameLookups.MaxNames; i++)
+        var afterExpiry = await lookups.MatchAsync("nas.example.test", "10.0.0.5", true, cancel);
+
+        Assert.Equal(HostNameMatch.Unknown, whileBusy);
+        Assert.Equal(HostNameMatch.Unknown, notAllowedToLookUp);
+        Assert.Equal(HostNameMatch.Match, first);
+        Assert.Equal(HostNameMatch.Match, cached);
+        Assert.Equal(HostNameMatch.NoMatch, otherClient);
+        Assert.Equal(1, callsBeforeExpiry);
+        Assert.Equal(HostNameMatch.Match, afterExpiry);
+        Assert.Equal(2, lookups.Calls.Count(n => n == "nas.example.test"));
+    }
+
+    [Fact]
+    public async Task Timeouts_are_unknown_and_not_cached_and_missing_names_are_kept_briefly()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var lookups = new FakeHostNameLookups(clock);
+        lookups.TimingOut["timeout.example.test"] = true;
+        lookups.NotFound["gone.example.test"] = true;
+
+        var timeout = await lookups.MatchAsync("timeout.example.test", "10.0.0.5", true, cancel);
+        var timeoutAgain = await lookups.MatchAsync("timeout.example.test", "10.0.0.5", true, cancel);
+        var missing = await lookups.MatchAsync("gone.example.test", "10.0.0.5", true, cancel);
+        var missingCached = await lookups.MatchAsync("gone.example.test", "10.0.0.5", true, cancel);
+        clock.Advance(HostNameLookups.NotFoundLifetime);
+        await lookups.MatchAsync("gone.example.test", "10.0.0.5", true, cancel);
+
+        Assert.Equal(HostNameMatch.Unknown, timeout);
+        Assert.Equal(HostNameMatch.Unknown, timeoutAgain);
+        Assert.Equal(2, lookups.Calls.Count(n => n == "timeout.example.test"));
+        Assert.Equal(HostNameMatch.NoMatch, missing);
+        Assert.Equal(HostNameMatch.NoMatch, missingCached);
+        Assert.Equal(2, lookups.Calls.Count(n => n == "gone.example.test"));
+    }
+
+    [Fact]
+    public async Task A_full_cache_keeps_its_live_names_and_only_makes_room_from_expired_ones()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var lookups = new FakeHostNameLookups(clock);
+        lookups.Answers["keep.example.test"] = "10.0.0.5";
+        lookups.Answers["late.example.test"] = "10.0.0.5";
+        await lookups.MatchAsync("keep.example.test", "10.0.0.5", true, cancel);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        for (var i = 1; i < HostNameLookups.MaxNames; i++)
         {
-            await lookups.MatchesAsync($"n{i}.example.test", "10.0.0.5", cancel);
+            await lookups.MatchAsync($"filler{i}.example.test", "10.0.0.5", true, cancel);
         }
 
-        Assert.False(whileBusy);
-        Assert.True(first);
-        Assert.True(cached);
-        Assert.False(otherClient);
-        Assert.Equal(1, callsBeforeExpiry);
-        Assert.True(afterExpiry);
-        Assert.Equal(2, lookups.Calls.Count(n => n == "nas.example.test"));
-        Assert.True(lookups.Count <= HostNameLookups.MaxNames);
+        var whileFull = await lookups.MatchAsync("late.example.test", "10.0.0.5", true, cancel);
+        var kept = await lookups.MatchAsync("keep.example.test", "10.0.0.5", true, cancel);
+        var lateCallsWhileFull = lookups.Calls.Count(n => n == "late.example.test");
+        var countWhileFull = lookups.Count;
+        // keep.example.test (the oldest) expires first and makes room; the fillers are still live.
+        clock.Advance(HostNameLookups.Lifetime - TimeSpan.FromSeconds(30));
+        var afterExpiry = await lookups.MatchAsync("late.example.test", "10.0.0.5", true, cancel);
+
+        Assert.Equal(HostNameMatch.Unknown, whileFull);
+        Assert.Equal(0, lateCallsWhileFull);
+        Assert.Equal(HostNameMatch.Match, kept);
+        Assert.Equal(1, lookups.Calls.Count(n => n == "keep.example.test"));
+        Assert.Equal(HostNameLookups.MaxNames, countWhileFull);
+        Assert.Equal(HostNameMatch.Match, afterExpiry);
+        Assert.Equal(HostNameLookups.MaxNames, lookups.Count);
     }
 
     [Fact]

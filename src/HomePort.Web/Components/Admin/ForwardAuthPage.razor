@@ -52,7 +52,7 @@
             <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Allow and deny lists</MudText></MudCardHeader>
             <MudCardContent>
                 <MudSwitch T="bool" @bind-Value="_resolveNames" Color="Color.Primary" Label="Look up host names in /api/v2/auth allow and deny lists (DNS)" />
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">Leave this off unless your proxy config lists host names: the lists are part of the request, so anyone could make HomePort look up names. Answers are kept 5 minutes and only a few lookups run at once. Addresses in the lists work either way.</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">Leave this off unless your proxy config lists host names: the lists are part of the request, so anyone could make HomePort look up names. Answers are kept 5 minutes and only a few lookups run at once; when a lookup can't answer, a deny list denies and an allow list doesn't allow. Addresses in the lists work either way.</MudText>
             </MudCardContent>
         </MudCard>
 

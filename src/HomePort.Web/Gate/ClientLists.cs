@@ -40,11 +40,13 @@ internal static class ClientLists
     }
 
     /// <summary>
-    /// Whether <paramref name="clientIp"/> is on the list. Host-name entries only match when <paramref name="lookups"/>
-    /// is given (an admin turned on <see cref="GateSettings.ResolveListHostNames"/>), at most a few per list; otherwise
-    /// they are compared as text like every other entry, which never equals an address.
+    /// Whether <paramref name="clientIp"/> is on the list. Host-name entries only count when <paramref name="lookups"/>
+    /// is given (an admin turned on <see cref="GateSettings.ResolveListHostNames"/>); otherwise they are compared as text
+    /// like every other entry, which never equals an address. A host name whose answer is unknown (lookups busy or
+    /// failing, or more than a few new names in one list) counts as listed when <paramref name="unknownIsListed"/>: a
+    /// deny list fails closed, an allow list doesn't let anyone in on a guess.
     /// </summary>
-    public static async Task<bool> ContainsAsync(IReadOnlyList<string> entries, string clientIp, HostNameLookups? lookups, CancellationToken cancellationToken)
+    public static async Task<bool> ContainsAsync(IReadOnlyList<string> entries, string clientIp, HostNameLookups? lookups, bool unknownIsListed, CancellationToken cancellationToken)
     {
         if (entries.Contains(clientIp, StringComparer.Ordinal))
         {
@@ -56,9 +58,11 @@ internal static class ClientLists
             return false;
         }
 
-        foreach (var name in entries.Where(IsHostName).Take(MaxLookups))
+        var position = 0;
+        foreach (var name in entries.Where(IsHostName))
         {
-            if (await lookups.MatchesAsync(name, clientIp, cancellationToken))
+            var match = await lookups.MatchAsync(name, clientIp, mayLookUp: position++ < MaxLookups, cancellationToken);
+            if (match == HostNameMatch.Match || (match == HostNameMatch.Unknown && unknownIsListed))
             {
                 return true;
             }
