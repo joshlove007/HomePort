@@ -33,6 +33,7 @@
                     <span class="hp-user">@_menu.DisplayName</span>
                 </summary>
                 <div class="hp-usermenu-panel">
+                    <a href="@HomePort.Web.Users.Avatars.AvatarEndpoints.PagePath">Profile picture</a>
                     @if (_menu.Caller.Meets(GroupLevels.CoAdmin))
                     {
                         <a href="/admin">Admin</a>
