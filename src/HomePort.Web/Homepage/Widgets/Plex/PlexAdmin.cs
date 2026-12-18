@@ -29,6 +29,11 @@ internal static partial class PlexAdmin
 
     public static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(15);
 
+    /// <summary>The longest a settings page action may take altogether (database reads included), so the page never stays busy.</summary>
+    public static readonly TimeSpan PageTimeout = TestTimeout + TimeSpan.FromSeconds(5);
+
+    public const string TimedOutMessage = "Plex didn't answer in time. Check the URL and try again.";
+
     /// <summary>Validates and saves the form in one transaction, then records which settings changed (names only).</summary>
     public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser opener, PlexForm form, CancellationToken cancellationToken)
     {

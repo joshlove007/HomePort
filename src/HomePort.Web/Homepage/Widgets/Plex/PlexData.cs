@@ -118,7 +118,15 @@ internal sealed record PlexSource(PlexSettings Settings, PlexClient Client, stri
         return result;
     }
 
-    /// <summary>One item's details; empty when Plex doesn't know it.</summary>
-    public async Task<IReadOnlyList<PlexItem>> MetadataAsync(string ratingKey, PlexView view, CancellationToken cancellationToken) =>
-        await Client.GetMetadataAsync(Token, ratingKey, cancellationToken) is { } item ? [PlexItems.From(item, view)] : [];
+    /// <summary>One item's details; empty when Plex doesn't know it or it's in a library excluded from now playing or recently added.</summary>
+    public async Task<IReadOnlyList<PlexItem>> MetadataAsync(string ratingKey, PlexView view, CancellationToken cancellationToken)
+    {
+        if (await Client.GetMetadataAsync(Token, ratingKey, cancellationToken) is not { } item)
+        {
+            return [];
+        }
+
+        var excluded = PlexSettings.SectionIds(Settings.StreamsExclude).Union(PlexSettings.SectionIds(Settings.RecentExclude));
+        return item.LibrarySectionId is { } section && excluded.Contains(section, StringComparer.Ordinal) ? [] : [PlexItems.From(item, view)];
+    }
 }

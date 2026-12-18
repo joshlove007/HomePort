@@ -112,16 +112,28 @@ public sealed partial class PlexClient(HttpClient http)
     /// <summary>
     /// Sends a GET and reads the answer with <paramref name="read"/>. Whatever goes wrong while reading (a broken
     /// compressed body, invalid JSON, a cut connection) becomes an <see cref="HttpRequestException"/>, so callers treat
-    /// it like an unreachable server; cancellation passes through as it is.
+    /// it like an unreachable server. <see cref="HttpClient.Timeout"/> only covers the headers once they're streamed,
+    /// so the whole exchange (headers and body) gets the client's timeout here; running out of it is a transport
+    /// failure too. Only the caller's own cancellation passes through as it is.
     /// </summary>
     private async Task<T> SendAsync<T>(string uri, string token, string accept, Func<HttpContent, CancellationToken, Task<T>> read, CancellationToken cancellationToken)
     {
         using var request = Request(uri, token, accept);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        if (http.Timeout != Timeout.InfiniteTimeSpan)
+        {
+            deadline.CancelAfter(http.Timeout);
+        }
+
         try
         {
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             EnsureSuccess(response);
-            return await read(response.Content, cancellationToken);
+            return await read(response.Content, deadline.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new HttpRequestException("Plex didn't answer in time.");
         }
         catch (Exception exception) when (exception is not (OperationCanceledException or HttpRequestException))
         {

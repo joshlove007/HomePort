@@ -270,7 +270,8 @@ else
         try
         {
             await using var scope = ScopeFactory.CreateAsyncScope();
-            var (result, error) = await PlexAdmin.TestAsync(scope.ServiceProvider, Caller, _form!, _token, CancellationToken.None);
+            using var deadline = new CancellationTokenSource(PlexAdmin.PageTimeout);
+            var (result, error) = await PlexAdmin.TestAsync(scope.ServiceProvider, Caller, _form!, _token, deadline.Token);
             if (result is null)
             {
                 Snackbar.Add(error!, Severity.Error);
@@ -285,6 +286,10 @@ else
 
             Snackbar.Add($"Connected: {result.Sections.Count} libraries. Save to keep the settings.", Severity.Success);
         }
+        catch (OperationCanceledException)
+        {
+            Snackbar.Add(PlexAdmin.TimedOutMessage, Severity.Error);
+        }
         finally
         {
             _busy = false;
@@ -297,7 +302,8 @@ else
         try
         {
             await using var scope = ScopeFactory.CreateAsyncScope();
-            var (result, error) = await PlexAdmin.LoadSectionsAsync(scope.ServiceProvider, Caller, CancellationToken.None);
+            using var deadline = new CancellationTokenSource(PlexAdmin.PageTimeout);
+            var (result, error) = await PlexAdmin.LoadSectionsAsync(scope.ServiceProvider, Caller, deadline.Token);
             if (result is null)
             {
                 Snackbar.Add(error!, Severity.Error);
@@ -305,6 +311,10 @@ else
             }
 
             _sections = result.Sections;
+        }
+        catch (OperationCanceledException)
+        {
+            Snackbar.Add(PlexAdmin.TimedOutMessage, Severity.Error);
         }
         finally
         {

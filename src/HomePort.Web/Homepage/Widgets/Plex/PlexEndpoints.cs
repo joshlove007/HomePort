@@ -162,13 +162,23 @@ internal static partial class PlexEndpoints
         }
     }
 
-    /// <summary><c>POST /api/v2/homepage/plex/metadata</c> with <c>key</c> = a rating key: the item as a list of one.</summary>
+    /// <summary>
+    /// <c>POST /api/v2/homepage/plex/metadata</c> with <c>key</c> = a rating key: the item as a list of one. Beyond the
+    /// item gate, the caller must be allowed at least one block (else 401), and items from libraries excluded from now
+    /// playing or recently added come back as an empty list, so the route can't list what the card hides.
+    /// </summary>
     internal static async Task<IResult> CompatMetadataAsync(HttpContext http, SettingsStore store)
     {
-        var (source, view, failure) = await OpenCompatAsync(http, await ReadSettingsAsync(store, http), [], 0);
+        var settings = await ReadSettingsAsync(store, http);
+        var (source, view, failure) = await OpenCompatAsync(http, settings, [], 0);
         if (failure is not null)
         {
             return failure;
+        }
+
+        if (!PlexAccess.AllowsAny(settings, CompatCaller.From(http).GroupId))
+        {
+            return OrganizrResponse.Error(HomepageGate.NotApprovedMessage, StatusCodes.Status401Unauthorized);
         }
 
         var key = (await CompatBody.ReadAsync(http.Request)).Text("key")?.Trim();

@@ -26,6 +26,9 @@ internal sealed class FakePlex : HttpMessageHandler
     /// <summary>When true, every answer is a 200 whose body breaks while it's read, as a corrupt gzip body does.</summary>
     public bool Junk { get; set; }
 
+    /// <summary>When true, every answer sends its headers and then never sends the body.</summary>
+    public bool Stall { get; set; }
+
     /// <summary>When true, every request fails as if the server were down.</summary>
     public bool Unreachable { get; set; }
 
@@ -44,6 +47,11 @@ internal sealed class FakePlex : HttpMessageHandler
         if (Junk)
         {
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new BrokenStream()) });
+        }
+
+        if (Stall)
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
         }
 
         if (FailWith is { } status)
@@ -115,6 +123,8 @@ internal sealed class FakePlex : HttpMessageHandler
                 },
             }),
             "/library/metadata/43" => Json(new { MediaContainer = new { size = 0 } }),
+            "/library/metadata/44" => Json(new { MediaContainer = new { Metadata = new object[] { new { ratingKey = "44", type = "movie", title = "Excluded Home Video", librarySectionID = 9 } } } }),
+            "/library/metadata/45" => Json(new { MediaContainer = new { Metadata = new object[] { new { ratingKey = "45", type = "movie", title = "Excluded Recent", librarySectionID = "7" } } } }),
             "/photo/:/transcode" => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Jpeg) },
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         });
@@ -181,5 +191,20 @@ internal sealed class FakePlex : HttpMessageHandler
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
             Task.FromException<int>(new InvalidDataException("corrupt gzip"));
+    }
+
+    /// <summary>A body that never arrives: reads wait until they're cancelled.</summary>
+    private sealed class StallingStream : MemoryStream
+    {
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException("Read asynchronously.");
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
     }
 }

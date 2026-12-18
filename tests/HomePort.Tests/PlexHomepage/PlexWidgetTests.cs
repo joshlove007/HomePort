@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Integrations.Plex;
+using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.Plex;
 
 namespace HomePort.Tests.PlexHomepage;
@@ -248,6 +249,58 @@ public sealed class PlexWidgetTests : IDisposable
         (await CompatCalls.PostAsync(user, "/api/v2/homepage/plex/metadata", new { key = "../status/sessions" }))
             .AssertError(HttpStatusCode.UnprocessableEntity, "Plex Metadata key is invalid");
         Assert.Equal(2, _app.Fake.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Metadata_is_only_for_callers_allowed_a_block_and_hides_excluded_libraries()
+    {
+        // The user may only see recently added.
+        await _app.SetUpAsync(settings =>
+        {
+            settings.StreamsGroupId = GroupLevels.CoAdmin;
+            settings.Playlist = false;
+        });
+        using var user = await _app.ClientAsync("plex-meta-one-block", GroupLevels.User);
+
+        var allowed = await CompatCalls.PostAsync(user, "/api/v2/homepage/plex/metadata", new { key = "42" });
+        var streamsExcluded = await CompatCalls.PostAsync(user, "/api/v2/homepage/plex/metadata", new { key = "44" });
+        var recentExcluded = await CompatCalls.PostAsync(user, "/api/v2/homepage/plex/metadata", new { key = "45" });
+
+        Assert.Equal("42", Assert.Single(allowed.Data.GetProperty("content").EnumerateArray()).GetProperty("ratingKey").GetString());
+        streamsExcluded.AssertSuccess(null);
+        Assert.Equal(0, streamsExcluded.Data.GetProperty("content").GetArrayLength());
+        Assert.Equal(0, recentExcluded.Data.GetProperty("content").GetArrayLength());
+        Assert.DoesNotContain("Excluded", streamsExcluded.Data.GetRawText() + recentExcluded.Data.GetRawText(), StringComparison.Ordinal);
+
+        // Past the item gate, but no block for this group: refused before Plex is asked.
+        await _app.SetUpAsync(settings =>
+        {
+            settings.StreamsGroupId = GroupLevels.CoAdmin;
+            settings.RecentGroupId = GroupLevels.CoAdmin;
+            settings.Playlist = false;
+        });
+        var requests = _app.Fake.Requests.Count;
+        (await CompatCalls.PostAsync(user, "/api/v2/homepage/plex/metadata", new { key = "42" })).AssertError(HttpStatusCode.Unauthorized, HomepageGate.NotApprovedMessage);
+        Assert.Equal(requests, _app.Fake.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_plex_that_sends_headers_and_then_stalls_fails_within_the_timeout()
+    {
+        await _app.SetUpAsync(settings =>
+        {
+            settings.StreamRefreshMs = 1000;
+            settings.RecentRefreshMs = 1000;
+        });
+        using var user = await _app.ClientAsync("plex-stall", GroupLevels.User);
+        _app.Fake.Stall = true;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        Assert.Equal(HttpStatusCode.BadGateway, (await GetAsync(user, "/homepage/data/plex")).Status);
+        Assert.Equal(HttpStatusCode.BadGateway, (await GetAsync(user, PlexEndpoints.RecentPath)).Status);
+        (await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/streams")).AssertError(HttpStatusCode.UnprocessableEntity, "Plex connection error");
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"took {watch.Elapsed}");
     }
 
     [Fact]
