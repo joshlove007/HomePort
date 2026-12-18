@@ -97,6 +97,10 @@ public sealed class TabRulesTests
     [InlineData("fontawesome::fab fa-github", TabIcon.FallbackUrl)]
     [InlineData("materialize::mdi mdi-home", TabIcon.FallbackUrl)]
     [InlineData("javascript:alert(1)", TabIcon.FallbackUrl)]
+    [InlineData("https://[::1]/x.svg", "https://[::1]/x.svg")]
+    [InlineData("http://[fe80::1]:8080/icon.png", "http://[fe80::1]:8080/icon.png")]
+    [InlineData("https://img.example.test/a::b.png?set=x::y", "https://img.example.test/a::b.png?set=x::y")]
+    [InlineData("ftp://img.example.test/a.png", TabIcon.FallbackUrl)]
     [InlineData("", TabIcon.FallbackUrl)]
     public void Icon_references_resolve_to_image_urls(string reference, string expected) =>
         Assert.Equal(expected, TabIcons.Resolve(reference).Url);

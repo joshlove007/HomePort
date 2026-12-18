@@ -23,14 +23,26 @@
   });
 
   // --- Mobile menu --------------------------------------------------------------------------------------------
+  // On narrow screens the sidebar slides over the content. While closed it's inert, so keyboard and screen reader
+  // users don't tab through links they can't see. The breakpoint matches app.css.
   const menuButton = document.querySelector('.hp-menu-button');
+  const sidebar = document.getElementById('hp-sidebar');
+  const narrow = window.matchMedia('(max-width: 700px)');
+  const syncSidebar = () => {
+    if (sidebar) {
+      sidebar.inert = narrow.matches && !portal.classList.contains('hp-menu-open');
+    }
+  };
   const setMenuOpen = open => {
     portal.classList.toggle('hp-menu-open', open);
     menuButton?.setAttribute('aria-expanded', String(open));
+    syncSidebar();
   };
   document.querySelectorAll('[data-hp-menu-toggle]').forEach(toggle => {
     toggle.addEventListener('click', () => setMenuOpen(!portal.classList.contains('hp-menu-open')));
   });
+  narrow.addEventListener('change', syncSidebar);
+  syncSidebar();
 
   // --- User menu closes on a click elsewhere or Escape -------------------------------------------------------------
   const userMenu = document.querySelector('details.hp-usermenu');
@@ -53,7 +65,6 @@
   }
 
   // --- Categories: optionally only one open at a time -----------------------------------------------------------
-  const sidebar = document.getElementById('hp-sidebar');
   if (sidebar?.dataset.autoCollapse === 'true') {
     sidebar.addEventListener('toggle', event => {
       const opened = event.target;
@@ -86,8 +97,36 @@
   });
 
   // --- Tab shell ------------------------------------------------------------------------------------------------
+  const hashName = () => {
+    const raw = location.hash.slice(1);
+    if (!raw) {
+      return '';
+    }
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  };
+
+  // A #<name> this page has no pane for (a new-window tab, one that needs signing in, or no tabs shown here at all):
+  // /tab/<name> knows what to do with it. Only on the portal start page, so other pages keep ordinary #anchors.
+  const onPortalPage = location.pathname === '/' || location.pathname.startsWith('/tab/');
+  const openOnServer = name => {
+    if (onPortalPage) {
+      location.assign('/tab/' + encodeURIComponent(name));
+    }
+  };
+
   const shell = document.querySelector('[data-hp-shell]');
   if (!shell) {
+    const openFromHash = () => {
+      if (hashName()) {
+        openOnServer(hashName());
+      }
+    };
+    window.addEventListener('hashchange', openFromHash);
+    openFromHash();
     return;
   }
 
@@ -175,19 +214,15 @@
     setMenuOpen(false);
   };
 
-  const hashName = () => {
-    const raw = location.hash.slice(1);
-    if (!raw) {
-      return '';
+  const showFromLocation = () => {
+    const name = hashName();
+    const pane = findPane(name);
+    if (name && !pane) {
+      openOnServer(name);
+      return;
     }
-    try {
-      return decodeURIComponent(raw);
-    } catch {
-      return raw;
-    }
+    show(pane || panes.get((initialName || '').toLowerCase()));
   };
-
-  const showFromLocation = () => show(findPane(hashName()) || panes.get((initialName || '').toLowerCase()));
 
   document.querySelectorAll('a[data-hp-tab]').forEach(link => {
     link.addEventListener('click', event => {

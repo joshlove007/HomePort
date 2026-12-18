@@ -21,7 +21,7 @@
         @if (_menu.Caller.IsSignedIn)
         {
             <details class="hp-usermenu">
-                <summary class="hp-usermenu-button">
+                <summary class="hp-usermenu-button" aria-label="@($"Account menu for {_menu.DisplayName}")">
                     @if (_menu.Avatar is { } avatar)
                     {
                         <img class="hp-avatar" src="@avatar" alt="" width="32" height="32" referrerpolicy="no-referrer" />
@@ -37,7 +37,10 @@
                     {
                         <a href="/admin">Admin</a>
                     }
-                    <a href="@SignOutPath">Sign out</a>
+                    <form method="post" action="@SignOutEndpoints.SignOutPath">
+                        <AntiforgeryToken />
+                        <button type="submit">Sign out</button>
+                    </form>
                 </div>
             </details>
         }
@@ -87,9 +90,6 @@
 @code {
     /// <summary>Remembers the visitor's light/dark choice; portal.js writes it.</summary>
     public const string ThemeCookie = "homeport_theme";
-
-    // The sign-out flow belongs to the sign-in feature; this is the address it answers on.
-    private const string SignOutPath = "/signout";
 
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;

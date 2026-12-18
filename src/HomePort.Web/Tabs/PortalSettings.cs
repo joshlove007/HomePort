@@ -34,20 +34,21 @@ internal sealed class PortalSettings
     public bool UnsortedAtBottom => string.Equals(UnsortedTabs?.Trim(), "bottom", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The <c>sandbox</c> attribute value, or null for none.</summary>
-    public string? SandboxAttribute() => JoinTokens(Sandbox, " ");
+    public string? SandboxAttribute() => Join(Tokens(Sandbox), " ");
 
     /// <summary>The <c>allow</c> attribute value (a feature policy list), or null for none.</summary>
-    public string? AllowAttribute() => JoinTokens(IframeAllow, "; ");
+    public string? AllowAttribute() => Join(AllowedFeatures(), "; ");
 
-    // Only lowercase words with dashes get through, so a setting can't smuggle anything else into the attribute.
-    private static string? JoinTokens(string? list, string separator)
-    {
-        var tokens = (list ?? string.Empty)
+    /// <summary>The permissions in <see cref="IframeAllow"/>, cleaned up.</summary>
+    public IReadOnlyList<string> AllowedFeatures() => Tokens(IframeAllow);
+
+    private static string? Join(IReadOnlyList<string> tokens, string separator) => tokens.Count == 0 ? null : string.Join(separator, tokens);
+
+    // Only lowercase words with dashes get through, so a setting can't smuggle anything else into an attribute or header.
+    private static List<string> Tokens(string? list) =>
+        [.. (list ?? string.Empty)
             .Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(token => token.ToLowerInvariant())
             .Where(token => token.All(c => char.IsAsciiLetterLower(c) || c == '-'))
-            .Distinct()
-            .ToList();
-        return tokens.Count == 0 ? null : string.Join(separator, tokens);
-    }
+            .Distinct()];
 }

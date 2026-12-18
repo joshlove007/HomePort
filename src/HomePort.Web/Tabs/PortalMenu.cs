@@ -59,6 +59,14 @@ internal sealed class PortalMenu
 
     public IEnumerable<MenuTab> PortalTabs => Tabs.Where(tab => tab.OpensInPortal);
 
+    /// <summary>Origins of the caller's iframe tabs with absolute URLs (relative ones are HomePort's own origin).</summary>
+    public IEnumerable<string> IframeOrigins => PortalTabs
+        .Where(tab => tab.Kind == TabKind.Iframe)
+        .Select(tab => Uri.TryCreate(tab.Url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+            ? uri.GetLeftPart(UriPartial.Authority)
+            : null)
+        .OfType<string>();
+
     /// <summary>The tab opened at start-up: the default-flagged one, else the first, among tabs that open in the portal.</summary>
     public MenuTab? DefaultTab
     {

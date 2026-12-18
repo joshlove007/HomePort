@@ -56,7 +56,8 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         Assert.DoesNotContain("Shell Admin Only", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Shell Off", html, StringComparison.Ordinal);
         Assert.Contains("Shell-Viewer", html, StringComparison.Ordinal);
-        Assert.Contains("href=\"/signout\"", html, StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Account menu for Shell-Viewer\"", html, StringComparison.Ordinal);
+        Assert.Contains("action=\"/signout\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("href=\"/admin\"", html, StringComparison.Ordinal);
         Assert.Contains("js/portal", html, StringComparison.Ordinal);
     }
@@ -132,6 +133,22 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         using var response = await client.SendAsync(request, Ct);
 
         Assert.Contains("class=\"hp-portal\" data-theme=\"dark\"", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Shell_lets_iframe_tabs_use_the_allowed_features_and_other_pages_stay_locked()
+    {
+        await SeedAsync(Iframe("Policy Cam", GroupLevels.Guest, order: 1));
+        using var client = _factory.AnonymousClient();
+
+        using var shell = await client.GetAsync(new Uri("/tab/Policy%20Cam", UriKind.Relative), Ct);
+        using var other = await client.GetAsync(new Uri("/signin", UriKind.Relative), Ct);
+
+        var shellPolicy = shell.Headers.GetValues("Permissions-Policy").Single();
+        Assert.Matches("camera=\\(self [^)]*\"https://policy-cam\\.example\\.test\"[^)]*\\)", shellPolicy);
+        Assert.Matches("microphone=\\(self [^)]*\"https://policy-cam\\.example\\.test\"[^)]*\\)", shellPolicy);
+        Assert.Contains("geolocation=()", shellPolicy, StringComparison.Ordinal);
+        Assert.Equal("camera=(), microphone=(), geolocation=(), payment=(), usb=()", other.Headers.GetValues("Permissions-Policy").Single());
     }
 
     [Fact]

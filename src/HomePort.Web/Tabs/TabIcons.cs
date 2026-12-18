@@ -32,6 +32,12 @@ internal static class TabIcons
             return TabIcon.Fallback;
         }
 
+        // Absolute URLs first: an IPv6 host or a query can contain "::" without being an icon set.
+        if (HasScheme(reference) || reference.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            return FromUrl(reference);
+        }
+
         var separator = reference.IndexOf("::", StringComparison.Ordinal);
         if (separator > 0)
         {
@@ -43,11 +49,6 @@ internal static class TabIcons
                 "dashboard-icons" or "dashboard" => DashboardIcon(name),
                 _ => TabIcon.Fallback,
             };
-        }
-
-        if (reference.Contains("://", StringComparison.Ordinal) || reference.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
-        {
-            return FromUrl(reference);
         }
 
         if (reference.StartsWith('/') && !reference.StartsWith("//", StringComparison.Ordinal))
@@ -91,6 +92,15 @@ internal static class TabIcons
         ".ico" => "image/x-icon",
         _ => null,
     };
+
+    /// <summary>Starts with <c>scheme://</c> (a letter, then letters, digits, <c>+ - .</c>).</summary>
+    private static bool HasScheme(string reference)
+    {
+        var end = reference.IndexOf("://", StringComparison.Ordinal);
+        return end > 0 &&
+               char.IsAsciiLetter(reference[0]) &&
+               reference[..end].All(c => char.IsAsciiLetterOrDigit(c) || c is '+' or '-' or '.');
+    }
 
     private static TabIcon FromUrl(string url) =>
         url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||

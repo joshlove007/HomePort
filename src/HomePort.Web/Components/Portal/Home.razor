@@ -1,5 +1,6 @@
 @page "/"
 @page "/tab/{Name}"
+@using HomePort.Web.Hosting
 @inject NavigationManager Navigation
 
 @* The tab shell. Every tab that opens inside the portal gets a pane; portal.js shows one at a time and keeps the others
@@ -73,18 +74,25 @@ else
     protected override async Task OnInitializedAsync()
     {
         _menu = await PortalMenu.GetAsync(HttpContext);
-        if (Name is null)
+        _selected = Name is null ? _menu.DefaultTab : SelectOrRedirect(Name);
+        if (_selected is not null)
         {
-            _selected = _menu.DefaultTab;
-            return;
+            // Let iframe tabs use the powerful features iframeAllow grants (camera, microphone...): the page's own
+            // policy has to allow their origins first. Every other response keeps them switched off.
+            HttpContext.Response.Headers[SecurityHeaders.PermissionsPolicyHeader] =
+                SecurityHeaders.BuildPermissionsPolicy(_menu.Settings.AllowedFeatures(), _menu.IframeOrigins);
         }
+    }
 
-        var tab = _menu.Find(Name);
+    private MenuTab? SelectOrRedirect(string name)
+    {
+        var tab = _menu.Find(name);
         if (tab is { OpensInPortal: true })
         {
-            _selected = tab;
+            return tab;
         }
-        else if (tab is not null)
+
+        if (tab is not null)
         {
             // New-window and admin tabs have no pane; go where their menu link goes.
             Navigation.NavigateTo(tab.Kind == TabKind.AdminSettings ? "/admin" : tab.Url!, forceLoad: true);
@@ -92,12 +100,14 @@ else
         else if (!_menu.Caller.IsSignedIn)
         {
             // Maybe a tab for signed-in users only: sign in and come back.
-            Navigation.NavigateTo($"{AuthSetup.SignInPath}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(TabLink.Href(Name))}", forceLoad: true);
+            Navigation.NavigateTo($"{AuthSetup.SignInPath}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(TabLink.Href(name))}", forceLoad: true);
         }
         else
         {
             Navigation.NotFound();
         }
+
+        return null;
     }
 
     // Timeouts only apply to iframes; under a second is ignored rather than reloading constantly.
