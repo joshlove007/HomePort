@@ -66,7 +66,7 @@ public sealed record SeerrPublicSettings(int? MediaServerType, bool Initialized)
 /// <see cref="SeerrSession"/>. Non-success answers throw <see cref="IntegrationException"/>; transport problems
 /// <see cref="HttpRequestException"/>.
 /// </summary>
-public sealed class SeerrClient(HttpClient http)
+public sealed partial class SeerrClient(HttpClient http)
 {
     public const string App = "Seerr";
     public const string SessionCookie = "connect.sid";
@@ -195,7 +195,7 @@ public sealed class SeerrClient(HttpClient http)
         {
             var status = (int)response.StatusCode;
             response.Dispose();
-            throw new IntegrationException(App, $"{method.Method} /api/v1/{path}", status);
+            throw new IntegrationException(App, $"{method.Method} /api/v1/{path.Split('?')[0]}", status);
         }
 
         return response;
