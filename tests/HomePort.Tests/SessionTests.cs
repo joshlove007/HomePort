@@ -252,19 +252,33 @@ public sealed class SessionTests : IClassFixture<HomePortFactory>
 
         touches.Touch("wait-a", stale, now);
         var first = touches.FlushAsync(ct);
-        // The first flush has taken its batch and is about to write it.
-        await updates.Holding.Task.WaitAsync(ct);
-        touches.Touch("wait-b", stale, now);
-        var second = touches.FlushAsync(ct);
+        try
+        {
+            // The first flush has taken its batch and is about to write it (or failed before it got there).
+            await Task.WhenAny(updates.Holding.Task, first).WaitAsync(TimeSpan.FromSeconds(30), ct);
+            if (!updates.Holding.Task.IsCompleted)
+            {
+                await first;
+                Assert.Fail("The first flush finished without reaching the held update.");
+            }
 
-        // Waiting for the first, so it hasn't taken (let alone written) the new note.
-        Assert.False(second.IsCompleted);
-        Assert.Equal(["wait-a"], updates.Started);
+            touches.Touch("wait-b", stale, now);
+            var second = touches.FlushAsync(ct);
 
-        updates.Release.SetResult();
-        Assert.Equal(1, await first);
-        Assert.Equal(1, await second);
-        Assert.Equal(["wait-a", "wait-b"], updates.Started);
+            // Waiting for the first, so it hasn't taken (let alone written) the new note.
+            Assert.False(second.IsCompleted);
+            Assert.Equal(["wait-a"], updates.Started);
+
+            updates.Release.SetResult();
+            Assert.Equal(1, await first);
+            Assert.Equal(1, await second);
+            Assert.Equal(["wait-a", "wait-b"], updates.Started);
+        }
+        finally
+        {
+            // Never leave the first flush blocked when an assertion failed.
+            updates.Release.TrySetResult();
+        }
     }
 
     /// <summary>Holds the first UPDATE of a session until <see cref="Release"/>, and records which sessions were updated, in order.</summary>
