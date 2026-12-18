@@ -4,8 +4,10 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using HomePort.Data;
+using HomePort.Import;
 using HomePort.Web.Auth;
 using HomePort.Web.Users.Avatars;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Avatars;
@@ -190,6 +192,49 @@ public sealed partial class AvatarAccountTests : IClassFixture<AvatarFixture>
 
         using var removed = await PostAsync(client, AvatarEndpoints.RemovePath, []);
         Assert.Equal(JsonValueKind.Null, CompatImage(removed).ValueKind);
+    }
+
+    [Fact]
+    public async Task An_imported_organizr_session_stays_signed_in_after_an_upload()
+    {
+        var user = await _fixture.AddUserAsync("imported.uploader");
+        var name = await _fixture.WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetCookieNameAsync(Cancel));
+        var key = await _fixture.WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetSigningKeyAsync(Cancel));
+        var now = DateTimeOffset.UtcNow;
+        var imported = CompatToken.Create(new CompatTokenClaims(user.Id, user.Username, null, null, "User", GroupLevels.User, null, now, now.AddDays(3)), key);
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            db.Sessions.Add(new Session { Id = OrganizrImport.ImportedSessionId(imported), UserId = user.Id, Created = now.UtcDateTime, Expires = now.AddDays(3).UtcDateTime, LastSeen = now.UtcDateTime });
+            await db.SaveChangesAsync(Cancel);
+        });
+        // A browser carrying only the Organizr cookie; cookies are kept by hand, the way the browser would.
+        var cookies = new Dictionary<string, string> { [name] = imported };
+        using var client = _fixture.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, HttpContent? content = null)
+        {
+            using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative)) { Content = content };
+            request.Headers.Add("Cookie", string.Join("; ", cookies.Select(c => $"{c.Key}={c.Value}")));
+            var response = await client.SendAsync(request, Cancel);
+            foreach (var pair in SigninFixture.SetCookies(response).Select(header => header.Split(';')[0].Split('=', 2)))
+            {
+                cookies[pair[0]] = pair[1];
+            }
+
+            return response;
+        }
+
+        using var page = await SendAsync(HttpMethod.Get, AvatarEndpoints.PagePath);
+        var token = WebUtility.HtmlDecode(AntiforgeryToken().Match(await page.Content.ReadAsStringAsync(Cancel)).Groups[1].Value);
+        var file = new ByteArrayContent(AvatarFixture.Png);
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        using var form = new MultipartFormDataContent { { new StringContent(token), "__RequestVerificationToken" }, { file, "picture", "me.png" } };
+        using var uploaded = await SendAsync(HttpMethod.Post, AvatarEndpoints.UploadPath, form);
+        using var me = await SendAsync(HttpMethod.Get, "/api/v2/token/me");
+
+        Assert.Equal("/account/picture?result=saved", uploaded.Headers.Location?.OriginalString);
+        Assert.Equal(imported, cookies[name]);
+        using var json = JsonDocument.Parse(await me.Content.ReadAsStringAsync(Cancel));
+        Assert.True(json.RootElement.GetProperty("response").GetProperty("data").GetProperty("loggedin").GetBoolean());
     }
 
     private static JsonElement CompatImage(HttpResponseMessage response)

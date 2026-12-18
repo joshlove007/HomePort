@@ -36,7 +36,8 @@ internal static class CompatSession
     public static async Task IssueAsync(SignInEvent signIn, CancellationToken cancellationToken)
     {
         var http = signIn.Http;
-        if (CurrentUser.From(http).SessionId is not { } sessionId)
+        // An imported Organizr session keeps its own token: a token HomePort issued naming it would be refused.
+        if (CurrentUser.From(http).SessionId is not { } sessionId || sessionId.StartsWith(OrganizrImport.ImportedSessionPrefix, StringComparison.Ordinal))
         {
             return;
         }
