@@ -21,5 +21,17 @@ result (status code, headers, cookies, JSON shape) is compared. The test list is
 ## Running
 
 ```bash
-HOMEPORT_PARITY=1 dotnet test --project tests/HomePort.Parity
+HOMEPORT_PARITY=1 dotnet test --project tests/HomePort.Parity -c Release
 ```
+
+Everything else (requirements, what a run does, how answers are compared, the divergence allow-list, case status and
+the upstream self-check) is in [docs/parity.md](../../docs/parity.md).
+
+## Layout
+
+| Folder | Holds |
+| --- | --- |
+| `Harness/` | Docker CLI wrapper, the Organizr containers and their install, HomePort in memory, the shared fixture. |
+| `Comparison/` | Response snapshots, `Set-Cookie` parsing, the comparer, rules and `KnownDivergences`. |
+| `Cases/` | The compatibility.md §E cases, `CaseNN_...` by area. |
+| `HarnessTests/` | Unit tests of the comparison logic; these run in every `dotnet test`. |
