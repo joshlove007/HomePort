@@ -85,12 +85,17 @@ internal sealed class FakeOmbi : HttpMessageHandler
                     ? Json("""{"result":false,"isError":true,"errorMessage":"Request does not exist"}""")
                     : Json("""{"result":true,"isError":false}"""),
             ("DELETE", ["Request", "movie", _] or ["Request", "tv", "child", _]) => new HttpResponseMessage(HttpStatusCode.OK),
-            ("GET", ["Search", "movie", _]) => Json("""[{"id":100,"title":"Ombi Movie","releaseDate":"2021-01-01T00:00:00","requested":true},{"id":400,"title":"Fresh Ombi Movie","releaseDate":"2024-01-01T00:00:00"}]"""),
+            // Like Ombi, its own lists answer before the search route: a search for "popular" would get the list.
+            ("GET", ["Search", "movie", "popular" or "nowplaying" or "toprated" or "upcoming"]) => Json(Discovery),
+            ("GET", ["Search", "tv", var term]) when term.ToLowerInvariant() is "popular" or "anticipated" or "mostwatched" or "trending" => Json(Discovery),
+            ("POST", ["Search", "movie"]) => Json("""[{"id":100,"title":"Ombi Movie","releaseDate":"2021-01-01T00:00:00","requested":true},{"id":400,"title":"Fresh Ombi Movie","releaseDate":"2024-01-01T00:00:00"}]"""),
             ("GET", ["Search", "tv", _]) => Json("""[{"id":300,"title":"Ombi Series","firstAired":"2019-01-01","available":true}]"""),
             ("GET", ["Identity", "Users"]) => Json(Users.ToJsonString()),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
     }
+
+    private const string Discovery = """[{"id":999,"title":"Discovery List","releaseDate":"2020-01-01T00:00:00"}]""";
 
     private static string Movies() => """
         [

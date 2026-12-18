@@ -8,9 +8,9 @@ namespace HomePort.Integrations.Seerr;
 /// A Seerr account, as far as finding a HomePort user's account goes. <see cref="Names"/> are only the names Seerr
 /// takes from the media server it signs the account in with (<c>plexUsername</c>, <c>jellyfinUsername</c>), never
 /// <c>username</c>, which every account can set for itself. <see cref="UserType"/> is Seerr's: 1 Plex, 2 local,
-/// 3 Jellyfin, 4 Emby.
+/// 3 Jellyfin, 4 Emby. <see cref="DisplayName"/> never looks like an email address.
 /// </summary>
-public sealed record SeerrUser(int Id, string? Email, string? DisplayName, int UserType, IReadOnlyList<string> Names)
+public sealed record SeerrUser(int Id, string? Email, string DisplayName, int UserType, IReadOnlyList<string> Names)
 {
     public const int PlexUser = 1;
 
@@ -225,8 +225,17 @@ public sealed partial class SeerrClient
         }
 
         string[] names = [.. new[] { Text(node, "plexUsername", 200), Text(node, "jellyfinUsername", 200) }.OfType<string>()];
-        return new SeerrUser(id, Text(node, "email", 320), Text(node, "displayName", 200), Int(node, "userType") ?? 0, names);
+        var email = Text(node, "email", 320);
+
+        // Seerr falls back to the email for an account without a username: never show anything that looks like one.
+        var displayName = new[] { Text(node, "displayName", 200) }.Concat(names)
+            .FirstOrDefault(name => name is not null && !name.Contains('@', StringComparison.Ordinal) && !string.Equals(name, email, StringComparison.OrdinalIgnoreCase))
+            ?? UnnamedUser;
+        return new SeerrUser(id, email, displayName, Int(node, "userType") ?? 0, names);
     }
+
+    /// <summary>What an account is called when every name it has looks like an email address.</summary>
+    public const string UnnamedUser = "Seerr user";
 
     private static string? Year(string? date) => date is { Length: >= 4 } && date[..4].All(char.IsAsciiDigit) ? date[..4] : null;
 

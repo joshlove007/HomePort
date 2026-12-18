@@ -243,7 +243,7 @@ public sealed class OmbiWidgetTests : IDisposable
         }
 
         using var http = new HttpClient(_ombi, disposeHandler: false) { BaseAddress = new Uri(FakeOmbi.BaseUrl + "/") };
-        await Assert.ThrowsAsync<HomePort.Integrations.IntegrationException>(() => new OmbiClient(http).SearchAsync(FakeOmbi.ApiKey, "movie", query, Cancel));
+        await Assert.ThrowsAsync<HomePort.Integrations.IntegrationException>(() => new OmbiClient(http).SearchAsync(FakeOmbi.ApiKey, "tv", query, Cancel));
         Assert.DoesNotContain(_ombi.Calls, c => c.Contains("Search", StringComparison.Ordinal));
     }
 
@@ -257,7 +257,29 @@ public sealed class OmbiWidgetTests : IDisposable
             Assert.Equal(HttpStatusCode.OK, (await GetAsync(alice, OmbiEndpoints.SearchPath + "?q=" + Uri.EscapeDataString("../x.y"))).Status);
         }
 
-        Assert.Equal(["GET /api/v1/Search/movie/..%2Fx.y", "GET /api/v1/Search/tv/..%2Fx.y"], _ombi.Calls.Where(c => c.Contains("Search", StringComparison.Ordinal)));
+        Assert.Equal(["POST /api/v1/Search/movie", "GET /api/v1/Search/tv/..%2Fx.y"], _ombi.Calls.Where(c => c.Contains("Search", StringComparison.Ordinal)));
+        Assert.Equal("{\"searchTerm\":\"../x.y\"}", _ombi.Changes["POST /api/v1/Search/movie"].Body);
+    }
+
+    [Theory]
+    [InlineData("popular")]
+    [InlineData("Trending")]
+    [InlineData("MostWatched")]
+    public async Task Words_ombi_uses_for_its_own_lists_still_search(string query)
+    {
+        await SetUpAsync();
+        var (alice, _) = await UserAsync(username: "alice");
+        using (alice)
+        {
+            var (status, body) = await GetAsync(alice, OmbiEndpoints.SearchPath + "?q=" + query);
+
+            Assert.Equal(HttpStatusCode.OK, status);
+            var titles = JsonElement.Parse(body).GetProperty("results").EnumerateArray().Select(r => r.GetProperty("title").GetString()).ToList();
+            Assert.Equal(["Ombi Movie", "Fresh Ombi Movie"], titles);
+        }
+
+        // Movies go in the body; the series route would answer with its own list, so it isn't asked.
+        Assert.Equal(["POST /api/v1/Search/movie"], _ombi.Calls.Where(c => c.Contains("Search", StringComparison.Ordinal)));
     }
 
     [Fact]

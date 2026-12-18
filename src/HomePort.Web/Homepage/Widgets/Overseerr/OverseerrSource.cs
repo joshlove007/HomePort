@@ -104,17 +104,13 @@ internal static class OverseerrSource
 
         bool Wanted(SeerrRequest r) => (mediaType == "all" || r.MediaType == mediaType) && (own is null || r.RequestedBy?.Id == own);
 
-        // Everyone's requests: Seerr's page and count are fine when it applied the media type filter, which shows when
-        // everything it sent matches (or it sent nothing and counts nothing). The caller's own requests are never taken
-        // from Seerr's page or count: a Seerr that ignores requestedBy can still send a page that happens to hold only
-        // theirs, and its count would then be everyone's. Those are always found, paged and counted here.
-        if (own is null)
+        // Only an unfiltered list takes Seerr's page and count as they are. Any filter (media type, the caller's own) is
+        // applied and counted here: an older Seerr ignores filters it doesn't know, and a page that happens to match
+        // proves nothing (its count would be everyone's, its offsets everyone's).
+        if (own is null && mediaType == "all")
         {
             var page = await connection.Client.GetRequestsAsync(connection.Caller, take, skip, mediaType, null, cancellationToken);
-            if (mediaType == "all" || (page.Requests.Count > 0 ? page.Requests.All(Wanted) : page.Total == 0))
-            {
-                return ([.. page.Requests.Take(take)], page.Total, false);
-            }
+            return ([.. page.Requests.Take(take)], page.Total, false);
         }
 
         // Look through the newest requests (a bounded number) for the wanted ones, page those, and count only them.
@@ -220,7 +216,7 @@ internal static class OverseerrSource
             _ when available => "Available",
             _ => MediaStatus(request.MediaStatus) ?? "Approved",
         };
-        var requestedBy = request.RequestedBy is { } user ? user.DisplayName ?? (user.Names.Count > 0 ? user.Names[0] : null) : null;
+        var requestedBy = request.RequestedBy is { } user ? user.DisplayName : null;
         return new RequestRow(request.Id, request.MediaType, title?.Title, title?.Year, state, available, status, requestedBy, request.Created, request.Is4k, mine);
     }
 

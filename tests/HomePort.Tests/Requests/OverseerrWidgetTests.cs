@@ -29,6 +29,7 @@ public sealed class OverseerrWidgetTests : IDisposable
             TestServices = services =>
             {
                 services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromSeconds(2));
+                services.AddSingleton(new OverseerrTitles { Deadline = TimeSpan.FromSeconds(1) });
                 foreach (var tls in Enum.GetValues<IntegrationTls>())
                 {
                     services.AddHttpClient(IntegrationHttp.ClientName(OverseerrSource.ClientName, tls)).ConfigurePrimaryHttpMessageHandler(() => _seerr);
@@ -341,6 +342,57 @@ public sealed class OverseerrWidgetTests : IDisposable
 
         Assert.Equal(2, result.Data.GetProperty("total").GetInt32());
         Assert.Equal(2001, Assert.Single(result.Data.GetProperty("content").EnumerateArray()).GetProperty("id").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_media_type_list_is_paged_and_counted_by_homeport_when_seerr_ignores_the_filter()
+    {
+        // The newest request is a movie, so a page of one looks filtered although Seerr ignored mediaType.
+        _seerr.IgnoreRequestedBy = true;
+        await SetUpAsync();
+        using var coAdmin = await UserAsync(GroupLevels.CoAdmin);
+
+        var first = await CompatCalls.GetAsync(coAdmin, ListPath + "/movie/1/0");
+        var second = await CompatCalls.GetAsync(coAdmin, ListPath + "/movie/1/1");
+
+        Assert.Equal((2, 11), (first.Data.GetProperty("total").GetInt32(), Assert.Single(first.Data.GetProperty("content").EnumerateArray()).GetProperty("id").GetInt32()));
+        Assert.Equal((2, 13), (second.Data.GetProperty("total").GetInt32(), Assert.Single(second.Data.GetProperty("content").EnumerateArray()).GetProperty("id").GetInt32()));
+    }
+
+    [Fact]
+    public async Task A_requester_named_only_by_an_email_is_never_shown_by_it()
+    {
+        var request = FakeSeerr.Request(14, 1, "movie", 100, 501, 2, 3, "2026-12-10T10:00:00.000Z");
+        request["requestedBy"] = FakeSeerr.User(7, "eve@example.test", "eve@example.test", FakeSeerr.Local);
+        _seerr.RequestList.Insert(0, request);
+        await SetUpAsync();
+        using var coAdmin = await UserAsync(GroupLevels.CoAdmin);
+
+        var (_, body) = await GetAsync(coAdmin, DataPath);
+        var compat = await CompatCalls.GetAsync(coAdmin, ListPath);
+
+        Assert.Equal(SeerrClient.UnnamedUser, Rows(body)[0].GetProperty("requestedBy").GetString());
+        Assert.Equal(SeerrClient.UnnamedUser, compat.Data.GetProperty("content")[0].GetProperty("requestedBy").GetProperty("displayName").GetString());
+        AssertNoSecrets(body + compat.Data.GetRawText());
+    }
+
+    [Fact]
+    public async Task Stalled_title_lookups_share_one_deadline_and_leave_rows_unnamed()
+    {
+        _seerr.StallTitles = true;
+        _seerr.RequestList = [.. Enumerable.Range(1, 9).Select(i =>
+            (System.Text.Json.Nodes.JsonNode)FakeSeerr.Request(3000 + i, 1, "movie", 700 + i, 501, 2, 2, "2026-12-01T10:00:00.000Z"))];
+        await SetUpAsync();
+        using var user = await UserAsync();
+
+        var started = TimeProvider.System.GetTimestamp();
+        var (status, body) = await GetAsync(user, DataPath);
+
+        // Nine lookups in batches of four, each waiting out a 2 s timeout, would take about 6 s.
+        Assert.True(TimeProvider.System.GetElapsedTime(started) < TimeSpan.FromSeconds(4));
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.All(Rows(body), r => Assert.Equal("Unknown title", r.GetProperty("title").GetString()));
+        Assert.Equal(9, Rows(body).Count);
     }
 
     [Theory]

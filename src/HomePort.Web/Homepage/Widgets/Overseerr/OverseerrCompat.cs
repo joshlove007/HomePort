@@ -191,7 +191,7 @@ internal static class OverseerrCompat
         ["seasons"] = request.Seasons,
         ["createdAt"] = request.Created?.ToString("O", CultureInfo.InvariantCulture),
         ["requestedBy"] = showRequester && request.RequestedBy is { } user
-            ? new Dictionary<string, object?> { ["id"] = user.Id, ["displayName"] = user.DisplayName ?? (user.Names.Count > 0 ? user.Names[0] : null) }
+            ? new Dictionary<string, object?> { ["id"] = user.Id, ["displayName"] = user.DisplayName }
             : null,
     };
 

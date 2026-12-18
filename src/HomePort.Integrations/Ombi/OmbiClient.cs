@@ -71,10 +71,28 @@ public sealed class OmbiClient(HttpClient http)
         return Outcome(await SendAsync(HttpMethod.Delete, path, apiKey, null, null, cancellationToken));
     }
 
+    /// <summary>
+    /// The words Ombi's <c>Search/tv/...</c> routes use for lists of their own (<c>tv/popular</c>, ...): a search for one
+    /// of them would get that list instead of search results.
+    /// </summary>
+    public static readonly IReadOnlySet<string> ReservedTvTerms = new HashSet<string>(["popular", "anticipated", "mostwatched", "trending"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Movies through <c>POST api/v1/Search/movie</c> with the text in the body, so no search can collide with Ombi's
+    /// own routes. Series only have <c>GET api/v1/Search/tv/{text}</c>: a text Ombi would take for one of its lists
+    /// (<see cref="ReservedTvTerms"/>) isn't sent and finds no series.
+    /// </summary>
     public async Task<IReadOnlyList<OmbiSearchResult>> SearchAsync(string apiKey, string type, string query, CancellationToken cancellationToken)
     {
         var tv = type == "tv";
-        var node = await SendAsync(HttpMethod.Get, $"api/v1/Search/{Kind(type)}/{PathSegment(query)}", apiKey, null, null, cancellationToken);
+        if (tv && ReservedTvTerms.Contains(query.Trim()))
+        {
+            return [];
+        }
+
+        var node = tv
+            ? await SendAsync(HttpMethod.Get, $"api/v1/Search/tv/{PathSegment(query)}", apiKey, null, null, cancellationToken)
+            : await SendAsync(HttpMethod.Post, "api/v1/Search/movie", apiKey, null, new { searchTerm = query }, cancellationToken);
         return [.. Objects(node)
             .Select(result => Int(result, "id") is { } id && id > 0 && Text(result, "title", MaxTitle) is { } title
                 ? new OmbiSearchResult(tv ? "tv" : "movie", id, title, Year(Text(result, tv ? "firstAired" : "releaseDate", 40)), Bool(result, "requested"), Bool(result, "available"))

@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using HomePort.Integrations;
 using HomePort.Integrations.Seerr;
 using Microsoft.Extensions.Caching.Memory;
 
@@ -18,6 +17,9 @@ internal sealed class OverseerrTitles : IDisposable
 
     private const int ParallelLookups = 4;
 
+    /// <summary>The whole lookup phase's time: titles not named by then are listed without a name.</summary>
+    public TimeSpan Deadline { get; init; } = TimeSpan.FromSeconds(10);
+
     private readonly MemoryCache _cache = new(new MemoryCacheOptions { SizeLimit = MaxEntries });
 
     public async Task<IReadOnlyDictionary<(string Type, int Id), SeerrTitle>> GetAsync(
@@ -25,6 +27,9 @@ internal sealed class OverseerrTitles : IDisposable
     {
         var found = new ConcurrentDictionary<(string Type, int Id), SeerrTitle>();
         using var parallel = new SemaphoreSlim(ParallelLookups);
+        // One deadline for every lookup together, so a stalled Seerr can't hold the card for a timeout per batch.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(Deadline);
         await Task.WhenAll(wanted.Distinct().Select(async key =>
         {
             var cacheKey = $"{connection.Address}\n{key.Type}\n{key.Id}";
@@ -34,22 +39,25 @@ internal sealed class OverseerrTitles : IDisposable
                 return;
             }
 
-            await parallel.WaitAsync(cancellationToken);
             try
             {
-                if (await connection.Client.GetTitleAsync(connection.Caller, key.Type, key.Id, cancellationToken) is { } title)
+                await parallel.WaitAsync(deadline.Token);
+                try
                 {
-                    _cache.Set(cacheKey, title, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = Lifetime });
-                    found[key] = title;
+                    if (await connection.Client.GetTitleAsync(connection.Caller, key.Type, key.Id, deadline.Token) is { } title)
+                    {
+                        _cache.Set(cacheKey, title, new MemoryCacheEntryOptions { Size = 1, AbsoluteExpirationRelativeToNow = Lifetime });
+                        found[key] = title;
+                    }
+                }
+                finally
+                {
+                    parallel.Release();
                 }
             }
-            catch (IntegrationException)
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
             {
-                // Seerr can't describe this one (gone from TMDB, say): it's listed without a name.
-            }
-            finally
-            {
-                parallel.Release();
+                // Seerr can't describe this one (gone from TMDB, say), or didn't in time: it's listed without a name.
             }
         }));
         return found;

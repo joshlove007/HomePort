@@ -40,6 +40,9 @@ internal sealed class FakeSeerr : HttpMessageHandler
 
     public bool Stall { get; set; }
 
+    /// <summary>Only the title lookups (<c>/movie</c>, <c>/tv</c>) never answer.</summary>
+    public bool StallTitles { get; set; }
+
     public bool IgnoreRequestedBy { get; set; }
 
     /// <summary>Plays a server that ignores <c>skip</c> on the account list (always the first page).</summary>
@@ -121,6 +124,11 @@ internal sealed class FakeSeerr : HttpMessageHandler
 
         var query = HttpUtility.ParseQueryString(request.RequestUri.Query);
         var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries)[2..];
+        if (StallTitles && segments is ["movie" or "tv", _])
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+
         return (request.Method.Method, segments) switch
         {
             ("GET", ["request"]) => Json(RawRequests ?? ListBody(query)),
