@@ -1,0 +1,139 @@
+@page "/admin/homepage/speedtest"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Speedtest", Icon = Icons.Material.Filled.Speed, Group = "Homepage", Order = 24)]
+@inherits AdminPage
+@using HomePort.Integrations
+@using HomePort.Integrations.Speedtest
+
+<PageTitle>Speedtest · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Speedtest</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    The homepage card shows the latest result from <MudLink Href="https://docs.speedtest-tracker.dev/" Target="_blank" rel="noopener">Speedtest-Tracker</MudLink>
+    and a chart of the tests HomePort has seen since it started. Leave the address empty to show results from the
+    Speedtest plugin instead: everyone the plugin lets run the test sees their own results (their connection to
+    HomePort), nobody else's. Switch the card on and choose who sees it on the
+    <MudLink Href="/admin/homepage">Widgets</MudLink> page.
+</MudText>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudCard Outlined="true">
+        <MudCardContent>
+            <MudGrid>
+                <MudItem xs="12">
+                    <MudTextField T="string" Label="Speedtest-Tracker address" @bind-Value="_form.Url" MaxLength="SpeedtestRules.MaxUrlLength"
+                                  HelperText="For example http://speedtest.lan:8080. HomePort reads api/speedtest/latest there; no API key is needed." />
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudTextField T="string" Label="Title" @bind-Value="_form.Header" MaxLength="SpeedtestRules.MaxHeaderLength" />
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudNumericField T="int" Label="Refresh (seconds)" @bind-Value="_refreshSeconds" Min="0" Max="HomepageRules.MaxRefreshSeconds"
+                                     HelperText="0 loads it once. Speedtest-Tracker usually tests every hour or so." />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Label="Show the title" />
+                </MudItem>
+                <MudItem xs="12">
+                    <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Primary" Disabled="!_isAdmin"
+                               Label="Don't check the HTTPS certificate" />
+                    <MudSwitch T="bool" @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
+                               Label="Check it against the custom certificate authority (uploaded on the Widgets page)" />
+                    @if (!_isAdmin)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change the certificate options.</MudText>
+                    }
+                </MudItem>
+            </MudGrid>
+        </MudCardContent>
+        <MudCardActions Class="gap-2 flex-wrap">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
+        </MudCardActions>
+    </MudCard>
+
+    @if (_testResult is { } result)
+    {
+        <MudAlert Severity="@(result.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@result.Message</MudAlert>
+    }
+}
+
+@code {
+    private SpeedtestSettings? _form;
+    private int _refreshSeconds;
+    private bool _isAdmin;
+    private bool _busy;
+    private (bool Ok, string Message)? _testResult;
+
+    private protected override async Task LoadAsync()
+    {
+        _form = await ReadAsync(db => new SettingsStore(db, Time).GetAsync<SpeedtestSettings>(SpeedtestWidget.SettingsSection));
+        _refreshSeconds = _form.RefreshMs / 1000;
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
+    }
+
+    private SpeedtestSettings Submitted()
+    {
+        var form = _form!;
+        return new SpeedtestSettings
+        {
+            Url = form.Url,
+            Header = form.Header,
+            HeaderToggle = form.HeaderToggle,
+            RefreshMs = _refreshSeconds * 1000,
+            DisableCertCheck = form.DisableCertCheck,
+            UseCustomCertificate = form.UseCustomCertificate,
+        };
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            var submitted = Submitted();
+            await ChangeAsync((db, caller) => SpeedtestRules.SaveAsync(db, Time, caller, submitted, CancellationToken.None), "Speedtest settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>Tries the form's values without saving them, as the caller is now (certificate options as they may set them).</summary>
+    private async Task TestAsync()
+    {
+        _busy = true;
+        _testResult = null;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            if (await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is not { } caller)
+            {
+                _testResult = (false, "You're no longer signed in as an admin.");
+                return;
+            }
+
+            var stored = await new SettingsStore(db, Time).GetAsync<SpeedtestSettings>(SpeedtestWidget.SettingsSection);
+            var settings = SpeedtestRules.Effective(Submitted(), stored, caller);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+            _testResult = await SpeedtestRules.TestAsync(scope.ServiceProvider.GetRequiredService<IntegrationClients>(), settings, timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            _testResult = (false, "Speedtest-Tracker didn't answer in time.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
