@@ -8,7 +8,7 @@ shape, a slightly darker right half, a white symbol) so the two projects read as
 | File | What it is |
 | --- | --- |
 | `homeport-mark.svg` | The mark on its own (64x64 viewBox). Same file as `src/HomePort.Web/wwwroot/homeport-logo.svg`, which the app uses for its header and favicon. |
-| `homeport-logo-light.svg` | Mark + wordmark + subtitle, for light backgrounds. |
+| `homeport-logo-light.svg` | Mark + wordmark + subtitle ("Homepage Portal"), for light backgrounds. |
 | `homeport-logo-dark.svg` | Same lockup for dark backgrounds. |
 | `homeport-mark-512.png`, `homeport-mark-128.png` | PNG renders of the mark (transparent background). |
 | `social-preview.png` | 1280x640 image for GitHub's social preview (Settings > General > Social preview). |
