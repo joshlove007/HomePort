@@ -67,7 +67,7 @@ Config: `authBackendHost` (comma list of `ldap://host[:port]` or `ldaps://host[:
 hosts), `authBaseDN`, `authBackendHostPrefix`, `authBackendHostSuffix`, `ldapBindUsername`,
 `ldapBindPassword` (encrypted), `ldapType` (`1` Active Directory, `2` OpenLDAP, `3` FreeIPA – selects
 attribute schema), `ldapSSL` (LDAPS), `ldapTLS` (StartTLS). Protocol v3, 5 s timeout, referrals not
-followed, server certificate **not** verified (HomePort verifies it, §9 item 12).
+followed, server certificate **not** verified (HomePort verifies it, §9 item 13).
 
 Login algorithm:
 1. Connect and bind with the bind account (anonymous bind if none configured).
@@ -490,7 +490,19 @@ where listed in settings.md.
     the directory creates the account, never from an email match, and an email match never updates the local password
     hash either. A directory name linked to one account never signs in to another account that merely shares it as a
     user name or email.
-12. **The directory's TLS certificate is verified.** With LDAPS or StartTLS, HomePort checks the server's certificate
+12. **SSO cookies for other apps follow the HomePort session.** `connect.sid` is set `HttpOnly`, unlike Organizr's
+    script-readable copy: Seerr only reads it on its server, so no page under the parent domain needs to see it.
+    `jellyfin_credentials` stays script-readable because the Jellyfin plugin reads it with `document.cookie`
+    (compatibility.md §B). Both expire with the HomePort session the sign-in started (one day unless "remember me")
+    instead of after `rememberMeDays`. Each sign-in that handles an app first deletes that app's cookie if the browser
+    sent one, so a previous person's session never survives a sign-in whose SSO is skipped or fails, and a browser that
+    sends them without a valid HomePort session (it ended without a sign-out) or while the feature is off gets them
+    deleted.
+    **Known limit (Organizr has it too):** once the browser uses Seerr, Seerr's rolling session sets its own host-only
+    `connect.sid` on Seerr's host, which HomePort can't see or delete. Signing out of HomePort (or its session ending)
+    therefore only ends Seerr access where the forward-auth gate protects Seerr's host; elsewhere Seerr stays signed in
+    until its own session expires, so set Seerr's session lifetime short. HomePort doesn't work around this.
+13. **The directory's TLS certificate is verified.** With LDAPS or StartTLS, HomePort checks the server's certificate
     (Organizr doesn't, §2.2): it must chain to a trusted CA and name the server HomePort connects to. For a directory
     whose certificate comes from a private CA (usual for Active Directory), an Admin uploads that CA on the sign-in
     settings page (`<DataPath>/certs/ldap-ca.pem`); the directory's certificate must then chain to it and only to it.

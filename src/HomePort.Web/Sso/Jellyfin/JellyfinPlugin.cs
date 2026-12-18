@@ -1,0 +1,155 @@
+using System.Globalization;
+using HomePort.Data;
+using HomePort.Integrations;
+using HomePort.Integrations.Jellyfin;
+
+namespace HomePort.Web.Sso.Jellyfin;
+
+/// <summary>
+/// Checks for and installs Josh's "Organizr SSO" Jellyfin plugin, which reads the <c>jellyfin_credentials</c> cookie on
+/// Jellyfin's own subdomain (docs/spec/api/settings.md, "Jellyfin SSO plugin management"). Used by the compat routes
+/// and the Jellyfin admin page. Results carry the status and message the compat routes answer with.
+/// </summary>
+internal static class JellyfinPlugin
+{
+    public const string Name = "Organizr SSO";
+    public static readonly Guid Id = Guid.Parse("00f007bb-3e0e-4c7b-a3b1-b7f1dd19e0c0", CultureInfo.InvariantCulture);
+
+    public const string NotConfigured = "Set the Jellyfin API URL and API key first";
+
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan PollLimit = TimeSpan.FromSeconds(30);
+
+    // One install at a time: it restarts Jellyfin, and two at once would only race each other.
+    private static readonly SemaphoreSlim Installing = new(1, 1);
+
+    internal sealed record Result(int Status, string Message, object? Data = null)
+    {
+        public bool Succeeded => Status == StatusCodes.Status200OK;
+    }
+
+    /// <summary>Whether the plugin is installed, and its version and status if so.</summary>
+    public static async Task<Result> StatusAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        if (await ConnectAsync(services, cancellationToken) is not { } connection)
+        {
+            return new Result(StatusCodes.Status422UnprocessableEntity, NotConfigured);
+        }
+
+        var (client, admin, _) = connection;
+
+        IReadOnlyList<JellyfinPluginInfo> plugins;
+        try
+        {
+            plugins = await client.GetPluginsAsync(admin, cancellationToken);
+        }
+        catch (IntegrationException exception)
+        {
+            return new Result(
+                StatusCodes.Status500InternalServerError,
+                exception.Status is { } status ? $"Jellyfin did not accept the API key ({status})" : "Jellyfin's list of plugins couldn't be read");
+        }
+        catch (Exception exception) when (IsTransport(exception, cancellationToken))
+        {
+            return Unreachable(exception);
+        }
+
+        var plugin = plugins.FirstOrDefault(p => Guid.TryParse(p.Id, CultureInfo.InvariantCulture, out var id) && id == Id);
+        return plugin is null
+            ? new Result(StatusCodes.Status200OK, $"{Name} is not installed", new Dictionary<string, object> { ["installed"] = false })
+            : new Result(
+                StatusCodes.Status200OK,
+                $"{Name} {plugin.Version} is installed ({plugin.Status})",
+                new Dictionary<string, object?> { ["installed"] = true, ["version"] = plugin.Version, ["status"] = plugin.Status });
+    }
+
+    /// <summary>
+    /// Adds the plugin repository if Jellyfin doesn't list it, installs the plugin, waits up to 30 seconds for Jellyfin to
+    /// want a restart, then restarts it unless someone is watching something.
+    /// </summary>
+    public static async Task<Result> InstallAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        if (await ConnectAsync(services, cancellationToken) is not { } connection)
+        {
+            return new Result(StatusCodes.Status422UnprocessableEntity, NotConfigured);
+        }
+
+        var (client, admin, repository) = connection;
+
+        if (!await Installing.WaitAsync(TimeSpan.Zero, cancellationToken))
+        {
+            return new Result(StatusCodes.Status409Conflict, $"{Name} is already being installed. Try again in a minute.");
+        }
+
+        var step = "reading the plugin repositories";
+        try
+        {
+            var repositories = await client.GetRepositoriesAsync(admin, cancellationToken);
+            if (!repositories.Any(r => string.Equals(r.Url?.Trim(), repository, StringComparison.OrdinalIgnoreCase)))
+            {
+                step = "adding the plugin repository";
+                await client.SetRepositoriesAsync(admin, [.. repositories, new JellyfinRepository(Name, repository, true)], cancellationToken);
+            }
+
+            step = "installing the plugin";
+            await client.InstallPackageAsync(admin, Name, Id, repository, cancellationToken);
+
+            step = "waiting for the install";
+            var time = services.GetRequiredService<TimeProvider>();
+            var deadline = time.GetUtcNow() + PollLimit;
+            while (!(await client.GetSystemInfoAsync(admin, cancellationToken)).HasPendingRestart)
+            {
+                if (time.GetUtcNow() >= deadline)
+                {
+                    return new Result(StatusCodes.Status500InternalServerError, $"{Name} is still installing after 30 seconds. Restart Jellyfin yourself once it's done.");
+                }
+
+                await Task.Delay(PollInterval, time, cancellationToken);
+            }
+
+            step = "checking who is watching";
+            if ((await client.GetSessionsAsync(admin, cancellationToken)).Any(s => s.IsPlaying))
+            {
+                return new Result(StatusCodes.Status200OK, $"{Name} is installed. Someone is watching, so Jellyfin wasn't restarted; restart it later to finish.");
+            }
+
+            step = "restarting Jellyfin";
+            await client.RestartAsync(admin, cancellationToken);
+            return new Result(StatusCodes.Status200OK, $"{Name} is installed and Jellyfin is restarting.");
+        }
+        catch (IntegrationException exception)
+        {
+            return new Result(
+                StatusCodes.Status500InternalServerError,
+                exception.Status is { } status ? $"Failed {step}: Jellyfin answered {status}" : $"Failed {step}: Jellyfin's answer couldn't be read");
+        }
+        catch (Exception exception) when (IsTransport(exception, cancellationToken))
+        {
+            return new Result(StatusCodes.Status500InternalServerError, $"Failed {step}: {Unreachable(exception).Message}");
+        }
+        finally
+        {
+            Installing.Release();
+        }
+    }
+
+    /// <summary>The client, the API-key caller and the repository manifest, or null when the URL or key is missing.</summary>
+    private static async Task<(JellyfinClient Client, JellyfinCaller Admin, string Repository)?> ConnectAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var settings = await services.GetRequiredService<SettingsStore>().GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken);
+        if (settings.ApiUrl is not { } url || await JellyfinSso.ApiKeyAsync(services, settings, cancellationToken) is not { } apiKey)
+        {
+            return null;
+        }
+
+        return (SsoHttp.JellyfinFor(services, settings), new JellyfinCaller(url, JellyfinSso.ServerDeviceId, apiKey), settings.Repository);
+    }
+
+    private static bool IsTransport(Exception exception, CancellationToken cancellationToken) =>
+        exception is HttpRequestException || (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested);
+
+    private static Result Unreachable(Exception exception) =>
+        new(StatusCodes.Status500InternalServerError, exception is HttpRequestException http
+            ? $"Could not reach Jellyfin: {http.HttpRequestError}"
+            : "Could not reach Jellyfin: no answer in time");
+}
