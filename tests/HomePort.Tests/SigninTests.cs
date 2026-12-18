@@ -653,7 +653,8 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         using var response = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "snapshot"), ("password", "Dir-pass-1"));
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("ldaps://dc.corp.test", _fixture.Ldap.BoundHosts[^1]);
+        // The sign-in's own bind; hooks that run afterwards (the directory photo) may bind again with the new settings.
+        Assert.Equal("ldaps://dc.corp.test", _fixture.Ldap.BoundHosts[_fixture.Ldap.Binds.FindLastIndex(b => b.Name == "snapshot@corp.test")]);
         var issuer = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().ExternalLogins.Where(l => l.Subject == "snapshot").Select(l => l.Issuer).SingleAsync(Cancel));
         Assert.Equal(PasswordSignIn.DirectoryIssuer(original), issuer);
     }

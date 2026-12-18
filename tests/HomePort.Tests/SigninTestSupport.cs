@@ -6,7 +6,10 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests;
 
-/// <summary>Stands in for the directory: accepts the bind names and passwords in <see cref="Accounts"/>.</summary>
+/// <summary>
+/// Stands in for the directory: accepts the bind names and passwords in <see cref="Accounts"/> and, after such a bind,
+/// finds <see cref="People"/> by login name. Anonymous binds work but find nobody, as with Active Directory.
+/// </summary>
 internal sealed class FakeLdapGateway : LdapGateway
 {
     public Dictionary<string, string> Accounts { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -47,7 +50,15 @@ internal sealed class FakeLdapGateway : LdapGateway
             return new LdapBindResult(LdapBindStatus.InvalidCredentials, "Invalid Credentials");
         }
 
-        var person = lookup?.LoginName is { } login && People.TryGetValue(login, out var found) ? found : null;
+        // Like Active Directory: an anonymous bind succeeds, but it may not read anyone's entry.
+        if (name.Length == 0)
+        {
+            return new LdapBindResult(LdapBindStatus.Ok);
+        }
+
+        var person = lookup?.LoginName is { } login && People.TryGetValue(login, out var found)
+            ? found with { Photo = lookup.IncludePhoto ? found.Photo : null, PhotoRead = lookup.IncludePhoto }
+            : null;
         return new LdapBindResult(LdapBindStatus.Ok, null, person);
     }
 }

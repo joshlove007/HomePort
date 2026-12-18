@@ -13,6 +13,7 @@ using HomePort.Web.Sso;
 using HomePort.Web.Sso.Plex;
 using HomePort.Web.Tabs;
 using HomePort.Web.Users;
+using HomePort.Web.Users.Avatars;
 
 // The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
 if (args is ["--healthcheck", ..])
@@ -38,6 +39,7 @@ builder.AddHomePortData(options.ResolvedDataPath);
 builder.AddHomePortAuth(options);
 builder.AddHomePortSignin();
 builder.AddHomePortOidc();
+builder.AddHomePortAvatars();
 builder.AddHomePortForwardAuth();
 builder.AddHomePortSessionConsole();
 builder.AddHomePortSso();
@@ -64,6 +66,7 @@ app.MapPlexSsoEndpoints();
 app.MapSignOutEndpoints();
 app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();
+app.MapAvatarEndpoints();
 app.MapForwardAuthEndpoints();
 app.MapSpeedtestEndpoints();
 app.MapHomepageEndpoints();
