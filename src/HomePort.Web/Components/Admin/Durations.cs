@@ -30,11 +30,41 @@ internal static class Durations
         return (milliseconds / 1000m, DurationUnit.Seconds);
     }
 
-    /// <summary>Rounded to the nearest millisecond and kept within <see cref="int"/>.</summary>
+    /// <summary>
+    /// Rounded to the nearest millisecond and kept within <see cref="int"/>: anything larger becomes
+    /// <see cref="int.MaxValue"/> (smaller, <see cref="int.MinValue"/>) without ever overflowing.
+    /// </summary>
     public static int ToMilliseconds(decimal amount, DurationUnit unit)
     {
+        // Bounded first: amount times the unit can overflow decimal itself (1e23 hours).
+        if (amount >= int.MaxValue / (decimal)(int)unit)
+        {
+            return int.MaxValue;
+        }
+
+        if (amount <= int.MinValue / (decimal)(int)unit)
+        {
+            return int.MinValue;
+        }
+
         var milliseconds = Math.Round(amount * (int)unit, MidpointRounding.AwayFromZero);
         return (int)Math.Clamp(milliseconds, int.MinValue, int.MaxValue);
+    }
+
+    /// <summary>
+    /// The most a field in <paramref name="unit"/> takes: <see cref="int.MaxValue"/> milliseconds, rounded down to
+    /// three decimals so it reads well (596.523 hours).
+    /// </summary>
+    public static decimal MaxAmount(DurationUnit unit) => Math.Floor(int.MaxValue * 1000m / (int)unit) / 1000m;
+
+    /// <summary>
+    /// What a field shows and stores after an edit (a typed amount, or a new unit for the same number): the amount,
+    /// lowered to <see cref="MaxAmount"/> when it's more than the unit can hold, and its milliseconds.
+    /// </summary>
+    public static (decimal Amount, int Milliseconds) Edit(decimal amount, DurationUnit unit)
+    {
+        var bounded = Math.Min(amount, MaxAmount(unit));
+        return (bounded, ToMilliseconds(bounded, unit));
     }
 
     /// <summary>"seconds", or "second" for exactly one.</summary>

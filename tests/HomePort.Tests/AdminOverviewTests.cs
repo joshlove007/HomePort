@@ -3,6 +3,9 @@ using System.Net;
 using HomePort.Data;
 using HomePort.Web.Admin.Overview;
 using HomePort.Web.Homepage;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http;
 
@@ -19,8 +22,12 @@ public sealed class AdminOverviewTests : IDisposable
         _factory = new HomePortFactory
         {
             // Every HttpClient from IHttpClientFactory (widgets, single sign-on, pictures) goes through this.
-            TestServices = services => services.ConfigureAll<HttpClientFactoryOptions>(options =>
-                options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = _outbound)),
+            TestServices = services =>
+            {
+                services.ConfigureAll<HttpClientFactoryOptions>(options =>
+                    options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = _outbound));
+                services.AddSingleton(FlakyWidget.Catalog());
+            },
         };
     }
 
@@ -146,6 +153,63 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.NotNull(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot()["welcome"].LastSuccess);
     }
 
+    [Fact]
+    public async Task A_failed_connection_test_search_or_action_does_not_mark_the_widget_as_not_loading()
+    {
+        var admin = await _factory.AddUserAsync("overview-flaky-test", GroupLevels.Admin);
+        await EnableFlakyAsync();
+        using var client = await _factory.SignedInClientAsync(admin);
+        FlakyWidget.Down = false;
+        (await CompatCalls.GetAsync(client, FlakyWidget.QueuePath)).AssertSuccess(null);
+
+        using (var test = await client.PostAsync(new Uri(FlakyWidget.TestPath, UriKind.Relative), null, Ct))
+        {
+            Assert.Equal(HttpStatusCode.InternalServerError, test.StatusCode);
+        }
+
+        using (var search = await client.GetAsync(new Uri(FlakyWidget.SearchPath, UriKind.Relative), Ct))
+        {
+            Assert.Equal(HttpStatusCode.BadGateway, search.StatusCode);
+        }
+
+        var loads = _factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId];
+        Assert.False(loads.Failing);
+        Assert.Equal(0, loads.Failures);
+        var html = await GetAsync(client);
+        Assert.Contains("1 on, loading fine", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("isn't loading", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_compat_data_failure_shows_until_the_next_good_load()
+    {
+        var admin = await _factory.AddUserAsync("overview-flaky-data", GroupLevels.Admin);
+        await EnableFlakyAsync();
+        using var client = await _factory.SignedInClientAsync(admin);
+
+        FlakyWidget.Down = true;
+        using (var failed = await client.GetAsync(new Uri(FlakyWidget.QueuePath, UriKind.Relative), Ct))
+        {
+            Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        }
+
+        Assert.Contains("Test flaky isn't loading", await GetAsync(client), StringComparison.Ordinal);
+
+        FlakyWidget.Down = false;
+        (await CompatCalls.GetAsync(client, FlakyWidget.QueuePath)).AssertSuccess(null);
+
+        var html = await GetAsync(client);
+        Assert.DoesNotContain("isn't loading", html, StringComparison.Ordinal);
+        Assert.Contains("1 on, loading fine", html, StringComparison.Ordinal);
+        Assert.False(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId].Failing);
+    }
+
+    private Task EnableFlakyAsync() => _factory.UpdateAsync(db =>
+    {
+        db.HomepageItems.Add(new HomepageItem { Type = FlakyWidget.TypeId, Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
+        return db.SaveChangesAsync(Ct);
+    });
+
     // A tab, a widget pointing at an app, and a single sign-on secret about to expire.
     private Task SeedAsync() => _factory.UpdateAsync(async db =>
     {
@@ -167,7 +231,34 @@ public sealed class AdminOverviewTests : IDisposable
     {
         using var response = await client.GetAsync(new Uri("/admin", UriKind.Relative), Ct);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        return await response.Content.ReadAsStringAsync(Ct);
+        // Text as a person reads it ("isn't", not "isn&#x27;t").
+        return WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync(Ct));
+    }
+
+    /// <summary>A widget with a compat data read that fails while <see cref="Down"/>, and a test and a search that always fail.</summary>
+    [HomepageWidget(TypeId, "Test flaky")]
+    internal sealed class FlakyWidget : HomepageWidgetComponent
+    {
+        public const string TypeId = "test-flaky";
+        public const string QueuePath = "/api/v2/homepage/test-flaky/queue";
+        public const string TestPath = "/api/v2/test/test-flaky";
+        public const string SearchPath = "/homepage/test-flaky/search";
+
+        public static volatile bool Down;
+
+        public override Task<object?> LoadAsync(HomepageWidgetContext context) => Task.FromResult<object?>(null);
+
+        public override void MapEndpoints(IEndpointRouteBuilder app) =>
+            app.MapGet(SearchPath, IResult () => throw new HttpRequestException("down")).WithWidgetErrors(TypeId);
+
+        public override void MapCompat(RouteGroupBuilder api)
+        {
+            api.MapGet("/homepage/test-flaky/queue", () => Down ? throw new HttpRequestException("down") : HomePort.Web.Compat.OrganizrResponse.Success(new { queue = 0 }))
+                .WithWidgetErrors(TypeId);
+            api.MapPost("/test/test-flaky", IResult () => throw new HttpRequestException("down")).WithWidgetErrors(TypeId);
+        }
+
+        public static HomepageWidgets Catalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(FlakyWidget)]);
     }
 
     /// <summary>Records and refuses every outbound request.</summary>

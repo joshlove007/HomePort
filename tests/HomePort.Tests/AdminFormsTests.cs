@@ -56,6 +56,39 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
         Assert.Equal(int.MaxValue, Durations.ToMilliseconds(10_000, DurationUnit.Hours));
     }
 
+    [Theory]
+    [InlineData("Seconds")]
+    [InlineData("Minutes")]
+    [InlineData("Hours")]
+    public void Typing_a_huge_duration_stops_at_the_largest_one_instead_of_overflowing(string unitName)
+    {
+        var unit = Enum.Parse<DurationUnit>(unitName);
+        const decimal huge = 99_999_999_999_999_999_999_999m;
+
+        var (amount, milliseconds) = Durations.Edit(huge, unit);
+
+        Assert.Equal(Durations.MaxAmount(unit), amount);
+        Assert.InRange(milliseconds, int.MaxValue - (int)unit, int.MaxValue);
+        Assert.Equal(int.MaxValue, Durations.ToMilliseconds(huge, unit));
+        Assert.Equal(int.MinValue, Durations.ToMilliseconds(-huge, unit));
+        Assert.Equal(int.MaxValue, Durations.ToMilliseconds(decimal.MaxValue, unit));
+    }
+
+    [Fact]
+    public void Switching_to_a_larger_unit_keeps_the_number_only_as_far_as_it_fits()
+    {
+        // 2,000,000 seconds is fine; 2,000,000 hours isn't.
+        var (seconds, stored) = Durations.Edit(2_000_000, DurationUnit.Seconds);
+        Assert.Equal((2_000_000m, 2_000_000_000), (seconds, stored));
+
+        var (hours, milliseconds) = Durations.Edit(seconds, DurationUnit.Hours);
+
+        Assert.Equal(596.523m, hours);
+        Assert.Equal(2_147_482_800, milliseconds);
+        // What the field then shows is what's stored, so it isn't re-split.
+        Assert.Equal(milliseconds, Durations.ToMilliseconds(hours, DurationUnit.Hours));
+    }
+
     [Fact]
     public void A_form_is_dirty_only_after_a_change_and_discard_puts_back_what_was_saved()
     {
