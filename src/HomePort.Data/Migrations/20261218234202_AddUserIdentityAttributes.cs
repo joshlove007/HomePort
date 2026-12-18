@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace HomePort.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261218232713_AddUserIdentityAttributes : Migration
+public partial class _20261218234202_AddUserIdentityAttributes : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -32,6 +32,13 @@ public partial class _20261218232713_AddUserIdentityAttributes : Migration
             nullable: true,
             collation: "NOCASE");
 
+        migrationBuilder.AddColumn<bool>(
+            name: "IdentifiersVouched",
+            table: "ExternalLogins",
+            type: "INTEGER",
+            nullable: false,
+            defaultValue: false);
+
         migrationBuilder.CreateIndex(
             name: "IX_Users_PrincipalName",
             table: "Users",
@@ -57,5 +64,9 @@ public partial class _20261218232713_AddUserIdentityAttributes : Migration
         migrationBuilder.DropColumn(
             name: "PrincipalName",
             table: "Users");
+
+        migrationBuilder.DropColumn(
+            name: "IdentifiersVouched",
+            table: "ExternalLogins");
     }
 }

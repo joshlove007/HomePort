@@ -11,8 +11,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261218232713_AddUserIdentityAttributes")]
-partial class _20261218232713_AddUserIdentityAttributes
+[Migration("20261218234202_AddUserIdentityAttributes")]
+partial class _20261218234202_AddUserIdentityAttributes
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -176,6 +176,9 @@ partial class _20261218232713_AddUserIdentityAttributes
             {
                 b.Property<int>("Id")
                     .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("IdentifiersVouched")
                     .HasColumnType("INTEGER");
 
                 b.Property<string>("Issuer")
