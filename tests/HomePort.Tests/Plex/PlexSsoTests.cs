@@ -276,12 +276,16 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
     public async Task Only_signed_in_people_get_the_plex_sso_flag_and_only_while_it_is_on()
     {
         await EnableAsync(true);
-        // The sign-in page: with no guest tabs, / sends guests there.
-        using var anonymous = await Factory.AnonymousClient().GetAsync(new Uri("/signin", UriKind.Relative), Ct);
+        // Guests: the portal (with no guest tabs, its small hand-off-to-sign-in page) and the sign-in page's own layout.
+        using var anonymous = await Factory.AnonymousClient().GetAsync(new Uri("/", UriKind.Relative), Ct);
         var anonymousPage = await anonymous.Content.ReadAsStringAsync(Ct);
         Assert.Equal(HttpStatusCode.OK, anonymous.StatusCode);
         Assert.Contains("hp-portal", anonymousPage, StringComparison.Ordinal);
+        Assert.Contains("js/plex-sso", anonymousPage, StringComparison.Ordinal);
         Assert.DoesNotContain("data-plex-sso", anonymousPage, StringComparison.Ordinal);
+        var signInPage = await Factory.AnonymousClient().GetStringAsync(new Uri("/signin", UriKind.Relative), Ct);
+        Assert.Contains("js/plex-sso", signInPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-plex-sso", signInPage, StringComparison.Ordinal);
 
         using var client = await Factory.SignedInClientAsync(await Factory.AddUserAsync("plex-flagged", GroupLevels.User));
         var page = await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
