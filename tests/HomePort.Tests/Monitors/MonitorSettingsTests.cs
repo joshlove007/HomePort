@@ -151,6 +151,16 @@ public sealed class MonitorSettingsTests
             .AssertError(HttpStatusCode.UnprocessableEntity, "Send healthChecksToken again: with these changes it would go to another address or with a weaker certificate check.");
         (await CompatCalls.PutAsync(admin, "/api/v2/config", new { healthChecksDisableCertCheck = true }))
             .AssertError(HttpStatusCode.UnprocessableEntity, "Send healthChecksToken again: with these changes it would go to another address or with a weaker certificate check.");
+
+        // The list is compared URL by URL: as one URL, ".." would resolve across the comma and hide the new host.
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { healthChecksURL = "http://a.test/p,http://q.test", healthChecksToken = "fake-hc-a,fake-hc-q" }))
+            .AssertSuccess("Config items updated");
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { healthChecksURL = "http://a.test/p,http://evil.test/../q.test" }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "Send healthChecksToken again: with these changes it would go to another address or with a weaker certificate check.");
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { healthChecksURL = "http://q.test,http://a.test/p" }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "Send healthChecksToken again: with these changes it would go to another address or with a weaker certificate check.");
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { healthChecksURL = " http://a.test/p/ , http://q.test/" }))
+            .AssertSuccess("Config items updated");
         foreach (var key in AdminOnlyKeys)
         {
             (await CompatCalls.PutAsync(coAdmin, "/api/v2/config", new JsonObject { [key] = "x" })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
