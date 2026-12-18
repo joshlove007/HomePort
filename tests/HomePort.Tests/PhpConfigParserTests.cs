@@ -41,14 +41,23 @@ public sealed class PhpConfigParserTests
     {
         var error = Assert.Throws<ImportException>(() => PhpConfigParser.Parse(text));
 
-        Assert.StartsWith($"config.php line {line}:", error.Message, StringComparison.Ordinal);
+        Assert.StartsWith($"config.php line {line}, column ", error.Message, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void Errors_never_echo_unquoted_values()
+    [Theory]
+    [InlineData("<?php return ['plexToken' => s3cr3tValue];")]
+    [InlineData("<?php return ['plexToken' => 's3cr3tValue' 'more'];")]
+    [InlineData("<?php return ['s3cr3tValue' 'x'];")]
+    [InlineData("<?php return ['plexToken' => \"s3cr3tValue$x\"];")]
+    [InlineData("<?php return ['plexToken' => 's3cr3tValue")]
+    [InlineData("<?php return ['plexToken' => 's3cr3tValue'] s3cr3tValue")]
+    [InlineData("s3cr3tValue")]
+    public void Errors_give_the_position_but_never_any_text_from_the_file(string text)
     {
-        var error = Assert.Throws<ImportException>(() => PhpConfigParser.Parse("<?php return ['plexToken' => abcSecret123];"));
+        var error = Assert.Throws<ImportException>(() => PhpConfigParser.Parse(text));
 
-        Assert.DoesNotContain("abcSecret123", error.Message, StringComparison.Ordinal);
+        Assert.Matches(@"^config\.php line \d+, column \d+: ", error.Message);
+        Assert.DoesNotContain("s3cr3t", error.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("plexToken", error.Message, StringComparison.Ordinal);
     }
 }

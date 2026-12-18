@@ -33,9 +33,9 @@ public sealed partial class OrganizrImport
             }
 
             var category = categories.Find(c => c.CategoryId == categoryId);
-            if (categories.Any(c => c != category && string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)))
+            var unique = UniqueName(name, 50, candidate => categories.Any(c => c != category && SameName(c.Name, candidate)));
+            if (unique != name)
             {
-                var unique = Unique(name, categoryId, 50);
                 run.Report.Warn($"Category name '{name}' is already used, so category {categoryId} is named '{unique}'.");
                 name = unique;
             }
@@ -102,9 +102,9 @@ public sealed partial class OrganizrImport
             }
 
             var tabId = id.Value;
-            if (tabs.Values.Any(t => t.Id != tabId && string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase)))
+            var unique = UniqueName(name, 50, candidate => tabs.Values.Any(t => t.Id != tabId && SameName(t.Name, candidate)));
+            if (unique != name)
             {
-                var unique = Unique(name, tabId, 50);
                 run.Report.Warn($"Tab name '{name}' is already used, so tab {tabId} is named '{unique}'.");
                 name = unique;
             }
@@ -213,10 +213,7 @@ public sealed partial class OrganizrImport
             }
 
             var category = categories.Find(c => c.CategoryId == categoryId);
-            if (categories.Any(c => c != category && string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)))
-            {
-                name = Unique(name, categoryId, 50);
-            }
+            name = UniqueName(name, 50, candidate => categories.Any(c => c != category && SameName(c.Name, candidate)));
 
             if (category is null)
             {

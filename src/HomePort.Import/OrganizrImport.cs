@@ -130,12 +130,29 @@ public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, T
         return name;
     }
 
-    /// <summary>Makes a clashing name unique by adding the row's id.</summary>
-    private static string Unique(string name, int id, int maxLength)
+    /// <summary>
+    /// <paramref name="name"/> if it's free, else the first free one of "name (2)", "name (3)", ... (shortened to fit
+    /// <paramref name="maxLength"/>). Names of groups, categories and tabs are unique regardless of case.
+    /// </summary>
+    internal static string UniqueName(string name, int maxLength, Func<string, bool> isTaken)
     {
-        var suffix = string.Create(CultureInfo.InvariantCulture, $" ({id})");
-        return (name.Length + suffix.Length > maxLength ? name[..(maxLength - suffix.Length)] : name) + suffix;
+        if (!isTaken(name))
+        {
+            return name;
+        }
+
+        for (var number = 2; ; number++)
+        {
+            var suffix = string.Create(CultureInfo.InvariantCulture, $" ({number})");
+            var candidate = (name.Length + suffix.Length > maxLength ? name[..(maxLength - suffix.Length)].TrimEnd() : name) + suffix;
+            if (!isTaken(candidate))
+            {
+                return candidate;
+            }
+        }
     }
+
+    private static bool SameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     private static string? Text(IReadOnlyDictionary<string, object?> row, string column)
     {
@@ -150,5 +167,8 @@ public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, T
     private sealed record Run(OrganizrConfig Config, OrganizrSnapshot Snapshot, ImageMapper Images, ImportReport Report, ImportOptions Options, DateTime Now)
     {
         public string OrganizrHash => Loose.Text(Config.Values.GetValueOrDefault("organizrHash"))!;
+
+        /// <summary>Users written by this run. Only their sessions may be imported.</summary>
+        public HashSet<int> ImportedUserIds { get; } = [];
     }
 }

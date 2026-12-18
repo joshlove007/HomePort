@@ -5,7 +5,8 @@ namespace HomePort.Import;
 
 /// <summary>
 /// Reads the array literal in Organizr's <c>config.php</c> without executing anything (docs/spec/data-model.md §2).
-/// Accepts only <c>&lt;?php return [ 'key' =&gt; value, ... ];</c> with literal values; anything else fails with the line number.
+/// Accepts only <c>&lt;?php return [ 'key' =&gt; value, ... ];</c> with literal values; anything else fails with the line
+/// and column. Error messages are fixed texts and never quote the file, since any part of it could be a secret.
 /// Values come back as <see cref="string"/>, <see cref="long"/>, <see cref="double"/>, <see cref="bool"/>, null or a
 /// nested <see cref="OrderedDictionary{TKey,TValue}"/>.
 /// </summary>
@@ -13,7 +14,6 @@ internal sealed class PhpConfigParser
 {
     private readonly string _text;
     private int _position;
-    private int _line = 1;
 
     private PhpConfigParser(string text) => _text = text;
 
@@ -28,33 +28,33 @@ internal sealed class PhpConfigParser
         SkipTrivia();
         if (Peek("<?php", ignoreCase: true))
         {
-            Advance(5);
+            _position += 5;
         }
 
         SkipTrivia();
-        var word = ReadWord();
-        if (!word.Equals("return", StringComparison.OrdinalIgnoreCase))
+        var start = _position;
+        if (!ReadWord().Equals("return", StringComparison.OrdinalIgnoreCase))
         {
-            throw Error($"expected 'return', found {(word.Length == 0 ? Describe() : "unquoted text")}");
+            throw Error("expected 'return [' followed by the settings", start);
         }
 
         var result = ParseArray();
         SkipTrivia();
         if (Peek(";"))
         {
-            Advance(1);
+            _position++;
         }
 
         SkipTrivia();
         if (Peek("?>"))
         {
-            Advance(2);
+            _position += 2;
         }
 
         SkipTrivia();
         if (_position < _text.Length)
         {
-            throw Error($"unexpected {Describe()} after the configuration array");
+            throw Error("unexpected content after the settings array");
         }
 
         return result;
@@ -67,18 +67,23 @@ internal sealed class PhpConfigParser
         if (Peek("["))
         {
             close = ']';
-            Advance(1);
+            _position++;
         }
         else if (PeekWord().Equals("array", StringComparison.OrdinalIgnoreCase))
         {
             ReadWord();
             SkipTrivia();
-            Expect('(');
+            if (!Peek("("))
+            {
+                throw Error("expected '(' after 'array'");
+            }
+
+            _position++;
             close = ')';
         }
         else
         {
-            throw Error($"expected an array, found {Describe()}");
+            throw Error("expected an array");
         }
 
         var entries = new OrderedDictionary<string, object?>(StringComparer.Ordinal);
@@ -87,7 +92,7 @@ internal sealed class PhpConfigParser
             SkipTrivia();
             if (Peek(close.ToString()))
             {
-                Advance(1);
+                _position++;
                 return entries;
             }
 
@@ -95,20 +100,20 @@ internal sealed class PhpConfigParser
             SkipTrivia();
             if (!Peek("=>"))
             {
-                throw Error($"expected '=>' after key '{key}', found {Describe()}");
+                throw Error("expected '=>' after a key");
             }
 
-            Advance(2);
+            _position += 2;
             // PHP keeps the last of duplicate keys.
             entries[key] = ParseValue();
             SkipTrivia();
             if (Peek(","))
             {
-                Advance(1);
+                _position++;
             }
             else if (!Peek(close.ToString()))
             {
-                throw Error($"expected ',' or '{close}', found {Describe()}");
+                throw Error($"expected ',' or '{close}' after a value");
             }
         }
     }
@@ -123,13 +128,13 @@ internal sealed class PhpConfigParser
 
         if (current is '-' or '+' || char.IsAsciiDigit(current))
         {
-            var number = ParseNumber();
-            return number is long integer
+            var start = _position;
+            return ParseNumber() is long integer
                 ? integer.ToString(CultureInfo.InvariantCulture)
-                : throw Error("array keys must be strings or integers");
+                : throw Error("array keys must be strings or integers", start);
         }
 
-        throw Error($"expected a quoted key, found {Describe()}");
+        throw Error("expected a quoted key");
     }
 
     private object? ParseValue()
@@ -151,8 +156,7 @@ internal sealed class PhpConfigParser
             return ParseNumber();
         }
 
-        var word = PeekWord();
-        switch (word.ToLowerInvariant())
+        switch (PeekWord().ToLowerInvariant())
         {
             case "true":
                 ReadWord();
@@ -165,30 +169,27 @@ internal sealed class PhpConfigParser
                 return null;
             case "array":
                 return ParseArray();
-            case "":
-                throw Error($"expected a value, found {Describe()}");
             default:
-                // Constants, function calls, heredoc and the like: config.php is data, never code.
-                throw Error("unquoted text is not a literal value (only strings, numbers, true/false/null and arrays are allowed)");
+                // Constants, function calls, variables, heredoc and the like: config.php is data, never code.
+                throw Error("not a literal value (only quoted strings, numbers, true, false, null and arrays are allowed)");
         }
     }
 
     private string ParseString()
     {
+        var start = _position;
         var quote = Current();
-        var startLine = _line;
-        Advance(1);
+        _position++;
         var value = new StringBuilder();
         while (true)
         {
             if (_position >= _text.Length)
             {
-                _line = startLine;
-                throw Error("unterminated string");
+                throw Error("unterminated string", start);
             }
 
             var c = Current();
-            Advance(1);
+            _position++;
             if (c == quote)
             {
                 return value.ToString();
@@ -196,7 +197,7 @@ internal sealed class PhpConfigParser
 
             if (quote == '"' && c == '$')
             {
-                throw Error("'$' in a double-quoted string (variable interpolation isn't allowed)");
+                throw Error("'$' in a double-quoted string (variable interpolation isn't allowed)", _position - 1);
             }
 
             if (c != '\\' || _position >= _text.Length)
@@ -217,7 +218,7 @@ internal sealed class PhpConfigParser
             else
             {
                 value.Append(escaped);
-                Advance(1);
+                _position++;
             }
         }
     }
@@ -227,13 +228,13 @@ internal sealed class PhpConfigParser
         var start = _position;
         if (Current() is '-' or '+')
         {
-            Advance(1);
+            _position++;
         }
 
         while (_position < _text.Length && (char.IsAsciiDigit(Current()) || Current() is '.' or 'e' or 'E' ||
                (Current() is '-' or '+' && _text[_position - 1] is 'e' or 'E')))
         {
-            Advance(1);
+            _position++;
         }
 
         var token = _text[start.._position];
@@ -247,7 +248,7 @@ internal sealed class PhpConfigParser
             return real;
         }
 
-        throw Error("malformed number");
+        throw Error("malformed number", start);
     }
 
     private void SkipTrivia()
@@ -257,26 +258,24 @@ internal sealed class PhpConfigParser
             var c = Current();
             if (char.IsWhiteSpace(c))
             {
-                Advance(1);
+                _position++;
             }
             else if (c == '#' || Peek("//"))
             {
                 while (_position < _text.Length && Current() != '\n')
                 {
-                    Advance(1);
+                    _position++;
                 }
             }
             else if (Peek("/*"))
             {
-                var startLine = _line;
                 var end = _text.IndexOf("*/", _position + 2, StringComparison.Ordinal);
                 if (end < 0)
                 {
-                    _line = startLine;
                     throw Error("unterminated comment");
                 }
 
-                Advance(end + 2 - _position);
+                _position = end + 2;
             }
             else
             {
@@ -299,18 +298,8 @@ internal sealed class PhpConfigParser
     private string ReadWord()
     {
         var word = PeekWord();
-        Advance(word.Length);
+        _position += word.Length;
         return word;
-    }
-
-    private void Expect(char c)
-    {
-        if (!Peek(c.ToString()))
-        {
-            throw Error($"expected '{c}', found {Describe()}");
-        }
-
-        Advance(1);
     }
 
     private char Current() => _position < _text.Length ? _text[_position] : '\0';
@@ -318,28 +307,22 @@ internal sealed class PhpConfigParser
     private bool Peek(string expected, bool ignoreCase = false) =>
         string.Compare(_text, _position, expected, 0, expected.Length, ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal) == 0;
 
-    private void Advance(int count)
+    /// <summary>An error at <paramref name="at"/> (default: the current position), with line and column and a fixed reason only.</summary>
+    private ImportException Error(string reason, int? at = null)
     {
-        for (var i = 0; i < count && _position < _text.Length; i++, _position++)
+        var position = Math.Min(at ?? _position, _text.Length);
+        var line = 1;
+        var lineStart = 0;
+        for (var i = 0; i < position; i++)
         {
-            if (_text[_position] == '\n')
+            if (_text[i] == '\n')
             {
-                _line++;
+                line++;
+                lineStart = i + 1;
             }
         }
+
+        return new ImportException(string.Create(CultureInfo.InvariantCulture,
+            $"config.php line {line}, column {position - lineStart + 1}: {reason}. The file is read as data only and never run."));
     }
-
-    private string Describe()
-    {
-        if (_position >= _text.Length)
-        {
-            return "the end of the file";
-        }
-
-        var word = PeekWord();
-        // Never echo words or values: an unquoted value could be a secret.
-        return PeekWord().Length > 0 ? "unquoted text" : $"'{Current()}'";
-    }
-
-    private ImportException Error(string message) => new($"config.php line {_line}: {message}. The file is read as data only and never run.");
 }

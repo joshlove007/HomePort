@@ -10,12 +10,12 @@ namespace HomePort.Import;
 internal sealed class OrganizrSnapshot : IDisposable
 {
     private readonly SqliteConnection _connection;
-    private readonly string _path;
+    private readonly string _folder;
 
-    private OrganizrSnapshot(SqliteConnection connection, string path)
+    private OrganizrSnapshot(SqliteConnection connection, string folder)
     {
         _connection = connection;
-        _path = path;
+        _folder = folder;
     }
 
     public static OrganizrSnapshot Create(string sourcePath, string workFolder)
@@ -25,8 +25,10 @@ internal sealed class OrganizrSnapshot : IDisposable
             throw new ImportException("The Organizr database file doesn't exist.");
         }
 
-        Directory.CreateDirectory(workFolder);
-        var copyPath = Path.Combine(workFolder, $"organizr-snapshot-{Guid.NewGuid():N}.db");
+        // The copy holds password hashes and session tokens: keep it in its own owner-only folder, gone on dispose.
+        OwnerOnlyDirectory.Create(workFolder);
+        var folder = OwnerOnlyDirectory.Create(Path.Combine(workFolder, $"snapshot-{Guid.NewGuid():N}"));
+        var copyPath = Path.Combine(folder, "organizr.db");
         try
         {
             using (var source = Open(sourcePath, SqliteOpenMode.ReadOnly))
@@ -35,7 +37,7 @@ internal sealed class OrganizrSnapshot : IDisposable
                 source.BackupDatabase(target);
             }
 
-            var snapshot = new OrganizrSnapshot(Open(copyPath, SqliteOpenMode.ReadOnly), copyPath);
+            var snapshot = new OrganizrSnapshot(Open(copyPath, SqliteOpenMode.ReadOnly), folder);
             if (!snapshot.HasTable("users") || !snapshot.HasTable("groups"))
             {
                 snapshot.Dispose();
@@ -46,7 +48,7 @@ internal sealed class OrganizrSnapshot : IDisposable
         }
         catch (SqliteException exception)
         {
-            Delete(copyPath);
+            OwnerOnlyDirectory.Delete(folder);
             throw new ImportException("The Organizr database can't be read as SQLite. Is it the right file?", exception);
         }
     }
@@ -92,7 +94,7 @@ internal sealed class OrganizrSnapshot : IDisposable
     public void Dispose()
     {
         _connection.Dispose();
-        Delete(_path);
+        OwnerOnlyDirectory.Delete(_folder);
     }
 
     private static SqliteConnection Open(string path, SqliteOpenMode mode)
@@ -100,19 +102,5 @@ internal sealed class OrganizrSnapshot : IDisposable
         var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Mode = mode, Pooling = false }.ToString());
         connection.Open();
         return connection;
-    }
-
-    private static void Delete(string path)
-    {
-        foreach (var file in new[] { path, path + "-wal", path + "-shm", path + "-journal" })
-        {
-            try
-            {
-                File.Delete(file);
-            }
-            catch (IOException)
-            {
-            }
-        }
     }
 }

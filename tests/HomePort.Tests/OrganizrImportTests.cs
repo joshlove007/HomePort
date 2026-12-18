@@ -33,7 +33,7 @@ public sealed class OrganizrImportTests
             Assert.Empty(await db.AuditLog.ToListAsync(Cancel));
         });
         Assert.False(Directory.Exists(Path.Combine(factory.DataPath, "images")));
-        Assert.Empty(Directory.GetFiles(Path.Combine(factory.DataPath, OrganizrImport.WorkFolderName)));
+        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(factory.DataPath, OrganizrImport.WorkFolderName)));
     }
 
     [Fact]
@@ -260,6 +260,143 @@ public sealed class OrganizrImportTests
         await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: false));
     }
 
+    [Fact]
+    public async Task Replacing_someone_elses_account_ends_its_sessions_sso_links_and_secrets()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User { Id = 1, Username = "local-admin", GroupId = GroupLevels.User, Created = DateTime.UtcNow });
+            db.Sessions.Add(new Session { Id = "old-session", UserId = 1, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "entra", Issuer = "https://issuer.example.test", Subject = "old-person", UserId = 1, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync("users.1.plexToken", "old-person-token", Cancel);
+        }
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.Equal("admin", (await db.Users.SingleAsync(u => u.Id == 1, Cancel)).Username);
+            Assert.Equal(GroupLevels.Admin, (await db.Users.SingleAsync(u => u.Id == 1, Cancel)).GroupId);
+            Assert.Empty(await db.Sessions.Where(s => s.UserId == 1).ToListAsync(Cancel));
+            Assert.Empty(await db.ExternalLogins.ToListAsync(Cancel));
+            Assert.Empty(await db.Secrets.Where(s => s.Name.StartsWith("users.1.")).ToListAsync(Cancel));
+        });
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("HomePort account 'local-admin' (id 1) is replaced by Organizr's user 'admin'; its 1 session(s), 1 SSO link(s) and 1 stored secret(s) were removed", StringComparison.Ordinal));
+
+        // The same import again is the same people: nothing to revoke.
+        var again = await RunAsync(factory, organizr, apply: true);
+        Assert.DoesNotContain(again.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Sessions_attach_only_to_users_imported_in_this_run()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        // Organizr's alice (id 2) is skipped because the name is taken; id 77 exists only in HomePort.
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User { Id = 50, Username = "alice", Created = DateTime.UtcNow });
+            db.Users.Add(new User { Id = 77, Username = "local-only", Created = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { IncludeSessions = true });
+
+        Assert.Equal(0, report.Count("Sessions").Created);
+        Assert.Equal(1, report.Count("Users").Skipped);
+        await factory.UpdateAsync(async db => Assert.Empty(await db.Sessions.ToListAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task A_widget_whose_enabled_key_is_gone_is_turned_off_on_reimport()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+
+        // Organizr drops keys that equal their default, so turning Plex off removes the key.
+        var lines = (await File.ReadAllLinesAsync(organizr.ConfigPath, Cancel)).Where(line => !line.Contains("homepagePlex", StringComparison.Ordinal));
+        await File.WriteAllLinesAsync(organizr.ConfigPath, lines, Cancel);
+        await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db =>
+        {
+            var plex = await db.HomepageItems.SingleAsync(i => i.Type == "plex", Cancel);
+            Assert.False(plex.Enabled);
+            Assert.Equal(GroupLevels.CoAdmin, plex.RequiredGroupId);
+        });
+    }
+
+    [Fact]
+    public async Task Clashing_names_get_the_next_free_number()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Id = 50, Name = "Plex" });
+            db.Tabs.Add(new Tab { Id = 51, Name = "plex (2)" });
+            db.Groups.Add(new Group { Id = 600, Name = "Family" });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.Equal("Plex (3)", (await db.Tabs.SingleAsync(t => t.Id == 2, Cancel)).Name);
+            Assert.Equal("Family (2)", (await db.Groups.SingleAsync(g => g.Id == 5, Cancel)).Name);
+        });
+        string[] taken = ["abcdef", "ABCD (2)"];
+        Assert.Equal("abcd (3)", OrganizrImport.UniqueName("abcdef", 8, name => taken.Contains(name, StringComparer.OrdinalIgnoreCase)));
+    }
+
+    [Fact]
+    public void Image_paths_that_climb_out_of_the_upload_folders_are_not_followed()
+    {
+        using var organizr = new OrganizrFixture();
+        using var data = new TempDirectory();
+        Directory.CreateDirectory(Path.Combine(organizr.WebRoot, "plugins", "images", "tabs"));
+        File.WriteAllBytes(Path.Combine(organizr.WebRoot, "plugins", "images", "tabs", "plex.png"), [1]);
+        var report = new ImportReport();
+        var images = new ImageMapper(data.Path, organizr.WebRoot, [Path.Combine(organizr.WebRoot, "plugins", "images", "tabs", "plex.png")], report);
+
+        Assert.Null(images.Map("data/userTabs/../../plugins/images/tabs/plex.png", "tab 'Sneaky'"));
+        Assert.Null(images.Map("plugins/images/userAvatars/./abc123.png", "user 'Sneaky'"));
+        Assert.Null(images.Map("data/userTabs/sub/myapp.png", "tab 'Nested'"));
+        Assert.Equal("images/tabs/myapp.png", images.Map("data/userTabs/myapp.png", "tab 'Fine'"));
+
+        Assert.Equal(1, images.PendingCopies);
+        Assert.Equal(2, report.Warnings.Count(w => w.Message.Contains("isn't followed", StringComparison.Ordinal)));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("tab 'Nested'", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_database_snapshot_lives_in_its_own_private_folder_until_disposed()
+    {
+        using var organizr = new OrganizrFixture();
+        using var data = new TempDirectory();
+        var work = Path.Combine(data.Path, OrganizrImport.WorkFolderName);
+
+        var snapshot = OrganizrSnapshot.Create(organizr.DatabasePath, work);
+        var folder = Assert.Single(Directory.GetDirectories(work));
+        Assert.True(File.Exists(Path.Combine(folder, "organizr.db")));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(work));
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(folder));
+        }
+
+        snapshot.Dispose();
+        Assert.Empty(Directory.GetFileSystemEntries(work));
+    }
     private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();

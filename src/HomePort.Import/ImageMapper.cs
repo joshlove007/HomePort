@@ -13,6 +13,10 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
 
     public const string DashboardIconPrefix = "dashboard-icons::";
 
+    /// <summary>The only Organizr folders (under the web root) files are copied from: tab image uploads and synced avatars.</summary>
+    private const string UserTabsSource = "data/userTabs";
+    private const string UserAvatarsSource = "plugins/images/userAvatars";
+
     private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp",
@@ -79,14 +83,21 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
             path = path.StartsWith('/') ? path[1..] : path[2..];
         }
 
-        if (path.StartsWith("data/userTabs/", StringComparison.OrdinalIgnoreCase))
+        // Resolving "..", "." or empty segments could point anywhere; such a reference is never followed.
+        if (path.Split('/').Any(segment => segment is "" or "." or ".."))
         {
-            return Copy(path, TabImagesFolder, owner);
+            report.Warn($"{owner}: image path with '.', '..' or an empty segment isn't followed, left empty.");
+            return null;
         }
 
-        if (path.StartsWith("plugins/images/userAvatars/", StringComparison.OrdinalIgnoreCase))
+        if (path.StartsWith(UserTabsSource + "/", StringComparison.OrdinalIgnoreCase))
         {
-            return Copy(path, AvatarsFolder, owner);
+            return Copy(path, UserTabsSource, TabImagesFolder, owner);
+        }
+
+        if (path.StartsWith(UserAvatarsSource + "/", StringComparison.OrdinalIgnoreCase))
+        {
+            return Copy(path, UserAvatarsSource, AvatarsFolder, owner);
         }
 
         if (path.StartsWith("plugins/images/tabs/", StringComparison.OrdinalIgnoreCase) && DashboardIcon(path) is { } icon)
@@ -124,16 +135,16 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
         }
     }
 
-    private string? Copy(string path, string folder, string owner)
+    private string? Copy(string path, string sourceFolder, string folder, string owner)
     {
-        var fileName = path[(path.LastIndexOf('/') + 1)..];
+        var fileName = path[(sourceFolder.Length + 1)..];
         if (!IsSafeFileName(fileName))
         {
             report.Warn($"{owner}: image '{fileName}' has an unusable file name or type, left empty.");
             return null;
         }
 
-        var source = FindSource(path, fileName);
+        var source = FindSource(sourceFolder, fileName);
         if (source is null)
         {
             report.Warn($"{owner}: image file {fileName} wasn't found (point the importer at Organizr's web root or upload it), left empty.");
@@ -144,13 +155,14 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
         return $"{folder}/{fileName}";
     }
 
-    private string? FindSource(string relativePath, string fileName)
+    /// <summary>The file in the web root's <paramref name="sourceFolder"/> (and nowhere else), or else the upload of that name.</summary>
+    private string? FindSource(string sourceFolder, string fileName)
     {
         if (webRoot is not null)
         {
-            var root = Path.GetFullPath(webRoot);
-            var candidate = Path.GetFullPath(Path.Combine(root, relativePath));
-            if (candidate.StartsWith(Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar, StringComparison.Ordinal) && File.Exists(candidate))
+            var allowed = Path.GetFullPath(Path.Combine(webRoot, sourceFolder));
+            var candidate = Path.GetFullPath(Path.Combine(allowed, fileName));
+            if (string.Equals(Path.GetDirectoryName(candidate), Path.TrimEndingDirectorySeparator(allowed), StringComparison.Ordinal) && File.Exists(candidate))
             {
                 return candidate;
             }

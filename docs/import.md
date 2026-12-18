@@ -3,7 +3,8 @@
 HomePort can take over an existing Organizr install: groups, users, categories, tabs, bookmarks, homepage widgets,
 sign-in and SSO settings and their secrets. It reads a copy of Organizr's SQLite database and its `config.php`. The
 PHP file is parsed as data (a small parser for the array literal it contains) and never run; anything other than
-literal values stops the import with the line number.
+literal values stops the import with the line and column (the message never quotes the file, since any part of it
+could be a secret).
 
 The importer is `src/HomePort.Import`. It is written only from [docs/spec](spec), mainly
 [data-model.md](spec/data-model.md) and the checklist in [compatibility.md §D](spec/compatibility.md#d-importer-checklist).
@@ -13,7 +14,7 @@ The importer is `src/HomePort.Import`. It is written only from [docs/spec](spec)
 **In the browser:** *Admin > System > Import from Organizr* (`/admin/import`, Admin group only). Upload the database
 (up to 256 MB) and `config.php` (up to 1 MB), and optionally your own images (see [Images](#images)). *Check what
 would be imported* runs a dry run and shows the report; tick the confirmation and *Import* to apply it. The uploads
-live in `<data folder>/import/upload-*` only while the page is open and are deleted after the import (folders left by
+live in an owner-only folder `<data folder>/import/upload-*` only while the page is open and are deleted after the import (folders left by
 a closed page are removed an hour later).
 
 **On the command line,** against a copy or the live install:
@@ -34,8 +35,8 @@ The command uses the same data folder (`HomePort__DataPath`) and Data Protection
 HomePort or point both at the same folder. In the container:
 `docker exec -it homeport dotnet HomePort.Web.dll import --db /import/organizr.db --config /import/config.php`.
 
-The database is never read in place: SQLite's online backup API copies it into `<data folder>/import/` first (safe
-even while Organizr is running) and the copy is deleted afterwards.
+The database is never read in place: SQLite's online backup API copies it into an owner-only folder under `<data folder>/import/`
+first (safe even while Organizr is running) and the folder is deleted afterwards.
 
 ## Dry run and report
 
@@ -57,8 +58,8 @@ before the switch.
 
 | Organizr | HomePort | Notes |
 | --- | --- | --- |
-| `groups` | `Groups` | `group_id` becomes the id. Exactly one default group is kept (the least privileged if several were flagged). Name clashes get ` (<id>)` appended. |
-| `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. |
+| `groups` | `Groups` | `group_id` becomes the id. Exactly one default group is kept (the least privileged if several were flagged). Name clashes get the next free number: `Family (2)`, `Family (3)`, ... (also for categories and tabs). |
+| `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. If the id belongs to a different HomePort account (not imported before, or imported under another name), that account's sessions, SSO links and `users.<id>.*` secrets are removed, whatever the session option, and the report says so. |
 | `categories` | `Categories` | `category_id` kept (and the row id when free). Exactly one default category. Names are HTML-decoded. |
 | `tabs` | `Tabs` | `id`, order, group range, type, ping and timeout kept. A missing category becomes 0 (Unsorted). Type 3 becomes new window. Only one start-up tab is kept. |
 | `BOOKMARK-categories`, `BOOKMARK-tabs` | `BookmarkCategories`, `Bookmarks` | Only when `BOOKMARK-enabled` is on. |
@@ -81,7 +82,8 @@ Per-user secrets go to the secret store: a TOTP secret (`auth_service` = `google
 ### Sessions
 
 Off by default: everyone signs in once after the switch ([auth-and-sso.md §9 item 8](spec/auth-and-sso.md)). With
-the opt-in, each unexpired `tokens` row of an existing user becomes a `Sessions` row whose id is the lowercase hex
+the opt-in, each unexpired `tokens` row of a user imported in the same run (not a skipped one, not an account that exists only in
+HomePort) becomes a `Sessions` row whose id is the lowercase hex
 SHA-256 of the Organizr token (`OrganizrImport.ImportedSessionId`), keeping its original created/expiry times, IP and
 user agent. The token itself isn't stored. Whatever accepts an Organizr session cookie hashes the presented token,
 looks the row up, verifies the JWT with `compat.organizrHash`, and must revoke it if the user's group no longer
@@ -101,7 +103,9 @@ Icon references (`image` columns of tabs, categories, groups, bookmarks and user
 | `plugins/images/userAvatars/<file>?v=...` (synced avatars) | copied to `<data folder>/images/avatars/<file>`, reference `images/avatars/<file>` |
 | any other relative path (Organizr's bundled images) | left empty, listed in one warning |
 
-Organizr's bundled image files are never copied. Uploads are looked up under the web root (command line) or among
+Organizr's bundled image files are never copied. A reference with `.`, `..` or empty path segments is never followed
+(left empty with a warning), and files are only taken from `data/userTabs/` and `plugins/images/userAvatars/` themselves
+(no subfolders). Uploads are looked up under the web root (command line) or among
 the images uploaded in the wizard, by file name. Only image file types are copied (png, jpg, jpeg, gif, webp, svg,
 ico, bmp). Whatever serves `images/` should send SVGs with a restrictive `Content-Security-Policy`, since an SVG can
 carry script.
@@ -336,7 +340,9 @@ numbers stored as strings (`'1'`, `'true'`, `'7'`) are normalised.
 
 ### Homepage widgets
 
-One `HomepageItems` row per widget whose `homepage<X>Enabled` key is in `config.php`; its settings are in the
+One `HomepageItems` row per widget whose `homepage<X>Enabled` key is in `config.php` or that HomePort already has.
+Organizr leaves out keys that equal their default, so a missing key means the default (off, group 1): importing
+again after a widget was turned off in Organizr turns it off here too. Its settings are in the
 `homepage.<x>` sections above.
 
 | `Type` | `Enabled` from | `RequiredGroupId` from (default 1) | `Order` from (lowest wins) |

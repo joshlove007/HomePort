@@ -15,18 +15,19 @@ public sealed partial class OrganizrImport
         var items = await db.HomepageItems.ToListAsync(cancellationToken);
         foreach (var widget in SettingsMap.Widgets)
         {
+            // Organizr leaves out keys that equal their default (off, group 1), so a missing key means exactly that.
             var configured = run.Config.Has(widget.EnabledKey);
             var enabled = Loose.Bool(run.Config.Take(widget.EnabledKey)) ?? false;
             var groupId = Loose.Int(run.Config.Take(widget.GroupKey)) ?? GroupLevels.CoAdmin;
             var order = widget.OrderKeys.Select(key => Loose.Int(run.Config.Take(key))).Min() ?? widget.DefaultOrder;
-            if (!configured)
+            var item = items.Find(i => i.Type == widget.Type);
+            if (!configured && item is null)
             {
                 continue;
             }
 
             count.Read++;
             run.Report.Mappings.Add(new($"{widget.EnabledKey}, {widget.GroupKey}, {string.Join(", ", widget.OrderKeys)}", $"homepage widget '{widget.Type}'"));
-            var item = items.Find(i => i.Type == widget.Type);
             if (item is null)
             {
                 item = new HomepageItem { Type = widget.Type };

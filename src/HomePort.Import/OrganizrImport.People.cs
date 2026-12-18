@@ -43,9 +43,9 @@ public sealed partial class OrganizrImport
                 continue;
             }
 
-            if (groups.Values.Any(g => g.Id != groupId && string.Equals(g.Name, name, StringComparison.OrdinalIgnoreCase)))
+            var unique = UniqueName(name, 50, candidate => groups.Values.Any(g => g.Id != groupId && SameName(g.Name, candidate)));
+            if (unique != name)
             {
-                var unique = Unique(name, groupId, 50);
                 run.Report.Warn($"Group name '{name}' is already used by another group, so level {groupId} is named '{unique}'.");
                 name = unique;
             }
@@ -102,6 +102,7 @@ public sealed partial class OrganizrImport
         var groupIds = await db.Groups.Select(g => g.Id).ToHashSetAsync(cancellationToken);
         var defaultGroup = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
         var userSecrets = new List<(string Name, string Value)>();
+        var replaced = new List<(int Id, string OldName, string NewName)>();
         var bcryptCount = 0;
 
         foreach (var row in run.Snapshot.Read("users"))
@@ -151,9 +152,10 @@ public sealed partial class OrganizrImport
             }
             else
             {
-                if (user.AuthSource != ImportedAuthSource)
+                // Someone else's row: whatever let them in (sessions, SSO links, their secrets) must not carry over to the new owner.
+                if (user.AuthSource != ImportedAuthSource || !SameName(user.Username, username))
                 {
-                    run.Report.Warn($"HomePort account '{user.Username}' (id {userId}) is replaced by Organizr's user '{username}'.");
+                    replaced.Add((userId, user.Username, username));
                 }
 
                 idsByName.Remove(user.Username);
@@ -161,6 +163,7 @@ public sealed partial class OrganizrImport
             }
 
             idsByName[username] = userId;
+            run.ImportedUserIds.Add(userId);
             var email = Text(row, "email");
             user.Username = username;
             user.Email = email is { Length: <= 254 } ? email : null;
@@ -188,6 +191,10 @@ public sealed partial class OrganizrImport
         }
 
         await db.SaveChangesAsync(cancellationToken);
+        foreach (var (id, oldName, newName) in replaced)
+        {
+            await RevokeAccessAsync(run, id, oldName, newName, cancellationToken);
+        }
 
         if (bcryptCount > 0)
         {
@@ -204,6 +211,19 @@ public sealed partial class OrganizrImport
         {
             await StoreSecretAsync(run, name, value, cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// The import gave user row <paramref name="id"/> to a different person: end the old owner's sessions, remove their
+    /// SSO links and per-user secrets, whether or not sessions are imported.
+    /// </summary>
+    private async Task RevokeAccessAsync(Run run, int id, string oldName, string newName, CancellationToken cancellationToken)
+    {
+        var secretPrefix = $"users.{id}.";
+        var sessions = await db.Sessions.Where(s => s.UserId == id).ExecuteDeleteAsync(cancellationToken);
+        var links = await db.ExternalLogins.Where(l => l.UserId == id).ExecuteDeleteAsync(cancellationToken);
+        var secretCount = await db.Secrets.Where(s => s.Name.StartsWith(secretPrefix)).ExecuteDeleteAsync(cancellationToken);
+        run.Report.Warn($"HomePort account '{oldName}' (id {id}) is replaced by Organizr's user '{newName}'; its {sessions} session(s), {links} SSO link(s) and {secretCount} stored secret(s) were removed.");
     }
 
     private async Task ImportSessionsAsync(Run run, CancellationToken cancellationToken)
@@ -224,7 +244,6 @@ public sealed partial class OrganizrImport
 
         run.Report.Mappings.Add(new("tokens", "Sessions (unexpired only, id = SHA-256 of the token, original expiry kept)"));
         run.Report.Warn("Organizr sessions are carried over. Don't do this if the old server may have been compromised: a copied session token stays valid until it expires.");
-        var userIds = await db.Users.Select(u => u.Id).ToHashSetAsync(cancellationToken);
         var orphans = 0;
         var expired = 0;
         foreach (var row in rows)
@@ -232,7 +251,8 @@ public sealed partial class OrganizrImport
             var token = Text(row, "token");
             var userId = Int(row, "user_id");
             var expires = Loose.Time(row.GetValueOrDefault("expires"));
-            if (token is null || userId is null || !userIds.Contains(userId.Value))
+            // Only users this run wrote: not skipped ones, not accounts that exist only in HomePort.
+            if (token is null || userId is null || !run.ImportedUserIds.Contains(userId.Value))
             {
                 orphans++;
                 count.Skipped++;
@@ -269,7 +289,7 @@ public sealed partial class OrganizrImport
 
         if (orphans > 0)
         {
-            run.Report.Info($"{orphans} session(s) belong to users that don't exist and were skipped.");
+            run.Report.Info($"{orphans} session(s) belong to users that weren't imported and were skipped.");
         }
 
         if (expired > 0)

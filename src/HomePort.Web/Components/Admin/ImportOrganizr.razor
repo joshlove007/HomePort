@@ -5,6 +5,7 @@
 @implements IDisposable
 @using HomePort.Import
 @using HomePort.Web.Hosting
+@using HomePort.Web.Import
 @inject IServiceScopeFactory ScopeFactory
 @inject HomePortOptions Options
 
@@ -45,9 +46,9 @@
                     up to @MaxImages files of @(MaxImageBytes / 1024 / 1024) MB each. Organizr's bundled images aren't needed.
                 </MudText>
                 <InputFile OnChange="UploadImagesAsync" multiple accept="image/*" disabled="@_busy" />
-                @if (_imageFiles.Count > 0)
+                @if (_uploads.Images.Count > 0)
                 {
-                    <MudText Typo="Typo.body2" Color="Color.Success">@_imageFiles.Count image(s) uploaded</MudText>
+                    <MudText Typo="Typo.body2" Color="Color.Success">@_uploads.Images.Count image(s) uploaded</MudText>
                 }
             </div>
             <MudCheckBox T="bool" Value="_includeSessions" ValueChanged="SetIncludeSessions" Disabled="_busy"
@@ -129,10 +130,9 @@
     [CascadingParameter]
     private Task<AuthenticationState>? AuthenticationState { get; set; }
 
-    private string? _uploadFolder;
+    private ImportUploads _uploads = null!;
     private string? _databaseName;
     private string? _configName;
-    private readonly List<string> _imageFiles = [];
     private bool _includeSessions;
     private bool _skipSecrets;
     private bool _busy;
@@ -140,19 +140,17 @@
     private string? _error;
     private ImportReport? _report;
 
-    private string WorkFolder => Path.Combine(Options.ResolvedDataPath, OrganizrImport.WorkFolderName);
-
-    private string DatabasePath => Path.Combine(_uploadFolder!, "organizr.db");
-
-    private string ConfigPath => Path.Combine(_uploadFolder!, "config.php");
-
-    protected override void OnInitialized() => DeleteAbandonedUploads();
+    protected override void OnInitialized()
+    {
+        ImportUploads.DeleteAbandoned(Options.ResolvedDataPath, DateTime.UtcNow);
+        _uploads = new ImportUploads(Options.ResolvedDataPath);
+    }
 
     private Task UploadDatabaseAsync(InputFileChangeEventArgs e) =>
-        SaveAsync(e.File, MaxDatabaseBytes, DatabasePath, () => _databaseName = e.File.Name);
+        SaveAsync(e.File, MaxDatabaseBytes, stream => _uploads.SaveDatabaseAsync(stream), () => _databaseName = e.File.Name);
 
     private Task UploadConfigAsync(InputFileChangeEventArgs e) =>
-        SaveAsync(e.File, MaxConfigBytes, ConfigPath, () => _configName = e.File.Name);
+        SaveAsync(e.File, MaxConfigBytes, stream => _uploads.SaveConfigAsync(stream), () => _configName = e.File.Name);
 
     private async Task UploadImagesAsync(InputFileChangeEventArgs e)
     {
@@ -164,24 +162,11 @@
 
         foreach (var file in e.GetMultipleFiles(MaxImages))
         {
-            var name = Path.GetFileName(file.Name);
-            if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
-            {
-                continue;
-            }
-
-            var path = Path.Combine(Folder(), "images", name);
-            await SaveAsync(file, MaxImageBytes, path, () =>
-            {
-                if (!_imageFiles.Contains(path))
-                {
-                    _imageFiles.Add(path);
-                }
-            });
+            await SaveAsync(file, MaxImageBytes, stream => _uploads.SaveImageAsync(file.Name, stream), () => { });
         }
     }
 
-    private async Task SaveAsync(IBrowserFile file, long maxBytes, string path, Action saved)
+    private async Task SaveAsync(IBrowserFile file, long maxBytes, Func<Stream, Task> save, Action saved)
     {
         _error = null;
         _report = null;
@@ -194,13 +179,8 @@
         _busy = true;
         try
         {
-            Folder();
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await using (var target = File.Create(path))
-            {
-                await file.OpenReadStream(maxBytes).CopyToAsync(target);
-            }
-
+            await using var stream = file.OpenReadStream(maxBytes);
+            await save(stream);
             saved();
         }
         catch (IOException exception)
@@ -232,7 +212,9 @@
         await RunAsync(apply: true);
         if (_report?.Applied == true)
         {
-            DeleteUploads();
+            _uploads.Delete();
+            _databaseName = null;
+            _configName = null;
         }
     }
 
@@ -248,7 +230,7 @@
             {
                 IncludeSessions = _includeSessions,
                 SkipSecrets = _skipSecrets,
-                ImageFiles = [.. _imageFiles],
+                ImageFiles = [.. _uploads.Images],
                 ActorUserId = user.Id,
                 ActorUsername = user.Username,
             };
@@ -257,8 +239,8 @@
             await using var scope = ScopeFactory.CreateAsyncScope();
             var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider);
             _report = apply
-                ? await importer.ApplyAsync(DatabasePath, ConfigPath, Options.ResolvedDataPath, options)
-                : await importer.DryRunAsync(DatabasePath, ConfigPath, Options.ResolvedDataPath, options);
+                ? await importer.ApplyAsync(_uploads.DatabasePath, _uploads.ConfigPath, Options.ResolvedDataPath, options)
+                : await importer.DryRunAsync(_uploads.DatabasePath, _uploads.ConfigPath, Options.ResolvedDataPath, options);
         }
         catch (ImportException exception)
         {
@@ -271,49 +253,5 @@
         }
     }
 
-    private string Folder() =>
-        _uploadFolder ??= Directory.CreateDirectory(Path.Combine(WorkFolder, $"upload-{Guid.NewGuid():N}")).FullName;
-
-    private void DeleteUploads()
-    {
-        if (_uploadFolder is not null)
-        {
-            TryDelete(_uploadFolder);
-            _uploadFolder = null;
-        }
-
-        _databaseName = null;
-        _configName = null;
-        _imageFiles.Clear();
-    }
-
-    // Uploads of a page that was closed without importing (the circuit ended before Dispose could run).
-    private void DeleteAbandonedUploads()
-    {
-        if (!Directory.Exists(WorkFolder))
-        {
-            return;
-        }
-
-        foreach (var folder in Directory.GetDirectories(WorkFolder, "upload-*"))
-        {
-            if (Directory.GetLastWriteTimeUtc(folder) < DateTime.UtcNow.AddHours(-1))
-            {
-                TryDelete(folder);
-            }
-        }
-    }
-
-    private static void TryDelete(string folder)
-    {
-        try
-        {
-            Directory.Delete(folder, recursive: true);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
-
-    public void Dispose() => DeleteUploads();
+    public void Dispose() => _uploads?.Dispose();
 }
