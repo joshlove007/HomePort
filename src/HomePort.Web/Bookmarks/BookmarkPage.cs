@@ -38,6 +38,6 @@ internal static class BookmarkPage
     private static BookmarkLink ToLink(Bookmark bookmark) => new(
         bookmark.Name,
         BookmarkRules.IsWebUrl(bookmark.Url) ? bookmark.Url.Trim() : null,
-        TabIcons.Resolve(bookmark.Image),
+        BookmarkRules.ResolveIcon(bookmark.Image),
         BookmarkColors.From(bookmark.BackgroundColor, bookmark.TextColor));
 }
