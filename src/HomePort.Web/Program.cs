@@ -3,6 +3,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
 using HomePort.Web.Components;
+using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Import;
 using HomePort.Web.Sso.Plex;
@@ -29,6 +30,7 @@ builder.AddHomePortSignin();
 builder.AddHomePortOidc();
 builder.AddHomePortPlexSso();
 builder.AddHomePortUi();
+builder.AddHomepage(options);
 
 var app = builder.Build();
 
@@ -47,6 +49,7 @@ app.MapPlexSsoEndpoints();
 app.MapSignOutEndpoints();
 app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();
+app.MapHomepageEndpoints();
 app.MapHomePortUi();
 
 await app.RunAsync();
