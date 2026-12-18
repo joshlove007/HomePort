@@ -120,6 +120,10 @@ public sealed class ConfigTrustTests : IDisposable
         { "jellyfinURL", "jellyfinToken" },
         { "overseerrURL", "overseerrToken" },
         { "overseerrURL", "overseerrFallbackPassword" },
+        { "sabnzbdURL", "sabnzbdToken" },
+        { "nzbgetURL", "nzbgetPassword" },
+        { "transmissionURL", "transmissionPassword" },
+        { "delugeURL", "delugePassword" },
     };
 
     [Theory]
