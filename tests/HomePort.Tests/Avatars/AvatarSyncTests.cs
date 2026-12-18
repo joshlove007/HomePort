@@ -79,6 +79,28 @@ public sealed class AvatarFixture : IDisposable
 
     public string FileFor(string? reference) => Path.Combine(Factory.DataPath, "images", "avatars", AvatarFiles.FileOf(reference)!);
 
+    public const string LookupAccount = "svc-photos@corp.test";
+
+    /// <summary>A directory people sign in to as <c>&lt;name&gt;@corp.test</c>, with or without a lookup account for reading photos.</summary>
+    public async Task UseDirectoryAsync(bool lookupAccount)
+    {
+        await SaveAsync(LdapSettings.Section, new LdapSettings
+        {
+            Enabled = true,
+            Mode = LdapSettings.Both,
+            Hosts = ["ldaps://dc.corp.test"],
+            BaseDn = "DC=corp,DC=test",
+            UserSuffix = "@corp.test",
+            BindUsername = lookupAccount ? LookupAccount : string.Empty,
+        });
+        Ldap.Accounts[LookupAccount] = "Lookup-pass-1";
+        await WithScopeAsync(async s =>
+        {
+            await s.GetRequiredService<SecretStore>().ApplyAsync(LdapSettings.BindPasswordSecret, lookupAccount ? "Lookup-pass-1" : string.Empty);
+            return true;
+        });
+    }
+
     public void Dispose()
     {
         Factory.Dispose();
@@ -97,7 +119,7 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
     public async ValueTask InitializeAsync()
     {
         await _fixture.SaveAsync(AvatarSettings.Section, new AvatarSettings());
-        await _fixture.SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Mode = LdapSettings.Both, Hosts = ["ldaps://dc.corp.test"], BaseDn = "DC=corp,DC=test", UserSuffix = "@corp.test" });
+        await _fixture.UseDirectoryAsync(lookupAccount: true);
         await _fixture.SaveAsync(OidcProviderSettings.SectionFor("authentik"), new OidcProviderSettings { Enabled = true, DiscoveryUrl = "https://auth.corp.test/application/o/homeport/.well-known/openid-configuration" });
         _fixture.Http.Respond = _ => new HttpResponseMessage(HttpStatusCode.NotFound);
         _fixture.Http.Requests.Clear();
@@ -106,8 +128,9 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
-    public async Task A_directory_sign_in_stores_the_directory_photo()
+    public async Task A_directory_sign_in_reads_the_photo_as_the_person_without_a_lookup_account()
     {
+        await _fixture.UseDirectoryAsync(lookupAccount: false);
         await _fixture.SaveAsync(SigninSettings.Section, new SigninSettings());
         _fixture.Ldap.Accounts["photo.person@corp.test"] = "Dir-pass-1";
         _fixture.Ldap.People["photo.person"] = new LdapPerson("photo.person@corp.test", "Photo Person", AvatarFixture.Jpeg);
@@ -118,6 +141,42 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
         var image = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.Where(u => u.Username == "photo.person").Select(u => u.Image).FirstAsync(Cancel));
         Assert.Matches("^images/avatars/[0-9a-f]{32}\\.jpg\\?v=[0-9a-f]{8}$", image);
         Assert.Equal(AvatarFixture.Jpeg, await File.ReadAllBytesAsync(_fixture.FileFor(image), Cancel));
+        Assert.Contains(_fixture.Ldap.Binds, b => b.Name == "photo.person@corp.test" && b.Lookup is { IncludePhoto: true });
+        Assert.DoesNotContain(_fixture.Ldap.Binds, b => b.Name.Length == 0 && b.Lookup?.LoginName == "photo.person");
+    }
+
+    [Fact]
+    public async Task A_directory_sign_in_whose_own_read_found_no_photo_does_not_ask_the_lookup_account()
+    {
+        await _fixture.SaveAsync(SigninSettings.Section, new SigninSettings());
+        _fixture.Ldap.Accounts["no.photo@corp.test"] = "Dir-pass-1";
+        _fixture.Ldap.People["no.photo"] = new LdapPerson("no.photo@corp.test", "No Photo", null);
+
+        using var response = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "no.photo"), ("password", "Dir-pass-1"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Null(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.Where(u => u.Username == "no.photo").Select(u => u.Image).FirstAsync(Cancel)));
+        Assert.DoesNotContain(_fixture.Ldap.Binds, b => b.Name == AvatarFixture.LookupAccount && b.Lookup?.LoginName == "no.photo");
+    }
+
+    [Fact]
+    public async Task Without_the_sign_ins_own_read_the_lookup_account_reads_the_photo_and_an_anonymous_bind_finds_none()
+    {
+        var withAccount = await _fixture.AddUserAsync("lookup.person");
+        var anonymous = await _fixture.AddUserAsync("anonymous.person");
+        _fixture.Ldap.People["lookup.person"] = new LdapPerson(null, null, AvatarFixture.Png);
+        _fixture.Ldap.People["anonymous.person"] = new LdapPerson(null, null, AvatarFixture.Png);
+
+        // A two-factor sign-in finishes in a later request, so the hook has nothing from the sign-in's own read.
+        await _fixture.SignedInAsync(withAccount, PasswordSignIn.LdapMethod);
+        await _fixture.UseDirectoryAsync(lookupAccount: false);
+        await _fixture.SignedInAsync(anonymous, PasswordSignIn.LdapMethod);
+
+        Assert.True(AvatarFiles.IsSynced(await _fixture.ImageOfAsync(withAccount.Id)));
+        Assert.Contains(_fixture.Ldap.Binds, b => b.Name == AvatarFixture.LookupAccount && b.Lookup is { IncludePhoto: true, LoginName: "lookup.person" });
+        Assert.Null(await _fixture.ImageOfAsync(anonymous.Id));
+        Assert.Equal(0, await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel)));
+        Assert.Null(await _fixture.ImageOfAsync(anonymous.Id));
     }
 
     [Fact]

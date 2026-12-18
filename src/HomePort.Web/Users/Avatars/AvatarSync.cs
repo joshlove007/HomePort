@@ -19,7 +19,7 @@ internal enum AvatarOutcome
 
 /// <summary>
 /// Copies profile pictures from where people sign in (docs/spec/auth-and-sso.md §8): the directory photo after an LDAP
-/// sign-in; for single sign-on the Microsoft Graph photo (Entra) or the provider's <c>picture</c> claim, else the
+/// sign-in (read as the person during the sign-in, else with the lookup account); for single sign-on the Microsoft Graph photo (Entra) or the provider's <c>picture</c> claim, else the
 /// directory photo when <see cref="AvatarSettings.FromDirectory"/> is on; and everyone's directory photo on a schedule.
 /// Each run gets its own database scope, so it never touches the sign-in's tracked entities.
 /// </summary>
@@ -153,6 +153,13 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
         var directory = services.GetRequiredService<LdapDirectory>();
         if (signIn.Method == PasswordSignIn.LdapMethod)
         {
+            // The sign-in already read the photo as the person; the lookup account is only a fallback (two-factor
+            // sign-ins finish in a later request).
+            if (DirectoryPhoto.Take(signIn.Http) is { } own)
+            {
+                return own.Photo is not null && AvatarFiles.Sniff(own.Photo) is not null ? own.Photo : null;
+            }
+
             return await DirectoryPhotoAsync(directory, signIn.User.Username, signIn.User.Email, cancellationToken);
         }
 

@@ -31,7 +31,7 @@ public sealed partial class AvatarAccountTests : IClassFixture<AvatarFixture>
         Assert.Equal(AvatarFixture.Png, await File.ReadAllBytesAsync(_fixture.FileFor(image), Cancel));
 
         _fixture.Ldap.People["uploader"] = new LdapPerson(null, null, AvatarFixture.Jpeg);
-        await _fixture.SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Hosts = ["ldaps://dc.corp.test"], BaseDn = "DC=corp,DC=test" });
+        await _fixture.UseDirectoryAsync(lookupAccount: true);
         await _fixture.SignedInAsync(user, PasswordSignIn.LdapMethod);
         Assert.Equal(image, await _fixture.ImageOfAsync(user.Id));
 
