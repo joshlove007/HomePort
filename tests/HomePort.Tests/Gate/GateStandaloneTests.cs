@@ -172,8 +172,9 @@ public sealed class GateStandaloneTests
                      f => f.BackendUrl = "http://[::1]:8989/",
                      f => f.BackendUrl = "http://sonarr.example.com:8989",
                      f => f.MinGroupId = GroupLevels.Guest,
-                     f => f.AllowedUsers = "nobody-" + Guid.NewGuid().ToString("N"),
-                     f => f.AllowedGroups = "77",
+                     f => f.AllowedUserIds = [int.MaxValue],
+                     f => f.AllowedUserIds = [.. Enumerable.Range(1, GateRules.MaxAllowed + 1)],
+                     f => f.AllowedGroupIds = [77],
                      f => f.LanCidrs = "not-a-network",
                      f => f.PathPrefixes = "admin",
                      f => f.PathPrefixes = "/a/../b",
@@ -183,7 +184,7 @@ public sealed class GateStandaloneTests
             Assert.Equal(StatusCodes.Status422UnprocessableEntity, (await Save(caller, Form(invalid)))?.Status);
         }
 
-        Assert.Null(await Save(caller, Form(f => (f.AllowedUsers, f.AllowedGroups, f.Mode, f.PathPrefixes) = (listed.Username, "3", GateMode.Paths, "/admin/, /Settings"))));
+        Assert.Null(await Save(caller, Form(f => (f.AllowedUserIds, f.AllowedGroupIds, f.Mode, f.PathPrefixes) = (new[] { listed.Id, listed.Id }, new[] { GroupLevels.PowerUser }, GateMode.Paths, "/admin/, /Settings"))));
         Assert.Null(await Save(caller, Form(f => (f.Host, f.BackendUrl, f.AllowLocalBackend) = ("local.example.com", "http://127.0.0.1:8989", true))));
         Assert.Equal(StatusCodes.Status409Conflict, (await Save(caller, Form(f => f.Host = "SONARR.example.com")))?.Status);
         var saved = await QueryAsync(factory, db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == "sonarr.example.com", Cancel));
@@ -202,6 +203,45 @@ public sealed class GateStandaloneTests
         Assert.Contains("Maintenance", audit[2].Detail, StringComparison.Ordinal);
         Assert.Contains("PathPrefixes", audit[2].Detail, StringComparison.Ordinal);
         Assert.DoesNotContain("BackendUrl", audit[2].Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Allowed_users_and_groups_round_trip_by_id_whatever_their_names_look_like()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        var admin = await factory.AddUserAsync("gate-ids-admin", GroupLevels.Admin);
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
+        var options = factory.Services.GetRequiredService<HomePortOptions>();
+        // Names that a text list would split, trim or read as an id.
+        var spaced = await factory.AddUserAsync("Jane Doe", GroupLevels.User);
+        var comma = await factory.AddUserAsync("smith, john", GroupLevels.User);
+        var hash = await factory.AddUserAsync($"#{admin.Id}", GroupLevels.User);
+        var gone = await factory.AddUserAsync("gone-later", GroupLevels.User);
+        var form = new GateAppForm
+        {
+            Host = "ids.example.com",
+            BackendUrl = "http://192.168.1.10:8989",
+            AllowedUserIds = [spaced.Id, comma.Id, hash.Id, gone.Id],
+            AllowedGroupIds = [GroupLevels.PowerUser, GroupLevels.Guest],
+        };
+
+        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, form)));
+        await factory.UpdateAsync(db => db.Users.Where(u => u.Id == gone.Id).ExecuteDeleteAsync(Cancel));
+        var stored = await QueryAsync(factory, db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Host == "ids.example.com", Cancel));
+        var (userIds, groupIds) = await QueryAsync(factory, async db =>
+            ((await db.Users.Select(u => u.Id).ToListAsync(Cancel)).ToHashSet(), (await db.Groups.Select(g => g.Id).ToListAsync(Cancel)).ToHashSet()));
+        var edited = GateAdmin.ToForm(stored, userIds, groupIds);
+        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, edited)));
+        var again = GateAdmin.ToForm(await QueryAsync(factory, db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Id == stored.Id, Cancel)), userIds, groupIds);
+        Assert.Null(await RunAsync(factory, db => GateAdmin.SaveAppAsync(db, caller, TimeProvider.System, options, again)));
+        var lastAudit = await QueryAsync(factory, db => db.AuditLog.AsNoTracking().OrderBy(a => a.Id).Select(a => a.Detail).LastAsync(Cancel));
+
+        Assert.Equal([spaced.Id, comma.Id, hash.Id, gone.Id], stored.AllowedUserIds);
+        Assert.Equal([spaced.Id, comma.Id, hash.Id], edited.AllowedUserIds);
+        Assert.Equal([GroupLevels.PowerUser, GroupLevels.Guest], edited.AllowedGroupIds);
+        Assert.Equal(edited.AllowedUserIds, again.AllowedUserIds);
+        Assert.Equal(edited.AllowedGroupIds, again.AllowedGroupIds);
+        Assert.DoesNotContain("Allowed", lastAudit, StringComparison.Ordinal);
     }
 
     [Fact]

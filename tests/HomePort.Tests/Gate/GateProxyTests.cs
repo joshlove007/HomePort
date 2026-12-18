@@ -5,10 +5,12 @@ using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Yarp.ReverseProxy.Model;
 
 namespace HomePort.Tests.Gate;
 
@@ -148,11 +150,13 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     [Fact]
     public async Task Gated_responses_are_private_and_carry_the_apps_headers_not_homeports()
     {
-        var session = await SessionCookieAsync(await AddUserAsync("headers", GroupLevels.User));
+        var user = await AddUserAsync("headers", GroupLevels.User);
+        var session = await SessionCookieAsync(user);
 
         using var gated = await SendAsync("sonarr.example.com", "/page", session);
         using var noStore = await SendAsync("sonarr.example.com", "/no-store", session);
         using var open = await SendAsync("paths.example.com", "/public");
+        using var openSignedIn = await SendAsync("paths.example.com", "/public", session);
 
         Assert.True(gated.Headers.CacheControl is { Private: true, NoCache: true, Public: false, MaxAge: null }, gated.Headers.CacheControl?.ToString());
         Assert.False(gated.Headers.Contains("Content-Security-Policy"));
@@ -160,6 +164,41 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         Assert.True(noStore.Headers.CacheControl?.NoStore);
         Assert.Equal(HttpStatusCode.OK, open.StatusCode);
         Assert.True(open.Headers.CacheControl?.Public);
+        // An open path still names a signed-in caller to the app, so that answer is theirs alone.
+        Assert.Equal(user.Username, EchoHeader(await EchoAsync(openSignedIn), "remote-user"));
+        Assert.True(openSignedIn.Headers.CacheControl is { Private: true, Public: false, MaxAge: null }, openSignedIn.Headers.CacheControl?.ToString());
+    }
+
+    [Fact]
+    public async Task A_reload_between_the_policy_check_and_forwarding_fails_closed()
+    {
+        var config = Factory.Services.GetRequiredService<GateConfig>();
+        var before = config.Match(new HostString("sonarr.example.com"))!;
+        var staleEndpoint = config.EndpointFor(before)!;
+
+        await config.ReloadAsync(Cancel);
+        var after = config.Match(new HostString("sonarr.example.com"))!;
+
+        Assert.NotEqual(before.RouteId, after.RouteId);
+        Assert.Null(config.EndpointFor(before));
+        Assert.NotNull(config.EndpointFor(after));
+
+        // The pipeline step itself: YARP running an endpoint from one reload for the policy of another is refused.
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        GateMiddleware.SetRoute(http, after);
+        http.Features.Set<IReverseProxyFeature>(new ReverseProxyFeature { Route = staleEndpoint.Metadata.GetMetadata<RouteModel>()! });
+        var forwarded = false;
+        await GateMiddleware.DecideAsync(http, _ =>
+        {
+            forwarded = true;
+            return Task.CompletedTask;
+        });
+
+        Assert.False(forwarded);
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, http.Response.StatusCode);
+        using var afterReload = await SendAsync("sonarr.example.com", "/", await SessionCookieAsync(await AddUserAsync("reload", GroupLevels.User)));
+        Assert.Equal(HttpStatusCode.OK, afterReload.StatusCode);
     }
 
     [Fact]

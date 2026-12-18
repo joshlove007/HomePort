@@ -30,7 +30,7 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 | Accept any certificate | For an https backend with a self-signed certificate (a NAS). |
 | Mode | `gate`, `lan` or `paths`, below. |
 | Highest group allowed | 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, custom groups, 998 anyone signed in. |
-| Also allow users / groups | People or groups let in even though their group is above the threshold. |
+| Also allow users / groups | People or groups let in even though their group is above the threshold, picked from the existing users and groups (stored by id, so a rename changes nothing). |
 | LAN networks | For `lan` mode; empty uses the gate's own LAN list (Admin > Gate). |
 | Paths that need sign-in | For `paths` mode, such as `/admin`. |
 | Send the public host name | On by default (`Host: sonarr.example.com`); off sends the backend's own. |
@@ -81,7 +81,8 @@ On the way to the app HomePort:
   (`connect.sid` for Seerr, `jellyfin_credentials` for Jellyfin, `mpt` for Plex) and the apps' own cookies.
 
 On the way back, gated responses get `Cache-Control: private, no-cache` (unless the app said `no-store`), so a browser
-checks access again before reusing them; open `paths` pages keep the app's own caching. HomePort's own security
+checks access again before reusing them. That includes open `paths` pages asked for by someone signed in (the app gets their
+`Remote-*` headers); only anonymous requests for open pages keep the app's own caching. HomePort's own security
 headers are not added to the app's responses. WebSockets and streaming pass through, and request bodies have no size
 limit on gated hosts (Kestrel's usual 30 MB doesn't apply), so large uploads reach the app as they arrive.
 

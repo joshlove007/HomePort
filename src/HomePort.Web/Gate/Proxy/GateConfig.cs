@@ -10,7 +10,11 @@ using Yarp.ReverseProxy.Model;
 
 namespace HomePort.Web.Gate.Proxy;
 
-/// <summary>An enabled <see cref="GatedApp"/> as the gate uses it, read once per reload.</summary>
+/// <summary>
+/// An enabled <see cref="GatedApp"/> as the gate uses it, read once per reload. <see cref="Revision"/> is the reload it came
+/// from: the YARP route and cluster carry it in their id, so a request only ever goes through the endpoint built from the
+/// very policy it was checked against.
+/// </summary>
 internal sealed record GateRoute(
     int Id,
     string Host,
@@ -26,9 +30,10 @@ internal sealed record GateRoute(
     bool PassPortalCookies,
     bool HostOnlyCookie,
     bool Maintenance,
-    string? MaintenanceMessage)
+    string? MaintenanceMessage,
+    long Revision)
 {
-    public string RouteId => GateConfig.RoutePrefix + Id.ToString(CultureInfo.InvariantCulture);
+    public string RouteId => string.Create(CultureInfo.InvariantCulture, $"{GateConfig.RoutePrefix}{Id}-r{Revision}");
 }
 
 /// <summary>
@@ -45,6 +50,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     private const int RouteOrder = -100_000;
 
     private readonly SemaphoreSlim _reloading = new(1, 1);
+    private long _revision;
     private Snapshot _current = Snapshot.Off;
     private EndpointDataSource? _endpoints;
     private EndpointIndex? _index;
@@ -88,10 +94,11 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
                 : [];
 
             var globalLan = GateRules.ParseNetworks(gate.LanNetworks).Networks;
+            var revision = ++_revision;
             var byHost = new Dictionary<string, GateRoute>(StringComparer.Ordinal);
             foreach (var app in apps)
             {
-                if (ToRoute(app, globalLan) is { } route && route.Host != PortalHost)
+                if (ToRoute(app, globalLan, revision) is { } route && route.Host != PortalHost)
                 {
                     byHost.TryAdd(route.Host, route);
                 }
@@ -146,7 +153,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         return index.ByRoute.GetValueOrDefault(route.RouteId);
     }
 
-    internal static GateRoute? ToRoute(GatedApp app, IReadOnlyList<IPNetwork> globalLan)
+    internal static GateRoute? ToRoute(GatedApp app, IReadOnlyList<IPNetwork> globalLan, long revision)
     {
         if (!Uri.TryCreate(app.BackendUrl, UriKind.Absolute, out var backend))
         {
@@ -169,7 +176,8 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             app.PassPortalCookies,
             app.HostOnlyCookie,
             app.Maintenance,
-            app.MaintenanceMessage);
+            app.MaintenanceMessage,
+            revision);
     }
 
     private static RouteConfig ToRouteConfig(GateRoute route) => new()

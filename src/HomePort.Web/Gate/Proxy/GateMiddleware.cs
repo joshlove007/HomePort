@@ -53,7 +53,7 @@ internal static partial class GateMiddleware
                 return;
             }
 
-            context.Items[RouteItem] = route;
+            SetRoute(context, route);
             if (context.Request.Path.Equals(HandshakePath, StringComparison.OrdinalIgnoreCase))
             {
                 await GateHandshake.RedeemAsync(context, route);
@@ -71,6 +71,8 @@ internal static partial class GateMiddleware
         });
     }
 
+    internal static void SetRoute(HttpContext http, GateRoute route) => http.Items[RouteItem] = route;
+
     /// <summary>The gated app this request is for (set by <see cref="UseGate"/>), or null.</summary>
     public static GateRoute? Route(HttpContext http) => http.Items.TryGetValue(RouteItem, out var value) ? value as GateRoute : null;
 
@@ -87,9 +89,17 @@ internal static partial class GateMiddleware
     public static async Task DecideAsync(HttpContext http, RequestDelegate next)
     {
         // Only requests UseGate matched to this very route are proxied (routing alone saw the host before forwarded headers).
-        if (Route(http) is not { } route || http.GetRouteModel().Config.RouteId != route.RouteId)
+        if (Route(http) is not { } route)
         {
             await GatePages.NotFoundAsync(http);
+            return;
+        }
+
+        // The endpoint YARP runs must be the one built from the policy snapshot UseGate matched (same app, same reload).
+        // A reload in between gives a different id: fail closed with the "try again" page instead of mixing the two.
+        if (http.GetRouteModel().Config.RouteId != route.RouteId)
+        {
+            await GatePages.UnavailableAsync(http);
             return;
         }
 
@@ -123,7 +133,9 @@ internal static partial class GateMiddleware
             http.Items[IdentityItem] = caller;
         }
 
-        if (route.Mode != Data.GateMode.Paths || needsSignIn)
+        // Only an anonymous request for an open path may keep the app's public caching: anything gated, anything carrying
+        // identity headers and anything a signed-in browser asked for is private, so no shared cache serves it to others.
+        if (route.Mode != Data.GateMode.Paths || needsSignIn || caller.UserId is not null)
         {
             http.Items[PrivateItem] = true;
         }

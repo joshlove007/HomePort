@@ -16,8 +16,13 @@ internal sealed class GateAppForm
     public bool AcceptAnyCertificate { get; set; }
     public GateMode Mode { get; set; } = GateMode.Gate;
     public int MinGroupId { get; set; } = GroupLevels.User;
-    public string? AllowedUsers { get; set; }
-    public string? AllowedGroups { get; set; }
+
+    /// <summary>User ids (the page shows their names), never names parsed from text.</summary>
+    public IReadOnlyCollection<int> AllowedUserIds { get; set; } = [];
+
+    /// <summary>Group ids (levels), chosen from the existing groups.</summary>
+    public IReadOnlyCollection<int> AllowedGroupIds { get; set; } = [];
+
     public string? LanCidrs { get; set; }
     public string? PathPrefixes { get; set; }
     public bool PreserveHost { get; set; } = true;
@@ -98,14 +103,14 @@ internal static class GateAdmin
             return Invalid("The group must be 0 to 998 (998 is anyone signed in).");
         }
 
-        if (await AllowedUsersAsync(db, form.AllowedUsers) is not { } users)
+        if (await ExistingIdsAsync(form.AllowedUserIds, db.Users.Select(u => u.Id)) is not { } users)
         {
-            return Invalid("Allowed users must be existing user names.");
+            return Invalid($"Allowed users must be existing users, at most {GateRules.MaxAllowed}.");
         }
 
-        if (await AllowedGroupsAsync(db, form.AllowedGroups) is not { } groups)
+        if (await ExistingIdsAsync(form.AllowedGroupIds, db.Groups.Select(g => g.Id)) is not { } groups)
         {
-            return Invalid("Allowed groups must be existing group levels.");
+            return Invalid($"Allowed groups must be existing groups, at most {GateRules.MaxAllowed}.");
         }
 
         var lan = GateRules.SplitList(form.LanCidrs);
@@ -201,8 +206,11 @@ internal static class GateAdmin
         return null;
     }
 
-    /// <summary>Turns a stored app back into the form.</summary>
-    public static GateAppForm ToForm(GatedApp app, IReadOnlyDictionary<int, string> usernames) => new()
+    /// <summary>
+    /// Turns a stored app back into the form. Ids of users or groups deleted since are left out (they can't be chosen
+    /// again, and leaving them out only narrows access).
+    /// </summary>
+    public static GateAppForm ToForm(GatedApp app, IReadOnlySet<int> userIds, IReadOnlySet<int> groupIds) => new()
     {
         Id = app.Id,
         Host = app.Host,
@@ -211,8 +219,8 @@ internal static class GateAdmin
         AcceptAnyCertificate = app.AcceptAnyCertificate,
         Mode = app.Mode,
         MinGroupId = app.MinGroupId,
-        AllowedUsers = string.Join(", ", app.AllowedUserIds.Select(id => usernames.GetValueOrDefault(id, $"#{id}"))),
-        AllowedGroups = string.Join(", ", app.AllowedGroupIds),
+        AllowedUserIds = [.. app.AllowedUserIds.Where(userIds.Contains)],
+        AllowedGroupIds = [.. app.AllowedGroupIds.Where(groupIds.Contains)],
         LanCidrs = string.Join(", ", app.LanCidrs),
         PathPrefixes = string.Join(", ", app.PathPrefixes),
         PreserveHost = app.PreserveHost,
@@ -223,54 +231,17 @@ internal static class GateAdmin
         MaintenanceMessage = app.MaintenanceMessage,
     };
 
-    private static async Task<List<int>?> AllowedUsersAsync(HomePortDb db, string? text)
+    /// <summary>The ids, once each, when there are at most <see cref="GateRules.MaxAllowed"/> and every one is in <paramref name="existing"/>.</summary>
+    private static async Task<List<int>?> ExistingIdsAsync(IEnumerable<int>? ids, IQueryable<int> existing)
     {
-        var names = GateRules.SplitList(text);
-        if (names.Count > GateRules.MaxAllowed)
+        var wanted = (ids ?? []).Distinct().ToList();
+        if (wanted.Count > GateRules.MaxAllowed)
         {
             return null;
         }
 
-        var ids = new List<int>();
-        foreach (var name in names)
-        {
-            // "#5" is how the page shows a user id whose account has no name it could look up.
-            int? id = name.StartsWith('#') && int.TryParse(name[1..], System.Globalization.CultureInfo.InvariantCulture, out var number)
-                ? await db.Users.Where(u => u.Id == number).Select(u => (int?)u.Id).FirstOrDefaultAsync()
-                : await db.Users.Where(u => u.Username == name).Select(u => (int?)u.Id).FirstOrDefaultAsync();
-            if (id is null)
-            {
-                return null;
-            }
-
-            ids.Add(id.Value);
-        }
-
-        return [.. ids.Distinct()];
+        var found = await existing.Where(id => wanted.Contains(id)).CountAsync();
+        return found == wanted.Count ? wanted : null;
     }
-
-    private static async Task<List<int>?> AllowedGroupsAsync(HomePortDb db, string? text)
-    {
-        var entries = GateRules.SplitList(text);
-        if (entries.Count > GateRules.MaxAllowed)
-        {
-            return null;
-        }
-
-        var ids = new List<int>();
-        foreach (var entry in entries)
-        {
-            if (!int.TryParse(entry, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) ||
-                !await db.Groups.AnyAsync(g => g.Id == id))
-            {
-                return null;
-            }
-
-            ids.Add(id);
-        }
-
-        return [.. ids.Distinct()];
-    }
-
     private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
 }
