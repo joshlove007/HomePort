@@ -630,6 +630,24 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task A_revocation_another_process_publishes_applies_to_forward_auth_within_a_second()
+    {
+        var user = await AddUserAsync("cli-revoked", GroupLevels.User);
+        var cookie = await SessionCookieAsync(user);
+        using var warm = await SendAsync("/auth/check?group=4", cookie);
+
+        // What the admin command does in its own process: revoke in the database (this process's generation doesn't
+        // move), then publish a new shared stamp.
+        await Factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
+        await Factory.UpdateAsync(db => AccessGeneration.WriteSharedAsync(db, DateTime.UtcNow, Cancel));
+        fixture.Clock.Advance(ForwardAuthCache.SharedGenerationLifetime);
+        using var after = await SendAsync("/auth/check?group=4", cookie);
+
+        Assert.Equal(HttpStatusCode.OK, warm.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
+    }
+
+    [Fact]
     public async Task A_session_changed_outside_homeport_stops_working_once_the_short_cache_expires()
     {
         var user = await AddUserAsync("cached", GroupLevels.User);
@@ -1087,19 +1105,19 @@ public sealed class ForwardAuthUnitTests
         var identity = new ForwardAuthIdentity(1, "alice", null, GroupLevels.User, "User");
         var never = DateTimeOffset.MaxValue;
 
-        cache.Add("a", identity, generation: 7, never);
-        var hit = cache.TryGet("a", 7, out var found);
-        var newerGeneration = cache.TryGet("a", 8, out _);
-        cache.Add("b", identity, generation: 7, never);
-        cache.Add("c", identity, generation: 7, clock.GetUtcNow() + TimeSpan.FromSeconds(1));
+        cache.Add("a", identity, generation: Seven, never);
+        var hit = cache.TryGet("a", Seven, out var found);
+        var newerGeneration = cache.TryGet("a", Seven with { Local = 8 }, out _);
+        cache.Add("b", identity, generation: Seven, never);
+        cache.Add("c", identity, generation: Seven, clock.GetUtcNow() + TimeSpan.FromSeconds(1));
         clock.Advance(TimeSpan.FromSeconds(1));
-        var afterSessionEnd = cache.TryGet("c", 7, out _);
-        var beforeLifetime = cache.TryGet("b", 7, out _);
+        var afterSessionEnd = cache.TryGet("c", Seven, out _);
+        var beforeLifetime = cache.TryGet("b", Seven, out _);
         clock.Advance(ForwardAuthCache.Lifetime);
-        var afterLifetime = cache.TryGet("b", 7, out _);
+        var afterLifetime = cache.TryGet("b", Seven, out _);
         for (var i = 0; i <= ForwardAuthCache.MaxEntries; i++)
         {
-            cache.Add($"k{i}", identity, generation: 7, never);
+            cache.Add($"k{i}", identity, generation: Seven, never);
         }
 
         Assert.True(hit);
@@ -1109,5 +1127,35 @@ public sealed class ForwardAuthUnitTests
         Assert.True(beforeLifetime);
         Assert.False(afterLifetime);
         Assert.True(cache.Count <= ForwardAuthCache.MaxEntries);
+    }
+
+    private static readonly ForwardAuthGeneration Seven = new(7, string.Empty);
+
+    [Fact]
+    public async Task The_shared_stamp_is_read_at_most_every_second_and_a_new_one_drops_what_was_cached()
+    {
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var cache = new ForwardAuthCache(clock);
+        var identity = new ForwardAuthIdentity(1, "alice", null, GroupLevels.User, "User");
+        var stamp = "first";
+        var reads = 0;
+        Task<string?> ReadAsync()
+        {
+            reads++;
+            return Task.FromResult<string?>(stamp);
+        }
+
+        var before = await cache.GenerationAsync(ReadAsync);
+        cache.Add("a", identity, before, DateTimeOffset.MaxValue);
+        // The admin command revoked something and published a new stamp.
+        stamp = "second";
+        var withinASecond = await cache.GenerationAsync(ReadAsync);
+        clock.Advance(ForwardAuthCache.SharedGenerationLifetime);
+        var after = await cache.GenerationAsync(ReadAsync);
+
+        Assert.Equal("first", withinASecond.Shared);
+        Assert.Equal("second", after.Shared);
+        Assert.Equal(2, reads);
+        Assert.False(cache.TryGet("a", after, out _));
     }
 }

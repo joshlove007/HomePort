@@ -1,6 +1,8 @@
 using System.Data.Common;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Data;
 
@@ -11,14 +13,50 @@ namespace HomePort.Data;
 /// Tracked changes to users and sessions are noticed by <see cref="Interceptor"/> (once when saved, again when their
 /// transaction commits); code that changes them with <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> calls
 /// <see cref="HomePortDb.AccessChanged"/>.
+/// The number only lives in this process. The admin and import commands run as separate processes beside the web app,
+/// so they also <see cref="PublishAsync">publish</see> a new random stamp in the <see cref="SharedSection"/> settings
+/// row once their change is committed; caches read it (<see cref="ReadSharedAsync"/>) at most every second.
 /// </summary>
 public static class AccessGeneration
 {
+    /// <summary>The <see cref="HomePortDb.Settings"/> row other processes change to tell the web app that access changed.</summary>
+    public const string SharedSection = "accessGeneration";
+
     private static long _value;
 
     public static long Current => Interlocked.Read(ref _value);
 
     internal static void Bump() => Interlocked.Increment(ref _value);
+
+    /// <summary>The stamp other processes published last, or null when none ever did.</summary>
+    public static Task<string?> ReadSharedAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        db.Settings.AsNoTracking().Where(s => s.Name == SharedSection).Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
+
+    /// <summary>
+    /// For a process beside the web app (the admin and import commands): when access changed here since
+    /// <paramref name="since"/> (an earlier <see cref="Current"/>), publishes a new shared stamp. Call once the change
+    /// is committed, so the web app can't cache what it reads in between under the new stamp.
+    /// </summary>
+    public static async Task PublishAsync(IServiceProvider services, long since, CancellationToken cancellationToken)
+    {
+        if (Current == since)
+        {
+            return;
+        }
+
+        await using var scope = services.CreateAsyncScope();
+        await WriteSharedAsync(
+            scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime, cancellationToken);
+    }
+
+    internal static async Task WriteSharedAsync(HomePortDb db, DateTime now, CancellationToken cancellationToken)
+    {
+        var json = JsonSerializer.Serialize(new { stamp = Guid.NewGuid().ToString("N") });
+        // One statement, so two commands finishing together can't both try to add the row.
+        await db.Database.ExecuteSqlAsync(
+            $"INSERT INTO Settings (Name, Json, Updated) VALUES ({SharedSection}, {json}, {now}) ON CONFLICT(Name) DO UPDATE SET Json = excluded.Json, Updated = excluded.Updated",
+            cancellationToken);
+    }
 
     internal sealed class Interceptor : ISaveChangesInterceptor, IDbTransactionInterceptor
     {

@@ -79,7 +79,16 @@ internal static class AdminCli
             builder.Services.AddSingleton<EntraCertificate>();
             await using var app = builder.Build();
             await app.MigrateHomePortDataAsync();
-            return await AdminCommands.RunAsync(command, app.Services, input, output);
+            var since = AccessGeneration.Current;
+            try
+            {
+                return await AdminCommands.RunAsync(command, app.Services, input, output);
+            }
+            finally
+            {
+                // The web app may be running: tell its forward-auth cache about revoked sessions and changed accounts.
+                await AccessGeneration.PublishAsync(app.Services, since, CancellationToken.None);
+            }
         }
         catch (Exception exception)
         {
