@@ -73,6 +73,8 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
         {
             services.AddTransient<IStartupFilter, TestHooksStartupFilter>();
             services.ConfigureDbContext<HomePortDb>(options => options.ConfigureWarnings(warnings => warnings.Ignore(RelationalEventId.PendingModelChangesWarning)));
+            // Sign-ins sync profile pictures; tests never download them from the internet (classes can supply their own stub).
+            services.AddHttpClient<HomePort.Web.Users.Avatars.AvatarHttp>().ConfigurePrimaryHttpMessageHandler(() => new Avatars.StubHttpHandler());
             ConfigureServices?.Invoke(services);
         });
     }

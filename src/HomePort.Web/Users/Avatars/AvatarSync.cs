@@ -1,0 +1,216 @@
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Users.Avatars;
+
+internal enum AvatarOutcome
+{
+    /// <summary>The user now has the new picture.</summary>
+    Updated,
+
+    /// <summary>They already had exactly this picture.</summary>
+    Unchanged,
+
+    /// <summary>Their own picture stays (overwriting is off), or it changed while the new one was being stored.</summary>
+    Kept,
+}
+
+/// <summary>
+/// Copies profile pictures from where people sign in (docs/spec/auth-and-sso.md §8): the directory photo after an LDAP
+/// sign-in; for single sign-on the Microsoft Graph photo (Entra) or the provider's <c>picture</c> claim, else the
+/// directory photo when <see cref="AvatarSettings.FromDirectory"/> is on; and everyone's directory photo on a schedule.
+/// Each run gets its own database scope, so it never touches the sign-in's tracked entities.
+/// </summary>
+internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFiles files, ILogger<AvatarSync> logger)
+{
+    /// <summary>The most a sign-in waits for its picture.</summary>
+    private static readonly TimeSpan SignInBudget = TimeSpan.FromSeconds(15);
+
+    private const string OidcMethodPrefix = "oidc:";
+
+    /// <summary>The signed-in hook. Never throws for a picture it can't get; the sign-in carries on regardless.</summary>
+    public async Task OnSignedInAsync(SignInEvent signIn, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var settings = await services.GetRequiredService<SettingsStore>().GetAsync<AvatarSettings>(AvatarSettings.Section, cancellationToken);
+        if (!settings.Sync)
+        {
+            return;
+        }
+
+        var picture = signIn.ProviderTokens.GetValueOrDefault("picture");
+        byte[]? photo;
+        using (var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            budget.CancelAfter(SignInBudget);
+            try
+            {
+                photo = await FetchAsync(services, signIn, settings, picture, budget.Token);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                LogTimedOut(logger, signIn.User.Id);
+                return;
+            }
+        }
+
+        if (photo is not null)
+        {
+            var outcome = await ApplyAsync(services.GetRequiredService<HomePortDb>(), signIn.User.Id, photo, picture, settings.Overwrite, cancellationToken);
+            LogSynced(logger, signIn.User.Id, signIn.Method, outcome);
+        }
+    }
+
+    /// <summary>
+    /// Re-reads every enabled user's directory photo with the lookup account. Returns how many pictures changed; 0 when
+    /// sync is off or there's no directory.
+    /// </summary>
+    public async Task<int> RefreshDirectoryPhotosAsync(CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var store = services.GetRequiredService<SettingsStore>();
+        var settings = await store.GetAsync<AvatarSettings>(AvatarSettings.Section, cancellationToken);
+        var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        if (!settings.Sync || !ldap.Enabled || !ldap.IsConfigured)
+        {
+            return 0;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        var directory = services.GetRequiredService<LdapDirectory>();
+        var users = await db.Users.AsNoTracking()
+            .Where(u => !u.Disabled)
+            .OrderBy(u => u.Id)
+            .Select(u => new { u.Id, u.Username, u.Email })
+            .ToListAsync(cancellationToken);
+
+        var updated = 0;
+        foreach (var user in users)
+        {
+            if (await DirectoryPhotoAsync(directory, user.Username, user.Email, cancellationToken) is { } photo &&
+                await ApplyAsync(db, user.Id, photo, null, settings.Overwrite, cancellationToken) == AvatarOutcome.Updated)
+            {
+                updated++;
+            }
+        }
+
+        LogRefreshed(logger, users.Count, updated);
+        return updated;
+    }
+
+    /// <summary>
+    /// Gives the user <paramref name="photo"/> as their synced picture if the overwrite rules allow it. The write only
+    /// happens if their picture is still what was checked, so a picture they upload meanwhile wins.
+    /// </summary>
+    public async Task<AvatarOutcome> ApplyAsync(HomePortDb db, int userId, byte[] photo, string? providerPicture, bool overwrite, CancellationToken cancellationToken)
+    {
+        var row = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.Image }).FirstOrDefaultAsync(cancellationToken);
+        if (row is null || AvatarFiles.Sniff(photo) is null)
+        {
+            return AvatarOutcome.Kept;
+        }
+
+        var current = row.Image;
+        if (AvatarFiles.IsSynced(current) && current!.EndsWith("?v=" + AvatarFiles.Version(photo), StringComparison.Ordinal) && files.LocalFileExists(current))
+        {
+            return AvatarOutcome.Unchanged;
+        }
+
+        if (!overwrite)
+        {
+            var groupImages = await db.Groups.AsNoTracking().Select(g => g.Image).ToListAsync(cancellationToken);
+            if (!AvatarRules.IsReplaceable(current, providerPicture, groupImages, files.LocalFileExists))
+            {
+                return AvatarOutcome.Kept;
+            }
+        }
+
+        var reference = await files.SaveAsync(photo, upload: false, cancellationToken);
+        if (reference is null)
+        {
+            return AvatarOutcome.Kept;
+        }
+
+        var changed = await db.Users
+            .Where(u => u.Id == userId && u.Image == current)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.Image, reference), cancellationToken);
+        if (changed == 0)
+        {
+            files.Delete(reference);
+            return AvatarOutcome.Kept;
+        }
+
+        await files.DeleteIfUnusedAsync(db, current, cancellationToken);
+        return AvatarOutcome.Updated;
+    }
+
+    private static async Task<byte[]?> FetchAsync(IServiceProvider services, SignInEvent signIn, AvatarSettings settings, string? picture, CancellationToken cancellationToken)
+    {
+        var directory = services.GetRequiredService<LdapDirectory>();
+        if (signIn.Method == PasswordSignIn.LdapMethod)
+        {
+            return await DirectoryPhotoAsync(directory, signIn.User.Username, signIn.User.Email, cancellationToken);
+        }
+
+        if (!signIn.Method.StartsWith(OidcMethodPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var http = services.GetRequiredService<AvatarHttp>();
+        byte[]? photo = null;
+        if (signIn.ProviderTokens.TryGetValue("graph", out var accessToken) && !string.IsNullOrEmpty(accessToken))
+        {
+            photo = await http.GetGraphPhotoAsync(accessToken, cancellationToken);
+        }
+
+        if (photo is null && !string.IsNullOrWhiteSpace(picture))
+        {
+            var providerHost = await ProviderHostAsync(services.GetRequiredService<SettingsStore>(), signIn.Method[OidcMethodPrefix.Length..], cancellationToken);
+            photo = await http.DownloadPictureAsync(picture, providerHost, cancellationToken);
+        }
+
+        if (photo is null && settings.FromDirectory)
+        {
+            photo = await DirectoryPhotoAsync(directory, signIn.User.Username, signIn.User.Email, cancellationToken);
+        }
+
+        return photo;
+    }
+
+    /// <summary>The directory photo found by user name, else by email. Null when there's none or it isn't a usable image.</summary>
+    private static async Task<byte[]?> DirectoryPhotoAsync(LdapDirectory directory, string username, string? email, CancellationToken cancellationToken)
+    {
+        var photo = await directory.GetPhotoAsync(username, cancellationToken);
+        if (photo is null && !string.IsNullOrWhiteSpace(email) && !email.EndsWith("@placeholder.eml", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(email, username, StringComparison.OrdinalIgnoreCase))
+        {
+            photo = await directory.GetPhotoAsync(email, cancellationToken);
+        }
+
+        return photo is not null && AvatarFiles.Sniff(photo) is not null ? photo : null;
+    }
+
+    /// <summary>The host of the provider's discovery URL: a picture there may be on a private address (an identity provider on the LAN).</summary>
+    private static async Task<string?> ProviderHostAsync(SettingsStore store, string providerId, CancellationToken cancellationToken)
+    {
+        var config = await OidcConfig.LoadAsync(store, cancellationToken);
+        return OidcPresets.Find(providerId) is { } preset &&
+               Uri.TryCreate(preset.DiscoveryUrlFor(config.GetProvider(preset.Id)), UriKind.Absolute, out var discovery)
+            ? discovery.IdnHost
+            : null;
+    }
+
+    [LoggerMessage(EventId = 710, Level = LogLevel.Information, Message = "Profile picture for user {UserId} after a {Method} sign-in: {Outcome}")]
+    private static partial void LogSynced(ILogger logger, int userId, string method, AvatarOutcome outcome);
+
+    [LoggerMessage(EventId = 711, Level = LogLevel.Warning, Message = "Profile picture for user {UserId} took too long to fetch; skipped")]
+    private static partial void LogTimedOut(ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 712, Level = LogLevel.Information, Message = "Directory photo refresh: {Users} users checked, {Updated} pictures updated")]
+    private static partial void LogRefreshed(ILogger logger, int users, int updated);
+}

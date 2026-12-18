@@ -1,0 +1,284 @@
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Users.Avatars;
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Avatars;
+
+/// <summary>HomePort with a fake directory and a stub for outgoing picture downloads, shared by one test class.</summary>
+public sealed class AvatarFixture : IDisposable
+{
+    public static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+    public static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 5, 6, 7, 8];
+    public static readonly byte[] OtherJpeg = [0xFF, 0xD8, 0xFF, 0xE0, 9, 9, 9, 9];
+
+    public AvatarFixture()
+    {
+        Factory = new HomePortFactory
+        {
+            ConfigureServices = services =>
+            {
+                services.AddSingleton<LdapGateway>(Ldap);
+                services.AddHttpClient<AvatarHttp>().ConfigurePrimaryHttpMessageHandler(() => Http);
+            },
+        };
+    }
+
+    public HomePortFactory Factory { get; }
+
+    internal FakeLdapGateway Ldap { get; } = new();
+
+    internal StubHttpHandler Http { get; } = new();
+
+    public async Task<User> AddUserAsync(string username, string? image = null, string? email = null, string? password = null)
+    {
+        User user = null!;
+        await Factory.UpdateAsync(async db =>
+        {
+            user = new User { Username = username, Email = email, Image = image, Created = DateTime.UtcNow };
+            if (password is not null)
+            {
+                user.PasswordHash = LocalPasswords.Hash(user, password);
+            }
+
+            db.Users.Add(user);
+            await db.SaveChangesAsync();
+        });
+        return user;
+    }
+
+    public async Task<string?> ImageOfAsync(int userId) =>
+        await WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.Where(u => u.Id == userId).Select(u => u.Image).FirstAsync());
+
+    public async Task SaveAsync<T>(string section, T value)
+        where T : class =>
+        await WithScopeAsync(async s =>
+        {
+            await s.GetRequiredService<SettingsStore>().SaveAsync(section, value);
+            return true;
+        });
+
+    public async Task<T> WithScopeAsync<T>(Func<IServiceProvider, Task<T>> work)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        return await work(scope.ServiceProvider);
+    }
+
+    /// <summary>Runs the avatar hook as a sign-in with <paramref name="method"/> would.</summary>
+    public Task SignedInAsync(User user, string method, Dictionary<string, string>? tokens = null) =>
+        WithScopeAsync(async s =>
+        {
+            var http = new DefaultHttpContext { RequestServices = s };
+            await s.GetRequiredService<AvatarSync>().OnSignedInAsync(new SignInEvent(http, user, method, null, tokens ?? []), TestContext.Current.CancellationToken);
+            return true;
+        });
+
+    public string FileFor(string? reference) => Path.Combine(Factory.DataPath, "images", "avatars", AvatarFiles.FileOf(reference)!);
+
+    public void Dispose()
+    {
+        Factory.Dispose();
+        Http.Dispose();
+    }
+}
+
+public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifetime
+{
+    private readonly AvatarFixture _fixture;
+
+    public AvatarSyncTests(AvatarFixture fixture) => _fixture = fixture;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    public async ValueTask InitializeAsync()
+    {
+        await _fixture.SaveAsync(AvatarSettings.Section, new AvatarSettings());
+        await _fixture.SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Mode = LdapSettings.Both, Hosts = ["ldaps://dc.corp.test"], BaseDn = "DC=corp,DC=test", UserSuffix = "@corp.test" });
+        await _fixture.SaveAsync(OidcProviderSettings.SectionFor("authentik"), new OidcProviderSettings { Enabled = true, DiscoveryUrl = "https://auth.corp.test/application/o/homeport/.well-known/openid-configuration" });
+        _fixture.Http.Respond = _ => new HttpResponseMessage(HttpStatusCode.NotFound);
+        _fixture.Http.Requests.Clear();
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    [Fact]
+    public async Task A_directory_sign_in_stores_the_directory_photo()
+    {
+        await _fixture.SaveAsync(SigninSettings.Section, new SigninSettings());
+        _fixture.Ldap.Accounts["photo.person@corp.test"] = "Dir-pass-1";
+        _fixture.Ldap.People["photo.person"] = new LdapPerson("photo.person@corp.test", "Photo Person", AvatarFixture.Jpeg);
+
+        using var response = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "photo.person"), ("password", "Dir-pass-1"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var image = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Users.Where(u => u.Username == "photo.person").Select(u => u.Image).FirstAsync(Cancel));
+        Assert.Matches("^images/avatars/[0-9a-f]{32}\\.jpg\\?v=[0-9a-f]{8}$", image);
+        Assert.Equal(AvatarFixture.Jpeg, await File.ReadAllBytesAsync(_fixture.FileFor(image), Cancel));
+    }
+
+    [Fact]
+    public async Task Entra_sign_ins_use_the_graph_photo()
+    {
+        var user = await _fixture.AddUserAsync("entra.person");
+        _fixture.Http.Respond = _ => AvatarHttpTests.Image(AvatarFixture.Png);
+
+        await _fixture.SignedInAsync(user, "oidc:entra", new() { ["graph"] = "synthetic-access-token" });
+
+        var request = Assert.Single(_fixture.Http.Requests);
+        Assert.Equal(AvatarHttp.GraphPhotoUrl, request.Uri.OriginalString);
+        Assert.Equal("Bearer synthetic-access-token", request.Authorization);
+        var image = await _fixture.ImageOfAsync(user.Id);
+        Assert.EndsWith(".png?v=" + AvatarFiles.Version(AvatarFixture.Png), image, StringComparison.Ordinal);
+        Assert.DoesNotContain(_fixture.Factory.Logs.Entries, e => e.Message.Contains("synthetic-access-token", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Other_providers_use_the_picture_claim()
+    {
+        var user = await _fixture.AddUserAsync("claim.person");
+        _fixture.Http.Respond = request => request.RequestUri!.Host == "pictures.example.test" ? AvatarHttpTests.Image(AvatarFixture.Jpeg) : new HttpResponseMessage(HttpStatusCode.NotFound);
+
+        await _fixture.SignedInAsync(user, "oidc:authentik", new() { ["picture"] = "https://pictures.example.test/claim.person.jpg" });
+
+        Assert.Equal(AvatarFixture.Jpeg, await File.ReadAllBytesAsync(_fixture.FileFor(await _fixture.ImageOfAsync(user.Id)), Cancel));
+    }
+
+    [Fact]
+    public async Task Without_a_provider_picture_the_directory_photo_is_used_only_when_allowed()
+    {
+        var allowed = await _fixture.AddUserAsync("fallback.on", email: "fallback.on@corp.test");
+        var refused = await _fixture.AddUserAsync("fallback.off");
+        _fixture.Ldap.People["fallback.on@corp.test"] = new LdapPerson(null, null, AvatarFixture.Png);
+        _fixture.Ldap.People["fallback.off"] = new LdapPerson(null, null, AvatarFixture.Png);
+
+        await _fixture.SignedInAsync(allowed, "oidc:entra", new() { ["graph"] = "synthetic-access-token" });
+        await _fixture.SaveAsync(AvatarSettings.Section, new AvatarSettings { FromDirectory = false });
+        await _fixture.SignedInAsync(refused, "oidc:entra", new() { ["graph"] = "synthetic-access-token" });
+
+        Assert.NotNull(await _fixture.ImageOfAsync(allowed.Id));
+        Assert.Null(await _fixture.ImageOfAsync(refused.Id));
+    }
+
+    [Fact]
+    public async Task Nothing_is_synced_while_sync_is_off_or_for_local_sign_ins()
+    {
+        var user = await _fixture.AddUserAsync("sync.off");
+        _fixture.Ldap.People["sync.off"] = new LdapPerson(null, null, AvatarFixture.Png);
+        _fixture.Http.Respond = _ => AvatarHttpTests.Image(AvatarFixture.Png);
+
+        await _fixture.SignedInAsync(user, PasswordSignIn.LocalMethod);
+        await _fixture.SaveAsync(AvatarSettings.Section, new AvatarSettings { Sync = false });
+        await _fixture.SignedInAsync(user, "oidc:entra", new() { ["graph"] = "synthetic-access-token" });
+        await _fixture.SignedInAsync(user, PasswordSignIn.LdapMethod);
+
+        Assert.Null(await _fixture.ImageOfAsync(user.Id));
+        Assert.Empty(_fixture.Http.Requests);
+    }
+
+    [Fact]
+    public async Task Hand_picked_pictures_stay_unless_overwriting_is_on()
+    {
+        const string own = "https://example.test/my-own.png";
+        var user = await _fixture.AddUserAsync("hand.picked", image: own);
+        _fixture.Ldap.People["hand.picked"] = new LdapPerson(null, null, AvatarFixture.Png);
+
+        await _fixture.SignedInAsync(user, PasswordSignIn.LdapMethod);
+        Assert.Equal(own, await _fixture.ImageOfAsync(user.Id));
+
+        await _fixture.SaveAsync(AvatarSettings.Section, new AvatarSettings { Overwrite = true });
+        await _fixture.SignedInAsync(user, PasswordSignIn.LdapMethod);
+        Assert.True(AvatarFiles.IsSynced(await _fixture.ImageOfAsync(user.Id)));
+    }
+
+    [Fact]
+    public async Task Gravatar_group_and_provider_pictures_are_replaced()
+    {
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            (await db.Groups.FirstAsync(g => g.Id == GroupLevels.User, Cancel)).Image = "https://cdn.example.test/default-user.png";
+            await db.SaveChangesAsync(Cancel);
+        });
+        var gravatar = await _fixture.AddUserAsync("gravatar.person", image: "https://www.gravatar.com/avatar/abc?s=100&d=mm");
+        var group = await _fixture.AddUserAsync("group.person", image: "https://cdn.example.test/default-user.png");
+        var claim = await _fixture.AddUserAsync("claim.url", image: "https://pictures.example.test/claim.url.png");
+        foreach (var name in new[] { "gravatar.person", "group.person" })
+        {
+            _fixture.Ldap.People[name] = new LdapPerson(null, null, AvatarFixture.Png);
+        }
+
+        _fixture.Http.Respond = _ => AvatarHttpTests.Image(AvatarFixture.Png);
+
+        await _fixture.SignedInAsync(gravatar, PasswordSignIn.LdapMethod);
+        await _fixture.SignedInAsync(group, PasswordSignIn.LdapMethod);
+        await _fixture.SignedInAsync(claim, "oidc:authentik", new() { ["picture"] = "https://pictures.example.test/claim.url.png" });
+
+        Assert.True(AvatarFiles.IsSynced(await _fixture.ImageOfAsync(gravatar.Id)));
+        Assert.True(AvatarFiles.IsSynced(await _fixture.ImageOfAsync(group.Id)));
+        Assert.True(AvatarFiles.IsSynced(await _fixture.ImageOfAsync(claim.Id)));
+    }
+
+    [Fact]
+    public async Task A_new_synced_picture_replaces_the_old_file_and_the_same_one_changes_nothing()
+    {
+        var user = await _fixture.AddUserAsync("resync.person");
+        _fixture.Ldap.People["resync.person"] = new LdapPerson(null, null, AvatarFixture.Jpeg);
+        await _fixture.SignedInAsync(user, PasswordSignIn.LdapMethod);
+        var first = await _fixture.ImageOfAsync(user.Id);
+
+        await _fixture.SignedInAsync(user, PasswordSignIn.LdapMethod);
+        Assert.Equal(first, await _fixture.ImageOfAsync(user.Id));
+
+        _fixture.Ldap.People["resync.person"] = new LdapPerson(null, null, AvatarFixture.OtherJpeg);
+        await _fixture.SignedInAsync(user, PasswordSignIn.LdapMethod);
+        var second = await _fixture.ImageOfAsync(user.Id);
+
+        Assert.NotEqual(first, second);
+        Assert.False(File.Exists(_fixture.FileFor(first)));
+        Assert.Equal(AvatarFixture.OtherJpeg, await File.ReadAllBytesAsync(_fixture.FileFor(second), Cancel));
+    }
+
+    [Fact]
+    public async Task A_directory_photo_that_is_not_an_image_is_ignored()
+    {
+        var user = await _fixture.AddUserAsync("bad.photo");
+        _fixture.Ldap.People["bad.photo"] = new LdapPerson(null, null, "not a picture"u8.ToArray());
+
+        await _fixture.SignedInAsync(user, PasswordSignIn.LdapMethod);
+
+        Assert.Null(await _fixture.ImageOfAsync(user.Id));
+    }
+
+    [Fact]
+    public async Task The_scheduled_refresh_reads_every_enabled_users_directory_photo()
+    {
+        var withPhoto = await _fixture.AddUserAsync("refresh.one");
+        var withoutPhoto = await _fixture.AddUserAsync("refresh.none");
+        var disabled = await _fixture.AddUserAsync("refresh.disabled");
+        await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Id == disabled.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.Disabled, true), Cancel));
+        _fixture.Ldap.People["refresh.one"] = new LdapPerson(null, null, AvatarFixture.Png);
+        _fixture.Ldap.People["refresh.disabled"] = new LdapPerson(null, null, AvatarFixture.Png);
+
+        var updated = await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel));
+
+        Assert.True(updated >= 1);
+        Assert.True(AvatarFiles.IsSynced(await _fixture.ImageOfAsync(withPhoto.Id)));
+        Assert.Null(await _fixture.ImageOfAsync(withoutPhoto.Id));
+        Assert.Null(await _fixture.ImageOfAsync(disabled.Id));
+        Assert.Contains(_fixture.Ldap.Binds, b => b.Lookup is { IncludePhoto: true, LoginName: "refresh.one" });
+    }
+
+    [Fact]
+    public async Task The_scheduled_refresh_does_nothing_without_a_directory()
+    {
+        await _fixture.SaveAsync(LdapSettings.Section, new LdapSettings());
+        var user = await _fixture.AddUserAsync("refresh.nodirectory");
+        _fixture.Ldap.People["refresh.nodirectory"] = new LdapPerson(null, null, AvatarFixture.Png);
+
+        Assert.Equal(0, await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel)));
+        Assert.Null(await _fixture.ImageOfAsync(user.Id));
+    }
+}

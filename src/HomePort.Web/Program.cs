@@ -6,6 +6,7 @@ using HomePort.Web.Components;
 using HomePort.Web.Hosting;
 using HomePort.Web.Import;
 using HomePort.Web.Tabs;
+using HomePort.Web.Users.Avatars;
 
 // The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
 if (args is ["--healthcheck", ..])
@@ -26,6 +27,7 @@ builder.AddHomePortData(options.ResolvedDataPath);
 builder.AddHomePortAuth(options);
 builder.AddHomePortSignin();
 builder.AddHomePortOidc();
+builder.AddHomePortAvatars();
 builder.AddHomePortUi();
 
 var app = builder.Build();
@@ -43,6 +45,7 @@ app.MapOidcEndpoints();
 app.MapSignOutEndpoints();
 app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();
+app.MapAvatarEndpoints();
 app.MapHomePortUi();
 
 await app.RunAsync();

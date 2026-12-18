@@ -195,16 +195,26 @@ internal sealed class PortalMenu
     private static bool IsAdminPath(string? url) =>
         url?.Trim() is { } path && (path.Equals("/admin", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/admin/", StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>The avatar's URL: an absolute or site-relative URL as stored, or an imported file (<c>images/avatars/&lt;file&gt;</c> or <c>images/tabs/&lt;file&gt;</c>).</summary>
+    /// <summary>
+    /// The avatar's URL: an absolute or site-relative URL as stored, or a file in the data folder
+    /// (<c>images/avatars/&lt;file&gt;</c> or <c>images/tabs/&lt;file&gt;</c>), keeping a <c>?v=</c> cache buster.
+    /// </summary>
     internal static string? AvatarUrl(string? image)
     {
         image = image?.Trim();
-        // Imported files: avatars, and avatars that pointed at an uploaded tab image.
+        // Synced, uploaded and imported avatars, and avatars that pointed at an uploaded tab image.
         foreach (var (stored, route) in new[] { ("images/avatars/", TabIcons.AvatarPath), ("images/tabs/", TabIcons.UploadPath) })
         {
-            if (image is not null && image.StartsWith(stored, StringComparison.Ordinal) && TabIcons.IsUploadFileName(image[stored.Length..]))
+            if (image is not null && image.StartsWith(stored, StringComparison.Ordinal))
             {
-                return route + image[stored.Length..];
+                var rest = image[stored.Length..];
+                var query = rest.IndexOf('?', StringComparison.Ordinal);
+                var file = query < 0 ? rest : rest[..query];
+                var version = query < 0 ? string.Empty : rest[query..];
+                if (TabIcons.IsUploadFileName(file))
+                {
+                    return route + file + (version.Length is > 3 and <= 67 && version.StartsWith("?v=", StringComparison.Ordinal) && version[3..].All(char.IsAsciiLetterOrDigit) ? version : string.Empty);
+                }
             }
         }
 
