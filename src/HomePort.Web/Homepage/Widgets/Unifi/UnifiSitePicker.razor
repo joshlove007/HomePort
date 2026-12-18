@@ -1,7 +1,7 @@
 @using HomePort.Integrations.UniFi
 @* The sites "Find sites" listed: each item's value is the site's short name (what the settings store), its label the
    description people know it by. *@
-<MudSelect T="string" Label="Site" Value="Value" ValueChanged="ValueChanged" Class="flex-grow-1" HelperText="Classic controllers only">
+<MudSelect T="string" Label="Site" Value="@Value" ValueChanged="@ValueChanged" Class="flex-grow-1" HelperText="Classic controllers only">
     @foreach (var site in Sites)
     {
         <MudSelectItem T="string" Value="@site.Name">@(site.Description.Length > 0 ? $"{site.Description} ({site.Name})" : site.Name)</MudSelectItem>
