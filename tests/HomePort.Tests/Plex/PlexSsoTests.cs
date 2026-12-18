@@ -255,8 +255,12 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
             Assert.DoesNotContain(SigninFixture.SetCookies(stillSignedIn), c => c.StartsWith("mpt=", StringComparison.Ordinal));
 
             await Factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
+            // Authorization refuses this page for a revoked session; the cookie is still deleted on the way out.
+            using var refused = await revoked.Client.GetAsync(new Uri("/account/security", UriKind.Relative), Ct);
+            Assert.Equal(HttpStatusCode.Redirect, refused.StatusCode);
+            Assert.Contains(SigninFixture.SetCookies(refused), IsMptDeletion);
             using var afterRevoke = await revoked.Client.GetAsync(new Uri("/", UriKind.Relative), Ct);
-            Assert.Contains(SigninFixture.SetCookies(afterRevoke), IsMptDeletion);
+            Assert.DoesNotContain(SigninFixture.SetCookies(afterRevoke), c => c.StartsWith("mpt=", StringComparison.Ordinal));
         }
 
         using var turnedOff = await LoginAsync("plex-revoked");
@@ -277,7 +281,13 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
         Assert.DoesNotContain("data-plex-sso", anonymousPage, StringComparison.Ordinal);
 
         using var client = await Factory.SignedInClientAsync(await Factory.AddUserAsync("plex-flagged", GroupLevels.User));
-        Assert.Contains("data-plex-sso=\"1\"", await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct), StringComparison.Ordinal);
+        var page = await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+        // The bridge script carries the flag and comes before the portal markup (and so before any tab iframe).
+        var bridge = PlexBridgeScript().Match(page);
+        Assert.True(bridge.Success);
+        Assert.True(bridge.Index < page.IndexOf("class=\"hp-portal\"", StringComparison.Ordinal));
+        Assert.True(bridge.Index < page.IndexOf("<main", StringComparison.Ordinal));
+        Assert.True(bridge.Index < page.IndexOf("js/portal", StringComparison.Ordinal));
 
         await EnableAsync(false);
         Assert.DoesNotContain("data-plex-sso", await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct), StringComparison.Ordinal);
@@ -498,6 +508,9 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
                     : AdminError.NotAuthorized,
                 Ct);
         });
+
+    [GeneratedRegex("<script src=\"[^\"]*js/plex-sso[^\"]*\\.js\" data-plex-sso=\"1\"></script>")]
+    private static partial Regex PlexBridgeScript();
 
     [GeneratedRegex("name=\"__RequestVerificationToken\" value=\"([^\"]+)\"")]
     private static partial Regex AntiforgeryToken();

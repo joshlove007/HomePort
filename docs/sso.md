@@ -46,8 +46,10 @@ token never carries over), and on the next request after the session ends any ot
 locked or disabled) or once Plex SSO is turned off.
 
 Portal pages for a signed-in person, while Plex SSO is on, copy `mpt` into `localStorage.myPlexAccessToken`
-(`wwwroot/js/plex-sso.js`, enabled by the layout's `data-plex-sso` flag), the value Plex Web reads. Otherwise the script
-removes that copy again. It only removes a value it wrote, so a Plex Web sign-in made on its own stays.
+(`wwwroot/js/plex-sso.js`, enabled by the `data-plex-sso` flag on its script tag), the value Plex Web reads. The layout
+loads that script as a blocking script before the portal markup, so the token is in place before any tab iframe starts
+loading. Otherwise the script removes its copy again, but only while `myPlexAccessToken` still holds the exact token it
+wrote, so a Plex Web sign-in made on its own since then stays.
 
 ### The limitation, honestly
 
