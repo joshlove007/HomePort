@@ -145,6 +145,11 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   behind it (visibility, URL variables, icon references) live in `Tabs/`. `wwwroot/js/portal.js` switches panes
   without reloading iframes and stores the light/dark choice in the `homeport_theme` cookie. Tab icons are image URLs,
   uploads in `<DataPath>/images/tabs` (served at `/images/tabs/<file>`) or dashboard-icons names such as `plex`.
+- Profile pictures (`Users/Avatars/`) are files in `<DataPath>/images/avatars`, served at `/images/avatars/<file>` to
+  signed-in users; `users.Image` reads `images/avatars/<file>?v=<version>`. A signed-in hook copies them from the
+  directory, Microsoft Graph or the OIDC `picture` claim (HTTPS only, 5 MiB, sniffed, no loopback/link-local, private
+  addresses only on the provider's own host). People upload their own on `/account/picture` (those files start with
+  `upload-`, which is how sync tells them apart); admins set the rules on `/admin/avatars`.
 
 ### Organizr-compatible routes
 
