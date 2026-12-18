@@ -58,6 +58,10 @@ public sealed class AuditTests
     [InlineData("password='my pass phrase'.", "pass phrase")]
     [InlineData("[token=\"x y z\"]", "y z")]
     [InlineData("{\"detail\":\"password='a b c'\"}", "b c")]
+    [InlineData("password=\"correct horse battery", "horse")]
+    [InlineData("password=\"correct horse battery", "battery")]
+    [InlineData("{\"password\":\"first\\\" horse battery\"}", "horse")]
+    [InlineData("{\"password\":\"first\\\" horse battery\"}", "battery")]
     public void Secret_looking_values_are_masked(string value, string secret)
     {
         var redacted = AuditRedaction.Redact(value);
@@ -130,6 +134,40 @@ public sealed class AuditTests
 
         Assert.Equal(4, total);
         Assert.Equal([9, 9, 3, 3], rows.Select(a => a.UserId));
+    }
+
+    [Fact]
+    public async Task The_user_filter_looks_entries_up_by_index()
+    {
+        using var factory = new HomePortFactory();
+        await factory.AddUserAsync("bob", GroupLevels.User);
+
+        foreach (var name in new[] { "BOB", "nobody" })
+        {
+            var plan = await factory.QueryAsync(db => PlanAsync(db, AuditFilter.Create(null, null, name, null, AuditResult.Any)));
+
+            Assert.DoesNotContain(plan, step => step.StartsWith("SCAN AuditLog", StringComparison.Ordinal));
+            Assert.Contains(plan, step => step.Contains("IX_AuditLog_Username_Time", StringComparison.Ordinal));
+            if (name == "BOB")
+            {
+                Assert.Contains(plan, step => step.Contains("IX_AuditLog_UserId_Time", StringComparison.Ordinal));
+            }
+        }
+    }
+
+    private static async Task<List<string>> PlanAsync(HomePortDb db, AuditFilter filter)
+    {
+        await using var command = (await filter.ApplyAsync(db, Cancel)).CreateDbCommand();
+        command.CommandText = "EXPLAIN QUERY PLAN " + command.CommandText;
+        await db.Database.OpenConnectionAsync(Cancel);
+        var steps = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync(Cancel);
+        while (await reader.ReadAsync(Cancel))
+        {
+            steps.Add(reader.GetString(3));
+        }
+
+        return steps;
     }
 
     [Fact]

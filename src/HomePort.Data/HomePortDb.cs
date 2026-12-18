@@ -90,8 +90,11 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         modelBuilder.Entity<AuditEntry>(audit =>
         {
             audit.HasIndex(a => a.Time);
-            // The audit page filters by user or action, newest first.
+            // The audit page filters by user or action, newest first. The recorded name compares without regard to
+            // ASCII case, like Users.Username, so that filter can use its index too.
             audit.HasIndex(a => new { a.UserId, a.Time });
+            audit.Property(a => a.Username).UseCollation("NOCASE");
+            audit.HasIndex(a => new { a.Username, a.Time });
             audit.HasIndex(a => new { a.Action, a.Time });
         });
 
