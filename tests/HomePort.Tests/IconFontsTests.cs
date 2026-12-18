@@ -166,6 +166,21 @@ public sealed class IconFontsTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Admin_lists_show_icon_font_glyphs()
+    {
+        await _factory.UpdateAsync(db =>
+        {
+            db.Categories.Add(new Category { Name = "Glyph Category", CategoryId = 4711, Image = "materialize::mdi mdi-speedometer" });
+            return db.SaveChangesAsync(Ct);
+        });
+        using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("glyph-co-admin", GroupLevels.CoAdmin));
+
+        var html = await coAdmin.GetStringAsync(new Uri("/admin/categories", UriKind.Relative), Ct);
+
+        Assert.Contains("<span class=\"hp-icon hp-glyph hp-glyph-mdi\" aria-hidden=\"true\">&#xF04C5;</span>", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Every_font_the_stylesheet_names_is_bundled()
     {
         var web = Path.Combine(RepositoryRoot(), "src", "HomePort.Web", "wwwroot");
