@@ -250,6 +250,36 @@ public sealed class ParityComparerTests
     }
 
     [Fact]
+    public void An_ignored_path_may_be_missing_from_either_side()
+    {
+        var withApi = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"Bookmark":{"api":"api/v2/plugins/bookmark/settings","enabled":false}}}}""");
+        var withoutApi = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"Bookmark":{"enabled":false}}}}""");
+        var rules = new ParityRules { Divergences = [KnownDivergences.LaterPlugins] };
+
+        Assert.Equal(["$.response.data.Bookmark.api: missing in HomePort"], ParityComparer.Compare(withApi, withoutApi, ParityRules.Default));
+        Assert.Empty(ParityComparer.Compare(withApi, withoutApi, rules));
+        Assert.Empty(ParityComparer.Compare(withoutApi, withApi, rules));
+        // Only that path: a sibling is still compared.
+        var withoutEnabled = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"Bookmark":{"api":false}}}}""");
+        Assert.Equal(["$.response.data.Bookmark.enabled: missing in HomePort"], ParityComparer.Compare(withApi, withoutEnabled, rules));
+    }
+
+    [Fact]
+    public void A_config_read_counts_only_when_it_succeeded()
+    {
+        Assert.True(ConfigSwitch.ReadsBack(Snapshot(200, """{"response":{"result":"success","message":null,"data":true}}"""), true));
+        Assert.True(ConfigSwitch.ReadsBack(Snapshot(200, """{"response":{"result":"success","message":null,"data":null}}"""), false));
+        Assert.True(ConfigSwitch.ReadsBack(Snapshot(200, """{"response":{"result":"success","message":null,"data":""}}"""), false));
+        Assert.False(ConfigSwitch.ReadsBack(Snapshot(200, """{"response":{"result":"success","message":null,"data":true}}"""), false));
+
+        // A refused or broken read has no data either; it must never pass for a switched-off flag.
+        Assert.False(ConfigSwitch.ReadsBack(Snapshot(401, """{"response":{"result":"error","message":"Not Authorized","data":null}}"""), false));
+        Assert.False(ConfigSwitch.ReadsBack(Snapshot(500, null), false));
+        Assert.False(ConfigSwitch.ReadsBack(Snapshot(200, null), false));
+        Assert.False(ConfigSwitch.ReadsBack(Snapshot(200, """{"error":"nope"}"""), false));
+    }
+
+    [Fact]
     public void Missing_cookie_path_is_the_request_directory_not_root()
     {
         Assert.Equal("/api/v2", SetCookie.Parse("a=1", "/api/v2/login").Path);
