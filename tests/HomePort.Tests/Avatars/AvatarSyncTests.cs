@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth;
@@ -5,6 +7,7 @@ using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Users.Avatars;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Avatars;
@@ -24,6 +27,7 @@ public sealed class AvatarFixture : IDisposable
             {
                 services.AddSingleton<LdapGateway>(Ldap);
                 services.AddHttpClient<AvatarHttp>().ConfigurePrimaryHttpMessageHandler(() => Http);
+                services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Commands));
                 // Tests run the refresh and the orphan sweep themselves; the hosted one would sweep files they set up.
                 foreach (var hosted in services.Where(s => s.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService) && s.ImplementationType == typeof(AvatarRefreshService)).ToList())
                 {
@@ -38,6 +42,9 @@ public sealed class AvatarFixture : IDisposable
     internal FakeLdapGateway Ldap { get; } = new();
 
     internal StubHttpHandler Http { get; } = new();
+
+    /// <summary>The SQL the app runs, for tests that count queries.</summary>
+    internal CommandRecorder Commands { get; } = new();
 
     /// <summary>A user; <paramref name="trusted"/> as if the directory, an import or an admin set the name and email.</summary>
     public async Task<User> AddUserAsync(string username, string? image = null, string? email = null, string? password = null, bool trusted = true)
@@ -111,6 +118,21 @@ public sealed class AvatarFixture : IDisposable
     {
         Factory.Dispose();
         Http.Dispose();
+    }
+}
+
+/// <summary>Remembers the text of every command a database context runs.</summary>
+internal sealed class CommandRecorder : DbCommandInterceptor
+{
+    private readonly ConcurrentQueue<string> _texts = new();
+
+    public IReadOnlyCollection<string> Texts => _texts;
+
+    public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        _texts.Enqueue(command.CommandText);
+        return ValueTask.FromResult(result);
     }
 }
 
@@ -486,6 +508,29 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
         Assert.Null(await _fixture.ImageOfAsync(first.Id));
         Assert.Null(await _fixture.ImageOfAsync(second.Id));
         Assert.Contains(_fixture.Factory.Logs.Entries, e => e.Message.Contains("directory settings changed while it ran", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Group_images_are_read_once_per_refresh_and_only_when_the_rules_need_them()
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            await _fixture.AddUserAsync($"picked.{i}", image: $"https://example.test/picked-{i}.png");
+        }
+
+        var fresh = await _fixture.AddUserAsync("no.picture.yet");
+        _fixture.Ldap.People["no.picture.yet"] = new LdapPerson(null, null, AvatarFixture.Png);
+        int GroupReads() => _fixture.Commands.Texts.Count(t => t.TrimStart().StartsWith("SELECT \"g\".\"Image\"", StringComparison.Ordinal) && t.Contains("FROM \"Groups\"", StringComparison.Ordinal));
+
+        var before = GroupReads();
+        await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel));
+        Assert.Equal(before + 1, GroupReads());
+
+        await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Id == fresh.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.Image, (string?)null), Cancel));
+        before = GroupReads();
+        await _fixture.SignedInAsync(fresh, PasswordSignIn.LdapMethod);
+        Assert.True(AvatarFiles.IsSynced(await _fixture.ImageOfAsync(fresh.Id)));
+        Assert.Equal(before, GroupReads());
     }
 
     [Fact]

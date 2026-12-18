@@ -111,12 +111,14 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
                 .ToListAsync(cancellationToken))
             .GroupBy(l => l.UserId)
             .ToDictionary(g => g.Key, g => g.First().Subject);
+        // One read of the group images for the whole run (they only matter while overwriting is off).
+        IReadOnlyList<string?> groupImages = settings.Overwrite ? [] : await GroupImagesAsync(db, cancellationToken);
 
         var updated = 0;
         foreach (var user in users)
         {
             var names = LookupNames(linkedNames.GetValueOrDefault(user.Id), user.IdentifiersTrusted, user.Username, user.Email);
-            if (names.Count == 0 || (!settings.Overwrite && !await IsReplaceableAsync(db, user.Id, null, cancellationToken)))
+            if (names.Count == 0 || (!settings.Overwrite && !await IsReplaceableAsync(db, user.Id, null, cancellationToken, groupImages)))
             {
                 continue;
             }
@@ -135,7 +137,7 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
                 return updated;
             }
 
-            if (photo is not null && await ApplyAsync(db, user.Id, photo, null, settings.Overwrite, cancellationToken) == AvatarOutcome.Updated)
+            if (photo is not null && await ApplyAsync(db, user.Id, photo, null, settings.Overwrite, cancellationToken, groupImages) == AvatarOutcome.Updated)
             {
                 updated++;
             }
@@ -147,9 +149,11 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
 
     /// <summary>
     /// Gives the user <paramref name="photo"/> as their synced picture if the overwrite rules allow it. The write only
-    /// happens if their picture is still what was checked, so a picture they upload meanwhile wins.
+    /// happens if their picture is still what was checked, so a picture they upload meanwhile wins. Pass
+    /// <paramref name="groupImages"/> when already read; otherwise they're read only if the rules need them.
     /// </summary>
-    public async Task<AvatarOutcome> ApplyAsync(HomePortDb db, int userId, byte[] photo, string? providerPicture, bool overwrite, CancellationToken cancellationToken)
+    public async Task<AvatarOutcome> ApplyAsync(
+        HomePortDb db, int userId, byte[] photo, string? providerPicture, bool overwrite, CancellationToken cancellationToken, IReadOnlyList<string?>? groupImages = null)
     {
         var row = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.Image }).FirstOrDefaultAsync(cancellationToken);
         if (row is null || AvatarFiles.Sniff(photo) is null)
@@ -163,7 +167,7 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
             return AvatarOutcome.Unchanged;
         }
 
-        if (!overwrite && !await IsReplaceableImageAsync(db, current, providerPicture, cancellationToken))
+        if (!overwrite && !await IsReplaceableImageAsync(db, current, providerPicture, groupImages, cancellationToken))
         {
             return AvatarOutcome.Kept;
         }
@@ -188,17 +192,19 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
     }
 
     /// <summary>Whether the user's current picture may be replaced without overwriting (false when there's no such user).</summary>
-    private async Task<bool> IsReplaceableAsync(HomePortDb db, int userId, string? providerPicture, CancellationToken cancellationToken)
+    private async Task<bool> IsReplaceableAsync(HomePortDb db, int userId, string? providerPicture, CancellationToken cancellationToken, IReadOnlyList<string?>? groupImages = null)
     {
         var row = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.Image }).FirstOrDefaultAsync(cancellationToken);
-        return row is not null && await IsReplaceableImageAsync(db, row.Image, providerPicture, cancellationToken);
+        return row is not null && await IsReplaceableImageAsync(db, row.Image, providerPicture, groupImages, cancellationToken);
     }
 
-    private async Task<bool> IsReplaceableImageAsync(HomePortDb db, string? current, string? providerPicture, CancellationToken cancellationToken)
-    {
-        var groupImages = await db.Groups.AsNoTracking().Select(g => g.Image).ToListAsync(cancellationToken);
-        return AvatarRules.IsReplaceable(current, providerPicture, groupImages, files.LocalFileExists);
-    }
+    // The group images are only read when the other rules don't already decide.
+    private async Task<bool> IsReplaceableImageAsync(HomePortDb db, string? current, string? providerPicture, IReadOnlyList<string?>? groupImages, CancellationToken cancellationToken) =>
+        AvatarRules.IsReplaceableWhateverTheGroups(current, providerPicture, files.LocalFileExists) ||
+        AvatarRules.IsGroupImage(current, groupImages ?? await GroupImagesAsync(db, cancellationToken));
+
+    private static async Task<IReadOnlyList<string?>> GroupImagesAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        await db.Groups.AsNoTracking().Where(g => g.Image != null && g.Image != string.Empty).Select(g => g.Image).ToListAsync(cancellationToken);
 
     private static async Task<byte[]?> FetchAsync(IServiceProvider services, SignInEvent signIn, AvatarSettings settings, string? picture, CancellationToken cancellationToken)
     {
