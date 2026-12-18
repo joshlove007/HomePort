@@ -11,8 +11,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261218105303_AddAuditIndexes")]
-partial class _20261218105303_AddAuditIndexes
+[Migration("20261218100459_AddSpeedtestResults")]
+partial class _20261218100459_AddSpeedtestResults
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -48,10 +48,6 @@ partial class _20261218105303_AddAuditIndexes
                 b.HasKey("Id");
 
                 b.HasIndex("Time");
-
-                b.HasIndex("Action", "Time");
-
-                b.HasIndex("UserId", "Time");
 
                 b.ToTable("AuditLog");
             });
@@ -370,6 +366,45 @@ partial class _20261218105303_AddAuditIndexes
                 b.HasKey("Name");
 
                 b.ToTable("Settings");
+            });
+
+        modelBuilder.Entity("HomePort.Data.SpeedtestResult", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("ClientNetwork")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<double>("DownloadMbps")
+                    .HasColumnType("REAL");
+
+                b.Property<double>("JitterMs")
+                    .HasColumnType("REAL");
+
+                b.Property<double>("PingMs")
+                    .HasColumnType("REAL");
+
+                b.Property<DateTime>("Time")
+                    .HasColumnType("TEXT");
+
+                b.Property<double>("UploadMbps")
+                    .HasColumnType("REAL");
+
+                b.Property<int?>("UserId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Username")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId");
+
+                b.ToTable("SpeedtestResults");
             });
 
         modelBuilder.Entity("HomePort.Data.Tab", b =>

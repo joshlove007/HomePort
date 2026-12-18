@@ -7,6 +7,7 @@ using HomePort.Web.Components;
 using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Import;
+using HomePort.Web.Plugins.Speedtest;
 using HomePort.Web.Tabs;
 
 // The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
@@ -48,6 +49,7 @@ app.MapSignOutEndpoints();
 app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();
 app.MapAuditEndpoints();
+app.MapSpeedtestEndpoints();
 app.MapHomepageEndpoints();
 app.MapHomePortUi();
 

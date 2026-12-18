@@ -1,0 +1,165 @@
+@page "/admin/plugins/speedtest"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Speed test", Icon = Icons.Material.Filled.Speed, Group = "Plugins", Order = 70)]
+@inherits AdminPage
+@using System.Globalization
+@using HomePort.Web.Admin
+@using HomePort.Web.Components.Portal
+@using HomePort.Web.Plugins.Speedtest
+@using HomePort.Web.Tabs
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Speed test · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Speed test</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    An in-browser test of the link between someone's device and HomePort (download, upload, ping and jitter). People in
+    the chosen group and above get "Test server speed" in their account menu; the page is @SpeedtestPage.Path.
+</MudText>
+
+@if (_settings is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudPaper Outlined="true" Class="pa-4 mb-6">
+        <MudStack Spacing="3">
+            <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Turn on the speed test" />
+            <MudSelect T="int" @bind-Value="_settings.MenuGroupId" Label="Minimum group" Variant="Variant.Outlined"
+                       HelperText="Signed-in people in this group or a more privileged one can run the test.">
+                @foreach (var group in _groups)
+                {
+                    <MudSelectItem T="int" Value="group.Id">@group.Name (level @group.Id)</MudSelectItem>
+                }
+            </MudSelect>
+            <MudStack Row="true" Spacing="2">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" OnClick="SaveAsync">Save</MudButton>
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Tab" OnClick="AddTabAsync" Disabled="_hasTab">
+                    @(_hasTab ? "Speed test tab exists" : "Add a speed test tab")
+                </MudButton>
+            </MudStack>
+        </MudStack>
+    </MudPaper>
+}
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+    <MudText Typo="Typo.h6" HtmlTag="h2">Recent results</MudText>
+    <MudSpacer />
+    <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.DeleteSweep" OnClick="ClearAsync"
+               Disabled="_results is not { Count: > 0 }">Clear results</MudButton>
+</MudStack>
+<MudText Class="mud-text-secondary mb-2">
+    Everyone's newest @RecentLimit results. Each person keeps their newest @SpeedtestHistory.KeepPerUser; only the network
+    (IPv4 /24, IPv6 /48) is stored, never the full address.
+</MudText>
+<MudTable T="SpeedtestResult" Items="_results" Loading="_results is null" Hover="true" Outlined="true" Elevation="0" Dense="true">
+    <HeaderContent>
+        <MudTh>When (UTC)</MudTh>
+        <MudTh>User</MudTh>
+        <MudTh>Network</MudTh>
+        <MudTh>Download</MudTh>
+        <MudTh>Upload</MudTh>
+        <MudTh>Ping</MudTh>
+        <MudTh>Jitter</MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="When">@context.Time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)</MudTd>
+        <MudTd DataLabel="User">@context.Username</MudTd>
+        <MudTd DataLabel="Network">@context.ClientNetwork</MudTd>
+        <MudTd DataLabel="Download">@Number(context.DownloadMbps) Mbit/s</MudTd>
+        <MudTd DataLabel="Upload">@Number(context.UploadMbps) Mbit/s</MudTd>
+        <MudTd DataLabel="Ping">@Number(context.PingMs) ms</MudTd>
+        <MudTd DataLabel="Jitter">@Number(context.JitterMs) ms</MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        <MudText Class="mud-text-secondary">No results yet.</MudText>
+    </NoRecordsContent>
+</MudTable>
+
+@code {
+    private const int RecentLimit = 50;
+    private const string TabName = "Speed test";
+
+    private SpeedtestSettings? _settings;
+    private List<Group> _groups = [];
+    private List<SpeedtestResult>? _results;
+    private bool _hasTab;
+
+    private protected override async Task LoadAsync() =>
+        (_settings, _groups, _results, _hasTab) = await ReadAsync(async db => (
+            await new SettingsStore(db, Time).GetAsync<SpeedtestSettings>(SpeedtestSettings.Section),
+            await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
+            await db.SpeedtestResults.AsNoTracking().OrderByDescending(r => r.Id).Take(RecentLimit).ToListAsync(),
+            await HasTabAsync(db)));
+
+    private static Task<bool> HasTabAsync(HomePortDb db) =>
+        db.Tabs.AnyAsync(t => t.Type == TabType.Internal && t.Url == SpeedtestPage.Path);
+
+    private Task SaveAsync()
+    {
+        var settings = _settings!;
+        return ChangeAsync(async (db, caller) =>
+        {
+            if (!await db.Groups.AnyAsync(g => g.Id == settings.MenuGroupId))
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose an existing group");
+            }
+
+            // Added first: SaveAsync below writes it together with the settings.
+            AdminAudit.Add(db, caller, Time, "speedtest.settings", "Speed test: enabled, menuGroupId");
+            await new SettingsStore(db, Time).SaveAsync(SpeedtestSettings.Section, settings);
+            return null;
+        }, "Saved the speed test settings");
+    }
+
+    /// <summary>An internal tab pointing at the speed test page, visible to the chosen group.</summary>
+    private Task AddTabAsync()
+    {
+        var groupId = _settings!.MenuGroupId;
+        return ChangeAsync(async (db, caller) =>
+        {
+            if (await HasTabAsync(db))
+            {
+                return new AdminError(StatusCodes.Status409Conflict, "A speed test tab already exists");
+            }
+
+            var tab = await TabRules.NewAsync(db, CancellationToken.None);
+            tab.Name = TabName;
+            tab.Type = TabType.Internal;
+            tab.Url = SpeedtestPage.Path;
+            tab.Image = "dashboard-icons::librespeed";
+            tab.GroupId = groupId;
+            tab.Enabled = true;
+            if (await TabRules.ValidateAsync(db, tab, CancellationToken.None) is { } invalid)
+            {
+                return invalid;
+            }
+
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync();
+            AdminAudit.Add(db, caller, Time, "tab.create", AdminAudit.Describe("Tab", tab.Id, tab.Name));
+            await db.SaveChangesAsync();
+            return null;
+        }, $"Added the {TabName} tab");
+    }
+
+    private async Task ClearAsync()
+    {
+        if (!await ConfirmAsync("Clear results", "Delete every stored speed test result?", "Clear"))
+        {
+            return;
+        }
+
+        await ChangeAsync(async (db, caller) =>
+        {
+            var count = await db.SpeedtestResults.ExecuteDeleteAsync();
+            AdminAudit.Add(db, caller, Time, "speedtest.clear", $"Speed test results: {count} deleted");
+            await db.SaveChangesAsync();
+            return null;
+        }, "Cleared the speed test results");
+    }
+
+    private static string Number(double value) => value.ToString("0.0", CultureInfo.InvariantCulture);
+}

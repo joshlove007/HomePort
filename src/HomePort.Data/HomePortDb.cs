@@ -33,6 +33,8 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<AuditEntry> AuditLog => Set<AuditEntry>();
 
+    public DbSet<SpeedtestResult> SpeedtestResults => Set<SpeedtestResult>();
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         // SQLite has no time zone, so values come back as Unspecified; mark them UTC again on the way out.
@@ -92,6 +94,9 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
             audit.HasIndex(a => new { a.UserId, a.Time });
             audit.HasIndex(a => new { a.Action, a.Time });
         });
+        modelBuilder.Entity<AuditEntry>().HasIndex(a => a.Time);
+
+        modelBuilder.Entity<SpeedtestResult>().HasIndex(r => r.UserId);
     }
 
     /// <summary>The groups every install starts with, at Organizr's levels.</summary>
