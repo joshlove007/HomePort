@@ -133,6 +133,10 @@ or log it, and keep secrets out of exception messages.
   Links without a `Group` come first; groups sort by their lowest `Order`, links inside by `Order` then title. Pages
   whose route has parameters aren't listed, and links the caller's group can't open are hidden.
 - Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor.
+- The tab shell is `Components/Portal/Home.razor` (`/`, `/tab/{name}` and `/#<name>`) in `PortalLayout`; the rules
+  behind it (visibility, URL variables, icon references) live in `Tabs/`. `wwwroot/js/portal.js` switches panes
+  without reloading iframes and stores the light/dark choice in the `homeport_theme` cookie. Tab icons are image URLs,
+  uploads in `<DataPath>/images/tabs` (served at `/images/tabs/<file>`) or dashboard-icons names such as `plex`.
 
 ### Organizr-compatible routes
 
