@@ -15,6 +15,7 @@ internal static class CompatEndpoints
         api.MapAuthCompat();
         api.MapLdapTestCompat();
         api.MapOidcCompat();
+        api.MapJellyfinPluginCompat();
         api.MapTabsCompat();
         api.MapCategoriesCompat();
         api.MapUsersCompat();

@@ -1,0 +1,187 @@
+using System.Net;
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Web.Sso;
+using HomePort.Web.Sso.Jellyfin;
+using HomePort.Web.Sso.Seerr;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Sso;
+
+public sealed class SsoAdminTests : IClassFixture<SsoFixture>
+{
+    private const string PluginPath = "/api/v2/sso/jellyfin/plugin";
+    private const string PluginsJson = """[{"Name":"Other","Version":"1.0","Id":"11111111-2222-3333-4444-555555555555","Status":"Active"},{"Name":"Organizr SSO","Version":"1.2.0.0","Id":"00f007bb3e0e4c7ba3b1b7f1dd19e0c0","Status":"Active"}]""";
+
+    private readonly SsoFixture _app;
+
+    public SsoAdminTests(SsoFixture app) => _app = app;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private IServiceScopeFactory Scopes => _app.Factory.Services.GetRequiredService<IServiceScopeFactory>();
+
+    private static async Task<JsonElement> EnvelopeAsync(HttpResponseMessage response) =>
+        JsonElement.Parse(await response.Content.ReadAsStringAsync(Ct)).GetProperty("response");
+
+    private void HealthyInstall(string sessionsJson = "[]")
+    {
+        _app.Jellyfin.On("GET /Repositories", _ => FakeApp.Json("""[{"Name":"Jellyfin Stable","Url":"https://repo.jellyfin.org/manifest.json","Enabled":true}]"""));
+        _app.Jellyfin.On("POST /Repositories", _ => FakeApp.Status(HttpStatusCode.NoContent));
+        _app.Jellyfin.On("POST /Packages/Installed/Organizr%20SSO", _ => FakeApp.Status(HttpStatusCode.NoContent));
+        _app.Jellyfin.On("GET /System/Info", _ => FakeApp.Json("""{"ServerName":"Media","Version":"10.11.0","HasPendingRestart":true}"""));
+        _app.Jellyfin.On("GET /Sessions", _ => FakeApp.Json(sessionsJson));
+        _app.Jellyfin.On("POST /System/Restart", _ => FakeApp.Status(HttpStatusCode.NoContent));
+    }
+
+    [Fact]
+    public async Task Plugin_status_reports_whether_the_plugin_is_installed()
+    {
+        await _app.ResetAsync();
+        _app.Jellyfin.On("GET /Plugins", _ => FakeApp.Json(PluginsJson));
+        using var coAdmin = await _app.SignedInBrowserAsync(await _app.AddUserAsync("status-coadmin", groupId: GroupLevels.CoAdmin));
+
+        using var installed = await coAdmin.GetAsync(new Uri(PluginPath, UriKind.Relative), Ct);
+        var envelope = await EnvelopeAsync(installed);
+
+        Assert.Equal(HttpStatusCode.OK, installed.StatusCode);
+        Assert.Equal("Organizr SSO 1.2.0.0 is installed (Active)", envelope.GetProperty("message").GetString());
+        Assert.True(envelope.GetProperty("data").GetProperty("installed").GetBoolean());
+        Assert.Contains($"Token=\"{SsoFixture.ApiKey}\"", _app.Jellyfin.Single("GET /Plugins").Header("Authorization"), StringComparison.Ordinal);
+
+        _app.Jellyfin.On("GET /Plugins", _ => FakeApp.Json("[]"));
+        using var missing = await coAdmin.GetAsync(new Uri(PluginPath, UriKind.Relative), Ct);
+        Assert.False((await EnvelopeAsync(missing)).GetProperty("data").GetProperty("installed").GetBoolean());
+
+        _app.Jellyfin.On("GET /Plugins", _ => FakeApp.Status(HttpStatusCode.Unauthorized));
+        using var refused = await coAdmin.GetAsync(new Uri(PluginPath, UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.InternalServerError, refused.StatusCode);
+        Assert.Equal("Jellyfin did not accept the API key (401)", (await EnvelopeAsync(refused)).GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task Plugin_routes_need_a_co_admin_and_the_jellyfin_url_and_key()
+    {
+        await _app.ResetAsync();
+        using var user = await _app.SignedInBrowserAsync(await _app.AddUserAsync("plugin-user"));
+        using var coAdmin = await _app.SignedInBrowserAsync(await _app.AddUserAsync("plugin-coadmin", groupId: GroupLevels.CoAdmin));
+
+        using var denied = await user.GetAsync(new Uri(PluginPath, UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+
+        await _app.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().RemoveAsync(JellyfinSsoSettings.ApiKeySecret, Ct);
+            return true;
+        });
+        using var unconfigured = await coAdmin.PostAsync(new Uri(PluginPath, UriKind.Relative), null, Ct);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, unconfigured.StatusCode);
+        Assert.Equal(JellyfinPlugin.NotConfigured, (await EnvelopeAsync(unconfigured)).GetProperty("message").GetString());
+        Assert.Empty(_app.Jellyfin.Requests);
+    }
+
+    [Fact]
+    public async Task Installing_adds_the_repository_installs_and_restarts_jellyfin()
+    {
+        await _app.ResetAsync();
+        HealthyInstall();
+        using var coAdmin = await _app.SignedInBrowserAsync(await _app.AddUserAsync("install-coadmin", groupId: GroupLevels.CoAdmin));
+
+        using var response = await coAdmin.PostAsync(new Uri(PluginPath, UriKind.Relative), null, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("Organizr SSO is installed and Jellyfin is restarting.", (await EnvelopeAsync(response)).GetProperty("message").GetString());
+        using var repositories = JsonDocument.Parse(_app.Jellyfin.Single("POST /Repositories").Body!);
+        Assert.Equal(
+            ["https://repo.jellyfin.org/manifest.json", JellyfinSsoSettings.DefaultPluginRepository],
+            repositories.RootElement.EnumerateArray().Select(r => r.GetProperty("Url").GetString()));
+        var install = _app.Jellyfin.Single("POST /Packages/Installed/Organizr%20SSO");
+        Assert.Equal(
+            "?assemblyGuid=00f007bb-3e0e-4c7b-a3b1-b7f1dd19e0c0&repositoryUrl=" + Uri.EscapeDataString(JellyfinSsoSettings.DefaultPluginRepository),
+            install.Url.Query);
+        Assert.True(_app.Jellyfin.Called("POST /System/Restart"));
+    }
+
+    [Fact]
+    public async Task Installing_while_someone_watches_leaves_jellyfin_running_and_a_known_repository_alone()
+    {
+        await _app.ResetAsync();
+        HealthyInstall("""[{"NowPlayingItem":{"Name":"A film"}}]""");
+        _app.Jellyfin.On("GET /Repositories", _ => FakeApp.Json($$"""[{"Name":"Organizr SSO","Url":"{{JellyfinSsoSettings.DefaultPluginRepository.ToUpperInvariant()}}","Enabled":true}]"""));
+        using var coAdmin = await _app.SignedInBrowserAsync(await _app.AddUserAsync("watching-coadmin", groupId: GroupLevels.CoAdmin));
+
+        using var response = await coAdmin.PostAsync(new Uri(PluginPath, UriKind.Relative), null, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.False(_app.Jellyfin.Called("POST /Repositories"));
+        Assert.False(_app.Jellyfin.Called("POST /System/Restart"));
+        Assert.True(_app.Jellyfin.Called("POST /Packages/Installed/Organizr%20SSO"));
+    }
+
+    [Fact]
+    public async Task Installing_from_another_site_is_refused()
+    {
+        await _app.ResetAsync();
+        HealthyInstall();
+        using var coAdmin = await _app.SignedInBrowserAsync(await _app.AddUserAsync("csrf-coadmin", groupId: GroupLevels.CoAdmin));
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(PluginPath, UriKind.Relative));
+        request.Headers.Add("Origin", "https://evil.example");
+        request.Headers.Add("Sec-Fetch-Site", "cross-site");
+
+        using var response = await coAdmin.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(_app.Jellyfin.Requests);
+    }
+
+    [Fact]
+    public async Task Only_admins_save_the_settings_and_secrets_stay_write_only()
+    {
+        await _app.ResetAsync();
+        var coAdmin = await _app.CallerAsync(await _app.AddUserAsync("save-coadmin", groupId: GroupLevels.CoAdmin));
+        var admin = await _app.CallerAsync(await _app.AddUserAsync("save-admin", groupId: GroupLevels.Admin));
+        var submitted = new JellyfinSsoSettings { Enabled = true, Url = "https://elsewhere.example" };
+
+        Assert.Equal(SsoAdmin.AdminOnly, await SsoAdmin.SaveJellyfinAsync(Scopes, coAdmin, submitted, "stolen-key", Ct));
+        Assert.Equal(SsoFixture.JellyfinUrl, (await ReadAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section)).Url);
+        Assert.Equal(SsoFixture.ApiKey, await SecretAsync(JellyfinSsoSettings.ApiKeySecret));
+
+        Assert.NotNull(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { Url = "ftp://jellyfin" }, null, Ct));
+        Assert.NotNull(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, new JellyfinSsoSettings { PluginRepository = "http://plain.example/manifest.json" }, null, Ct));
+
+        Assert.Null(await SsoAdmin.SaveJellyfinAsync(Scopes, admin, submitted, SecretStore.Masked, Ct));
+        Assert.Equal("https://elsewhere.example", (await ReadAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section)).Url);
+        Assert.Equal(SsoFixture.ApiKey, await SecretAsync(JellyfinSsoSettings.ApiKeySecret));
+
+        Assert.Null(await SsoAdmin.SaveSeerrAsync(Scopes, admin, new SeerrSsoSettings { Url = SsoFixture.SeerrUrl, FallbackUser = "requests@example.test" }, "seerr-key", "fallback-password", Ct));
+        Assert.Equal("fallback-password", await SecretAsync(SeerrSsoSettings.FallbackPasswordSecret));
+        Assert.Null(await SsoAdmin.SaveSeerrAsync(Scopes, admin, new SeerrSsoSettings { Url = SsoFixture.SeerrUrl }, SecretStore.Masked, string.Empty, Ct));
+        Assert.Equal("seerr-key", await SecretAsync(SeerrSsoSettings.ApiKeySecret));
+        Assert.Null(await SecretAsync(SeerrSsoSettings.FallbackPasswordSecret));
+    }
+
+    [Theory]
+    [InlineData("/admin/sso/jellyfin", "Jellyfin API URL")]
+    [InlineData("/admin/sso/seerr", "Seerr URL")]
+    public async Task The_pages_render_for_co_admins_and_are_in_the_menu(string path, string text)
+    {
+        await _app.ResetAsync();
+        using var coAdmin = await _app.SignedInBrowserAsync(await _app.AddUserAsync($"page-coadmin{path.Replace('/', '-')}", groupId: GroupLevels.CoAdmin));
+        using var user = await _app.SignedInBrowserAsync(await _app.AddUserAsync($"page-user{path.Replace('/', '-')}"));
+
+        using var allowed = await coAdmin.GetAsync(new Uri(path, UriKind.Relative), Ct);
+        using var denied = await user.GetAsync(new Uri(path, UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.Contains(text, await allowed.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Contains(HomePort.Web.Components.Admin.AdminNav.Items, item => item.Href == path);
+    }
+
+    private Task<T> ReadAsync<T>(string section)
+        where T : class, new() =>
+        _app.WithScopeAsync(services => services.GetRequiredService<SettingsStore>().GetAsync<T>(section, Ct));
+
+    private Task<string?> SecretAsync(string name) =>
+        _app.WithScopeAsync(services => services.GetRequiredService<SecretStore>().GetAsync(name, Ct));
+}
