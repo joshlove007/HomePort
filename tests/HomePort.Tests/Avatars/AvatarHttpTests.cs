@@ -120,6 +120,75 @@ public sealed class AvatarHttpTests
         Assert.False(listener.Pending());
     }
 
+    [Fact]
+    public async Task A_connection_opened_under_one_address_policy_is_never_reused_for_the_next_request()
+    {
+        // A keep-alive server: with a pooling handler, the second request would reuse the first one's connection
+        // and skip the address check that runs only when a connection opens.
+        using var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                _ = ServeKeepAliveAsync(await listener.AcceptTcpClientAsync(Cancel));
+            }
+        }, Cancel);
+
+        // The real handler, except that it counts connections and may reach the loopback test server.
+        var connects = 0;
+        using var handler = AvatarHttp.CreateHandler();
+        handler.ConnectCallback = async (context, cancellationToken) =>
+        {
+            Interlocked.Increment(ref connects);
+            var socket = new System.Net.Sockets.Socket(System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
+            await socket.ConnectAsync(IPAddress.Loopback, port, cancellationToken);
+            return new System.Net.Sockets.NetworkStream(socket, ownsSocket: true);
+        };
+        using var client = new HttpClient(handler);
+
+        for (var i = 0; i < 2; i++)
+        {
+            using var request = AvatarHttp.NewRequest(new Uri($"http://127.0.0.1:{port}/{i}.png"), allowPrivate: i == 0);
+            using var response = await client.SendAsync(request, Cancel);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        Assert.Equal(2, connects);
+    }
+
+    private static async Task ServeKeepAliveAsync(System.Net.Sockets.TcpClient client)
+    {
+        using (client)
+        {
+            var stream = client.GetStream();
+            var buffer = new byte[4096];
+            var request = new System.Text.StringBuilder();
+            try
+            {
+                while (true)
+                {
+                    var read = await stream.ReadAsync(buffer);
+                    if (read == 0)
+                    {
+                        return;
+                    }
+
+                    request.Append(System.Text.Encoding.ASCII.GetString(buffer, 0, read));
+                    while (request.ToString().IndexOf("\r\n\r\n", StringComparison.Ordinal) is var end and >= 0)
+                    {
+                        request.Remove(0, end + 4);
+                        await stream.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n"u8.ToArray());
+                    }
+                }
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
     private static AvatarHttp NewClient(StubHttpHandler stub) => new(new HttpClient(stub, disposeHandler: false), NullLogger<AvatarHttp>.Instance);
 
     internal static HttpResponseMessage Image(byte[] bytes) => new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };

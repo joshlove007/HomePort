@@ -54,11 +54,61 @@ public sealed class CronExpressionTests
     [Fact]
     public void Either_day_field_matching_is_enough_when_both_are_restricted()
     {
-        // The 1st of the month or any Monday. 2026-12-18 is a Friday, the 21st and 28th are Mondays.
+        // Neither day field starts with *: the 1st of the month or any Monday. 2026-12-18 is a Friday, the 21st and 28th are Mondays.
         Assert.True(CronExpression.TryParse("0 12 1 * 1", out var cron));
 
         Assert.Equal(At(2026, 12, 21, 12, 0), cron.Next(At(2026, 12, 18, 0, 0), Utc));
         Assert.Equal(At(2027, 1, 1, 12, 0), cron.Next(At(2026, 12, 28, 13, 0), Utc));
+    }
+
+    [Fact]
+    public void A_wildcard_step_in_one_day_field_still_restricts()
+    {
+        // Every other day of the month (1st, 3rd, ...), whatever the weekday; and only Mondays for */1 in the day field.
+        Assert.True(CronExpression.TryParse("0 0 */2 * *", out var oddDays));
+        Assert.True(CronExpression.TryParse("0 0 */1 * 1", out var mondays));
+
+        Assert.Equal(At(2026, 12, 19, 0, 0), oddDays.Next(At(2026, 12, 18, 0, 0), Utc));
+        Assert.Equal(At(2026, 12, 21, 0, 0), oddDays.Next(At(2026, 12, 19, 0, 0), Utc));
+        Assert.Equal(At(2026, 12, 21, 0, 0), mondays.Next(At(2026, 12, 18, 0, 0), Utc));
+    }
+
+    [Theory]
+    [InlineData("1/2147483647 * * * *")]
+    [InlineData("0-59/2147483647 * * * *")]
+    [InlineData("*/99999999999999999999 * * * *")]
+    [InlineData("2147483647 * * * *")]
+    [InlineData("1-2-3 * * * *")]
+    [InlineData("*-5 * * * *")]
+    [InlineData("/5 * * * *")]
+    [InlineData("*/ * * * *")]
+    [InlineData("1/-1 * * * *")]
+    [InlineData("\u0661 * * * *")]
+    [InlineData("0 0 * * MON-SUN")]
+    public void Extreme_input_never_throws(string text)
+    {
+        if (CronExpression.TryParse(text, out var cron))
+        {
+            _ = cron.Next(At(2026, 12, 18, 0, 0), Utc);
+        }
+    }
+
+    [Fact]
+    public void Random_input_never_throws()
+    {
+        var random = new Random(20261218);
+        const string alphabet = "0123456789*/-, \tJANMONSUNxyz";
+        for (var i = 0; i < 2000; i++)
+        {
+            var text = new string([.. Enumerable.Range(0, random.Next(0, 40)).Select(_ => alphabet[random.Next(alphabet.Length)])]);
+            if (CronExpression.TryParse(text, out var cron))
+            {
+                _ = cron.Next(At(2026, 12, 18, 0, 0), Utc);
+            }
+        }
+
+        Assert.True(CronExpression.TryParse("1/2147483647 * * * *", out var huge));
+        Assert.Equal(At(2026, 12, 18, 0, 1), huge.Next(At(2026, 12, 18, 0, 0), Utc));
     }
 
     [Fact]
@@ -103,6 +153,31 @@ public sealed class CronExpressionTests
 
         // 02:30 local doesn't exist on the 28th; the next run is 02:30 summer time (01:30 UTC) on the 29th.
         Assert.Equal(At(2027, 3, 29, 1, 30), cron.Next(At(2027, 3, 27, 3, 0), zone));
+    }
+
+    [Fact]
+    public void A_refresh_that_comes_due_while_sleeping_still_runs_when_the_timer_wakes_late()
+    {
+        var plan = new AvatarRefreshPlan();
+        var settings = new AvatarSettings { CronEnabled = true };
+
+        Assert.Equal(AvatarRefreshService.CheckInterval, plan.Poll(settings, At(2026, 12, 18, 3, 20), Utc));
+        Assert.Equal(TimeSpan.FromMinutes(5), plan.Poll(settings, At(2026, 12, 18, 3, 25), Utc));
+        // The timer fires two seconds after 03:30: the 03:30 run still happens, once.
+        Assert.Null(plan.Poll(settings, At(2026, 12, 18, 3, 30).AddSeconds(2), Utc));
+        Assert.Equal(AvatarRefreshService.CheckInterval, plan.Poll(settings, At(2026, 12, 18, 3, 31), Utc));
+    }
+
+    [Fact]
+    public void Turning_the_refresh_off_or_changing_the_schedule_forgets_the_pending_run()
+    {
+        var plan = new AvatarRefreshPlan();
+        Assert.NotNull(plan.Poll(new AvatarSettings { CronEnabled = true }, At(2026, 12, 18, 3, 25), Utc));
+
+        Assert.NotNull(plan.Poll(new AvatarSettings(), At(2026, 12, 18, 3, 30), Utc));
+        Assert.NotNull(plan.Poll(new AvatarSettings { CronEnabled = true }, At(2026, 12, 18, 3, 31), Utc));
+        Assert.NotNull(plan.Poll(new AvatarSettings { CronEnabled = true, CronSchedule = "0 4 * * *" }, At(2026, 12, 18, 3, 59), Utc));
+        Assert.Null(plan.Poll(new AvatarSettings { CronEnabled = true, CronSchedule = "0 4 * * *" }, At(2026, 12, 18, 4, 0), Utc));
     }
 
     [Fact]

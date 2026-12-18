@@ -301,6 +301,32 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
     }
 
     [Fact]
+    public async Task A_replaced_file_that_a_tab_or_group_still_uses_is_kept()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_fixture.Factory.DataPath, "images", "avatars")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(folder, "shared-tab.png"), AvatarFixture.Png, Cancel);
+        await File.WriteAllBytesAsync(Path.Combine(folder, "shared-group.png"), AvatarFixture.Png, Cancel);
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Shares an avatar file", Url = "https://x.test", Image = "images/avatars/shared-tab.png", Enabled = true });
+            db.Groups.Add(new Group { Id = 77, Name = "Shares an avatar file", Image = "/images/avatars/shared-group.png?v=1" });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var tabShare = await _fixture.AddUserAsync("shares.tab", image: "images/avatars/shared-tab.png");
+        var groupShare = await _fixture.AddUserAsync("shares.group", image: "images/avatars/shared-group.png");
+        _fixture.Ldap.People["shares.tab"] = new LdapPerson(null, null, AvatarFixture.Jpeg);
+        _fixture.Ldap.People["shares.group"] = new LdapPerson(null, null, AvatarFixture.Jpeg);
+
+        await _fixture.SignedInAsync(tabShare, PasswordSignIn.LdapMethod);
+        await _fixture.SignedInAsync(groupShare, PasswordSignIn.LdapMethod);
+
+        Assert.NotEqual("images/avatars/shared-tab.png", await _fixture.ImageOfAsync(tabShare.Id));
+        Assert.NotEqual("images/avatars/shared-group.png", await _fixture.ImageOfAsync(groupShare.Id));
+        Assert.True(File.Exists(Path.Combine(folder, "shared-tab.png")));
+        Assert.True(File.Exists(Path.Combine(folder, "shared-group.png")));
+    }
+
+    [Fact]
     public async Task A_directory_photo_that_is_not_an_image_is_ignored()
     {
         var user = await _fixture.AddUserAsync("bad.photo");

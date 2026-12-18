@@ -5,7 +5,8 @@ namespace HomePort.Web.Users.Avatars;
 /// <summary>
 /// A classic five-field cron expression (minute, hour, day of month, month, day of week) with <c>*</c>, numbers, ranges
 /// (<c>1-5</c>), steps (<c>*/15</c>, <c>0-30/10</c>, <c>5/10</c>), lists (<c>1,15</c>) and English month and day names.
-/// When both day fields are restricted, either one matching is enough, as in cron. Sunday is 0 or 7.
+/// As in cron, when both day fields are restricted (neither starts with <c>*</c>) either one matching is enough;
+/// otherwise both must match, so <c>*/2</c> in one of them still restricts. Sunday is 0 or 7.
 /// </summary>
 internal sealed class CronExpression
 {
@@ -20,8 +21,8 @@ internal sealed class CronExpression
     private readonly bool[] _days = new bool[32];
     private readonly bool[] _months = new bool[13];
     private readonly bool[] _weekdays = new bool[8];
-    private bool _anyDay;
-    private bool _anyWeekday;
+    private bool _dayStartsWithStar;
+    private bool _weekdayStartsWithStar;
 
     private CronExpression()
     {
@@ -42,8 +43,8 @@ internal sealed class CronExpression
         }
 
         cron._weekdays[0] |= cron._weekdays[7];
-        cron._anyDay = fields[2].StartsWith('*');
-        cron._anyWeekday = fields[4].StartsWith('*');
+        cron._dayStartsWithStar = fields[2].StartsWith('*');
+        cron._weekdayStartsWithStar = fields[4].StartsWith('*');
         return true;
     }
 
@@ -90,13 +91,7 @@ internal sealed class CronExpression
     private bool DayMatches(DateTime time)
     {
         bool day = _days[time.Day], weekday = _weekdays[(int)time.DayOfWeek];
-        return (_anyDay, _anyWeekday) switch
-        {
-            (true, true) => true,
-            (true, false) => weekday,
-            (false, true) => day,
-            _ => day || weekday,
-        };
+        return _dayStartsWithStar || _weekdayStartsWithStar ? day && weekday : day || weekday;
     }
 
     private static bool Fill(string field, bool[] values, int min, int max, string[]? names)
@@ -135,7 +130,8 @@ internal sealed class CronExpression
                 return false;
             }
 
-            for (var value = from; value <= to; value += step)
+            // A long counter, so a huge step (1/2147483647) ends the loop instead of overflowing.
+            for (long value = from; value <= to; value += step)
             {
                 values[value] = true;
             }

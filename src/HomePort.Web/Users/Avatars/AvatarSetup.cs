@@ -19,13 +19,7 @@ internal static class AvatarSetup
                 client.Timeout = AvatarHttp.Timeout;
                 client.DefaultRequestHeaders.UserAgent.ParseAdd("HomePort");
             })
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                ConnectCallback = AvatarHttp.ConnectAsync,
-                UseCookies = false,
-                UseProxy = false,
-            });
+            .ConfigurePrimaryHttpMessageHandler(AvatarHttp.CreateHandler);
 
         builder.SignInHooks().OnSignedIn((signIn, cancellationToken) =>
             signIn.Http.RequestServices.GetRequiredService<AvatarSync>().OnSignedInAsync(signIn, cancellationToken));

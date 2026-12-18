@@ -87,7 +87,10 @@ internal sealed class AvatarFiles(HomePortOptions options, IWebHostEnvironment e
         return path.Length > 0 && !path.Contains("..", StringComparison.Ordinal) && environment.WebRootFileProvider.GetFileInfo(path).Exists;
     }
 
-    /// <summary>Deletes the file <paramref name="reference"/> names in this folder unless some user's picture still uses it.</summary>
+    /// <summary>
+    /// Deletes the file <paramref name="reference"/> names in this folder unless an image reference anywhere still
+    /// mentions it (users, groups, tabs, categories, bookmarks): the importer can point several of them at one file.
+    /// </summary>
     public async Task DeleteIfUnusedAsync(HomePortDb db, string? reference, CancellationToken cancellationToken)
     {
         if (FileOf(reference) is not { } file)
@@ -95,8 +98,13 @@ internal sealed class AvatarFiles(HomePortOptions options, IWebHostEnvironment e
             return;
         }
 
+        // A substring match keeps the file for any form of reference (with or without "/" or "?v=", inside "url::...").
         var stored = ReferencePrefix + file;
-        if (await db.Users.AnyAsync(u => u.Image == stored || u.Image!.StartsWith(stored + "?") || u.Image == "/" + stored || u.Image!.StartsWith("/" + stored + "?"), cancellationToken))
+        if (await db.Users.AnyAsync(x => x.Image!.Contains(stored), cancellationToken) ||
+            await db.Groups.AnyAsync(x => x.Image!.Contains(stored), cancellationToken) ||
+            await db.Tabs.AnyAsync(x => x.Image!.Contains(stored), cancellationToken) ||
+            await db.Categories.AnyAsync(x => x.Image!.Contains(stored), cancellationToken) ||
+            await db.Bookmarks.AnyAsync(x => x.Image!.Contains(stored), cancellationToken))
         {
             return;
         }

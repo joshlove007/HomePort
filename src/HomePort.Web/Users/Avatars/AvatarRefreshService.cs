@@ -4,8 +4,8 @@ namespace HomePort.Web.Users.Avatars;
 
 /// <summary>
 /// Re-reads everyone's directory photo on <see cref="AvatarSettings.CronSchedule"/> while
-/// <see cref="AvatarSettings.CronEnabled"/> is on. The settings are read again every few minutes, so changes apply
-/// without a restart. Times are in the server's time zone (<c>TZ</c> in the container).
+/// <see cref="AvatarSettings.CronEnabled"/> is on. The settings are read again at least every few minutes and right
+/// before a run, so changes apply without a restart. Times are in the server's time zone (<c>TZ</c> in the container).
 /// </summary>
 internal sealed partial class AvatarRefreshService(IServiceScopeFactory scopes, AvatarSync sync, TimeProvider time, ILogger<AvatarRefreshService> logger) : BackgroundService
 {
@@ -14,24 +14,14 @@ internal sealed partial class AvatarRefreshService(IServiceScopeFactory scopes, 
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        DateTimeOffset? lastRun = null;
+        var plan = new AvatarRefreshPlan();
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                var now = time.GetUtcNow();
-                var due = NextRun(await ReadSettingsAsync(stoppingToken), lastRun is { } last && last > now ? last : now, time.LocalTimeZone);
-                if (due is null || due.Value - now > CheckInterval)
+                if (plan.Poll(await ReadSettingsAsync(stoppingToken), time.GetUtcNow(), time.LocalTimeZone) is { } wait)
                 {
-                    await Task.Delay(CheckInterval, time, stoppingToken);
-                    continue;
-                }
-
-                await Task.Delay(Max(due.Value - now, TimeSpan.Zero), time, stoppingToken);
-                lastRun = due;
-                // Turned off or changed while waiting: start over.
-                if (NextRun(await ReadSettingsAsync(stoppingToken), now, time.LocalTimeZone) != due)
-                {
+                    await Task.Delay(wait, time, stoppingToken);
                     continue;
                 }
 
@@ -59,8 +49,6 @@ internal sealed partial class AvatarRefreshService(IServiceScopeFactory scopes, 
         await using var scope = scopes.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<AvatarSettings>(AvatarSettings.Section, cancellationToken);
     }
-
-    private static TimeSpan Max(TimeSpan a, TimeSpan b) => a > b ? a : b;
 
     [LoggerMessage(EventId = 720, Level = LogLevel.Error, Message = "Scheduled directory photo refresh failed")]
     private static partial void LogRunFailed(ILogger logger, Exception exception);

@@ -9,8 +9,9 @@ namespace HomePort.Web.Users.Avatars;
 /// provider names in its <c>picture</c> claim. Only HTTPS, at most <see cref="AvatarFiles.MaxBytes"/>, a short timeout,
 /// and only JPEG, PNG, GIF or WebP. A claim URL is someone else's input, so the connection itself refuses loopback,
 /// link-local and other special addresses, and private ones unless the picture is on the identity provider's own host
-/// (<see cref="ConnectAsync"/> checks the address actually dialled, so DNS can't be used to sneak past it). Redirects
-/// are only followed on the same host.
+/// (<see cref="ConnectAsync"/> checks the address actually dialled, so DNS can't be used to sneak past it). Because that
+/// check happens only when a connection opens, no connection is ever reused (<see cref="CreateHandler"/>): one opened for a
+/// provider's private host must not serve another provider's request. Redirects are only followed on the same host.
 /// </summary>
 internal sealed partial class AvatarHttp(HttpClient http, ILogger<AvatarHttp> logger)
 {
@@ -48,7 +49,7 @@ internal sealed partial class AvatarHttp(HttpClient http, ILogger<AvatarHttp> lo
     /// <summary>The signed-in user's Graph photo (needs <c>User.Read</c>), or null when they have none or Graph can't be read.</summary>
     public async Task<byte[]?> GetGraphPhotoAsync(string accessToken, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, GraphPhotoUrl);
+        using var request = NewRequest(new Uri(GraphPhotoUrl), allowPrivate: false);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         try
         {
@@ -79,8 +80,7 @@ internal sealed partial class AvatarHttp(HttpClient http, ILogger<AvatarHttp> lo
         {
             for (var hop = 0; hop <= MaxRedirects; hop++)
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-                request.Options.Set(AllowPrivateKey, allowPrivate);
+                using var request = NewRequest(uri, allowPrivate);
                 using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
                 if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
                 {
@@ -106,6 +106,27 @@ internal sealed partial class AvatarHttp(HttpClient http, ILogger<AvatarHttp> lo
 
         LogRefused(logger, host, "too many redirects");
         return null;
+    }
+
+    /// <summary>
+    /// The handler behind this client: connections go through <see cref="ConnectAsync"/> and are never pooled, so every
+    /// request opens (and checks) its own under its own address policy. No proxy (it would hide the real address), no
+    /// cookies, no automatic redirects.
+    /// </summary>
+    public static SocketsHttpHandler CreateHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        ConnectCallback = ConnectAsync,
+        PooledConnectionLifetime = TimeSpan.Zero,
+        UseCookies = false,
+        UseProxy = false,
+    };
+
+    internal static HttpRequestMessage NewRequest(Uri uri, bool allowPrivate)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Options.Set(AllowPrivateKey, allowPrivate);
+        return request;
     }
 
     /// <summary>An absolute https URL without user name or password.</summary>
