@@ -250,7 +250,7 @@ else if (_provider is not null)
             _provider.TenantId = _provider.TenantId.Trim();
             _provider.DiscoveryUrl = _provider.DiscoveryUrl.Trim();
 
-            if (await OidcAdminActions.SaveProviderAsync(Db, Settings, Secrets, _caller, Time.GetUtcNow().UtcDateTime, _preset!.Id, _provider, _secret, CancellationToken.None) is { } refused)
+            if (await OidcAdminActions.SaveProviderAsync(Db, Time, Secrets, _caller, _preset!.Id, _provider, _secret, CancellationToken.None) is { } refused)
             {
                 _isAdmin = false;
                 Snackbar.Add(refused, Severity.Error);

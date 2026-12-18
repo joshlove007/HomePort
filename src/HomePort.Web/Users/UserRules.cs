@@ -231,13 +231,14 @@ internal static class UserRules
     public static string HashPassword(User user, string password) => Hasher.HashPassword(user, password);
 
     /// <summary>
-    /// People change their own username and email without proving them, so once they do, the account counts as
+    /// Call when <paramref name="caller"/> has changed <paramref name="user"/>'s username or email. Only a full Admin
+    /// vouches for the new value: when people change their own, or a Co-Admin changes anyone's, the account counts as
     /// <see cref="LocalSource"/> and single sign-on no longer links to it automatically (docs/spec/auth-and-sso.md §9
-    /// item 7). An admin editing someone else leaves the source alone.
+    /// item 7). <paramref name="caller"/> must carry the group as it is now, as the compat routes and admin pages have it.
     /// </summary>
     public static void NoteIdentifierChange(CurrentUser caller, User user)
     {
-        if (caller.Id == user.Id)
+        if (caller.Id == user.Id || caller.GroupId != GroupLevels.Admin)
         {
             user.AuthSource = LocalSource;
         }

@@ -156,7 +156,7 @@ else
         {
             _settings!.GroupClaim = string.IsNullOrWhiteSpace(_settings.GroupClaim) ? "groups" : _settings.GroupClaim.Trim();
             _settings.GroupMappings = mappings;
-            if (await OidcAdminActions.SaveGlobalAsync(Db, Settings, _caller, Time.GetUtcNow().UtcDateTime, _settings, CancellationToken.None) is { } refused)
+            if (await OidcAdminActions.SaveGlobalAsync(Db, Time, _caller, _settings, CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
             }

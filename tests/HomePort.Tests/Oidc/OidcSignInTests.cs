@@ -204,6 +204,24 @@ public sealed class OidcSignInTests : IDisposable
     }
 
     [Fact]
+    public void States_that_expire_out_of_order_are_swept_before_refusing_as_full()
+    {
+        var time = new ShiftedTime();
+        var used = new OidcConsumedStates(time, capacity: 2);
+        var now = time.GetUtcNow();
+
+        // The first one lives longer than the second, so the oldest entry isn't the first to expire.
+        Assert.Equal(StateUse.Consumed, used.TryConsume("long", now + TimeSpan.FromMinutes(10)));
+        Assert.Equal(StateUse.Consumed, used.TryConsume("short", now + TimeSpan.FromMinutes(2)));
+        Assert.Equal(StateUse.Full, used.TryConsume("third", now + TimeSpan.FromMinutes(10)));
+
+        time.Offset = TimeSpan.FromMinutes(3);
+        Assert.Equal(StateUse.Consumed, used.TryConsume("third", time.GetUtcNow() + TimeSpan.FromMinutes(10)));
+        Assert.Equal(StateUse.AlreadyUsed, used.TryConsume("long", now + TimeSpan.FromMinutes(10)));
+        Assert.Equal(2, used.Count);
+    }
+
+    [Fact]
     public async Task A_callback_is_refused_readably_while_too_many_sign_ins_are_remembered()
     {
         await _test.ConfigureAsync();

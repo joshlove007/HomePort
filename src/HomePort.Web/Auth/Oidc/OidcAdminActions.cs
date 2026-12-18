@@ -1,3 +1,4 @@
+using System.Data;
 using HomePort.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -26,8 +27,14 @@ internal static class OidcAdminActions
     public static async Task<bool> IsAdminAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>
         await CurrentGroupAsync(db, caller, now, cancellationToken) == GroupLevels.Admin;
 
-    /// <summary>Saves the global settings, or returns why not. Co-Admins may only change the auto-redirect choice.</summary>
-    public static async Task<string?> SaveGlobalAsync(HomePortDb db, SettingsStore store, CurrentUser caller, DateTime now, OidcSettings submitted, CancellationToken cancellationToken)
+    /// <summary>
+    /// Saves the global settings, or returns why not. Co-Admins may only change the auto-redirect choice, which is copied
+    /// onto the settings as stored right now; the caller check, that read and the save are one write transaction.
+    /// </summary>
+    public static Task<string?> SaveGlobalAsync(HomePortDb db, TimeProvider time, CurrentUser caller, OidcSettings submitted, CancellationToken cancellationToken) =>
+        InWriteLockAsync(db, () => SaveGlobalLockedAsync(db, new SettingsStore(db, time), caller, time.GetUtcNow().UtcDateTime, submitted, cancellationToken), cancellationToken);
+
+    private static async Task<string?> SaveGlobalLockedAsync(HomePortDb db, SettingsStore store, CurrentUser caller, DateTime now, OidcSettings submitted, CancellationToken cancellationToken)
     {
         var group = await CurrentGroupAsync(db, caller, now, cancellationToken);
         if (group is not { } current || !GroupLevels.Allows(current, GroupLevels.CoAdmin))
@@ -60,16 +67,40 @@ internal static class OidcAdminActions
 
     /// <summary>Saves a provider's settings and client secret (as <see cref="SecretStore.ApplyAsync"/> takes it), Admins only.</summary>
     public static async Task<string?> SaveProviderAsync(
-        HomePortDb db, SettingsStore store, SecretStore secrets, CurrentUser caller, DateTime now, string providerId, OidcProviderSettings submitted, string? secret, CancellationToken cancellationToken)
+        HomePortDb db, TimeProvider time, SecretStore secrets, CurrentUser caller, string providerId, OidcProviderSettings submitted, string? secret, CancellationToken cancellationToken)
     {
-        if (!await IsAdminAsync(db, caller, now, cancellationToken))
+        var error = await InWriteLockAsync(db, async () =>
         {
-            return AdminOnly;
+            if (!await IsAdminAsync(db, caller, time.GetUtcNow().UtcDateTime, cancellationToken))
+            {
+                return AdminOnly;
+            }
+
+            await new SettingsStore(db, time).SaveAsync(OidcProviderSettings.SectionFor(providerId), submitted, cancellationToken);
+            return null;
+        }, cancellationToken);
+
+        // After the commit: the secret store may use its own connection, which would wait on this transaction's lock.
+        if (error is null)
+        {
+            await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
         }
 
-        await store.SaveAsync(OidcProviderSettings.SectionFor(providerId), submitted, cancellationToken);
-        await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
-        return null;
+        return error;
+    }
+
+    // Serializable makes SQLite start with BEGIN IMMEDIATE (the same pattern as AdminWrite): the write lock is taken
+    // before the caller and the stored settings are read, so nobody else's save can land between the check and this one.
+    private static async Task<string?> InWriteLockAsync(HomePortDb db, Func<Task<string?>> change, CancellationToken cancellationToken)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        var error = await change();
+        if (error is null)
+        {
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        return error;
     }
 
     /// <summary>Makes a new Entra certificate (the old one stops working once Entra only knows the new one), Admins only.</summary>

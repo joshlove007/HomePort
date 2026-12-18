@@ -2,7 +2,9 @@ using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Oidc;
@@ -65,7 +67,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         var secrets = services.GetRequiredService<SecretStore>();
         var evil = new OidcProviderSettings { Enabled = true, ClientId = "evil", DiscoveryUrl = "https://evil.example/.well-known/openid-configuration" };
 
-        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(db, store, secrets, coAdmin, DateTime.UtcNow, "keycloak", evil, "evil-secret", Ct));
+        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(db, TimeProvider.System, secrets, coAdmin, "keycloak", evil, "evil-secret", Ct));
         Assert.Equal(FakeIdp.ClientId, (await store.GetAsync<OidcProviderSettings>("oidc.keycloak", Ct)).ClientId);
         Assert.Equal(FakeIdp.ClientSecret, await secrets.GetAsync("oidc.keycloak.clientSecret", Ct));
 
@@ -75,7 +77,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.RemoveLinkAsync(db, coAdmin, DateTime.UtcNow, links.Theirs, Ct));
         Assert.Null(await OidcAdminActions.RemoveLinkAsync(db, coAdmin, DateTime.UtcNow, links.Own, Ct));
 
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(db, store, secrets, admin, DateTime.UtcNow, "keycloak", evil, "new-secret", Ct));
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(db, TimeProvider.System, secrets, admin, "keycloak", evil, "new-secret", Ct));
         Assert.Equal("evil", (await store.GetAsync<OidcProviderSettings>("oidc.keycloak", Ct)).ClientId);
         Assert.Null(await OidcAdminActions.RemoveLinkAsync(db, admin, DateTime.UtcNow, links.Theirs, Ct));
         Assert.False(await db.ExternalLogins.AnyAsync(Ct));
@@ -134,8 +136,77 @@ public sealed class OidcAdminActionsTests : IDisposable
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
         var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
-        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(db, store, secrets, signedOut, DateTime.UtcNow, "keycloak", new OidcProviderSettings(), "x", Ct));
+        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(db, TimeProvider.System, secrets, signedOut, "keycloak", new OidcProviderSettings(), "x", Ct));
         Assert.Equal(FakeIdp.ClientId, (await store.GetAsync<OidcProviderSettings>("oidc.keycloak", Ct)).ClientId);
+    }
+
+    [Fact]
+    public async Task A_co_admin_save_cannot_overwrite_an_admins_change_made_while_it_runs()
+    {
+        await _test.ConfigureAsync();
+        var coAdmin = await CallerAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin));
+        var submitted = await GlobalAsync();
+        submitted.AutoRedirect = true;
+        submitted.AutoRedirectProvider = "keycloak";
+        SqliteException? adminWrite = null;
+
+        // An Admin's save tries to land between the Co-Admin's read of the stored settings and their write: it has to
+        // wait (here it gives up after a second) instead of being overwritten by the Co-Admin's stale copy.
+        await using (var db = new HomePortDb(new DbContextOptionsBuilder<HomePortDb>()
+            .UseSqlite($"Data Source={_test.DatabasePath};Pooling=False")
+            .AddInterceptors(new BeforeSaveInterceptor(async () =>
+            {
+                await using var other = new SqliteConnection($"Data Source={_test.DatabasePath};Default Timeout=1;Pooling=False");
+                await other.OpenAsync(Ct);
+                await using var update = other.CreateCommand();
+                update.CommandText = "UPDATE Settings SET Json = '{\"enabled\":false}' WHERE Name = 'oidc'";
+                adminWrite = await Assert.ThrowsAsync<SqliteException>(() => update.ExecuteNonQueryAsync(Ct));
+            }))
+            .Options))
+        {
+            Assert.Null(await OidcAdminActions.SaveGlobalAsync(db, TimeProvider.System, coAdmin, submitted, Ct));
+        }
+
+        Assert.Equal(5, adminWrite!.SqliteErrorCode); // SQLITE_BUSY
+        var saved = await GlobalAsync();
+        Assert.True(saved.AutoRedirect);
+        Assert.True(saved.Enabled);
+    }
+
+    [Fact]
+    public async Task Only_a_full_admin_editing_someone_else_keeps_their_account_auto_linkable()
+    {
+        var byAdmin = await _test.AddUserAsync("by-admin", GroupLevels.User, "a@example.test");
+        var byCoAdmin = await _test.AddUserAsync("by-co-admin", GroupLevels.User, "c@example.test");
+        using (var admin = await _test.SignedInClientAsync(await _test.AddUserAsync("root", GroupLevels.Admin)))
+        {
+            (await CompatCalls.PutAsync(admin, $"/api/v2/users/{byAdmin.Id}", new { email = "a2@example.test" })).AssertSuccess("User info updated");
+        }
+
+        using (var coAdmin = await _test.SignedInClientAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin)))
+        {
+            (await CompatCalls.PutAsync(coAdmin, $"/api/v2/users/{byCoAdmin.Id}", new { email = "c2@example.test" })).AssertSuccess("User info updated");
+        }
+
+        Assert.Equal("import", (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == byAdmin.Id, Ct))).AuthSource);
+        Assert.Equal("local", (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == byCoAdmin.Id, Ct))).AuthSource);
+    }
+
+    /// <summary>Runs something once, as the context starts saving.</summary>
+    private sealed class BeforeSaveInterceptor(Func<Task> action) : SaveChangesInterceptor
+    {
+        private bool _done;
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (!_done)
+            {
+                _done = true;
+                await action();
+            }
+
+            return result;
+        }
     }
 
     /// <summary>The user as an open admin page knows them, with a real session.</summary>
@@ -157,7 +228,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
         var submitted = await store.GetAsync<OidcSettings>(OidcSettings.Section, Ct);
         change(submitted);
-        return await OidcAdminActions.SaveGlobalAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), store, caller, DateTime.UtcNow, submitted, Ct);
+        return await OidcAdminActions.SaveGlobalAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), TimeProvider.System, caller, submitted, Ct);
     }
 
     private async Task<OidcSettings> GlobalAsync()

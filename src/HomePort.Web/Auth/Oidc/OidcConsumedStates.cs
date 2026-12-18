@@ -18,7 +18,7 @@ internal enum StateUse
 /// which ones were used, so a replayed cookie with a fresh code is refused. An entry is needed only while its cookie
 /// would still be accepted (<see cref="OidcPending.Lifetime"/> after it was made) and is never dropped before then:
 /// when the set is full, new callbacks are refused until entries expire (failing closed rather than forgetting a used
-/// state). Expired entries are swept at most once a minute, and whenever the set is full. In memory: a restart forgets
+/// state). Expired entries, in whatever order they expire, are swept at most once a minute and whenever the set is full. In memory: a restart forgets
 /// it, and a cookie from before the restart can be used at most once more within its 10 minutes.
 /// </summary>
 internal sealed class OidcConsumedStates(TimeProvider time, int capacity = 100_000)
@@ -73,13 +73,22 @@ internal sealed class OidcConsumedStates(TimeProvider time, int capacity = 100_0
         }
     }
 
-    // Entries arrive roughly in expiry order, so expired ones collect at the front of the queue. Only expired ones go.
+    // Entries can expire out of order (each keeps its own cookie's deadline), so look at all of them. Only expired
+    // ones go. This runs at most once a minute, or when the set is full, so the full pass is cheap enough.
     private void Sweep(DateTimeOffset now)
     {
-        while (_order.TryPeek(out var oldest) && _consumed[oldest] <= now)
+        var count = _order.Count;
+        for (var i = 0; i < count; i++)
         {
-            _order.Dequeue();
-            _consumed.Remove(oldest);
+            var state = _order.Dequeue();
+            if (_consumed[state] <= now)
+            {
+                _consumed.Remove(state);
+            }
+            else
+            {
+                _order.Enqueue(state);
+            }
         }
     }
 }
