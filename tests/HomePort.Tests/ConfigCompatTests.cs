@@ -556,16 +556,12 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
         Assert.Equal(GroupLevels.SuperUser, rows[live.Id].RequiredGroupId);
         Assert.Equal((false, GroupLevels.CoAdmin, 50), (rows[stale.Id].Enabled, rows[stale.Id].RequiredGroupId, rows[stale.Id].Order));
 
-        // Moving the live row past the stale one keeps the live row in charge.
+        // Moving the live row past the stale one keeps the live row in charge, and the leftover goes.
         (await PutAsync(client, "/api/v2/config", new { homepageOrderunifi = 60 })).AssertSuccess("Config items updated");
         config = (await GetAsync(client, "/api/v2/config")).Data;
         Assert.Equal((true, 2, 60), (config.GetProperty("homepageUnifiEnabled").GetBoolean(), config.GetProperty("homepageUnifiAuth").GetInt32(), config.GetProperty("homepageOrderunifi").GetInt32()));
-        rows = await factory.QueryAsync(db => db.HomepageItems.AsNoTracking().Where(i => i.Type == "unifi").ToDictionaryAsync(i => i.Id, Cancel));
-        Assert.Equal((60, 61), (rows[live.Id].Order, rows[stale.Id].Order));
-
-        // At the last possible position nothing can come after it, so the leftover goes.
-        (await PutAsync(client, "/api/v2/config", new { homepageOrderunifi = int.MaxValue })).AssertSuccess("Config items updated");
-        Assert.Equal([live.Id], await factory.QueryAsync(db => db.HomepageItems.Where(i => i.Type == "unifi").Select(i => i.Id).ToListAsync(Cancel)));
+        var left = Assert.Single(await factory.QueryAsync(db => db.HomepageItems.AsNoTracking().Where(i => i.Type == "unifi").ToListAsync(Cancel)));
+        Assert.Equal((live.Id, true, GroupLevels.SuperUser, 60), (left.Id, left.Enabled, left.RequiredGroupId, left.Order));
     }
 
     [Fact]
