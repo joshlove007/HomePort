@@ -1,10 +1,14 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using HomePort.Integrations.HealthChecks;
-using HomePort.Integrations.Netdata;
+using HomePort.Integrations.Deluge;
+using HomePort.Integrations.Nzbget;
 using HomePort.Integrations.AdGuard;
 using HomePort.Integrations.Pihole;
 using HomePort.Integrations.QBittorrent;
+using HomePort.Integrations.Sabnzbd;
+using HomePort.Integrations.Transmission;
+using HomePort.Integrations.HealthChecks;
+using HomePort.Integrations.Netdata;
 using HomePort.Integrations.Tautulli;
 using HomePort.Integrations.UniFi;
 using HomePort.Integrations.UptimeKuma;
@@ -53,6 +57,10 @@ internal static class TypedDefaults
             [SpeedtestWidget.SettingsSection] = Typed(new SpeedtestWidgetSettings()),
             [QBittorrentSettings.Section] = Typed(new QBittorrentSettings()),
             [UnifiSettings.Section] = Typed(new UnifiSettings()),
+            [SabnzbdSettings.Section] = Typed(new SabnzbdSettings()),
+            [NzbgetSettings.Section] = Typed(new NzbgetSettings()),
+            [TransmissionSettings.Section] = Typed(new TransmissionSettings()),
+            [DelugeSettings.Section] = Typed(new DelugeSettings()),
             [TautulliSettings.Section] = Typed(new TautulliSettings()),
             [PiholeSettings.Section] = Typed(new PiholeSettings()),
             [AdGuardSettings.Section] = Typed(new AdGuardSettings()),

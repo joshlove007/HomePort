@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using HomePort.Import;
 using HomePort.Integrations;
 using HomePort.Integrations.Arr;
+using HomePort.Integrations.Sabnzbd;
 using HomePort.Integrations.HealthChecks;
 using HomePort.Web.Sso;
 
@@ -30,6 +31,10 @@ internal static class CredentialBindings
         new("homepage.sonarr", ["homepage.sonarr.token"], [], ArrAddresses),
         new("homepage.radarr", ["homepage.radarr.token"], [], ArrAddresses),
         new("homepage.lidarr", ["homepage.lidarr.token"], [], ArrAddresses),
+        new("homepage.sabnzbd", ["homepage.sabnzbd.apiKey"], [], SabnzbdAddress),
+        new("homepage.nzbget", ["homepage.nzbget.password"], [], IntegrationAddress),
+        new("homepage.transmission", ["homepage.transmission.password"], [], IntegrationAddress),
+        new("homepage.deluge", ["homepage.deluge.password"], [], IntegrationAddress),
         new("homepage.tautulli", ["homepage.tautulli.apiKey"], [], TautulliAddress),
         new("homepage.uptimekuma", ["homepage.uptimekuma.apiKey"], [], IntegrationAddress),
         // A comma-separated list of URLs, one key each: compared entry by entry (SameAddressList).
@@ -131,6 +136,13 @@ internal static class CredentialBindings
 
     /// <summary>Tautulli: like the other widgets, but of Organizr's comma separated URLs only the first is used.</summary>
     private static string? TautulliAddress(string url) => IntegrationAddress(Integrations.Tautulli.TautulliSettings.First(url));
+
+    /// <summary>
+    /// SABnzbd: the URL may be Organizr's comma-separated list, and the client only uses the first entry. Normalizing the
+    /// whole list as one URL would let dot-segments after a comma (<c>http://a/q,/../p</c> reads as <c>http://a/p/</c>)
+    /// hide where the key really goes.
+    /// </summary>
+    private static string? SabnzbdAddress(string url) => IntegrationAddress(SabnzbdSettings.FirstEntry(url));
 
     /// <summary>
     /// Jellyfin and Seerr: their clients send to <see cref="SsoUrls.Parse"/>'s address plus one trailing slash, which keeps

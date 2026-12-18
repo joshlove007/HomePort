@@ -374,6 +374,57 @@ The calendar window, shared by every app that feeds a calendar.
 | `pastDays` | int | `calendarStart` | `14` |
 | `futureDays` | int | `calendarEnd` | `14` |
 
+#### `homepage.sabnzbd`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `sabnzbdURL` (a comma-separated list is kept as is; the widget uses the first URL and the first API key) | empty |
+| `combine` | bool | `sabnzbdCombine` | `false` |
+| `disableCertCheck` | bool | `sabnzbdDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `sabnzbdUseCustomCertificate` | `false` |
+| `refreshMs` | int | `sabnzbdRefresh` | `60000` |
+| `socksEnabled` | bool | `sabnzbdSocksEnabled` | `false` |
+| `socksGroupId` | int | `sabnzbdSocksAuth` | `999` |
+
+#### `homepage.nzbget`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `nzbgetURL` | empty |
+| `username` | string | `nzbgetUsername` | empty |
+| `combine` | bool | `nzbgetCombine` | `false` |
+| `disableCertCheck` | bool | `nzbgetDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `nzbgetUseCustomCertificate` | `true` |
+| `refreshMs` | int | `nzbgetRefresh` | `60000` |
+| `socksEnabled` | bool | `nzbgetSocksEnabled` | `false` |
+| `socksGroupId` | int | `nzbgetSocksAuth` | `999` |
+
+#### `homepage.transmission`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `transmissionURL` | empty |
+| `username` | string | `transmissionUsername` | empty |
+| `hideSeeding` | bool | `transmissionHideSeeding` | `false` |
+| `hideCompleted` | bool | `transmissionHideCompleted` | `false` |
+| `combine` | bool | `transmissionCombine` | `false` |
+| `disableCertCheck` | bool | `transmissionDisableCertCheck` | `true` |
+| `useCustomCertificate` | bool | `transmissionUseCustomCertificate` | `false` |
+| `refreshMs` | int | `transmissionRefresh` | `60000` |
+
+#### `homepage.deluge`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `delugeURL` | empty |
+| `hideSeeding` | bool | `delugeHideSeeding` | `false` |
+| `hideCompleted` | bool | `delugeHideCompleted` | `false` |
+| `hideStatus` | bool | `delugeHideStatus` | `true` |
+| `combine` | bool | `delugeCombine` | `false` |
+| `disableCertCheck` | bool | `delugeDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `delugeUseCustomCertificate` | `false` |
+| `refreshMs` | int | `delugeRefresh` | `60000` |
+
 #### `homepage.tautulli`
 
 | Property | Type | From | Organizr default |
@@ -555,6 +606,10 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `speedtest` | `homepageSpeedtestEnabled` | `homepageSpeedtestAuth` | `homepageOrderSpeedtest` (24) |
 | `unifi` | `homepageUnifiEnabled` | `homepageUnifiAuth` | `homepageOrderunifi` (19) |
 | `qbittorrent` | `homepageqBittorrentEnabled` | `homepageqBittorrentAuth` | `homepageOrderqBittorrent` (4) |
+| `sabnzbd` | `homepageSabnzbdEnabled` | `homepageSabnzbdAuth` | `homepageOrdersabnzbd` (7) |
+| `nzbget` | `homepageNzbgetEnabled` | `homepageNzbgetAuth` | `homepageOrdernzbget` (6) |
+| `transmission` | `homepageTransmissionEnabled` | `homepageTransmissionAuth` | `homepageOrdertransmission` (3) |
+| `deluge` | `homepageDelugeEnabled` | `homepageDelugeAuth` | `homepageOrderdeluge` (5) |
 | `tautulli` | `homepageTautulliEnabled` | `homepageTautulliAuth` | `homepageOrdertautulli` (21) |
 | `pihole` | `homepagePiholeEnabled` | `homepagePiholeAuth` | `homepageOrderPihole` (20) |
 | `adguard` | `homepageAdGuardEnabled` | `homepageAdGuardAuth` | `homepageOrderAdguard` (42) |
@@ -595,6 +650,10 @@ secrets are skipped).
 | `homepage.unifi.password` | `unifiPassword` |
 | `homepage.qbittorrent.password` | `qBittorrentPassword` |
 | `homepage.sonarr.token`, `homepage.radarr.token`, `homepage.lidarr.token` | `sonarrToken`, `radarrToken`, `lidarrToken` (one key per URL, comma separated) |
+| `homepage.sabnzbd.apiKey` | `sabnzbdToken` |
+| `homepage.nzbget.password` | `nzbgetPassword` |
+| `homepage.transmission.password` | `transmissionPassword` |
+| `homepage.deluge.password` | `delugePassword` |
 | `homepage.tautulli.apiKey` | `tautulliApikey` |
 | `homepage.uptimekuma.apiKey` | `uptimeKumaToken` |
 | `homepage.healthchecks.apiKey` | `healthChecksToken` (comma-separated, one key per URL) |
@@ -652,7 +711,9 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   `qBittorrentPassword`, `unifiPassword`, `plexToken`, `tautulliApikey`, `piholeToken`, `adGuardPassword`,
   `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken` and `healthChecksToken` (whichever
   are stored) sent again or cleared in the same request,
-  else it's refused with 422, for Admins and the API key too. A URL counts as unchanged only when the app's client
+  else it's refused with 422, for Admins and the API key too. The download clients follow the same rule: `sabnzbdURL`
+  with `sabnzbdToken`, `nzbgetURL` with `nzbgetPassword`, `transmissionURL` with `transmissionPassword` and
+  `delugeURL` with `delugePassword`. A URL counts as unchanged only when the app's client
   reaches the same address with it: the homepage widgets ignore spaces and trailing slashes (a `piholeURL` list with
   several Pi-holes must stay exactly the same text), Jellyfin and Seerr don't
   (`/media server/` and `/mediaserver/`, or `/seerr/` and `/seerr//`, are different). Turning a check back on, even
