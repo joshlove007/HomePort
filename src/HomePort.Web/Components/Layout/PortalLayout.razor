@@ -6,6 +6,8 @@
 @* Static HTML, no live connection: the everyday portal. Light or dark follows the system unless the visitor picked one
    (cookie, read here so the page never flashes the wrong colors). Blazor's enhanced navigation is off so moving
    between portal pages is a normal page load and portal.js always starts fresh. *@
+@* Blocking and before the portal markup: the Plex token must be in place before any tab iframe starts loading. *@
+<script src="@Assets["js/plex-sso.js"]" data-plex-sso="@_plexSso"></script>
 <div class="hp-portal" data-theme="@_theme" data-enhance-nav="false">
     <header class="hp-header">
         <button type="button" class="hp-icon-button hp-menu-button" data-hp-menu-toggle aria-controls="hp-sidebar" aria-expanded="false" aria-label="Menu">
@@ -34,6 +36,7 @@
                     <span class="hp-user">@_menu.DisplayName</span>
                 </summary>
                 <div class="hp-usermenu-panel">
+                    <a href="/account">Account</a>
                     @if (_menu.Caller.Meets(GroupLevels.CoAdmin))
                     {
                         <a href="/admin">Admin</a>
@@ -101,6 +104,7 @@
 
     private PortalMenu _menu = default!;
     private string? _theme;
+    private string? _plexSso;
     private bool _speedtest;
 
     private string Initial => _menu.DisplayName.Length > 0 ? _menu.DisplayName[..1].ToUpperInvariant() : "?";
@@ -115,9 +119,9 @@
     protected override async Task OnInitializedAsync()
     {
         // While showing the error page, don't touch the database again: it may be what failed.
-        _menu = HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is null
-            ? await PortalMenu.GetAsync(HttpContext)
-            : PortalMenu.Empty;
+        var failed = HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is not null;
+        _menu = failed ? PortalMenu.Empty : await PortalMenu.GetAsync(HttpContext);
+        _plexSso = failed ? null : await HomePort.Web.Sso.Plex.PlexSso.PortalFlagAsync(HttpContext);
         _speedtest = _menu.Caller.IsSignedIn &&
                      await SpeedtestAccess.CheckAsync(HttpContext) == SpeedtestAccessResult.Allowed;
         _theme = HttpContext.Request.Cookies[ThemeCookie] is "light" or "dark" ? HttpContext.Request.Cookies[ThemeCookie] : null;

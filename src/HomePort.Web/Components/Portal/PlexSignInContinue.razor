@@ -1,0 +1,24 @@
+@page "/sso/plex/continue"
+@using HomePort.Web.Sso.Plex
+
+@* A sign-in that set the Plex token passes through here on its way to a HomePort path (for example /plex/web/), so the
+   portal layout's script copies the token into Plex Web's storage before Plex loads. The script then follows the link;
+   without scripts the refresh does. *@
+<PageTitle>Signed in · HomePort</PageTitle>
+<HeadContent>
+    <noscript><meta http-equiv="refresh" content="@($"0;url={_target}")" /></noscript>
+</HeadContent>
+
+<section class="hp-card hp-narrow">
+    <h1>Signed in</h1>
+    <p><a href="@_target" data-hp-plex-continue>Continue</a></p>
+</section>
+
+@code {
+    [SupplyParameterFromQuery(Name = AuthSetup.ReturnUrlParameter)]
+    private string? ReturnUrl { get; set; }
+
+    private string _target = "/";
+
+    protected override void OnInitialized() => _target = PlexSso.ContinueTarget(ReturnUrl);
+}
