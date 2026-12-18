@@ -1,0 +1,48 @@
+@attribute [HomepageWidget(TypeId, "Healthchecks", Order = 17, RefreshSeconds = 60, EnabledKey = "homepageHealthChecksEnabled",
+    SettingsPage = "/admin/homepage/healthchecks", Description = "Which of your healthchecks.io (or self-hosted Healthchecks) checks are up, late or down.")]
+@inherits HomepageWidgetComponent
+
+@* Filled in by homepage.js from LoadAsync's JSON (see HealthChecksCard). The API key never leaves the server. *@
+<style>
+    .hp-widget-healthchecks [hidden] { display: none !important; }
+    .hp-widget-healthchecks .hp-hc-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem 1rem; }
+    .hp-widget-healthchecks .hp-hc-head .hp-widget-title { margin: 0; }
+    .hp-widget-healthchecks .hp-hc-summary { margin: 0; font-size: .85rem; }
+    .hp-widget-healthchecks .hp-hc-list { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .4rem;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); }
+    .hp-widget-healthchecks .hp-hc-item { min-width: 0; padding: .45rem .65rem; border: 1px solid var(--hp-border);
+        border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); }
+    .hp-widget-healthchecks .hp-hc-row { display: flex; align-items: center; gap: .5rem; }
+    .hp-widget-healthchecks .hp-hc-dot { flex: none; width: .6rem; height: .6rem; border-radius: 50%; background: #94a3b8; }
+    .hp-widget-healthchecks .hp-hc-up .hp-hc-dot { background: #16a34a; }
+    .hp-widget-healthchecks .hp-hc-grace .hp-hc-dot { background: #f59e0b; }
+    .hp-widget-healthchecks .hp-hc-down { border-color: #dc2626; }
+    .hp-widget-healthchecks .hp-hc-down .hp-hc-dot { background: #dc2626; }
+    .hp-widget-healthchecks .hp-hc-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    .hp-widget-healthchecks .hp-hc-status { flex: none; color: var(--hp-muted); font-size: .8rem; }
+    .hp-widget-healthchecks .hp-hc-meta { margin: .2rem 0 0; color: var(--hp-muted); font-size: .8rem; overflow-wrap: anywhere; }
+</style>
+
+<header class="hp-hc-head">
+    <h2 class="hp-widget-title">Healthchecks</h2>
+    <p class="hp-muted hp-hc-summary" data-hp-text="summary" data-hp-show="summary" hidden></p>
+</header>
+<p class="hp-widget-error" role="status" data-hp-text="problem" data-hp-show="problem" hidden></p>
+<p class="hp-muted" data-hp-show="empty" hidden>No checks to show.</p>
+<ul class="hp-hc-list" data-hp-list="checks" aria-label="Checks">
+    <template>
+        <li class="hp-hc-item" data-hp-class="hp-hc-up:up; hp-hc-down:down; hp-hc-grace:grace; hp-hc-paused:paused">
+            <div class="hp-hc-row">
+                <span class="hp-hc-dot" aria-hidden="true"></span>
+                <span class="hp-hc-name" data-hp-text="name" data-hp-attr="title:name"></span>
+                <span class="hp-hc-status" data-hp-text="status"></span>
+            </div>
+            <p class="hp-hc-meta">
+                Last ping <span data-hp-datetime="lastPing" data-hp-hide="never"></span><span data-hp-show="never">never</span>
+            </p>
+            <p class="hp-hc-meta" data-hp-text="desc" data-hp-show="desc"></p>
+            <p class="hp-hc-meta" data-hp-show="tags">Tags: <span data-hp-text="tags"></span></p>
+        </li>
+    </template>
+</ul>
+<p class="hp-muted" data-hp-text="more" data-hp-show="more" hidden></p>
