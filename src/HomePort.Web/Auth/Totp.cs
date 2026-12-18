@@ -24,6 +24,24 @@ internal static class Totp
 
     public static long StepAt(DateTimeOffset time) => time.ToUnixTimeSeconds() / StepSeconds;
 
+    /// <summary>Whether codes can be computed with <paramref name="secret"/>: base32 text that decodes to a key.</summary>
+    public static bool IsUsableSecret(string? secret)
+    {
+        if (string.IsNullOrEmpty(secret))
+        {
+            return false;
+        }
+
+        try
+        {
+            return FromBase32(secret).Length > 0;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+
     public static string Code(string secret, long step)
     {
         Span<byte> counter = stackalloc byte[8];
