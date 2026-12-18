@@ -19,7 +19,7 @@ public sealed partial class OrganizrImport
             var configured = run.Config.Has(widget.EnabledKey);
             var enabled = Loose.Bool(run.Config.Take(widget.EnabledKey)) ?? false;
             var groupId = Loose.Int(run.Config.Take(widget.GroupKey)) ?? GroupLevels.CoAdmin;
-            var order = widget.OrderKeys.Select(key => Loose.Int(run.Config.Take(key))).Min() ?? widget.DefaultOrder;
+            var order = widget.OrderKeys.Min(key => Loose.Int(run.Config.Take(key.Key)) ?? key.Default);
             var item = items.Find(i => i.Type == widget.Type);
             if (!configured && item is null)
             {
@@ -27,7 +27,7 @@ public sealed partial class OrganizrImport
             }
 
             count.Read++;
-            run.Report.Mappings.Add(new($"{widget.EnabledKey}, {widget.GroupKey}, {string.Join(", ", widget.OrderKeys)}", $"homepage widget '{widget.Type}'"));
+            run.Report.Mappings.Add(new($"{widget.EnabledKey}, {widget.GroupKey}, {string.Join(", ", widget.OrderKeys.Select(k => k.Key))}", $"homepage widget '{widget.Type}'"));
             if (item is null)
             {
                 item = new HomepageItem { Type = widget.Type };
@@ -245,6 +245,11 @@ public sealed partial class OrganizrImport
                 run.Report.Mappings.Add(new(rule.Key, $"secret {rule.Name}"));
                 await StoreSecretAsync(run, rule.Name, Reveal(run, rule.Key, value), cancellationToken);
             }
+            else
+            {
+                // Empty or left out (its default is empty): Organizr has no such credential any more, so neither does HomePort.
+                await RemoveSecretAsync(run, rule.Name, cancellationToken);
+            }
         }
     }
 
@@ -259,15 +264,25 @@ public sealed partial class OrganizrImport
                 continue;
             }
 
-            if (OrganizrConfig.IsSecret(key))
+            // A secret-looking key, or an array with one anywhere inside it, goes to the secret store as a whole.
+            var nested = value as OrderedDictionary<string, object?>;
+            if (OrganizrConfig.IsSecret(key) || (nested is not null && OrganizrConfig.ContainsSecret(nested)))
             {
-                if (Loose.Text(value) is { Length: > 0 } secret)
+                var secret = nested is null ? Loose.Text(value) : ToJson(nested)!.ToJsonString();
+                if (string.IsNullOrEmpty(secret))
                 {
-                    var name = $"{UnmappedSection}.{key}";
-                    run.Report.Mappings.Add(new(key, $"secret {name}"));
-                    await StoreSecretAsync(run, name, Reveal(run, key, secret), cancellationToken);
+                    continue;
                 }
 
+                if (run.Options.SkipSecrets)
+                {
+                    run.Report.Warn($"{key} holds secrets, so it was dropped (secrets aren't imported).");
+                    continue;
+                }
+
+                var name = $"{UnmappedSection}.{key}";
+                run.Report.Mappings.Add(new(key, $"secret {name}"));
+                await StoreSecretAsync(run, name, nested is null ? Reveal(run, key, secret) : secret, cancellationToken);
                 continue;
             }
 
@@ -315,6 +330,18 @@ public sealed partial class OrganizrImport
 
         await secrets.SetAsync(name, value, cancellationToken);
         run.Report.Secrets.Add(name);
+    }
+
+    /// <summary>Removes a secret the source no longer has (kept when secrets are skipped, since nothing replaces it).</summary>
+    private async Task RemoveSecretAsync(Run run, string name, CancellationToken cancellationToken)
+    {
+        if (run.Options.SkipSecrets || !await db.Secrets.AnyAsync(s => s.Name == name, cancellationToken))
+        {
+            return;
+        }
+
+        await secrets.RemoveAsync(name, cancellationToken);
+        run.Report.Info($"Secret {name} was removed: Organizr doesn't have it any more.");
     }
 
     private static JsonNode? ToJson(object? value) => value switch

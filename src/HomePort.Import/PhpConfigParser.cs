@@ -12,8 +12,12 @@ namespace HomePort.Import;
 /// </summary>
 internal sealed class PhpConfigParser
 {
+    /// <summary>Organizr's config nests two levels at most; this keeps a hostile file from exhausting the stack.</summary>
+    public const int MaxDepth = 32;
+
     private readonly string _text;
     private int _position;
+    private int _depth;
 
     private PhpConfigParser(string text) => _text = text;
 
@@ -63,6 +67,11 @@ internal sealed class PhpConfigParser
     private OrderedDictionary<string, object?> ParseArray()
     {
         SkipTrivia();
+        if (++_depth > MaxDepth)
+        {
+            throw Error($"arrays nested deeper than {MaxDepth} levels");
+        }
+
         char close;
         if (Peek("["))
         {
@@ -93,6 +102,7 @@ internal sealed class PhpConfigParser
             if (Peek(close.ToString()))
             {
                 _position++;
+                _depth--;
                 return entries;
             }
 

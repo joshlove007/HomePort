@@ -98,7 +98,8 @@ public sealed partial class OrganizrImport
         var count = run.Report.Count("Users");
         run.Report.Mappings.Add(new("users", "Users (ids, bcrypt hashes, groups, lock flag and avatars kept)"));
         var users = await db.Users.ToDictionaryAsync(u => u.Id, cancellationToken);
-        var idsByName = users.Values.ToDictionary(u => u.Username, u => u.Id, StringComparer.OrdinalIgnoreCase);
+        // Keyed like the database compares names (NOCASE: ASCII letters only), so "Änne" and "änne" are two people.
+        var idsByName = users.Values.ToDictionary(u => FoldAscii(u.Username), u => u.Id, StringComparer.Ordinal);
         var groupIds = await db.Groups.Select(g => g.Id).ToHashSetAsync(cancellationToken);
         var defaultGroup = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
         var userSecrets = new List<(string Name, string Value)>();
@@ -118,7 +119,7 @@ public sealed partial class OrganizrImport
             }
 
             var userId = id.Value;
-            if (idsByName.TryGetValue(username, out var otherId) && otherId != userId)
+            if (idsByName.TryGetValue(FoldAscii(username), out var otherId) && otherId != userId)
             {
                 count.Skipped++;
                 run.Report.Warn($"Skipped user '{username}': HomePort account {otherId} already has that name.");
@@ -156,13 +157,16 @@ public sealed partial class OrganizrImport
                 if (user.AuthSource != ImportedAuthSource || !SameName(user.Username, username))
                 {
                     replaced.Add((userId, user.Username, username));
+                    // HomePort-only state belonged to the old owner; a re-import of the same person keeps it.
+                    user.Disabled = false;
+                    user.LastLogin = null;
                 }
 
-                idsByName.Remove(user.Username);
+                idsByName.Remove(FoldAscii(user.Username));
                 count.Updated++;
             }
 
-            idsByName[username] = userId;
+            idsByName[FoldAscii(username)] = userId;
             run.ImportedUserIds.Add(userId);
             var email = Text(row, "email");
             user.Username = username;
@@ -210,6 +214,18 @@ public sealed partial class OrganizrImport
         foreach (var (name, value) in userSecrets)
         {
             await StoreSecretAsync(run, name, value, cancellationToken);
+        }
+
+        // A TOTP secret or Plex token the user no longer has in Organizr goes here too.
+        foreach (var userId in run.ImportedUserIds)
+        {
+            foreach (var name in new[] { $"users.{userId}.totpSecret", $"users.{userId}.plexToken" })
+            {
+                if (!userSecrets.Exists(s => s.Name == name))
+                {
+                    await RemoveSecretAsync(run, name, cancellationToken);
+                }
+            }
         }
     }
 

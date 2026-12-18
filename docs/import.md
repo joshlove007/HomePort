@@ -4,7 +4,7 @@ HomePort can take over an existing Organizr install: groups, users, categories, 
 sign-in and SSO settings and their secrets. It reads a copy of Organizr's SQLite database and its `config.php`. The
 PHP file is parsed as data (a small parser for the array literal it contains) and never run; anything other than
 literal values stops the import with the line and column (the message never quotes the file, since any part of it
-could be a secret).
+could be a secret). Arrays nested deeper than 32 levels are refused the same way.
 
 The importer is `src/HomePort.Import`. It is written only from [docs/spec](spec), mainly
 [data-model.md](spec/data-model.md) and the checklist in [compatibility.md §D](spec/compatibility.md#d-importer-checklist).
@@ -59,7 +59,7 @@ before the switch.
 | Organizr | HomePort | Notes |
 | --- | --- | --- |
 | `groups` | `Groups` | `group_id` becomes the id. Exactly one default group is kept (the least privileged if several were flagged). Name clashes get the next free number: `Family (2)`, `Family (3)`, ... (also for categories and tabs). |
-| `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. If the id belongs to a different HomePort account (not imported before, or imported under another name), that account's sessions, SSO links and `users.<id>.*` secrets are removed, whatever the session option, and the report says so. |
+| `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. If the id belongs to a different HomePort account (not imported before, or imported under another name), that account's sessions, SSO links and `users.<id>.*` secrets are removed, whatever the session option, its HomePort-only state (disabled flag, last sign-in) is reset, and the report says so. Re-importing the same person keeps that state. Names are compared like the database does (ASCII letters without case, so `Änne` and `änne` are two people). |
 | `categories` | `Categories` | `category_id` kept (and the row id when free). Exactly one default category. Names are HTML-decoded. |
 | `tabs` | `Tabs` | `id`, order, group range, type, ping and timeout kept. A missing category becomes 0 (Unsorted). Type 3 becomes new window. Only one start-up tab is kept. |
 | `BOOKMARK-categories`, `BOOKMARK-tabs` | `BookmarkCategories`, `Bookmarks` | Only when `BOOKMARK-enabled` is on. |
@@ -99,15 +99,17 @@ Icon references (`image` columns of tabs, categories, groups, bookmarks and user
 | `url::<url>` | the URL |
 | `fontawesome::<name>`, `materialize::<name>` and other `<set>::<name>` | unchanged |
 | `plugins/images/tabs/<x>.png` (Organizr's bundled tab icons) | `dashboard-icons::<x>` (lowercase, no extension; [homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons)) |
-| `data/userTabs/<file>` (your uploads) | copied to `<data folder>/images/tabs/<file>`, reference `images/tabs/<file>` |
-| `plugins/images/userAvatars/<file>?v=...` (synced avatars) | copied to `<data folder>/images/avatars/<file>`, reference `images/avatars/<file>` |
+| `data/userTabs/<file>` (your uploads) | copied to `<data folder>/images/tabs/<name>`, reference `images/tabs/<name>` |
+| `plugins/images/userAvatars/<file>?v=...` (synced avatars) | copied to `<data folder>/images/avatars/<name>`, reference `images/avatars/<name>` |
 | any other relative path (Organizr's bundled images) | left empty, listed in one warning |
 
 Organizr's bundled image files are never copied. A reference with `.`, `..` or empty path segments is never followed
 (left empty with a warning), and files are only taken from `data/userTabs/` and `plugins/images/userAvatars/` themselves
-(no subfolders). Uploads are looked up under the web root (command line) or among
-the images uploaded in the wizard, by file name. Only image file types are copied (png, jpg, jpeg, gif, webp, svg,
-ico, bmp). Whatever serves `images/` should send SVGs with a restrictive `Content-Security-Policy`, since an SVG can
+(no subfolders). Symbolic links (the file, or any folder between it and the web root) are never followed. Uploads are
+looked up under the web root (command line) or among the images uploaded in the wizard, by file name (case-sensitive,
+as on Organizr's server). Only image file types are copied (png, jpg, jpeg, gif, webp, svg, ico). `<name>` is the file
+name with anything but ASCII letters, digits, `-` and `_` replaced by `-`; names that would clash without regard to
+case get `-2`, `-3`, ... (`App.png` and `app.png` become `App.png` and `app-2.png`). Whatever serves `images/` should send SVGs with a restrictive `Content-Security-Policy`, since an SVG can
 carry script.
 
 ## Settings
@@ -345,9 +347,9 @@ Organizr leaves out keys that equal their default, so a missing key means the de
 again after a widget was turned off in Organizr turns it off here too. Its settings are in the
 `homepage.<x>` sections above.
 
-| `Type` | `Enabled` from | `RequiredGroupId` from (default 1) | `Order` from (lowest wins) |
+| `Type` | `Enabled` from | `RequiredGroupId` from (default 1) | `Order` from (lowest wins; a left-out key counts with its default) |
 | --- | --- | --- | --- |
-| `plex` | `homepagePlexEnabled` | `homepagePlexAuth` | `homepageOrderplexnowplaying`, `homepageOrderplexrecent`, `homepageOrderplexplaylist` (default 8) |
+| `plex` | `homepagePlexEnabled` | `homepagePlexAuth` | `homepageOrderplexnowplaying` (8), `homepageOrderplexrecent` (9), `homepageOrderplexplaylist` (10) |
 | `speedtest` | `homepageSpeedtestEnabled` | `homepageSpeedtestAuth` | `homepageOrderSpeedtest` (24) |
 | `unifi` | `homepageUnifiEnabled` | `homepageUnifiAuth` | `homepageOrderunifi` (19) |
 | `qbittorrent` | `homepageqBittorrentEnabled` | `homepageqBittorrentAuth` | `homepageOrderqBittorrent` (4) |
@@ -358,7 +360,9 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 Re-protected with HomePort's `SecretStore` (Data Protection) straight away; nothing keeps Organizr's encryption.
 Keys whose name contains `password` are decrypted as [data-model.md §3](spec/data-model.md) describes. One that
 doesn't decrypt was most likely never encrypted (for example a wizard-stored value): it's stored as written and the
-report flags it. The other secrets are stored in clear in `config.php` and taken as they are.
+report flags it. The other secrets are stored in clear in `config.php` and taken as they are. A mapped credential that is empty or left
+out of `config.php` removes the stored secret, and so does a TOTP secret or Plex token a user no longer has (unless
+secrets are skipped).
 
 | Secret | From |
 | --- | --- |
@@ -375,10 +379,11 @@ report flags it. The other secrets are stored in clear in `config.php` and taken
 | `compat.organizrHash` | `organizrHash` (signs and verifies Organizr-compatible session tokens) |
 | `compat.apiKey` | `organizrAPI` (the global API key scripts and the gate may send) |
 | `users.<id>.totpSecret`, `users.<id>.plexToken` | `users.auth_service`, `users.plex_token` |
-| `unmapped.<key>` | any other secret-looking key (name contains password, token, secret, apikey or webhook, ends with `API` or `cookie`) |
+| `unmapped.<key>` | any other secret-looking key (name contains password, token, secret, apikey, api_key, webhook or cookie, has the word key, hash, passwd or pwd, or ends with `API`), and any array with such a key anywhere inside it (stored whole, as JSON) |
 
 ## Unmapped bag
 
 Every other config key (Later features, `configVersion`, `dbLocation`, other widgets' `homepageOrder*`, ...) is kept
 verbatim in the settings section `unmapped`, nested arrays as JSON objects, so nothing is lost and later features
-can pick their keys up. Secrets never go there; they're stored as `unmapped.<key>` secrets instead.
+can pick their keys up. Secrets never go there; they're stored as `unmapped.<key>` secrets instead, or dropped with
+a warning when secrets are skipped.

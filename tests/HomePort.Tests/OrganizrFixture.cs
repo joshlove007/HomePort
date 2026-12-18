@@ -64,6 +64,10 @@ public sealed class OrganizrFixture : IDisposable
         		'0' => 'x',
         	],
         	'ldapBindPassword' => '{{encryptedBindPassword}}',
+        	'myPlugin' => [
+        		'url' => 'https://plugin.example.test',
+        		'auth' => ['api_key' => 'fake-nested-api-key'],
+        	],
         	'oidcEntraClientSecret' => 'fake-entra-secret',
         	'oidcEntraEnabled' => true,
         	'organizrAPI' => 'fakeapikey0000000000',
@@ -119,6 +123,24 @@ public sealed class OrganizrFixture : IDisposable
             INSERT INTO "BOOKMARK-tabs" VALUES (1, 1, 1, 'Docs', 'https://docs.example.test', 1, 4, NULL, '#ffffff', '#000000');
             """;
         command.ExecuteNonQuery();
+    }
+
+    /// <summary>Changes the Organizr database, for example to simulate edits between two imports.</summary>
+    public void Execute(string sql)
+    {
+        using var connection = new SqliteConnection($"Data Source={DatabasePath};Pooling=False");
+        connection.Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
+    }
+
+    /// <summary>Changes config.php with a plain text replacement.</summary>
+    public void EditConfig(string find, string replaceWith)
+    {
+        var text = File.ReadAllText(ConfigPath);
+        Assert.Contains(find, text, StringComparison.Ordinal);
+        File.WriteAllText(ConfigPath, text.Replace(find, replaceWith, StringComparison.Ordinal));
     }
 
     public void Dispose() => _folder.Dispose();

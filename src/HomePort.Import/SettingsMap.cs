@@ -24,8 +24,11 @@ internal sealed record SettingRule(string Section, string Property, string Key, 
 /// <summary>Organizr config key <see cref="Key"/> is stored in HomePort's secret store as <see cref="Name"/>.</summary>
 internal sealed record SecretRule(string Name, string Key);
 
+/// <summary>One <c>homepageOrder*</c> key and its default position (settings.md), used when the key is left out.</summary>
+internal sealed record OrderKey(string Key, int Default);
+
 /// <summary>A homepage widget: HomePort's type, Organizr's enabled and group keys and its order keys (the lowest wins).</summary>
-internal sealed record WidgetRule(string Type, string EnabledKey, string GroupKey, int DefaultOrder, params string[] OrderKeys);
+internal sealed record WidgetRule(string Type, string EnabledKey, string GroupKey, params OrderKey[] OrderKeys);
 
 /// <summary>The mapping from Organizr's config keys to HomePort settings sections. Documented in docs/import.md; keep the two in step.</summary>
 internal static class SettingsMap
@@ -211,10 +214,11 @@ internal static class SettingsMap
 
     public static readonly WidgetRule[] Widgets =
     [
-        new("plex", "homepagePlexEnabled", "homepagePlexAuth", 8, "homepageOrderplexnowplaying", "homepageOrderplexrecent", "homepageOrderplexplaylist"),
-        new("speedtest", "homepageSpeedtestEnabled", "homepageSpeedtestAuth", 24, "homepageOrderSpeedtest"),
-        new("unifi", "homepageUnifiEnabled", "homepageUnifiAuth", 19, "homepageOrderunifi"),
-        new("qbittorrent", "homepageqBittorrentEnabled", "homepageqBittorrentAuth", 4, "homepageOrderqBittorrent"),
-        new("bookmarks", "homepageBookmarksEnabled", "homepageBookmarksAuth", 40, "homepageOrderBookmarks"),
+        new("plex", "homepagePlexEnabled", "homepagePlexAuth",
+            new("homepageOrderplexnowplaying", 8), new("homepageOrderplexrecent", 9), new("homepageOrderplexplaylist", 10)),
+        new("speedtest", "homepageSpeedtestEnabled", "homepageSpeedtestAuth", new OrderKey("homepageOrderSpeedtest", 24)),
+        new("unifi", "homepageUnifiEnabled", "homepageUnifiAuth", new OrderKey("homepageOrderunifi", 19)),
+        new("qbittorrent", "homepageqBittorrentEnabled", "homepageqBittorrentAuth", new OrderKey("homepageOrderqBittorrent", 4)),
+        new("bookmarks", "homepageBookmarksEnabled", "homepageBookmarksAuth", new OrderKey("homepageOrderBookmarks", 40)),
     ];
 }

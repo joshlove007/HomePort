@@ -1,10 +1,12 @@
+using System.Text.RegularExpressions;
+
 namespace HomePort.Import;
 
 /// <summary>
 /// The parsed <c>config.php</c>. Keeps track of which keys the importer has used, so everything else can be kept in
 /// the "unmapped" bag. Only keys present in the file are here; missing keys take Organizr's defaults (settings.md).
 /// </summary>
-internal sealed class OrganizrConfig
+internal sealed partial class OrganizrConfig
 {
     private readonly HashSet<string> _used = new(StringComparer.Ordinal);
 
@@ -47,8 +49,8 @@ internal sealed class OrganizrConfig
 
     /// <summary>
     /// Whether a key holds a secret (data-model.md §3, settings.md "Secret" column): every key whose name contains
-    /// "password" is encrypted (<see cref="IsEncrypted"/>); tokens, API keys, client secrets, webhooks and cookies are
-    /// stored in clear. Errs on the side of treating a key as secret.
+    /// "password" is encrypted (<see cref="IsEncrypted"/>); tokens, API keys, client secrets, hashes, webhooks and cookies
+    /// are stored in clear. Errs on the side of treating a key as secret. Also used for keys nested inside arrays.
     /// </summary>
     public static bool IsSecret(string key)
     {
@@ -58,17 +60,28 @@ internal sealed class OrganizrConfig
         }
 
         var lower = key.ToLowerInvariant();
-        return lower.Contains("token", StringComparison.Ordinal) ||
-               lower.Contains("secret", StringComparison.Ordinal) ||
-               lower.Contains("apikey", StringComparison.Ordinal) ||
-               lower.Contains("api-key", StringComparison.Ordinal) ||
-               lower.Contains("webhook", StringComparison.Ordinal) ||
-               lower.EndsWith("cookie", StringComparison.Ordinal) ||
-               key.EndsWith("API", StringComparison.Ordinal);
+        if (SecretFragments.Any(fragment => lower.Contains(fragment, StringComparison.Ordinal)) || key.EndsWith("API", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        // Whole words only, so "authKey" or "api_key" count but "Keycloak" doesn't.
+        return Words().Matches(key).Any(word => SecretWords.Contains(word.Value));
     }
+
+    /// <summary>Whether a nested array holds a secret-looking key at any depth.</summary>
+    public static bool ContainsSecret(OrderedDictionary<string, object?> values) =>
+        values.Any(entry => IsSecret(entry.Key) || (entry.Value is OrderedDictionary<string, object?> nested && ContainsSecret(nested)));
 
     /// <summary>Organizr encrypts keys whose name contains "password" (data-model.md §3).</summary>
     public static bool IsEncrypted(string key) => key.Contains("password", StringComparison.OrdinalIgnoreCase);
+
+    private static readonly string[] SecretFragments = ["password", "token", "secret", "apikey", "api-key", "api_key", "webhook", "cookie"];
+
+    private static readonly HashSet<string> SecretWords = new(StringComparer.OrdinalIgnoreCase) { "key", "keys", "hash", "passwd", "pwd" };
+
+    [GeneratedRegex("[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")]
+    private static partial Regex Words();
 
     private static readonly HashSet<string> ClearSecrets = new(StringComparer.Ordinal)
     {

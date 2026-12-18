@@ -19,15 +19,19 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
 
     private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp",
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico",
     };
 
+    // Case-sensitive like Organizr's own file system: App.png and app.png are different files.
     private readonly Dictionary<string, string> _uploads = uploadedFiles
-        .GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
-        .ToDictionary(g => g.Key!, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        .GroupBy(file => Path.GetFileName(file), StringComparer.Ordinal)
+        .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
 
-    // Target path -> source path.
+    // Target path -> source path. Compared without case: the data folder may be on a case-insensitive file system.
     private readonly Dictionary<string, string> _copies = new(StringComparer.OrdinalIgnoreCase);
+
+    // Source path -> HomePort reference, so a file used by several rows is copied once.
+    private readonly Dictionary<string, string> _references = new(StringComparer.Ordinal);
     private readonly List<string> _bundled = [];
     private bool _notedIconFonts;
 
@@ -144,31 +148,99 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
             return null;
         }
 
-        var source = FindSource(sourceFolder, fileName);
+        var source = FindSource(sourceFolder, fileName, owner);
         if (source is null)
         {
-            report.Warn($"{owner}: image file {fileName} wasn't found (point the importer at Organizr's web root or upload it), left empty.");
             return null;
         }
 
-        _copies[Path.Combine(dataPath, folder, fileName)] = source;
-        return $"{folder}/{fileName}";
+        if (_references.TryGetValue(source, out var existing))
+        {
+            return existing;
+        }
+
+        var target = TargetName(fileName, name => _copies.ContainsKey(Path.Combine(dataPath, folder, name)));
+        _copies[Path.Combine(dataPath, folder, target)] = source;
+        return _references[source] = $"{folder}/{target}";
     }
 
-    /// <summary>The file in the web root's <paramref name="sourceFolder"/> (and nowhere else), or else the upload of that name.</summary>
-    private string? FindSource(string sourceFolder, string fileName)
+    /// <summary>
+    /// A file name HomePort serves (ASCII letters, digits, '-' and '_', starting with a letter or digit) that no other
+    /// copied file uses, compared without case: App.png and app.png become App.png and app-2.png.
+    /// </summary>
+    internal static string TargetName(string fileName, Func<string, bool> isTaken)
+    {
+        var extension = Path.GetExtension(fileName).ToLowerInvariant();
+        var stem = new string([.. Path.GetFileNameWithoutExtension(fileName).Select(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '-')]).Trim('-', '_');
+        stem = stem.Length == 0 ? "image" : stem.Length > 150 ? stem[..150] : stem;
+        var name = stem + extension;
+        for (var number = 2; isTaken(name); number++)
+        {
+            name = $"{stem}-{number}{extension}";
+        }
+
+        return name;
+    }
+
+    /// <summary>
+    /// The file in the web root's <paramref name="sourceFolder"/> (and nowhere else), or else the upload of that name.
+    /// Symbolic links (on the file or any folder below the web root) are refused: one could point at config.php or
+    /// anything else the importer can read.
+    /// </summary>
+    private string? FindSource(string sourceFolder, string fileName, string owner)
     {
         if (webRoot is not null)
         {
-            var allowed = Path.GetFullPath(Path.Combine(webRoot, sourceFolder));
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(webRoot));
+            var allowed = Path.GetFullPath(Path.Combine(root, sourceFolder));
             var candidate = Path.GetFullPath(Path.Combine(allowed, fileName));
             if (string.Equals(Path.GetDirectoryName(candidate), Path.TrimEndingDirectorySeparator(allowed), StringComparison.Ordinal) && File.Exists(candidate))
             {
+                if (HasLink(candidate, root))
+                {
+                    report.Warn($"{owner}: image file {fileName} is a symbolic link (or sits in a linked folder), so it isn't copied.");
+                    return null;
+                }
+
                 return candidate;
             }
         }
 
-        return _uploads.GetValueOrDefault(fileName);
+        var upload = _uploads.GetValueOrDefault(fileName);
+        if (upload is null)
+        {
+            // Uploads from a case-insensitive file system may have changed case; only an unambiguous match counts.
+            var matches = _uploads.Where(u => string.Equals(u.Key, fileName, StringComparison.OrdinalIgnoreCase)).ToList();
+            upload = matches.Count == 1 ? matches[0].Value : null;
+        }
+
+        if (upload is not null && HasLink(upload, Path.GetDirectoryName(upload)!))
+        {
+            report.Warn($"{owner}: image file {fileName} is a symbolic link, so it isn't copied.");
+            return null;
+        }
+
+        if (upload is null)
+        {
+            report.Warn($"{owner}: image file {fileName} wasn't found (point the importer at Organizr's web root or upload it), left empty.");
+        }
+
+        return upload;
+    }
+
+    /// <summary>Whether <paramref name="path"/> or any folder between it and <paramref name="root"/> is a link or other reparse point.</summary>
+    private static bool HasLink(string path, string root)
+    {
+        for (var current = path; current.Length > root.Length; current = Path.GetDirectoryName(current)!)
+        {
+            var info = new FileInfo(current);
+            if (info.LinkTarget is not null || info.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     internal static bool IsSafeFileName(string fileName) =>

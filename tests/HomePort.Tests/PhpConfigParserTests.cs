@@ -44,6 +44,17 @@ public sealed class PhpConfigParserTests
         Assert.StartsWith($"config.php line {line}, column ", error.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Deep_nesting_fails_cleanly()
+    {
+        var text = "<?php return " + string.Concat(Enumerable.Repeat("['a' => ", 1000)) + "'s3cr3tValue'" + new string(']', 1000) + ";";
+
+        var error = Assert.Throws<ImportException>(() => PhpConfigParser.Parse(text));
+
+        Assert.Matches(@"^config\.php line 1, column \d+: arrays nested deeper than 32 levels", error.Message);
+        Assert.DoesNotContain("s3cr3t", error.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("<?php return ['plexToken' => s3cr3tValue];")]
     [InlineData("<?php return ['plexToken' => 's3cr3tValue' 'more'];")]

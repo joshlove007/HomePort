@@ -152,7 +152,16 @@ public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, T
         }
     }
 
-    private static bool SameName(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+    /// <summary>Names compared the way the database does (SQLite NOCASE folds ASCII A-Z only).</summary>
+    private static bool SameName(string a, string b) => string.Equals(FoldAscii(a), FoldAscii(b), StringComparison.Ordinal);
+
+    internal static string FoldAscii(string text) => string.Create(text.Length, text, (span, source) =>
+    {
+        for (var i = 0; i < source.Length; i++)
+        {
+            span[i] = char.IsAsciiLetterUpper(source[i]) ? (char)(source[i] + 32) : source[i];
+        }
+    });
 
     private static string? Text(IReadOnlyDictionary<string, object?> row, string column)
     {

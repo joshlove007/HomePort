@@ -11,6 +11,7 @@ internal static class Loose
     public static bool? Bool(object? value) => value switch
     {
         bool flag => flag,
+        int number => number != 0,
         long number => number != 0,
         double number => number != 0,
         string text => text.Trim().ToLowerInvariant() switch
@@ -24,6 +25,8 @@ internal static class Loose
 
     public static int? Int(object? value) => value switch
     {
+        // Boxed ints are HomePort's own defaults (SettingsMap); config and database numbers arrive as long.
+        int number => number,
         long number when number is >= int.MinValue and <= int.MaxValue => (int)number,
         double number when number == Math.Floor(number) && number is >= int.MinValue and <= int.MaxValue => (int)number,
         bool flag => flag ? 1 : 0,
@@ -36,6 +39,7 @@ internal static class Loose
         null => null,
         string text => text,
         bool flag => flag ? "true" : "false",
+        int number => number.ToString(CultureInfo.InvariantCulture),
         long number => number.ToString(CultureInfo.InvariantCulture),
         double number => number.ToString(CultureInfo.InvariantCulture),
         byte[] => null,

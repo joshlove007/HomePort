@@ -115,6 +115,7 @@ public sealed class OrganizrImportTests
         Assert.Equal("fakeapikey0000000000", await secrets.GetAsync("compat.apiKey", Cancel));
         Assert.Equal("fake-plex-server-token", await secrets.GetAsync("homepage.plex.token", Cancel));
         Assert.Equal("fake-sonarr-token", await secrets.GetAsync("unmapped.sonarrToken", Cancel));
+        Assert.Contains("fake-nested-api-key", await secrets.GetAsync("unmapped.myPlugin", Cancel), StringComparison.Ordinal);
         Assert.Equal("FAKETOTPSECRET", await secrets.GetAsync("users.2.totpSecret", Cancel));
         Assert.Equal("fake-user-plex-token", await secrets.GetAsync("users.2.plexToken", Cancel));
 
@@ -161,10 +162,12 @@ public sealed class OrganizrImportTests
         Assert.Equal("http://sonarr.example.test", unmapped["sonarrURL"]!.GetValue<string>());
         Assert.Equal("x", unmapped["installedPlugins"]!["0"]!.GetValue<string>());
         Assert.Null(unmapped["sonarrToken"]);
+        Assert.Null(unmapped["myPlugin"]);
         Assert.Null(unmapped["title"]);
 
         Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: passwords go to the directory without TLS", StringComparison.Ordinal));
         Assert.Contains(report.Warnings, w => w.Message.Contains("for 90 days", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("Organizr's default is used", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -235,6 +238,8 @@ public sealed class OrganizrImportTests
         var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
 
         Assert.Empty(report.Secrets);
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("myPlugin holds secrets, so it was dropped", StringComparison.Ordinal));
+        Assert.Null((await SectionAsync(factory, OrganizrImport.UnmappedSection))["myPlugin"]);
         await factory.UpdateAsync(async db => Assert.Empty(await db.Secrets.ToListAsync(Cancel)));
     }
 
@@ -267,7 +272,7 @@ public sealed class OrganizrImportTests
         using var organizr = new OrganizrFixture();
         await factory.UpdateAsync(async db =>
         {
-            db.Users.Add(new User { Id = 1, Username = "local-admin", GroupId = GroupLevels.User, Created = DateTime.UtcNow });
+            db.Users.Add(new User { Id = 1, Username = "local-admin", GroupId = GroupLevels.User, Created = DateTime.UtcNow, Disabled = true, LastLogin = DateTime.UtcNow });
             db.Sessions.Add(new Session { Id = "old-session", UserId = 1, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
             db.ExternalLogins.Add(new ExternalLogin { Provider = "entra", Issuer = "https://issuer.example.test", Subject = "old-person", UserId = 1, Linked = DateTime.UtcNow });
             await db.SaveChangesAsync(Cancel);
@@ -282,7 +287,13 @@ public sealed class OrganizrImportTests
         await factory.UpdateAsync(async db =>
         {
             Assert.Equal("admin", (await db.Users.SingleAsync(u => u.Id == 1, Cancel)).Username);
-            Assert.Equal(GroupLevels.Admin, (await db.Users.SingleAsync(u => u.Id == 1, Cancel)).GroupId);
+            var admin = await db.Users.SingleAsync(u => u.Id == 1, Cancel);
+            Assert.Equal(GroupLevels.Admin, admin.GroupId);
+            Assert.False(admin.Disabled);
+            Assert.Null(admin.LastLogin);
+            Assert.Equal(OrganizrImport.ImportedAuthSource, admin.AuthSource);
+            admin.Disabled = true;
+            await db.SaveChangesAsync(Cancel);
             Assert.Empty(await db.Sessions.Where(s => s.UserId == 1).ToListAsync(Cancel));
             Assert.Empty(await db.ExternalLogins.ToListAsync(Cancel));
             Assert.Empty(await db.Secrets.Where(s => s.Name.StartsWith("users.1.")).ToListAsync(Cancel));
@@ -292,6 +303,7 @@ public sealed class OrganizrImportTests
         // The same import again is the same people: nothing to revoke.
         var again = await RunAsync(factory, organizr, apply: true);
         Assert.DoesNotContain(again.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db => Assert.True((await db.Users.SingleAsync(u => u.Id == 1, Cancel)).Disabled));
     }
 
     [Fact]
@@ -397,6 +409,121 @@ public sealed class OrganizrImportTests
         snapshot.Dispose();
         Assert.Empty(Directory.GetFileSystemEntries(work));
     }
+    [Fact]
+    public async Task Usernames_differing_only_in_non_ascii_case_are_different_people()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User { Id = 60, Username = "Änne", Created = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+        organizr.Execute("INSERT INTO users (id, username, group_id) VALUES (4, 'änne', 4)");
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.Equal(0, report.Count("Users").Skipped);
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.Equal("änne", (await db.Users.SingleAsync(u => u.Id == 4, Cancel)).Username);
+            Assert.Equal(2, await db.Users.CountAsync(u => u.Username == "Änne" || u.Username == "änne", Cancel));
+        });
+    }
+
+    [Fact]
+    public async Task Per_user_secrets_the_source_dropped_are_removed_on_reimport()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        organizr.Execute("UPDATE users SET plex_token = NULL, auth_service = 'internal' WHERE id = 2");
+
+        await RunAsync(factory, organizr, apply: true);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
+        Assert.Null(await secrets.GetAsync("users.2.plexToken", Cancel));
+        Assert.Null(await secrets.GetAsync("users.2.totpSecret", Cancel));
+    }
+
+    [Fact]
+    public async Task A_credential_gone_from_config_is_removed_unless_secrets_are_skipped()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        organizr.EditConfig("'ldapBindPassword' =>", "'ldapBindPasswordGone' =>");
+
+        await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
+        Assert.Equal(OrganizrFixture.BindPassword, await SecretAsync(factory, "ldap.bindPassword"));
+
+        await RunAsync(factory, organizr, apply: true);
+        Assert.Null(await SecretAsync(factory, "ldap.bindPassword"));
+    }
+
+    [Fact]
+    public async Task Widget_order_uses_each_left_out_order_key_s_own_default()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        // Now playing (8) and playlist (10) are left out, so their defaults still count.
+        organizr.EditConfig("'homepageOrderplexrecent' => '3'", "'homepageOrderplexrecent' => '30'");
+
+        await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db => Assert.Equal(8, (await db.HomepageItems.SingleAsync(i => i.Type == "plex", Cancel)).Order));
+    }
+
+    [Fact]
+    public void Case_distinct_images_keep_distinct_files()
+    {
+        using var uploads = new TempDirectory();
+        var upper = Path.Combine(Directory.CreateDirectory(Path.Combine(uploads.Path, "a")).FullName, "App.png");
+        var lower = Path.Combine(Directory.CreateDirectory(Path.Combine(uploads.Path, "b")).FullName, "app.png");
+        File.WriteAllBytes(upper, [1]);
+        File.WriteAllBytes(lower, [2]);
+        var images = new ImageMapper(uploads.Path, webRoot: null, [upper, lower], new ImportReport());
+
+        Assert.Equal("images/tabs/App.png", images.Map("data/userTabs/App.png", "tab 'Upper'"));
+        Assert.Equal("images/tabs/app-2.png", images.Map("data/userTabs/app.png", "tab 'Lower'"));
+        Assert.Equal("images/tabs/App.png", images.Map("data/userTabs/App.png", "tab 'Upper again'"));
+        Assert.Equal(2, images.PendingCopies);
+
+        images.CopyFiles();
+        Assert.Equal([2], File.ReadAllBytes(Path.Combine(uploads.Path, "images", "tabs", "app-2.png")));
+    }
+
+    [Fact]
+    public void Symbolic_links_are_never_followed()
+    {
+        using var organizr = new OrganizrFixture();
+        using var data = new TempDirectory();
+        var linkedFolderTarget = Directory.CreateDirectory(Path.Combine(organizr.WebRoot, "data", "elsewhere")).FullName;
+        File.WriteAllBytes(Path.Combine(linkedFolderTarget, "inside.png"), [1]);
+        var avatars = Path.Combine(organizr.WebRoot, "plugins", "images", "userAvatars");
+        Directory.Delete(avatars, recursive: true);
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(organizr.WebRoot, "data", "userTabs", "evil.png"), organizr.ConfigPath);
+            Directory.CreateSymbolicLink(avatars, linkedFolderTarget);
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
+        {
+            Assert.Skip("Creating symbolic links isn't permitted here: " + exception.Message);
+        }
+
+        var report = new ImportReport();
+        var images = new ImageMapper(data.Path, organizr.WebRoot, [], report);
+
+        Assert.Null(images.Map("data/userTabs/evil.png", "tab 'Evil'"));
+        Assert.Null(images.Map("plugins/images/userAvatars/inside.png", "user 'Linked'"));
+        Assert.Equal("images/tabs/myapp.png", images.Map("data/userTabs/myapp.png", "tab 'Fine'"));
+        Assert.Equal(1, images.PendingCopies);
+        Assert.Equal(2, report.Warnings.Count(w => w.Message.Contains("symbolic link", StringComparison.Ordinal)));
+    }
+
+
     private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
@@ -404,6 +531,12 @@ public sealed class OrganizrImportTests
         return apply
             ? await importer.ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, options, Cancel)
             : await importer.DryRunAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, options, Cancel);
+    }
+
+    private static async Task<string?> SecretAsync(HomePortFactory factory, string name)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(name, Cancel);
     }
 
     private static async Task<JsonObject> SectionAsync(HomePortFactory factory, string name)
