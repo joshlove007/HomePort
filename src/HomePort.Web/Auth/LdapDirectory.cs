@@ -7,7 +7,7 @@ namespace HomePort.Web.Auth;
 /// <c>prefix + username + suffix</c> with the person's own password, then read their email. Directory problems are
 /// logged and count as "not accepted", so <c>both</c> falls back to the local password.
 /// </summary>
-internal sealed partial class LdapDirectory(LdapGateway gateway, SettingsStore settings, SecretStore secrets, ILogger<LdapDirectory> logger)
+internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore secrets, ILogger<LdapDirectory> logger)
 {
     /// <summary>
     /// The person's directory details (photo included, read as the person themselves) when the directory described by <paramref name="ldap"/> accepts the password,
@@ -45,11 +45,11 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SettingsStore s
     /// when none is set, which Active Directory refuses by default). Null when there's no photo, no such person, or no
     /// LDAP backend (<see cref="LdapBindResult.Person"/>); <see cref="LdapBindResult.Status"/> tells a refused or
     /// unanswered bind apart, so callers can stop instead of retrying a bad lookup password. A directory sign-in reads the
-    /// photo as the person instead, see <see cref="DirectoryPhoto"/>.
+    /// photo as the person instead, see <see cref="DirectoryPhoto"/>. The caller passes the settings it read
+    /// (<paramref name="ldap"/>), so all its lookups go to the same directory even if the settings change meanwhile.
     /// </summary>
-    public async Task<LdapBindResult> GetPhotoAsync(string username, CancellationToken cancellationToken)
+    public async Task<LdapBindResult> GetPhotoAsync(LdapSettings ldap, string username, CancellationToken cancellationToken)
     {
-        var ldap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         if (!ldap.Enabled || !ldap.IsConfigured || string.IsNullOrWhiteSpace(ldap.BaseDn) || string.IsNullOrWhiteSpace(username))
         {
             return new LdapBindResult(LdapBindStatus.Failed, "No LDAP backend for photos");

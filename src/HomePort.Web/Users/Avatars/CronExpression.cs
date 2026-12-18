@@ -48,44 +48,59 @@ internal sealed class CronExpression
         return true;
     }
 
-    /// <summary>The first time strictly after <paramref name="after"/> the expression matches in <paramref name="zone"/>, or null if none within a few years.</summary>
+    /// <summary>
+    /// The first time strictly after <paramref name="after"/> the expression matches in <paramref name="zone"/>, or null if
+    /// none within a few years. It walks real time, so when clocks go back an hour each pass of the repeated hour counts
+    /// (a match there runs once per pass), and a local time skipped when they go forward never matches.
+    /// </summary>
     public DateTimeOffset? Next(DateTimeOffset after, TimeZoneInfo zone)
     {
-        var local = TimeZoneInfo.ConvertTime(after, zone).DateTime;
-        var time = new DateTime(local.Year, local.Month, local.Day, local.Hour, local.Minute, 0, DateTimeKind.Unspecified).AddMinutes(1);
-        var end = time.AddYears(SearchYears);
-        while (time < end)
+        var start = after.UtcDateTime;
+        var utc = new DateTime(start.Ticks - (start.Ticks % TimeSpan.TicksPerMinute), DateTimeKind.Utc).AddMinutes(1);
+        var end = utc.AddYears(SearchYears);
+        while (utc < end)
         {
+            var time = DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeFromUtc(utc, zone), DateTimeKind.Unspecified);
+            DateTime skipTo;
             if (!_months[time.Month])
             {
-                time = new DateTime(time.Year, time.Month, 1, 0, 0, 0, DateTimeKind.Unspecified).AddMonths(1);
+                skipTo = new DateTime(time.Year, time.Month, 1, 0, 0, 0, DateTimeKind.Unspecified).AddMonths(1);
             }
             else if (!DayMatches(time))
             {
-                time = time.Date.AddDays(1);
+                skipTo = time.Date.AddDays(1);
             }
             else if (!_hours[time.Hour])
             {
-                time = time.Date.AddHours(time.Hour + 1);
+                skipTo = time.Date.AddHours(time.Hour + 1);
             }
-            else if (!_minutes[time.Minute] || zone.IsInvalidTime(time))
+            else if (!_minutes[time.Minute])
             {
-                time = time.AddMinutes(1);
+                utc = utc.AddMinutes(1);
+                continue;
             }
             else
             {
-                var utc = TimeZoneInfo.ConvertTimeToUtc(time, zone);
-                // When clocks go back an hour, the same local time comes round again: run it once.
-                if (utc > after.UtcDateTime)
-                {
-                    return new DateTimeOffset(utc, TimeSpan.Zero);
-                }
-
-                time = time.AddMinutes(1);
+                return new DateTimeOffset(utc, TimeSpan.Zero);
             }
+
+            var next = FirstUtcAt(skipTo, zone);
+            utc = next > utc ? next : utc.AddMinutes(1);
         }
 
         return null;
+    }
+
+    /// <summary>The first moment the clock in <paramref name="zone"/> shows <paramref name="local"/>, or the first one after it that exists.</summary>
+    private static DateTime FirstUtcAt(DateTime local, TimeZoneInfo zone)
+    {
+        while (zone.IsInvalidTime(local))
+        {
+            local = local.AddMinutes(1);
+        }
+
+        var offset = zone.IsAmbiguousTime(local) ? zone.GetAmbiguousTimeOffsets(local).Max() : zone.GetUtcOffset(local);
+        return DateTime.SpecifyKind(local - offset, DateTimeKind.Utc);
     }
 
     private bool DayMatches(DateTime time)
