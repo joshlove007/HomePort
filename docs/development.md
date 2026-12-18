@@ -226,6 +226,25 @@ exactly) so moving between the portal and admin feels like one app.
   account SSO creates starts without a picture rather than with the bare `picture` URL, so a later sign-in with a
   changed URL still retries; with sync off it keeps the URL.
 
+### Status colours
+
+One set of status colours for the portal and the admin pages, as `app.css` tokens. Each has a `-bg` tint for panels,
+chips and banners. Every colour is at least 4.5:1 (WCAG AA for small text) against `--hp-surface`, `--hp-bg` and its
+own `-bg` in its theme, so status *text* can use them directly; a test (`HomepageChromeTests`) checks the ratios.
+
+| Token | Means | Light | Dark |
+| --- | --- | --- | --- |
+| `--hp-ok` / `--hp-ok-bg` | up, done, available | #15803d / #f0fdf4 | #4ade80 / #0f2a1f |
+| `--hp-warn` / `--hp-warn-bg` | temporary trouble, needs a look (a widget that can't reach its app, a queue warning) | #b45309 / #fffbeb | #fbbf24 / #2e2410 |
+| `--hp-error` / `--hp-error-bg` | failed, down, blocking (someone has to act) | #b91c1c / #fef2f2 | #fca5a5 / #3b1a20 |
+| `--hp-info` / `--hp-info-bg` | neutral notes and chips ("Only admins see this") | #1d4ed8 / #eff6ff | #93c5fd / #13254a |
+
+- Use them for status text, dots, borders and bars instead of hard-coded colours (no `#dc2626`, no brand teal for
+  "available": `--hp-teal` is 3.7:1 on white). On a status-coloured fill (a dot with a symbol in it) write the symbol
+  in `--hp-surface`.
+- Red is for blocking errors and destructive actions only; something that will probably fix itself is amber.
+- Change a value in all four theme blocks of `app.css` (`:root`, the dark media query, `[data-theme="light"]`,
+  `[data-theme="dark"]`) and keep the ratios.
 ### Icon fonts
 
 Organizr data names icons as `<set>::<name>` (docs/spec/api/tabs.md "Icon references"). HomePort bundles these fonts
