@@ -9,6 +9,10 @@
     <base href="/" />
     <ResourcePreloader />
     <link rel="icon" type="image/svg+xml" href="@Assets["homeport-logo.svg"]" />
+    @* Installable ("Add to Home Screen") without a service worker: nothing is cached for offline use. *@
+    <link rel="manifest" href="@Assets["manifest.webmanifest"]" />
+    <link rel="apple-touch-icon" href="pwa/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-title" content="HomePort" />
     <link rel="stylesheet" href="@Assets["_content/MudBlazor/MudBlazor.min.css"]" />
     <link rel="stylesheet" href="@Assets["app.css"]" />
     <link rel="stylesheet" href="@Assets["css/icon-fonts.css"]" />

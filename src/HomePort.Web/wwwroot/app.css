@@ -545,19 +545,6 @@ details[open] > .hp-icon-button,
   white-space: nowrap;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  .hp-launcher:not([hidden]) {
-    animation: hp-pop .12s ease-out;
-  }
-}
-
-@keyframes hp-pop {
-  from {
-    opacity: 0;
-    transform: translateY(-4px) scale(.98);
-  }
-}
-
 /* Sidebar menu: rows are pills, the selected tab a brand-tinted one; categories are small headings that fold. */
 .hp-sidebar {
   width: 264px;
@@ -679,12 +666,6 @@ details[open] > .hp-icon-button,
 
 .hp-category > .hp-tablist {
   margin-top: 2px;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .hp-category > summary::after {
-    transition: transform .15s ease;
-  }
 }
 
 .hp-icon {
@@ -944,16 +925,6 @@ details[open] > .hp-icon-button,
   }
 }
 
-@media (max-width: 700px) and (prefers-reduced-motion: no-preference) {
-  .hp-sidebar {
-    transition: transform .2s ease, visibility 0s linear .2s;
-  }
-
-  .hp-menu-open .hp-sidebar {
-    transition: transform .2s ease;
-  }
-}
-
 @media (max-width: 380px) {
   .hp-header .hp-brand-name {
     display: none;
@@ -964,6 +935,168 @@ details[open] > .hp-icon-button,
 @media (max-width: 360px) {
   .hp-header-title {
     display: none;
+  }
+}
+
+/* Empty states (Components/Layout/EmptyState.razor): a 48px muted icon, one sentence, optionally the primary action. */
+.hp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 32px 16px;
+  text-align: center;
+}
+
+.hp-empty-icon {
+  display: block;
+  width: 48px;
+  height: 48px;
+  color: var(--hp-muted);
+}
+
+.hp-empty-text {
+  max-width: 36rem;
+  margin: 0;
+  color: var(--hp-muted);
+  font-size: .9375rem;
+  line-height: 1.5;
+}
+
+.hp-empty-action {
+  margin-top: 4px;
+}
+
+/* Motion: short and decelerating, from where things come from, and only when the system doesn't ask for less. */
+:root {
+  --hp-ease: cubic-bezier(.2, 0, 0, 1);
+  --hp-motion-fast: 120ms;
+  --hp-motion-medium: 160ms;
+  --hp-motion-slow: 200ms;
+}
+
+@keyframes hp-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(.95);
+  }
+}
+
+@keyframes hp-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes hp-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Menus and popovers grow from the corner they hang from. */
+  .hp-launcher:not([hidden]) {
+    transform-origin: top left;
+    animation: hp-scale-in var(--hp-motion-medium) var(--hp-ease);
+  }
+
+  .hp-usermenu[open] > .hp-usermenu-panel {
+    transform-origin: top right;
+    animation: hp-scale-in var(--hp-motion-medium) var(--hp-ease);
+  }
+
+  .mud-popover.mud-popover-open {
+    animation: hp-scale-in var(--hp-motion-medium) var(--hp-ease);
+  }
+
+  .mud-popover-top-left { transform-origin: top left; }
+  .mud-popover-top-center { transform-origin: top center; }
+  .mud-popover-top-right { transform-origin: top right; }
+  .mud-popover-center-left { transform-origin: center left; }
+  .mud-popover-center-right { transform-origin: center right; }
+  .mud-popover-bottom-left { transform-origin: bottom left; }
+  .mud-popover-bottom-center { transform-origin: bottom center; }
+  .mud-popover-bottom-right { transform-origin: bottom right; }
+
+  /* The open tab fades in when another one was showing. */
+  .hp-pane:not([hidden]) {
+    animation: hp-fade-in var(--hp-motion-fast) var(--hp-ease);
+  }
+
+  /* Categories open and close (height where the browser can animate it, otherwise the rows fade in). */
+  .hp-category > summary::after {
+    transition: transform var(--hp-motion-medium) var(--hp-ease);
+  }
+
+  @supports selector(::details-content) {
+    .hp-category {
+      interpolate-size: allow-keywords;
+    }
+
+    .hp-category::details-content {
+      block-size: 0;
+      overflow-y: clip;
+      transition: block-size var(--hp-motion-slow) var(--hp-ease), content-visibility var(--hp-motion-slow) allow-discrete;
+    }
+
+    .hp-category[open]::details-content {
+      block-size: auto;
+    }
+  }
+
+  @supports not selector(::details-content) {
+    .hp-category[open] > .hp-tablist {
+      animation: hp-reveal var(--hp-motion-slow) var(--hp-ease);
+    }
+  }
+
+  .hp-tablink,
+  .hp-launcher-tile,
+  .hp-icon-button,
+  .hp-usermenu-button,
+  .hp-usermenu-panel > a,
+  .hp-usermenu-panel form button,
+  .hp-segmented button,
+  .hp-category > summary {
+    transition: background-color var(--hp-motion-fast) var(--hp-ease), color var(--hp-motion-fast) var(--hp-ease);
+  }
+
+  .hp-admin-drawer.mud-drawer {
+    transition-duration: var(--hp-motion-slow);
+    transition-timing-function: var(--hp-ease);
+  }
+}
+
+/* The phone menu slides in from the left; visibility waits for the slide out to finish. */
+@media (max-width: 700px) and (prefers-reduced-motion: no-preference) {
+  .hp-sidebar {
+    transition: transform var(--hp-motion-slow) var(--hp-ease), visibility 0s linear var(--hp-motion-slow);
+  }
+
+  .hp-menu-open .hp-sidebar {
+    transition: transform var(--hp-motion-slow) var(--hp-ease);
+  }
+}
+
+/* Less motion: transitions end at once (still firing transitionend, which MudBlazor's collapse waits for) and
+   decorative animations stop. Progress indicators keep moving: they say something is happening. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    transition-duration: .01ms !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
+
+  .mud-dialog,
+  .mud-overlay .mud-overlay-scrim,
+  .mud-picker-year,
+  .mud-skeleton,
+  .mud-skeleton::after {
+    animation: none !important;
   }
 }
 
