@@ -5,6 +5,7 @@
    "Header". Plain HTML; js/header.js makes the launcher, the menus and the theme choice work, by event delegation so
    it also survives interactive re-renders. *@
 <header class="hp-header">
+    @Leading
     @if (Model.ShowMenuButton)
     {
         <button type="button" class="hp-icon-button hp-menu-button" data-hp-menu-toggle aria-controls="hp-sidebar" aria-expanded="false" aria-label="Menu" title="Menu">
@@ -86,6 +87,10 @@
 @code {
     [Parameter, EditorRequired]
     public HeaderModel Model { get; set; } = default!;
+
+    /// <summary>Anything a layout puts first, such as the admin pages' menu button and their way back to the portal.</summary>
+    [Parameter]
+    public RenderFragment? Leading { get; set; }
 
     private string Initial => Model.DisplayName.Length > 0 ? Model.DisplayName[..1].ToUpperInvariant() : "?";
 

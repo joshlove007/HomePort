@@ -22,7 +22,7 @@ public sealed class HomepageAdminTests : IDisposable
     private HomepageWidgets Widgets => _factory.Services.GetRequiredService<HomepageWidgets>();
 
     [Fact]
-    public async Task The_admin_page_is_for_co_admins_and_in_the_homepage_menu_group()
+    public async Task The_admin_page_is_for_co_admins_and_in_the_portal_menu_group()
     {
         using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("hp-co", GroupLevels.CoAdmin));
         using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("hp-plain", GroupLevels.User));
@@ -35,7 +35,29 @@ public sealed class HomepageAdminTests : IDisposable
         Assert.Contains("Custom certificate authority", html, StringComparison.Ordinal);
         Assert.Contains("Welcome", html, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
-        Assert.Equal("Homepage", Assert.Single(HomePort.Web.Components.Admin.AdminNav.Items, i => i.Href == "/admin/homepage").Group);
+        Assert.Equal("Portal", Assert.Single(HomePort.Web.Components.Admin.AdminNav.Items, i => i.Href == "/admin/homepage").Group);
+    }
+
+    [Fact]
+    public async Task Switched_on_widgets_say_whether_they_still_need_setup_and_the_rest_are_offered_to_add()
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "test-art", Enabled = true, Order = 1 });
+            db.HomepageItems.Add(new HomepageItem { Type = "welcome", Enabled = true, Order = 2 });
+            await db.SaveChangesAsync();
+        });
+        using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("hp-status", GroupLevels.CoAdmin));
+
+        using var response = await coAdmin.GetAsync(new Uri("/admin/homepage", UriKind.Relative), Cancel);
+        var html = await response.Content.ReadAsStringAsync(Cancel);
+
+        // test-art has no URL yet; Welcome needs nothing.
+        var shown = html[..html.IndexOf("Add widget", StringComparison.Ordinal)];
+        Assert.Matches("Test art</div>\\s*<span class=\"hp-admin-state hp-admin-state-setup\">Needs setup", shown);
+        Assert.Matches("Welcome</div>\\s*<span class=\"hp-admin-state hp-admin-state-on\">On", shown);
+        Assert.Contains("aria-label=\"Add Plex\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("aria-label=\"Add Welcome\"", html, StringComparison.Ordinal);
     }
 
     [Fact]

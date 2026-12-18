@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Netdata", Icon = Icons.Material.Filled.ShowChart, Group = "Homepage", Order = 25)]
+@attribute [AdminNav("Netdata", Icon = Icons.Material.Filled.ShowChart, Group = "Homepage", EditsRefresh = true, Order = 25)]
 @inherits AdminPage
 @using HomePort.Integrations.Netdata
 @using HomePort.Web.Admin

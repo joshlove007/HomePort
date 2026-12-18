@@ -1,0 +1,77 @@
+@inherits AdminPage
+@implements IDisposable
+@using HomePort.Web.Homepage
+@inject HomepageWidgets Widgets
+
+@* At the top of a widget's settings page (AdminLayout puts it there): whether its widgets are on the homepage, who
+   sees them and how often they refresh. The same switches as on the Homepage page. It reloads when the page saves, so
+   "Needs setup" follows the page's own settings. *@
+@if (_rows is { Count: > 0 })
+{
+    <MudPaper Outlined="true" Class="pa-3 mb-6 hp-admin-placement">
+        @foreach (var row in _rows)
+        {
+            <div class="d-flex align-center flex-wrap gap-3 hp-admin-widget-row">
+                <div class="hp-admin-card-body" style="min-width: 10rem">
+                    <div class="hp-admin-card-title">@row.Title</div>
+                    <WidgetStatusBadge Status="row.Status" />
+                </div>
+                <WidgetRowControls Title="@row.Title" Enabled="row.Enabled" GroupId="row.GroupId" RefreshSeconds="row.RefreshSeconds"
+                                   DefaultRefreshSeconds="row.Widget?.Attribute.RefreshSeconds" ShowRefresh="ShowRefresh" GroupChoices="_groupChoices"
+                                   EnabledChanged="enabled => SetEnabledAsync(row, enabled)" GroupChanged="groupId => SetGroupAsync(row, groupId)"
+                                   RefreshChanged="seconds => SetRefreshAsync(row, seconds)" />
+            </div>
+        }
+    </MudPaper>
+}
+
+@code {
+    /// <summary>The settings page shown; its widgets are the ones whose <c>SettingsPage</c> it is.</summary>
+    [Parameter, EditorRequired]
+    public string SettingsPage { get; set; } = string.Empty;
+
+    /// <summary>False when the page has its own refresh field (<see cref="AdminNavAttribute.EditsRefresh"/>).</summary>
+    [Parameter]
+    public bool ShowRefresh { get; set; } = true;
+
+    private List<WidgetRow>? _rows;
+    private List<(int Id, string Name)> _groupChoices = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        Changes.Saved += OnSaved;
+        await base.OnInitializedAsync();
+    }
+
+    private protected override async Task LoadAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        _rows = await HomepageWidgetRows.LoadAsync(scope.ServiceProvider, Widgets, CallerPrincipal,
+            widget => WidgetSettingsLinks.SamePath(widget.Attribute.SettingsPage, SettingsPage));
+        _groupChoices = await HomepageWidgetRows.GroupChoicesAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>());
+    }
+
+    // The settings page around it saved: its status may have changed. Its own changes already reload it.
+    private void OnSaved(object sender)
+    {
+        if (!ReferenceEquals(sender, this))
+        {
+            _ = InvokeAsync(async () =>
+            {
+                await LoadAsync();
+                StateHasChanged();
+            });
+        }
+    }
+
+    private Task SetEnabledAsync(WidgetRow row, bool enabled) =>
+        ChangeAsync(HomepageWidgetRows.SaveItem(row, enabled, row.GroupId, Time), enabled ? $"{row.Title} is on the homepage" : $"{row.Title} is off");
+
+    private Task SetGroupAsync(WidgetRow row, int groupId) =>
+        ChangeAsync(HomepageWidgetRows.SaveItem(row, row.Enabled, groupId, Time), $"Saved who sees {row.Title}");
+
+    private Task SetRefreshAsync(WidgetRow row, int? seconds) =>
+        ChangeAsync(HomepageWidgetRows.SetRefresh(row, seconds, Time), $"Saved how often {row.Title} refreshes");
+
+    public void Dispose() => Changes.Saved -= OnSaved;
+}

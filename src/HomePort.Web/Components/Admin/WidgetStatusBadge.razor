@@ -1,0 +1,21 @@
+@* On / Needs setup / Off, in words and with a colored dot. *@
+<span class="@($"hp-admin-state hp-admin-state-{Css}")">@Text</span>
+
+@code {
+    [Parameter, EditorRequired]
+    public WidgetStatus Status { get; set; }
+
+    private string Css => Status switch
+    {
+        WidgetStatus.On => "on",
+        WidgetStatus.NeedsSetup => "setup",
+        _ => "off",
+    };
+
+    private string Text => Status switch
+    {
+        WidgetStatus.On => "On",
+        WidgetStatus.NeedsSetup => "Needs setup",
+        _ => "Off",
+    };
+}
