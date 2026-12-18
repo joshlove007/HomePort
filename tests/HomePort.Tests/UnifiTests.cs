@@ -51,6 +51,15 @@ public sealed class UnifiTests
         }
     }
 
+    /// <summary>A signed-in caller as an open settings page knows them (with their session).</summary>
+    private static async Task<HomePort.Web.Auth.CurrentUser> CallerAsync(HomePortFactory factory, int groupId)
+    {
+        var user = await factory.AddUserAsync(CompatCalls.Unique("unifi-admin"), groupId);
+        (await factory.SignedInClientAsync(user)).Dispose();
+        var session = await factory.QueryAsync(db => Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.SingleAsync(db.Sessions, s => s.UserId == user.Id, Cancel));
+        return new HomePort.Web.Auth.CurrentUser(user.Id, user.Username, groupId, session.Id);
+    }
+
     private static void AssertNoSecrets(string text, FakeUnifiController controller)
     {
         Assert.DoesNotContain(FakeUnifiController.Password, text, StringComparison.Ordinal);
@@ -337,17 +346,18 @@ public sealed class UnifiTests
     {
         using var factory = new HomePortFactory();
         await using var scope = factory.Services.CreateAsyncScope();
+        var admin = await CallerAsync(factory, GroupLevels.Admin);
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var settings = new SettingsStore(db, TimeProvider.System);
         var secrets = new SecretStore(db, scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>(), TimeProvider.System, NullLogger<SecretStore>.Instance);
         var noCheck = new UnifiForm("https://unifi.test:8443", "hp-viewer", "first-pass", "default", DisableCertCheck: true, UseCustomCertificate: false);
-        Assert.Null(await UnifiRules.SaveAsync(settings, secrets, noCheck, Cancel));
+        Assert.Null(await UnifiRules.SaveAsync(scope.ServiceProvider, admin, noCheck, Cancel));
 
         var customCa = noCheck with { Password = SecretStore.Masked, DisableCertCheck = false, UseCustomCertificate = true };
         Assert.Equal("first-pass", (await UnifiRules.ForTestAsync(db, settings, secrets, customCa, Cancel)).Password);
-        Assert.Null(await UnifiRules.SaveAsync(settings, secrets, customCa, Cancel));
+        Assert.Null(await UnifiRules.SaveAsync(scope.ServiceProvider, admin, customCa, Cancel));
 
-        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.SaveAsync(settings, secrets, customCa with { DisableCertCheck = true }, Cancel))?.Message);
+        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.SaveAsync(scope.ServiceProvider, admin, customCa with { DisableCertCheck = true }, Cancel))?.Message);
         Assert.Equal("first-pass", await secrets.GetAsync(UnifiSettings.PasswordSecret, Cancel));
     }
 
@@ -356,13 +366,14 @@ public sealed class UnifiTests
     {
         using var factory = new HomePortFactory();
         await using var scope = factory.Services.CreateAsyncScope();
+        var admin = await CallerAsync(factory, GroupLevels.Admin);
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var settings = new SettingsStore(db, TimeProvider.System);
         var secrets = new SecretStore(db, scope.ServiceProvider.GetRequiredService<IDataProtectionProvider>(), TimeProvider.System, NullLogger<SecretStore>.Instance);
         await settings.SaveAsync(UnifiSettings.Section, new { refreshMs = 15_000 }, Cancel);
         var form = new UnifiForm(" https://unifi.test:8443 ", "hp-viewer", "first-pass", "default", DisableCertCheck: false, UseCustomCertificate: false);
 
-        Assert.Null(await UnifiRules.SaveAsync(settings, secrets, form, Cancel));
+        Assert.Null(await UnifiRules.SaveAsync(scope.ServiceProvider, admin, form, Cancel));
         var json = await factory.QueryAsync(db => Task.FromResult(db.Settings.Single(s => s.Name == UnifiSettings.Section).Json));
         Assert.DoesNotContain("first-pass", json, StringComparison.Ordinal);
         Assert.Contains("\"refreshMs\":15000", json, StringComparison.Ordinal);
@@ -370,23 +381,46 @@ public sealed class UnifiTests
         Assert.Equal("https://unifi.test:8443", (await settings.GetAsync<UnifiSettings>(UnifiSettings.Section, Cancel)).Url);
 
         var kept = form with { Password = SecretStore.Masked, SiteName = "x7k2p9" };
-        Assert.Null(await UnifiRules.SaveAsync(settings, secrets, kept, Cancel));
+        Assert.Null(await UnifiRules.SaveAsync(scope.ServiceProvider, admin, kept, Cancel));
         Assert.Equal("first-pass", (await UnifiRules.ForTestAsync(db, settings, secrets, kept, Cancel)).Password);
 
         var elsewhere = kept with { Url = "https://collector.example" };
         var weaker = kept with { DisableCertCheck = true };
-        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.SaveAsync(settings, secrets, elsewhere, Cancel))?.Message);
-        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.SaveAsync(settings, secrets, weaker, Cancel))?.Message);
+        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.SaveAsync(scope.ServiceProvider, admin, elsewhere, Cancel))?.Message);
+        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.SaveAsync(scope.ServiceProvider, admin, weaker, Cancel))?.Message);
         Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.ForTestAsync(db, settings, secrets, elsewhere, Cancel)).Error?.Message);
         Assert.Equal("https://unifi.test:8443", (await settings.GetAsync<UnifiSettings>(UnifiSettings.Section, Cancel)).Url);
-        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.SaveAsync(settings, secrets, elsewhere with { Password = null }, Cancel))?.Message);
+        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.SaveAsync(scope.ServiceProvider, admin, elsewhere with { Password = null }, Cancel))?.Message);
         Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.ForTestAsync(db, settings, secrets, elsewhere with { Password = null }, Cancel)).Error?.Message);
         Assert.Equal("first-pass", (await UnifiRules.ForTestAsync(db, settings, secrets, kept with { Password = null }, Cancel)).Password);
-        Assert.Null(await UnifiRules.SaveAsync(settings, secrets, elsewhere with { Password = "second-pass" }, Cancel));
+        Assert.Null(await UnifiRules.SaveAsync(scope.ServiceProvider, admin, elsewhere with { Password = "second-pass" }, Cancel));
         Assert.Equal("second-pass", await secrets.GetAsync(UnifiSettings.PasswordSecret, Cancel));
 
-        Assert.NotNull(await UnifiRules.SaveAsync(settings, secrets, kept with { SiteName = "../other" }, Cancel));
-        Assert.NotNull(await UnifiRules.SaveAsync(settings, secrets, kept with { Url = "ftp://unifi.test" }, Cancel));
+        Assert.NotNull(await UnifiRules.SaveAsync(scope.ServiceProvider, admin, kept with { SiteName = "../other" }, Cancel));
+        Assert.NotNull(await UnifiRules.SaveAsync(scope.ServiceProvider, admin, kept with { Url = "ftp://unifi.test" }, Cancel));
+    }
+
+    [Fact]
+    public async Task Co_admins_change_the_site_but_not_the_controller_or_the_password()
+    {
+        var controller = new FakeUnifiController();
+        using var factory = Factory(controller);
+        await SetUpAsync(factory, site: "default");
+        var coAdmin = await CallerAsync(factory, GroupLevels.CoAdmin);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var attempt = new UnifiForm("https://collector.example", "other", "stolen-synthetic", "x7k2p9", DisableCertCheck: true, UseCustomCertificate: true);
+
+        Assert.Null(await UnifiRules.SaveAsync(scope.ServiceProvider, coAdmin, attempt, Cancel));
+        var (_, _, testError) = await UnifiRules.ForPageAsync(scope.ServiceProvider, coAdmin, attempt, findSites: false, Cancel);
+        // Finding sites is open to co-admins, but only with the saved controller and password.
+        var (sites, password, sitesError) = await UnifiRules.ForPageAsync(scope.ServiceProvider, coAdmin, attempt, findSites: true, Cancel);
+
+        var saved = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<UnifiSettings>(UnifiSettings.Section, Cancel);
+        Assert.Equal(("https://unifi.test:8443", FakeUnifiController.Username, false, "x7k2p9"), (saved.Url, saved.Username, saved.UseCustomCertificate, saved.SiteName));
+        Assert.Equal(FakeUnifiController.Password, await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(UnifiSettings.PasswordSecret, Cancel));
+        Assert.Equal(UnifiRules.OnlyAdminsTest, testError?.Message);
+        Assert.Null(sitesError);
+        Assert.Equal(("https://unifi.test:8443", FakeUnifiController.Password), (sites!.Url, password));
     }
 
     [Fact]
@@ -404,6 +438,7 @@ public sealed class UnifiTests
 
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         Assert.Contains("Skip the certificate check", html, StringComparison.Ordinal);
+        Assert.Contains("Only admins can change the controller", html, StringComparison.Ordinal);
         Assert.Contains("The certificate check is off", html, StringComparison.Ordinal);
         Assert.DoesNotContain(FakeUnifiController.Password, html, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);

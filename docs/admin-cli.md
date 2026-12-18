@@ -97,7 +97,12 @@ two-factor sign-in for it at `/account/security`, and set up the directory or si
 
 If sign-in is set to the directory only (`external`), HomePort never checks local passwords, so the new password can't
 be used; the command says so. Give the account a way in with `admin link-ldap <user>` (then sign in with its directory
-password) or `admin link-oidc <user> <provider> <subject>`, or have an Admin who can sign in switch the mode to `both`.
+password; only while sign-in uses a working directory, so the command offers it only then) or
+`admin link-oidc <user> <provider> <subject>` (only with a provider that's switched on and works), or have an Admin who
+can sign in switch the mode to `both`. A provider that updates groups at every sign-in moves the account to whatever its
+group mappings give, Admins included, so for a recovery account use one that keeps HomePort's groups or whose mappings
+make that identity an Admin. Quote a user name with spaces for the shell (`'Jane Doe'`); the commands HomePort prints
+are quoted already.
 
 **Moving from Organizr?** Don't create Admins first: the import keeps Organizr's user ids, so it replaces any HomePort
 account with the same id (its password, two-factor sign-in, sessions and links go). Import first and follow the

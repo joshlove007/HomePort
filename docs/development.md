@@ -317,7 +317,9 @@ How it fits together:
   failure as Organizr's envelope via `failure.ToCompatResult()`; pass `HomepageGateRule`s for sub-blocks with their
   own switch and group), `LoadImageAsync`, `CanServeCachedImageAsync` and `ImageCacheScopeAsync` (artwork for the image proxy, below). Hooks run on a fresh instance,
   outside rendering, so use `context.Services` rather than `[Inject]` in them. `context.GetSettingsAsync<T>()` reads
-  the widget's settings section.
+  the widget's settings section. A widget that sends a credential reads its settings and secrets with
+  `context.SnapshotAsync(...)` in `MissingSettingAsync` (and any gate rule) and again when it loads: the gate runs in one
+  read snapshot, and later calls in the request return the same values, so the data is loaded from what was authorized.
 - **Settings page.** Add `Widgets/<Name>/<Name>SettingsPage.razor` with `@layout AdminLayout`,
   `@rendermode InteractiveServer`, `@attribute [RequireGroup(GroupLevels.CoAdmin)]`,
   `@attribute [AdminNav("<Name>", Group = "Homepage", Order = <n>)]` and `@inherits AdminPage`, and point the
@@ -394,9 +396,10 @@ it applies pending migrations.
 - Name a feature's secrets `<section>.<name>` after its settings section, for example `ldap.bindPassword` or
   `plex.token`.
 - Secret fields are write-only in the UI and API: they can be replaced, never read back. Show `***Secure***`
-  (`SecretStore.Masked`) when a value is stored. When a form or API call sends `***Secure***` back, keep the stored
-  value; an empty string clears it; anything else replaces it. `SecretStore.ApplyAsync(name, submitted)` does exactly
-  that.
+  (`SecretStore.Masked`) when a value is stored. When a form or API call sends `***Secure***` back (spaces around it
+  ignored), keep the stored value; an empty string clears it; anything else replaces it. `SecretStore.ApplyAsync(name, submitted)`
+  does exactly that; decide "keep the stored secret" (and "type it again for a new URL") with `SecretStore.KeepsStored`,
+  never with your own comparison, so the check and the save always agree.
 - Never log a secret value, never put one in an exception message, an audit entry, an export or a diagnostics page.
 - The Data Protection keys in `<DataPath>/keys` are what make the stored secrets readable. Back them up with the
   database; without them every stored secret has to be entered again.

@@ -63,13 +63,13 @@
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
-        var (settings, password) = await AdGuardSource.ReadSavedAsync(context.Services, context.Aborted);
+        var (settings, password) = await AdGuardSource.ReadSavedAsync(context);
         var result = await AdGuardSource.LoadAsync(context.Services, settings, password, fresh: false, context.Aborted);
         return AdGuardCard.Build(settings, result);
     }
 
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context) =>
-        AdGuardSource.MissingSetting(await context.GetSettingsAsync<AdGuardSettings>());
+        AdGuardSource.MissingSetting((await AdGuardSource.ReadSavedAsync(context)).Settings);
 
     public override void AddServices(WebApplicationBuilder builder)
     {

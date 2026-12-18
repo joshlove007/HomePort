@@ -10,12 +10,12 @@ public sealed partial class NetdataWidget
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
-        var (slots, reading) = await NetdataFeed.LoadSavedAsync(context.Services, context.Aborted);
+        var (slots, reading) = await NetdataFeed.LoadSavedAsync(context);
         return NetdataCard.Build(slots, reading);
     }
 
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context) =>
-        (await context.GetSettingsAsync<NetdataSettings>()).Server() is null ? "netdataURL" : null;
+        (await NetdataFeed.ReadSavedAsync(context)).Settings.Server() is null ? "netdataURL" : null;
 
     public override void AddServices(WebApplicationBuilder builder)
     {

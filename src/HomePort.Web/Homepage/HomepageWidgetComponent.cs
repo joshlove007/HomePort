@@ -101,6 +101,8 @@ public sealed class HomepageImageRefusedException : Exception
 /// <summary>The request a widget hook runs for, after the gate passed.</summary>
 public sealed class HomepageWidgetContext
 {
+    private readonly Dictionary<Type, object> _snapshots = [];
+
     internal HomepageWidgetContext(HttpContext http, HomepageItem item, string settingsSection, int callerGroupId)
     {
         Http = http;
@@ -128,4 +130,24 @@ public sealed class HomepageWidgetContext
     public Task<T> GetSettingsAsync<T>()
         where T : class, new() =>
         Services.GetRequiredService<SettingsStore>().GetAsync<T>(SettingsSection, Aborted);
+
+    /// <summary>
+    /// What the request runs with from the database (settings and secrets that belong together), read once: the first
+    /// call reads it in one <see cref="SettingsSnapshot"/>, later calls in the same request get the same value. A widget
+    /// that reads it in <see cref="HomepageWidgetComponent.MissingSettingAsync"/> (or a gate rule) gets it inside the
+    /// gate's own snapshot, with the item, so its data is loaded from exactly what was authorized: a request racing an
+    /// admin's save can't pass the old gate and then load with the new settings. One value per type <typeparamref name="T"/>.
+    /// </summary>
+    public async Task<T> SnapshotAsync<T>(Func<Task<T>> read)
+        where T : notnull
+    {
+        if (_snapshots.TryGetValue(typeof(T), out var saved))
+        {
+            return (T)saved;
+        }
+
+        var value = await SettingsSnapshot.ReadAsync(Services.GetRequiredService<HomePortDb>(), read, Aborted);
+        _snapshots[typeof(T)] = value;
+        return value;
+    }
 }

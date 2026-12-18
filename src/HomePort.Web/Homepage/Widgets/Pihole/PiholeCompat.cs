@@ -46,8 +46,8 @@ internal static class PiholeCompat
             return CompatFormKey.NotAuthorized(http.Request);
         }
 
-        var (settings, token) = await PiholeSource.ReadSavedAsync(context!.Services, cancellationToken);
-        var results = await PiholeSource.LoadAsync(context.Services, settings, token, fresh: false, cancellationToken);
+        var (settings, token) = await PiholeSource.ReadSavedAsync(context!);
+        var results = await PiholeSource.LoadAsync(context!.Services, settings, token, fresh: false, cancellationToken);
         return Failure(results) ?? OrganizrResponse.Success(new Dictionary<string, object?>
         {
             ["content"] = results!.Select(r => Content(r.Name, r.Result.Stats!)).ToList(),

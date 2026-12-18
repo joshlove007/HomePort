@@ -15,7 +15,7 @@ public sealed partial class UnifiWidget
             return View(problem: "Open the homepage to see the network health.");
         }
 
-        var (settings, password) = await UnifiConnect.LoadSavedAsync(context.Services, context.Aborted);
+        var (settings, password) = await UnifiConnect.LoadSavedAsync(context);
         if (UnifiConnect.MissingSetting(settings, password) is not null)
         {
             return View(problem: "UniFi isn't set up.");
@@ -38,7 +38,7 @@ public sealed partial class UnifiWidget
 
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context)
     {
-        var (settings, password) = await UnifiConnect.LoadSavedAsync(context.Services, context.Aborted);
+        var (settings, password) = await UnifiConnect.LoadSavedAsync(context);
         return UnifiConnect.MissingSetting(settings, password);
     }
 
