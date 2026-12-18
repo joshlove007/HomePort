@@ -1,0 +1,73 @@
+/* Homepage cards. Widgets style their own content with classes under .hp-widget-<type>; these are the shared basics. */
+.hp-homepage {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+  gap: 1rem;
+  padding: 1.5rem;
+  align-content: start;
+}
+
+.hp-widget {
+  min-width: 0;
+  padding: 1.25rem;
+  border: 1px solid var(--hp-border);
+  border-radius: var(--hp-radius);
+  background: var(--hp-surface);
+  color: var(--hp-text);
+  overflow-wrap: anywhere;
+}
+
+/* A widget that needs the whole row (a media carousel, a long queue) can add this class to itself. */
+.hp-widget:has(> .hp-widget-wide) {
+  grid-column: 1 / -1;
+}
+
+.hp-widget-title {
+  font-family: var(--hp-heading-font);
+  font-size: 1.1rem;
+  margin: 0 0 .5rem;
+}
+
+.hp-widget p {
+  margin: .35rem 0;
+}
+
+.hp-widget[data-hp-state="loading"] {
+  opacity: .75;
+}
+
+.hp-widget-error {
+  color: #b91c1c;
+  font-size: .9rem;
+}
+
+.hp-portal[data-theme="dark"] .hp-widget-error {
+  color: #fca5a5;
+}
+
+@media (prefers-color-scheme: dark) {
+  .hp-portal:not([data-theme="light"]) .hp-widget-error {
+    color: #fca5a5;
+  }
+}
+
+/* A progress bar: <div class="hp-bar"><span data-hp-percent="progress"></span></div> */
+.hp-bar {
+  height: .4rem;
+  border-radius: 999px;
+  background: var(--hp-border);
+  overflow: hidden;
+}
+
+.hp-bar > span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--hp-gradient);
+}
+
+@media (max-width: 700px) {
+  .hp-homepage {
+    padding: 1rem;
+  }
+}
