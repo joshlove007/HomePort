@@ -1,4 +1,6 @@
 using System.Net;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Tabs;
 using Microsoft.Extensions.DependencyInjection;
@@ -149,6 +151,35 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         Assert.Matches("microphone=\\(self [^)]*\"https://policy-cam\\.example\\.test\"[^)]*\\)", shellPolicy);
         Assert.Contains("geolocation=()", shellPolicy, StringComparison.Ordinal);
         Assert.Equal("camera=(), microphone=(), geolocation=(), payment=(), usb=()", other.Headers.GetValues("Permissions-Policy").Single());
+    }
+
+    [Fact]
+    public async Task Protocol_relative_iframe_urls_count_as_origins_of_the_page_scheme()
+    {
+        var tab = Iframe("Relative Cam", GroupLevels.Guest, order: 1);
+        tab.Url = "//camera.example.test/live";
+        await SeedAsync(tab);
+        using var client = _factory.AnonymousClient();
+
+        using var shell = await client.GetAsync(new Uri("/tab/Relative%20Cam", UriKind.Relative), Ct);
+
+        Assert.Matches("camera=\\(self [^)]*\"http://camera\\.example\\.test\"[^)]*\\)", shell.Headers.GetValues("Permissions-Policy").Single());
+    }
+
+    [Fact]
+    public async Task Shell_lists_every_visible_tab_name_for_hash_links()
+    {
+        await SeedAsync(
+            Iframe("Hash App", GroupLevels.Guest, order: 1),
+            new Tab { Name = "Hash-App", Url = "https://hash-app.example.test", Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.Guest, Order = 2 });
+        using var client = _factory.AnonymousClient();
+
+        var html = await client.GetStringAsync(new Uri("/tab/Hash%20App", UriKind.Relative), Ct);
+
+        var names = Regex.Match(html, "data-hp-names=\"([^\"]*)\"").Groups[1].Value;
+        var list = JsonSerializer.Deserialize<string[]>(WebUtility.HtmlDecode(names))!;
+        Assert.Contains("Hash App", list);
+        Assert.Contains("Hash-App", list);
     }
 
     [Fact]

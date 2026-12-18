@@ -138,11 +138,28 @@
 
   const frameOf = pane => pane.querySelector('iframe.hp-frame');
 
+  // timeout "reload": reload a tab every timeout-ms, counted from when its iframe first loads.
+  const reloadTimers = new Map();
+  const startReloadTimer = pane => {
+    if (pane.dataset.timeout !== 'reload' || reloadTimers.has(pane)) {
+      return;
+    }
+    reloadTimers.set(pane, setInterval(() => {
+      const frame = frameOf(pane);
+      if (frame && frame.dataset.loaded === 'true') {
+        frame.src = frame.dataset.src;
+      }
+    }, Number(pane.dataset.timeoutMs)));
+  };
+
   const load = pane => {
     const frame = frameOf(pane);
     if (frame && frame.dataset.loaded !== 'true') {
       frame.src = frame.dataset.src;
       frame.dataset.loaded = 'true';
+    }
+    if (frame) {
+      startReloadTimer(pane);
     }
   };
 
@@ -168,7 +185,9 @@
     }, Number(pane.dataset.timeoutMs)));
   };
 
-  // Organizr-style hash links (#Tab Name) match case-insensitively; spaces may come as %20, '_' or '-'.
+  // Hash links (#Tab Name) match case-insensitively. An exact name wins, also when it belongs to a tab without a pane
+  // (new window, admin), which then goes through /tab/<name>. Only after that may spaces come as %20, '_' or '-'.
+  const visibleNames = new Set(JSON.parse(shell.dataset.hpNames || '[]').map(name => name.toLowerCase()));
   const findPane = name => {
     if (!name) {
       return null;
@@ -176,6 +195,9 @@
     const wanted = name.toLowerCase();
     if (panes.has(wanted)) {
       return panes.get(wanted);
+    }
+    if (visibleNames.has(wanted)) {
+      return null;
     }
     const loose = value => value.replace(/[\s_-]+/g, '');
     for (const [key, pane] of panes) {
@@ -243,18 +265,6 @@
 
   window.addEventListener('popstate', showFromLocation);
   window.addEventListener('hashchange', showFromLocation);
-
-  // timeout "reload": reload a loaded tab every timeout-ms.
-  panes.forEach(pane => {
-    if (pane.dataset.timeout === 'reload') {
-      setInterval(() => {
-        const frame = frameOf(pane);
-        if (frame && frame.dataset.loaded === 'true') {
-          frame.src = frame.dataset.src;
-        }
-      }, Number(pane.dataset.timeoutMs));
-    }
-  });
 
   showFromLocation();
   panes.forEach(pane => {

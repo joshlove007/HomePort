@@ -59,13 +59,24 @@ internal sealed class PortalMenu
 
     public IEnumerable<MenuTab> PortalTabs => Tabs.Where(tab => tab.OpensInPortal);
 
-    /// <summary>Origins of the caller's iframe tabs with absolute URLs (relative ones are HomePort's own origin).</summary>
-    public IEnumerable<string> IframeOrigins => PortalTabs
-        .Where(tab => tab.Kind == TabKind.Iframe)
-        .Select(tab => Uri.TryCreate(tab.Url, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-            ? uri.GetLeftPart(UriPartial.Authority)
-            : null)
-        .OfType<string>();
+    /// <summary>
+    /// Origins of the caller's iframe tabs. Each URL is resolved against <paramref name="requestUrl"/> (the page's own
+    /// address) first, so protocol-relative URLs like <c>//app.example/</c> count too.
+    /// </summary>
+    public IEnumerable<string> IframeOrigins(string requestUrl)
+    {
+        Uri.TryCreate(requestUrl, UriKind.Absolute, out var page);
+        foreach (var tab in PortalTabs.Where(tab => tab.Kind == TabKind.Iframe))
+        {
+            var resolved = page is not null && Uri.TryCreate(page, tab.Url, out var relative) ? relative
+                : Uri.TryCreate(tab.Url, UriKind.Absolute, out var absolute) ? absolute
+                : null;
+            if (resolved is not null && (resolved.Scheme == Uri.UriSchemeHttp || resolved.Scheme == Uri.UriSchemeHttps))
+            {
+                yield return resolved.GetLeftPart(UriPartial.Authority);
+            }
+        }
+    }
 
     /// <summary>The tab opened at start-up: the default-flagged one, else the first, among tabs that open in the portal.</summary>
     public MenuTab? DefaultTab
