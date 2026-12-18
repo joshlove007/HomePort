@@ -92,7 +92,7 @@ internal static partial class HomepageImages
         {
             loaded = await widget.Create().LoadImageAsync(request, context!);
         }
-        catch (Exception exception) when ((exception is HttpRequestException or TaskCanceledException or IOException) && !http.RequestAborted.IsCancellationRequested)
+        catch (Exception exception) when (HomepageEndpoints.IsWidgetFailure(exception, http))
         {
             // The exception text can carry the upstream URL (and with it a token), so only its type is logged.
             LogUpstreamFailed(loggers.CreateLogger(typeof(HomepageImages)), widget.Type, exception.GetType().Name);

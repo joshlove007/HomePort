@@ -230,7 +230,8 @@ How it fits together:
   up) and returns `LoadAsync`'s result as JSON. It also needs the `X-HomePort-Homepage: 1` header, which homepage.js
   sends on every fetch (400 without it), so another site can't make HomePort call your app with a visitor's cookie;
   give a widget's own `data-hp-src` routes `.RequireHomepageHeader()`. Data is loaded on the server, so API keys never reach the browser:
-  never put a secret in it. An app that can't be reached gives 502 and the card shows an error line.
+  never put a secret in it. Anything LoadAsync throws (an app that can't be reached, a response it can't parse)
+  gives 502 and the card shows an error line; only the exception's type is logged, never its text.
 - **Markup.** Mark elements with `data-hp-*` and `homepage.js` fills them in from the JSON (text and checked attribute
   values only, never HTML): `data-hp-text="path"`, `data-hp-datetime`, `data-hp-attr="href:url; title:name"`
   (http(s) URLs only, no `on*` or `style`), `data-hp-show`/`data-hp-hide` (truthiness, an empty list is false),

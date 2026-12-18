@@ -52,8 +52,7 @@ internal static partial class HomepageEndpoints
         {
             return Results.Json(await widget.Create().LoadAsync(context!) ?? new { });
         }
-        catch (Exception exception) when ((exception is HttpRequestException or TaskCanceledException or IOException or System.Text.Json.JsonException) &&
-                                          !http.RequestAborted.IsCancellationRequested)
+        catch (Exception exception) when (IsWidgetFailure(exception, http))
         {
             // The exception text can carry the upstream URL (and with it a token), so only its type is logged.
             LogLoadFailed(loggers.CreateLogger(typeof(HomepageEndpoints)), widget.Type, exception.GetType().Name);
@@ -70,6 +69,14 @@ internal static partial class HomepageEndpoints
         where TBuilder : IEndpointConventionBuilder =>
         builder.AddEndpointFilter((context, next) =>
             HasRequestHeader(context.HttpContext) ? next(context) : ValueTask.FromResult<object?>(MissingHeader()));
+
+    /// <summary>
+    /// Whether an exception from a widget hook is the widget's failure (answered like an unreachable app) rather than
+    /// the caller going away. Widgets parse whatever their app sends, so anything can come out of them: a refused
+    /// connection, a timeout, bad JSON, a duplicate key, a corrupt gzip body, an overflow.
+    /// </summary>
+    internal static bool IsWidgetFailure(Exception exception, HttpContext http) =>
+        exception is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested;
 
     internal static bool HasRequestHeader(HttpContext http) => http.Request.Headers[RequestHeader] == "1";
 

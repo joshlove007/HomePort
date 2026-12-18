@@ -187,6 +187,35 @@ public sealed class HomepageTests
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
     }
 
+    [Fact]
+    public async Task Whatever_a_widget_throws_is_answered_as_an_unreachable_app_and_logged_without_its_text()
+    {
+        using var factory = new HomePortFactory { TestServices = services => services.AddSingleton(TestBrokenWidget.Catalog()) };
+        await factory.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "test-broken", Enabled = true, RequiredGroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync();
+        });
+        using var guest = factory.AnonymousClient();
+
+        using (var data = await SendDataAsync(guest, new Uri("/homepage/data/test-broken", UriKind.Relative)))
+        {
+            Assert.Equal(HttpStatusCode.BadGateway, data.StatusCode);
+            Assert.Equal("Test broken couldn't be reached.", (await ReadJsonAsync(data)).GetProperty("error").GetString());
+        }
+
+        using (var image = await guest.GetAsync(new Uri("/api/v2/homepage/image?source=test-broken&img=a&height=10&width=10", UriKind.Relative), Cancel))
+        {
+            Assert.Equal(HttpStatusCode.OK, image.StatusCode);
+            Assert.Equal(HomepageImages.Placeholder, await image.Content.ReadAsByteArrayAsync(Cancel));
+        }
+
+        var warnings = factory.Logs.Entries.Where(e => e.Message.Contains("test-broken", StringComparison.Ordinal)).Select(e => e.Message).ToList();
+        Assert.Contains(warnings, m => m.Contains(nameof(ArgumentException), StringComparison.Ordinal));
+        Assert.Contains(warnings, m => m.Contains(nameof(InvalidDataException), StringComparison.Ordinal));
+        Assert.DoesNotContain(factory.Logs.Entries, e => e.Message.Contains("synthetic-secret", StringComparison.Ordinal));
+    }
+
     private static async Task<HttpResponseMessage> SendDataAsync(HttpClient client, Uri path)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, path);

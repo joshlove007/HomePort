@@ -40,6 +40,20 @@ internal sealed class TestArtWidget : HomepageWidgetComponent
     public static HomepageWidgets Catalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(TestArtWidget)]);
 }
 
+/// <summary>A widget whose app answers something it can't parse, with a token in the exception text.</summary>
+[HomepageWidget("test-broken", "Test broken")]
+internal sealed class TestBrokenWidget : HomepageWidgetComponent
+{
+    public const string SecretInMessage = "http://app.test/api?apikey=synthetic-secret-123";
+
+    public override Task<object?> LoadAsync(HomepageWidgetContext context) => throw new ArgumentException($"Duplicate key in {SecretInMessage}");
+
+    public override Task<byte[]?> LoadImageAsync(HomepageImageRequest request, HomepageWidgetContext context) =>
+        throw new InvalidDataException($"Corrupt gzip from {SecretInMessage}");
+
+    public static HomepageWidgets Catalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(TestBrokenWidget)]);
+}
+
 [HomepageWidget("alpha", "Alpha")]
 internal sealed class AlphaWidget : HomepageWidgetComponent
 {
