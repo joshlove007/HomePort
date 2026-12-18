@@ -71,8 +71,9 @@ internal static class AdminCli
             configure?.Invoke(builder);
             var options = builder.AddHomePortHosting();
             builder.AddHomePortData(options.ResolvedDataPath);
-            // link-oidc reads the provider's discovery document, as sign-in does.
+            // link-oidc reads the provider's discovery document, and the last-way check the Entra certificate, as sign-in does.
             builder.Services.AddOidcHttp();
+            builder.Services.AddSingleton<EntraCertificate>();
             await using var app = builder.Build();
             await app.MigrateHomePortDataAsync();
             return await AdminCommands.RunAsync(command, app.Services, input, output);

@@ -158,6 +158,63 @@ public sealed class OidcAdminActionsTests : IDisposable
     }
 
     [Fact]
+    public async Task An_entra_certificate_link_counts_only_while_homeport_has_its_certificate()
+    {
+        await _test.ConfigureAsync("keycloak");
+        await _test.ConfigureAsync("entra", provider: p => p.ClientAuth = OidcProviderSettings.AuthCertificate);
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User);
+        var keycloak = await _test.WithDbAsync(async db =>
+        {
+            var link = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow };
+            db.ExternalLogins.AddRange(link, new ExternalLogin { Provider = "entra", Issuer = FakeIdp.Issuer, Subject = "o-alice", UserId = alice.Id, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+            return link.Id;
+        });
+        var caller = await CallerAsync(alice);
+
+        // Sign-in refuses Entra until the certificate exists.
+        Assert.Equal(OidcAdminActions.LastSignInMethod, await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
+
+        _test.App.Services.GetRequiredService<EntraCertificate>().Create();
+        Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_removed_link_isnt_made_again_automatically_by_name_or_email(bool ownLink)
+    {
+        await _test.ConfigureAsync();
+        // Imported (trusted name and email) with a password, so the link isn't her last way in.
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test", u => u.PasswordHash = LocalPasswords.Hash(u, "Alice-pass-1"));
+        using (var first = await _test.SignInAsync(_test.Client()))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+        }
+
+        var link = await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(l => l.UserId == alice.Id, Ct));
+        if (ownLink)
+        {
+            Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, await CallerAsync(alice), link.Id, Ct));
+        }
+        else
+        {
+            var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+            Assert.Null(await HomePort.Web.Components.Admin.AdminPage.RunAsCallerAsync(_test.Scopes, admin, TimeProvider.System, async (services, current) =>
+                (await HomePort.Web.Users.UserSignIns.RemoveLinksAsync(services, current, alice.Id, null, Ct)).Error));
+        }
+
+        Assert.False((await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == alice.Id, Ct))).IdentifiersTrusted);
+        using (var again = await _test.SignInAsync(_test.Client()))
+        {
+            Assert.NotEqual(HttpStatusCode.Redirect, again.StatusCode);
+        }
+
+        Assert.Single(_test.SignIns);
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(l => l.UserId == alice.Id, Ct)));
+    }
+
+    [Fact]
     public async Task Co_admins_get_a_read_only_provider_page_without_subjects()
     {
         await _test.ConfigureAsync();

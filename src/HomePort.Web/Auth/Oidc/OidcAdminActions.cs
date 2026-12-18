@@ -99,8 +99,9 @@ internal static class OidcAdminActions
 
     /// <summary>
     /// Removes a single sign-on link. Anyone may remove their own, but not their last way to sign in; only Admins
-    /// someone else's. Directory and import records stay. The providers' discovery documents are read (or taken from
-    /// the cache) before the write transaction, so the last-way check knows which other links work.
+    /// someone else's. Directory and import records stay. The account's username and email stop counting for automatic
+    /// linking. The providers' discovery documents are read (or taken from the cache) before the write transaction, so
+    /// the last-way check knows which other links work.
     /// </summary>
     public static async Task<string?> RemoveLinkAsync(IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken)
     {
@@ -135,6 +136,10 @@ internal static class OidcAdminActions
             }
 
             db.ExternalLogins.Remove(link);
+            // Removing a link is explicit: the next sign-in with the provider mustn't link the account again by its
+            // name or email, so those are no longer trusted for that (only an explicit link brings it back).
+            link.User!.IdentifiersTrusted = false;
+            link.User.RotateSecurityStamp();
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken));

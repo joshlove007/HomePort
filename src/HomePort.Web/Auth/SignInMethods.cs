@@ -28,7 +28,8 @@ internal static class SignInMethods
 
         var oidc = await OidcConfig.LoadAsync(settings, cancellationToken);
         var cache = services.GetService<IMemoryCache>();
-        if (links.Any(l => ExternalLoginKinds.IsSso(l.Provider) && SsoLinkWorks(oidc, cache, l)))
+        var certificates = services.GetService<EntraCertificate>();
+        if (links.Any(l => ExternalLoginKinds.IsSso(l.Provider) && SsoLinkWorks(oidc, cache, certificates, l)))
         {
             return true;
         }
@@ -79,11 +80,12 @@ internal static class SignInMethods
 
     /// <summary>
     /// Whether sign-in would accept <paramref name="link"/> now: its provider is switched on, has the client id and
-    /// discovery URL the flow needs (<see cref="OidcFlow.StartAsync"/>), and the discovery document sign-in has cached
+    /// discovery URL the flow needs (<see cref="OidcFlow.StartAsync"/>) and, for Entra with a certificate, a certificate
+    /// HomePort can read (the token exchange refuses without one), and the discovery document sign-in has cached
     /// (what it checks the tokens' issuer against, and so what links are matched on) is complete and names the link's
     /// issuer. Without a cached document the issuer isn't known, so the link doesn't count.
     /// </summary>
-    private static bool SsoLinkWorks(OidcConfig oidc, IMemoryCache? cache, ExternalLogin link)
+    private static bool SsoLinkWorks(OidcConfig oidc, IMemoryCache? cache, EntraCertificate? certificates, ExternalLogin link)
     {
         if (!oidc.IsUsable(link.Provider) || OidcPresets.Find(link.Provider) is not { } preset)
         {
@@ -91,6 +93,11 @@ internal static class SignInMethods
         }
 
         var provider = oidc.GetProvider(preset.Id);
+        if (preset.IsEntra && provider.UsesCertificate && certificates?.Current is null)
+        {
+            return false;
+        }
+
         return !string.IsNullOrWhiteSpace(provider.ClientId) &&
                preset.DiscoveryUrlFor(provider) is { } discoveryUrl &&
                cache is not null &&

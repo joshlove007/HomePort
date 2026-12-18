@@ -390,7 +390,7 @@
     private async Task RemoveSsoLinksAsync(User user)
     {
         if (!await ConfirmAsync("Remove single sign-on links",
-                $"Remove {user.Username}'s single sign-on links? Signing in with those providers stops working for them until they link again.",
+                $"Remove {user.Username}'s single sign-on links? Signing in with those providers stops working for them, and isn't linked again automatically by their name or email: they or an admin have to link it explicitly.",
                 yes: "Remove"))
         {
             return;

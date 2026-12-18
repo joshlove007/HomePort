@@ -21,7 +21,7 @@ read from the database on every request, so the web app sees the change at once.
 | `reset-2fa <user>` | Turns off two-factor sign-in (the TOTP secret and recovery codes go). The person signs in with their password alone and can set it up again. |
 | `link-ldap <user>` | Makes the account a directory account linked to the configured LDAP directory under its own user name, exactly as the importer does. Sign-in only lets the directory into an Admin or Co-Admin account that has this link. Refused when another account already holds that name in the directory. |
 | `link-oidc <user> <provider> <subject> [--issuer <issuer>]` | Links a single sign-on identity to the account, as if its owner had linked it from their profile. `<provider>` is `entra`, `synology`, `authentik`, `keycloak`, `pocketid`, `zitadel`, `google` or `generic`. |
-| `unlink <user> <provider> [--force]` | Removes the account's link for that provider, or its directory link with `ldap`. Refused when it's the account's last way to sign in, unless you add `--force`. The importer's record of where the account came from (`organizr-import`) is never removed. |
+| `unlink <user> <provider> [--force]` | Removes the account's link for that provider, or its directory link with `ldap`. Refused when it's the account's last way to sign in, unless you add `--force`. Removing a single sign-on link also stops automatic linking by the account's name and email (see below). The importer's record of where the account came from (`organizr-import`) is never removed. |
 
 `<user>` is the HomePort user name (letters compare without regard to case). The exit code is 0 when the command did
 what it says, 1 when it was refused or failed (the reason is printed, nothing is changed), 2 for a usage error.
@@ -65,9 +65,16 @@ Admins (not Co-Admins) also get these buttons on *Admin > People > Users*:
 
 Each one checks again on the server that you're still a signed-in Admin. Nobody can remove their own last way to sign
 in, here or on the single sign-on pages: set a password or link another sign-in first. A single sign-on link only
-counts as a way in while sign-in would accept it: its provider is switched on with a client id and discovery URL, and
-the provider's discovery document, which HomePort reads (or takes from sign-in's cache) just before the check, names the
-issuer the link was made with. A provider whose document can't be read doesn't count.
+counts as a way in while sign-in would accept it: its provider is switched on with a client id and discovery URL (and,
+for Entra ID with a certificate, a certificate HomePort can read), and the provider's discovery document, which HomePort
+reads (or takes from sign-in's cache) just before the check, names the issuer the link was made with. A provider whose
+document can't be read doesn't count.
+
+Removing a single sign-on link, anywhere (this button, the single sign-on pages, `admin unlink`), also stops trusting
+the account's username and email for automatic linking. Otherwise the person's next sign-in with that provider would
+simply link the account again by its name or email. Only an explicit link brings that sign-in back: the person links it
+from their profile after signing in another way, or you run `admin link-oidc`. A full Admin changing their username or
+email on the Users page makes them trusted again.
 
 ## Cutover: signing in as an imported admin
 

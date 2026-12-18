@@ -63,7 +63,9 @@ internal static class UserSignIns
     /// <summary>
     /// Removes the user's single sign-on links, or with <paramref name="provider"/> only that provider's link (the
     /// directory's is <c>ldap</c>). The importer's provenance record is never removed. Nobody removes their own last way
-    /// to sign in; someone else's account may be left without one (the result says so), like disabling it.
+    /// to sign in; someone else's account may be left without one (the result says so), like disabling it. Removing a
+    /// single sign-on link also stops trusting the account's username and email for automatic linking
+    /// (<see cref="User.IdentifiersTrusted"/>), so only an explicit link brings that sign-in back.
     /// </summary>
     public static async Task<(Removal? Result, AdminError? Error)> RemoveLinksAsync(
         IServiceProvider services, CurrentUser caller, int userId, string? provider, CancellationToken cancellationToken)
@@ -97,6 +99,12 @@ internal static class UserSignIns
         {
             db.ExternalLogins.RemoveRange(links);
             user.RotateSecurityStamp();
+            // Otherwise the next sign-in with the provider would link the account again by its name or email.
+            if (links.Any(l => ExternalLoginKinds.IsSso(l.Provider)))
+            {
+                user.IdentifiersTrusted = false;
+            }
+
             var removed = string.Join(", ", links.Select(l => l.Provider).Order(StringComparer.Ordinal));
             AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "user.links-removed", $"{AdminAudit.Describe("User", user.Id, user.Username)}: {removed}");
             await db.SaveChangesAsync(cancellationToken);
