@@ -168,7 +168,7 @@ internal static class PiholeAdmin
         RefreshMs = form.RefreshMs,
     };
 
-    internal static bool KeepsToken(string? token) => token is null || token == SecretStore.Masked;
+    internal static bool KeepsToken(string? token) => SecretStore.KeepsStored(token);
 
     /// <summary>The same Pi-holes in the same order (normalized URLs) and a certificate check at least as strict.</summary>
     internal static bool MayKeepToken(PiholeSettings saved, PiholeSettings next) =>

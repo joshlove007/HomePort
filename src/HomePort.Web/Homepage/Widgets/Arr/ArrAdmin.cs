@@ -213,7 +213,7 @@ internal static class ArrAdmin
             : null;
 
     /// <summary>Whether the (normalized, see <see cref="Normalized"/>) key field leaves the stored key as it is.</summary>
-    internal static bool KeepsToken(string? token) => token is null || token == SecretStore.Masked;
+    internal static bool KeepsToken(string? token) => SecretStore.KeepsStored(token);
 
     /// <summary>
     /// The form with its key field trimmed place by place, once, so the mask check, the re-entry guard and what's stored

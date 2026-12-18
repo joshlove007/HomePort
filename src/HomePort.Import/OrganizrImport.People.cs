@@ -277,7 +277,7 @@ public sealed partial class OrganizrImport
         var totpCount = userSecrets.Count(s => s.Name.EndsWith(".totpSecret", StringComparison.Ordinal));
         if (totpCount > 0)
         {
-            run.Report.Info($"{totpCount} user(s) use two-factor sign-in; their TOTP secrets are stored encrypted for when HomePort supports it.");
+            run.Report.Info($"{totpCount} user(s) use two-factor sign-in; their TOTP secrets are stored encrypted and HomePort's sign-in asks for codes from the same authenticator app.");
         }
 
         foreach (var (name, value) in userSecrets)

@@ -40,7 +40,7 @@ internal static class HealthChecksCompat
             return OrganizrResponse.Error(InvalidTags, StatusCodes.Status422UnprocessableEntity);
         }
 
-        var (_, reading) = await HealthChecksFeed.LoadSavedAsync(context!.Services, http.RequestAborted);
+        var (_, reading) = await HealthChecksFeed.LoadSavedAsync(context!);
         return reading.Outcome switch
         {
             UpstreamOutcome.Ok => OrganizrResponse.Success(HealthChecksCard.Compat(HealthChecksCard.WithTags(reading.Checks, filter))),

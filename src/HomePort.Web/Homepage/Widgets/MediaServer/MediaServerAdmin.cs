@@ -171,7 +171,7 @@ internal static class MediaServerAdmin
     /// Whether the typed key leaves the stored one as it is: null or <c>***Secure***</c>, spaces around it ignored, as
     /// the key is trimmed before <see cref="SecretStore.ApplyAsync"/> gets it.
     /// </summary>
-    internal static bool KeepsKey(string? key) => key is null || key.Trim() == SecretStore.Masked;
+    internal static bool KeepsKey(string? key) => SecretStore.KeepsStored(key);
 
     /// <summary>Same address and a certificate check at least as strict: where the stored key may go.</summary>
     internal static bool MayKeepKey(MediaServerApp app, MediaServerWidgetSettings saved, MediaServerWidgetSettings next) =>

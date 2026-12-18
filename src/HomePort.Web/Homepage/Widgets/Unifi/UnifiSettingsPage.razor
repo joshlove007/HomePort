@@ -7,10 +7,6 @@
 @using HomePort.Integrations
 @using HomePort.Integrations.UniFi
 @using HomePort.Web.Admin
-@using Microsoft.AspNetCore.DataProtection
-@inject IServiceScopeFactory ScopeFactory
-@inject IDataProtectionProvider Protection
-@inject ILogger<SecretStore> SecretLog
 
 <PageTitle>UniFi · Admin · HomePort</PageTitle>
 
@@ -29,17 +25,23 @@ else
 {
     <MudCard Outlined="true">
         <MudCardContent>
+            @if (!_isAdmin)
+            {
+                <MudAlert Severity="Severity.Info" Class="mb-3">
+                    Only admins can change the controller, the account and its password and the certificate options, and test the connection.
+                </MudAlert>
+            }
             <MudGrid>
                 <MudItem xs="12" md="6">
-                    <MudTextField T="string" Label="Controller URL" @bind-Value="_url" MaxLength="UnifiRules.MaxUrlLength"
+                    <MudTextField T="string" Label="Controller URL" @bind-Value="_url" MaxLength="UnifiRules.MaxUrlLength" Disabled="!_isAdmin"
                                   HelperText="For example https://unifi.example.com:8443, or https://192.168.1.1 for a UniFi OS console" />
                 </MudItem>
                 <MudItem xs="12" md="6">
-                    <MudTextField T="string" Label="User name" @bind-Value="_username" MaxLength="UnifiRules.MaxUsernameLength"
+                    <MudTextField T="string" Label="User name" @bind-Value="_username" MaxLength="UnifiRules.MaxUsernameLength" Disabled="!_isAdmin"
                                   HelperText="A local account; user names are case-sensitive" autocomplete="off" />
                 </MudItem>
                 <MudItem xs="12" md="6">
-                    <MudTextField T="string" Label="Password" @bind-Value="_password" InputType="InputType.Password" MaxLength="UnifiRules.MaxPasswordLength"
+                    <MudTextField T="string" Label="Password" @bind-Value="_password" InputType="InputType.Password" MaxLength="UnifiRules.MaxPasswordLength" Disabled="!_isAdmin"
                                   HelperText="@(_hasPassword ? "Stored. Leave it to keep it, clear it to remove it." : "Not stored yet.")" autocomplete="new-password" />
                 </MudItem>
                 <MudItem xs="12" md="6" Class="d-flex align-start gap-2">
@@ -55,8 +57,8 @@ else
                     <MudButton Variant="Variant.Text" OnClick="FindSitesAsync" Disabled="_busy" Class="mt-3">Find sites</MudButton>
                 </MudItem>
                 <MudItem xs="12">
-                    <MudSwitch T="bool" @bind-Value="_disableCertCheck" Color="Color.Warning" Label="Skip the certificate check" />
-                    <MudSwitch T="bool" @bind-Value="_useCustomCertificate" Color="Color.Primary" Label="Check the certificate against the uploaded CA" />
+                    <MudSwitch T="bool" @bind-Value="_disableCertCheck" Color="Color.Warning" Disabled="!_isAdmin" Label="Skip the certificate check" />
+                    <MudSwitch T="bool" @bind-Value="_useCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin" Label="Check the certificate against the uploaded CA" />
                     @if (SkipsCertificateCheck)
                     {
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
@@ -86,7 +88,7 @@ else
         </MudCardContent>
         <MudCardActions Class="gap-2 px-4 pb-4">
             <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin">Test connection</MudButton>
         </MudCardActions>
     </MudCard>
 
@@ -106,6 +108,7 @@ else
     private bool _disableCertCheck;
     private bool _useCustomCertificate;
     private bool _hasPassword;
+    private bool _isAdmin;
     private IReadOnlyList<UnifiSite> _sites = [];
     private string? _result;
     private bool _resultOk;
@@ -123,9 +126,11 @@ else
 
     private protected override async Task LoadAsync()
     {
-        var (settings, hasPassword) = await ReadAsync(async db =>
-            (await new SettingsStore(db, Time).GetAsync<UnifiSettings>(UnifiSettings.Section),
-             await Secrets(db).ExistsAsync(UnifiSettings.PasswordSecret)));
+        await using var scope = Scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var settings = await services.GetRequiredService<SettingsStore>().GetAsync<UnifiSettings>(UnifiSettings.Section);
+        var hasPassword = await services.GetRequiredService<SecretStore>().ExistsAsync(UnifiSettings.PasswordSecret);
+        _isAdmin = await ResolveCallerAsync(services.GetRequiredService<HomePortDb>(), Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is { GroupId: GroupLevels.Admin };
         (_url, _username, _site) = (settings.Url, settings.Username, settings.SiteName);
         (_disableCertCheck, _useCustomCertificate) = (settings.DisableCertCheck, settings.UseCustomCertificate);
         _hasPassword = hasPassword;
@@ -135,25 +140,26 @@ else
 
     private UnifiForm Form() => new(_url, _username, _password, _site, _disableCertCheck, _useCustomCertificate);
 
-    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, SecretLog);
-
     private async Task SaveAsync()
     {
         _busy = true;
         try
         {
-            var form = Form();
-            await ChangeAsync(async (db, caller) =>
+            AdminError? error;
+            await using (var scope = Scopes.CreateAsyncScope())
             {
-                if (await UnifiRules.SaveAsync(new SettingsStore(db, Time), Secrets(db), form, CancellationToken.None) is { } error)
-                {
-                    return error;
-                }
+                error = await UnifiRules.SaveAsync(scope.ServiceProvider, Caller, Form(), CancellationToken.None);
+            }
 
-                AdminAudit.Add(db, caller, Time, "homepage.unifi", "UniFi settings saved");
-                await db.SaveChangesAsync();
-                return null;
-            }, "UniFi settings saved");
+            if (error is null)
+            {
+                Snackbar.Add("UniFi settings saved", Severity.Success);
+                await LoadAsync();
+            }
+            else
+            {
+                Snackbar.Add(error.Message, Severity.Error);
+            }
         }
         finally
         {
@@ -161,7 +167,7 @@ else
         }
     }
 
-    private Task TestAsync() => WithFormAsync(async (services, settings, password) =>
+    private Task TestAsync() => WithFormAsync(findSites: false, async (services, settings, password) =>
     {
         var result = await UnifiConnect.HealthAsync(services, settings, password, fresh: true, CancellationToken.None);
         if (result.Outcome != UnifiOutcome.Ok)
@@ -175,7 +181,7 @@ else
         Show(true, $"Connected to {kind}: {count} subsystem(s) reported.");
     });
 
-    private Task FindSitesAsync() => WithFormAsync(async (services, settings, password) =>
+    private Task FindSitesAsync() => WithFormAsync(findSites: true, async (services, settings, password) =>
     {
         var result = await UnifiConnect.SitesAsync(services, settings, password, CancellationToken.None);
         if (result.Outcome != UnifiOutcome.Ok)
@@ -194,24 +200,18 @@ else
     });
 
     /// <summary>
-    /// Runs a call to the controller with what's in the form, after the same live check of the caller every change
-    /// gets. The stored password is only used under the rules in <see cref="UnifiRules.ForTestAsync"/>.
+    /// Runs a call to the controller with what's in the form (admins) or the saved settings (co-admins finding sites),
+    /// after the same live check of the caller every change gets. The stored password is only used under the rules in
+    /// <see cref="UnifiRules.ForPageAsync"/>.
     /// </summary>
-    private async Task WithFormAsync(Func<IServiceProvider, UnifiSettings, string, Task> call)
+    private async Task WithFormAsync(bool findSites, Func<IServiceProvider, UnifiSettings, string, Task> call)
     {
         _busy = true;
         _result = null;
         try
         {
-            await using var scope = ScopeFactory.CreateAsyncScope();
-            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-            if (await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is null)
-            {
-                Show(false, AdminError.NotAuthorized.Message);
-                return;
-            }
-
-            var (settings, password, error) = await UnifiRules.ForTestAsync(db, new SettingsStore(db, Time), Secrets(db), Form(), CancellationToken.None);
+            await using var scope = Scopes.CreateAsyncScope();
+            var (settings, password, error) = await UnifiRules.ForPageAsync(scope.ServiceProvider, Caller, Form(), findSites, CancellationToken.None);
             if (error is not null)
             {
                 Show(false, error.Message);

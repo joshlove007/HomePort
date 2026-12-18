@@ -1,6 +1,7 @@
 using HomePort.Web.Auth;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using Yarp.ReverseProxy.Transforms;
 using Yarp.ReverseProxy.Transforms.Builder;
@@ -10,8 +11,10 @@ namespace HomePort.Web.Gate.Proxy;
 /// <summary>
 /// What the gate changes on the way to and from an app, for every gate route: drops HomePort's own credential cookies and any
 /// identity headers the browser sent, names the allowed user in <c>Remote-User</c>, <c>Remote-Email</c> and
-/// <c>Remote-Groups</c> (encoded like forward auth), passes the real client address, and keeps gated responses out of
-/// shared caches. <c>X-Forwarded-For/-Proto/-Host</c> come from YARP's own transform (set, never appended).
+/// <c>Remote-Groups</c> (encoded like forward auth), passes the real client address, keeps gated responses out of
+/// shared caches and makes caches keep a guest's open-path answers apart from signed-in browsers' (<c>Vary: Cookie,
+/// Sec-Fetch-Site</c>).
+/// <c>X-Forwarded-For/-Proto/-Host</c> come from YARP's own transform (set, never appended).
 /// </summary>
 internal sealed class GateTransforms : ITransformProvider
 {
@@ -92,13 +95,37 @@ internal sealed class GateTransforms : ITransformProvider
     private static ValueTask TransformResponseAsync(ResponseTransformContext context)
     {
         var response = context.HttpContext.Response;
-        if (context.ProxyResponse is not null && GateMiddleware.IsPrivate(context.HttpContext) &&
-            !response.Headers.CacheControl.ToString().Contains("no-store", StringComparison.OrdinalIgnoreCase))
+        if (context.ProxyResponse is null)
         {
-            response.Headers.CacheControl = "private, no-cache";
+            return ValueTask.CompletedTask;
+        }
+
+        if (GateMiddleware.IsPrivate(context.HttpContext))
+        {
+            if (!response.Headers.CacheControl.ToString().Contains("no-store", StringComparison.OrdinalIgnoreCase))
+            {
+                response.Headers.CacheControl = "private, no-cache";
+            }
+        }
+        else
+        {
+            // A guest's answer for an open path keeps the app's caching, but a signed-in browser asking for the same URL
+            // gets an answer of its own (identity headers): caches must not hand one to the other. The cookie alone
+            // doesn't tell them apart, because the gate ignores the Organizr cookie on cross-site requests.
+            AddVary(response.Headers, HeaderNames.Cookie);
+            AddVary(response.Headers, "Sec-Fetch-Site");
         }
 
         return ValueTask.CompletedTask;
+    }
+
+    private static void AddVary(IHeaderDictionary headers, string name)
+    {
+        var present = headers.Vary.SelectMany(value => (value ?? string.Empty).Split(',', StringSplitOptions.TrimEntries));
+        if (!present.Any(existing => existing == "*" || existing.Equals(name, StringComparison.OrdinalIgnoreCase)))
+        {
+            headers.Vary = StringValues.Concat(headers.Vary, name);
+        }
     }
 
     private static readonly HashSet<string> CredentialCookies = new(StringComparer.OrdinalIgnoreCase)
