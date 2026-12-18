@@ -3,6 +3,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
 using HomePort.Web.Components;
+using HomePort.Web.Gate;
 using HomePort.Web.Hosting;
 using HomePort.Web.Import;
 using HomePort.Web.Tabs;
@@ -26,6 +27,7 @@ builder.AddHomePortData(options.ResolvedDataPath);
 builder.AddHomePortAuth(options);
 builder.AddHomePortSignin();
 builder.AddHomePortOidc();
+builder.AddHomePortForwardAuth();
 builder.AddHomePortUi();
 
 var app = builder.Build();
@@ -33,6 +35,7 @@ var app = builder.Build();
 await app.MigrateHomePortDataAsync();
 
 app.UseHomePortHosting(options);
+app.UseForwardAuth();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
@@ -43,6 +46,7 @@ app.MapOidcEndpoints();
 app.MapSignOutEndpoints();
 app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();
+app.MapForwardAuthEndpoints();
 app.MapHomePortUi();
 
 await app.RunAsync();

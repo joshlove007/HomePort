@@ -1,0 +1,86 @@
+using System.Net;
+using System.Net.Sockets;
+
+namespace HomePort.Web.Gate;
+
+/// <summary>
+/// The allow and deny lists of <c>/api/v2/auth/{group}/{type}/{ips}</c> (docs/spec/api/auth.md): comma separated,
+/// exact string match against the client address, entries not starting with a digit resolved through DNS (A records).
+/// </summary>
+internal static class ClientLists
+{
+    /// <summary>The list Organizr uses when the path names none: an address nobody has, so the list never matches.</summary>
+    public const string InertList = "192.0.0.0";
+
+    private const int MaxEntries = 50;
+    private const int MaxLookups = 4;
+    private static readonly TimeSpan LookupTimeout = TimeSpan.FromSeconds(2);
+
+    private static readonly HashSet<string> AllowWords = new(StringComparer.Ordinal) { "whitelist", "white", "w", "wl", "allow" };
+    private static readonly HashSet<string> DenyWords = new(StringComparer.Ordinal) { "blacklist", "black", "b", "bl", "deny" };
+
+    /// <summary>True for an allow-list type, false for a deny-list type, null for anything else.</summary>
+    public static bool? IsAllowList(string type) =>
+        AllowWords.Contains(type) ? true : DenyWords.Contains(type) ? false : null;
+
+    /// <summary>The entries of every list given (path and query values), trimmed, at most <see cref="MaxEntries"/>.</summary>
+    public static List<string> Combine(params IEnumerable<string?> lists) =>
+        [.. lists.SelectMany(list => (list ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Distinct(StringComparer.Ordinal).Take(MaxEntries)];
+
+    /// <summary>
+    /// The client's address. <c>UseForwardedHeaders</c> already took it from <c>X-Forwarded-For</c> when (and only
+    /// when) the request came from a trusted proxy, using the entry that proxy added, which the browser can't fake.
+    /// </summary>
+    public static string ClientIp(HttpContext http)
+    {
+        var address = http.Connection.RemoteIpAddress;
+        if (address is null)
+        {
+            return "127.0.0.1";
+        }
+
+        return (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
+    }
+
+    /// <summary>
+    /// Whether <paramref name="clientIp"/> is on the list. Host names are only looked up for requests from a trusted
+    /// proxy (anyone else could make HomePort query names of their choosing), at most a few per request, each briefly.
+    /// </summary>
+    public static async Task<bool> ContainsAsync(IReadOnlyList<string> entries, string clientIp, bool resolveNames, CancellationToken cancellationToken)
+    {
+        if (entries.Contains(clientIp, StringComparer.Ordinal))
+        {
+            return true;
+        }
+
+        if (!resolveNames)
+        {
+            return false;
+        }
+
+        foreach (var name in entries.Where(IsHostName).Take(MaxLookups))
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(LookupTimeout);
+            try
+            {
+                var addresses = await Dns.GetHostAddressesAsync(name, AddressFamily.InterNetwork, timeout.Token);
+                if (addresses.Any(address => address.ToString() == clientIp))
+                {
+                    return true;
+                }
+            }
+            catch (Exception exception) when (exception is SocketException or OperationCanceledException or ArgumentException && !cancellationToken.IsCancellationRequested)
+            {
+                // A name that doesn't resolve matches nobody.
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsHostName(string entry) =>
+        entry.Length is > 0 and <= 253 &&
+        !char.IsAsciiDigit(entry[0]) &&
+        entry.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-');
+}
