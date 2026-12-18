@@ -175,8 +175,9 @@ Check from a browser: `https://homeport-test.josh-nas.com/healthz` says `Healthy
 
 A fresh HomePort has no accounts. The way in is the import: it brings over Organizr's users (with their passwords),
 groups, tabs, categories, homepage and sign-in settings, and it refuses to finish if that would leave no Admin who
-can sign in. The import page in the UI needs an Admin, so the first import runs from the command line. The details
-of what's imported, and the report, are in [import.md](import.md).
+can sign in. The import page in the UI needs an Admin, so the first import runs from the command line. Afterwards
+the [admin command](#first-admin-sign-in) makes sure an imported Admin can actually sign in. The details of what's
+imported, and the report, are in [import.md](import.md).
 
 **Never point it at the live files.** Work from copies:
 
@@ -229,6 +230,46 @@ The import can be repeated: it updates what it imported before instead of duplic
 once more right before the switch to pick up changes made in Organizr meanwhile. Later imports can also be done in
 the browser (*Admin > System > Import from Organizr*).
 
+### First admin sign-in
+
+The admin command runs inside the container against the same data folder and keys, needs no account (having the
+server is the proof) and can run while HomePort is up. Everything it does is in the audit log as `command line`. All
+commands and details: [admin-cli.md](admin-cli.md).
+
+1. See which Admin and Co-Admin accounts there are and whether each can sign in right now:
+
+   ```bash
+   sudo docker exec homeport dotnet HomePort.Web.dll admin list-admins
+   ```
+
+   Each line ends with `can sign in yes` or `no`.
+
+2. Fix the one you'll use, depending on how it should sign in:
+
+   ```bash
+   # A HomePort password (asked twice, not echoed; never put it on the command line)
+   sudo docker exec -it homeport dotnet HomePort.Web.dll admin set-password <user>
+
+   # AD: link the account to the imported directory under its own user name
+   sudo docker exec homeport dotnet HomePort.Web.dll admin link-ldap <user>
+
+   # Entra: link the account to the user's Object ID (Entra admin center > Users > the user > Overview)
+   sudo docker exec homeport dotnet HomePort.Web.dll admin link-oidc <user> entra <object id>
+
+   # Lost authenticator app: turn two-factor sign-in off for the account
+   sudo docker exec homeport dotnet HomePort.Web.dll admin reset-2fa <user>
+   ```
+
+   Admin accounts are never linked to single sign-on automatically, so Entra needs `link-oidc` (or linking it from
+   *Admin > Sign-in > Single sign-on* after signing in another way). With LDAP in `external` mode HomePort never
+   checks local passwords; `set-password` reminds you.
+
+3. Sign in on the test host in a private window. If the sign-in page sends you straight to a provider, open
+   `/signin#local` for the password form. Run `list-admins` again to confirm.
+
+The admin command has no "create user": the first Admin comes from the import. Without an Organizr install to
+import there is no way to create one yet.
+
 ## 8. Cutover
 
 Run HomePort next to Organizr on its own host name, check it, then move the portal's host name over. Organizr keeps
@@ -239,7 +280,8 @@ running untouched until then, and going back is one switch.
    under the same name Organizr uses; with a shared cookie domain the test instance would overwrite Organizr's
    cookie for every app under the domain. Host-only cookies keep the two apart. (This also means the gate and the
    Jellyfin/Seerr SSO cookies can only be tested after the switch.)
-2. **Import** (step 7) and look through the result: tabs, categories, groups, homepage widgets.
+2. **Import** (step 7) and look through the result: tabs, categories, groups, homepage widgets. Then make sure an
+   Admin can sign in ([First admin sign-in](#first-admin-sign-in)).
 3. **Test sign-in** on the test host:
    - a local account and an AD account (user name and password),
    - Entra (and Synology, if used): add the test host's redirect URI to the app registration first, see
@@ -357,6 +399,7 @@ regularly.
 
 | Symptom | Likely cause |
 | --- | --- |
+| No Admin can sign in after the import | Run `admin list-admins` and fix the account, see [First admin sign-in](#first-admin-sign-in). |
 | Container restarts, log mentions access to `/config` denied | `config` isn't owned by uid 1654: `sudo chown -R 1654:1654 /volume1/docker/homeport/config`. |
 | `PublicUrl must be an absolute http(s) URL` | Fix `HOMEPORT_PUBLIC_URL` in `.env`. |
 | Admin pages load but buttons do nothing, or "reconnecting" | The reverse proxy rule lacks the WebSocket custom header. |
