@@ -4,9 +4,13 @@ using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.UniFi;
 using HomePort.Web.Homepage.Widgets.Unifi;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using MudBlazor.Services;
 
 namespace HomePort.Tests;
 
@@ -343,6 +347,9 @@ public sealed class UnifiTests
         Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.SaveAsync(settings, secrets, weaker, Cancel))?.Message);
         Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.ForTestAsync(settings, secrets, elsewhere, Cancel)).Error?.Message);
         Assert.Equal("https://unifi.test:8443", (await settings.GetAsync<UnifiSettings>(UnifiSettings.Section, Cancel)).Url);
+        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.SaveAsync(settings, secrets, elsewhere with { Password = null }, Cancel))?.Message);
+        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.ForTestAsync(settings, secrets, elsewhere with { Password = null }, Cancel)).Error?.Message);
+        Assert.Equal("first-pass", (await UnifiRules.ForTestAsync(settings, secrets, kept with { Password = null }, Cancel)).Password);
         Assert.Null(await UnifiRules.SaveAsync(settings, secrets, elsewhere with { Password = "second-pass" }, Cancel));
         Assert.Equal("second-pass", await secrets.GetAsync(UnifiSettings.PasswordSecret, Cancel));
 
@@ -369,6 +376,100 @@ public sealed class UnifiTests
         Assert.DoesNotContain(FakeUnifiController.Password, html, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         Assert.Equal("Homepage", Assert.Single(HomePort.Web.Components.Admin.AdminNav.Items, i => i.Href == "/admin/homepage/unifi").Group);
+
+        // The shared transport never verifies an https IPv4 URL, so the warning stays even with the check switched on.
+        Assert.Contains("is an IP address", await PageWithAsync(new { url = "https://192.0.2.10", username = "hp-viewer", disableCertCheck = false }), StringComparison.Ordinal);
+        var verified = await PageWithAsync(new { url = "https://unifi.example", username = "hp-viewer", disableCertCheck = false });
+        Assert.DoesNotContain("could read the password", verified, StringComparison.Ordinal);
+
+        async Task<string> PageWithAsync(object settings)
+        {
+            await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(UnifiSettings.Section, settings, Cancel));
+            return await coAdmin.GetStringAsync(new Uri("/admin/homepage/unifi", UriKind.Relative), Cancel);
+        }
+    }
+
+    [Fact]
+    public async Task An_answer_without_an_ok_envelope_is_a_failed_request()
+    {
+        var controller = new FakeUnifiController { HealthOverride = """{"meta":{"rc":"error"},"data":[]}""" };
+        using var factory = Factory(controller);
+        await SetUpAsync(factory);
+        using var coAdmin = await factory.SignedInClientAsync(await factory.AddUserAsync("unifi-envelope", GroupLevels.CoAdmin));
+
+        (await CompatCalls.GetAsync(coAdmin, CompatUrl)).AssertError(HttpStatusCode.Conflict, "Unifi response error");
+        (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/unifi", new { })).AssertError(HttpStatusCode.Conflict, "Unifi response error");
+        controller.HealthOverride = """{"meta":{"rc":"ok"},"data":{}}""";
+        (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/unifi", new { })).AssertError(HttpStatusCode.Conflict, "Unifi response error");
+        controller.HealthOverride = null;
+        (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/unifi", new { })).AssertSuccess(UnifiCompat.TestSucceeded);
+    }
+
+    [Fact]
+    public async Task Connection_tests_wait_their_turn_and_busy_controllers_are_never_dropped()
+    {
+        var controller = new FakeUnifiController { Hold = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var connections = new UnifiConnections(TimeProvider.System);
+        var client = FakeUnifiController.Client(controller);
+        var credentials = new UnifiCredentials(FakeUnifiController.Username, FakeUnifiController.Password);
+        Task<UnifiResult> Health(int controllerNumber, bool fresh = false) =>
+            connections.GetHealthAsync(client, IntegrationServer.Create($"https://unifi-{controllerNumber}.test", disableCertCheck: true)!, credentials, "default", fresh, Cancel);
+
+        var busy = Enumerable.Range(0, UnifiConnections.MaxControllers).Select(i => Health(i)).ToList();
+        for (var waited = 0; controller.HealthCalls < UnifiConnections.MaxControllers && waited < 500; waited++)
+        {
+            await Task.Delay(10, Cancel);
+        }
+
+        var test = Health(0, fresh: true);
+        var refused = await Health(9);
+        await Task.Delay(50, Cancel);
+
+        Assert.Equal(UnifiOutcome.RequestFailed, refused.Outcome);
+        Assert.False(test.IsCompleted);
+        Assert.Equal(UnifiConnections.MaxControllers, controller.Logins);
+
+        controller.Hold.SetResult();
+        Assert.All(await Task.WhenAll(busy), result => Assert.Equal(UnifiOutcome.Ok, result.Outcome));
+        Assert.Equal(UnifiOutcome.Ok, (await test).Outcome);
+        Assert.Equal(UnifiConnections.MaxControllers + 1, controller.Logins);
+        // With nothing running, a new controller takes the least recently used slot.
+        Assert.Equal(UnifiOutcome.Ok, (await Health(9)).Outcome);
+        Assert.Equal(UnifiConnections.MaxControllers, connections.Count);
+    }
+
+    [Fact]
+    public async Task The_site_picker_offers_each_sites_short_name()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddMudServices();
+        services.AddSingleton<Microsoft.JSInterop.IJSRuntime, NoJavaScript>();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        UnifiSite[] sites = [new("default", "Default"), new("x7k2p9", "Cabin")];
+
+        // The list itself only renders in the browser, but the closed select shows the item whose value matches the
+        // selected site, so the label proves each item's value is the site's short name.
+        foreach (var (value, label) in new[] { ("x7k2p9", "Cabin (x7k2p9)"), ("default", "Default (default)") })
+        {
+            var html = await renderer.Dispatcher.InvokeAsync(async () =>
+            {
+                var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { ["Sites"] = sites, ["Value"] = value });
+                return (await renderer.RenderComponentAsync<UnifiSitePicker>(parameters)).ToHtmlString();
+            });
+
+            Assert.Contains($"value=\"{value}\"", html, StringComparison.Ordinal);
+            Assert.Contains($">{label}</div>", html, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>Static rendering has no browser; MudBlazor's services only need something to resolve.</summary>
+    private sealed class NoJavaScript : Microsoft.JSInterop.IJSRuntime
+    {
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => ValueTask.FromResult(default(TValue)!);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => ValueTask.FromResult(default(TValue)!);
     }
 
     private sealed class ManualTime : TimeProvider

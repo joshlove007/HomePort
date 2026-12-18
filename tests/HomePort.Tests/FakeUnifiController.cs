@@ -28,6 +28,12 @@ internal sealed class FakeUnifiController
     /// <summary>Every request fails as if the controller were switched off.</summary>
     public bool Down { get; set; }
 
+    /// <summary>Replaces the health answer (still 200).</summary>
+    public string? HealthOverride { get; set; }
+
+    /// <summary>Health calls wait for this before answering (they're counted first).</summary>
+    public TaskCompletionSource? Hold { get; set; }
+
     public int Logins => _logins;
 
     public int HealthCalls => _healthCalls;
@@ -112,7 +118,12 @@ internal sealed class FakeUnifiController
         if (rest is "/api/s/default/stat/health" or "/api/s/x7k2p9/stat/health")
         {
             Interlocked.Increment(ref _healthCalls);
-            return Json(HttpStatusCode.OK, HealthJson);
+            if (Hold is { } hold)
+            {
+                await hold.Task.WaitAsync(cancellationToken);
+            }
+
+            return Json(HttpStatusCode.OK, HealthOverride ?? HealthJson);
         }
 
         return Json(HttpStatusCode.BadRequest, """{"meta":{"rc":"error","msg":"api.err.NoSiteContext"},"data":[]}""");

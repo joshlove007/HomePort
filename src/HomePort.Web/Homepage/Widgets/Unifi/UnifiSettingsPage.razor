@@ -4,6 +4,7 @@
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @attribute [AdminNav("UniFi", Icon = Icons.Material.Filled.Router, Group = "Homepage", Order = 40)]
 @inherits AdminPage
+@using HomePort.Integrations
 @using HomePort.Integrations.UniFi
 @using HomePort.Web.Admin
 @using Microsoft.AspNetCore.DataProtection
@@ -44,12 +45,7 @@ else
                 <MudItem xs="12" md="6" Class="d-flex align-start gap-2">
                     @if (_sites.Count > 0)
                     {
-                        <MudSelect T="string" Label="Site" @bind-Value="_site" Class="flex-grow-1" HelperText="Classic controllers only">
-                            @foreach (var site in _sites)
-                            {
-                                <MudSelectItem T="string" Value="site.Name">@(site.Description.Length > 0 ? $"{site.Description} ({site.Name})" : site.Name)</MudSelectItem>
-                            }
-                        </MudSelect>
+                        <UnifiSitePicker Sites="_sites" @bind-Value="_site" />
                     }
                     else
                     {
@@ -61,11 +57,22 @@ else
                 <MudItem xs="12">
                     <MudSwitch T="bool" @bind-Value="_disableCertCheck" Color="Color.Warning" Label="Skip the certificate check" />
                     <MudSwitch T="bool" @bind-Value="_useCustomCertificate" Color="Color.Primary" Label="Check the certificate against the uploaded CA" />
-                    @if (_disableCertCheck && IsHttps)
+                    @if (SkipsCertificateCheck)
                     {
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
-                            The certificate check is off (UniFi's default, because controllers ship with a self-signed certificate).
-                            Anyone who can get between HomePort and the controller could read the password. Turn it off once the
+                            @if (IsIpAddress)
+                            {
+                                <span>
+                                    This URL is an IP address, so the certificate check is skipped whatever the switches say:
+                                    certificates name a host, not an address. Use the controller's host name (with a trusted
+                                    certificate or your uploaded CA) to have it checked.
+                                </span>
+                            }
+                            else
+                            {
+                                <span>The certificate check is off (UniFi's default, because controllers ship with a self-signed certificate).</span>
+                            }
+                            Anyone who can get between HomePort and the controller could read the password. Turn the check on once the
                             controller has a trusted certificate, or upload your CA on the <MudLink Href="/admin/homepage">Widgets</MudLink>
                             page and check against it.
                         </MudAlert>
@@ -103,9 +110,16 @@ else
     private string? _result;
     private bool _resultOk;
 
-    private bool IsHttps => _url?.Trim().StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true;
+    private IntegrationServer? Server => IntegrationServer.Create(_url, _disableCertCheck, _useCustomCertificate);
 
-    private bool IsPlainHttp => !string.IsNullOrWhiteSpace(_url) && !IsHttps;
+    private bool IsHttps => Server?.BaseUri.Scheme == Uri.UriSchemeHttps;
+
+    private bool IsPlainHttp => Server is not null && !IsHttps;
+
+    private bool IsIpAddress => Server?.BaseUri.HostNameType == UriHostNameType.IPv4;
+
+    // What the shared transport will actually do (IntegrationHttp.TlsFor): an https IPv4 URL is never verified.
+    private bool SkipsCertificateCheck => IsHttps && IntegrationHttp.TlsFor(Server!, customCaAvailable: true) == IntegrationTls.Skip;
 
     private protected override async Task LoadAsync()
     {

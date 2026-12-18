@@ -11,7 +11,7 @@ namespace HomePort.Web.Homepage.Widgets.Unifi;
 internal sealed record UnifiForm(string? Url, string? Username, string? Password, string? SiteName, bool DisableCertCheck, bool UseCustomCertificate);
 
 /// <summary>A site a classic controller has: its short name (what the settings store) and description.</summary>
-internal sealed record UnifiSite(string Name, string Description);
+public sealed record UnifiSite(string Name, string Description);
 
 /// <summary>The UniFi settings page's rules, kept here so they're testable without a browser.</summary>
 internal static class UnifiRules
@@ -38,7 +38,7 @@ internal static class UnifiRules
         }
 
         var stored = await settings.GetAsync<UnifiSettings>(UnifiSettings.Section, cancellationToken);
-        if (form.Password == SecretStore.Masked && NeedsPasswordAgain(stored, form) &&
+        if (KeepsStoredPassword(form) && NeedsPasswordAgain(stored, form) &&
             await secrets.ExistsAsync(UnifiSettings.PasswordSecret, cancellationToken))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, PasswordAgainMessage);
@@ -74,7 +74,7 @@ internal static class UnifiRules
 
         var stored = await settings.GetAsync<UnifiSettings>(UnifiSettings.Section, cancellationToken);
         var password = form.Password;
-        if (password == SecretStore.Masked)
+        if (KeepsStoredPassword(form))
         {
             if (NeedsPasswordAgain(stored, form))
             {
@@ -100,6 +100,9 @@ internal static class UnifiRules
         };
         return (test, password, null);
     }
+
+    /// <summary>Null and <c>***Secure***</c> both leave the stored password as it is (<see cref="SecretStore.ApplyAsync"/>).</summary>
+    public static bool KeepsStoredPassword(UnifiForm form) => form.Password is null || form.Password == SecretStore.Masked;
 
     /// <summary>True when the stored password would go to a different URL or with a weaker certificate check.</summary>
     public static bool NeedsPasswordAgain(UnifiSettings stored, UnifiForm form) =>

@@ -13,7 +13,7 @@ public sealed record UnifiProbe(bool UnifiOs, string? CsrfToken)
 /// <summary>A signed-in session: the cookies the controller set and, on UniFi OS, the CSRF token. Kept in memory only.</summary>
 public sealed record UnifiSession(bool UnifiOs, string Cookie, string? CsrfToken);
 
-/// <summary>A controller's answer: its HTTP status and, when that was a success with a readable JSON body, the JSON.</summary>
+/// <summary>A controller's answer: its HTTP status and, when that was a success with UniFi's <c>rc: ok</c> envelope, the JSON.</summary>
 public sealed record UnifiReply(HttpStatusCode Status, JsonElement? Body)
 {
     public bool IsSuccess => (int)Status is >= 200 and < 300 && Body is not null;
@@ -112,7 +112,9 @@ public sealed class UnifiClient(HttpClient http)
 
         try
         {
-            return new UnifiReply(response.StatusCode, await ReadJsonAsync(response, deadline.Token));
+            // Anything but UniFi's {"meta": {"rc": "ok"}, "data": [...]} envelope is a failed request, even with a 2xx status.
+            var body = await ReadJsonAsync(response, deadline.Token);
+            return new UnifiReply(response.StatusCode, IsOkEnvelope(body) ? body : null);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -133,6 +135,12 @@ public sealed class UnifiClient(HttpClient http)
         deadline.CancelAfter(http.Timeout);
         return deadline;
     }
+
+    private static bool IsOkEnvelope(JsonElement body) =>
+        body.ValueKind == JsonValueKind.Object &&
+        body.TryGetProperty("meta", out var meta) && meta.ValueKind == JsonValueKind.Object &&
+        meta.TryGetProperty("rc", out var rc) && rc.ValueKind == JsonValueKind.String && rc.ValueEquals("ok") &&
+        body.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array;
 
     private bool IsSameServer(Uri uri) =>
         uri.Scheme == http.BaseAddress!.Scheme &&

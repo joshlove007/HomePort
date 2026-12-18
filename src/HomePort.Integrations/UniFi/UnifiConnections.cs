@@ -33,10 +33,11 @@ public sealed record UnifiCredentials(string Username, string Password);
 
 /// <summary>
 /// Signs in to UniFi controllers and keeps their sessions in memory (never in the browser), one per configured
-/// controller: at most <see cref="MaxControllers"/>, least recently used dropped first. A session is reused until the
-/// controller answers 401, then HomePort signs in again once. Each controller's calls run one at a time and the last
-/// answer is reused for <see cref="ResultLifetime"/>, so however many people (or other sites) load the card, the
-/// controller sees at most one call per few seconds. Registered as a singleton.
+/// controller: at most <see cref="MaxControllers"/>. The least recently used idle one makes room for a new one; one
+/// with calls running or waiting is never dropped, and while all are busy a new controller is refused. A session is
+/// reused until the controller answers 401, then HomePort signs in again once. Each controller's calls (connection
+/// tests included) run one at a time and the last answer is reused for <see cref="ResultLifetime"/>, so however many
+/// people (or other sites) load the card, the controller sees at most one call per few seconds. Registered as a singleton.
 /// </summary>
 public sealed class UnifiConnections(TimeProvider time)
 {
@@ -64,7 +65,8 @@ public sealed class UnifiConnections(TimeProvider time)
 
     /// <summary>
     /// <c>stat/health</c> for <paramref name="site"/> (UniFi OS always uses <c>default</c>). With
-    /// <paramref name="fresh"/> (connection tests) nothing cached is used or kept.
+    /// <paramref name="fresh"/> (connection tests) the call still waits its turn, but signs in on its own and nothing
+    /// cached is used or kept.
     /// </summary>
     public Task<UnifiResult> GetHealthAsync(UnifiClient client, IntegrationServer server, UnifiCredentials credentials, string site, bool fresh, CancellationToken cancellationToken) =>
         CallAsync(client, server, credentials, "health:" + site, fresh,
@@ -85,28 +87,41 @@ public sealed class UnifiConnections(TimeProvider time)
         UnifiClient client, IntegrationServer server, UnifiCredentials credentials, string what, bool fresh,
         Func<bool, string?> pathFor, Func<bool, UnifiOutcome> noPath, CancellationToken cancellationToken)
     {
-        if (fresh)
+        if (Acquire(Key(server, credentials)) is not { } entry)
         {
-            return await RunAsync(client, credentials, new Entry(), pathFor, noPath, cancellationToken);
+            // Every slot is in use by a call that's running or waiting: refuse rather than drop one of them.
+            return new UnifiResult(UnifiOutcome.RequestFailed);
         }
 
-        var entry = EntryFor(Key(server, credentials));
-        await entry.Gate.WaitAsync(cancellationToken);
         try
         {
-            var now = time.GetUtcNow();
-            if (entry.Result is { } cached && entry.ResultFor == what && now - entry.ResultAt < ResultLifetime)
+            await entry.Gate.WaitAsync(cancellationToken);
+            try
             {
-                return cached;
-            }
+                if (fresh)
+                {
+                    // A connection test: one at a time with the controller's other calls, but its own session and no cache.
+                    return await RunAsync(client, credentials, new Entry(), pathFor, noPath, cancellationToken);
+                }
 
-            var result = await RunAsync(client, credentials, entry, pathFor, noPath, cancellationToken);
-            (entry.Result, entry.ResultFor, entry.ResultAt) = (result, what, time.GetUtcNow());
-            return result;
+                var now = time.GetUtcNow();
+                if (entry.Result is { } cached && entry.ResultFor == what && now - entry.ResultAt < ResultLifetime)
+                {
+                    return cached;
+                }
+
+                var result = await RunAsync(client, credentials, entry, pathFor, noPath, cancellationToken);
+                (entry.Result, entry.ResultFor, entry.ResultAt) = (result, what, time.GetUtcNow());
+                return result;
+            }
+            finally
+            {
+                entry.Gate.Release();
+            }
         }
         finally
         {
-            entry.Gate.Release();
+            Unpin(entry);
         }
     }
 
@@ -175,24 +190,42 @@ public sealed class UnifiConnections(TimeProvider time)
         return entry.Session is not null;
     }
 
-    private Entry EntryFor(string key)
+    /// <summary>
+    /// The controller's entry, pinned for this call (running or waiting) so it's never dropped underneath it. A new
+    /// controller takes a free slot or the least recently used idle one; null when all are pinned.
+    /// </summary>
+    private Entry? Acquire(string key)
     {
         lock (_lock)
         {
             if (!_entries.TryGetValue(key, out var entry))
             {
-                // Keys come from saved settings, not from requests, so dropping the least recently used is enough.
-                while (_entries.Count >= MaxControllers)
+                if (_entries.Count >= MaxControllers)
                 {
-                    _entries.Remove(_entries.MinBy(pair => pair.Value.LastUsed).Key);
+                    var idle = _entries.Where(pair => pair.Value.Users == 0).OrderBy(pair => pair.Value.LastUsed).Select(pair => pair.Key).FirstOrDefault();
+                    if (idle is null)
+                    {
+                        return null;
+                    }
+
+                    _entries.Remove(idle);
                 }
 
                 entry = new Entry();
                 _entries[key] = entry;
             }
 
+            entry.Users++;
             entry.LastUsed = time.GetTimestamp();
             return entry;
+        }
+    }
+
+    private void Unpin(Entry entry)
+    {
+        lock (_lock)
+        {
+            entry.Users--;
         }
     }
 
@@ -219,5 +252,8 @@ public sealed class UnifiConnections(TimeProvider time)
         public DateTimeOffset ResultAt { get; set; }
 
         public long LastUsed { get; set; }
+
+        /// <summary>Calls running or waiting for this controller; only touched under the lock.</summary>
+        public int Users { get; set; }
     }
 }
