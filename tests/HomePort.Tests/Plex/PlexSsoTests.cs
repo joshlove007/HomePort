@@ -1,0 +1,442 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using HomePort.Data;
+using HomePort.Integrations.PlexTv;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Components.Admin;
+using HomePort.Web.Sso.Plex;
+using HomePort.Web.Users;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Plex;
+
+/// <summary>Linking a Plex account with plex.tv's PIN sign-in, and the <c>mpt</c> cookie Plex SSO sets from it.</summary>
+public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassFixture<PlexSsoTests.Fixture>
+{
+    private const string Token = "synthetic-plex-token-0123";
+
+    public sealed class Fixture : IDisposable
+    {
+        internal FakePlexTv PlexTv { get; } = new();
+
+        public HomePortFactory Factory { get; }
+
+        public Fixture()
+        {
+            Factory = new HomePortFactory
+            {
+                ConfigureServices = services => services.AddHttpClient<PlexTvClient>().ConfigurePrimaryHttpMessageHandler(() => PlexTv),
+            };
+        }
+
+        public void Dispose() => Factory.Dispose();
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private HomePortFactory Factory => fixture.Factory;
+
+    private FakePlexTv PlexTv => fixture.PlexTv;
+
+    [Fact]
+    public async Task Linking_stores_the_token_encrypted_and_signs_plex_in_for_this_session()
+    {
+        await EnableAsync(true);
+        var user = await Factory.AddUserAsync("plex-linker", GroupLevels.User);
+        using var client = await Factory.SignedInClientAsync(user);
+
+        using var link = await PostAsync(client, PlexSso.LinkPath);
+        Assert.Equal(HttpStatusCode.Redirect, link.StatusCode);
+        Assert.Equal("/account/security?plex=continue#plex", link.Headers.Location!.OriginalString);
+        var pinId = PlexTv.LastPinId;
+        var code = PlexTv.CodeOf(pinId);
+        var pinCookie = SigninFixture.FindCookie(link, PlexPendingPin.CookieName);
+        Assert.NotNull(pinCookie);
+        Assert.DoesNotContain(code, pinCookie.Value.Value, StringComparison.Ordinal);
+
+        // plex.tv knows this install by its uuid, the one the compat session cookie is named after.
+        var clientId = await WithScopeAsync(async s => (await s.GetRequiredService<CompatKeys>().GetCookieNameAsync(Ct))[CompatKeys.CookiePrefix.Length..]);
+        Assert.All(PlexTv.Requests, r => Assert.Equal((clientId, "HomePort"), (r.ClientId, r.Product)));
+
+        var page = WebUtility.HtmlDecode(await client.GetStringAsync(new Uri("/account/security?plex=continue", UriKind.Relative), Ct));
+        Assert.Contains(
+            $"https://app.plex.tv/auth#?clientID={clientId}&code={code}&context%5Bdevice%5D%5Bproduct%5D=HomePort&forwardUrl={Uri.EscapeDataString("http://localhost/account/plex/callback")}",
+            page,
+            StringComparison.Ordinal);
+        Assert.Contains("data-hp-plex-auth=\"open\"", page, StringComparison.Ordinal);
+
+        PlexTv.Approve(pinId, Token);
+        using var callback = await client.GetAsync(new Uri(PlexSso.CallbackPath, UriKind.Relative), Ct);
+
+        Assert.Equal("/account/security?plex=linked#plex", callback.Headers.Location!.OriginalString);
+        Assert.Equal(Token, SigninFixture.FindCookie(callback, "mpt")?.Value);
+        var mpt = Assert.Single(SigninFixture.SetCookies(callback), c => c.StartsWith("mpt=", StringComparison.Ordinal));
+        Assert.DoesNotContain("httponly", mpt, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(SigninFixture.SetCookies(callback), c => c.StartsWith(PlexPendingPin.CookieName + "=;", StringComparison.Ordinal));
+
+        var (stored, raw, audited) = await WithScopeAsync(async s =>
+        {
+            var db = s.GetRequiredService<HomePortDb>();
+            var name = PlexSsoSettings.TokenSecretName(user.Id);
+            return (
+                await s.GetRequiredService<SecretStore>().GetAsync(name, Ct),
+                await db.Secrets.Where(x => x.Name == name).Select(x => x.ProtectedValue).SingleAsync(Ct),
+                await db.AuditLog.AnyAsync(a => a.UserId == user.Id && a.Action == "user.plex.link", Ct));
+        });
+        Assert.Equal(Token, stored);
+        Assert.DoesNotContain(Token, raw, StringComparison.Ordinal);
+        Assert.True(audited);
+
+        var linked = await client.GetStringAsync(new Uri("/account/security?plex=linked", UriKind.Relative), Ct);
+        Assert.Contains("Unlink Plex account", linked, StringComparison.Ordinal);
+        Assert.DoesNotContain(Token, linked, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_pin_not_yet_approved_is_pending_and_one_plex_forgot_has_expired()
+    {
+        await EnableAsync(true);
+        var user = await Factory.AddUserAsync("plex-waiting", GroupLevels.User);
+        using var client = await Factory.SignedInClientAsync(user);
+        using var link = await PostAsync(client, PlexSso.LinkPath);
+        var pinId = PlexTv.LastPinId;
+
+        var checksBefore = PlexTv.Requests.Count;
+        using var pending = await client.GetAsync(new Uri(PlexSso.CallbackPath, UriKind.Relative), Ct);
+
+        Assert.Equal("/account/security?plex=pending#plex", pending.Headers.Location!.OriginalString);
+        Assert.Equal(3, PlexTv.Requests.Count - checksBefore);
+        Assert.DoesNotContain(SigninFixture.SetCookies(pending), c => c.StartsWith(PlexPendingPin.CookieName, StringComparison.Ordinal));
+
+        PlexTv.Forget(pinId);
+        using var expired = await client.GetAsync(new Uri(PlexSso.CallbackPath, UriKind.Relative), Ct);
+
+        Assert.Equal("/account/security?plex=expired#plex", expired.Headers.Location!.OriginalString);
+        Assert.Contains(SigninFixture.SetCookies(expired), c => c.StartsWith(PlexPendingPin.CookieName + "=;", StringComparison.Ordinal));
+        Assert.False(await HasTokenAsync(user.Id));
+    }
+
+    [Fact]
+    public async Task A_pending_pin_only_works_for_the_session_that_started_it()
+    {
+        await EnableAsync(true);
+        var owner = await Factory.AddUserAsync("plex-owner", GroupLevels.User);
+        var other = await Factory.AddUserAsync("plex-other", GroupLevels.User);
+        var ownerSession = await SessionCookieAsync(owner);
+        using var start = await SendAsync(HttpMethod.Get, "/account/security", ownerSession);
+        var antiforgery = AntiforgeryCookie(start);
+        using var link = await SendAsync(HttpMethod.Post, PlexSso.LinkPath, $"{ownerSession}; {antiforgery}", AntiforgeryField(await start.Content.ReadAsStringAsync(Ct)));
+        var pinCookie = SigninFixture.FindCookie(link, PlexPendingPin.CookieName)!.Value;
+        PlexTv.Approve(PlexTv.LastPinId, Token);
+
+        foreach (var session in new[] { await SessionCookieAsync(owner), await SessionCookieAsync(other) })
+        {
+            using var stolen = await SendAsync(HttpMethod.Get, PlexSso.CallbackPath, $"{session}; {pinCookie.Name}={pinCookie.Value}");
+            Assert.Equal("/account/security?plex=expired#plex", stolen.Headers.Location!.OriginalString);
+        }
+
+        Assert.False(await HasTokenAsync(owner.Id));
+        Assert.False(await HasTokenAsync(other.Id));
+
+        using var own = await SendAsync(HttpMethod.Get, PlexSso.CallbackPath, $"{ownerSession}; {pinCookie.Name}={pinCookie.Value}");
+        Assert.Equal("/account/security?plex=linked#plex", own.Headers.Location!.OriginalString);
+        Assert.True(await HasTokenAsync(owner.Id));
+    }
+
+    [Fact]
+    public async Task Unlinking_removes_the_token_and_the_cookie()
+    {
+        await EnableAsync(true);
+        var user = await Factory.AddUserAsync("plex-unlinker", GroupLevels.User);
+        await StoreTokenAsync(user.Id);
+        using var client = await Factory.SignedInClientAsync(user);
+
+        using var unlink = await PostAsync(client, PlexSso.UnlinkPath);
+
+        Assert.Equal("/account/security?plex=unlinked#plex", unlink.Headers.Location!.OriginalString);
+        var deleted = Assert.Single(SigninFixture.SetCookies(unlink), c => c.StartsWith("mpt=", StringComparison.Ordinal));
+        Assert.Contains("expires=Thu, 01 Jan 1970", deleted, StringComparison.OrdinalIgnoreCase);
+        Assert.False(await HasTokenAsync(user.Id));
+        Assert.True(await WithScopeAsync(s => s.GetRequiredService<HomePortDb>().AuditLog.AnyAsync(a => a.UserId == user.Id && a.Action == "user.plex.unlink", Ct)));
+    }
+
+    [Fact]
+    public async Task Linking_needs_plex_sso_on_a_signed_in_person_and_the_pages_antiforgery_token()
+    {
+        await EnableAsync(false);
+        var user = await Factory.AddUserAsync("plex-refused", GroupLevels.User);
+        using var client = await Factory.SignedInClientAsync(user);
+        var before = PlexTv.Requests.Count;
+
+        var page = await client.GetStringAsync(new Uri("/account/security", UriKind.Relative), Ct);
+        Assert.DoesNotContain("Link Plex account", page, StringComparison.Ordinal);
+        using var disabled = await PostAsync(client, PlexSso.LinkPath);
+        Assert.Equal("/account/security?plex=disabled#plex", disabled.Headers.Location!.OriginalString);
+
+        await EnableAsync(true);
+        using var forged = await client.PostAsync(new Uri(PlexSso.LinkPath, UriKind.Relative), new FormUrlEncodedContent([new("__RequestVerificationToken", "forged")]), Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
+        using var anonymous = await Factory.AnonymousClient().PostAsync(new Uri(PlexSso.LinkPath, UriKind.Relative), null, Ct);
+        Assert.Equal(HttpStatusCode.Redirect, anonymous.StatusCode);
+        Assert.Contains(AuthSetup.SignInPath, anonymous.Headers.Location!.OriginalString, StringComparison.Ordinal);
+
+        Assert.Equal(before, PlexTv.Requests.Count);
+    }
+
+    [Fact]
+    public async Task When_plex_tv_fails_or_answers_oddly_nothing_is_stored_or_logged()
+    {
+        await EnableAsync(true);
+        var user = await Factory.AddUserAsync("plex-outage", GroupLevels.User);
+        using var client = await Factory.SignedInClientAsync(user);
+        try
+        {
+            PlexTv.Outage = HttpStatusCode.ServiceUnavailable;
+            using var down = await PostAsync(client, PlexSso.LinkPath);
+            Assert.Equal("/account/security?plex=error#plex", down.Headers.Location!.OriginalString);
+            PlexTv.Outage = null;
+
+            using var link = await PostAsync(client, PlexSso.LinkPath);
+            var code = PlexTv.CodeOf(PlexTv.LastPinId);
+            foreach (var answer in new Func<HttpResponseMessage>[]
+            {
+                () => new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("https://evil.example/pins") } },
+                () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"id":1,"code":"x","authToken":"bad token; Path=/"}""", System.Text.Encoding.UTF8, "application/json") },
+                () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(new string('x', 70_000)) },
+            })
+            {
+                PlexTv.CheckAnswer = answer;
+                using var odd = await client.GetAsync(new Uri(PlexSso.CallbackPath, UriKind.Relative), Ct);
+                Assert.Equal("/account/security?plex=error#plex", odd.Headers.Location!.OriginalString);
+            }
+
+            Assert.False(await HasTokenAsync(user.Id));
+            Assert.DoesNotContain(Factory.Logs.Entries, e => e.Message.Contains(code, StringComparison.Ordinal) || e.Message.Contains("bad token", StringComparison.Ordinal));
+        }
+        finally
+        {
+            PlexTv.Outage = null;
+            PlexTv.CheckAnswer = null;
+        }
+    }
+
+    [Fact]
+    public async Task Signing_in_sets_mpt_only_while_plex_sso_is_on_and_signing_out_clears_it()
+    {
+        var linked = await AddPasswordUserAsync("plex-signin", "correct horse battery");
+        await AddPasswordUserAsync("plex-nolink", "correct horse battery");
+        await StoreTokenAsync(linked.Id);
+
+        await EnableAsync(false);
+        using (var off = await LoginAsync("plex-signin"))
+        {
+            Assert.Equal(HttpStatusCode.OK, off.Response.StatusCode);
+            Assert.Null(SigninFixture.FindCookie(off.Response, "mpt"));
+        }
+
+        await EnableAsync(true);
+        using (var none = await LoginAsync("plex-nolink"))
+        {
+            Assert.Equal(HttpStatusCode.OK, none.Response.StatusCode);
+            Assert.Null(SigninFixture.FindCookie(none.Response, "mpt"));
+        }
+
+        using var on = await LoginAsync("plex-signin");
+        Assert.Equal(Token, SigninFixture.FindCookie(on.Response, "mpt")?.Value);
+        var cookie = Assert.Single(SigninFixture.SetCookies(on.Response), c => c.StartsWith("mpt=", StringComparison.Ordinal));
+        Assert.DoesNotContain("httponly", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("domain=", cookie, StringComparison.OrdinalIgnoreCase);
+
+        using var signOut = await on.Client.GetAsync(new Uri("/test/signout", UriKind.Relative), Ct);
+        Assert.Contains(SigninFixture.SetCookies(signOut), c => c.StartsWith("mpt=;", StringComparison.Ordinal) && c.Contains("1970", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Only_admins_switch_plex_sso_and_the_admin_page_shows_it()
+    {
+        var coAdmin = await CallerAsync(await Factory.AddUserAsync("plex-coadmin", GroupLevels.CoAdmin));
+        var admin = await CallerAsync(await Factory.AddUserAsync("plex-admin", GroupLevels.Admin));
+        await EnableAsync(false);
+
+        Assert.Equal(PlexSsoAdmin.AdminOnly, await SaveAsync(coAdmin, true));
+        Assert.False(await EnabledAsync());
+        Assert.Null(await SaveAsync(admin, true));
+        Assert.True(await EnabledAsync());
+        Assert.True(await WithScopeAsync(s => s.GetRequiredService<HomePortDb>().AuditLog.AnyAsync(a => a.UserId == admin.Id && a.Action == "sso.plex.update", Ct)));
+
+        // A demoted admin's open page can't save any more.
+        await Factory.UpdateAsync(db => db.Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.CoAdmin), Ct));
+        Assert.Equal(PlexSsoAdmin.AdminOnly, await SaveAsync(admin, false));
+        Assert.True(await EnabledAsync());
+
+        using var client = await Factory.SignedInClientAsync(await Factory.AddUserAsync("plex-page-admin", GroupLevels.Admin));
+        using var page = await client.GetAsync(new Uri("/admin/sso/plex", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains("Plex single sign-on", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Saving_the_switch_keeps_properties_it_does_not_know()
+    {
+        await Factory.UpdateAsync(async db =>
+        {
+            await db.Settings.Where(s => s.Name == PlexSsoSettings.Section).ExecuteDeleteAsync(Ct);
+            db.Settings.Add(new SettingsSection { Name = PlexSsoSettings.Section, Json = """{"enabled":false,"futureOption":"kept"}""", Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        Assert.Null(await SaveAsync(await CallerAsync(await Factory.AddUserAsync("plex-keeper", GroupLevels.Admin)), true));
+
+        var json = await WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Settings.Where(x => x.Name == PlexSsoSettings.Section).Select(x => x.Json).SingleAsync(Ct));
+        Assert.Contains("\"futureOption\":\"kept\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"enabled\":true", json, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Deleting_a_user_removes_their_plex_token()
+    {
+        var user = await Factory.AddUserAsync("plex-deleted", GroupLevels.User);
+        var neighbour = await Factory.AddUserAsync("plex-neighbour", GroupLevels.User);
+        await StoreTokenAsync(user.Id);
+        await StoreTokenAsync(neighbour.Id);
+
+        await Factory.UpdateAsync(async db => await UserRules.DeleteAsync(db, (await db.Users.FindAsync([user.Id], Ct))!, Ct));
+
+        Assert.False(await HasTokenAsync(user.Id));
+        Assert.True(await HasTokenAsync(neighbour.Id));
+    }
+
+    [Fact]
+    public void Only_url_safe_tokens_are_accepted()
+    {
+        Assert.True(PlexTvClient.IsTokenShaped(Token));
+        Assert.False(PlexTvClient.IsTokenShaped("short"));
+        Assert.False(PlexTvClient.IsTokenShaped("has space-0123456789"));
+        Assert.False(PlexTvClient.IsTokenShaped("semi;colon-0123456789"));
+        Assert.False(PlexTvClient.IsTokenShaped(null));
+    }
+
+    private async Task EnableAsync(bool enabled) =>
+        await WithScopeAsync(async s =>
+        {
+            var store = s.GetRequiredService<SettingsStore>();
+            var settings = await store.GetAsync<PlexSsoSettings>(PlexSsoSettings.Section, Ct);
+            settings.Enabled = enabled;
+            await store.SaveAsync(PlexSsoSettings.Section, settings, Ct);
+            return true;
+        });
+
+    private Task<bool> EnabledAsync() =>
+        WithScopeAsync(async s => (await s.GetRequiredService<SettingsStore>().GetAsync<PlexSsoSettings>(PlexSsoSettings.Section, Ct)).Enabled);
+
+    private async Task StoreTokenAsync(int userId)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PlexSsoSettings.TokenSecretName(userId), Token, Ct);
+    }
+
+    private Task<bool> HasTokenAsync(int userId) =>
+        WithScopeAsync(s => s.GetRequiredService<SecretStore>().ExistsAsync(PlexSsoSettings.TokenSecretName(userId), Ct));
+
+    private async Task<T> WithScopeAsync<T>(Func<IServiceProvider, Task<T>> work)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        return await work(scope.ServiceProvider);
+    }
+
+    /// <summary>Loads the account page for its antiforgery token, then posts it to <paramref name="path"/>.</summary>
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, string path)
+    {
+        var page = await client.GetStringAsync(new Uri("/account/security", UriKind.Relative), Ct);
+        return await client.PostAsync(new Uri(path, UriKind.Relative), new FormUrlEncodedContent([AntiforgeryField(page)]), Ct);
+    }
+
+    private static KeyValuePair<string, string> AntiforgeryField(string html) =>
+        new("__RequestVerificationToken", WebUtility.HtmlDecode(AntiforgeryToken().Match(html).Groups[1].Value));
+
+    private static string AntiforgeryCookie(HttpResponseMessage response) =>
+        SigninFixture.SetCookies(response).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(".AspNetCore.Antiforgery.", StringComparison.Ordinal));
+
+    /// <summary>A new session for <paramref name="user"/>, as a <c>Cookie</c> header value.</summary>
+    private async Task<string> SessionCookieAsync(User user)
+    {
+        using var client = Factory.AnonymousClient();
+        using var response = await client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Ct);
+        return SigninFixture.SetCookies(response).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal));
+    }
+
+    /// <summary>A request with exactly these cookies, without the client's cookie jar.</summary>
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string cookies, KeyValuePair<string, string>? field = null)
+    {
+        using var client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
+        request.Headers.Add("Cookie", cookies);
+        if (field is { } form)
+        {
+            request.Content = new FormUrlEncodedContent([form]);
+        }
+
+        return await client.SendAsync(request, Ct);
+    }
+
+    private async Task<User> AddPasswordUserAsync(string username, string password)
+    {
+        User user = null!;
+        await Factory.UpdateAsync(async db =>
+        {
+            user = new User { Username = username, GroupId = GroupLevels.User, Created = DateTime.UtcNow };
+            user.PasswordHash = LocalPasswords.Hash(user, password);
+            db.Users.Add(user);
+            await db.SaveChangesAsync(Ct);
+        });
+        return user;
+    }
+
+    private async Task<Login> LoginAsync(string username)
+    {
+        var client = Factory.AnonymousClient();
+        var response = await SigninFixture.CompatLoginAsync(client, SigninFixture.NewIp(), ("username", username), ("password", "correct horse battery"));
+        return new Login(client, response);
+    }
+
+    private sealed record Login(HttpClient Client, HttpResponseMessage Response) : IDisposable
+    {
+        public void Dispose()
+        {
+            Response.Dispose();
+            Client.Dispose();
+        }
+    }
+
+    private async Task<CurrentUser> CallerAsync(User user)
+    {
+        var sessionId = Guid.NewGuid().ToString("N");
+        await Factory.UpdateAsync(async db =>
+        {
+            var now = DateTime.UtcNow;
+            db.Sessions.Add(new Session { Id = sessionId, UserId = user.Id, Created = now, LastSeen = now, Expires = now.AddHours(1) });
+            await db.SaveChangesAsync(Ct);
+        });
+        return new CurrentUser(user.Id, user.Username, user.GroupId, sessionId);
+    }
+
+    // The way AdminPage.ChangeAsync runs it: one write transaction, the caller re-read inside it.
+    private Task<AdminError?> SaveAsync(CurrentUser caller, bool enabled) =>
+        WithScopeAsync(async s =>
+        {
+            var db = s.GetRequiredService<HomePortDb>();
+            var time = s.GetRequiredService<TimeProvider>();
+            return await AdminWrite.RunAsync(db, async () =>
+                await AdminPage.ResolveCallerAsync(db, caller, time.GetUtcNow().UtcDateTime, Ct) is { } current
+                    ? await PlexSsoAdmin.SaveAsync(db, current, enabled, time, Ct)
+                    : AdminError.NotAuthorized,
+                Ct);
+        });
+
+    [GeneratedRegex("name=\"__RequestVerificationToken\" value=\"([^\"]+)\"")]
+    private static partial Regex AntiforgeryToken();
+}

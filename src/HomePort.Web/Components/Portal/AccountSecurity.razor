@@ -77,6 +77,8 @@
         <form method="post" @formname="totp-confirm" @onsubmit="ConfirmAsync" hidden></form>
     }
 
+    <PlexAccountSection />
+
     <h2>Sign out</h2>
     <form method="post" action="@SignOutEndpoints.SignOutPath" class="hp-signin-form" data-enhance="false">
         <AntiforgeryToken />
