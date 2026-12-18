@@ -126,14 +126,14 @@ Cases opt into these:
 
 | Id | Spec | What it allows |
 | --- | --- | --- |
-| `§9.1` ... `§9.10` | auth-and-sso.md §9 | One entry per deliberate security divergence. `§9.2` lets HomePort leave out `password` and `plex_token`; `§9.10` lets it mark `organizr_token_<uuid>` and `lockout` (not script-readable, §4.2) HttpOnly/Secure/SameSite where Organizr doesn't. The others relax nothing: the case asserts HomePort's documented behaviour itself. |
+| `§9.1` ... `§9.10` | auth-and-sso.md §9 | One entry per deliberate security divergence (§9.14 needs none; §9.15 and §9.16 are `speedtest-access` and `csrf-instead-of-form-key` below). `§9.2` lets HomePort leave out `password` and `plex_token`; `§9.10` lets it mark `organizr_token_<uuid>` and `lockout` (not script-readable, §4.2) HttpOnly/Secure/SameSite where Organizr doesn't. The others relax nothing: the case asserts HomePort's documented behaviour itself. |
 | `explicit-cookie-domain` | auth-and-sso.md §9.10, development.md (`CookieDomain`) | HomePort never derives the parent domain; without `HomePort__CookieDomain` its compat and SSO cookies are host-only, so their domain isn't compared. |
 | `status-host-details` | api/misc.md | HomePort may leave out `php`, `php_user`, `userConfigPath` and the PHP extension lists `dependenciesActive`/`dependenciesInactive`. |
 | `later-features` | features.md, import.md (The config API) | `/launch` may leave out `settings.homepage.refresh`/`order` keys and `plugins` keys of features HomePort doesn't have; `/plugins` may list only Bookmark and SpeedTest, and Bookmark's `api` (Organizr's settings form route, which HomePort doesn't have) isn't compared. Members both sides have still are. |
-| `csrf-instead-of-form-key` | api/index.md FK column, §E #30 | HomePort may answer 401 or 403; the body isn't compared then (even when Organizr also answers 401), cookies still are. |
+| `csrf-instead-of-form-key` | auth-and-sso.md §9.16, api/index.md FK column, §E #30 | HomePort checks the browser's origin headers instead of a form key and may answer 401 or 403; the body isn't compared then (even when Organizr also answers 401), cookies still are. |
 | `masked-config-secrets` | api/settings.md, §E #43 | HomePort returns `***Secure***` instead of ciphertext. |
 | `no-forward-auth-cookies` | compatibility.md §A.10, §E #23 | Forward auth sets no cookies, so it doesn't delete a stale `organizr_token_<uuid>`; the case asserts HomePort sends none. |
-| `speedtest-access` | api/plugins.md, Static test endpoints; §E #60 | Organizr serves the speed test files to anyone at `api/plugins/speedTest/misc/*.php`; HomePort's are at `/api/plugins/speedtest/*` and need the plugin on, a signed-in caller within `SPEEDTEST-Auth-include` and speedtest.js's `X-HomePort-Speedtest` header (`SpeedtestAccess.cs`). Relaxes nothing; case 60 asserts both. |
+| `speedtest-access` | auth-and-sso.md §9.15, api/plugins.md, Static test endpoints; §E #60 | Organizr serves the speed test files to anyone at `api/plugins/speedTest/misc/*.php`; HomePort's are at `/api/plugins/speedtest/*` and need the plugin on, a signed-in caller within `SPEEDTEST-Auth-include` and speedtest.js's `X-HomePort-Speedtest` header (`SpeedtestAccess.cs`). Relaxes nothing; case 60 asserts both. |
 
 Add a divergence to `KnownDivergences` (with its spec section) rather than relaxing a single case. Besides ignoring
 fields and cookies, a divergence can list JSON paths of objects where HomePort may have fewer members (`SubsetPaths`),
@@ -166,9 +166,10 @@ Last run: 2026-12-18, fork `2853c13` against HomePort `main` plus the fixes on `
 | 23 stale cookie | pass | `§9.1`, `no-forward-auth-cookies` |
 | 24 logout then gate | pass | `no-forward-auth-cookies` |
 | 25, 26 launch | pass | `status-host-details`, `§9.2`, `later-features` |
-| 27, 29, 31-36, 38-42, 44, 45 | pass | |
+| 27, 29, 31-36, 38, 39, 41, 42, 44, 45 | pass | |
+| 40 group with members | pass | none needed; HomePort also refuses deleting built-in groups 1-4 without members (§9.14), which no case covers |
 | 28 tab editor | pass | `§9.2` |
-| 30 POST without form key | pass | `csrf-instead-of-form-key` |
+| 30 POST without form key | pass | `csrf-instead-of-form-key` (§9.16) |
 | 37 self-promotion | pass | `§9.6` |
 | 43 masked password setting | pass | `masked-config-secrets` |
 | 46-49 OIDC, Jellyfin | skipped | needs a mock IdP, Jellyfin, Seerr and a browser |
@@ -179,7 +180,7 @@ Last run: 2026-12-18, fork `2853c13` against HomePort `main` plus the fixes on `
 | 57 bookmark colour | pass | |
 | 58 bookmarks while disabled | pass | |
 | 59 plugin list | pass | `later-features` |
-| 60 speed test download | pass | `speedtest-access` |
+| 60 speed test download | pass | `speedtest-access` (§9.15) |
 | 61 Jellyfin plugin status | skipped | needs a throwaway Jellyfin |
 | 62 cookie over HTTPS | pass | `§9.10` |
 | 63 `.co.uk` cookie domain | pass | `§9.10`, `explicit-cookie-domain`: HomePort stays host-only and only suggests `.example.co.uk` |
@@ -193,7 +194,7 @@ What the first run on `main` found (11 failures) and how each was settled:
 | 23 | HomePort | A stale `organizr_token_<uuid>` gives `X-Organizr-Email: guest@guest.com`, like `data.email` already did. |
 | 24 | HomePort, harness, divergence | Logout deletes `komga_token` only when the browser sent it (as Organizr does); the comparer no longer compares `SameSite` on deletions; `homeport_sso_noredirect` is a documented HomePort flag. |
 | 25, 26 | HomePort, divergence | `/launch` gained `categories[].count` and `tabs[].access_url`, Organizr's object shapes for `settings.sso.*` and `settings.homepage.{ombi,overseerr,jackett,prowlarr}`, `false` for empty URLs and a missing Referer, `[]` for no expiring secrets, and empty install details for non-admins. Keys of Later features stay out (`later-features`). |
-| 40 | HomePort | Deleting a built-in group that has members answers "still has users assigned" first, as Organizr does; HomePort's own rules (built-in groups 1-4, the default group) come after. |
+| 40 | HomePort | Deleting a built-in group that has members answers "still has users assigned" first, as Organizr does; HomePort's own rules (built-in groups 1-4, §9.14, and the default group) come after. |
 | 59 | HomePort, divergence | SpeedTest no longer sends `dbPrefix: null`; other plugins and Bookmark's settings route are `later-features`. |
 | 5, 63 | divergence | `§9.10` (lockout cookie), `explicit-cookie-domain`. |
 | 11 | harness | The case asked for exactly Organizr's claims; the spec lists the required ones and HomePort's `sid` is documented now. |

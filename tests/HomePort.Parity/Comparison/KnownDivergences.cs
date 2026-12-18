@@ -115,7 +115,7 @@ public static class KnownDivergences
     };
 
     public static Divergence CsrfInsteadOfFormKey { get; } = new(
-        "csrf-instead-of-form-key", "api/index.md, FK column; compatibility.md §E #30", "Without the API key, HomePort's own CSRF check answers 401 or 403.")
+        "csrf-instead-of-form-key", "auth-and-sso.md §9.16; api/index.md, FK column; compatibility.md §E #30", "Without the API key, HomePort's own CSRF check answers 401 or 403.")
     { HomePortStatuses = [401, 403] };
 
     public static Divergence MaskedConfigSecrets { get; } = new(
@@ -127,5 +127,5 @@ public static class KnownDivergences
     /// the server's bandwidth anonymously (Plugins/Speedtest/SpeedtestAccess.cs). Relaxes nothing; case 60 asserts it.
     /// </summary>
     public static Divergence SpeedtestAccess { get; } = new(
-        "speedtest-access", "api/plugins.md, Static test endpoints; compatibility.md §E #60", "The speed test endpoints need sign-in, the plugin and a client header.");
+        "speedtest-access", "auth-and-sso.md §9.15; api/plugins.md, Static test endpoints; compatibility.md §E #60", "The speed test endpoints need sign-in, the plugin and a client header.");
 }
