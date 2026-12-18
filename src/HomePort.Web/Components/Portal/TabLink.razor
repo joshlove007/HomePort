@@ -1,0 +1,33 @@
+@* One menu entry. Tabs shown inside the portal link to /tab/<name> so they work without JavaScript; portal.js
+   switches panes in place instead. *@
+<li>
+    @switch (Tab.Kind)
+    {
+        case TabKind.NewWindow:
+            <a class="hp-tablink" href="@Tab.Url" target="_blank" rel="noopener">
+                <TabIconView Icon="Tab.Icon" />
+                <span class="hp-tablink-name">@Tab.Name</span>
+                <span class="hp-visually-hidden">(opens in a new window)</span>
+            </a>
+            break;
+        case TabKind.AdminSettings:
+            <a class="hp-tablink" href="/admin">
+                <TabIconView Icon="Tab.Icon" />
+                <span class="hp-tablink-name">@Tab.Name</span>
+            </a>
+            break;
+        default:
+            <a class="hp-tablink" href="@Href(Tab.Name)" data-hp-tab="@Tab.Name">
+                <TabIconView Icon="Tab.Icon" />
+                <span class="hp-tablink-name">@Tab.Name</span>
+            </a>
+            break;
+    }
+</li>
+
+@code {
+    [Parameter, EditorRequired]
+    public MenuTab Tab { get; set; } = default!;
+
+    public static string Href(string name) => "/tab/" + Uri.EscapeDataString(name);
+}
