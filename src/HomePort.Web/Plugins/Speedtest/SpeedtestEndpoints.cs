@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Compat;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 
@@ -12,7 +13,8 @@ namespace HomePort.Web.Plugins.Speedtest;
 /// <summary>
 /// The server side of the in-browser speed test (docs/spec/plugins.md, "SpeedTest"): random bytes to download, a sink
 /// to upload into and ping, the caller's address, and the caller's results. All of it needs
-/// <see cref="SpeedtestAccess"/>.
+/// <see cref="SpeedtestAccess"/>; the bandwidth endpoints and the results POST also need speedtest.js's header, and the POST
+/// HomePort's own origin.
 /// </summary>
 internal static class SpeedtestEndpoints
 {
@@ -32,12 +34,17 @@ internal static class SpeedtestEndpoints
     public static void MapSpeedtestEndpoints(this IEndpointRouteBuilder app)
     {
         var speedtest = app.MapGroup(BasePath).RequireSpeedtestAccess();
-        speedtest.MapGet("/garbage", GarbageAsync);
+        speedtest.MapGet("/garbage", GarbageAsync).RequireSpeedtestClient();
         speedtest.MapMethods("/empty", [HttpMethods.Get, HttpMethods.Post], EmptyAsync)
+            .RequireSpeedtestClient()
             .WithMetadata(new RequestSizeLimitAttribute(MaxUploadBytes));
         speedtest.MapGet("/ip", Ip);
         speedtest.MapGet("/results", ResultsAsync);
         speedtest.MapPost("/results", SaveResultAsync)
+            .RequireSpeedtestClient()
+            .AddEndpointFilter((context, next) => CompatFormKey.IsSameOrigin(context.HttpContext.Request)
+                ? next(context)
+                : ValueTask.FromResult<object?>(Results.StatusCode(StatusCodes.Status403Forbidden)))
             .WithMetadata(new RequestSizeLimitAttribute(4096));
     }
 

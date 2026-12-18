@@ -47,8 +47,17 @@
       return new DOMException('Stopped', 'AbortError');
     }
 
-    async function checkedFetch(path, options) {
-      const response = await fetch(url(path), { cache: 'no-store', credentials: 'same-origin', ...options });
+    // Every request carries this header; the server refuses the bandwidth endpoints without it (another site's page
+    // can't add it without a CORS preflight, which HomePort never approves).
+    const CLIENT_HEADER = 'X-HomePort-Speedtest';
+
+    async function checkedFetch(path, options = {}) {
+      const response = await fetch(url(path), {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        ...options,
+        headers: { [CLIENT_HEADER]: '1', ...options.headers },
+      });
       if (!response.ok) {
         throw new Error(response.status === 401 ? 'Your session ended; sign in again.' : `The server answered ${response.status}.`);
       }
@@ -196,6 +205,7 @@
           };
           request.onerror = () => reject(new Error('The upload failed.'));
           request.open('POST', url('empty'));
+          request.setRequestHeader(CLIENT_HEADER, '1');
           request.send(data);
         };
         send();

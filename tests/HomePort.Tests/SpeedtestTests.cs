@@ -28,10 +28,16 @@ public sealed class SpeedtestTests : IClassFixture<HomePortFactory>
     private async Task<HttpClient> TesterAsync(int groupId = GroupLevels.CoAdmin)
     {
         await ConfigureAsync(_factory, enabled: true);
-        return await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("tester"), groupId));
+        return AsSpeedtestClient(await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("tester"), groupId)));
     }
 
     private static Uri Path(string path) => new(path, UriKind.Relative);
+
+    private static HttpClient AsSpeedtestClient(HttpClient client)
+    {
+        client.DefaultRequestHeaders.Add(SpeedtestAccess.ClientHeader, "1");
+        return client;
+    }
 
     private static void AssertNoCache(HttpResponseMessage response)
     {
@@ -137,9 +143,9 @@ public sealed class SpeedtestTests : IClassFixture<HomePortFactory>
     public async Task Endpoints_need_a_signed_in_caller_within_the_plugin_group(string path)
     {
         await ConfigureAsync(_factory, enabled: true, menuGroupId: GroupLevels.PowerUser);
-        using var guest = _factory.AnonymousClient();
-        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("user"), GroupLevels.User));
-        using var power = await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("power"), GroupLevels.PowerUser));
+        using var guest = AsSpeedtestClient(_factory.AnonymousClient());
+        using var user = AsSpeedtestClient(await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("user"), GroupLevels.User)));
+        using var power = AsSpeedtestClient(await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("power"), GroupLevels.PowerUser)));
 
         using var asGuest = await guest.GetAsync(Path(Api + path), Ct);
         using var asUser = await user.GetAsync(Path(Api + path), Ct);
@@ -150,11 +156,65 @@ public sealed class SpeedtestTests : IClassFixture<HomePortFactory>
         Assert.Equal(HttpStatusCode.OK, asPower.StatusCode);
     }
 
+    [Theory]
+    [InlineData("GET", "/garbage?ckSize=1", HttpStatusCode.OK)]
+    [InlineData("GET", "/empty", HttpStatusCode.OK)]
+    [InlineData("POST", "/empty", HttpStatusCode.OK)]
+    [InlineData("POST", "/results", HttpStatusCode.Created)]
+    public async Task Bandwidth_endpoints_need_the_speedtest_header(string method, string path, HttpStatusCode allowed)
+    {
+        using var client = await TesterAsync();
+        client.DefaultRequestHeaders.Remove(SpeedtestAccess.ClientHeader);
+        HttpRequestMessage Request() => new(new HttpMethod(method), Path(Api + path))
+        {
+            Content = method == "POST" ? JsonContent.Create(new { downloadMbps = 1, uploadMbps = 1, pingMs = 1, jitterMs = 1 }) : null,
+        };
+
+        using (var request = Request())
+        using (var response = await client.SendAsync(request, Ct))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        }
+
+        using (var request = Request())
+        {
+            request.Headers.Add(SpeedtestAccess.ClientHeader, "1");
+            using var response = await client.SendAsync(request, Ct);
+            Assert.Equal(allowed, response.StatusCode);
+        }
+    }
+
+    [Theory]
+    [InlineData("https://elsewhere.example", null)]
+    [InlineData(null, "cross-site")]
+    [InlineData(null, "same-site")]
+    public async Task Results_from_another_origin_are_refused(string? origin, string? fetchSite)
+    {
+        using var client = await TesterAsync();
+        using var request = new HttpRequestMessage(HttpMethod.Post, Path($"{Api}/results"))
+        {
+            Content = JsonContent.Create(new { downloadMbps = 1, uploadMbps = 1, pingMs = 1, jitterMs = 1 }),
+        };
+        if (origin is not null)
+        {
+            request.Headers.Add("Origin", origin);
+        }
+
+        if (fetchSite is not null)
+        {
+            request.Headers.Add("Sec-Fetch-Site", fetchSite);
+        }
+
+        using var response = await client.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
     [Fact]
     public async Task Everything_is_404_while_the_plugin_is_off()
     {
         using var factory = new HomePortFactory();
-        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync("off-admin", GroupLevels.Admin));
+        using var admin = AsSpeedtestClient(await factory.SignedInClientAsync(await factory.AddUserAsync("off-admin", GroupLevels.Admin)));
 
         foreach (var path in new[] { $"{Api}/garbage", $"{Api}/empty", $"{Api}/ip", $"{Api}/results", SpeedtestPageRoute })
         {
@@ -198,7 +258,7 @@ public sealed class SpeedtestTests : IClassFixture<HomePortFactory>
     {
         var user = await _factory.AddUserAsync(CompatCalls.Unique("saver"), GroupLevels.Admin);
         await ConfigureAsync(_factory, enabled: true);
-        using var client = await _factory.SignedInClientAsync(user);
+        using var client = AsSpeedtestClient(await _factory.SignedInClientAsync(user));
         using var request = new HttpRequestMessage(HttpMethod.Post, Path($"{Api}/results"))
         {
             Content = JsonContent.Create(new { downloadMbps = 941.256, uploadMbps = 512.5, pingMs = 1.234, jitterMs = 0.5 }),
@@ -248,7 +308,7 @@ public sealed class SpeedtestTests : IClassFixture<HomePortFactory>
             await db.SaveChangesAsync(Ct);
         });
         await ConfigureAsync(_factory, enabled: true);
-        using var client = await _factory.SignedInClientAsync(user);
+        using var client = AsSpeedtestClient(await _factory.SignedInClientAsync(user));
 
         using var response = await client.PostAsJsonAsync(Path($"{Api}/results"), new { downloadMbps = 999, uploadMbps = 1, pingMs = 1, jitterMs = 1 }, Ct);
         var kept = await _factory.QueryAsync(db => db.SpeedtestResults.Where(r => r.UserId == user.Id).Select(r => r.DownloadMbps).ToListAsync(Ct));

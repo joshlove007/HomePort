@@ -18,6 +18,9 @@ public enum SpeedtestAccessResult
 /// </summary>
 internal static class SpeedtestAccess
 {
+    /// <summary>The header speedtest.js sends with every request; see <see cref="RequireSpeedtestClient{TBuilder}"/>.</summary>
+    public const string ClientHeader = "X-HomePort-Speedtest";
+
     public static async Task<SpeedtestAccessResult> CheckAsync(HttpContext http)
     {
         var settings = await http.RequestServices.GetRequiredService<SettingsStore>()
@@ -41,4 +44,16 @@ internal static class SpeedtestAccess
             SpeedtestAccessResult.SignInRequired => Results.Unauthorized(),
             _ => Results.StatusCode(StatusCodes.Status403Forbidden),
         });
+
+    /// <summary>
+    /// 400 unless the request carries <c>X-HomePort-Speedtest: 1</c>. A page on another site can't add a custom header
+    /// to a credentialed request without a CORS preflight, which HomePort never approves, so it can't make a visitor's
+    /// browser (signed in through a SameSite=None cookie) download or upload through these endpoints.
+    /// </summary>
+    public static TBuilder RequireSpeedtestClient<TBuilder>(this TBuilder builder)
+        where TBuilder : IEndpointConventionBuilder =>
+        builder.AddEndpointFilter((context, next) =>
+            context.HttpContext.Request.Headers[ClientHeader] == "1"
+                ? next(context)
+                : ValueTask.FromResult<object?>(Results.BadRequest()));
 }
