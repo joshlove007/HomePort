@@ -167,6 +167,48 @@ public sealed class CronExpressionTests
         Assert.Equal(At(2027, 10, 31, 1, 0), quarterly.Next(At(2027, 10, 31, 0, 50), zone));
     }
 
+    [Fact]
+    public void Every_pass_of_a_two_hour_rollback_runs_once()
+    {
+        // Like Antarctica/Troll: +02 in summer, +00 in winter. On 2027-10-31 at 01:00 UTC the clock goes back from 03:00
+        // to 01:00, so 01:00 to 03:00 local happens twice: at 23:00 to 01:00 UTC, then at 01:00 to 03:00 UTC.
+        var zone = TwoHourZone();
+        Assert.True(CronExpression.TryParse("30 1 * * *", out var early));
+        Assert.True(CronExpression.TryParse("30 2 * * *", out var late));
+        Assert.True(CronExpression.TryParse("15 1,2 * * *", out var both));
+
+        Assert.Equal(At(2027, 10, 30, 23, 30), early.Next(At(2027, 10, 30, 22, 0), zone));
+        Assert.Equal(At(2027, 10, 31, 1, 30), early.Next(At(2027, 10, 30, 23, 30), zone));
+        Assert.Equal(At(2027, 11, 1, 1, 30), early.Next(At(2027, 10, 31, 1, 30), zone));
+
+        Assert.Equal(At(2027, 10, 31, 0, 30), late.Next(At(2027, 10, 30, 23, 0), zone));
+        Assert.Equal(At(2027, 10, 31, 2, 30), late.Next(At(2027, 10, 31, 0, 30), zone));
+        Assert.Equal(At(2027, 11, 1, 2, 30), late.Next(At(2027, 10, 31, 2, 30), zone));
+
+        var runs = new List<DateTimeOffset>();
+        for (var time = At(2027, 10, 30, 22, 0); runs.Count < 5;)
+        {
+            time = both.Next(time, zone)!.Value;
+            runs.Add(time);
+        }
+
+        Assert.Equal([At(2027, 10, 30, 23, 15), At(2027, 10, 31, 0, 15), At(2027, 10, 31, 1, 15), At(2027, 10, 31, 2, 15), At(2027, 11, 1, 1, 15)], runs);
+
+        // In spring 01:00 to 03:00 local is skipped (2027-03-28 at 01:00 UTC): the next 02:30 is the day after.
+        Assert.Equal(At(2027, 3, 29, 0, 30), late.Next(At(2027, 3, 27, 3, 0), zone));
+    }
+
+    private static TimeZoneInfo TwoHourZone()
+    {
+        var rule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(
+            DateTime.MinValue.Date,
+            DateTime.MaxValue.Date,
+            TimeSpan.FromHours(2),
+            TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 1, 0, 0, DateTimeKind.Unspecified), 3, 5, DayOfWeek.Sunday),
+            TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 3, 0, 0, DateTimeKind.Unspecified), 10, 5, DayOfWeek.Sunday));
+        return TimeZoneInfo.CreateCustomTimeZone("Test Troll", TimeSpan.Zero, "Test Troll", "Test", "Test summer", [rule]);
+    }
+
     private static TimeZoneInfo DaylightSavingZone()
     {
         var rule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(
