@@ -94,4 +94,26 @@ public sealed class SecretStoreTests : IClassFixture<HomePortFactory>
         Assert.Null(await secrets.ResolveAsync("plex.file-test", SecretStore.FileReferencePrefix + Path.Combine(folder.Path, "missing"), cancel));
         Assert.Null(await secrets.ResolveAsync("plex.file-test", "file:relative/path", cancel));
     }
+
+    [Fact]
+    public async Task A_file_reference_homeport_cant_read_counts_as_missing_and_logs_only_name_and_path()
+    {
+        using var folder = new TempDirectory();
+        var file = Path.Combine(folder.Path, "entra_secret");
+        await File.WriteAllTextAsync(file, "content-that-must-not-be-logged", TestContext.Current.CancellationToken);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
+
+        string? value;
+        // Held open exclusively, so reading it fails the way a root-only Docker secret does for a non-root process.
+        await using (new FileStream(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            value = await secrets.ResolveAsync("oidc.unreadable-test.clientSecret", SecretStore.FileReferencePrefix + file, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Null(value);
+        var warning = Assert.Single(_factory.Logs.Entries, e => e.Message.Contains("oidc.unreadable-test.clientSecret", StringComparison.Ordinal));
+        Assert.Contains(file, warning.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("content-that-must-not-be-logged", warning.Message, StringComparison.Ordinal);
+    }
 }

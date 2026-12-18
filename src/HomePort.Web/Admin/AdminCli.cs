@@ -16,6 +16,9 @@ internal static class AdminCli
         Usage: dotnet HomePort.Web.dll admin <command>
 
           list-admins                        The Admin and Co-Admin accounts and how each can sign in
+          create-admin <user> [--email <email>]
+                                             Create a local Admin account (for a fresh install); the password
+                                             is read from standard input
           set-password <user>                Set the account's HomePort password, read from standard input
           reset-2fa <user>                   Turn off the account's two-factor sign-in
           link-ldap <user>                   Make it a directory account, linked to the configured directory

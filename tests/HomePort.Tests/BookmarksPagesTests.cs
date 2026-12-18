@@ -58,7 +58,7 @@ public sealed class BookmarksPagesTests : IDisposable
         await SaveSettingsAsync(new { pluginEnabled = true, header = "Links", headerToggle = false });
         await AssertErrorAsync(guest, path, HttpStatusCode.Unauthorized, HomePort.Web.Homepage.HomepageGate.NotApprovedMessage);
 
-        using (var response = await user.GetAsync(path, Cancel))
+        using (var response = await user.GetHomepageDataAsync(path, Cancel))
         {
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             var data = JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel));
@@ -144,7 +144,7 @@ public sealed class BookmarksPagesTests : IDisposable
 
     private static async Task AssertErrorAsync(HttpClient client, Uri path, HttpStatusCode status, string message)
     {
-        using var response = await client.GetAsync(path, Cancel);
+        using var response = await client.GetHomepageDataAsync(path, Cancel);
         Assert.Equal(status, response.StatusCode);
         Assert.Equal(message, JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel)).GetProperty("error").GetString());
     }
