@@ -1,0 +1,114 @@
+@attribute [HomepageWidget(Type, "Plex", Order = 8, RefreshSeconds = 60, RefreshSetting = "streamRefreshMs", EnabledKey = "homepagePlexEnabled",
+    SettingsPage = SettingsPagePath, Description = "Now playing, recently added and playlists from a Plex Media Server.")]
+@inherits HomepageWidgetComponent
+@inject SettingsStore Settings
+
+@* The card loads now playing (/homepage/data/plex) on the stream refresh interval; recently added and playlists are
+   regions with their own data-hp-src, so each refreshes on its own. Only the blocks the caller may see are rendered. *@
+<link rel="stylesheet" href="@Assets["css/widgets/plex.css"]" />
+<div class="hp-widget-wide hp-plex">
+    <h2 class="hp-widget-title">Plex</h2>
+
+    @if (_streams)
+    {
+        <section class="hp-plex-block" aria-label="Now playing">
+            <h3 class="hp-plex-heading">Now playing</h3>
+            <p class="hp-muted" data-hp-hide="items" hidden>Nothing is playing right now.</p>
+            <div class="hp-plex-streams" data-hp-list="items">
+                <template>
+                    <a class="hp-plex-stream" target="_blank" rel="noopener noreferrer" data-hp-attr="href:address; title:nowPlayingTitle; data-state:state">
+                        <img class="hp-plex-backdrop" alt="" loading="lazy" decoding="async" data-hp-attr="src:nowPlayingImageURL" />
+                        <span class="hp-plex-stream-body">
+                            <span class="hp-plex-stream-title" data-hp-text="nowPlayingTitle"></span>
+                            <span class="hp-plex-stream-sub" data-hp-text="nowPlayingBottom"></span>
+                            <span class="hp-plex-stream-meta">
+                                <span class="hp-plex-state" aria-hidden="true"></span>
+                                <span data-hp-text="userStream.stream"></span>
+                                <span data-hp-text="userStream.videoResolution"></span>
+                                <span data-hp-text="userStream.product"></span>
+                                <span class="hp-plex-user" data-hp-text="user"></span>
+                            </span>
+                            <span class="hp-bar hp-plex-progress"><span data-hp-percent="watched"></span></span>
+                        </span>
+                    </a>
+                </template>
+            </div>
+        </section>
+    }
+
+    @if (_recent)
+    {
+        <section class="hp-plex-block" aria-label="Recently added" data-hp-src="@PlexEndpoints.RecentPath" data-hp-interval="@_recentMs" data-hp-state="loading">
+            <h3 class="hp-plex-heading">Recently added</h3>
+            <p class="hp-widget-error" data-hp-error role="status" hidden></p>
+            <p class="hp-muted" data-hp-show="empty" hidden>Nothing new yet.</p>
+            @foreach (var (path, label) in RecentShelves)
+            {
+                <div class="hp-plex-shelf" data-hp-show="@path" hidden>
+                    <h4 class="hp-plex-subheading">@label</h4>
+                    <div class="hp-plex-row" data-hp-list="@path">
+                        <template>
+                            <a class="hp-plex-poster" target="_blank" rel="noopener noreferrer" data-hp-attr="href:address; title:title">
+                                <img alt="" loading="lazy" decoding="async" data-hp-attr="src:imageURL" />
+                                <span class="hp-plex-poster-title" data-hp-text="title"></span>
+                                <span class="hp-plex-poster-sub" data-hp-text="secondaryTitle"></span>
+                            </a>
+                        </template>
+                    </div>
+                </div>
+            }
+        </section>
+    }
+
+    @if (_playlists)
+    {
+        <section class="hp-plex-block" aria-label="Playlists" data-hp-src="@PlexEndpoints.PlaylistsPath" data-hp-interval="0" data-hp-state="loading">
+            <h3 class="hp-plex-heading">Playlists</h3>
+            <p class="hp-widget-error" data-hp-error role="status" hidden></p>
+            <p class="hp-muted" data-hp-show="empty" hidden>No playlists.</p>
+            <div data-hp-list="playlists">
+                <template>
+                    <div class="hp-plex-shelf">
+                        <h4 class="hp-plex-subheading" data-hp-text="title"></h4>
+                        <div class="hp-plex-row" data-hp-list="items">
+                            <template>
+                                <a class="hp-plex-poster" target="_blank" rel="noopener noreferrer" data-hp-attr="href:address; title:title">
+                                    <img alt="" loading="lazy" decoding="async" data-hp-attr="src:imageURL" />
+                                    <span class="hp-plex-poster-title" data-hp-text="title"></span>
+                                    <span class="hp-plex-poster-sub" data-hp-text="secondaryTitle"></span>
+                                </a>
+                            </template>
+                        </div>
+                    </div>
+                </template>
+            </div>
+        </section>
+    }
+
+    @if (!_streams && !_recent && !_playlists)
+    {
+        <p class="hp-muted">Nothing from Plex is shared with you here.</p>
+    }
+</div>
+
+@code {
+    private static readonly (string Path, string Label)[] RecentShelves = [("movies", "Movies"), ("tv", "TV"), ("music", "Music")];
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private bool _streams;
+    private bool _recent;
+    private bool _playlists;
+    private int _recentMs;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var settings = await Settings.GetAsync<HomePort.Integrations.Plex.PlexSettings>(HomePort.Integrations.Plex.PlexSettings.Section, HttpContext.RequestAborted);
+        var groupId = CurrentUser.From(HttpContext).GroupId;
+        _streams = PlexAccess.Allows(settings, PlexBlock.Streams, groupId);
+        _recent = PlexAccess.Allows(settings, PlexBlock.Recent, groupId);
+        _playlists = PlexAccess.Allows(settings, PlexBlock.Playlists, groupId);
+        _recentMs = settings.RecentRefreshMs <= 0 ? 0 : Math.Max(settings.RecentRefreshMs, HomepageCards.MinRefreshMs);
+    }
+}

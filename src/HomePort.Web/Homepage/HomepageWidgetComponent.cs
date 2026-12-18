@@ -29,9 +29,30 @@ public abstract class HomepageWidgetComponent : ComponentBase
 
     /// <summary>
     /// Artwork for <c>/api/v2/homepage/image?source=&lt;type&gt;</c>: the image's bytes, or null for the placeholder.
-    /// The image proxy checks the gate, caches the result and only passes on real images.
+    /// The image proxy checks the gate, caches the result and only passes on real images. When the app is down (null or
+    /// an exception) an expired cached copy is served instead; throw <see cref="HomepageImageRefusedException"/> to say
+    /// "this caller may not have this image" instead: the placeholder is served and the cached copy deleted.
     /// </summary>
     public virtual Task<byte[]?> LoadImageAsync(HomepageImageRequest request, HomepageWidgetContext context) => Task.FromResult<byte[]?>(null);
+
+    /// <summary>
+    /// Called before a cached image is served (fresh, or as the fallback when the app is down), for widgets whose
+    /// access rules depend on more than the gate (Plex's library exclusions, for example). False serves the placeholder
+    /// and deletes the cached copy; an exception serves the placeholder. Requests from another site never call it:
+    /// a widget that overrides it gets the placeholder there, so those requests never make HomePort call the app.
+    /// </summary>
+    public virtual Task<bool> CanServeCachedImageAsync(HomepageImageRequest request, HomepageWidgetContext context) => Task.FromResult(true);
+
+    /// <summary>
+    /// Which app an image request is for, as far as the image cache goes: the same <c>img</c> from another server is
+    /// another image (Plex paths like <c>/library/metadata/1/thumb</c> repeat across servers). Part of the cache file's
+    /// name, so changing the app's URL or identity never serves the old app's artwork. Null when <c>img</c> alone says.
+    /// </summary>
+    public virtual Task<string?> ImageCacheScopeAsync(HomepageWidgetContext context) => Task.FromResult<string?>(null);
+
+    /// <summary>True when this widget overrides <see cref="CanServeCachedImageAsync"/>.</summary>
+    internal bool ChecksCachedImages =>
+        GetType().GetMethod(nameof(CanServeCachedImageAsync), [typeof(HomepageImageRequest), typeof(HomepageWidgetContext)])?.DeclaringType != typeof(HomepageWidgetComponent);
 
     /// <summary>Registers the widget's services, for example <c>builder.Services.AddIntegrationClient("plex")</c>.</summary>
     public virtual void AddServices(WebApplicationBuilder builder)
@@ -54,6 +75,28 @@ public sealed record HomepageCard(int ItemId, string Type, string Title, string 
 
 /// <summary>What <c>/api/v2/homepage/image</c> asked for. <see cref="Image"/> is the app's own reference (a Plex path, an item id).</summary>
 public sealed record HomepageImageRequest(string Image, int Height, int Width, string? ImageType);
+
+/// <summary>
+/// Thrown by <see cref="HomepageWidgetComponent.LoadImageAsync"/> when the caller may not have the image (it belongs to
+/// something the widget hides). Unlike a failure, it's final: the placeholder, never a cached copy, which is deleted.
+/// </summary>
+public sealed class HomepageImageRefusedException : Exception
+{
+    public HomepageImageRefusedException()
+        : base("This image isn't available to the caller.")
+    {
+    }
+
+    public HomepageImageRefusedException(string message)
+        : base(message)
+    {
+    }
+
+    public HomepageImageRefusedException(string message, Exception innerException)
+        : base(message, innerException)
+    {
+    }
+}
 
 /// <summary>The request a widget hook runs for, after the gate passed.</summary>
 public sealed class HomepageWidgetContext
