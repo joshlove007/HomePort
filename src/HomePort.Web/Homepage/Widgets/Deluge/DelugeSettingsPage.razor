@@ -1,0 +1,10 @@
+@page "/admin/homepage/deluge"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Deluge", Group = "Homepage", Order = 53)]
+@using HomePort.Web.Homepage.Widgets.Downloaders
+
+<PageTitle>Deluge · Homepage · Admin · HomePort</PageTitle>
+
+<DownloaderSettingsForm App="DelugeWidget.App" />

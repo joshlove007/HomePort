@@ -1,0 +1,6 @@
+@attribute [HomepageWidget(TypeId, "Deluge", Order = 5, RefreshSeconds = 60, SettingsPage = "/admin/homepage/deluge",
+    Description = "Transfer speeds and the torrent queue from Deluge.")]
+@using HomePort.Web.Homepage.Widgets.Downloaders
+@inherits DownloaderWidget
+
+<DownloaderCard Title="Deluge" />

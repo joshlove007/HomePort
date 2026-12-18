@@ -1,0 +1,6 @@
+@attribute [HomepageWidget(TypeId, "SABnzbd", Order = 7, RefreshSeconds = 60, SettingsPage = "/admin/homepage/sabnzbd",
+    Script = "js/widgets/downloaders.js", Description = "The SABnzbd queue and latest finished jobs; Co-Admins can pause and resume it.")]
+@using HomePort.Web.Homepage.Widgets.Downloaders
+@inherits DownloaderWidget
+
+<DownloaderCard Title="SABnzbd" HasHistory="true" CanPause="true" />

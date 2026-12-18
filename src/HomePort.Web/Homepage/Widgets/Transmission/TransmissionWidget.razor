@@ -1,0 +1,6 @@
+@attribute [HomepageWidget(TypeId, "Transmission", Order = 3, RefreshSeconds = 60, SettingsPage = "/admin/homepage/transmission",
+    Description = "Transfer speeds and the torrent queue from Transmission.")]
+@using HomePort.Web.Homepage.Widgets.Downloaders
+@inherits DownloaderWidget
+
+<DownloaderCard Title="Transmission" />
