@@ -609,6 +609,27 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
         Assert.False(PlexTvClient.IsTokenShaped("has space-0123456789"));
         Assert.False(PlexTvClient.IsTokenShaped("semi;colon-0123456789"));
         Assert.False(PlexTvClient.IsTokenShaped(null));
+        Assert.False(PlexTvClient.IsTokenShaped(Token + "\n"));
+    }
+
+    [Fact]
+    public async Task A_pin_code_or_token_with_a_trailing_newline_is_refused()
+    {
+        var answer = """{"id":7,"code":"abc123\n"}""";
+        using var client = new HttpClient(new StubHandler(() => answer));
+        PlexTvClient.Configure(client);
+        var plex = new PlexTvClient(client);
+
+        await Assert.ThrowsAsync<PlexTvException>(() => plex.CreatePinAsync("client-id", Ct));
+
+        answer = $$"""{"id":7,"code":"abc123","authToken":"{{Token}}\n"}""";
+        await Assert.ThrowsAsync<PlexTvException>(() => plex.CheckPinAsync("client-id", new PlexPin(7, "abc123"), Ct));
+    }
+
+    private sealed class StubHandler(Func<string> json) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json(), System.Text.Encoding.UTF8, "application/json") });
     }
 
     private async Task EnableAsync(bool enabled) =>

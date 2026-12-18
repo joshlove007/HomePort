@@ -149,9 +149,9 @@ public sealed partial class PlexTvClient(HttpClient http)
         [property: JsonPropertyName("code")] string? Code,
         [property: JsonPropertyName("authToken")] string? AuthToken);
 
-    [GeneratedRegex("^[A-Za-z0-9]{1,64}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9]{1,64}\z")]
     private static partial Regex PinCodeShape();
 
-    [GeneratedRegex("^[A-Za-z0-9_.~-]{8,200}$")]
+    [GeneratedRegex(@"^[A-Za-z0-9_.~-]{8,200}\z")]
     private static partial Regex TokenShape();
 }
