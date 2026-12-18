@@ -74,6 +74,7 @@ internal static class SessionConsole
 
         var stamp = User.NewSecurityStamp();
         await db.Users.Where(u => u.Id == userId).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, stamp), cancellationToken);
+        db.AccessChanged();
         return ToRow(session, null);
     }
 

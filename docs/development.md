@@ -106,6 +106,9 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
 - Code that changes a user's password, locks or disables the account, or changes two-factor sign-in calls
   `user.RotateSecurityStamp()` (`UserRules.RevokeSessionsAsync` does it for "sign out everywhere"). A pending
   two-factor challenge is void once the stamp changed.
+- Forward auth keeps sessions in memory for a few seconds and drops them whenever `AccessGeneration` changes. Saving
+  changed or deleted users and sessions through `SaveChanges` changes it on its own; code that changes them with
+  `ExecuteUpdate`/`ExecuteDelete` (revoking sessions, for example) calls `db.AccessChanged()` afterwards.
 - People see and end their own sessions at `/account/sessions`; admins and co-admins see anyone's from the users page
   (`Users/Sessions/`). Session ids never reach the browser: pages name a session by `SessionConsole.Handle(id)` and
   only match it against the owner's own sessions.
@@ -166,6 +169,11 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   behind it (visibility, URL variables, icon references) live in `Tabs/`. `wwwroot/js/portal.js` switches panes
   without reloading iframes and stores the light/dark choice in the `homeport_theme` cookie. Tab icons are image URLs,
   uploads in `<DataPath>/images/tabs` (served at `/images/tabs/<file>`) or dashboard-icons names such as `plex`.
+- Profile pictures (`Users/Avatars/`) are files in `<DataPath>/images/avatars`, served at `/images/avatars/<file>` to
+  signed-in users; `users.Image` reads `images/avatars/<file>?v=<version>`. A signed-in hook copies them from the
+  directory, Microsoft Graph or the OIDC `picture` claim (HTTPS only, 5 MiB, sniffed, no loopback/link-local, private
+  addresses only on the provider's own host). People upload their own on `/account/picture` (those files start with
+  `upload-`, which is how sync tells them apart); admins set the rules on `/admin/avatars`.
 
 ### Organizr-compatible routes
 

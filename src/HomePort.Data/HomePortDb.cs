@@ -35,6 +35,23 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<SpeedtestResult> SpeedtestResults => Set<SpeedtestResult>();
 
+    /// <summary>
+    /// Call after changing users or sessions with <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> in a way that can end or
+    /// narrow access (revoking sessions, for example), so caches of access decisions drop what they read. Tracked changes
+    /// through <c>SaveChanges</c> are noticed on their own. See <see cref="AccessGeneration"/>.
+    /// </summary>
+    public void AccessChanged()
+    {
+        AccessGeneration.Bump();
+        AccessChangePending |= Database.CurrentTransaction is not null;
+    }
+
+    /// <summary>An access change waits for its save or transaction commit to bump <see cref="AccessGeneration"/>.</summary>
+    internal bool AccessChangePending { get; set; }
+
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) =>
+        optionsBuilder.AddInterceptors(AccessGeneration.Interceptor.Instance);
+
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
         // SQLite has no time zone, so values come back as Unspecified; mark them UTC again on the way out.
