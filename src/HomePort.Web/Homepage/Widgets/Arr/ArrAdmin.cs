@@ -72,7 +72,7 @@ internal static class ArrAdmin
             var section = await settings.GetAsync<Dictionary<string, JsonNode?>>(app.Section, cancellationToken);
             if (isAdmin)
             {
-                section["url"] = string.Join(',', ArrSettings.SplitList(form.Url));
+                section["url"] = string.Join(',', ArrSettings.Positions(form.Url));
                 section["disableCertCheck"] = form.DisableCertCheck;
                 section["useCustomCertificate"] = form.UseCustomCertificate;
             }
@@ -99,7 +99,7 @@ internal static class ArrAdmin
             var keyChanged = isAdmin && !KeepsToken(form.Token);
             if (keyChanged)
             {
-                await secrets.ApplyAsync(app.TokenSecret, string.Join(',', ArrSettings.SplitList(form.Token)), cancellationToken);
+                await secrets.ApplyAsync(app.TokenSecret, string.Join(',', ArrSettings.Positions(form.Token)), cancellationToken);
             }
 
             AdminAudit.Add(db, caller, time, "homepage.update", keyChanged ? $"{app.Name} settings and API key" : $"{app.Name} settings");
@@ -126,7 +126,7 @@ internal static class ArrAdmin
         {
             return (false, invalid.Message);
         }
-        if (ArrSettings.SplitList(form.Url).Count == 0)
+        if (!ArrSettings.HasAny(form.Url))
         {
             return (false, $"Enter the {app.Name} URL first.");
         }
@@ -150,7 +150,7 @@ internal static class ArrAdmin
             token = stored;
         }
 
-        if (ArrSettings.SplitList(token).Count == 0)
+        if (!ArrSettings.HasAny(token))
         {
             return (false, "Enter the API key.");
         }
@@ -167,6 +167,7 @@ internal static class ArrAdmin
         return (false, failed.Outcome switch
         {
             ArrOutcome.Rejected => $"{which} didn't accept the API key.",
+            ArrOutcome.NotConfigured => $"{which} has no API key. Give one key per URL, in the same order.",
             ArrOutcome.BadAnswer => $"{which} answered, but not as {app.Name}'s API does. Check the URL (include any URL base).",
             _ => $"{which} couldn't be reached. Check the URL and the certificate options.",
         });
@@ -175,8 +176,8 @@ internal static class ArrAdmin
     /// <summary>The URLs and API keys: what only admins change.</summary>
     internal static AdminError? ValidateConnection(ArrApp app, ArrForm form)
     {
-        var urls = ArrSettings.SplitList(form.Url);
-        if ((form.Url?.Length ?? 0) > MaxUrlLength || urls.Any(url => !IntegrationServer.TryNormalize(url, out _)))
+        var urls = ArrSettings.Positions(form.Url);
+        if ((form.Url?.Length ?? 0) > MaxUrlLength || urls.Any(url => url.Length > 0 && !IntegrationServer.TryNormalize(url, out _)))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Each {app.Name} URL must be an http or https address.");
         }
@@ -188,13 +189,14 @@ internal static class ArrAdmin
 
         if (!KeepsToken(form.Token))
         {
-            var tokens = ArrSettings.SplitList(form.Token);
-            if ((form.Token?.Length ?? 0) > MaxTokenLength || tokens.Any(token => !ArrClient.IsUsableKey(token)))
+            // The keys pair with the URLs by position, so an empty place (",secondKey") is kept, not closed up.
+            var tokens = ArrSettings.Positions(form.Token);
+            if ((form.Token?.Length ?? 0) > MaxTokenLength || tokens.Any(token => token.Length > 0 && !ArrClient.IsUsableKey(token)))
             {
                 return AdminError.Invalid("API key");
             }
 
-            if (tokens.Count > 0 && tokens.Count != urls.Count)
+            if (ArrSettings.HasAny(form.Token) && tokens.Count != urls.Count)
             {
                 return new AdminError(StatusCodes.Status422UnprocessableEntity, "Give one API key per URL, in the same order, separated by commas.");
             }
@@ -210,11 +212,14 @@ internal static class ArrAdmin
 
     internal static bool KeepsToken(string? token) => token is null || token == SecretStore.Masked;
 
-    /// <summary>The same servers (normalized URLs, in order) and a certificate check at least as strict: where the stored key may go.</summary>
+    /// <summary>
+    /// The same servers (normalized URLs, place by place, empty places included, as keys pair with them) and a
+    /// certificate check at least as strict: where the stored key may go.
+    /// </summary>
     internal static bool MayKeepToken(ArrSettings saved, ArrForm next) =>
         Addresses(saved.Url).SequenceEqual(Addresses(next.Url), StringComparer.Ordinal) &&
         !CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (next.DisableCertCheck, next.UseCustomCertificate));
 
     private static IEnumerable<string> Addresses(string? urls) =>
-        ArrSettings.SplitList(urls).Select(url => IntegrationServer.TryNormalize(url, out var uri) ? uri.AbsoluteUri : url);
+        ArrSettings.Positions(urls).Select(url => url.Length > 0 && IntegrationServer.TryNormalize(url, out var uri) ? uri.AbsoluteUri : url);
 }

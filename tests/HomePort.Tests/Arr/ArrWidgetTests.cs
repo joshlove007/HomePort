@@ -256,7 +256,7 @@ public sealed class ArrWidgetTests : IDisposable
         Assert.Equal(("sonarr-0-1", "downloading", 1_000_000_000L, 250_000_000L, "02:03:04"),
             (first.GetProperty("id").GetString(), first.GetProperty("status").GetString(), first.GetProperty("size").GetInt64(),
              first.GetProperty("sizeLeft").GetInt64(), first.GetProperty("timeLeft").GetString()));
-        Assert.Contains(_arr.Requests, r => r.StartsWith("GET sonarr.test/api/v3/queue?page=1&pageSize=200&includeSeries=true&includeEpisode=true key=yes", StringComparison.Ordinal));
+        Assert.Contains(_arr.Requests, r => r.StartsWith("GET sonarr.test/api/v3/queue?page=1&pageSize=500&includeSeries=true&includeEpisode=true key=yes", StringComparison.Ordinal));
         foreach (var text in new[] { body, result.Data.GetRawText() })
         {
             Assert.DoesNotContain("secret-folder", text, StringComparison.Ordinal);
@@ -620,6 +620,89 @@ public sealed class ArrWidgetTests : IDisposable
         (await CompatCalls.PutAsync(admin, "/api/v2/config", new { sonarrURL = "http://a.test/p/,http://other.test" }))
             .AssertError(HttpStatusCode.UnprocessableEntity, "Send sonarrToken again: with these changes it would go to another address or with a weaker certificate check.");
         (await CompatCalls.PutAsync(admin, "/api/v2/config", new { sonarrURL = " http://a.test/p , http://q.test/ " })).AssertSuccess("Config items updated");
+    }
+
+    [Fact]
+    public async Task Keys_pair_with_urls_by_position_and_an_empty_place_sends_nothing()
+    {
+        _arr.Keys["sonarr2.test"] = "secondsynthetickey";
+        _arr.Queue = new JsonArray(FakeArr.Download(1, "Synthetic Show", 1, 1, "downloading", 10, 5, "00:01:00"));
+        await SetUpAsync(ArrApp.Sonarr, url: $"{FakeArr.SonarrUrl}, http://sonarr2.test:8989", token: ",secondsynthetickey");
+        using var user = await UserAsync();
+
+        var card = JsonElement.Parse((await DataAsync(user, "/homepage/data/sonarrqueue")).Body);
+
+        Assert.Equal("1 of 2 Sonarr servers couldn't be read.", card.GetProperty("problem").GetString());
+        Assert.Single(card.GetProperty("items").EnumerateArray());
+        Assert.DoesNotContain(_arr.Requests, r => r.Contains("sonarr.test/", StringComparison.Ordinal));
+        Assert.Contains(_arr.Requests, r => r.StartsWith("GET sonarr2.test/api/v3/queue", StringComparison.Ordinal) && r.EndsWith("key=yes", StringComparison.Ordinal));
+
+        // Only an empty place for the only server: nothing is sent, and the card and route say why.
+        await SetUpAsync(ArrApp.Radarr, token: ",strayradarrkey");
+        var radarr = JsonElement.Parse((await DataAsync(user, "/homepage/data/radarr")).Body);
+        Assert.Equal("Radarr has no API key for its server. Give one key per URL, in the same order.", radarr.GetProperty("problem").GetString());
+        (await CompatCalls.GetAsync(user, "/api/v2/homepage/radarr/queue")).AssertError(HttpStatusCode.UnprocessableEntity, "radarrToken was not supplied");
+        Assert.DoesNotContain(_arr.Requests, r => r.Contains("radarr.test", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Empty_places_in_the_lists_count_when_saving_and_in_the_config_api()
+    {
+        var admin = await CallerAsync(GroupLevels.Admin);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        ArrForm Form(string url, string? token) => new(url, token, false, false, false, false, false, true, 14, 14);
+
+        Assert.Null(await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Sonarr, Form("http://a.test, http://b.test", " , keyb"), Cancel));
+        Assert.Equal(",keyb", await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(ArrApp.Sonarr.TokenSecret, Cancel));
+        Assert.Equal(ArrAdmin.ReenterToken, (await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Sonarr, Form(",http://a.test,http://b.test", SecretStore.Masked), Cancel))?.Message);
+        Assert.NotNull(await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Sonarr, Form("http://a.test,http://b.test", "keyb"), Cancel));
+        Assert.Null(await ArrAdmin.SaveAsync(scope.ServiceProvider, admin, ArrApp.Sonarr, Form(" http://a.test/ ,http://b.test", SecretStore.Masked), Cancel));
+
+        using var client = await UserAsync(GroupLevels.Admin);
+        (await CompatCalls.PutAsync(client, "/api/v2/config", new { sonarrURL = ",http://a.test,http://b.test" }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "Send sonarrToken again: with these changes it would go to another address or with a weaker certificate check.");
+        (await CompatCalls.PutAsync(client, "/api/v2/config", new { sonarrURL = "http://a.test,http://b.test," }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "Send sonarrToken again: with these changes it would go to another address or with a weaker certificate check.");
+    }
+
+    [Fact]
+    public async Task The_queue_counts_every_download_the_apps_report()
+    {
+        var records = new JsonArray([.. Enumerable.Range(1, 30).Select(i => (JsonNode)FakeArr.Download(i, $"Show {i}", 1, 1, "downloading", 10, 5, null))]);
+        _arr.Queue = new JsonObject { ["page"] = 1, ["pageSize"] = 500, ["totalRecords"] = 750, ["records"] = records };
+        await SetUpAsync(ArrApp.Sonarr);
+        using var user = await UserAsync();
+
+        var card = JsonElement.Parse((await DataAsync(user, "/homepage/data/sonarrqueue")).Body);
+        var content = (await CompatCalls.GetAsync(user, "/api/v2/homepage/sonarr/queue")).Data.GetProperty("content");
+
+        Assert.Equal("and 725 more", card.GetProperty("more").GetString());
+        Assert.Equal((30, 750), (content.GetProperty("queueItems").GetArrayLength(), content.GetProperty("totalRecords").GetInt32()));
+        Assert.Contains(_arr.Requests, r => r.Contains("queue?page=1&pageSize=500&", StringComparison.Ordinal));
+
+        // A total that can't be true is kept within bounds instead of overflowing.
+        _arr.Queue = new JsonObject { ["totalRecords"] = long.MaxValue, ["records"] = new JsonArray(FakeArr.Download(1, "Show", 1, 1, "downloading", 10, 5, null)) };
+        await SetUpAsync(ArrApp.Radarr, url: $"{FakeArr.RadarrUrl},http://radarr2.test:7878", token: $"{FakeArr.ApiKey},{FakeArr.ApiKey}");
+        var radarr = JsonElement.Parse((await DataAsync(user, "/homepage/data/radarrqueue")).Body);
+        Assert.Equal($"and {2L * int.MaxValue - 2} more", radarr.GetProperty("more").GetString());
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("""{"error":"synthetic"}""")]
+    public async Task The_connection_test_needs_a_root_folder_list(string body)
+    {
+        _arr.RootFolders = body;
+        await SetUpAsync(ArrApp.Sonarr);
+        var admin = await CallerAsync(GroupLevels.Admin);
+        using var coAdmin = await UserAsync(GroupLevels.CoAdmin);
+        await using var scope = _factory.Services.CreateAsyncScope();
+
+        (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/sonarr", new { })).AssertError(HttpStatusCode.UnprocessableEntity, ArrCompat.NotSetUpCorrectly);
+        var test = await ArrAdmin.TestAsync(scope.ServiceProvider, admin, ArrApp.Sonarr,
+            new ArrForm(FakeArr.SonarrUrl, SecretStore.Masked, false, false, false, false, false, true, 14, 14), Cancel);
+        Assert.False(test.Ok);
+        Assert.StartsWith("Sonarr answered, but not as Sonarr's API does.", test.Message, StringComparison.Ordinal);
     }
 
     [Fact]

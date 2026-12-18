@@ -36,8 +36,11 @@ public sealed class ArrClient(HttpClient http)
     /// <summary>The largest answer read; a calendar with the series included is a few MB at most.</summary>
     public const int MaxResponseBytes = 16 * 1024 * 1024;
 
-    /// <summary>How many queue records one call asks for.</summary>
-    public const int QueuePageSize = 200;
+    /// <summary>
+    /// How many queue records one call asks for: all HomePort keeps, in one page. The answer's <c>totalRecords</c> says
+    /// how many there are in all.
+    /// </summary>
+    public const int QueuePageSize = 500;
 
     public Task<ArrReply> GetCalendarAsync(ArrKind kind, string apiKey, DateTimeOffset start, DateTimeOffset end, bool? unmonitored, CancellationToken cancellationToken)
     {

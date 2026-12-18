@@ -61,13 +61,14 @@ internal static class ArrCards
             return new { title, problem, items = Array.Empty<object>() };
         }
 
-        var hidden = result.Items.Count - MaxCardDownloads;
+        // What the apps said they have in all, so a queue longer than HomePort reads is counted right.
+        var hidden = result.Total - Math.Min(result.Items.Count, MaxCardDownloads);
         return new
         {
             title,
             problem = Partial(app, result),
             items = result.Items.Take(MaxCardDownloads).Select(Row).ToList(),
-            empty = result.Items.Count == 0,
+            empty = result.Total == 0,
             more = hidden > 0 ? $"and {hidden} more" : null,
         };
     }
@@ -169,7 +170,7 @@ internal static class ArrCards
             : $"{value.ToString(value < 10 ? "0.0" : "0", CultureInfo.InvariantCulture)} {units[unit]}";
     }
 
-    /// <summary>Nothing could be read: a refused key is said on the card, anything else is the usual 502.</summary>
+    /// <summary>Nothing could be read: a refused or missing key is said on the card, anything else is the usual 502.</summary>
     private static string? Problem<T>(ArrApp app, ArrResult<T> result)
     {
         if (result.AnyOk)
@@ -177,9 +178,12 @@ internal static class ArrCards
             return null;
         }
 
-        return result.Failure == ArrOutcome.Rejected
-            ? $"{app.Name} didn't accept the API key."
-            : throw new HttpRequestException($"No {app.Name} server could be read.");
+        return result.Failure switch
+        {
+            ArrOutcome.Rejected => $"{app.Name} didn't accept the API key.",
+            ArrOutcome.NotConfigured => $"{app.Name} has no API key for its server. Give one key per URL, in the same order.",
+            _ => throw new HttpRequestException($"No {app.Name} server could be read."),
+        };
     }
 
     private static string? Partial<T>(ArrApp app, ArrResult<T> result) =>

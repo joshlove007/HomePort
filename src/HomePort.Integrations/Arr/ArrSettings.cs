@@ -30,12 +30,22 @@ public sealed class ArrSettings
     /// <summary>The queue card's refresh interval (<c>homepageSonarrQueueRefresh</c>, <c>homepageRadarrQueueRefresh</c>).</summary>
     public int QueueRefreshMs { get; set; } = 60_000;
 
-    /// <summary>The configured URLs, in order. A method, not a property, so it isn't written into the settings JSON.</summary>
-    public IReadOnlyList<string> Urls() => SplitList(Url);
+    /// <summary>
+    /// The configured URLs by position, empty ones included (see <see cref="Positions"/>). A method, not a property, so
+    /// it isn't written into the settings JSON.
+    /// </summary>
+    public IReadOnlyList<string> Urls() => Positions(Url);
 
-    /// <summary>Organizr's comma-separated lists (URLs, API keys): trimmed, empty entries dropped.</summary>
-    public static IReadOnlyList<string> SplitList(string? text) =>
-        (text ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    /// <summary>
+    /// Organizr's comma-separated lists (URLs, API keys), entry by entry: trimmed, but an empty entry keeps its place,
+    /// since the URL and key lists pair up by position (<c>,secondKey</c> is no key for the first server). Empty text is
+    /// an empty list.
+    /// </summary>
+    public static IReadOnlyList<string> Positions(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? [] : text.Split(',', StringSplitOptions.TrimEntries);
+
+    /// <summary>Whether a list holds any entry at all.</summary>
+    public static bool HasAny(string? text) => Positions(text).Any(entry => entry.Length > 0);
 }
 
 /// <summary>

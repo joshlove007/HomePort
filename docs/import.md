@@ -348,7 +348,8 @@ directory with a publicly trusted certificate needs no upload. With one uploaded
 #### `homepage.sonarr`, `homepage.radarr`, `homepage.lidarr`
 
 `url` may list several servers, comma separated; the API key secret then holds one key per URL, in the same order (as
-Organizr keeps them). `<app>Icon`, `<app>CalendarLink`, `<app>FrameTarget` and `<app>Socks*` stay in the unmapped bag.
+Organizr keeps them). They pair up by position, so an empty place (`,secondKey`) means no key for that server, which
+then isn't called. `<app>Icon`, `<app>CalendarLink`, `<app>FrameTarget` and `<app>Socks*` stay in the unmapped bag.
 
 | Property | Type | From | Organizr default |
 | --- | --- | --- | --- |

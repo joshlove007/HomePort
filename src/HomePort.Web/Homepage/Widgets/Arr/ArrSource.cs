@@ -12,8 +12,11 @@ internal enum ArrOutcome
 {
     Ok,
 
-    /// <summary>The API key was refused (401/403), or there's no usable key for this server.</summary>
+    /// <summary>The API key was refused (401/403), or the key in this server's place can't be sent.</summary>
     Rejected,
+
+    /// <summary>There's no API key in this server's place of the key list; nothing was sent.</summary>
+    NotConfigured,
 
     /// <summary>It answered, but not with what the API documents (another status, not JSON, too big, undecodable).</summary>
     BadAnswer,
@@ -22,21 +25,31 @@ internal enum ArrOutcome
     Unreachable,
 }
 
-/// <summary>What every configured server gave, in order, and the items of those that answered.</summary>
-internal sealed record ArrResult<T>(IReadOnlyList<ArrOutcome> Servers, IReadOnlyList<T> Items)
+/// <summary>
+/// What every configured server gave, in order, and the items of those that answered. <see cref="Reported"/> is how
+/// many items the servers said they have in all (a queue's <c>totalRecords</c>), when they said.
+/// </summary>
+internal sealed record ArrResult<T>(IReadOnlyList<ArrOutcome> Servers, IReadOnlyList<T> Items, long? Reported = null)
 {
     public bool AnyOk => Servers.Contains(ArrOutcome.Ok);
+
+    /// <summary>How many items there are in all: what the servers reported, never fewer than <see cref="Items"/>.</summary>
+    public long Total => Math.Max(Reported ?? 0, Items.Count);
 
     public int Failed => Servers.Count(outcome => outcome != ArrOutcome.Ok);
 
     /// <summary>The failure to report when nothing worked: a refused key says the most, then a bad answer.</summary>
     public ArrOutcome Failure =>
         Servers.Contains(ArrOutcome.Rejected) ? ArrOutcome.Rejected
+        : Servers.Contains(ArrOutcome.NotConfigured) ? ArrOutcome.NotConfigured
         : Servers.Contains(ArrOutcome.BadAnswer) ? ArrOutcome.BadAnswer
         : ArrOutcome.Unreachable;
 }
 
-/// <summary>A configured server: its position in the URL list, where it is (null for an unusable URL) and its API key.</summary>
+/// <summary>
+/// A configured server: its position in the URL list, where it is (null for an unusable URL) and the API key in the
+/// same position of the key list (null when that place is empty).
+/// </summary>
 internal sealed record ArrServer(int Index, IntegrationServer? Server, string? Token);
 
 /// <summary>The saved settings, API key(s) and calendar window, read together.</summary>
@@ -51,7 +64,7 @@ internal static partial class ArrSource
     /// <summary>The most events one app's calendar answer holds (Organizr's <c>calendarLimit</c> default).</summary>
     public const int MaxEvents = 1000;
 
-    public const int MaxQueueItems = 500;
+    public const int MaxQueueItems = ArrClient.QueuePageSize;
 
     /// <summary>
     /// The saved settings, API key(s) and window, as one snapshot (<see cref="SettingsSnapshot"/>) that has ended when
@@ -68,18 +81,24 @@ internal static partial class ArrSource
 
     /// <summary>Organizr's not_empty check: the URL, then the API key.</summary>
     public static string? MissingSetting(ArrApp app, ArrSettings settings, string? token) =>
-        settings.Urls().Count == 0 ? app.UrlKey
-        : ArrSettings.SplitList(token).Count == 0 ? app.TokenKey
+        !ArrSettings.HasAny(settings.Url) ? app.UrlKey
+        : !ArrSettings.HasAny(token) ? app.TokenKey
         : null;
 
-    /// <summary>The servers to call: each URL with the API key in the same position (Organizr's lists), at most <see cref="MaxServers"/>.</summary>
+    /// <summary>
+    /// The servers to call: each URL in the first <see cref="MaxServers"/> places of the list, with the API key in the same
+    /// place of the key list (Organizr's lists pair up by position; an empty place pairs with nothing).
+    /// </summary>
     public static IReadOnlyList<ArrServer> Servers(ArrSettings settings, string? token)
     {
-        var tokens = ArrSettings.SplitList(token);
-        return [.. settings.Urls().Take(MaxServers).Select((url, index) => new ArrServer(
-            index,
-            IntegrationServer.Create(url, settings.DisableCertCheck, settings.UseCustomCertificate),
-            index < tokens.Count ? tokens[index] : null))];
+        var tokens = ArrSettings.Positions(token);
+        return [.. settings.Urls().Take(MaxServers)
+            .Select((url, index) => (Url: url, Index: index))
+            .Where(place => place.Url.Length > 0)
+            .Select(place => new ArrServer(
+                place.Index,
+                IntegrationServer.Create(place.Url, settings.DisableCertCheck, settings.UseCustomCertificate),
+                place.Index < tokens.Count && tokens[place.Index].Length > 0 ? tokens[place.Index] : null))];
     }
 
     /// <summary>The calendar in the saved window, merged over the servers and sorted by start, shared through <see cref="ArrFeed"/>.</summary>
@@ -135,7 +154,8 @@ internal static partial class ArrSource
     public static Task<ArrResult<JsonElement>> TestAsync(IServiceProvider services, ArrApp app, ArrSettings settings, string? token, CancellationToken cancellationToken) =>
         ReadAsync<JsonElement>(services, app, Servers(settings, token),
             (client, apiKey, ct) => client.GetRootFoldersAsync(app.Kind, apiKey, ct),
-            (_, _) => [],
+            // The documented answer is a list of root folders; anything else (null, an error object) isn't the app.
+            (_, body) => body.ValueKind == JsonValueKind.Array ? [] : throw new JsonException("Not a root folder list."),
             cancellationToken);
 
     /// <summary>
@@ -152,21 +172,27 @@ internal static partial class ArrSource
         var reads = servers.Select(server => OneAsync(
             server.Server is null ? null : clients.Create<ArrClient>(app.ClientName, server.Server), server, app, call, read, logger, cancellationToken)).ToList();
         var results = await Task.WhenAll(reads);
-        return new ArrResult<T>([.. results.Select(r => r.Outcome)], [.. results.SelectMany(r => r.Items)]);
+        var reported = results.Any(r => r.Reported is not null) ? results.Sum(r => r.Reported ?? r.Items.Count) : (long?)null;
+        return new ArrResult<T>([.. results.Select(r => r.Outcome)], [.. results.SelectMany(r => r.Items)], reported);
     }
 
-    private static async Task<(ArrOutcome Outcome, IReadOnlyList<T> Items)> OneAsync<T>(
+    private static async Task<(ArrOutcome Outcome, IReadOnlyList<T> Items, long? Reported)> OneAsync<T>(
         ArrClient? client, ArrServer server, ArrApp app, Func<ArrClient, string, CancellationToken, Task<ArrReply>> call,
         Func<int, JsonElement, IEnumerable<T>> read, ILogger logger, CancellationToken cancellationToken)
     {
         if (client is null)
         {
-            return (ArrOutcome.Unreachable, []);
+            return (ArrOutcome.Unreachable, [], null);
+        }
+
+        if (string.IsNullOrEmpty(server.Token))
+        {
+            return (ArrOutcome.NotConfigured, [], null);
         }
 
         if (!ArrClient.IsUsableKey(server.Token))
         {
-            return (ArrOutcome.Rejected, []);
+            return (ArrOutcome.Rejected, [], null);
         }
 
         try
@@ -175,30 +201,31 @@ internal static partial class ArrSource
             if (reply.IsRejected)
             {
                 LogRefused(logger, app.Name, server.Index + 1);
-                return (ArrOutcome.Rejected, []);
+                return (ArrOutcome.Rejected, [], null);
             }
 
             if (reply.Body is not { } body)
             {
                 LogBadAnswer(logger, app.Name, server.Index + 1, (int)reply.Status);
-                return (ArrOutcome.BadAnswer, []);
+                return (ArrOutcome.BadAnswer, [], null);
             }
 
             // No cap per server: the merged list is capped once, after sorting. Each body is already bounded in size.
-            return (ArrOutcome.Ok, read(server.Index, body).ToList());
+            var items = read(server.Index, body).ToList();
+            return (ArrOutcome.Ok, items, ArrJson.Whole(body, "totalRecords") is { } total ? Math.Clamp(total, items.Count, int.MaxValue) : null);
         }
         catch (Exception exception)
         {
             // The text can carry the URL; the type says enough. A timeout is this read's own, never a viewer leaving.
             LogFailed(logger, app.Name, server.Index + 1, exception.GetType().Name);
-            return (exception is HttpRequestException or OperationCanceledException or IOException ? ArrOutcome.Unreachable : ArrOutcome.BadAnswer, []);
+            return (exception is HttpRequestException or OperationCanceledException or IOException ? ArrOutcome.Unreachable : ArrOutcome.BadAnswer, [], null);
         }
     }
 
     /// <summary>The servers, certificate checks and API key, for the cache key. The key is hashed, never kept as it is.</summary>
     private static string Key(ArrSettings settings, string? token)
     {
-        var servers = string.Join(',', Servers(settings, token).Select(s => s.Server?.BaseUri.AbsoluteUri ?? "-"));
+        var servers = string.Join(',', Servers(settings, token).Select(s => $"{s.Index}={s.Server?.BaseUri.AbsoluteUri ?? "-"}"));
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token ?? string.Empty)));
         return $"{servers}|{settings.DisableCertCheck}|{settings.UseCustomCertificate}|{hash}";
     }

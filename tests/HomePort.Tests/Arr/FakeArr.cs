@@ -28,6 +28,9 @@ internal sealed class FakeArr : HttpMessageHandler
 
     public JsonNode Queue { get; set; } = new JsonObject { ["page"] = 1, ["totalRecords"] = 0, ["records"] = new JsonArray() };
 
+    /// <summary>The body of the connection test's root folder call.</summary>
+    public string RootFolders { get; set; } = """[{"path":"/media/tv","freeSpace":1}]""";
+
     /// <summary>A raw body sent for every calendar and queue call instead of the JSON above.</summary>
     public string? RawBody { get; set; }
 
@@ -70,7 +73,7 @@ internal sealed class FakeArr : HttpMessageHandler
         var path = uri.AbsolutePath;
         if (path.EndsWith("/rootfolder", StringComparison.Ordinal))
         {
-            return Task.FromResult(Json("""[{"path":"/media/tv","freeSpace":1}]"""));
+            return Task.FromResult(Json(RootFolders));
         }
 
         var body = path.EndsWith("/calendar", StringComparison.Ordinal) ? Calendar.ToJsonString()

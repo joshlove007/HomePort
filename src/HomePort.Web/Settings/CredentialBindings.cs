@@ -73,19 +73,26 @@ internal static class CredentialBindings
     /// Sonarr, Radarr, Lidarr: a comma-separated list that the client splits and normalizes entry by entry, each server
     /// getting the key in the same position. Normalizing the whole list as one URL would be wrong: dot segments collapse
     /// across the commas (<c>http://a/p/,http://evil/../q</c> reads like <c>http://a/p/,http://q</c>). Null when an entry
-    /// is unusable, so the list then has to match exactly.
+    /// is unusable, so the list then has to match exactly. Empty places count too: the keys pair with the URLs by
+    /// position, so <c>,http://a</c> isn't <c>http://a</c>.
     /// </summary>
     private static string? ArrAddresses(string urls)
     {
         var addresses = new List<string>();
-        foreach (var url in ArrSettings.SplitList(urls))
+        foreach (var url in ArrSettings.Positions(urls))
         {
-            if (!IntegrationServer.TryNormalize(url, out var uri))
+            if (url.Length == 0)
+            {
+                addresses.Add(string.Empty);
+            }
+            else if (!IntegrationServer.TryNormalize(url, out var uri))
             {
                 return null;
             }
-
-            addresses.Add(uri.AbsoluteUri);
+            else
+            {
+                addresses.Add(uri.AbsoluteUri);
+            }
         }
 
         // Normalized URLs never hold a line break, so joining with one can't make two different lists read alike.

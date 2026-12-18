@@ -8,7 +8,7 @@ namespace HomePort.Web.Homepage.Widgets.Arr;
 /// <c>GET /api/v2/homepage/&lt;app&gt;/calendar</c>, <c>GET /api/v2/homepage/sonarr|radarr/queue</c> and
 /// <c>POST /api/v2/test/&lt;app&gt;</c>. The spec doesn't give their payloads, so the calendar is a list of
 /// <see cref="CalendarEvent"/>s and the queue <c>{"content": {"queueItems": [...], "historyItems": false}}</c> of
-/// <see cref="ArrQueueItem"/>s, the same shape as qBittorrent's queue.
+/// <see cref="ArrQueueItem"/>s, the same shape as qBittorrent's queue, plus <c>totalRecords</c>.
 /// </summary>
 internal static class ArrCompat
 {
@@ -66,7 +66,13 @@ internal static class ArrCompat
         return result.AnyOk
             ? OrganizrResponse.Success(new Dictionary<string, object?>
             {
-                ["content"] = new Dictionary<string, object?> { ["queueItems"] = result.Items, ["historyItems"] = false },
+                ["content"] = new Dictionary<string, object?>
+                {
+                    ["queueItems"] = result.Items,
+                    ["historyItems"] = false,
+                    // HomePort's own: how many downloads the apps have in all, more than queueItems when it was cut short.
+                    ["totalRecords"] = result.Total,
+                },
             })
             : Failed(app, result.Failure);
     }
@@ -93,6 +99,7 @@ internal static class ArrCompat
     internal static IResult Failed(ArrApp app, ArrOutcome outcome) => outcome switch
     {
         ArrOutcome.Rejected => OrganizrResponse.Error($"{app.Name} response error - Check API key", StatusCodes.Status409Conflict),
+        ArrOutcome.NotConfigured => OrganizrResponse.Error($"{app.TokenKey} was not supplied", StatusCodes.Status422UnprocessableEntity),
         ArrOutcome.BadAnswer => OrganizrResponse.Error($"{app.Name} response error - Check URL", StatusCodes.Status500InternalServerError),
         _ => OrganizrResponse.Error($"{app.Name} connection error - Check URL", StatusCodes.Status500InternalServerError),
     };
