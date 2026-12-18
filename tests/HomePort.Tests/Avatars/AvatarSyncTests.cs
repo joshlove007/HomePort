@@ -435,6 +435,60 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
     }
 
     [Fact]
+    public async Task The_refresh_stops_at_any_lookup_the_directory_does_not_answer_with_success()
+    {
+        await _fixture.AddUserAsync("failed.one");
+        await _fixture.AddUserAsync("failed.two");
+        var before = _fixture.Ldap.Binds.Count;
+        _fixture.Ldap.Outage = LdapBindStatus.Failed;
+        try
+        {
+            Assert.Equal(0, await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel)));
+        }
+        finally
+        {
+            _fixture.Ldap.Outage = null;
+        }
+
+        Assert.Equal(before + 1, _fixture.Ldap.Binds.Count);
+    }
+
+    [Fact]
+    public async Task The_refresh_uses_one_directory_and_stops_when_the_settings_name_another()
+    {
+        var first = await _fixture.AddUserAsync("moved.one");
+        var second = await _fixture.AddUserAsync("moved.two");
+        _fixture.Ldap.People["moved.one"] = new LdapPerson(null, null, AvatarFixture.Png);
+        _fixture.Ldap.People["moved.two"] = new LdapPerson(null, null, AvatarFixture.Png);
+        var before = _fixture.Ldap.Binds.Count;
+        var moved = false;
+        _fixture.Ldap.DuringBind = async () =>
+        {
+            if (!moved)
+            {
+                moved = true;
+                var ldap = await _fixture.WithScopeAsync(s => s.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section));
+                ldap.Hosts = ["ldaps://other-dc.elsewhere.test"];
+                await _fixture.SaveAsync(LdapSettings.Section, ldap);
+            }
+        };
+        try
+        {
+            Assert.Equal(0, await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel)));
+        }
+        finally
+        {
+            _fixture.Ldap.DuringBind = null;
+        }
+
+        Assert.Equal(before + 1, _fixture.Ldap.Binds.Count);
+        Assert.Equal("ldaps://dc.corp.test", _fixture.Ldap.BoundHosts[^1]);
+        Assert.Null(await _fixture.ImageOfAsync(first.Id));
+        Assert.Null(await _fixture.ImageOfAsync(second.Id));
+        Assert.Contains(_fixture.Factory.Logs.Entries, e => e.Message.Contains("directory settings changed while it ran", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task An_uploaded_picture_is_not_fetched_for_unless_overwriting_is_on()
     {
         var folder = Directory.CreateDirectory(Path.Combine(_fixture.Factory.DataPath, "images", "avatars")).FullName;
