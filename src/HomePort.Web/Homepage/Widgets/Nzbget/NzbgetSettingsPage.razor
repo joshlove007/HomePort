@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("NZBGet", Icon = Icons.Material.Filled.CloudDownload, Group = "Homepage", Order = 51)]
+@attribute [AdminNav("NZBGet", Icon = Icons.Material.Filled.CloudDownload, Group = "Homepage", EditsRefresh = true, Order = 51)]
 @using HomePort.Web.Homepage.Widgets.Downloaders
 
 <PageTitle>NZBGet · Homepage · Admin · HomePort</PageTitle>

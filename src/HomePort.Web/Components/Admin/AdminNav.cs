@@ -24,9 +24,15 @@ internal sealed class AdminNavAttribute(string title) : Attribute
 
     /// <summary>Lower comes first, within its group. A group sorts by its lowest item.</summary>
     public int Order { get; set; } = 100;
+
+    /// <summary>
+    /// A widget settings page with its own refresh field (saved with the page's other settings), so the panel the
+    /// admin layout adds at the top leaves refresh out: one field per setting, and no Save writing back a stale value.
+    /// </summary>
+    public bool EditsRefresh { get; set; }
 }
 
-internal sealed record AdminNavItem(string Title, string? Icon, string? Group, int Order, string Href, int MaxLevel);
+internal sealed record AdminNavItem(string Title, string? Icon, string? Group, int Order, string Href, int MaxLevel, bool EditsRefresh = false);
 
 /// <summary>Finds the admin menu entries by looking for <see cref="AdminNavAttribute"/> on routable components.</summary>
 internal static class AdminNav
@@ -49,7 +55,8 @@ internal static class AdminNav
                 page.Nav.Order,
                 page.Route!,
                 // Pages say who may open them; the menu hides what the caller can't open anyway.
-                page.Type.GetCustomAttribute<RequireGroupAttribute>()?.MaxLevel ?? Data.GroupLevels.AnySignedIn))
+                page.Type.GetCustomAttribute<RequireGroupAttribute>()?.MaxLevel ?? Data.GroupLevels.AnySignedIn,
+                page.Nav.EditsRefresh))
             .OrderBy(item => item.Order)
             .ThenBy(item => item.Title, StringComparer.OrdinalIgnoreCase)];
 

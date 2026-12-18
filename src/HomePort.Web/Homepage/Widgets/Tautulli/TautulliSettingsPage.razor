@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Tautulli", Icon = Icons.Material.Filled.BarChart, Group = "Homepage", Order = 50)]
+@attribute [AdminNav("Tautulli", Icon = Icons.Material.Filled.BarChart, Group = "Homepage", EditsRefresh = true, Order = 50)]
 @inherits AdminPage
 @using HomePort.Integrations
 @using HomePort.Integrations.Tautulli
@@ -191,6 +191,7 @@ else
             if (error is null)
             {
                 Snackbar.Add("Tautulli settings saved", Severity.Success);
+                Changes.Raise(this);
                 await LoadAsync();
             }
             else

@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Admin;
@@ -35,10 +36,11 @@ internal static class HomepageWidgetRows
 {
     /// <summary>
     /// Every installed widget (or those <paramref name="include"/> picks), plus items whose widget isn't in this
-    /// version, in homepage order. <paramref name="callerGroupId"/> is who asks, for widgets whose setup check needs it.
+    /// version, in homepage order. <paramref name="caller"/> is who asks: widgets' setup checks may look at them, as they
+    /// look at the visitor on the homepage.
     /// </summary>
     public static async Task<List<WidgetRow>> LoadAsync(
-        IServiceProvider services, HomepageWidgets widgets, int callerGroupId, Func<HomepageWidgetInfo, bool>? include = null)
+        IServiceProvider services, HomepageWidgets widgets, ClaimsPrincipal caller, Func<HomepageWidgetInfo, bool>? include = null)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var time = services.GetRequiredService<TimeProvider>();
@@ -50,7 +52,7 @@ internal static class HomepageWidgetRows
             var section = await settings.GetAsync<Dictionary<string, JsonNode?>>(widget.SettingsSection);
             var refreshMs = HomepageCards.ConfiguredMs(section.GetValueOrDefault(widget.Attribute.RefreshSetting));
             var item = items.FirstOrDefault(i => i.Type == widget.Type);
-            var status = item is { Enabled: true } ? await StatusAsync(services, widget, item, callerGroupId) : WidgetStatus.Off;
+            var status = item is { Enabled: true } ? await StatusAsync(services, widget, item, caller) : WidgetStatus.Off;
             rows.Add(new WidgetRow(widget.Type, widget.Title, widget, item, refreshMs / 1000, status));
         }
 
@@ -67,12 +69,13 @@ internal static class HomepageWidgetRows
     }
 
     /// <summary>On, unless the widget's own check (the same one the homepage uses) says a setting is missing.</summary>
-    private static async Task<WidgetStatus> StatusAsync(IServiceProvider services, HomepageWidgetInfo widget, HomepageItem item, int callerGroupId)
+    private static async Task<WidgetStatus> StatusAsync(IServiceProvider services, HomepageWidgetInfo widget, HomepageItem item, ClaimsPrincipal caller)
     {
-        var http = new DefaultHttpContext { RequestServices = services };
+        // A stand-in request: the live connection has none, but the checks read the services and the caller from one.
+        var http = new DefaultHttpContext { RequestServices = services, User = caller };
         try
         {
-            var context = new HomepageWidgetContext(http, item, widget.SettingsSection, callerGroupId);
+            var context = new HomepageWidgetContext(http, item, widget.SettingsSection, CurrentUser.From(caller).GroupId);
             return await widget.Create().MissingSettingAsync(context) is null ? WidgetStatus.On : WidgetStatus.NeedsSetup;
         }
         catch (Exception e) when (e is not OperationCanceledException)

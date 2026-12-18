@@ -64,7 +64,7 @@
                             <li aria-current="page">@widgetPage.Title</li>
                         </ol>
                     </nav>
-                    <WidgetPlacement @key="widgetPage.Href" SettingsPage="@widgetPage.Href" />
+                    <WidgetPlacement @key="widgetPage.Href" SettingsPage="@widgetPage.Href" ShowRefresh="!widgetPage.EditsRefresh" />
                 }
                 @Body
             </MudContainer>

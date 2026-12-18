@@ -148,7 +148,7 @@ else
         _unclaimed = WidgetSettingsLinks.Unclaimed(_visible, Widgets.All);
         await using (var scope = Scopes.CreateAsyncScope())
         {
-            _rows = await HomepageWidgetRows.LoadAsync(scope.ServiceProvider, Widgets, Caller.GroupId);
+            _rows = await HomepageWidgetRows.LoadAsync(scope.ServiceProvider, Widgets, CallerPrincipal);
             _groupChoices = await HomepageWidgetRows.GroupChoicesAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>());
         }
 

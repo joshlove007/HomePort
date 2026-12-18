@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Seerr requests", Icon = Icons.Material.Filled.AddToQueue, Group = "Homepage", Order = 60)]
+@attribute [AdminNav("Seerr requests", Icon = Icons.Material.Filled.AddToQueue, Group = "Homepage", EditsRefresh = true, Order = 60)]
 @inherits AdminPage
 @using HomePort.Integrations.Seerr
 @using HomePort.Web.Admin
@@ -121,6 +121,7 @@ else
             if (error is null)
             {
                 Snackbar.Add("Seerr requests settings saved", Severity.Success);
+                Changes.Raise(this);
                 await LoadAsync();
             }
             else

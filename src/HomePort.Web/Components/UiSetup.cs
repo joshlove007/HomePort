@@ -15,6 +15,7 @@ internal static class UiSetup
         // HomePort sets CSP and X-Frame-Options itself (see SecurityHeaders) so framing can be allowed for configured origins.
         builder.Services.AddAntiforgery(options => options.SuppressXFrameOptionsHeader = true);
         builder.Services.AddMudServices();
+        builder.Services.AddScoped<Admin.AdminChanges>();
     }
 
     public static void MapHomePortUi(this WebApplication app)

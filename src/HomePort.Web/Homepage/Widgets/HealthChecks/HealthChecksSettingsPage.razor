@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Healthchecks", Icon = Icons.Material.Filled.FactCheck, Group = "Homepage", Order = 17)]
+@attribute [AdminNav("Healthchecks", Icon = Icons.Material.Filled.FactCheck, Group = "Homepage", EditsRefresh = true, Order = 17)]
 @inherits AdminPage
 @using HomePort.Integrations.HealthChecks
 @using HomePort.Web.Admin

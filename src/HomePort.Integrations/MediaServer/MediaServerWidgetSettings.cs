@@ -1,3 +1,6 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
 namespace HomePort.Integrations.MediaServer;
 
 /// <summary>
@@ -30,4 +33,11 @@ public abstract class MediaServerWidgetSettings
     /// homepage.
     /// </summary>
     public string LibraryUser { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Keys this class doesn't know, such as the card's own refresh interval (<c>refreshMs</c>) set on the admin pages,
+    /// so saving the settings page writes them back as they were.
+    /// </summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? Extra { get; set; }
 }

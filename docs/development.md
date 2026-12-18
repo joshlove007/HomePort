@@ -176,6 +176,9 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   (50s), System (60s). `Group = "Homepage"` (`AdminNav.HomepageGroup`) is special: a homepage widget's settings page
   isn't in the menu but on *Portal > Homepage*, which lists every widget with that page's icon and a Settings link, and
   the page itself gets a "Portal › Homepage" breadcrumb and the widget's switch, who-sees-it and refresh at the top.
+  A page with its own refresh field says `EditsRefresh = true`, and the panel leaves refresh out (one field per
+  setting). The panel's "Needs setup" follows the page's Save: admin pages raise `AdminChanges` after a successful
+  save (`AdminPage.ChangeAsync` does it; a page saving another way calls `Changes.Raise(this)`).
 - The admin shell (`Components/Layout/AdminLayout.razor`, `wwwroot/css/admin.css`) renders the shared
   `HomePortHeader` (see [Header](#header)) with the tag "Admin", and puts a drawer button (phones) and "← Portal" in
   its `Leading` slot. The drawer is always there from 600px up. Light/dark is the header's `homeport_theme` choice:

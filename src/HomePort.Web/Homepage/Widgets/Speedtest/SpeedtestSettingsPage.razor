@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Speedtest", Icon = Icons.Material.Filled.Speed, Group = "Homepage", Order = 24)]
+@attribute [AdminNav("Speedtest", Icon = Icons.Material.Filled.Speed, Group = "Homepage", EditsRefresh = true, Order = 24)]
 @inherits AdminPage
 @using HomePort.Integrations
 @using HomePort.Integrations.Speedtest

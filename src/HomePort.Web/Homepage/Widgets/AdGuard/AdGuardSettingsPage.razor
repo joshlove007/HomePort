@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("AdGuard Home", Icon = Icons.Material.Filled.Shield, Group = "Homepage", Order = 51)]
+@attribute [AdminNav("AdGuard Home", Icon = Icons.Material.Filled.Shield, Group = "Homepage", EditsRefresh = true, Order = 51)]
 @inherits AdminPage
 @using HomePort.Integrations
 @using HomePort.Integrations.AdGuard
@@ -101,6 +101,7 @@ else
             if (error is null)
             {
                 Snackbar.Add("AdGuard Home settings saved", Severity.Success);
+                Changes.Raise(this);
                 await LoadAsync();
             }
             else

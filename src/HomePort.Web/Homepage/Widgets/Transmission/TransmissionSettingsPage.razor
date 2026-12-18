@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Transmission", Icon = Icons.Material.Filled.Download, Group = "Homepage", Order = 52)]
+@attribute [AdminNav("Transmission", Icon = Icons.Material.Filled.Download, Group = "Homepage", EditsRefresh = true, Order = 52)]
 @using HomePort.Web.Homepage.Widgets.Downloaders
 
 <PageTitle>Transmission · Homepage · Admin · HomePort</PageTitle>

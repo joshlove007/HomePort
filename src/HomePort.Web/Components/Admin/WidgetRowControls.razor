@@ -11,10 +11,13 @@
             <MudSelectItem T="int" Value="id">@name</MudSelectItem>
         }
     </MudSelect>
-    <MudNumericField T="int?" Value="RefreshSeconds" ValueChanged="RefreshChanged" Label="Refresh (seconds)"
-                     Placeholder="@($"Default: {defaultRefresh}")" Min="0" Max="HomepageRules.MaxRefreshSeconds" Clearable="true"
-                     HideSpinButtons="true" Immediate="false" Variant="Variant.Outlined" Margin="Margin.Dense" Style="width: 10rem"
-                     aria-label="@($"Refresh {Title} every so many seconds")" />
+    @if (ShowRefresh)
+    {
+        <MudNumericField T="int?" Value="RefreshSeconds" ValueChanged="RefreshChanged" Label="Refresh (seconds)"
+                         Placeholder="@($"Default: {defaultRefresh}")" Min="0" Max="HomepageRules.MaxRefreshSeconds" Clearable="true"
+                         HideSpinButtons="true" Immediate="false" Variant="Variant.Outlined" Margin="Margin.Dense" Style="width: 10rem"
+                         aria-label="@($"Refresh {Title} every so many seconds")" />
+    }
     <MudSwitch T="bool" Value="Enabled" ValueChanged="EnabledChanged" Color="Color.Primary" aria-label="@($"Show {Title} on the homepage")">
         @(Enabled ? "Shown" : "Hidden")
     </MudSwitch>
@@ -36,6 +39,10 @@
     /// <summary>The widget's own interval; null for a widget this version doesn't have.</summary>
     [Parameter]
     public int? DefaultRefreshSeconds { get; set; }
+
+    /// <summary>False where the page has its own refresh field, so there is only one.</summary>
+    [Parameter]
+    public bool ShowRefresh { get; set; } = true;
 
     [Parameter, EditorRequired]
     public IReadOnlyList<(int Id, string Name)> GroupChoices { get; set; } = [];

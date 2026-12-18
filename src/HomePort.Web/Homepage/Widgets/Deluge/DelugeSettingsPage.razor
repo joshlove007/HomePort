@@ -2,7 +2,7 @@
 @layout AdminLayout
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Deluge", Icon = Icons.Material.Filled.Download, Group = "Homepage", Order = 53)]
+@attribute [AdminNav("Deluge", Icon = Icons.Material.Filled.Download, Group = "Homepage", EditsRefresh = true, Order = 53)]
 @using HomePort.Web.Homepage.Widgets.Downloaders
 
 <PageTitle>Deluge · Homepage · Admin · HomePort</PageTitle>
