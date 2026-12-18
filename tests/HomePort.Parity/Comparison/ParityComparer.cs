@@ -81,8 +81,7 @@ public static class ParityComparer
             differences.Add($"response.message: '{baseline.Value("response.message")}' vs '{homePort.Value("response.message")}'");
         }
 
-        var ignored = divergences.SelectMany(d => d.IgnoredFields).ToHashSet(StringComparer.Ordinal);
-        CompareShape(baseline.Json, homePort.Json, "$", ignored, differences);
+        CompareShape(baseline.Json, homePort.Json, "$", divergences, differences);
 
         foreach (var path in rules.SameValues)
         {
@@ -97,11 +96,12 @@ public static class ParityComparer
     /// Same property names and value kinds. JSON null matches anything (volatile and nullable values). Arrays compare
     /// their first elements when both have one; an array empty on only one side is a difference. Values of the same JSON
     /// kind always match; across kinds, numbers, numeric strings and booleans are compatible, because Organizr returns 0/1
-    /// columns as stored (api/tabs.md, "Value encoding notes").
+    /// columns as stored (api/tabs.md, "Value encoding notes"). Divergences may ignore fields or paths, or let HomePort
+    /// leave out members of an object (<see cref="Divergence.SubsetPaths"/>).
     /// </summary>
-    internal static void CompareShape(JsonNode? baseline, JsonNode? homePort, string path, HashSet<string> ignored, List<string> differences)
+    internal static void CompareShape(JsonNode? baseline, JsonNode? homePort, string path, IReadOnlyList<Divergence> divergences, List<string> differences)
     {
-        if (baseline is null || homePort is null)
+        if (baseline is null || homePort is null || divergences.Any(d => d.IgnoredPaths.Contains(path)))
         {
             return;
         }
@@ -115,6 +115,8 @@ public static class ParityComparer
 
         if (baseline is JsonObject baselineObject && homePort is JsonObject homePortObject)
         {
+            var ignored = divergences.SelectMany(d => d.IgnoredFields).ToHashSet(StringComparer.Ordinal);
+            var subset = divergences.Any(d => d.SubsetPaths.Contains(path));
             foreach (var (name, value) in baselineObject)
             {
                 if (ignored.Contains(name))
@@ -124,11 +126,15 @@ public static class ParityComparer
 
                 if (!homePortObject.ContainsKey(name))
                 {
-                    differences.Add($"{path}.{name}: missing in HomePort");
+                    if (!subset)
+                    {
+                        differences.Add($"{path}.{name}: missing in HomePort");
+                    }
+
                     continue;
                 }
 
-                CompareShape(value, homePortObject[name], $"{path}.{name}", ignored, differences);
+                CompareShape(value, homePortObject[name], $"{path}.{name}", divergences, differences);
             }
 
             foreach (var (name, _) in homePortObject)
@@ -151,7 +157,7 @@ public static class ParityComparer
             }
             else if (baselineArray.Count > 0)
             {
-                CompareShape(baselineArray[0], homePortArray[0], $"{path}[0]", ignored, differences);
+                CompareShape(baselineArray[0], homePortArray[0], $"{path}[0]", divergences, differences);
             }
         }
     }
@@ -224,8 +230,9 @@ public static class ParityComparer
     {
         var ignored = divergences.SelectMany(d => d.IgnoredCookies).ToList();
         var stricter = divergences.SelectMany(d => d.StricterCookies).ToList();
-        var baselineCookies = Shapes(baseline, ignored);
-        var homePortCookies = Shapes(homePort, ignored);
+        var anyDomain = divergences.SelectMany(d => d.AnyDomainCookies).ToList();
+        var baselineCookies = Shapes(baseline, ignored, anyDomain);
+        var homePortCookies = Shapes(homePort, ignored, anyDomain);
 
         foreach (var name in baselineCookies.Keys.Union(homePortCookies.Keys).Order(StringComparer.Ordinal))
         {
@@ -246,22 +253,27 @@ public static class ParityComparer
 
     /// <summary>
     /// Distinct cookie variants per name. Organizr sends each cookie twice (parent domain and host); on a host without a
-    /// parent domain both are the same, so only distinct variants count.
+    /// parent domain both are the same, so only distinct variants count. Cookies in <paramref name="anyDomain"/> lose
+    /// their domain first, so the pair collapses into one.
     /// </summary>
-    private static Dictionary<string, List<CookieShape>> Shapes(ResponseSnapshot snapshot, List<string> ignored) =>
+    private static Dictionary<string, List<CookieShape>> Shapes(ResponseSnapshot snapshot, List<string> ignored, List<string> anyDomain) =>
         snapshot.Cookies
             .Where(c => !Divergence.Matches(ignored, c.Name))
             .GroupBy(c => c.Name, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.Select(c => CookieShape.From(c, snapshot)).Distinct().ToList(), StringComparer.Ordinal);
+            .ToDictionary(
+                g => g.Key,
+                g => g.Select(c => CookieShape.From(c, snapshot)).Select(s => Divergence.Matches(anyDomain, g.Key) ? s with { Domain = "<any>" } : s).Distinct().ToList(),
+                StringComparer.Ordinal);
 
     private static bool Matches(CookieShape baseline, CookieShape homePort, bool allowStricter) =>
         baseline.Deleted == homePort.Deleted
         && baseline.Domain == homePort.Domain
         && baseline.Path == homePort.Path
-        // Deleting removes the cookie whatever its flags, so HttpOnly only matters on cookies being set.
+        // Deleting removes the cookie whatever its flags, so HttpOnly and SameSite only matter on cookies being set.
+        // Secure still counts: a browser drops a Secure deletion that arrives over plain HTTP.
         && (baseline.Deleted || baseline.HttpOnly == homePort.HttpOnly || (allowStricter && homePort.HttpOnly))
         && (baseline.Secure == homePort.Secure || (allowStricter && homePort.Secure))
-        && (baseline.SameSite == homePort.SameSite || (allowStricter && baseline.SameSite is null && homePort.SameSite is "lax" or "strict"))
+        && (baseline.Deleted || baseline.SameSite == homePort.SameSite || (allowStricter && baseline.SameSite is null && homePort.SameSite is "lax" or "strict"))
         && (baseline.Deleted || SameLifetime(baseline.LifetimeMinutes, homePort.LifetimeMinutes));
 
     private static bool SameLifetime(int? baseline, int? homePort) =>

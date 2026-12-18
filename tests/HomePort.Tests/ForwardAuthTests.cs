@@ -212,6 +212,7 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         Assert.Equal(user.Username, Header(valid, "X-Organizr-User"));
         Assert.Equal(HttpStatusCode.OK, garbage.StatusCode);
         Assert.Equal("Guest", Header(garbage, "X-Organizr-User"));
+        Assert.Equal("guest@guest.com", Header(garbage, "X-Organizr-Email"));
         Assert.Equal("guest@guest.com", (await EnvelopeAsync(garbage)).GetProperty("data").GetProperty("email").GetString());
     }
 

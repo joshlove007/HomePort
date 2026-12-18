@@ -38,24 +38,33 @@ internal static class PluginsCompatEndpoints
         return OrganizrResponse.Success(plugins);
     }
 
-    private static Dictionary<string, object?> Describe(string name, string prefix, string? dbPrefix, bool homepage, object api, bool enabled) => new()
+    /// <summary>One plugin's entry. <c>dbPrefix</c> is only there for a plugin with tables of its own, as in Organizr.</summary>
+    private static Dictionary<string, object?> Describe(string name, string prefix, string? dbPrefix, bool homepage, object api, bool enabled)
     {
-        ["name"] = name,
-        ["author"] = "HomePort",
-        ["category"] = "Utilities",
-        ["link"] = "https://github.com/joshlove007/HomePort",
-        ["version"] = "1.0.0",
-        ["license"] = "personal,business",
-        ["idPrefix"] = prefix,
-        ["configPrefix"] = prefix,
-        ["dbPrefix"] = dbPrefix,
-        ["image"] = null,
-        ["settings"] = true,
-        ["bind"] = true,
-        ["homepage"] = homepage,
-        ["api"] = api,
-        ["enabled"] = enabled,
-    };
+        var plugin = new Dictionary<string, object?>
+        {
+            ["name"] = name,
+            ["author"] = "HomePort",
+            ["category"] = "Utilities",
+            ["link"] = "https://github.com/joshlove007/HomePort",
+            ["version"] = "1.0.0",
+            ["license"] = "personal,business",
+            ["idPrefix"] = prefix,
+            ["configPrefix"] = prefix,
+            ["image"] = null,
+            ["settings"] = true,
+            ["bind"] = true,
+            ["homepage"] = homepage,
+            ["api"] = api,
+            ["enabled"] = enabled,
+        };
+        if (dbPrefix is not null)
+        {
+            plugin["dbPrefix"] = dbPrefix;
+        }
+
+        return plugin;
+    }
 
     /// <summary>The settings form for <c>SPEEDTEST-Auth-include</c>: one select listing every group.</summary>
     private static async Task<IResult> SpeedtestSettingsAsync(HttpContext http, HomePortDb db, SettingsStore settings)

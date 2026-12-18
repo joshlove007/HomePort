@@ -66,8 +66,12 @@ internal static class CompatUserObject
         };
     }
 
-    /// <summary>What <c>tokenList</c> calls a session's <c>id</c> and <c>DELETE /api/v2/token/{id}</c> takes: a hash of the session id, not the id itself.</summary>
-    public static string PublicSessionId(string sessionId) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(sessionId)))[..16];
+    /// <summary>
+    /// What <c>tokenList</c> calls a session's <c>id</c> and <c>DELETE /api/v2/token/{id}</c> takes: a number derived from a
+    /// hash of the session id, not the id itself. A number like Organizr's row ids, under 2^52 so JavaScript keeps it exact.
+    /// </summary>
+    public static long PublicSessionId(string sessionId) =>
+        long.Parse(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sessionId)))[..13], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
     private static async Task<Dictionary<string, object?>> AnonymousAsync(HttpContext http, bool apiKey, CancellationToken cancellationToken)
     {

@@ -202,7 +202,7 @@ public sealed partial class OrganizrImport
             run.ImportedUserIds.Add(userId);
             var email = Text(row, "email");
             user.Username = username;
-            user.Email = email is { Length: <= 254 } ? email : null;
+            user.Email = email is { Length: <= 254 } && !User.IsReservedEmail(email) ? email : null;
             user.PasswordHash = hash;
             user.GroupId = groupId.Value;
             user.Image = run.Images.Map(Decode(Text(row, "image")), $"user '{username}'");
