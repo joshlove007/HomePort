@@ -125,6 +125,8 @@ public sealed class OrganizrImportTests
         Assert.Equal("fake-couchpotato-token", await secrets.GetAsync("unmapped.couchpotatoToken", Cancel));
         Assert.Contains("fake-nested-api-key", await secrets.GetAsync("unmapped.myPlugin", Cancel), StringComparison.Ordinal);
         Assert.Equal("FAKETOTPSECRET", await secrets.GetAsync("users.2.totpSecret", Cancel));
+        // Sign-in uses imported TOTP secrets (see Re_importing_the_same_person...), and the report says so.
+        Assert.Contains(report.Warnings, w => w.Message == "1 user(s) use two-factor sign-in; their TOTP secrets are stored encrypted and HomePort's sign-in asks for codes from the same authenticator app.");
         Assert.Equal("fake-user-plex-token", await secrets.GetAsync("users.2.plexToken", Cancel));
 
         // An enc value that won't decrypt was never encrypted: kept as written, and flagged.
@@ -992,6 +994,31 @@ public sealed class OrganizrImportTests
             // One directory link, under the name Organizr has now.
             var link = await db.ExternalLogins.SingleAsync(l => l.UserId == 3 && l.Provider == DirectoryIdentity.Provider, Cancel);
             Assert.Equal(carol.Username, link.Subject);
+        });
+    }
+
+    [Fact]
+    public async Task Re_importing_after_a_rename_in_homeport_keeps_the_same_account_and_its_access()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        var carol = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Id == 3, Cancel));
+        using var client = await factory.SignedInClientAsync(carol);
+        // Carol renames herself the way HomePort does it, which stops trusting her name for single sign-on.
+        (await CompatCalls.PutAsync(client, "/api/v2/users/3", new { username = "caroline" })).AssertSuccess("User info updated");
+        var links = await factory.QueryAsync(db => db.ExternalLogins.Where(l => l.UserId == 3).Select(l => l.Provider).OrderBy(p => p).ToListAsync(Cancel));
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db =>
+        {
+            var account = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
+            Assert.Equal("carol", account.Username);
+            Assert.False(account.IdentifiersTrusted);
+            Assert.True(await db.Sessions.AnyAsync(s => s.UserId == 3 && !s.Revoked, Cancel));
+            Assert.Equal(links, await db.ExternalLogins.Where(l => l.UserId == 3).Select(l => l.Provider).OrderBy(p => p).ToListAsync(Cancel));
         });
     }
 

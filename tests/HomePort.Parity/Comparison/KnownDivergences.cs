@@ -127,6 +127,7 @@ public static class KnownDivergences
     {
         SubsetPaths = ["$.response.data"],
         IgnoredPaths = ["$.response.data.Bookmark.api"],
+        OptionalPaths = ["$.response.data.Bookmark.api"],
     };
 
     public static Divergence CsrfInsteadOfFormKey { get; } = new(

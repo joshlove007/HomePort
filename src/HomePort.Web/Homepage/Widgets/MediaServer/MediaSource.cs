@@ -23,15 +23,11 @@ internal sealed record MediaSource(
     private static readonly string[] RecentTypes = ["Movie", "Episode", "MusicAlbum"];
 
     /// <summary>
-    /// Opens the configured server. Throws <see cref="HttpRequestException"/> when it isn't usable (no URL or no key),
-    /// which the routes answer like an unreachable server. Requests get the shared fixed timeout.
+    /// Opens the server <paramref name="saved"/> describes. Throws <see cref="HttpRequestException"/> when it isn't
+    /// usable (no URL or no key), which the routes answer like an unreachable server. Requests get the shared fixed timeout.
     /// </summary>
-    public static async Task<MediaSource> OpenAsync(MediaServerApp app, IServiceProvider services, CancellationToken cancellationToken)
-    {
-        var (settings, connection) = await app.ReadAsync(services, cancellationToken);
-        var shared = await services.GetRequiredService<SettingsStore>().GetAsync<PlexSettings>(PlexSettings.Section, cancellationToken);
-        return Open(app, services, settings, connection, shared);
-    }
+    public static MediaSource Open(MediaServerApp app, IServiceProvider services, MediaSaved saved) =>
+        Open(app, services, saved.Settings, saved.Connection, saved.Shared);
 
     public static MediaSource Open(
         MediaServerApp app, IServiceProvider services, MediaServerWidgetSettings settings, MediaConnection connection, PlexSettings shared, TimeSpan? timeout = null)
@@ -75,22 +71,36 @@ internal sealed record MediaSource(
     internal static bool IsLiveTv(MediaServerItem item) =>
         item.Type is "TvChannel" or "LiveTvChannel" or "LiveTvProgram" or "Program" or "Channel" || !string.IsNullOrEmpty(item.ChannelId);
 
-    /// <summary>The library account's newest movies, shows and albums, newest first.</summary>
+    /// <summary>
+    /// The library account's newest movies, shows and albums. Each type's list keeps the server's order: grouped
+    /// episodes come as their show, whose own date is when the show was added, not its newest episode. So an item sorts
+    /// by the newest date among it and the items after it in its list, which merges the lists without reordering any.
+    /// </summary>
     public async Task<IReadOnlyList<MediaItem>> RecentAsync(MediaView view, CancellationToken cancellationToken)
     {
         var userId = await Library.UserIdAsync(this, cancellationToken);
         var limit = Math.Clamp(Shared.RecentLimit, 1, MaxRecentPerType);
         var lists = await Task.WhenAll(RecentTypes.Select(type => Client.GetLatestAsync(Auth, userId, type, limit, cancellationToken)));
         return [.. lists
-            .SelectMany(list => list.Take(limit))
-            .Where(item => item is not null && MediaServerClient.IsItemId(item.Id))
-            .Select(item => MediaItems.From(item, view))
-            .OrderByDescending(item => item.AddedAt)];
+            .SelectMany(list =>
+            {
+                var items = list.Take(limit).Where(item => item is not null && MediaServerClient.IsItemId(item.Id)).Select(item => MediaItems.From(item, view)).ToList();
+                var keys = new long[items.Count];
+                var newest = long.MinValue;
+                for (var i = items.Count - 1; i >= 0; i--)
+                {
+                    keys[i] = newest = Math.Max(newest, items[i].AddedAt);
+                }
+
+                return items.Select((item, i) => (Item: item, Key: keys[i]));
+            })
+            .OrderByDescending(entry => entry.Key)
+            .Select(entry => entry.Item)];
     }
 
     /// <summary>
     /// One item's details; empty when the library account can't see it. Visibility is checked first: the per-user item
-    /// route of Emby and Jellyfin 10.8 returns any item, whatever the user's library access.
+    /// route of Emby and Jellyfin 10.8 returns any item, whatever the user's library access, parental rating or blocked tags.
     /// </summary>
     public async Task<IReadOnlyList<MediaItem>> MetadataAsync(string itemId, MediaView view, CancellationToken cancellationToken)
     {

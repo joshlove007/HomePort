@@ -82,8 +82,64 @@ public sealed partial class MediaServerClient(HttpClient http)
             auth,
             () => GetJsonAsync<ItemsResult>(auth, $"UserViews?userId={userId}", cancellationToken),
             () => GetJsonAsync<ItemsResult>(auth, $"Users/{userId}/Views", cancellationToken));
-        return (result.Items ?? []).OfType<MediaServerItem>().Select(item => item.Id).Where(IsItemId).Select(id => SameItem(id!)).ToHashSet(StringComparer.Ordinal);
+        return Ids(result.Items);
     }
+
+    /// <summary>
+    /// The libraries <paramref name="userId"/> can open that Jellyfin may group into one view (movies, shows), as
+    /// <see cref="SameItem"/> ids: their grouping options (<c>/UserViews/GroupingOptions</c>, before Jellyfin 10.9 and on
+    /// Emby <c>/Users/&lt;id&gt;/GroupingOptions</c>). A grouped view has an id of its own, while an item's ancestors name
+    /// the library itself, so the views alone miss these. Empty when the server doesn't have the route (404).
+    /// </summary>
+    public async Task<IReadOnlySet<string>> GetGroupableLibraryIdsAsync(MediaServerAuth auth, string userId, CancellationToken cancellationToken)
+    {
+        RequireId(userId);
+        try
+        {
+            return Ids(await PerUserAsync(
+                auth,
+                () => GetJsonAsync<List<MediaServerItem>>(auth, $"UserViews/GroupingOptions?userId={userId}", cancellationToken),
+                () => GetJsonAsync<List<MediaServerItem>>(auth, $"Users/{userId}/GroupingOptions", cancellationToken)));
+        }
+        catch (HttpRequestException exception) when (exception.StatusCode == HttpStatusCode.NotFound)
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// Which of <paramref name="itemIds"/> <paramref name="userId"/> finds in library <paramref name="libraryId"/>, as
+    /// <see cref="SameItem"/> ids: a query as the user rooted in the library (<c>ParentId</c>, <c>Recursive</c>), so the
+    /// server applies the user's parental rating and blocked tags, which Jellyfin 10.8's ancestors and per-user item
+    /// routes don't. Null when the server answered with an error.
+    /// </summary>
+    public async Task<IReadOnlySet<string>?> GetItemsInLibraryAsync(
+        MediaServerAuth auth, string userId, string libraryId, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken)
+    {
+        RequireId(userId);
+        var ids = itemIds.Where(IsItemId).ToList();
+        if (!IsItemId(libraryId) || ids.Count == 0)
+        {
+            return new HashSet<string>(StringComparer.Ordinal);
+        }
+
+        var query = $"ParentId={libraryId}&Recursive=true&Ids={string.Join(',', ids)}&EnableTotalRecordCount=false&EnableImages=false&EnableUserData=false";
+        try
+        {
+            var result = await PerUserAsync(
+                auth,
+                () => GetJsonAsync<ItemsResult>(auth, $"Items?userId={userId}&{query}", cancellationToken),
+                () => GetJsonAsync<ItemsResult>(auth, $"Users/{userId}/Items?{query}", cancellationToken));
+            return Ids(result.Items);
+        }
+        catch (HttpRequestException exception) when (exception.StatusCode is not null)
+        {
+            return null;
+        }
+    }
+
+    private static HashSet<string> Ids(IEnumerable<MediaServerItem?>? items) =>
+        (items ?? []).OfType<MediaServerItem>().Select(item => item.Id).Where(IsItemId).Select(id => SameItem(id!)).ToHashSet(StringComparer.Ordinal);
 
     /// <summary>
     /// The ids of the folders above <paramref name="itemId"/> as <paramref name="userId"/> sees them

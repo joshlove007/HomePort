@@ -3,6 +3,7 @@ using System.Text;
 using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.MediaServer;
+using HomePort.Integrations.Plex;
 
 namespace HomePort.Web.Homepage.Widgets.MediaServer;
 
@@ -21,6 +22,9 @@ internal sealed record MediaConnection(Uri? BaseUri, bool DisableCertCheck, bool
 
     public override string ToString() => $"MediaConnection {{ BaseUri = {BaseUri} }}";
 }
+
+/// <summary>What one request reads (<see cref="MediaServerApp.ReadAsync"/>): the widget's settings, the connection and the settings shared with Plex.</summary>
+internal sealed record MediaSaved(MediaServerWidgetSettings Settings, MediaConnection Connection, PlexSettings Shared);
 
 /// <summary>
 /// What differs between the Jellyfin and the Emby widget: names, Organizr's keys, and where the settings and the
@@ -71,13 +75,18 @@ internal abstract class MediaServerApp
     /// <summary>How strictly the certificate is checked (<see cref="IntegrationHttp.TlsFor"/> unless the app needs stricter).</summary>
     public virtual IntegrationTls TlsFor(IntegrationServer server, bool customCaAvailable) => IntegrationHttp.TlsFor(server, customCaAvailable);
 
-    /// <summary>The settings and the connection from one snapshot, so a save in between can't pair a new key with an old address.</summary>
-    public Task<(MediaServerWidgetSettings Settings, MediaConnection Connection)> ReadAsync(IServiceProvider services, CancellationToken cancellationToken) =>
-        SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
-        (
-            await ReadSettingsAsync(services.GetRequiredService<SettingsStore>(), cancellationToken),
-            await ReadConnectionAsync(services, cancellationToken)
-        ), cancellationToken);
+    /// <summary>
+    /// The settings, the connection and the settings shared with Plex from one snapshot, so a save in between can't pair a
+    /// new key with an old address, or let a request be allowed by one version of the settings and served by another.
+    /// </summary>
+    public Task<MediaSaved> ReadAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var store = services.GetRequiredService<SettingsStore>();
+        return SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () => new MediaSaved(
+            await ReadSettingsAsync(store, cancellationToken),
+            await ReadConnectionAsync(services, cancellationToken),
+            await store.GetAsync<PlexSettings>(PlexSettings.Section, cancellationToken)), cancellationToken);
+    }
 
     /// <summary>Organizr's not_empty check: the URL, then the API key.</summary>
     public async Task<string?> MissingSettingAsync(IServiceProvider services, CancellationToken cancellationToken)

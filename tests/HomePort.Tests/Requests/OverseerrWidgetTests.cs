@@ -20,7 +20,12 @@ public sealed class OverseerrWidgetTests : IDisposable
     private const string ListPath = "/api/v2/homepage/overseerr/requests";
 
     private readonly FakeSeerr _seerr = new();
+    private readonly SaveAfterSectionRead _saveMeanwhile = new();
     private readonly HomePortFactory _factory;
+
+    // Read when the app is first used, so a test may change them before its first request.
+    private TimeSpan _requestTimeout = TimeSpan.FromSeconds(2);
+    private OverseerrTitles _titles = new() { Deadline = TimeSpan.FromSeconds(1) };
 
     public OverseerrWidgetTests()
     {
@@ -28,8 +33,9 @@ public sealed class OverseerrWidgetTests : IDisposable
         {
             TestServices = services =>
             {
-                services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromSeconds(2));
-                services.AddSingleton(new OverseerrTitles { Deadline = TimeSpan.FromSeconds(1) });
+                services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = _requestTimeout);
+                services.AddSingleton(_ => _titles);
+                services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(_saveMeanwhile));
                 foreach (var tls in Enum.GetValues<IntegrationTls>())
                 {
                     services.AddHttpClient(IntegrationHttp.ClientName(OverseerrSource.ClientName, tls)).ConfigurePrimaryHttpMessageHandler(() => _seerr);
@@ -382,17 +388,103 @@ public sealed class OverseerrWidgetTests : IDisposable
         _seerr.StallTitles = true;
         _seerr.RequestList = [.. Enumerable.Range(1, 9).Select(i =>
             (System.Text.Json.Nodes.JsonNode)FakeSeerr.Request(3000 + i, 1, "movie", 700 + i, 501, 2, 2, "2026-12-01T10:00:00.000Z"))];
+        // Only the deadline can end the stalled lookups: it runs on timers the test fires, and each request's own
+        // timeout is far away. No wall-clock thresholds, so a busy machine can't fail this.
+        var timers = new ManualTimers();
+        _titles = new OverseerrTitles { Deadline = TimeSpan.FromSeconds(10), Time = timers };
+        _requestTimeout = TimeSpan.FromMinutes(5);
         await SetUpAsync();
         using var user = await UserAsync();
+        int TitleLookups()
+        {
+            lock (_seerr.Calls)
+            {
+                return _seerr.Calls.Count(call => call.StartsWith("GET /api/v1/movie/", StringComparison.Ordinal));
+            }
+        }
 
-        var started = TimeProvider.System.GetTimestamp();
-        var (status, body) = await GetAsync(user, DataPath);
+        var card = GetAsync(user, DataPath);
+        // Four at a time: the first four are sent and stall; the other five wait for a slot.
+        for (var waited = 0; TitleLookups() < 4 && waited < 3000; waited++)
+        {
+            await Task.Delay(10, Cancel);
+        }
 
-        // Nine lookups in batches of four, each waiting out a 2 s timeout, would take about 6 s.
-        Assert.True(TimeProvider.System.GetElapsedTime(started) < TimeSpan.FromSeconds(4));
+        Assert.Equal(4, TitleLookups());
+        Assert.False(card.IsCompleted);
+        // One deadline for all nine: firing it once ends the stalled four and the five still waiting.
+        Assert.Equal(1, timers.Count);
+        timers.FireAll();
+        var (status, body) = await card.WaitAsync(TimeSpan.FromSeconds(60), Cancel);
+
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.All(Rows(body), r => Assert.Equal("Unknown title", r.GetProperty("title").GetString()));
         Assert.Equal(9, Rows(body).Count);
+    }
+
+    /// <summary>A clock whose timers only fire when the test says so.</summary>
+    private sealed class ManualTimers : TimeProvider
+    {
+        private readonly List<ManualTimer> _timers = [];
+
+        public int Count
+        {
+            get
+            {
+                lock (_timers)
+                {
+                    return _timers.Count;
+                }
+            }
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new ManualTimer(callback, state);
+            lock (_timers)
+            {
+                _timers.Add(timer);
+            }
+
+            return timer;
+        }
+
+        public void FireAll()
+        {
+            ManualTimer[] timers;
+            lock (_timers)
+            {
+                timers = [.. _timers];
+            }
+
+            foreach (var timer in timers)
+            {
+                timer.Fire();
+            }
+        }
+
+        private sealed class ManualTimer(TimerCallback callback, object? state) : ITimer
+        {
+            private bool _disposed;
+
+            public bool Change(TimeSpan dueTime, TimeSpan period) => !_disposed;
+
+            public void Fire()
+            {
+                if (!_disposed)
+                {
+                    callback(state);
+                }
+            }
+
+            public void Dispose() => _disposed = true;
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 
     [Theory]
@@ -440,6 +532,25 @@ public sealed class OverseerrWidgetTests : IDisposable
         _seerr.IgnoreUserSkip = true;
         var again = OverseerrSource.Connect(scope.ServiceProvider, new SeerrSsoSettings { Url = FakeSeerr.BaseUrl }, FakeSeerr.ApiKey, new OverseerrSettings());
         Assert.Null(await OverseerrSource.AccountAsync(again, Caller("alice2", "alice@example.test"), Cancel));
+    }
+
+    [Fact]
+    public async Task A_search_is_allowed_and_sent_with_one_settings_snapshot()
+    {
+        await SetUpAsync();
+        using var alice = await UserAsync(email: "alice@example.test");
+        // An admin saves another key right after the request read the widget's options (and its request group).
+        _saveMeanwhile.Arm(OverseerrSettings.Section, async () =>
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(SeerrSsoSettings.ApiKeySecret, "synthetic-moved-key", CancellationToken.None);
+        });
+
+        var (status, _) = await GetAsync(alice, OverseerrEndpoints.SearchPath + "?q=synthetic");
+        await _saveMeanwhile.Saved!;
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains(_seerr.Calls, call => call.StartsWith("GET /api/v1/search", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace HomePort.Parity;
 
@@ -38,25 +39,39 @@ public static class ConfigSwitch
             // Organizr reads its config through PHP's code cache, which notices a save only after a couple of seconds.
             foreach (var (key, value) in values)
             {
-                var expected = JsonSerializer.SerializeToNode(value);
                 for (var attempt = 1; ; attempt++)
                 {
                     var read = await target.SendAsync(ParityRequest.Get($"/api/v2/config/{key}") with { WithApiKey = true }, cancellationToken);
-                    // Organizr reads a switched-off flag back as null or "".
-                    var actual = read.Node("response.data");
-                    if (ParityComparer.SameValue(expected, actual) || (value is false && actual?.ToString() is null or ""))
+                    if (ReadsBack(read, value))
                     {
                         break;
                     }
 
                     if (attempt == 30)
                     {
-                        throw new InvalidOperationException($"{target.Name}: {key} still reads {read.Value("response.data")} after saving {expected}.");
+                        throw new InvalidOperationException($"{target.Name}: {key} still reads {read.Status} {read.Value("response.data")} after saving {JsonSerializer.SerializeToNode(value)}.");
                     }
 
                     await Task.Delay(TimeSpan.FromMilliseconds(500), cancellationToken);
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Whether a read of one setting shows the value just saved. Only a successful read counts (200, a <c>success</c>
+    /// envelope with a <c>data</c> member): a failed one (401, 500, an HTML error page, an error envelope) has no usable
+    /// <c>response.data</c>, which would otherwise pass for a switched-off flag.
+    /// </summary>
+    internal static bool ReadsBack(ResponseSnapshot read, object value)
+    {
+        if (read.Status != 200 || read.Node("response") is not JsonObject response || read.Value("response.result") != "success" || !response.ContainsKey("data"))
+        {
+            return false;
+        }
+
+        // Organizr reads a switched-off flag back as null or "".
+        var actual = response["data"];
+        return ParityComparer.SameValue(JsonSerializer.SerializeToNode(value), actual) || (value is false && actual?.ToString() is null or "");
     }
 }

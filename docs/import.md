@@ -383,9 +383,9 @@ Jellyfin widget reaches Jellyfin with those (an `apiKeyFile` there counts too). 
 Refresh intervals (`homepageStreamRefresh`, `homepageRecentRefresh`), `homepageRecentLimit`, `cacheImageSize` and the
 `homepageShowStreamNames*` keys are shared by Plex, Emby and Jellyfin in Organizr, so all three read them from
 `homepage.plex`. `libraryUser` (whose libraries the card shows; empty = the first administrator) is HomePort's own.
-It limits the card to the libraries that account can open (checked through each item's parent folders, failing
-closed). It doesn't apply per-item parental ratings or tag blocks on Jellyfin 10.8, and libraries the account sees
-only through Jellyfin's grouped views are hidden rather than shown.
+It limits the card to the libraries that account can open, grouped views included (checked through each item's parent
+folders, failing closed), and to the items it may see there: each item is looked up as that account within its library,
+so the account's parental rating and blocked tags apply on Jellyfin 10.8 too.
 
 | Property | Type | From | Organizr default |
 | --- | --- | --- | --- |

@@ -36,8 +36,12 @@ internal static class NetdataGraphics
         return $"M 50 10 A 40 40 0 {(f > 0.5 ? 1 : 0)} 1 {N(50 + (40 * Math.Sin(angle)))} {N(50 - (40 * Math.Cos(angle)))}";
     }
 
-    /// <summary>A polyline through <paramref name="oldestFirst"/> in a <c>0 0 100 40</c> box, scaled from 0 to <paramref name="max"/>.</summary>
-    public static string Line(IReadOnlyList<double> oldestFirst, double max)
+    /// <summary>
+    /// A path through <paramref name="oldestFirst"/> in a <c>0 0 100 40</c> box, scaled from 0 to <paramref name="max"/>.
+    /// Points stay at their place in time: a point without data (null) breaks the line, and a point alone between two
+    /// such gaps is drawn as a dot (a zero-length segment the round line cap shows).
+    /// </summary>
+    public static string Line(IReadOnlyList<double?> oldestFirst, double max)
     {
         if (oldestFirst.Count == 0)
         {
@@ -45,9 +49,26 @@ internal static class NetdataGraphics
         }
 
         var top = max > 0 && double.IsFinite(max) ? max : 1;
-        IReadOnlyList<double> points = oldestFirst.Count == 1 ? [oldestFirst[0], oldestFirst[0]] : oldestFirst;
-        return string.Join(' ', points.Select((value, i) =>
-            $"{N(100.0 * i / (points.Count - 1))},{N(38 - (36 * Clamp(value / top)))}"));
+        IReadOnlyList<double?> points = oldestFirst.Count == 1 ? [oldestFirst[0], oldestFirst[0]] : oldestFirst;
+        var runs = new List<List<string>>();
+        List<string>? run = null;
+        for (var i = 0; i < points.Count; i++)
+        {
+            if (points[i] is not { } value)
+            {
+                run = null;
+                continue;
+            }
+
+            if (run is null)
+            {
+                runs.Add(run = []);
+            }
+
+            run.Add($"{N(100.0 * i / (points.Count - 1))},{N(38 - (36 * Clamp(value / top)))}");
+        }
+
+        return string.Join(' ', runs.Select(segment => $"M {segment[0]} L {string.Join(" L ", segment.Count == 1 ? segment : segment.Skip(1))}"));
     }
 
     private static double Clamp(double value) => double.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0;
