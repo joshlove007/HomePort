@@ -15,8 +15,11 @@
   const UPLOAD_BYTES = 4 * 1024 * 1024;
 
   // Only one test at a time in this browser: two would share the link and each measure about half of it. The running
-  // test holds a lock in localStorage (shared by every card and tab of this origin) and renews it while it runs; a tab
-  // that closes or crashes without releasing it only blocks others until it expires.
+  // test holds a Web Lock, which every card and tab of this origin shares; the browser grants it atomically and drops
+  // it when the test ends or the tab closes. Without the Web Locks API (old browsers, plain HTTP outside localhost) the
+  // fallback is a lock in localStorage that the test renews while it runs; a tab that closes or crashes without
+  // releasing it only blocks others until it expires. That one isn't atomic across tabs, so it's best effort.
+  const WEB_LOCK_NAME = 'homeport.speedtest';
   const LOCK_KEY = 'homeport.speedtest.running';
   const LOCK_TTL_MS = 30000;
   const LOCK_RENEW_MS = 5000;
@@ -81,6 +84,25 @@
     };
     window.addEventListener('pagehide', release);
     return release;
+  }
+
+  // Runs task() while holding the one-test lock. Resolves to false, without running it, when another card or tab holds it.
+  function exclusively(task) {
+    if (navigator.locks && typeof navigator.locks.request === 'function') {
+      return navigator.locks.request(WEB_LOCK_NAME, { ifAvailable: true }, async lock => {
+        if (!lock) {
+          return false;
+        }
+        await task();
+        return true;
+      });
+    }
+
+    const release = acquireLock();
+    if (!release) {
+      return Promise.resolve(false);
+    }
+    return Promise.resolve().then(task).finally(release).then(() => true);
   }
 
   // Each [data-speedtest] card gets its own state; data-st-ready makes sure a card is only set up once, even if
@@ -315,17 +337,8 @@
       part('empty').hidden = true;
     }
 
-    async function run() {
-      const release = acquireLock();
-      if (!release) {
-        show('status', 'A test is already running in this browser. Try again when it has finished.');
-        return;
-      }
-
-      const controller = new AbortController();
-      const signal = controller.signal;
-      current = { controller };
-      startButton.textContent = 'Stop';
+    // The test itself; run() holds the one-test lock around it. It reports its own failures in the status line.
+    async function test(signal) {
       for (const name of ['download', 'upload', 'ping', 'jitter']) {
         show(name, '-');
       }
@@ -356,8 +369,22 @@
         show('status', 'Done.');
       } catch (error) {
         show('status', error.name === 'AbortError' ? 'Stopped.' : `The test failed. ${error.message}`);
+      }
+    }
+
+    async function run() {
+      // Set before waiting for the lock, so a second click stops this attempt instead of starting another.
+      const controller = new AbortController();
+      current = { controller };
+      startButton.textContent = 'Stop';
+
+      try {
+        if (!await exclusively(() => test(controller.signal))) {
+          show('status', 'A test is already running in this browser. Try again when it has finished.');
+        }
+      } catch (error) {
+        show('status', `The test failed. ${error.message}`);
       } finally {
-        release();
         current = null;
         startButton.textContent = 'Start';
       }
