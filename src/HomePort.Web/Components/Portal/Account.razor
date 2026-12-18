@@ -1,90 +1,113 @@
 @page "/account"
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
+@attribute [AccountLink("Profile", "Your name, picture and how you sign in", Order = 0, Icon = Icons.Material.Outlined.AccountCircle)]
+@using HomePort.Web.Components.Layout
+@using HomePort.Web.Users.Avatars
+@using Microsoft.EntityFrameworkCore
+@inject HomePortDb Db
 @inject SettingsStore Settings
-@inject NavigationManager Navigation
+@inject TimeProvider Time
 
-<PageTitle>Account · HomePort</PageTitle>
-<HeadContent>
-    <link rel="stylesheet" href="@Assets["signin.css"]" />
-    <link rel="stylesheet" href="@Assets["account.css"]" />
-</HeadContent>
+<PageTitle>Profile · HomePort</PageTitle>
 
-<section class="hp-card hp-narrow hp-account">
-    <h1>Your account</h1>
-    <p class="hp-muted">Signed in as @CurrentUser.From(HttpContext).Username</p>
-    <ul class="hp-account-links">
-        @foreach (var link in AccountLinks.Items)
-        {
-            <li>
-                <a href="@link.Href">@link.Title</a>
-                <span class="hp-muted">@link.Description</span>
-            </li>
-        }
-    </ul>
+<AccountShell Section="/account">
+    @if (_user is { } user)
+    {
+        <section class="hp-account-card hp-profile" aria-labelledby="profile-name">
+            <a class="hp-profile-avatar" href="@AvatarEndpoints.PagePath" aria-label="Change your profile picture">
+                @if (_picture is not null)
+                {
+                    <img src="@_picture" alt="" width="96" height="96" referrerpolicy="no-referrer" />
+                }
+                else
+                {
+                    <span class="hp-profile-letter" aria-hidden="true">@Initial(user.Username)</span>
+                }
+                <span class="hp-profile-change" aria-hidden="true">@HomePortHeader.Svg(Icons.Material.Outlined.PhotoCamera) Change</span>
+            </a>
+            <div class="hp-profile-text">
+                <h1 id="profile-name">@user.Username</h1>
+                @if (Email(user.Email) is { } email)
+                {
+                    <p class="hp-muted">@email</p>
+                }
+                <ul class="hp-chips" aria-label="Group and sign-in methods">
+                    <li class="hp-chip hp-chip-group">@HomePortHeader.Svg(Icons.Material.Outlined.Group) @_groupName</li>
+                    @foreach (var method in _methods)
+                    {
+                        <li class="hp-chip">@HomePortHeader.Svg(method.Icon) @method.Label</li>
+                    }
+                </ul>
+            </div>
+        </section>
 
-    @* Posted as a normal form and answered with a redirect, so the page (and its header) is drawn again with the new choice. *@
-    <form method="post" @formname="account-navigation" @onsubmit="SaveNavigationAsync" data-enhance="false" class="hp-account-navigation">
-        <AntiforgeryToken />
-        <fieldset>
-            <legend>Navigation</legend>
-            <p class="hp-muted">How you switch between tabs. The app launcher is the 9-dot button in the header.</p>
-            @foreach (var (value, label) in Choices)
-            {
-                <label>
-                    <input type="radio" name="NavigationChoice" value="@value" checked="@(_choice == value)" />
-                    @label
-                </label>
-            }
-        </fieldset>
-        <button type="submit" class="hp-button-quiet">Save</button>
-        @if (Saved == "navigation")
-        {
-            <span role="status" class="hp-muted">Saved.</span>
-        }
-    </form>
-</section>
+        <section class="hp-account-card" aria-labelledby="profile-details">
+            <h2 id="profile-details">Details</h2>
+            <dl class="hp-account-details">
+                <div>
+                    <dt>User name</dt>
+                    <dd>@user.Username</dd>
+                </div>
+                <div>
+                    <dt>Email</dt>
+                    <dd>@(Email(user.Email) ?? "None")</dd>
+                </div>
+                <div>
+                    <dt>Group</dt>
+                    <dd>@_groupName</dd>
+                </div>
+                <div>
+                    <dt>Signs in with</dt>
+                    <dd>@(_methods.Count == 0 ? "No sign-in method is set up; ask an admin." : string.Join(", ", _methods.Select(m => m.Label)))</dd>
+                </div>
+                <div>
+                    <dt>Member since</dt>
+                    <dd>@AccountTime.Element(user.Created, Now, user.Created.ToString("d MMM yyyy", System.Globalization.CultureInfo.InvariantCulture))</dd>
+                </div>
+                @if (user.LastLogin is { } lastLogin)
+                {
+                    <div>
+                        <dt>Last sign-in</dt>
+                        <dd>@AccountTime.Element(lastLogin, Now)</dd>
+                    </div>
+                }
+            </dl>
+            <p class="hp-muted hp-account-small">Only an admin can change your user name, email or group.</p>
+        </section>
+    }
+</AccountShell>
 
 @code {
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
 
-    [SupplyParameterFromForm(FormName = "account-navigation")]
-    private string? NavigationChoice { get; set; }
+    private User? _user;
+    private string? _picture;
+    private string _groupName = string.Empty;
+    private IReadOnlyList<AccountSignIn> _methods = [];
 
-    [SupplyParameterFromQuery]
-    private string? Saved { get; set; }
-
-    private string _choice = string.Empty;
-    private string _siteDefault = PortalNavigation.Sidebar;
-
-    private IEnumerable<(string Value, string Label)> Choices =>
-    [
-        (string.Empty, $"Site default ({Describe(_siteDefault).ToLowerInvariant()})"),
-        (PortalNavigation.Sidebar, Describe(PortalNavigation.Sidebar)),
-        (PortalNavigation.Launcher, Describe(PortalNavigation.Launcher)),
-    ];
+    private DateTime Now => Time.GetUtcNow().UtcDateTime;
 
     protected override async Task OnInitializedAsync()
     {
-        _siteDefault = PortalNavigation.Resolve((await Settings.GetAsync<PortalSettings>(PortalSettings.Section, HttpContext.RequestAborted)).NavigationStyle, null);
-        if (CurrentUser.From(HttpContext).Id is { } id)
-        {
-            var mine = await Settings.GetAsync<UserPortalSettings>(PortalNavigation.UserSection(id), HttpContext.RequestAborted);
-            _choice = PortalNavigation.Normalize(mine.NavigationStyle) ?? string.Empty;
-        }
-    }
-
-    private async Task SaveNavigationAsync()
-    {
-        if (CurrentUser.From(HttpContext).Id is not { } id)
+        var aborted = HttpContext.RequestAborted;
+        var id = CurrentUser.From(HttpContext).Id;
+        _user = id is null ? null : await Db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, aborted);
+        if (_user is null)
         {
             return;
         }
 
-        var choice = PortalNavigation.Normalize(NavigationChoice) ?? string.Empty;
-        await Settings.SaveAsync(PortalNavigation.UserSection(id), new UserPortalSettings { NavigationStyle = choice }, HttpContext.RequestAborted);
-        Navigation.NavigateTo("/account?saved=navigation", forceLoad: true);
+        _picture = PortalMenu.AvatarUrl(_user.Image);
+        _groupName = await Db.Groups.AsNoTracking().Where(g => g.Id == _user.GroupId).Select(g => g.Name).FirstOrDefaultAsync(aborted)
+            ?? $"Group {_user.GroupId.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+        var ldap = await Settings.GetAsync<LdapSettings>(LdapSettings.Section, aborted);
+        _methods = await AccountSignIns.ListAsync(HttpContext.RequestServices, _user, ldap, aborted);
     }
 
-    private static string Describe(string style) => style == PortalNavigation.Launcher ? "App launcher" : "Sidebar";
+    private static string Initial(string name) => name.Length > 0 ? name[..1].ToUpperInvariant() : "?";
+
+    // Imported and directory accounts can carry a made-up address; it isn't theirs, so it isn't shown.
+    private static string? Email(string? email) =>
+        string.IsNullOrWhiteSpace(email) || email.EndsWith("@placeholder.eml", StringComparison.OrdinalIgnoreCase) ? null : email;
 }

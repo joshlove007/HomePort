@@ -10,34 +10,45 @@
 
 @if (_visible)
 {
-    <h2 id="plex">Plex</h2>
-    @if (_message is not null)
-    {
-        <p role="status">@_message</p>
-    }
+    <section class="hp-account-card" id="plex" aria-labelledby="plex-heading">
+        <div class="hp-account-card-head">
+            <h2 id="plex-heading">Plex</h2>
+            <span class="@(_linkedSince is null ? "hp-pill" : "hp-pill hp-pill-on")">@(_linkedSince is null ? "Not linked" : "Linked")</span>
+        </div>
+        @if (_message is not null)
+        {
+            <p class="hp-account-note" role="status">@_message</p>
+        }
 
-    @if (_linkedSince is { } since)
-    {
-        <p>Your Plex account is linked (since @since.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)).@(_enabled ? " When you sign in, HomePort signs Plex Web in for you where it can." : "")</p>
-        <form method="post" action="@PlexSso.UnlinkPath" class="hp-signin-form" data-enhance="false">
-            <AntiforgeryToken />
-            <button type="submit" class="hp-button">Unlink Plex account</button>
-        </form>
-    }
-    else if (_authUrl is not null)
-    {
-        <p>Approve HomePort in Plex. Plex then sends you back here.</p>
-        <p><a class="hp-button" href="@_authUrl" rel="noreferrer" data-hp-plex-auth="@(_openNow ? "open" : "wait")">Continue to Plex</a></p>
-        <p><a href="@PlexSso.CallbackPath">I've approved it, check again</a></p>
-    }
-    else
-    {
-        <p>Link your Plex account once, and HomePort signs Plex Web in for you whenever you sign in here.</p>
-        <form method="post" action="@PlexSso.LinkPath" class="hp-signin-form" data-enhance="false">
-            <AntiforgeryToken />
-            <button type="submit" class="hp-button">Link Plex account</button>
-        </form>
-    }
+        @if (_linkedSince is { } since)
+        {
+            <p>Your Plex account is linked (since @since.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)).@(_enabled ? " When you sign in, HomePort signs Plex Web in for you where it can." : "")</p>
+            <form method="post" action="@PlexSso.UnlinkPath" class="hp-account-form" data-enhance="false">
+                <AntiforgeryToken />
+                <div class="hp-account-actions">
+                    <button type="submit" class="hp-account-button">Unlink Plex account</button>
+                </div>
+            </form>
+        }
+        else if (_authUrl is not null)
+        {
+            <p>Approve HomePort in Plex. Plex then sends you back here.</p>
+            <div class="hp-account-actions">
+                <a class="hp-account-button hp-account-primary" href="@_authUrl" rel="noreferrer" data-hp-plex-auth="@(_openNow ? "open" : "wait")">Continue to Plex</a>
+                <a class="hp-account-link" href="@PlexSso.CallbackPath">I've approved it, check again</a>
+            </div>
+        }
+        else
+        {
+            <p>Link your Plex account once, and HomePort signs Plex Web in for you whenever you sign in here.</p>
+            <form method="post" action="@PlexSso.LinkPath" class="hp-account-form" data-enhance="false">
+                <AntiforgeryToken />
+                <div class="hp-account-actions">
+                    <button type="submit" class="hp-account-button">Link Plex account</button>
+                </div>
+            </form>
+        }
+    </section>
 }
 
 @code {

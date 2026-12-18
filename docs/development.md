@@ -120,6 +120,13 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
 - People see and end their own sessions at `/account/sessions`; admins and co-admins see anyone's from the users page
   (`Users/Sessions/`). Session ids never reach the browser: pages name a session by `SessionConsole.Handle(id)` and
   only match it against the owner's own sessions.
+- People change their own password on `/account/security` (`Users/PasswordChange.cs`): current password, then the new
+  one twice, with the admin reset's rules and hashing. Only offered when HomePort checks the account's password
+  (`PasswordChange.Offer`): directory accounts, and everyone while sign-in is set to the directory only (`external`),
+  are told to change it in the directory; accounts without a HomePort password (single sign-on) are told how they sign
+  in. Both see the sign-in page's "forgot password" link when one is set. A wrong current password counts towards the
+  sign-in lockout (`SignInThrottle`, same account and address keys). A change ends every other session and keeps the
+  current one, and is audited as `user.password_change` (`user.password_change.failed` for a wrong current password).
 
 ### Sign-in hooks
 
@@ -191,8 +198,19 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   apps are down, so it never calls an app or identity provider: only the database, settings, local files and memory
   (homepage loads are counted in memory by `Homepage/WidgetHealth.cs`). Facts only admins may see (database, backups,
   two-factor sign-in of admins, the importer) are left out for co-admins.
-- **Add a personal page to the `/account` hub the same way**: `@attribute [AccountLink("Sessions", "Where you're
-  signed in", Order = 20)]` on a `Components/Portal/` page (the user menu's "Account" entry opens the hub).
+- **Add a section to the account area the same way**: `@attribute [AccountLink("Sessions", "Where you're signed in",
+  Order = 20, Icon = Icons.Material.Outlined.Devices)]` on a `Components/Portal/` page, and wrap the page in
+  `<AccountShell Section="/account/sessions" Title="Sessions">`. The shell draws the section menu (left on wide screens,
+  tabs across the top on narrow ones) from those attributes, one column of `hp-account-card`s at most 720px wide, and
+  loads `account.css` and `js/account.js` (local times in `<time data-hp-local>` tooltips; build them with
+  `AccountTime.Element`). The user menu's "Account" entry opens Profile (`/account`); a page that belongs to a section
+  without being one (`/account/picture`) passes that section's path.
+- **File fields use the shared drop zone** (`Components/Shared/DropZone.razor`), never a bare `<input type="file">`: a
+  dashed box ("Drop … here or browse") with the real input lying invisibly over it, so clicking, dropping and the
+  keyboard all work without script. On a static page give it a `Name` inside a normal form and load
+  `js/dropzone.js` (chosen file chip, picture preview with `PreviewId`, and a hint for a file that's too big or of the
+  wrong type); on an interactive page give it `OnChange` (Blazor's `InputFile`; files over `MaxBytes` are stopped
+  before upload). The server still checks every file.
 - Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor. The font is
   Inter, self-hosted (`wwwroot/fonts/InterVariable.woff2`, SIL OFL 1.1, license beside it); there is no second heading
   font. `.hp-stack` spaces its direct children evenly (`--hp-stack-space`, default 1rem).
@@ -230,7 +248,7 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   to `/signin`; without JavaScript a `<noscript>` refresh goes to `/signin`.
 - Tabs are reached through the sidebar or the app launcher (the 9-dot button, `Components/Portal/AppLauncher.razor`).
   The `portal` section's `navigationStyle` (`sidebar`, the default, or `launcher`: no sidebar, content full width) is
-  the default, set on *Admin > Portal > Menu*; signed-in people can pick their own on `/account`, stored in their own
+  the default, set on *Admin > Portal > Menu*; signed-in people can pick their own on `/account/preferences`, stored in their own
   section `portal.user.<id>` (`UserPortalSettings`). `PortalNavigation.Resolve` decides; guests get the default.
 
 ### Settings forms
