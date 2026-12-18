@@ -249,7 +249,7 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 ### Tab shell
 
 - **Loading and failure.** Each iframe pane has `FramePaneStatus.razor` under its iframe; `portal.js` sets `data-state`
-  on the pane: `pending` (the app stays hidden under `--hp-bg`, so dark mode never flashes white), `loading` after
+  on the pane: `pending` (the app stays hidden under `--hp-bg`, so dark mode never flashes white; `visibility: hidden` while covered, so Tab and screen readers skip it; only under `.hp-scripted`, which `js/portal-start.js` sets), `loading` after
   300ms (logo, "Opening <app>…", a 2px bar), `loaded`, or `failed` with `data-reason`. `js/portal-start.js` runs before
   the markup so an app that loads before `portal.js` still counts. The failure panel offers Open in a new window, Try
   again, Edit tab (Co-Admin and up) and, after a timeout, Show the page anyway. A browser can't see into another

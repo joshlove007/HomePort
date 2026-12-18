@@ -5,6 +5,8 @@
 // 2. Marks each tab iframe whose page finishes loading, so portal.js, which runs at the end of the page, also knows
 //    about an app that was quicker than it. Load events don't bubble, but they can be caught on the way down.
 (() => {
+  // Scripts run here, so app.css may cover a loading app (portal.js uncovers it).
+  document.documentElement.classList.add('hp-scripted');
   const store = document.currentScript?.dataset.hpStore;
   try {
     if (store && localStorage.getItem(`homeport.sidebar.${store}`) === 'hidden') {

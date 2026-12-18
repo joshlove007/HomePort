@@ -62,7 +62,8 @@
     return -1;
   };
 
-  const visible = () => options.filter(option => !option.parentElement.hidden);
+  // In the order shown: filter() moves the best matches to the top.
+  const visible = () => [...palette.querySelectorAll('[role="listbox"] > li:not([hidden]) > [role="option"]')];
 
   const setActive = option => {
     active?.setAttribute('aria-selected', 'false');

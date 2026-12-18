@@ -213,6 +213,8 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
 
         var pane = WebUtility.HtmlDecode(Regex.Match(userHtml, "<section class=\"hp-pane\" data-tab=\"Pane Sonarr\".*?</section>", RegexOptions.Singleline).Value);
         Assert.Contains("data-state=\"pending\"", pane, StringComparison.Ordinal);
+        // The script that lets app.css cover (and hide) a loading app runs before the panes exist.
+        Assert.InRange(userHtml.IndexOf("js/portal-start", StringComparison.Ordinal), 0, userHtml.IndexOf("data-hp-shell", StringComparison.Ordinal));
         Assert.Contains("Opening Pane Sonarr", pane, StringComparison.Ordinal);
         Assert.Contains("class=\"hp-pane-failed\" role=\"alert\"", pane, StringComparison.Ordinal);
         Assert.Contains("<h2>Pane Sonarr didn't load here</h2>", pane, StringComparison.Ordinal);

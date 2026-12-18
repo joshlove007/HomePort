@@ -845,7 +845,9 @@ details[open] > .hp-icon-button,
 }
 
 /* Iframe tabs while loading and when they don't load (FramePaneStatus.razor; portal.js sets data-state). The app stays
-   under the page colour until it has loaded; after 300ms the logo, "Opening <app>…" and a thin bar show. */
+   under the page colour until it has loaded; after 300ms the logo, "Opening <app>…" and a thin bar show. While covered
+   it's hidden outright, so Tab and screen readers can't reach it. Only with JavaScript running (.hp-scripted, set by
+   js/portal-start.js): without it nothing reports the load, and the server's "pending" mustn't cover the app. */
 .hp-pane {
   position: relative;
 }
@@ -855,12 +857,12 @@ details[open] > .hp-icon-button,
   display: none;
 }
 
-.hp-pane:is([data-state="pending"], [data-state="loading"], [data-state="failed"]) > .hp-frame {
-  opacity: 0;
+.hp-scripted .hp-pane:is([data-state="pending"], [data-state="loading"], [data-state="failed"]) > .hp-frame {
+  visibility: hidden;
 }
 
-.hp-pane:is([data-state="pending"], [data-state="loading"]) > .hp-pane-loading,
-.hp-pane[data-state="failed"] > .hp-pane-failed {
+.hp-scripted .hp-pane:is([data-state="pending"], [data-state="loading"]) > .hp-pane-loading,
+.hp-scripted .hp-pane[data-state="failed"] > .hp-pane-failed {
   position: absolute;
   inset: 0;
   display: flex;
@@ -900,17 +902,6 @@ details[open] > .hp-icon-button,
 .hp-pane[data-state="pending"] .hp-pane-loading-body,
 .hp-pane[data-state="pending"] .hp-pane-progress {
   opacity: 0;
-}
-
-/* Without JavaScript nothing reports the load, so the server's "pending" mustn't cover the app. */
-@media (scripting: none) {
-  .hp-pane[data-state] > .hp-frame {
-    opacity: 1;
-  }
-
-  .hp-pane[data-state] > .hp-pane-loading {
-    display: none;
-  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

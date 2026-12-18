@@ -39,7 +39,7 @@ else
     var canEdit = _menu.Caller.Meets(GroupLevels.CoAdmin);
     <div class="hp-shell" data-hp-shell data-hp-initial="@_selected.Name" data-hp-names="@(JsonSerializer.Serialize(_menu.Tabs.Select(t => t.Name)))">
         @* The selected app stays under the page colour until it has loaded (portal.js), so dark mode doesn't flash white;
-           without JavaScript nothing covers it (app.css, scripting: none). *@
+           the cover (and hiding it from Tab and screen readers) only applies under .hp-scripted, so without JavaScript nothing covers it. *@
         @foreach (var tab in _menu.PortalTabs)
         {
             var isSelected = tab == _selected;
