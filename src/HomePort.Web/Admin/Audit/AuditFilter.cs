@@ -78,10 +78,11 @@ internal sealed record AuditFilter(DateOnly? From, DateOnly? To, string? User, s
 
         if (User is { } name)
         {
-            // By account when it still exists (so renames don't hide history), else by the name recorded at the time.
+            // The name recorded at the time (deleted accounts included), plus the current account with that name, so its
+            // entries from before a rename show too.
             var userId = await db.Users.Where(u => u.Username == name).Select(u => (int?)u.Id).FirstOrDefaultAsync(cancellationToken);
             entries = userId is { } id
-                ? entries.Where(a => a.UserId == id || (a.UserId == null && EF.Functions.Collate(a.Username!, "NOCASE") == name))
+                ? entries.Where(a => a.UserId == id || EF.Functions.Collate(a.Username!, "NOCASE") == name)
                 : entries.Where(a => EF.Functions.Collate(a.Username!, "NOCASE") == name);
         }
 

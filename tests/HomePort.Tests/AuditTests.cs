@@ -86,6 +86,28 @@ public sealed class AuditTests
     }
 
     [Fact]
+    public async Task A_user_filter_shows_a_deleted_namesake_and_the_current_account()
+    {
+        using var factory = new HomePortFactory();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User { Id = 9, Username = "bob", GroupId = GroupLevels.User, Created = Now });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await SeedAsync(factory,
+            Entry(-30, 3, "bob", "signin.ok"),
+            Entry(-29, 3, "Bob", "user.delete"),
+            Entry(-2, 9, "robert", "signin.ok"),
+            Entry(-1, 9, "bob", "user.update"),
+            Entry(0, 4, "alice", "signin.ok"));
+
+        var (rows, total) = await PageAsync(factory, AuditFilter.Create(null, null, "bob", null, AuditResult.Any), 1);
+
+        Assert.Equal(4, total);
+        Assert.Equal([9, 9, 3, 3], rows.Select(a => a.UserId));
+    }
+
+    [Fact]
     public void The_filter_round_trips_through_the_query_string()
     {
         var filter = AuditFilter.Create(new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 18), "bob & co", "signin.", AuditResult.Failure);
