@@ -123,6 +123,7 @@ public sealed partial class OrganizrImport
             .Select(l => l.UserId)
             .ToHashSet();
         var bcryptCount = 0;
+        var lockScreenCount = 0;
 
         foreach (var row in run.Snapshot.Read("users"))
         {
@@ -200,9 +201,16 @@ public sealed partial class OrganizrImport
             user.Created = Loose.Time(row.GetValueOrDefault("register_date")) ?? run.Now;
             // The import vouches for the username and email it writes (single sign-on may link by them).
             user.IdentifiersTrusted = true;
+            // Organizr's users.locked is its idle lock screen, not a block; HomePort's Locked is an admin's block. New
+            // and replaced accounts start unblocked; the same person keeps whatever HomePort set.
+            if (Flag(row, "locked"))
+            {
+                lockScreenCount++;
+            }
+
             if (!samePerson)
             {
-                user.Locked = Flag(row, "locked");
+                user.Locked = false;
                 user.AuthSource = ImportedAuthSource;
             }
 
@@ -241,6 +249,11 @@ public sealed partial class OrganizrImport
         }
 
         await db.SaveChangesAsync(cancellationToken);
+
+        if (lockScreenCount > 0)
+        {
+            run.Report.Info($"{lockScreenCount} user(s) had Organizr's lock screen on (an idle tab). That isn't carried over: HomePort's lock is an admin's block, so they can sign in as usual.");
+        }
 
         if (bcryptCount > 0)
         {

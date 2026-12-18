@@ -18,7 +18,9 @@ Resolution order per request (all routes, including forward-auth):
 
 If a session cookie is present but invalid, the response deletes it and the caller is a guest.
 Locked users (lock screen, `users.locked = 1`) keep their level for API calls but are refused by
-forward-auth.
+forward-auth. (HomePort: its `User.Locked` is an admin's block, not this lock screen: a blocked
+account can't sign in and its sessions stop working. Organizr's idle lock-screen flag is not imported
+into it; see §3 "Lock screen".)
 
 Blacklist: if the client IP is listed in config `blacklisted` (comma list), **every** page and API
 call is answered with a plain HTML page containing `blacklistedMessage` (no JSON envelope).
@@ -176,7 +178,9 @@ route in this version. Expired rows are ignored (not purged).
 
 **Lock screen (Later):** `lockoutSystem` locks idle sessions in the UI after `lockoutTimeout` minutes
 for groups between `lockoutMinAuth` and `lockoutMaxAuth`; locking sets `users.locked = 1`
-(`POST /users/lock`), unlocking needs the password (`POST /users/unlock`).
+(`POST /users/lock`), unlocking needs the password (`POST /users/unlock`). HomePort keeps these apart:
+its `User.Locked` means an admin blocked the account, and a lock screen, if HomePort adds one, needs
+its own state. The importer therefore never copies `users.locked` into `User.Locked`.
 
 ## 4. Cookies
 

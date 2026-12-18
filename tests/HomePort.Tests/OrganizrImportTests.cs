@@ -63,7 +63,8 @@ public sealed class OrganizrImportTests
             Assert.True(OrganizrImport.IsBcryptHash(users[0].PasswordHash));
             Assert.Equal("https://www.gravatar.com/avatar/0", users[0].Image);
             Assert.Equal("images/avatars/abc123.png", users[1].Image);
-            Assert.True(users[1].Locked);
+            // alice had Organizr's lock screen on; that isn't HomePort's admin lock.
+            Assert.False(users[1].Locked);
             Assert.Equal(new DateTime(2024, 2, 3, 4, 5, 6, DateTimeKind.Utc), users[1].Created);
             Assert.Equal(GroupLevels.User, users[2].GroupId);
             Assert.Null(users[2].PasswordHash);
@@ -618,13 +619,7 @@ public sealed class OrganizrImportTests
         using var organizr = new OrganizrFixture();
         await RunAsync(factory, organizr, apply: true);
         User alice = null!;
-        await factory.UpdateAsync(async db =>
-        {
-            // The fixture's alice has the lock screen engaged, and locked accounts can't hold a session.
-            alice = await db.Users.SingleAsync(u => u.Id == 2, Cancel);
-            alice.Locked = false;
-            await db.SaveChangesAsync(Cancel);
-        });
+        await factory.UpdateAsync(async db => alice = await db.Users.SingleAsync(u => u.Id == 2, Cancel));
 
         using var client = await factory.SignedInClientAsync(alice);
         var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
@@ -662,7 +657,7 @@ public sealed class OrganizrImportTests
     {
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
-        organizr.Execute("UPDATE users SET locked = 1 WHERE id = 1");
+        organizr.Execute("UPDATE users SET group_id = 4 WHERE id = 1");
 
         var dryRun = await RunAsync(factory, organizr, apply: false);
         var error = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: true));
@@ -767,6 +762,25 @@ public sealed class OrganizrImportTests
 
         Assert.Contains("checked by the directory only", error.Message, StringComparison.Ordinal);
         await factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Organizrs_lock_screen_flag_doesnt_block_the_imported_account()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        var hash = "$2y$" + BCrypt.Net.BCrypt.HashPassword("Dora-pass-1", 4)[4..];
+        organizr.Execute($"INSERT INTO users (id, username, password, email, group_id, locked, auth_service) VALUES (5, 'dora', '{hash}', 'dora@example.test', 4, 1, 'internal')");
+        // An admin whose only Organizr "lock" was an idle tab still counts as able to sign in.
+        organizr.Execute("UPDATE users SET locked = 1 WHERE id = 1");
+
+        var report = await RunAsync(factory, organizr, apply: true);
+        await factory.UpdateAsync(db => db.Settings.Where(s => s.Name == "ldap").ExecuteDeleteAsync(Cancel));
+        using var signIn = await SigninFixture.CompatLoginAsync(factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "dora"), ("password", "Dora-pass-1"));
+
+        Assert.Contains(report.Warnings, w => w.Severity == ImportSeverity.Info && w.Message.StartsWith("3 user(s) had Organizr's lock screen on", StringComparison.Ordinal));
+        Assert.Equal(System.Net.HttpStatusCode.OK, signIn.StatusCode);
+        await factory.UpdateAsync(async db => Assert.False(await db.Users.AnyAsync(u => u.Locked, Cancel)));
     }
 
     [Fact]
