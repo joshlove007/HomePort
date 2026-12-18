@@ -20,10 +20,20 @@ internal static class GateRules
     /// <summary>Whether this request needs a signed-in, allowed user under the app's mode.</summary>
     public static bool NeedsSignIn(GateRoute route, HttpContext http, IReadOnlyList<IPNetwork> trustedProxies) => route.Mode switch
     {
-        GateMode.Lan => !IsLan(http.Connection.RemoteIpAddress, route.LanNetworks, trustedProxies),
+        GateMode.Lan => !IsLan(ClientAddress(http), route.LanNetworks, trustedProxies),
         GateMode.Paths => IsProtectedPath(http.Request.Path, route.PathPrefixes),
         _ => true,
     };
+
+    /// <summary>
+    /// The client's address, or null when it is unknown: a trusted proxy connected but gave no usable
+    /// <c>X-Forwarded-For</c>, so the address is still the proxy's own and says nothing about who is behind it.
+    /// </summary>
+    public static IPAddress? ClientAddress(HttpContext http)
+    {
+        var address = http.Connection.RemoteIpAddress;
+        return TrustedProxy.IsDirectPeer(http) && Equals(address, TrustedProxy.OriginalPeer(http)) ? null : address;
+    }
 
     /// <summary>
     /// The client is on one of <paramref name="networks"/>. The address is the connection's, which <c>UseForwardedHeaders</c>
@@ -37,8 +47,9 @@ internal static class GateRules
             return false;
         }
 
+        // The trust check sees the address as it arrived (it handles both forms); only the LAN match uses the plain one.
         var plain = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
-        return !UntrustedProxyWarning.IsTrusted(plain, trustedProxies) && networks.Any(network => network.Contains(plain));
+        return !UntrustedProxyWarning.IsTrusted(address, trustedProxies) && networks.Any(network => network.Contains(plain));
     }
 
     /// <summary>

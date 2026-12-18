@@ -61,6 +61,7 @@ public sealed class GateFixture : IAsyncLifetime
                 App("admin.example.com", group: GroupLevels.Admin),
                 App("vip.example.com", group: GroupLevels.Admin, configure: a => a.AllowedGroupIds = [GroupLevels.PowerUser]),
                 App("lan.example.com", GateMode.Lan, GroupLevels.Admin),
+                App("lanproxy.example.com", GateMode.Lan, GroupLevels.Admin, a => a.LanCidrs = ["127.0.0.0/8", "192.168.0.0/24"]),
                 App("paths.example.com", GateMode.Paths, configure: a => a.PathPrefixes = ["/admin"]),
                 App("maint.example.com", configure: a => (a.Maintenance, a.MaintenanceMessage) = (true, "Back at <noon>")),
                 App("down.example.com", configure: a => a.BackendUrl = "http://127.0.0.1:9/"),
@@ -295,6 +296,19 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         Assert.Equal(HttpStatusCode.Forbidden, outsideLowGroup.StatusCode);
     }
 
+    [Fact]
+    public async Task A_trusted_proxy_that_names_no_client_is_never_the_lan()
+    {
+        // The proxy (loopback) is on this app's LAN list; without a usable X-Forwarded-For the client is unknown.
+        using var noForwardedFor = await SendAsync("lanproxy.example.com", "/", from: Proxy, clientIp: null);
+        using var unusable = await SendAsync("lanproxy.example.com", "/", from: Proxy, clientIp: null, headers: [("X-Forwarded-For", "unknown")]);
+        using var named = await SendAsync("lanproxy.example.com", "/", from: Proxy, clientIp: "192.168.0.10");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, noForwardedFor.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, unusable.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, named.StatusCode);
+    }
+
     [Theory]
     [InlineData("/public", HttpStatusCode.OK)]
     [InlineData("/administrator", HttpStatusCode.OK)]
@@ -428,6 +442,19 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         await WithScopeAsync(s => HomePort.Web.Users.UserRules.RevokeSessionsAsync(s.GetRequiredService<HomePortDb>(), user.Id, fixture.Clock.GetUtcNow().UtcDateTime, Cancel));
         using var afterRevoke = await SendAsync("iso.example.com", "/", $"{HostCookie}={hostCookie}");
         Assert.Equal(HttpStatusCode.Unauthorized, afterRevoke.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_handshake_returns_to_the_apps_own_port()
+    {
+        var session = await SessionCookieAsync(await AddUserAsync("port", GroupLevels.User));
+
+        using var start = await SendAsync("iso.example.com:8443", "/calendar?week=2", html: true);
+        using var issued = await SendRawAsync(start.Headers.Location!.PathAndQuery, session);
+        var callback = issued.Headers.Location!;
+
+        Assert.Equal($"https://iso.example.com:8443{GateMiddleware.HandshakePath}", callback.GetLeftPart(UriPartial.Path));
+        Assert.Equal("/calendar?week=2", Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(callback.Query)["rd"].ToString());
     }
 
     [Fact]

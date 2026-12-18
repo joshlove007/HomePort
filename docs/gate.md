@@ -43,7 +43,8 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 - **gate**: every request needs someone signed in and allowed.
 - **lan**: clients on a LAN network pass without signing in; everyone else as in `gate`. The client address is the
   connection's, or the `X-Forwarded-For` entry a trusted proxy added. A forwarded header from anyone else is ignored,
-  and a trusted proxy's own address never counts as LAN (it forwarded someone without saying who). `0.0.0.0/0` isn't
+  and a trusted proxy's own address never counts as LAN: when a trusted proxy sends no usable `X-Forwarded-For`, the
+  client is unknown and has to sign in. `0.0.0.0/0` isn't
   accepted as a LAN.
 - **paths**: only the listed path prefixes need sign-in, by whole segments and ignoring case (`/admin` covers
   `/admin/users` and `/ADMIN`, not `/administrator`). Anything a backend might read differently than HomePort (an
@@ -96,7 +97,8 @@ app's own cookie goes through a short handshake:
 1. The gate redirects to `<PublicUrl>/gate/handshake?app=<id>&state=..&rd=<page>` and sets a short-lived state cookie on
    the app's host.
 2. HomePort (signing the person in first if needed) issues a code that is good once, for 60 seconds, for this app,
-   this session and that state, and redirects to `https://<app host>/.homeport/handshake?code=..&rd=<path>`.
+   this session and that state, and redirects to `/.homeport/handshake?code=..&rd=<path>` on the app's origin as the
+   browser opened it (its host and port; https whenever that page or HomePort is https, never downgraded).
 3. The gate redeems the code (only one request can), checks the state cookie, sets the host cookie (`HttpOnly`,
    `Secure`, `SameSite=Lax`, this host only, at most 8 hours and never past the session) and returns to the page.
 

@@ -89,9 +89,8 @@ internal static class GateHandshake
 
         var code = Protector(http, CodePurpose).Protect(string.Join('|', nonce, route.Id.ToString(CultureInfo.InvariantCulture), state,
             expires.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
-        // Same scheme and port as HomePort's public address, so the code never travels in the clear when HomePort doesn't.
-        var origin = $"{portal.Scheme}://{route.Host}{(portal.IsDefaultPort ? string.Empty : ":" + portal.Port.ToString(CultureInfo.InvariantCulture))}";
-        return Results.Redirect($"{origin}{GateMiddleware.HandshakePath}?code={Uri.EscapeDataString(code)}&rd={Uri.EscapeDataString(TargetPath(route, query["rd"].ToString()))}");
+        var (origin, path) = Callback(route, query["rd"].ToString(), portal);
+        return Results.Redirect($"{origin}{GateMiddleware.HandshakePath}?code={Uri.EscapeDataString(code)}&rd={Uri.EscapeDataString(path)}");
     }
 
     /// <summary><c>/.homeport/handshake?code=&amp;rd=</c> on the app's host: redeems the code once and sets the host cookie.</summary>
@@ -160,17 +159,29 @@ internal static class GateHandshake
                ?? ForwardAuthIdentity.Guest;
     }
 
-    /// <summary>The path and query of <paramref name="returnUrl"/> when it is on the app's own host, else <c>/</c>.</summary>
-    internal static string TargetPath(GateRoute route, string? returnUrl) =>
-        returnUrl is { Length: > 0 and <= 4000 } &&
-        !returnUrl.Any(char.IsControl) &&
-        Uri.TryCreate(returnUrl, UriKind.Absolute, out var uri) &&
-        uri.Scheme is "http" or "https" &&
-        string.IsNullOrEmpty(uri.UserInfo) &&
-        GateSettings.NormalizeHostName(uri.IdnHost) == route.Host &&
-        ReturnUrls.IsLocalPath(uri.PathAndQuery)
-            ? uri.PathAndQuery
-            : "/";
+    /// <summary>
+    /// Where the code goes back to: the app's origin as the browser opened it (from the return URL the gate built, which
+    /// must be on the app's host) and the path and query to land on. The scheme is never downgraded: https when that URL
+    /// or HomePort is https; the port is the app's own unless the scheme had to be raised to https. A return URL that
+    /// isn't on the app's host gives the app's host on HomePort's scheme and its default port, and path <c>/</c>.
+    /// </summary>
+    internal static (string Origin, string Path) Callback(GateRoute route, string? returnUrl, Uri portal)
+    {
+        if (returnUrl is { Length: > 0 and <= 4000 } &&
+            !returnUrl.Any(char.IsControl) &&
+            Uri.TryCreate(returnUrl, UriKind.Absolute, out var uri) &&
+            uri.Scheme is "http" or "https" &&
+            string.IsNullOrEmpty(uri.UserInfo) &&
+            GateSettings.NormalizeHostName(uri.IdnHost) == route.Host &&
+            ReturnUrls.IsLocalPath(uri.PathAndQuery))
+        {
+            var scheme = uri.Scheme == Uri.UriSchemeHttps || portal.Scheme == Uri.UriSchemeHttps ? Uri.UriSchemeHttps : Uri.UriSchemeHttp;
+            var port = uri.IsDefaultPort || scheme != uri.Scheme ? string.Empty : ":" + uri.Port.ToString(CultureInfo.InvariantCulture);
+            return ($"{scheme}://{route.Host}{port}", uri.PathAndQuery);
+        }
+
+        return ($"{portal.Scheme}://{route.Host}", "/");
+    }
 
     /// <summary>
     /// The value of the cookie named exactly <paramref name="name"/> (case-sensitive), read from the raw <c>Cookie</c>
