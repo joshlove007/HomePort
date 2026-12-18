@@ -31,18 +31,29 @@ public sealed class AuditTests
         Assert.Equal(expected, AuditCsv.Cell(value));
 
     [Theory]
-    [InlineData("password=Hunter2-very-secret")]
-    [InlineData("apiKey: \"abc def\"")]
-    [InlineData("token=x1")]
-    [InlineData("Authorization: Bearer abcdefgh12345678")]
-    [InlineData("https://admin:pa55word@nas.example.test/")]
-    [InlineData("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl")]
-    [InlineData("key 0123456789abcdef0123456789abcdef")]
-    [InlineData("3f2b8c1e-7d4a-4e5f-9a6b-1c2d3e4f5a6b")]
-    public void Secret_looking_values_are_masked(string value)
+    [InlineData("password=Hunter2-very-secret", "Hunter2-very-secret")]
+    [InlineData("apiKey: \"abc def\"", "abc def")]
+    [InlineData("token=x1", "x1")]
+    [InlineData("Authorization: Bearer abcdefgh12345678", "abcdefgh12345678")]
+    [InlineData("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz")]
+    [InlineData("called with Bearer Zm9vYmFyYmF6", "Zm9vYmFyYmF6")]
+    [InlineData("X-Api-Key: plexkey9Q", "plexkey9Q")]
+    [InlineData("GET /api/v2/tabs?apikey=Zx9-secret-77&user=bob", "Zx9-secret-77")]
+    [InlineData("https://sonarr.test/api?access_token=tok3n&page=2", "tok3n")]
+    [InlineData("{\"password\":\"hunter2\",\"user\":\"bob\"}", "hunter2")]
+    [InlineData("{\"client_secret\": \"cl1ent-s3cret\"}", "cl1ent-s3cret")]
+    [InlineData("Cookie: session=abcdef1", "abcdef1")]
+    [InlineData("https://admin:pa55word@nas.example.test/", "pa55word")]
+    [InlineData("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl", "c2lnbmF0dXJl")]
+    [InlineData("key 0123456789abcdef0123456789abcdef", "0123456789abcdef")]
+    [InlineData("3f2b8c1e-7d4a-4e5f-9a6b-1c2d3e4f5a6b", "7d4a-4e5f")]
+    public void Secret_looking_values_are_masked(string value, string secret)
     {
+        var redacted = AuditRedaction.Redact(value);
+
         Assert.True(AuditRedaction.LooksSecret(value));
-        Assert.Contains(AuditRedaction.Mask, AuditRedaction.Redact(value), StringComparison.Ordinal);
+        Assert.DoesNotContain(secret, redacted, StringComparison.Ordinal);
+        Assert.Contains(AuditRedaction.Mask, redacted, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -234,6 +245,44 @@ public sealed class AuditTests
         Assert.DoesNotContain("0123456789abcdef", csv, StringComparison.Ordinal);
         var export = Assert.Single(await factory.AuditAsync("audit.export"));
         Assert.Equal((adminUser.Id, "?action=signin.&result=failure"), (export.UserId, export.Detail));
+    }
+
+    [Fact]
+    public async Task The_export_entry_masks_secret_looking_filter_text_but_the_export_still_uses_it()
+    {
+        using var factory = new HomePortFactory();
+        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync("mask-admin", GroupLevels.Admin));
+        await SeedAsync(factory, Entry(-1, null, "token=abc123secret", "test.odd-name"), Entry(-1, null, "bob", "test.other"));
+
+        using var response = await admin.GetAsync(new Uri("/admin/audit/export?user=token%3Dabc123secret&action=apikey%3Dzz9", UriKind.Relative), Cancel);
+        var csv = await response.Content.ReadAsStringAsync(Cancel);
+        using var matching = await admin.GetAsync(new Uri("/admin/audit/export?user=token%3Dabc123secret", UriKind.Relative), Cancel);
+        var matchingCsv = await matching.Content.ReadAsStringAsync(Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Single(csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries));
+        Assert.Contains("test.odd-name", matchingCsv, StringComparison.Ordinal);
+        Assert.DoesNotContain("test.other", matchingCsv, StringComparison.Ordinal);
+        var details = (await factory.AuditAsync("audit.export")).Select(e => e.Detail!).ToList();
+        Assert.Equal(2, details.Count);
+        Assert.All(details, detail =>
+        {
+            Assert.DoesNotContain("abc123secret", detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("zz9", detail, StringComparison.Ordinal);
+            Assert.StartsWith("?user=token%3D", detail, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task A_to_date_on_the_last_possible_day_includes_everything_after_from()
+    {
+        using var factory = new HomePortFactory();
+        await SeedAsync(factory, Entry(-1, null, null, "test.a"), Entry(0, null, null, "test.b"));
+        var filter = AuditFilter.FromQuery(new QueryCollection(QueryHelpers.ParseQuery("?from=2026-12-18&to=9999-12-31")));
+
+        Assert.Equal(DateOnly.MaxValue, filter.To);
+        Assert.Equal(1, await CountAsync(factory, filter));
+        Assert.Equal(2, await CountAsync(factory, filter with { From = null }));
     }
 
     [Fact]

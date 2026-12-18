@@ -70,7 +70,8 @@ internal sealed record AuditFilter(DateOnly? From, DateOnly? To, string? User, s
             entries = entries.Where(a => a.Time >= start);
         }
 
-        if (To is { } to)
+        // The last representable day has no next day to stop before, and nothing lies beyond it anyway.
+        if (To is { } to && to != DateOnly.MaxValue)
         {
             var end = to.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
             entries = entries.Where(a => a.Time < end);

@@ -28,7 +28,9 @@ internal static class AuditEndpoints
 
         var filter = AuditFilter.FromQuery(http.Request.Query);
         var now = time.GetUtcNow().UtcDateTime;
-        AdminAudit.Add(db, CurrentUser.From(http), time, "audit.export", AuditRedaction.Redact(filter.ToQueryString()) is { Length: > 0 } query ? query : "everything");
+        // Redact the typed fields before URL-encoding them: encoded, "token=abc" no longer looks like a secret.
+        var recorded = filter with { User = Redacted(filter.User), ActionPrefix = Redacted(filter.ActionPrefix) };
+        AdminAudit.Add(db, CurrentUser.From(http), time, "audit.export", recorded.ToQueryString() is { Length: > 0 } query ? query : "everything");
         await db.SaveChangesAsync(cancellationToken);
 
         http.Response.ContentType = "text/csv; charset=utf-8";
@@ -37,4 +39,6 @@ internal static class AuditEndpoints
         var entries = await filter.ApplyAsync(db, cancellationToken);
         await AuditCsv.WriteAsync(http.Response.Body, entries.AsAsyncEnumerable(), cancellationToken);
     }
+
+    private static string? Redacted(string? value) => value is null ? null : AuditRedaction.Redact(value);
 }

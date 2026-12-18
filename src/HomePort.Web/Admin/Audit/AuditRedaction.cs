@@ -18,8 +18,9 @@ internal static partial class AuditRedaction
         }
 
         text = UrlCredentials().Replace(text, "://" + Mask + "@");
-        text = NamedValue().Replace(text, match => match.Groups["name"].Value + match.Groups["separator"].Value + Mask);
+        // Before the named values: in "Authorization: Bearer <token>" that rule would only take the word "Bearer".
         text = Bearer().Replace(text, match => match.Groups["scheme"].Value + " " + Mask);
+        text = NamedValue().Replace(text, match => match.Groups["name"].Value + match.Groups["separator"].Value + Mask);
         text = Jwt().Replace(text, Mask);
         return OpaqueToken().Replace(text, Mask);
     }
@@ -30,9 +31,9 @@ internal static partial class AuditRedaction
     [GeneratedRegex(@"://[^/\s:@]+:[^/\s@]+@", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex UrlCredentials();
 
-    // password=..., token: ..., apikey="..."
+    // password=..., token: ..., X-Api-Key: ..., ?apikey=...&, {"password":"..."}, Authorization: Basic ...
     [GeneratedRegex(
-        """(?<name>\b(?:pass(?:word|wd)?|pwd|secret|client[_-]?secret|(?:access[_-]?|refresh[_-]?|id[_-]?)?token|api[_-]?key|key|auth(?:orization)?|cookie|credentials?)\b)(?<separator>\s*[:=]\s*)(?<value>"[^"]*"|'[^']*'|[^\s,;&]+)""",
+        """(?<name>\b(?:pass(?:word|wd)?|pwd|secret|client[_-]?secret|(?:access[_-]?|refresh[_-]?|id[_-]?)?token|api[_-]?key|key|auth(?:orization)?|cookie|credentials?)\b)(?<separator>["']?\s*[:=]\s*)(?<value>(?:basic|bearer|digest|negotiate)\s+[^\s,;&"'}]+|"[^"]*"|'[^']*'|[^\s,;&"'}]+)""",
         RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
     private static partial Regex NamedValue();
 
