@@ -80,7 +80,7 @@ internal sealed class FakeTautulli : HttpMessageHandler
 
         object? data = query["cmd"] switch
         {
-            "get_home_stats" => HomeStats(),
+            "get_home_stats" => HomeStats(query["stat_id"]),
             "get_libraries_table" => new { draw = 1, recordsTotal = 3, recordsFiltered = 3, data = Libraries() },
             "get_users" => Users,
             _ => null,
@@ -90,38 +90,51 @@ internal sealed class FakeTautulli : HttpMessageHandler
             : Json(new { response = new { result = "success", message = (string?)null, data } }));
     }
 
-    private static object[] HomeStats() =>
+    /// <summary>
+    /// As Tautulli answers: with a <c>stat_id</c>, that stat (an empty list when there's none); without one, only the
+    /// cards switched on for its own dashboard, which here leaves out the platforms.
+    /// </summary>
+    public static object HomeStats(string? statId)
+    {
+        var all = AllHomeStats();
+        return statId is { Length: > 0 }
+            ? all.FirstOrDefault(stat => stat.Id == statId).Stat ?? Array.Empty<object>()
+            : all.Where(stat => stat.Id != "top_platforms").Select(stat => stat.Stat).ToArray();
+    }
+
+    private static (string Id, object Stat)[] AllHomeStats() =>
     [
-        new
+        ("top_movies", new
         {
             stat_id = "top_movies", stat_type = "total_plays", rows = new object[]
             {
                 new { title = "Synthetic Film", year = 2020, rating_key = 42, section_id = 1, thumb = "/library/metadata/42/thumb/9", total_plays = 12, total_duration = 36000, guid = "plex://movie/abc" },
                 new { title = "Hidden Home Video", year = 2019, rating_key = 44, section_id = 9, thumb = "/library/metadata/44/thumb/1", total_plays = 3, total_duration = 600 },
             },
-        },
-        new
+        }),
+        ("popular_tv", new
         {
-            stat_id = "popular_tv", rows = new object[]
-            {
-                new { title = "Example Show", rating_key = 200, section_id = 2, thumb = "", grandparent_thumb = "/library/metadata/200/thumb/7", users_watched = 4, total_plays = 30 },
-            },
-        },
-        new
+            stat_id = "popular_tv",
+            // Seven shows: the card shows the first five.
+            rows = new object[] { new { title = "Example Show", rating_key = 200, section_id = 2, thumb = "", grandparent_thumb = "/library/metadata/200/thumb/7", users_watched = 4, total_plays = 30 } }
+                .Concat(Enumerable.Range(1, 6).Select(n => (object)new { title = $"Show {n}", rating_key = 210 + n, section_id = 2, grandparent_thumb = $"/library/metadata/{210 + n}/thumb/1", users_watched = 1 }))
+                .ToArray(),
+        }),
+        ("top_users", new
         {
             stat_id = "top_users", stat_type = "total_duration", rows = new object[]
             {
                 new { user = "alice-viewer", friendly_name = "Alice", user_id = 1, user_thumb = "https://plex.tv/users/a/avatar", total_plays = 40, total_duration = 93_600 },
             },
-        },
-        new
+        }),
+        ("top_platforms", new
         {
             stat_id = "top_platforms", stat_type = "total_plays", rows = new object[]
             {
                 new { platform = "android", platform_name = "Android", total_plays = 25, total_duration = 5000 },
             },
-        },
-        new { stat_id = "last_watched", rows = new object[] { new { title = "Not shown", user = "carol-viewer", thumb = "/library/metadata/77/thumb/1" } } },
+        }),
+        ("last_watched", new { stat_id = "last_watched", rows = new object[] { new { title = "Not shown", user = "carol-viewer", thumb = "/library/metadata/77/thumb/1" } } }),
     ];
 
     private static object[] Libraries() =>

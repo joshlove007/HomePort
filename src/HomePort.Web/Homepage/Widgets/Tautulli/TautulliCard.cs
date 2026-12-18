@@ -10,9 +10,6 @@ namespace HomePort.Web.Homepage.Widgets.Tautulli;
 /// </summary>
 internal static class TautulliCard
 {
-    /// <summary>Rows shown per list on the card (the compat route has all of them).</summary>
-    public const int RowsPerList = 5;
-
     private const int ImageHeight = 300, ImageWidth = 200;
 
     public static object Build(TautulliStats stats, TautulliSettings settings, int callerGroupId)
@@ -22,7 +19,7 @@ internal static class TautulliCard
             .Select(stat => new
             {
                 title = stat.Stat.Title,
-                rows = stat.Rows.Take(RowsPerList).Select((row, index) => Row(stat.Stat, stat.StatType, row, index + 1, settings)).ToList(),
+                rows = stat.Rows.Take(TautulliRows.CardRows).Select((row, index) => Row(stat.Stat, stat.StatType, row, index + 1, settings)).ToList(),
             })
             .ToList();
         var showLibraries = TautulliRows.ShowsLibraries(settings, callerGroupId);

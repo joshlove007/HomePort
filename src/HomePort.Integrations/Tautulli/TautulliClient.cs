@@ -27,10 +27,16 @@ public sealed partial class TautulliClient(HttpClient http)
     public const int MaxLibraries = 100;
 
     /// <summary>
-    /// The homepage watch statistics of the last 30 days: <c>data</c> is a list of <c>{stat_id, stat_type, rows}</c>.
+    /// One homepage watch statistic of the last 30 days, by its id (<c>top_movies</c>, <c>top_users</c>, ...). Asked
+    /// for by id because without one Tautulli only returns the cards switched on for its own dashboard. <c>data</c> is
+    /// the stat, <c>{stat_id, stat_type, rows}</c> (older versions that ignore the id answer with the list of all
+    /// stats; an empty list means there's no such stat). An id that isn't lower-case letters and underscores gives a
+    /// reply without data and isn't sent.
     /// </summary>
-    public Task<TautulliReply> GetHomeStatsAsync(string apiKey, CancellationToken cancellationToken) =>
-        CommandAsync(apiKey, string.Create(CultureInfo.InvariantCulture, $"get_home_stats&time_range=30&stats_count={StatsCount}"), cancellationToken);
+    public Task<TautulliReply> GetHomeStatAsync(string apiKey, string statId, CancellationToken cancellationToken) =>
+        StatId().IsMatch(statId)
+            ? CommandAsync(apiKey, string.Create(CultureInfo.InvariantCulture, $"get_home_stats&time_range=30&stats_count={StatsCount}&stat_id={statId}"), cancellationToken)
+            : Task.FromResult(new TautulliReply(HttpStatusCode.BadRequest, null));
 
     /// <summary>The libraries table: <c>data</c> is <c>{recordsTotal, data: [library rows]}</c>.</summary>
     public Task<TautulliReply> GetLibrariesTableAsync(string apiKey, CancellationToken cancellationToken) =>
@@ -153,6 +159,9 @@ public sealed partial class TautulliClient(HttpClient http)
 
     [GeneratedRegex(@"^/library/metadata/[0-9]{1,12}/(thumb|art)(/[0-9]{1,12})?\z")]
     private static partial Regex ImagePath();
+
+    [GeneratedRegex(@"^[a-z_]{1,40}\z")]
+    private static partial Regex StatId();
 }
 
 /// <summary>What Tautulli answered: the status, and <c>response.data</c> when it was a readable success.</summary>

@@ -166,8 +166,11 @@ public sealed class TautulliWidgetTests : IDisposable
         var alice = adminLists[1].GetProperty("rows")[0];
         Assert.Equal(("Alice", "1d 2h"), (alice.GetProperty("name").GetString(), alice.GetProperty("detail").GetString()));
         Assert.Equal(JsonValueKind.Null, alice.GetProperty("image").ValueKind);
-        // Both viewers were served from one fetch.
-        Assert.Equal(1, _tautulli.Count("get_home_stats"));
+        // Both viewers were served from one fetch, which asked for each stat by id: the platforms, which the fake's
+        // own dashboard leaves out, still show because HomePort's switch says so.
+        Assert.Equal(TautulliRows.Stats.Count, _tautulli.Count("get_home_stats"));
+        Assert.All(_tautulli.Requests.Where(r => r.Contains("cmd=get_home_stats", StringComparison.Ordinal)),
+            r => Assert.Contains("&stat_id=", r, StringComparison.Ordinal));
         AssertNoKey(body + adminBody);
     }
 
@@ -214,7 +217,7 @@ public sealed class TautulliWidgetTests : IDisposable
         Assert.DoesNotContain("leaky-detail", body, StringComparison.Ordinal);
         Assert.DoesNotContain(_factory.Logs.Entries, e => e.Message.Contains("leaky-detail", StringComparison.Ordinal));
         // The failure is cached briefly, so the second request didn't call Tautulli again.
-        Assert.Equal(1, _tautulli.Count("get_home_stats"));
+        Assert.Equal(TautulliRows.Stats.Count, _tautulli.Count("get_home_stats"));
     }
 
     [Theory]
@@ -279,13 +282,16 @@ public sealed class TautulliWidgetTests : IDisposable
 
         Assert.Equal(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/42/thumb/9"));
         Assert.Equal(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/200/thumb/7"));
+        // The fifth show is on the card, the sixth isn't (the compat route lists it, but no card shows it).
+        Assert.Equal(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/214/thumb/1"));
+        Assert.NotEqual(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/215/thumb/1"));
         // In an excluded library, not on the card at all, not a Plex path, or for a caller without the movie and TV lists.
         Assert.NotEqual(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/44/thumb/1"));
         Assert.NotEqual(FakeTautulli.Jpeg, await ImageAsync(power, "/library/metadata/77/thumb/1"));
         Assert.NotEqual(FakeTautulli.Jpeg, await ImageAsync(power, "https://elsewhere.example/a.jpg"));
         Assert.NotEqual(FakeTautulli.Jpeg, await ImageAsync(user, "/library/metadata/42/thumb/9"));
 
-        Assert.Equal(2, _tautulli.Count("pms_image_proxy"));
+        Assert.Equal(3, _tautulli.Count("pms_image_proxy"));
         Assert.Contains(_tautulli.Requests, r => r.Contains("cmd=pms_image_proxy&img=%2Flibrary%2Fmetadata%2F42%2Fthumb%2F9&width=200&height=300", StringComparison.Ordinal));
         AssertNoKey(string.Empty);
     }
@@ -316,7 +322,21 @@ public sealed class TautulliWidgetTests : IDisposable
         (await CompatCalls.PostAsync(user, "/api/v2/test/tautulli", new { })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
         (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/tautulli", new { })).AssertSuccess("API Connection succeeded");
         (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/tautulli", new { })).AssertSuccess("API Connection succeeded");
-        Assert.Equal(2, _tautulli.Count("get_home_stats"));
+        Assert.Equal(2 * TautulliRows.Stats.Count, _tautulli.Count("get_home_stats"));
+    }
+
+    [Fact]
+    public void Each_stat_is_taken_from_its_own_answer()
+    {
+        JsonElement Parse(string json) => JsonElement.Parse(json);
+
+        Assert.Single(TautulliFeed.StatOf(Parse("""{"stat_id":"top_tv","rows":[]}"""), "top_tv")!);
+        Assert.Empty(TautulliFeed.StatOf(Parse("[]"), "top_tv")!);
+        // A Tautulli that ignores stat_id answers with every stat: the one asked for is picked out.
+        Assert.Equal("top_tv", TautulliRows.Text(Assert.Single(TautulliFeed.StatOf(Parse("""[{"stat_id":"top_movies"},{"stat_id":"top_tv"},1]"""), "top_tv")!), "stat_id"));
+        Assert.Null(TautulliFeed.StatOf(Parse("""{"stat_id":"top_movies","rows":[]}"""), "top_tv"));
+        Assert.Null(TautulliFeed.StatOf(Parse("\"top_tv\""), "top_tv"));
+        Assert.Null(TautulliFeed.StatOf(null, "top_tv"));
     }
 
     [Fact]

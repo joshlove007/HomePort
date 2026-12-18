@@ -60,8 +60,9 @@ internal sealed record TautulliConnection(TautulliSettings Settings, Integration
 /// <summary>
 /// Fetches Tautulli's stats and user names for every viewer of the card and the compat routes. Answers are shared for a
 /// while (failures for less) and only one fetch of each runs at a time, so however many people (or cross-site pages)
-/// ask, Tautulli gets at most one call a minute for the stats and one every ten minutes for the names. A fetch belongs
-/// to no viewer: it runs with its own timeout, so the viewer who happened to start it leaving doesn't cancel it.
+/// ask, Tautulli gets at most one round of stats calls a minute (one per stat and the libraries table) and one names
+/// call every ten minutes. A fetch belongs to no viewer: it runs with its own timeout, so the viewer who happened to
+/// start it leaving doesn't cancel it.
 /// </summary>
 internal sealed partial class TautulliFeed(TimeProvider time, ILogger<TautulliFeed> logger) : IDisposable
 {
@@ -101,22 +102,49 @@ internal sealed partial class TautulliFeed(TimeProvider time, ILogger<TautulliFe
         GetAsync(_names, connection.CacheKey, token => LoadNamesAsync(services, connection, token),
             names => names is null ? NamesFailureFor : NamesFor, cancellationToken);
 
-    /// <summary>One uncached fetch of the stats, for the connection tests.</summary>
+    /// <summary>
+    /// One uncached fetch, for the shared cache and the connection tests: each stat the card knows, asked for by id
+    /// (so HomePort's switches don't depend on which cards Tautulli's own dashboard shows), and the libraries table,
+    /// all at once. The stats are combined into one list; any unusable answer makes the whole fetch a bad answer.
+    /// </summary>
     public static async Task<TautulliStats> FetchStatsAsync(IServiceProvider services, TautulliConnection connection, CancellationToken cancellationToken)
     {
         var client = connection.Client(services);
-        var home = client.GetHomeStatsAsync(connection.ApiKey, cancellationToken);
+        var stats = TautulliRows.Stats.Select(stat => client.GetHomeStatAsync(connection.ApiKey, stat.Id, cancellationToken)).ToList();
         var libraries = client.GetLibrariesTableAsync(connection.ApiKey, cancellationToken);
-        await Task.WhenAll(home, libraries);
-        var stats = home.Result.Data is { ValueKind: JsonValueKind.Array } homeStats ? homeStats : (JsonElement?)null;
+        await Task.WhenAll([.. stats, libraries]);
+        var combined = new List<JsonElement>();
+        for (var index = 0; index < stats.Count; index++)
+        {
+            if (StatOf(stats[index].Result.Data, TautulliRows.Stats[index].Id) is not { } found)
+            {
+                return new TautulliStats(TautulliOutcome.BadAnswer, null, null);
+            }
+
+            combined.AddRange(found);
+        }
+
         var rows = libraries.Result.Data is { ValueKind: JsonValueKind.Object } table &&
                    table.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array
             ? data
             : (JsonElement?)null;
-        return stats is null || rows is null
+        return rows is null
             ? new TautulliStats(TautulliOutcome.BadAnswer, null, null)
-            : new TautulliStats(TautulliOutcome.Ok, stats, rows);
+            : new TautulliStats(TautulliOutcome.Ok, JsonSerializer.SerializeToElement(combined), rows);
     }
+
+    /// <summary>
+    /// What one <c>get_home_stats</c> call with <c>stat_id</c> gave for <paramref name="statId"/>: the stat object; from
+    /// a list (an empty one when there's no such stat, all stats from a Tautulli that ignores the id) the ones with
+    /// that id. Null when the answer is anything else, including a stat with another id.
+    /// </summary>
+    internal static IReadOnlyList<JsonElement>? StatOf(JsonElement? data, string statId) => data switch
+    {
+        { ValueKind: JsonValueKind.Object } stat => TautulliRows.Text(stat, "stat_id", 100) == statId ? [stat] : null,
+        { ValueKind: JsonValueKind.Array } list => [.. list.EnumerateArray()
+            .Where(stat => stat.ValueKind == JsonValueKind.Object && TautulliRows.Text(stat, "stat_id", 100) == statId).Take(1)],
+        _ => null,
+    };
 
     public void Dispose()
     {

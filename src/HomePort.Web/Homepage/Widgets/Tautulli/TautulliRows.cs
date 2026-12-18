@@ -28,6 +28,9 @@ internal static class TautulliRows
 {
     public const int MaxTextLength = 500;
 
+    /// <summary>Rows the card shows per list (the compat route has all of them). Posters are only served for these.</summary>
+    public const int CardRows = 5;
+
     public static readonly IReadOnlyList<TautulliStat> Stats =
     [
         new("top_movies", "Most watched movies", TautulliBlock.Views, s => s.TopMovies),
@@ -110,11 +113,11 @@ internal static class TautulliRows
             : null;
     }
 
-    /// <summary>Every artwork path the caller's card shows: the only ones the image proxy fetches for them.</summary>
+    /// <summary>Every artwork path the caller's card shows (the first <see cref="CardRows"/> of each list): the only ones the image proxy fetches for them.</summary>
     public static IReadOnlySet<string> ImagePaths(TautulliStats stats, TautulliSettings settings, int callerGroupId) =>
         stats is { Outcome: TautulliOutcome.Ok, HomeStats: { } home }
             ? VisibleStats(home, settings, callerGroupId).Where(stat => stat.Stat.IsMedia)
-                .SelectMany(stat => stat.Rows).Select(Image).OfType<string>().ToHashSet(StringComparer.Ordinal)
+                .SelectMany(stat => stat.Rows.Take(CardRows)).Select(Image).OfType<string>().ToHashSet(StringComparer.Ordinal)
             : new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>A string (or number) property, cut to <paramref name="maxLength"/>; null when missing or another type.</summary>
