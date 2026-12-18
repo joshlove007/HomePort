@@ -25,6 +25,10 @@ internal static class CredentialBindings
         new("homepage.qbittorrent", ["homepage.qbittorrent.password"], [], IntegrationAddress),
         new("homepage.unifi", ["homepage.unifi.password"], [], IntegrationAddress),
         new("homepage.plex", ["homepage.plex.token"], [], IntegrationAddress),
+        new("homepage.sabnzbd", ["homepage.sabnzbd.apiKey"], [], IntegrationAddress),
+        new("homepage.nzbget", ["homepage.nzbget.password"], [], IntegrationAddress),
+        new("homepage.transmission", ["homepage.transmission.password"], [], IntegrationAddress),
+        new("homepage.deluge", ["homepage.deluge.password"], [], IntegrationAddress),
         new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"], SsoAddress),
         new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress),
     ];

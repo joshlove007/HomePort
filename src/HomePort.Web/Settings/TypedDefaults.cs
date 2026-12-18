@@ -1,6 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using HomePort.Integrations.Deluge;
+using HomePort.Integrations.Nzbget;
 using HomePort.Integrations.QBittorrent;
+using HomePort.Integrations.Sabnzbd;
+using HomePort.Integrations.Transmission;
 using HomePort.Integrations.UniFi;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
@@ -47,6 +51,10 @@ internal static class TypedDefaults
             [SpeedtestWidget.SettingsSection] = Typed(new SpeedtestWidgetSettings()),
             [QBittorrentSettings.Section] = Typed(new QBittorrentSettings()),
             [UnifiSettings.Section] = Typed(new UnifiSettings()),
+            [SabnzbdSettings.Section] = Typed(new SabnzbdSettings()),
+            [NzbgetSettings.Section] = Typed(new NzbgetSettings()),
+            [TransmissionSettings.Section] = Typed(new TransmissionSettings()),
+            [DelugeSettings.Section] = Typed(new DelugeSettings()),
             [JellyfinSsoSettings.Section] = Typed(new JellyfinSsoSettings()),
             [SeerrSsoSettings.Section] = Typed(new SeerrSsoSettings()),
         };

@@ -345,6 +345,57 @@ directory with a publicly trusted certificate needs no upload. With one uploaded
 | `socksEnabled` | bool | `qBittorrentSocksEnabled` | `false` |
 | `socksGroupId` | int | `qBittorrentSocksAuth` | `999` |
 
+#### `homepage.sabnzbd`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `sabnzbdURL` (a comma-separated list is kept as is; the widget uses the first URL and the first API key) | empty |
+| `combine` | bool | `sabnzbdCombine` | `false` |
+| `disableCertCheck` | bool | `sabnzbdDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `sabnzbdUseCustomCertificate` | `false` |
+| `refreshMs` | int | `sabnzbdRefresh` | `60000` |
+| `socksEnabled` | bool | `sabnzbdSocksEnabled` | `false` |
+| `socksGroupId` | int | `sabnzbdSocksAuth` | `999` |
+
+#### `homepage.nzbget`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `nzbgetURL` | empty |
+| `username` | string | `nzbgetUsername` | empty |
+| `combine` | bool | `nzbgetCombine` | `false` |
+| `disableCertCheck` | bool | `nzbgetDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `nzbgetUseCustomCertificate` | `true` |
+| `refreshMs` | int | `nzbgetRefresh` | `60000` |
+| `socksEnabled` | bool | `nzbgetSocksEnabled` | `false` |
+| `socksGroupId` | int | `nzbgetSocksAuth` | `999` |
+
+#### `homepage.transmission`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `transmissionURL` | empty |
+| `username` | string | `transmissionUsername` | empty |
+| `hideSeeding` | bool | `transmissionHideSeeding` | `false` |
+| `hideCompleted` | bool | `transmissionHideCompleted` | `false` |
+| `combine` | bool | `transmissionCombine` | `false` |
+| `disableCertCheck` | bool | `transmissionDisableCertCheck` | `true` |
+| `useCustomCertificate` | bool | `transmissionUseCustomCertificate` | `false` |
+| `refreshMs` | int | `transmissionRefresh` | `60000` |
+
+#### `homepage.deluge`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `delugeURL` | empty |
+| `hideSeeding` | bool | `delugeHideSeeding` | `false` |
+| `hideCompleted` | bool | `delugeHideCompleted` | `false` |
+| `hideStatus` | bool | `delugeHideStatus` | `true` |
+| `combine` | bool | `delugeCombine` | `false` |
+| `disableCertCheck` | bool | `delugeDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `delugeUseCustomCertificate` | `false` |
+| `refreshMs` | int | `delugeRefresh` | `60000` |
+
 #### `bookmarks`
 
 | Property | Type | From | Organizr default |
@@ -406,6 +457,10 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `speedtest` | `homepageSpeedtestEnabled` | `homepageSpeedtestAuth` | `homepageOrderSpeedtest` (24) |
 | `unifi` | `homepageUnifiEnabled` | `homepageUnifiAuth` | `homepageOrderunifi` (19) |
 | `qbittorrent` | `homepageqBittorrentEnabled` | `homepageqBittorrentAuth` | `homepageOrderqBittorrent` (4) |
+| `sabnzbd` | `homepageSabnzbdEnabled` | `homepageSabnzbdAuth` | `homepageOrdersabnzbd` (7) |
+| `nzbget` | `homepageNzbgetEnabled` | `homepageNzbgetAuth` | `homepageOrdernzbget` (6) |
+| `transmission` | `homepageTransmissionEnabled` | `homepageTransmissionAuth` | `homepageOrdertransmission` (3) |
+| `deluge` | `homepageDelugeEnabled` | `homepageDelugeAuth` | `homepageOrderdeluge` (5) |
 | `bookmarks` | `homepageBookmarksEnabled` | `homepageBookmarksAuth` | `homepageOrderBookmarks` (40) |
 
 ## Secrets
@@ -429,6 +484,10 @@ secrets are skipped).
 | `homepage.plex.machineId` | `plexID` |
 | `homepage.unifi.password` | `unifiPassword` |
 | `homepage.qbittorrent.password` | `qBittorrentPassword` |
+| `homepage.sabnzbd.apiKey` | `sabnzbdToken` |
+| `homepage.nzbget.password` | `nzbgetPassword` |
+| `homepage.transmission.password` | `transmissionPassword` |
+| `homepage.deluge.password` | `delugePassword` |
 | `compat.organizrHash` | `organizrHash` (signs and verifies Organizr-compatible session tokens) |
 | `compat.apiKey` | `organizrAPI` (the global API key scripts and the gate may send) |
 | `users.<id>.totpSecret`, `users.<id>.plexToken` | `users.auth_service`, `users.plex_token` |
@@ -477,7 +536,9 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA)
   needs `qBittorrentPassword`, `unifiPassword`, `plexToken`, `jellyfinToken`,
   `overseerrToken` and `overseerrFallbackPassword` (whichever are stored) sent again or cleared in the same request,
-  else it's refused with 422, for Admins and the API key too. A URL counts as unchanged only when the app's client
+  else it's refused with 422, for Admins and the API key too. The download clients follow the same rule: `sabnzbdURL`
+  with `sabnzbdToken`, `nzbgetURL` with `nzbgetPassword`, `transmissionURL` with `transmissionPassword` and
+  `delugeURL` with `delugePassword`. A URL counts as unchanged only when the app's client
   reaches the same address with it: the homepage widgets ignore spaces and trailing slashes, Jellyfin and Seerr don't
   (`/media server/` and `/mediaserver/`, or `/seerr/` and `/seerr//`, are different). Turning a check back on, even
   against the uploaded CA, is tightening and needs nothing. While Jellyfin's or Seerr's credential is read from a
