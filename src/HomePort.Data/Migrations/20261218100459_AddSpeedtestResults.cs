@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace HomePort.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261218073030_AddSpeedtestResults : Migration
+public partial class _20261218100459_AddSpeedtestResults : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

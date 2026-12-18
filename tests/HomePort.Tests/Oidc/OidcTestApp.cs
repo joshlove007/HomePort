@@ -1,0 +1,149 @@
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Oidc;
+
+/// <summary>HomePort whose OIDC calls go to a <see cref="FakeIdp"/>, with helpers to configure a provider and sign in.</summary>
+internal sealed class OidcTestApp : IDisposable
+{
+    private readonly HomePortFactory _root = new();
+
+    public OidcTestApp()
+    {
+        App = _root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddHttpClient<OidcHttp>().ConfigurePrimaryHttpMessageHandler(() => Idp);
+            services.AddSingleton<TimeProvider>(Time);
+            services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Saves));
+        }));
+        App.Services.GetRequiredService<SignInHooks>().OnSignedIn((signIn, _) =>
+        {
+            SignIns.Add(signIn);
+            return Task.CompletedTask;
+        });
+    }
+
+    public WebApplicationFactory<Program> App { get; }
+
+    public FakeIdp Idp { get; } = new();
+
+    /// <summary>Runs <see cref="SaveHook.Before"/> as any of the app's database contexts starts saving.</summary>
+    public SaveHook Saves { get; } = new();
+
+    public IServiceScopeFactory Scopes => App.Services.GetRequiredService<IServiceScopeFactory>();
+
+    /// <summary>HomePort's clock; move it forward to make a sign-in late.</summary>
+    public ShiftedTime Time { get; } = new();
+
+    public List<SignInEvent> SignIns { get; } = [];
+
+    public ListLoggerProvider Logs => _root.Logs;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>Enables OIDC with <paramref name="providerId"/> pointing at the fake provider, its client secret stored.</summary>
+    public async Task ConfigureAsync(string providerId = "keycloak", Action<OidcSettings>? global = null, Action<OidcProviderSettings>? provider = null)
+    {
+        var settings = new OidcSettings { Enabled = true };
+        var providerSettings = new OidcProviderSettings();
+        providerSettings.Enabled = true;
+        providerSettings.ClientId = FakeIdp.ClientId;
+        providerSettings.DiscoveryUrl = FakeIdp.DiscoveryUrl;
+        providerSettings.ClientAuth = OidcProviderSettings.AuthSecret;
+        provider?.Invoke(providerSettings);
+        global?.Invoke(settings);
+
+        await using var scope = App.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        await store.SaveAsync(OidcSettings.Section, settings, Ct);
+        await store.SaveAsync(OidcProviderSettings.SectionFor(providerId), providerSettings, Ct);
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(OidcProviderSettings.SecretName(providerId), FakeIdp.ClientSecret, Ct);
+    }
+
+    public HttpClient Client() => App.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+    /// <summary>A client with a session for <paramref name="user"/>, through the test-only sign-in endpoint.</summary>
+    public async Task<HttpClient> SignedInClientAsync(User user)
+    {
+        var client = Client();
+        using var response = await client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Ct);
+        response.EnsureSuccessStatusCode();
+        return client;
+    }
+
+    public string DatabasePath => _root.DatabasePath;
+
+    /// <summary>The whole round trip: authorize, the person approves at the provider, the callback.</summary>
+    public async Task<HttpResponseMessage> SignInAsync(HttpClient client, string providerId = "keycloak")
+    {
+        var authorizeUrl = await StartAsync(client, providerId);
+        var code = Idp.Approve(authorizeUrl);
+        var state = QueryHelpers.ParseQuery(authorizeUrl.Query)["state"].ToString();
+        return await client.GetAsync(new Uri($"/api/v2/oidc/{providerId}/callback?code={code}&state={state}", UriKind.Relative), Ct);
+    }
+
+    public static async Task<Uri> StartAsync(HttpClient client, string providerId = "keycloak")
+    {
+        using var start = await client.GetAsync(new Uri($"/api/v2/oidc/{providerId}/authorize", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
+        return start.Headers.Location!;
+    }
+
+    public async Task<User> AddUserAsync(string username, int groupId, string? email = null, Action<User>? change = null)
+    {
+        // Imported by default: the kind of account a first sign-in may link to automatically.
+        var user = new User { Username = username, Email = email, GroupId = groupId, Created = DateTime.UtcNow, AuthSource = "import", IdentifiersTrusted = true };
+        change?.Invoke(user);
+        await WithDbAsync(async db =>
+        {
+            db.Users.Add(user);
+            await db.SaveChangesAsync(Ct);
+            return user;
+        });
+        return user;
+    }
+
+    public async Task<T> WithDbAsync<T>(Func<HomePortDb, Task<T>> work)
+    {
+        await using var scope = App.Services.CreateAsyncScope();
+        return await work(scope.ServiceProvider.GetRequiredService<HomePortDb>());
+    }
+
+    public void Dispose()
+    {
+        _root.Dispose();
+        Idp.DisposeKey();
+    }
+}
+
+/// <summary>The real clock plus an offset tests can move.</summary>
+internal sealed class ShiftedTime : TimeProvider
+{
+    public TimeSpan Offset { get; set; }
+
+    public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Offset;
+}
+
+/// <summary>Lets a test act at the moment the app saves, for example to fail it or to race it.</summary>
+internal sealed class SaveHook : SaveChangesInterceptor
+{
+    public Func<DbContextEventData, Task>? Before { get; set; }
+
+    public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+    {
+        if (Before is { } before)
+        {
+            await before(eventData);
+        }
+
+        return result;
+    }
+}

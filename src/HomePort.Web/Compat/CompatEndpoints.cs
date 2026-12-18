@@ -12,6 +12,9 @@ internal static class CompatEndpoints
     public static RouteGroupBuilder MapCompatEndpoints(this IEndpointRouteBuilder app)
     {
         var api = app.MapGroup(BasePath);
+        api.MapAuthCompat();
+        api.MapLdapTestCompat();
+        api.MapOidcCompat();
         api.MapTabsCompat();
         api.MapCategoriesCompat();
         api.MapUsersCompat();

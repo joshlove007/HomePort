@@ -11,8 +11,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261218073030_AddSpeedtestResults")]
-partial class _20261218073030_AddSpeedtestResults
+[Migration("20261218100459_AddSpeedtestResults")]
+partial class _20261218100459_AddSpeedtestResults
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -194,7 +194,8 @@ partial class _20261218073030_AddSpeedtestResults
 
                 b.HasKey("Id");
 
-                b.HasIndex("UserId");
+                b.HasIndex("UserId", "Provider")
+                    .IsUnique();
 
                 b.HasIndex("Provider", "Issuer", "Subject")
                     .IsUnique();
@@ -506,6 +507,9 @@ partial class _20261218073030_AddSpeedtestResults
                 b.Property<int>("GroupId")
                     .HasColumnType("INTEGER");
 
+                b.Property<bool>("IdentifiersTrusted")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("Image")
                     .HasMaxLength(1000)
                     .HasColumnType("TEXT");
@@ -518,6 +522,18 @@ partial class _20261218073030_AddSpeedtestResults
 
                 b.Property<string>("PasswordHash")
                     .HasMaxLength(500)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SecurityStamp")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("TotpLastStep")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("TotpRecoveryCodes")
+                    .HasMaxLength(1000)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("Username")

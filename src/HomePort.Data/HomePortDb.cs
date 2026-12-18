@@ -80,8 +80,12 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
             category.HasIndex(c => c.Name).IsUnique();
         });
 
-        modelBuilder.Entity<ExternalLogin>()
-            .HasIndex(l => new { l.Provider, l.Issuer, l.Subject }).IsUnique();
+        modelBuilder.Entity<ExternalLogin>(login =>
+        {
+            login.HasIndex(l => new { l.Provider, l.Issuer, l.Subject }).IsUnique();
+            // One identity per provider per user, so two sign-ins racing can't both attach one.
+            login.HasIndex(l => new { l.UserId, l.Provider }).IsUnique();
+        });
 
         modelBuilder.Entity<AuditEntry>().HasIndex(a => a.Time);
 

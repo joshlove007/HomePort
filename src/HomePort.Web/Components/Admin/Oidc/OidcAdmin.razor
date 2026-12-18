@@ -1,0 +1,200 @@
+@page "/admin/oidc"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Single sign-on", Icon = Icons.Material.Filled.Key, Group = "Sign-in", Order = 20)]
+@inject IServiceScopeFactory Scopes
+@inject ISnackbar Snackbar
+@inject NavigationManager Navigation
+
+<PageTitle>Single sign-on · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-4">Single sign-on</MudText>
+<OidcExpiryAlerts />
+
+@if (_settings is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else
+{
+    @if (!_isAdmin)
+    {
+        <MudAlert Severity="Severity.Info" Class="mb-4">Only Admins can change who can sign in and which group people get. You can choose the auto-redirect.</MudAlert>
+    }
+
+    <MudCard Outlined="true" Class="mb-6">
+        <MudCardContent>
+            <MudSwitch @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Allow signing in with an identity provider" Disabled="@(!_isAdmin)" />
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">The sign-in page layout and the session length are part of the sign-in page's settings.</MudText>
+            <MudSwitch @bind-Value="_settings.AutoRedirect" Color="Color.Primary" Label="Send the sign-in page straight to a provider" Class="mt-4" />
+            <MudSelect T="string" @bind-Value="_settings.AutoRedirectProvider" Label="Provider to send it to" Disabled="@(!_settings.AutoRedirect)">
+                @foreach (var preset in OidcPresets.All)
+                {
+                    <MudSelectItem Value="@preset.Id">@preset.NameFor(_config!.GetProvider(preset.Id))</MudSelectItem>
+                }
+            </MudSelect>
+            <MudSwitch @bind-Value="_settings.AutoCreateUsers" Color="Color.Primary" Label="Create an account on someone's first sign-in" Class="mt-4" Disabled="@(!_isAdmin)" />
+            <MudSwitch @bind-Value="_settings.LinkExistingUsers" Color="Color.Primary" Label="Link a first sign-in to the account with the same verified email (never admin accounts)" Disabled="@(!_isAdmin)" />
+            <MudSelect T="int?" @bind-Value="_settings.DefaultGroupId" Label="Group when no mapping matches" Class="mt-4" Disabled="@(!_isAdmin)">
+                <MudSelectItem Value="@((int?)null)">The default group</MudSelectItem>
+                @foreach (var group in _groups)
+                {
+                    <MudSelectItem Value="@((int?)group.Id)">@group.Name (@group.Id)</MudSelectItem>
+                }
+            </MudSelect>
+            <MudTextField @bind-Value="_settings.GroupClaim" Label="Group claim" HelperText="The ID token claim that lists someone's groups, usually groups." Class="mt-4" ReadOnly="@(!_isAdmin)" />
+            <MudTextField @bind-Value="_mappings" Label="Group mappings" Lines="5" Class="mt-4" ReadOnly="@(!_isAdmin)"
+                          HelperText='Identity provider group (name or id) to HomePort group id, as JSON: {"HomePort Admins": 0, "Family": 4}. Providers can override this.' />
+            <MudSelect T="string" @bind-Value="_settings.GroupMappingMode" Label="When several groups match" Class="mt-4" Disabled="@(!_isAdmin)">
+                <MudSelectItem Value="@OidcSettings.ModeFirst">Use the first match</MudSelectItem>
+                <MudSelectItem Value="@OidcSettings.ModeHighest">Use the most privileged</MudSelectItem>
+                <MudSelectItem Value="@OidcSettings.ModeLowest">Use the least privileged</MudSelectItem>
+            </MudSelect>
+            <MudSwitch @bind-Value="_settings.UpdateGroupsOnLogin" Color="Color.Primary" Label="Update people's group on every sign-in when a mapping matches" Class="mt-4" Disabled="@(!_isAdmin)" />
+        </MudCardContent>
+        <MudCardActions>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+        </MudCardActions>
+    </MudCard>
+
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Providers</MudText>
+    <MudSimpleTable Outlined="true" Class="mb-6">
+        <thead>
+            <tr><th>Provider</th><th>Status</th><th></th></tr>
+        </thead>
+        <tbody>
+            @foreach (var preset in OidcPresets.All)
+            {
+                var provider = _config!.GetProvider(preset.Id);
+                <tr>
+                    <td><MudLink Href="@($"/admin/oidc/{preset.Id}")">@preset.NameFor(provider)</MudLink> <span class="mud-text-secondary">(@preset.Id)</span></td>
+                    <td>
+                        @if (provider.Enabled)
+                        {
+                            <MudChip T="string" Color="Color.Success" Size="Size.Small">Enabled</MudChip>
+                        }
+                        else
+                        {
+                            <MudChip T="string" Size="Size.Small">Off</MudChip>
+                        }
+                    </td>
+                    <td style="text-align: right">
+                        <MudButton Size="Size.Small" Href="@($"/admin/oidc/{preset.Id}")">Configure</MudButton>
+                        @if (_config!.IsUsable(preset.Id) && !_myLinks.Any(l => l.Provider == preset.Id))
+                        {
+                            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => Link(preset.Id))">Link my account</MudButton>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </MudSimpleTable>
+
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Your linked sign-ins</MudText>
+    @if (_myLinks.Count == 0)
+    {
+        <MudText Class="mud-text-secondary">None yet. Admin accounts are never linked automatically: use "Link my account" above.</MudText>
+    }
+    else
+    {
+        <MudSimpleTable Outlined="true">
+            <tbody>
+                @foreach (var link in _myLinks)
+                {
+                    <tr>
+                        <td>@(OidcPresets.Find(link.Provider)?.NameFor(_config!.GetProvider(link.Provider)) ?? link.Provider)</td>
+                        <td>Linked @link.Linked.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</td>
+                        <td style="text-align: right"><MudButton Size="Size.Small" Color="Color.Error" OnClick="@(() => UnlinkAsync(link))" Disabled="_busy">Remove</MudButton></td>
+                    </tr>
+                }
+            </tbody>
+        </MudSimpleTable>
+    }
+}
+
+@code {
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+
+    private OidcConfig? _config;
+    private OidcSettings? _settings;
+    private string? _mappings;
+    private List<Group> _groups = [];
+    private List<ExternalLogin> _myLinks = [];
+    private CurrentUser _caller = CurrentUser.Guest;
+    private bool _isAdmin;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _caller = CurrentUser.From((await AuthenticationState).User);
+        await LoadAsync();
+    }
+
+    // The page lives as long as its connection, so every load and change uses a fresh scope (and database context).
+    private async Task LoadAsync()
+    {
+        _isAdmin = await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None);
+        await using var scope = Scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        _config = await OidcConfig.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None);
+        _settings = _config.Global;
+        _mappings = GroupMapper.Format(_settings.GroupMappings ?? []);
+        _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
+        _myLinks = await db.ExternalLogins.AsNoTracking()
+            .Where(l => l.UserId == _caller.Id && !ExternalLoginKinds.NotSso.Contains(l.Provider))
+            .OrderBy(l => l.Provider)
+            .ToListAsync();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (!GroupMapper.TryParse(_mappings, out var mappings, out var error))
+        {
+            Snackbar.Add(error, Severity.Error);
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            _settings!.GroupClaim = string.IsNullOrWhiteSpace(_settings.GroupClaim) ? "groups" : _settings.GroupClaim.Trim();
+            _settings.GroupMappings = mappings;
+            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings, CancellationToken.None) is { } refused)
+            {
+                Snackbar.Add(refused, Severity.Error);
+            }
+            else
+            {
+                Snackbar.Add("Saved", Severity.Success);
+            }
+
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Link(string providerId) =>
+        Navigation.NavigateTo($"/oidc/{providerId}/link?rd={Uri.EscapeDataString("/admin/oidc")}", forceLoad: true);
+
+    private async Task UnlinkAsync(ExternalLogin link)
+    {
+        _busy = true;
+        try
+        {
+            if (await OidcAdminActions.RemoveLinkAsync(Scopes, _caller, link.Id, CancellationToken.None) is { } refused)
+            {
+                Snackbar.Add(refused, Severity.Error);
+            }
+
+            await LoadAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

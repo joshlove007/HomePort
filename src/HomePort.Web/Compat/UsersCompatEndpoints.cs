@@ -71,7 +71,7 @@ internal static class UsersCompatEndpoints
 
             db.Users.Add(user!);
             await db.SaveChangesAsync(cancellationToken);
-            AdminAudit.Add(db, CurrentUser.From(http), time, "user.create", AdminAudit.Describe("User", user!.Id, user.Username));
+            AdminAudit.Add(db, CompatCaller.From(http), time, "user.create", AdminAudit.Describe("User", user!.Id, user.Username));
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
@@ -81,7 +81,7 @@ internal static class UsersCompatEndpoints
     private static async Task<IResult> UpdateAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
     {
         var cancellationToken = http.RequestAborted;
-        var caller = CurrentUser.From(http);
+        var caller = CompatCaller.From(http);
         if (caller.Id != id && !caller.Meets(GroupLevels.CoAdmin))
         {
             return OrganizrResponse.NotAuthorized();
@@ -134,6 +134,7 @@ internal static class UsersCompatEndpoints
     /// <summary>The PUT rules, in the spec's order. Nothing is saved when one fails.</summary>
     private static async Task<AdminError?> ApplyAsync(HomePortDb db, CurrentUser caller, CompatBody body, User user, List<string> changed, CancellationToken cancellationToken)
     {
+        var identifierChanged = false;
         if (body.Has("username"))
         {
             var username = body.Text("username")?.Trim();
@@ -142,6 +143,7 @@ internal static class UsersCompatEndpoints
                 return error;
             }
 
+            identifierChanged |= !UserRules.SameIdentifier(username, user.Username);
             user.Username = username!;
             changed.Add("username");
         }
@@ -154,8 +156,15 @@ internal static class UsersCompatEndpoints
                 return error;
             }
 
+            identifierChanged |= !UserRules.SameIdentifier(email, user.Email);
             user.Email = email;
             changed.Add("email");
+        }
+
+        // Sending the same values back (as a profile form does) isn't a change.
+        if (identifierChanged)
+        {
+            UserRules.NoteIdentifierChange(caller, user);
         }
 
         // An admin editing themself stays an admin (Organizr does the same).
@@ -188,6 +197,7 @@ internal static class UsersCompatEndpoints
             }
 
             user.PasswordHash = UserRules.HashPassword(user, password!);
+            user.RotateSecurityStamp();
             changed.Add("password");
         }
 
@@ -204,6 +214,11 @@ internal static class UsersCompatEndpoints
                 return error;
             }
 
+            if (locked && !user.Locked)
+            {
+                user.RotateSecurityStamp();
+            }
+
             user.Locked = locked;
             changed.Add("locked");
         }
@@ -216,7 +231,7 @@ internal static class UsersCompatEndpoints
     private static async Task<IResult> DeleteAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
     {
         var cancellationToken = http.RequestAborted;
-        var caller = CurrentUser.From(http);
+        var caller = CompatCaller.From(http);
         if (caller.Id == id)
         {
             return OrganizrResponse.Error("Cannot delete your own user", StatusCodes.Status409Conflict);

@@ -15,7 +15,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218073030_AddSpeedtestResults";
+    public override string LastMigrationId => "20261218100459_AddSpeedtestResults";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -196,7 +196,8 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
-                b.HasIndex("UserId");
+                b.HasIndex("UserId", "Provider")
+                    .IsUnique();
 
                 b.HasIndex("Provider", "Issuer", "Subject")
                     .IsUnique();
@@ -508,6 +509,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<int>("GroupId")
                     .HasColumnType("INTEGER");
 
+                b.Property<bool>("IdentifiersTrusted")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("Image")
                     .HasMaxLength(1000)
                     .HasColumnType("TEXT");
@@ -520,6 +524,18 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
 
                 b.Property<string>("PasswordHash")
                     .HasMaxLength(500)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SecurityStamp")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<long?>("TotpLastStep")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("TotpRecoveryCodes")
+                    .HasMaxLength(1000)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("Username")

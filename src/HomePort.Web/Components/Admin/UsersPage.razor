@@ -66,7 +66,7 @@
         <MudTd Style="text-align: right; white-space: nowrap">
             @{ var manageable = CanManage(context); }
             <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Username}")" Disabled="!manageable" OnClick="() => EditAsync(context)" />
-            @if (context.AuthSource == UserRules.LocalSource)
+            @if (UserRules.HasHomePortPassword(context))
             {
                 <MudTooltip Text="Reset password">
                     <MudIconButton Icon="@Icons.Material.Filled.Password" aria-label="@($"Reset the password of {context.Username}")" Disabled="!manageable" OnClick="() => ResetPasswordAsync(context)" />
@@ -174,6 +174,11 @@
                 return emailError;
             }
 
+            if (!UserRules.SameIdentifier(email, user.Email))
+            {
+                UserRules.NoteIdentifierChange(caller, user);
+            }
+
             user.Email = email;
             changed.Add("email");
         }
@@ -195,6 +200,12 @@
             {
                 return disableError;
             }
+        }
+
+        // Locking or disabling ends anything pending for the account (see User.SecurityStamp).
+        if ((form.Locked && !user.Locked) || (form.Disabled && !user.Disabled))
+        {
+            user.RotateSecurityStamp();
         }
 
         if (form.Locked != user.Locked)
@@ -232,9 +243,9 @@
             return new AdminError(StatusCodes.Status404NotFound, "User was not found");
         }
 
-        if (user.AuthSource != UserRules.LocalSource)
+        if (!UserRules.HasHomePortPassword(user))
         {
-            return new AdminError(StatusCodes.Status409Conflict, "Only local accounts have a HomePort password");
+            return new AdminError(StatusCodes.Status409Conflict, "Only local and imported accounts have a HomePort password");
         }
 
         if ((UserRules.CheckCanManage(caller, user) ?? UserRules.CheckPassword(password)) is { } error)
@@ -243,6 +254,7 @@
         }
 
         user.PasswordHash = UserRules.HashPassword(user, password);
+        user.RotateSecurityStamp();
         AdminAudit.Add(db, caller, Time, "user.password-reset", AdminAudit.Describe("User", user.Id, user.Username));
         await db.SaveChangesAsync();
         await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, CancellationToken.None);

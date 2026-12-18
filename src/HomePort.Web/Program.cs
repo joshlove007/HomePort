@@ -1,8 +1,10 @@
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
 using HomePort.Web.Components;
 using HomePort.Web.Hosting;
+using HomePort.Web.Import;
 using HomePort.Web.Plugins.Speedtest;
 using HomePort.Web.Tabs;
 
@@ -12,12 +14,19 @@ if (args is ["--healthcheck", ..])
     return await HealthProbe.RunAsync(args.Length > 1 ? args[1] : "http://127.0.0.1:8080/healthz");
 }
 
+if (await ImportCli.TryRunAsync(args) is { } importExitCode)
+{
+    return importExitCode;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 // One line per feature: each feature folder has a <Feature>Setup (services, middleware) and/or <Feature>Endpoints (routes).
 var options = builder.AddHomePortHosting();
 builder.AddHomePortData(options.ResolvedDataPath);
 builder.AddHomePortAuth(options);
+builder.AddHomePortSignin();
+builder.AddHomePortOidc();
 builder.AddHomePortUi();
 
 var app = builder.Build();
@@ -31,7 +40,9 @@ app.UseAntiforgery();
 
 app.MapHealthChecks("/healthz");
 app.MapCompatEndpoints();
+app.MapOidcEndpoints();
 app.MapSignOutEndpoints();
+app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();
 app.MapSpeedtestEndpoints();
 app.MapHomePortUi();
