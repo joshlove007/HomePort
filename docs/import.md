@@ -345,6 +345,35 @@ directory with a publicly trusted certificate needs no upload. With one uploaded
 | `socksEnabled` | bool | `qBittorrentSocksEnabled` | `false` |
 | `socksGroupId` | int | `qBittorrentSocksAuth` | `999` |
 
+#### `homepage.tautulli`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `tautulliURL` (Organizr allows a comma separated list; HomePort uses the first URL and the first key) | empty |
+| `disableCertCheck` | bool | `tautulliDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `tautulliUseCustomCertificate` | `false` |
+| `refreshMs` | int | `homepageTautulliRefresh` | `60000` |
+| `libraryGroupId` | int | `homepageTautulliLibraryAuth` | `1` |
+| `libraryStatsExclude` | string | `homepageTautulliLibraryStatsExclude` (library section ids) | empty |
+| `viewsGroupId` | int | `homepageTautulliViewsAuth` | `1` |
+| `viewingStatsExclude` | string | `homepageTautulliViewingStatsExclude` (library section ids) | empty |
+| `miscGroupId` | int | `homepageTautulliMiscAuth` | `1` |
+| `libraries` | bool | `tautulliLibraries` | `true` |
+| `topMovies` | bool | `tautulliTopMovies` | `true` |
+| `topTv` | bool | `tautulliTopTV` | `true` |
+| `topUsers` | bool | `tautulliTopUsers` | `true` |
+| `topPlatforms` | bool | `tautulliTopPlatforms` | `true` |
+| `popularMovies` | bool | `tautulliPopularMovies` | `true` |
+| `popularTv` | bool | `tautulliPopularTV` | `true` |
+| `header` | string | `tautulliHeader` | `Tautulli` |
+| `headerToggle` | bool | `tautulliHeaderToggle` | `true` |
+| `friendlyName` | bool | `tautulliFriendlyName` | `true` |
+| `socksEnabled` | bool | `tautulliSocksEnabled` | `false` |
+| `socksGroupId` | int | `tautulliSocksAuth` | `999` |
+
+The same connection gives the Plex card's now playing Tautulli's friendly names when `homepage.plex`
+`useCustomStreamNames` is on. HomePort keeps them in memory (ten minutes) instead of writing
+`homepageCustomStreamNames`, which stays in the unmapped bag as imported.
 #### `homepage.uptimekuma`
 
 | Property | Type | From | Organizr default |
@@ -404,6 +433,7 @@ HomePort reads `data` as a built-in metric (`cpu`, `ram`, `swap`, `disk-space`, 
 (`chart` required). `chart` is how it's drawn: `gauge` (also anything unknown), `easypiechart` (a ring) or `line`.
 `colour` is a hex colour, `size` `sm`, `md` or `lg`, and `sm`/`md`/`lg` show the chart on phones, tablets and large
 screens. Values HomePort doesn't understand are kept as imported and show as "Unknown data" (or the default) on the card.
+
 #### `homepage.pihole`
 
 | Property | Type | From | Organizr default |
@@ -495,6 +525,7 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `speedtest` | `homepageSpeedtestEnabled` | `homepageSpeedtestAuth` | `homepageOrderSpeedtest` (24) |
 | `unifi` | `homepageUnifiEnabled` | `homepageUnifiAuth` | `homepageOrderunifi` (19) |
 | `qbittorrent` | `homepageqBittorrentEnabled` | `homepageqBittorrentAuth` | `homepageOrderqBittorrent` (4) |
+| `tautulli` | `homepageTautulliEnabled` | `homepageTautulliAuth` | `homepageOrdertautulli` (21) |
 | `pihole` | `homepagePiholeEnabled` | `homepagePiholeAuth` | `homepageOrderPihole` (20) |
 | `adguard` | `homepageAdGuardEnabled` | `homepageAdGuardAuth` | `homepageOrderAdguard` (42) |
 | `bookmarks` | `homepageBookmarksEnabled` | `homepageBookmarksAuth` | `homepageOrderBookmarks` (40) |
@@ -523,6 +554,7 @@ secrets are skipped).
 | `homepage.plex.machineId` | `plexID` |
 | `homepage.unifi.password` | `unifiPassword` |
 | `homepage.qbittorrent.password` | `qBittorrentPassword` |
+| `homepage.tautulli.apiKey` | `tautulliApikey` |
 | `homepage.uptimekuma.apiKey` | `uptimeKumaToken` |
 | `homepage.healthchecks.apiKey` | `healthChecksToken` (comma-separated, one key per URL) |
 | `homepage.pihole.token` | `piholeToken` (the Pi-hole password or app password; with several Pi-holes, one per URL separated by commas, as Organizr keeps it) |
@@ -573,12 +605,12 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   `homepageAdGuardRefresh`), the sign-in page's wording and the SSO
   auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).
   Like the settings pages, a stored credential only follows its app's URL while the URL stays the same and the
-  certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `piholeURL`, `adguardURL`,
-  `jellyfinURL`, `overseerrURL`, `uptimeKumaURL` or `healthChecksURL` (any URL in its list)
-  (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA)
-  needs `qBittorrentPassword`, `unifiPassword`, `plexToken`, `piholeToken`, `adGuardPassword`, `jellyfinToken`,
-  `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken` and `healthChecksToken` (whichever are stored) sent
-  again or cleared in the same request,
+  certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `tautulliURL`, `piholeURL`,
+  `adguardURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL` or `healthChecksURL` (any URL in its list)
+  (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA) needs
+  `qBittorrentPassword`, `unifiPassword`, `plexToken`, `tautulliApikey`, `piholeToken`, `adGuardPassword`,
+  `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken` and `healthChecksToken`
+  (whichever are stored) sent again or cleared in the same request,
   else it's refused with 422, for Admins and the API key too. A URL counts as unchanged only when the app's client
   reaches the same address with it: the homepage widgets ignore spaces and trailing slashes (a `piholeURL` list with
   several Pi-holes must stay exactly the same text), Jellyfin and Seerr don't

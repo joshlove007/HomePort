@@ -5,6 +5,7 @@ using HomePort.Integrations.Netdata;
 using HomePort.Integrations.AdGuard;
 using HomePort.Integrations.Pihole;
 using HomePort.Integrations.QBittorrent;
+using HomePort.Integrations.Tautulli;
 using HomePort.Integrations.UniFi;
 using HomePort.Integrations.UptimeKuma;
 using HomePort.Web.Auth;
@@ -52,6 +53,7 @@ internal static class TypedDefaults
             [SpeedtestWidget.SettingsSection] = Typed(new SpeedtestWidgetSettings()),
             [QBittorrentSettings.Section] = Typed(new QBittorrentSettings()),
             [UnifiSettings.Section] = Typed(new UnifiSettings()),
+            [TautulliSettings.Section] = Typed(new TautulliSettings()),
             [PiholeSettings.Section] = Typed(new PiholeSettings()),
             [AdGuardSettings.Section] = Typed(new AdGuardSettings()),
             [JellyfinSsoSettings.Section] = Typed(new JellyfinSsoSettings()),
