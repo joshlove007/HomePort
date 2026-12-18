@@ -116,6 +116,11 @@ await http.RequestServices.GetRequiredService<SignInHooks>()
 that throws is logged and skipped. `SignInEvent.Password` is only there for SSO into apps that need it: never store
 or log it, and keep secrets out of exception messages.
 
+Every request is authenticated by the HomePort cookie or, failing that, the Organizr-compatible
+`organizr_token_<uuid>` cookie (`Auth/CompatAuthenticationHandler.cs`), so `CurrentUser.From` works the same for
+both. A feature that protects other hosts (a gate) lists them with `builder.SignInReturnHosts().Add(...)` so the
+sign-in page may send people back there (`?rd=`); any other host is refused.
+
 ### UI
 
 - Everyday pages (`Components/Portal/`) are static server-rendered HTML in `PortalLayout`. No live connection.
