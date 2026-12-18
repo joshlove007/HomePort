@@ -1,0 +1,433 @@
+/* Users, sessions, single sign-on and audit log admin pages. Status colours are the shared --hp-ok/-warn/-error tokens
+   from app.css; the light-dark() fallbacks are the same values, for builds without them. */
+
+.hp-access-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 16px;
+  margin-bottom: 20px;
+}
+
+.hp-access-head h1 + p {
+  margin-top: 4px;
+}
+
+/* Filter bar: search, then group chips. */
+.hp-access-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+
+.hp-access-search {
+  flex: 0 1 320px;
+  min-width: 220px;
+  margin-top: 0;
+}
+
+.hp-access-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.hp-access-chip-row + .hp-access-chip-row {
+  margin-top: 8px;
+}
+
+.hp-access-chip-label {
+  min-width: 3.5rem;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+
+/* Pills: neutral by default, tones for status. 999px radius, 12px text. */
+.hp-access-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 999px;
+  background: var(--mud-palette-surface);
+  color: var(--mud-palette-text-primary);
+  font-size: .75rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.hp-access-pill .mud-icon-root {
+  width: 14px;
+  height: 14px;
+  color: var(--mud-palette-text-secondary);
+}
+
+.hp-access-pill-group {
+  border-color: transparent;
+  background: var(--hp-selected-bg);
+  color: var(--hp-selected-text);
+  font-weight: 600;
+}
+
+.hp-access-pill-ok {
+  border-color: transparent;
+  background: var(--hp-ok-bg, light-dark(#f0fdf4, #0f2a1f));
+  color: var(--hp-ok, light-dark(#15803d, #4ade80));
+}
+
+.hp-access-pill-warn {
+  border-color: transparent;
+  background: var(--hp-warn-bg, light-dark(#fffbeb, #2e2410));
+  color: var(--hp-warn, light-dark(#b45309, #fbbf24));
+}
+
+.hp-access-pill-error {
+  border-color: transparent;
+  background: var(--hp-error-bg, light-dark(#fef2f2, #3b1a20));
+  color: var(--hp-error, light-dark(#b91c1c, #fca5a5));
+}
+
+.hp-access-pill-neutral {
+  border-color: transparent;
+  background: var(--hp-hover);
+  color: var(--mud-palette-text-secondary);
+}
+
+.hp-access-methods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* A person (or device, or provider): picture or tile, then two lines. */
+.hp-access-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.hp-access-avatar.mud-avatar {
+  flex-shrink: 0;
+  background: var(--hp-selected-bg);
+  color: var(--hp-selected-text);
+  font-weight: 600;
+}
+
+.hp-access-person-text {
+  min-width: 0;
+}
+
+.hp-access-person-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.hp-access-person-email {
+  overflow: hidden;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-access-tile {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--hp-selected-bg);
+  color: var(--hp-selected-text);
+}
+
+/* Provider marks sit on the neutral app-logo tile, light in both themes, like app logos elsewhere. */
+.hp-access-tile-logo {
+  border: 1px solid var(--hp-icon-tile-border);
+  background: var(--hp-icon-tile);
+  color: #334155;
+}
+
+.hp-access-tile-large {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+}
+
+.hp-access-tile-warn {
+  background: var(--hp-warn-bg, light-dark(#fffbeb, #2e2410));
+  color: var(--hp-warn, light-dark(#b45309, #fbbf24));
+}
+
+/* Tables: 48px+ rows, row click opens, actions on the right. */
+.hp-access-table .mud-table-row.hp-access-row-open {
+  cursor: pointer;
+}
+
+.hp-access-table .mud-table-cell {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.hp-access-actions {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.hp-access-actions-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hp-access-time {
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.hp-access-time:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 2px;
+}
+
+/* Empty states: icon, one sentence, one action. */
+.hp-access-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 16px;
+  color: var(--mud-palette-text-secondary);
+  text-align: center;
+}
+
+.hp-access-empty .mud-icon-root {
+  width: 48px;
+  height: 48px;
+}
+
+.hp-access-empty-card {
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+  background: var(--mud-palette-surface);
+}
+
+/* Single sign-on providers as cards. */
+.hp-access-providers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hp-access-provider {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+  background: var(--mud-palette-surface);
+}
+
+.hp-access-provider-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.hp-access-provider-name {
+  font-weight: 600;
+}
+
+.hp-access-provider-actions {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-left: 52px;
+}
+
+.hp-access-skeleton {
+  border-radius: 12px;
+}
+
+.hp-access-links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hp-access-links li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--mud-palette-lines-default);
+}
+
+.hp-access-links-name {
+  flex: 1;
+  font-weight: 600;
+}
+
+/* Group mapping editor: identity provider group -> HomePort group, one row each. */
+.hp-access-mapping-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.hp-access-mapping-row .mud-input-control {
+  margin-top: 0;
+}
+
+.hp-access-mapping-arrow {
+  margin-top: 10px;
+  color: var(--mud-palette-text-secondary);
+}
+
+.hp-access-mapping-row > .mud-icon-button {
+  margin-top: 2px;
+}
+
+.hp-access-preview {
+  margin-top: 16px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--hp-hover);
+}
+
+.hp-access-preview ul {
+  margin: 4px 0 12px;
+  padding-left: 20px;
+}
+
+.hp-access-try {
+  max-width: 420px;
+}
+
+/* Audit log: one entry per line, area icon first. */
+.hp-access-audit {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+  background: var(--mud-palette-surface);
+  list-style: none;
+}
+
+.hp-access-audit-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+}
+
+.hp-access-audit-row + .hp-access-audit-row {
+  border-top: 1px solid var(--mud-palette-lines-default);
+}
+
+.hp-access-audit-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.hp-access-audit-what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.hp-access-audit-detail {
+  overflow-wrap: anywhere;
+  margin-top: 2px;
+  font-size: .875rem;
+}
+
+.hp-access-audit-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+}
+
+/* The one red button: confirming something destructive (UserConfirmDialog). */
+.hp-access-danger.mud-button-filled {
+  background: var(--hp-error, light-dark(#b91c1c, #fca5a5));
+  color: var(--mud-palette-surface);
+}
+
+@media (max-width: 599.98px) {
+  /* Stacked table rows: the person (or device) leads the card without a "Person" label. */
+  .hp-access-table .mud-table-cell[data-label="Person"],
+  .hp-access-table .mud-table-cell[data-label="Device"] {
+    justify-content: flex-start;
+    text-align: left;
+  }
+
+  .hp-access-table .mud-table-cell[data-label="Person"]::before,
+  .hp-access-table .mud-table-cell[data-label="Device"]::before {
+    display: none;
+  }
+
+  .hp-access-table .mud-table-cell {
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+
+  .hp-access-search {
+    flex-basis: 100%;
+  }
+
+  .hp-access-mapping-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--mud-palette-lines-default);
+  }
+
+  .hp-access-mapping-arrow {
+    display: none;
+  }
+
+  .hp-access-mapping-row > .mud-select,
+  .hp-access-mapping-row > .mud-input-control:nth-of-type(2) {
+    grid-column: 1;
+  }
+
+  .hp-access-mapping-row > .mud-icon-button {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .hp-access-provider-actions {
+    padding-left: 0;
+  }
+
+  .hp-access-actions {
+    width: auto;
+  }
+}
