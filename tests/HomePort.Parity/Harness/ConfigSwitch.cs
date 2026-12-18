@@ -59,12 +59,13 @@ public static class ConfigSwitch
     }
 
     /// <summary>
-    /// Whether a read of one setting shows the value just saved. Only a successful read counts: a failed one (401, 500,
-    /// an HTML error page) has no <c>response.data</c>, which would otherwise pass for a switched-off flag.
+    /// Whether a read of one setting shows the value just saved. Only a successful read counts (200, a <c>success</c>
+    /// envelope with a <c>data</c> member): a failed one (401, 500, an HTML error page, an error envelope) has no usable
+    /// <c>response.data</c>, which would otherwise pass for a switched-off flag.
     /// </summary>
     internal static bool ReadsBack(ResponseSnapshot read, object value)
     {
-        if (read.Status != 200 || read.Node("response") is not JsonObject response)
+        if (read.Status != 200 || read.Node("response") is not JsonObject response || read.Value("response.result") != "success" || !response.ContainsKey("data"))
         {
             return false;
         }

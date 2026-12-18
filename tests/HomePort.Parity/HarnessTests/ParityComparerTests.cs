@@ -289,6 +289,9 @@ public sealed class ParityComparerTests
         Assert.False(ConfigSwitch.ReadsBack(Snapshot(500, null), false));
         Assert.False(ConfigSwitch.ReadsBack(Snapshot(200, null), false));
         Assert.False(ConfigSwitch.ReadsBack(Snapshot(200, """{"error":"nope"}"""), false));
+        Assert.False(ConfigSwitch.ReadsBack(Snapshot(200, """{"response":{}}"""), false));
+        Assert.False(ConfigSwitch.ReadsBack(Snapshot(200, """{"response":{"result":"success","message":null}}"""), false));
+        Assert.False(ConfigSwitch.ReadsBack(Snapshot(200, """{"response":{"result":"error","message":"Something failed","data":null}}"""), false));
     }
 
     [Fact]
