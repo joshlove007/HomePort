@@ -1,0 +1,213 @@
+using HomePort.Web.Auth;
+using HomePort.Web.Hosting;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Http.Extensions;
+using Microsoft.Net.Http.Headers;
+
+namespace HomePort.Web.Gate.Proxy;
+
+/// <summary>
+/// The built-in gate on the request path. <see cref="UseGate"/> runs right after hosting (forwarded headers applied):
+/// a request whose host is a gated app never reaches HomePort's own pipeline (cookies, antiforgery, status pages); it
+/// goes straight to that app's YARP route, whose pipeline runs <see cref="DecideAsync"/> before forwarding.
+/// </summary>
+internal static partial class GateMiddleware
+{
+    /// <summary>Path on a gated host where the host-only cookie handshake lands (<see cref="GateHandshake"/>).</summary>
+    public const string HandshakePath = "/.homeport/handshake";
+
+    private const string RouteItem = "homeport:gate-route";
+    private const string IdentityItem = "homeport:gate-identity";
+    private const string PrivateItem = "homeport:gate-private";
+
+    // What HomePort's own middleware put on every response; the app's response brings its own.
+    private static readonly string[] HomePortResponseHeaders =
+        [HeaderNames.ContentSecurityPolicy, HeaderNames.XContentTypeOptions, HeaderNames.XFrameOptions, HeaderNames.StrictTransportSecurity,
+         "Referrer-Policy", SecurityHeaders.PermissionsPolicyHeader];
+
+    public static void UseGate(this WebApplication app)
+    {
+        var config = app.Services.GetRequiredService<GateConfig>();
+        app.Use(async (context, next) =>
+        {
+            if (config.Match(context.Request.Host) is not { } route)
+            {
+                await next(context);
+                return;
+            }
+
+            if (context.Features.Get<IStatusCodePagesFeature>() is { } statusPages)
+            {
+                statusPages.Enabled = false;
+            }
+
+            foreach (var header in HomePortResponseHeaders)
+            {
+                context.Response.Headers.Remove(header);
+            }
+
+            // The exception handler runs the rest of the pipeline again for its error page; don't proxy that.
+            if (context.Features.Get<IExceptionHandlerFeature>() is not null)
+            {
+                await GatePages.ErrorAsync(context);
+                return;
+            }
+
+            SetRoute(context, route);
+            if (context.Request.Path.Equals(HandshakePath, StringComparison.OrdinalIgnoreCase))
+            {
+                await GateHandshake.RedeemAsync(context, route);
+                return;
+            }
+
+            if (config.EndpointFor(route) is not { RequestDelegate: { } proxy } endpoint)
+            {
+                await GatePages.UnavailableAsync(context);
+                return;
+            }
+
+            context.SetEndpoint(endpoint);
+            await proxy(context);
+        });
+    }
+
+    internal static void SetRoute(HttpContext http, GateRoute route) => http.Items[RouteItem] = route;
+
+    /// <summary>The gated app this request is for (set by <see cref="UseGate"/>), or null.</summary>
+    public static GateRoute? Route(HttpContext http) => http.Items.TryGetValue(RouteItem, out var value) ? value as GateRoute : null;
+
+    /// <summary>The signed-in, allowed user to name to the app, or null (a guest let in by the app's mode).</summary>
+    public static ForwardAuthIdentity? Identity(HttpContext http) => http.Items.TryGetValue(IdentityItem, out var value) ? value as ForwardAuthIdentity : null;
+
+    /// <summary>The response is gated content, so browsers must check access again before reusing it.</summary>
+    public static bool IsPrivate(HttpContext http) => http.Items.ContainsKey(PrivateItem);
+
+    /// <summary>
+    /// The first step of every gate route's YARP pipeline: maintenance, then the access decision for the app's mode, then
+    /// forwarding, then a friendly page if the app couldn't be reached.
+    /// </summary>
+    public static async Task DecideAsync(HttpContext http, RequestDelegate next)
+    {
+        // Only requests UseGate matched to this very route are proxied (routing alone saw the host before forwarded headers).
+        if (Route(http) is not { } route)
+        {
+            await GatePages.NotFoundAsync(http);
+            return;
+        }
+
+        // The endpoint YARP runs must be the one built from the policy snapshot UseGate matched (same app, same reload).
+        // A reload in between gives a different id: fail closed with the "try again" page instead of mixing the two.
+        if (http.GetRouteModel().Config.RouteId != route.RouteId)
+        {
+            await GatePages.UnavailableAsync(http);
+            return;
+        }
+
+        var services = http.RequestServices;
+        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GateMiddleware).FullName!);
+        if (route.Maintenance)
+        {
+            await GatePages.MaintenanceAsync(http, route);
+            return;
+        }
+
+        // The compat cookie is SameSite=None: on a request another site's page made, only the HomePort cookie counts.
+        var crossSite = http.Request.Headers["Sec-Fetch-Site"].ToString() == "cross-site";
+        var caller = route.HostOnlyCookie
+            ? await GateHandshake.ReadHostCookieAsync(http, route, http.RequestAborted)
+            : await ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, allowCompatCookie: !crossSite, http.RequestAborted);
+        var allowed = GateRules.IsAllowed(route, caller);
+        var trusted = services.GetRequiredService<HomePortOptions>().GetTrustedProxyNetworks();
+        var needsSignIn = GateRules.NeedsSignIn(route, http, trusted);
+        if (needsSignIn && !allowed)
+        {
+            LogDenied(logger, route.Host, caller.Username);
+            services.GetRequiredService<GateDenials>().Count(route.Id);
+            await DenyAsync(http, route, caller);
+            return;
+        }
+
+        LogAllowed(logger, route.Host, caller.Username, needsSignIn);
+        if (allowed)
+        {
+            http.Items[IdentityItem] = caller;
+        }
+
+        // Only an anonymous request for an open path may keep the app's public caching: anything gated, anything carrying
+        // identity headers and anything a signed-in browser asked for is private, so no shared cache serves it to others.
+        if (route.Mode != Data.GateMode.Paths || needsSignIn || caller.UserId is not null)
+        {
+            http.Items[PrivateItem] = true;
+        }
+
+        await next(http);
+
+        if (http.GetForwarderErrorFeature() is not null && !http.Response.HasStarted &&
+            http.Response.StatusCode is StatusCodes.Status502BadGateway or StatusCodes.Status503ServiceUnavailable or StatusCodes.Status504GatewayTimeout)
+        {
+            await GatePages.UnavailableAsync(http);
+        }
+    }
+
+    private static async Task DenyAsync(HttpContext http, GateRoute route, ForwardAuthIdentity caller)
+    {
+        var portal = SignInLinks.PortalBase(http);
+        var browser = GateRules.IsBrowserNavigation(http.Request);
+        if (caller.UserId is not null)
+        {
+            if (browser)
+            {
+                await GatePages.ForbiddenAsync(http, portal + "/");
+            }
+            else
+            {
+                GatePages.Status(http, StatusCodes.Status403Forbidden);
+            }
+
+            return;
+        }
+
+        if (!browser)
+        {
+            GatePages.Status(http, StatusCodes.Status401Unauthorized);
+            return;
+        }
+
+        var returnUrl = ReturnUrl(http);
+        GatePages.Status(http, StatusCodes.Status302Found);
+        http.Response.Headers.Location = route.HostOnlyCookie
+            ? GateHandshake.StartUrl(http, route, returnUrl)
+            : SignInLinks.SignInUrl(http, returnUrl);
+    }
+
+    /// <summary>The URL the browser asked for, on the gated host (null when it is absurdly long).</summary>
+    internal static string? ReturnUrl(HttpContext http)
+    {
+        var request = http.Request;
+        var url = UriHelper.BuildAbsolute(request.Scheme, request.Host, request.PathBase, request.Path, request.QueryString);
+        return url.Length <= 4000 ? url : UriHelper.BuildAbsolute(request.Scheme, request.Host, request.PathBase, request.Path) is { Length: <= 4000 } path ? path : null;
+    }
+
+    [LoggerMessage(EventId = 910, Level = LogLevel.Debug, Message = "Gate denied {Host} to {User}")]
+    private static partial void LogDenied(ILogger logger, string host, string user);
+
+    [LoggerMessage(EventId = 911, Level = LogLevel.Debug, Message = "Gate allowed {Host} to {User} (sign-in needed: {NeedsSignIn})")]
+    private static partial void LogAllowed(ILogger logger, string host, string user, bool needsSignIn);
+}
+
+/// <summary>Denied gate requests per app in the current hour, for the admin page (one counter per configured app).</summary>
+internal sealed class GateDenials(TimeProvider time)
+{
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Counter> _counters = new();
+
+    public void Count(int appId)
+    {
+        var hour = time.GetUtcNow().ToUnixTimeSeconds() / 3600;
+        _counters.AddOrUpdate(appId, _ => new Counter(hour, 1), (_, current) => current.Hour == hour ? current with { Count = current.Count + 1 } : new Counter(hour, 1));
+    }
+
+    public int ThisHour(int appId) =>
+        _counters.TryGetValue(appId, out var counter) && counter.Hour == time.GetUtcNow().ToUnixTimeSeconds() / 3600 ? counter.Count : 0;
+
+    private sealed record Counter(long Hour, int Count);
+}

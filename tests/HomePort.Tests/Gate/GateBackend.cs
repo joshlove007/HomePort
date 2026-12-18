@@ -1,0 +1,106 @@
+using System.Net.WebSockets;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Logging;
+
+namespace HomePort.Tests.Gate;
+
+/// <summary>
+/// A stand-in app behind the gate: a real Kestrel server on a loopback port that answers every path with what it
+/// received (method, path, query, headers) as JSON, echoes WebSocket messages on <c>/ws</c>, counts the bytes posted to
+/// <c>/upload</c>, and sets
+/// <c>Cache-Control: public</c> unless the path is <c>/no-store</c>.
+/// </summary>
+public sealed class GateBackend : IAsyncDisposable
+{
+    private readonly WebApplication _app;
+
+    private GateBackend(WebApplication app, string url)
+    {
+        _app = app;
+        Url = url;
+    }
+
+    /// <summary>For example <c>http://127.0.0.1:51234/</c>.</summary>
+    public string Url { get; }
+
+    public static async Task<GateBackend> StartAsync()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Logging.ClearProviders();
+        var app = builder.Build();
+        app.UseWebSockets();
+        app.Run(async context =>
+        {
+            if (context.Request.Path == "/ws")
+            {
+                await EchoAsync(context);
+                return;
+            }
+
+            if (context.Request.Path == "/upload")
+            {
+                await CountAsync(context);
+                return;
+            }
+
+            context.Response.Headers.CacheControl = context.Request.Path == "/no-store" ? "no-store" : "public, max-age=600";
+            await context.Response.WriteAsJsonAsync(new Dictionary<string, object?>
+            {
+                ["method"] = context.Request.Method,
+                ["path"] = context.Request.Path.Value,
+                ["query"] = context.Request.QueryString.Value,
+                ["headers"] = context.Request.Headers.ToDictionary(h => h.Key.ToLowerInvariant(), h => h.Value.ToString()),
+            });
+        });
+        await app.StartAsync();
+        return new GateBackend(app, app.Urls.First().TrimEnd('/') + "/");
+    }
+
+    /// <summary>Reads the whole body (no size limit of its own) and answers how many bytes arrived.</summary>
+    private static async Task CountAsync(HttpContext context)
+    {
+        context.Features.Get<IHttpMaxRequestBodySizeFeature>()!.MaxRequestBodySize = null;
+        var buffer = new byte[81920];
+        long total = 0;
+        int read;
+        while ((read = await context.Request.Body.ReadAsync(buffer, context.RequestAborted)) > 0)
+        {
+            total += read;
+        }
+
+        await context.Response.WriteAsJsonAsync(new Dictionary<string, object?> { ["bytes"] = total });
+    }
+
+    private static async Task EchoAsync(HttpContext context)
+    {
+        if (!context.WebSockets.IsWebSocketRequest)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            return;
+        }
+
+        using var socket = await context.WebSockets.AcceptWebSocketAsync();
+        var buffer = new byte[4096];
+        while (true)
+        {
+            var received = await socket.ReceiveAsync(buffer, context.RequestAborted);
+            if (received.MessageType == WebSocketMessageType.Close)
+            {
+                await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, null, context.RequestAborted);
+                return;
+            }
+
+            await socket.SendAsync(buffer.AsMemory(0, received.Count), received.MessageType, received.EndOfMessage, context.RequestAborted);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+    }
+}

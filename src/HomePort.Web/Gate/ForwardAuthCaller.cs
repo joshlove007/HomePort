@@ -21,14 +21,21 @@ internal static class ForwardAuthCaller
     /// The caller. With <paramref name="allowApiKey"/> (the compat routes) the install API key counts as level 0, like
     /// <see cref="CompatCaller"/>: that user at level 0 with a session, else the <c>Organizr API</c> caller.
     /// </summary>
-    public static async Task<ForwardAuthIdentity> ResolveAsync(HttpContext http, bool allowApiKey, CancellationToken cancellationToken)
+    public static Task<ForwardAuthIdentity> ResolveAsync(HttpContext http, bool allowApiKey, CancellationToken cancellationToken) =>
+        ResolveAsync(http, allowApiKey, allowCompatCookie: true, cancellationToken);
+
+    /// <summary>
+    /// <see cref="ResolveAsync(HttpContext, bool, CancellationToken)"/>, optionally ignoring the Organizr-compatible cookie
+    /// (SameSite=None, so another site's page can make the browser send it; the built-in gate ignores it on such requests).
+    /// </summary>
+    public static async Task<ForwardAuthIdentity> ResolveAsync(HttpContext http, bool allowApiKey, bool allowCompatCookie, CancellationToken cancellationToken)
     {
         var services = http.RequestServices;
         var cache = services.GetRequiredService<ForwardAuthCache>();
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
 
-        var identity = await FromSessionCookieAsync(http, cache, now, cancellationToken) ??
-                       await FromCompatCookieAsync(http, cache, now, cancellationToken);
+        var identity = await FromSessionCookieAsync(http, now, cancellationToken) ??
+                       (allowCompatCookie ? await FromCompatCookieAsync(http, cache, now, cancellationToken) : null);
 
         if (allowApiKey)
         {
@@ -44,7 +51,7 @@ internal static class ForwardAuthCaller
         return identity ?? ForwardAuthIdentity.Guest;
     }
 
-    private static async Task<ForwardAuthIdentity?> FromSessionCookieAsync(HttpContext http, ForwardAuthCache cache, DateTimeOffset now, CancellationToken cancellationToken)
+    private static async Task<ForwardAuthIdentity?> FromSessionCookieAsync(HttpContext http, DateTimeOffset now, CancellationToken cancellationToken)
     {
         // Read the ticket the way the cookie handler does, but without its side effects (renewing or deleting the cookie).
         var options = http.RequestServices.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(AuthSetup.Scheme);
@@ -53,6 +60,23 @@ internal static class ForwardAuthCaller
             options.TicketDataFormat.Unprotect(value) is not { } ticket ||
             ticket.Properties.ExpiresUtc is { } expires && expires <= now ||
             ticket.Principal.FindFirstValue(HomePortClaims.SessionId) is not { Length: > 0 } sessionId)
+        {
+            return null;
+        }
+
+        return await FromSessionIdAsync(http, sessionId, ticket.Properties.ExpiresUtc, cancellationToken);
+    }
+
+    /// <summary>
+    /// The identity behind an active HomePort session, or null when it's revoked, expired or its user blocked. Cached
+    /// like the cookie checks (and dropped by <see cref="AccessGeneration"/>), never past <paramref name="notAfter"/>.
+    /// The built-in gate's host cookie names its session this way.
+    /// </summary>
+    internal static async Task<ForwardAuthIdentity?> FromSessionIdAsync(HttpContext http, string sessionId, DateTimeOffset? notAfter, CancellationToken cancellationToken)
+    {
+        var cache = http.RequestServices.GetRequiredService<ForwardAuthCache>();
+        var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+        if (notAfter is { } end && end <= now)
         {
             return null;
         }
@@ -72,8 +96,8 @@ internal static class ForwardAuthCaller
         }
 
         Sessions.Touch(http.RequestServices, sessionId, active, now.UtcDateTime);
-        var identity = await LoadAsync(db, active, cancellationToken);
-        cache.Add(key, identity, generation, Earliest(SessionEnd(active), ticket.Properties.ExpiresUtc));
+        var identity = await LoadAsync(db, active, sessionId, cancellationToken);
+        cache.Add(key, identity, generation, Earliest(SessionEnd(active), notAfter));
         return identity;
     }
 
@@ -110,7 +134,7 @@ internal static class ForwardAuthCaller
         }
 
         Sessions.Touch(http.RequestServices, sessionId, active, now.UtcDateTime);
-        var identity = await LoadAsync(db, active, cancellationToken);
+        var identity = await LoadAsync(db, active, sessionId, cancellationToken);
         cache.Add(key, identity, generation, Earliest(SessionEnd(active), claims.Expires));
         return identity;
     }
@@ -121,12 +145,12 @@ internal static class ForwardAuthCaller
     private static DateTimeOffset Earliest(DateTimeOffset session, DateTimeOffset? cookie) =>
         cookie is { } value && value < session ? value : session;
 
-    private static async Task<ForwardAuthIdentity> LoadAsync(HomePortDb db, Sessions.ActiveSession active, CancellationToken cancellationToken)
+    private static async Task<ForwardAuthIdentity> LoadAsync(HomePortDb db, Sessions.ActiveSession active, string? sessionId, CancellationToken cancellationToken)
     {
         var row = await db.Users.AsNoTracking()
             .Where(u => u.Id == active.UserId)
             .Select(u => new { u.Email, GroupName = db.Groups.Where(g => g.Id == u.GroupId).Select(g => g.Name).FirstOrDefault() })
             .FirstOrDefaultAsync(cancellationToken);
-        return new ForwardAuthIdentity(active.UserId, active.Username, row?.Email, active.GroupId, row?.GroupName);
+        return new ForwardAuthIdentity(active.UserId, active.Username, row?.Email, active.GroupId, row?.GroupName) { SessionId = sessionId };
     }
 }

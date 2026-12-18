@@ -12,6 +12,7 @@ internal static class TrustedProxy
 {
     private const string Item = "homeport:from-trusted-proxy";
     private const string HostItem = "homeport:original-host";
+    private const string PeerItem = "homeport:original-peer";
 
     public static IApplicationBuilder UseTrustedProxyMarker(this IApplicationBuilder app, IReadOnlyList<IPNetwork> trustedNetworks) =>
         app.Use((context, next) =>
@@ -22,11 +23,16 @@ internal static class TrustedProxy
             }
 
             context.Items[HostItem] = context.Request.Host;
+            context.Items[PeerItem] = context.Connection.RemoteIpAddress;
             return next(context);
         });
 
     /// <summary>True when the request's direct peer is a trusted proxy, so its forwarding headers can be believed.</summary>
     public static bool IsDirectPeer(HttpContext context) => context.Items.TryGetValue(Item, out var value) && value is true;
+
+    /// <summary>The address of the connection's other end, before a trusted proxy's <c>X-Forwarded-For</c> replaced it.</summary>
+    public static IPAddress? OriginalPeer(HttpContext context) =>
+        context.Items.TryGetValue(PeerItem, out var value) ? value as IPAddress : context.Connection.RemoteIpAddress;
 
     /// <summary>The <c>Host</c> the request was sent to, before a trusted proxy's <c>X-Forwarded-Host</c> replaced it.</summary>
     public static HostString OriginalHost(HttpContext context) =>

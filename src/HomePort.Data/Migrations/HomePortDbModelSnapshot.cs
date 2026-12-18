@@ -15,7 +15,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218132507_AddAuditIndexes";
+    public override string LastMigrationId => "20261218145732_AddGatedApps";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -210,6 +210,106 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.ToTable("ExternalLogins");
+            });
+
+        modelBuilder.Entity("HomePort.Data.GateHandshakeCode", b =>
+            {
+                b.Property<string>("Id")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("AppId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("Expires")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SessionId")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Used")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Expires");
+
+                b.ToTable("GateHandshakeCodes");
+            });
+
+        modelBuilder.Entity("HomePort.Data.GatedApp", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("AcceptAnyCertificate")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("AllowLocalBackend")
+                    .HasColumnType("INTEGER");
+
+                b.PrimitiveCollection<string>("AllowedGroupIds")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.PrimitiveCollection<string>("AllowedUserIds")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("BackendUrl")
+                    .IsRequired()
+                    .HasMaxLength(2000)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Enabled")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Host")
+                    .IsRequired()
+                    .HasMaxLength(253)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("HostOnlyCookie")
+                    .HasColumnType("INTEGER");
+
+                b.PrimitiveCollection<string>("LanCidrs")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Maintenance")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("MaintenanceMessage")
+                    .HasMaxLength(500)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("MinGroupId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Mode")
+                    .IsRequired()
+                    .HasMaxLength(10)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("PassPortalCookies")
+                    .HasColumnType("INTEGER");
+
+                b.PrimitiveCollection<string>("PathPrefixes")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("PreserveHost")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Host")
+                    .IsUnique();
+
+                b.ToTable("GatedApps");
             });
 
         modelBuilder.Entity("HomePort.Data.Group", b =>
