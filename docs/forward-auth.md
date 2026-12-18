@@ -137,15 +137,18 @@ Traefik sends `X-Forwarded-Proto`, `-Host`, `-Uri` and `-For` itself and passes 
 
 ```caddyfile
 sonarr.example.com {
-    # Drop whatever the browser sent; forward_auth then copies HomePort's values in.
-    request_header -Remote-User
-    request_header -Remote-Email
-    request_header -Remote-Groups
-    forward_auth homeport:8080 {
-        uri /auth/check?group=4&redirect=1
-        copy_headers Remote-User Remote-Email Remote-Groups
+    # `route` keeps this order (Caddy otherwise runs forward_auth before request_header):
+    # drop whatever the browser sent, then forward_auth copies HomePort's values in.
+    route {
+        request_header -Remote-User
+        request_header -Remote-Email
+        request_header -Remote-Groups
+        forward_auth homeport:8080 {
+            uri /auth/check?group=4&redirect=1
+            copy_headers Remote-User Remote-Email Remote-Groups
+        }
+        reverse_proxy sonarr:8989
     }
-    reverse_proxy sonarr:8989
 }
 ```
 
