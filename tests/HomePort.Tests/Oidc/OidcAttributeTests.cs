@@ -65,6 +65,66 @@ public sealed class OidcAttributeTests : IDisposable
         Assert.False(kept.Value.Claims.TryGetProperty("nonce", out _));
     }
 
+    [Fact]
+    public async Task A_new_account_takes_only_an_address_the_provider_vouches_for_and_no_other_account_has()
+    {
+        await _test.ConfigureAsync();
+        var victim = await _test.AddUserAsync("victim", GroupLevels.User, change: u =>
+        {
+            u.PasswordHash = HomePort.Web.Auth.LocalPasswords.Hash(u, "Victim-pass-1");
+            (u.PrincipalName, u.OtherEmails) = ("victim@corp.example", "victim@example.test");
+        });
+
+        var unverified = await CreateAsync("att-1", "victim@example.test", verified: false);
+        var takenOther = await CreateAsync("att-2", "victim@example.test", verified: true);
+        var takenPrincipal = await CreateAsync("att-3", "victim@corp.example", verified: true);
+        var fresh = await CreateAsync("att-4", "fresh@example.test", verified: true);
+
+        Assert.Equal([null, null, null, "fresh@example.test"], new[] { unverified.Email, takenOther.Email, takenPrincipal.Email, fresh.Email });
+        // The victim still signs in by either of their names, and a later sync never takes them either.
+        foreach (var name in new[] { "victim@example.test", "victim@corp.example" })
+        {
+            using var signIn = await SigninFixture.CompatLoginAsync(_test.Client(), SigninFixture.NewIp(), ("username", name), ("password", "Victim-pass-1"));
+            Assert.Equal(HttpStatusCode.OK, signIn.StatusCode);
+        }
+
+        await CreateAsync("att-4", "victim@example.test", verified: true);
+        Assert.Equal("fresh@example.test", (await UserAsync("att-4")).Email);
+        Assert.True(await _test.WithDbAsync(db => db.AuditLog.AnyAsync(a => a.UserId == fresh.Id && a.Action == "user.attributes-collision" && a.Detail!.Contains($"account {victim.Id}"), Ct)));
+    }
+
+    [Fact]
+    public async Task An_entra_guest_manages_only_the_display_name_while_a_member_manages_the_names_too()
+    {
+        const string Tenant = "11111111-0000-4000-8000-00000000abcd";
+        _test.Idp.TokenIssuer = $"{FakeIdp.Issuer}/{Tenant}/v2.0";
+        await _test.ConfigureAsync("entra", provider: p => p.TenantId = Tenant);
+        _test.Idp.Claims = new() { ["sub"] = "g", ["oid"] = "o-guest", ["tid"] = Tenant, ["name"] = "Guest User", ["preferred_username"] = "guest@other.example", ["idp"] = "https://sts.windows.net/another-tenant/" };
+        await SignInAsync("entra");
+        _test.Idp.Claims = new() { ["sub"] = "m", ["oid"] = "o-member", ["tid"] = Tenant, ["name"] = "Member", ["preferred_username"] = "member@example.test", ["email"] = "member@example.test" };
+        await SignInAsync("entra");
+
+        var guest = await UserAsync("guest@other.example");
+        var member = await UserAsync("member@example.test");
+        await _test.WithDbAsync(async db =>
+        {
+            Assert.Equal([IdentityField.DisplayName], (await UserIdentity.ManagedFieldsAsync(db, guest.Id, Ct)).Keys);
+            // Other addresses aren't mapped for Entra by default.
+            Assert.Equal([IdentityField.DisplayName, IdentityField.Username, IdentityField.PrincipalName, IdentityField.Email], (await UserIdentity.ManagedFieldsAsync(db, member.Id, Ct)).Keys.Order());
+            Assert.Null(await HomePort.Web.Users.UserRules.CheckEmailChangeAsync(db, "guest.own@example.test", guest.Id, Ct));
+            return true;
+        });
+        Assert.Equal(("Guest User", (string?)null, (string?)null), (guest.DisplayName, guest.PrincipalName, guest.Email));
+        Assert.Equal(("Member", "member@example.test", "member@example.test"), (member.DisplayName, member.PrincipalName, member.Email));
+    }
+
+    private async Task<User> CreateAsync(string username, string email, bool verified)
+    {
+        _test.Idp.Claims = new() { ["sub"] = "sub-" + username, ["preferred_username"] = username, ["email"] = email, ["email_verified"] = verified };
+        await SignInAsync();
+        return await UserAsync(username);
+    }
+
     private static Dictionary<string, object> Person(string name, string email, bool verified) => new()
     {
         ["sub"] = "sub-kc",

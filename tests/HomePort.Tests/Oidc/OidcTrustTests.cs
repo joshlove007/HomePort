@@ -490,7 +490,7 @@ public sealed class OidcTrustTests : IDisposable
 
     private static Task<int> InsertCompetingLinkAsync(DbContext context, int userId) =>
         context.Database.ExecuteSqlAsync(
-            $"INSERT INTO ExternalLogins (Provider, Issuer, Subject, UserId, Linked) VALUES ('keycloak', {FakeIdp.Issuer}, {"winner-" + userId}, {userId}, '2027-01-01 00:00:00')", Ct);
+            $"INSERT INTO ExternalLogins (Provider, Issuer, Subject, UserId, Linked, IdentifiersVouched) VALUES ('keycloak', {FakeIdp.Issuer}, {"winner-" + userId}, {userId}, '2027-01-01 00:00:00', 0)", Ct);
 
     private HomePortDb DbWithInterceptor(Func<DbContext, Task> beforeFirstSave) =>
         new(new DbContextOptionsBuilder<HomePortDb>()

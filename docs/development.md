@@ -139,7 +139,11 @@ attributes* (`Components/Admin/UserAttributesPage.razor`).
   (only `User.Read`, which its default scopes ask for).
 - **Managed fields.** A field is managed when the account is linked to a source that is on (the directory under its
   current servers and base DN, a usable OIDC provider) and that source's mapping reads the field; the directory wins
-  over OIDC providers, which go in sign-in button order. Managed fields are read-only for everyone: `UserRules`
+  over OIDC providers, which go in sign-in button order. The user name, principal name and addresses additionally need
+  a source that vouches for names (the directory, presets with a login claim, generic providers with "trust
+  usernames"; Entra per account, recorded on the link as `ExternalLogin.IdentifiersVouched` at each sign-in, so a
+  guest only ever manages the display name). A source that doesn't vouch never makes them read-only, so a later one
+  that does can manage them. Managed fields are read-only for everyone: `UserRules`
   (`CheckUsernameAsync`, `CheckEmailAsync`, `CheckEmailChangeAsync` for clearing) and `UserIdentityEdits` refuse
   changes with a 409 naming the source; sending the stored value back is fine. `UserIdentity.ManagedFieldsAsync`
   tells a page which fields to show read-only and their source's label ("Active Directory", "Microsoft Entra",
@@ -159,7 +163,8 @@ attributes* (`Components/Admin/UserAttributesPage.razor`).
   same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
   directory link and the lockout counter (`id:<user id>`) are the same whatever was typed. Account creation, edits
   and new SSO accounts refuse a user name or address that is another account's user name, principal name or address
-  (`UserIdentity.TakenByAsync`).
+  (`UserIdentity.TakenByAsync`). An account single sign-on creates only gets an email the provider vouches for
+  (`OidcIdentity.TrustedEmail`) and no other account has; otherwise it starts without one.
 
 ### Sign-in hooks
 

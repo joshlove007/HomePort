@@ -19,14 +19,18 @@ namespace HomePort.Web.Users.Identity;
 /// </remarks>
 internal static class UserIdentity
 {
-    /// <summary>Which fields of an account with <paramref name="links"/> are managed, and by which source (the first that maps it).</summary>
+    /// <summary>
+    /// Which fields of an account with <paramref name="links"/> are managed, and by which source: the first that maps the
+    /// field and vouches for it through the account's link (a provider that doesn't vouch for names, or an Entra guest,
+    /// only ever manages the display name).
+    /// </summary>
     public static IReadOnlyDictionary<IdentityField, ManagedField> ManagedFields(IEnumerable<ExternalLogin> links, IdentitySources sources)
     {
-        var linked = sources.All.Where(source => links.Any(source.Links)).ToList();
+        var all = links.ToList();
         var managed = new Dictionary<IdentityField, ManagedField>();
         foreach (var field in Enum.GetValues<IdentityField>())
         {
-            if (linked.FirstOrDefault(source => source.Maps(field)) is { } source)
+            if (sources.All.FirstOrDefault(source => source.Maps(field) && all.Any(link => source.Links(link) && source.Vouches(field, link))) is { } source)
             {
                 managed[field] = new ManagedField(field, source.Key, source.Label);
             }

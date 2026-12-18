@@ -51,6 +51,8 @@ internal static partial class OidcAccounts
         {
             user = linked;
             CheckCanSignIn(user);
+            // Whether this sign-in vouched for its names decides what the provider may manage (an Entra guest doesn't).
+            link.IdentifiersVouched = identity.IdentifiersVouched;
             if (updateGroups && mappedGroup is { } group)
             {
                 await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerName, now, logger, cancellationToken);
@@ -106,10 +108,16 @@ internal static partial class OidcAccounts
                     $"Your {providerName} username is already the principal name or email address of another HomePort account, so no new account was made for you. Ask an admin.");
             }
 
+            // Only an address the provider vouches for, and only one no other account has as a name or address: an
+            // unverified claim must never take someone else's address (and with it their password sign-in by address).
+            var email = identity.TrustedEmail?.Trim() is { Length: > 0 and <= 254 } trusted && !User.IsReservedEmail(trusted) &&
+                        await HomePort.Web.Users.Identity.UserIdentity.TakenByAsync(db, trusted, 0, cancellationToken) is null
+                ? trusted
+                : null;
             user = new User
             {
                 Username = Truncate(identity.Username, 100)!,
-                Email = User.IsReservedEmail(identity.Email) ? null : Truncate(identity.Email, 254),
+                Email = email,
                 GroupId = await ExistingGroupAsync(db, mappedGroup, settings, cancellationToken),
                 Image = identity.Picture is { Length: <= 1000 } picture && Uri.TryCreate(picture, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps ? picture : null,
                 Created = now,
@@ -151,6 +159,8 @@ internal static partial class OidcAccounts
                 throw new OidcSignInException($"This {providerName} identity is already linked to another HomePort account.");
             }
 
+            existing.IdentifiersVouched = identity.IdentifiersVouched;
+            await db.SaveChangesAsync(cancellationToken);
             return;
         }
 
@@ -250,6 +260,7 @@ internal static partial class OidcAccounts
         Subject = identity.Subject,
         User = user,
         Linked = now,
+        IdentifiersVouched = identity.IdentifiersVouched,
     };
 
     private static string? Truncate(string? value, int length) => value is null || value.Length <= length ? value : value[..length];

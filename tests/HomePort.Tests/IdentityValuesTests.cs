@@ -1,5 +1,7 @@
 using System.Text.Json;
+using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Users.Identity;
 
 namespace HomePort.Tests;
@@ -89,6 +91,27 @@ public sealed class IdentityValuesTests
         Assert.Equal(["graph@example.test"], IdentityValues.FromClaims(claims, mapping, Entra, true, null, ["Graph@Example.Test"]).OtherEmails);
         Assert.Null(IdentityValues.FromClaims(claims, mapping, Entra, true, null, graphOtherMails: null).OtherEmails);
         Assert.Null(mapping.Names(IdentityField.OtherEmails, Generic));
+    }
+
+    [Fact]
+    public void Only_providers_that_vouch_for_names_manage_them_so_a_later_vouching_source_wins()
+    {
+        OidcProviderSettings Settings(bool trust = false) => new() { TrustUsernames = trust };
+        IdentitySource Source(string id, OidcProviderSettings settings) => IdentitySources.ForProvider(OidcPresets.Find(id)!, settings);
+        static ExternalLogin Link(string provider, bool vouched = false) => new() { Provider = provider, Issuer = "https://idp", Subject = "s", IdentifiersVouched = vouched };
+        var sources = new IdentitySources([Source("entra", Settings()), Source("keycloak", Settings()), Source("generic", Settings())]);
+        var trusting = new IdentitySources([Source("generic", Settings(trust: true))]);
+
+        var genericOnly = UserIdentity.ManagedFields([Link("generic")], sources);
+        var guestAndKeycloak = UserIdentity.ManagedFields([Link("entra", vouched: false), Link("keycloak")], sources);
+        var member = UserIdentity.ManagedFields([Link("entra", vouched: true), Link("keycloak")], sources);
+
+        Assert.Equal([IdentityField.DisplayName], genericOnly.Keys);
+        Assert.Contains(IdentityField.Email, UserIdentity.ManagedFields([Link("generic")], trusting).Keys);
+        Assert.Equal("entra", guestAndKeycloak[IdentityField.DisplayName].SourceKey);
+        Assert.Equal("keycloak", guestAndKeycloak[IdentityField.Email].SourceKey);
+        Assert.Equal("keycloak", guestAndKeycloak[IdentityField.PrincipalName].SourceKey);
+        Assert.Equal("entra", member[IdentityField.Email].SourceKey);
     }
 
     [Theory]
