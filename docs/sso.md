@@ -41,11 +41,13 @@ Details:
 While Plex SSO is on, every sign-in (password, LDAP, OpenID Connect) of someone with a linked token sets the cookie
 `mpt` to their Plex token: script-readable, `path=/`, expiring with the HomePort session. Without `HomePort__CookieDomain`
 it is host-only; with it, it's written on that domain and the host, like Organizr's cookies (spec §4.1). Signing out
-deletes it, as Organizr's logout does.
+deletes it, as Organizr's logout does. It is also deleted when a sign-in finds no linked token (so an earlier person's
+token never carries over), and on the next request after the session ends any other way (revoked, expired, account
+locked or disabled) or once Plex SSO is turned off.
 
-Every portal page then copies `mpt` into `localStorage.myPlexAccessToken` (`wwwroot/js/plex-sso.js`), the value Plex
-Web reads, and removes that copy again once the cookie is gone. It only removes a value it wrote, so a Plex Web sign-in
-made on its own stays.
+Portal pages for a signed-in person, while Plex SSO is on, copy `mpt` into `localStorage.myPlexAccessToken`
+(`wwwroot/js/plex-sso.js`, enabled by the layout's `data-plex-sso` flag), the value Plex Web reads. Otherwise the script
+removes that copy again. It only removes a value it wrote, so a Plex Web sign-in made on its own stays.
 
 ### The limitation, honestly
 

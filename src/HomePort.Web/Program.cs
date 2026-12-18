@@ -37,6 +37,7 @@ await app.MigrateHomePortDataAsync();
 app.UseHomePortHosting(options);
 app.UseAuthentication();
 app.UseAuthorization();
+app.UsePlexSso();
 app.UseAntiforgery();
 
 app.MapHealthChecks("/healthz");

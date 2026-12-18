@@ -1,10 +1,13 @@
 // Plex single sign-on (docs/sso.md). Plex Web reads its token from localStorage on its own origin, so when Plex is
-// served under HomePort's address this copies the mpt cookie there, and removes the copy once the cookie is gone.
+// served under HomePort's address this copies the mpt cookie there while someone is signed in with Plex SSO on, and
+// removes the copy otherwise.
 (() => {
     'use strict';
 
     const marker = 'homeport_plex_sso';
-    const cookie = document.cookie.split('; ').find((c) => c.startsWith('mpt='));
+    // The layout sets data-plex-sso="1" only for a signed-in person while Plex SSO is on.
+    const active = document.querySelector('[data-plex-sso="1"]') !== null;
+    const cookie = active ? document.cookie.split('; ').find((c) => c.startsWith('mpt=')) : undefined;
     try {
         if (cookie) {
             localStorage.setItem('myPlexAccessToken', decodeURIComponent(cookie.slice(4)));

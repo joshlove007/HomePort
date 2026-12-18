@@ -15,4 +15,7 @@ internal static class PlexSsoSetup
         hooks.OnSignedIn(PlexSso.OnSignedInAsync);
         hooks.OnSigningOut(PlexSso.ClearCookieAsync);
     }
+
+    /// <summary>After <c>UseAuthentication</c>: deletes an <c>mpt</c> cookie that outlived its session.</summary>
+    public static void UsePlexSso(this WebApplication app) => app.Use(PlexSso.ClearStaleCookieAsync);
 }

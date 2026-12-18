@@ -225,6 +225,68 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
     }
 
     [Fact]
+    public async Task A_sign_in_without_a_linked_token_deletes_an_earlier_mpt()
+    {
+        await EnableAsync(true);
+        var linked = await AddPasswordUserAsync("plex-earlier", "correct horse battery");
+        await AddPasswordUserAsync("plex-later", "correct horse battery");
+        await StoreTokenAsync(linked.Id);
+        using var first = await LoginAsync("plex-earlier");
+        Assert.Equal(Token, SigninFixture.FindCookie(first.Response, "mpt")?.Value);
+
+        using var second = await SigninFixture.CompatLoginAsync(first.Client, SigninFixture.NewIp(), ("username", "plex-later"), ("password", "correct horse battery"));
+
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Null(SigninFixture.FindCookie(second, "mpt"));
+        Assert.Contains(SigninFixture.SetCookies(second), IsMptDeletion);
+    }
+
+    [Fact]
+    public async Task Mpt_is_deleted_once_its_session_is_revoked_or_plex_sso_is_turned_off()
+    {
+        await EnableAsync(true);
+        var user = await AddPasswordUserAsync("plex-revoked", "correct horse battery");
+        await StoreTokenAsync(user.Id);
+
+        using (var revoked = await LoginAsync("plex-revoked"))
+        {
+            Assert.Equal(Token, SigninFixture.FindCookie(revoked.Response, "mpt")?.Value);
+            using var stillSignedIn = await revoked.Client.GetAsync(new Uri("/", UriKind.Relative), Ct);
+            Assert.DoesNotContain(SigninFixture.SetCookies(stillSignedIn), c => c.StartsWith("mpt=", StringComparison.Ordinal));
+
+            await Factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct));
+            using var afterRevoke = await revoked.Client.GetAsync(new Uri("/", UriKind.Relative), Ct);
+            Assert.Contains(SigninFixture.SetCookies(afterRevoke), IsMptDeletion);
+        }
+
+        using var turnedOff = await LoginAsync("plex-revoked");
+        Assert.Equal(Token, SigninFixture.FindCookie(turnedOff.Response, "mpt")?.Value);
+        await EnableAsync(false);
+        using var afterOff = await turnedOff.Client.GetAsync(new Uri("/", UriKind.Relative), Ct);
+        Assert.Contains(SigninFixture.SetCookies(afterOff), IsMptDeletion);
+    }
+
+    [Fact]
+    public async Task Only_signed_in_people_get_the_plex_sso_flag_and_only_while_it_is_on()
+    {
+        await EnableAsync(true);
+        using var anonymous = await Factory.AnonymousClient().GetAsync(new Uri("/", UriKind.Relative), Ct);
+        var anonymousPage = await anonymous.Content.ReadAsStringAsync(Ct);
+        Assert.Equal(HttpStatusCode.OK, anonymous.StatusCode);
+        Assert.Contains("hp-portal", anonymousPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-plex-sso", anonymousPage, StringComparison.Ordinal);
+
+        using var client = await Factory.SignedInClientAsync(await Factory.AddUserAsync("plex-flagged", GroupLevels.User));
+        Assert.Contains("data-plex-sso=\"1\"", await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct), StringComparison.Ordinal);
+
+        await EnableAsync(false);
+        Assert.DoesNotContain("data-plex-sso", await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct), StringComparison.Ordinal);
+    }
+
+    private static bool IsMptDeletion(string setCookie) =>
+        setCookie.StartsWith("mpt=;", StringComparison.Ordinal) && setCookie.Contains("1970", StringComparison.Ordinal);
+
+    [Fact]
     public async Task Signing_in_sets_mpt_only_while_plex_sso_is_on_and_signing_out_clears_it()
     {
         var linked = await AddPasswordUserAsync("plex-signin", "correct horse battery");

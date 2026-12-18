@@ -25,31 +25,69 @@ internal static class PlexSso
     public static Task OnSignedInAsync(SignInEvent signIn, CancellationToken cancellationToken) =>
         SetCookieAsync(signIn.Http, signIn.User.Id, cancellationToken);
 
-    /// <summary>Sets <c>mpt</c> to <paramref name="userId"/>'s linked token, for as long as the caller's session lasts.</summary>
+    /// <summary>
+    /// Sets <c>mpt</c> to <paramref name="userId"/>'s linked token, for as long as the caller's session lasts. Otherwise
+    /// (Plex SSO off, nothing linked) deletes an <c>mpt</c> the browser still has, so it never carries an earlier
+    /// person's token into this session.
+    /// </summary>
     public static async Task SetCookieAsync(HttpContext http, int userId, CancellationToken cancellationToken)
     {
+        if (await TokenAndExpiryAsync(http, userId, cancellationToken) is { } cookie)
+        {
+            CompatCookies.Append(http, TokenCookie, cookie.Token, cookie.Expires, scriptReadable: true);
+        }
+        else if (http.Request.Cookies.ContainsKey(TokenCookie))
+        {
+            CompatCookies.Delete(http, TokenCookie);
+        }
+    }
+
+    private static async Task<(string Token, DateTimeOffset Expires)?> TokenAndExpiryAsync(HttpContext http, int userId, CancellationToken cancellationToken)
+    {
         var services = http.RequestServices;
-        if (!(await services.GetRequiredService<SettingsStore>().GetAsync<PlexSsoSettings>(PlexSsoSettings.Section, cancellationToken)).Enabled ||
+        if (!await IsEnabledAsync(http, cancellationToken) ||
             CurrentUser.From(http) is not { SessionId: { } sessionId } caller || caller.Id != userId)
         {
-            return;
+            return null;
         }
 
         var token = await services.GetRequiredService<SecretStore>().GetAsync(PlexSsoSettings.TokenSecretName(userId), cancellationToken);
         if (!PlexTvClient.IsTokenShaped(token))
         {
-            return;
+            return null;
         }
 
         var expires = await services.GetRequiredService<HomePortDb>().Sessions.AsNoTracking()
             .Where(s => s.Id == sessionId)
             .Select(s => (DateTime?)s.Expires)
             .FirstOrDefaultAsync(cancellationToken);
-        if (expires is { } until)
-        {
-            CompatCookies.Append(http, TokenCookie, token!, new DateTimeOffset(until, TimeSpan.Zero), scriptReadable: true);
-        }
+        return expires is { } until ? (token!, new DateTimeOffset(until, TimeSpan.Zero)) : null;
     }
+
+    /// <summary>
+    /// Middleware, after authentication: a browser that still sends <c>mpt</c> while nobody is signed in (the session was
+    /// revoked, expired, or its account locked or disabled) or while Plex SSO is off gets it deleted.
+    /// </summary>
+    public static async Task ClearStaleCookieAsync(HttpContext http, RequestDelegate next)
+    {
+        if (http.Request.Cookies.ContainsKey(TokenCookie) &&
+            (!CurrentUser.From(http).IsSignedIn || !await IsEnabledAsync(http, http.RequestAborted)))
+        {
+            CompatCookies.Delete(http, TokenCookie);
+        }
+
+        await next(http);
+    }
+
+    /// <summary>
+    /// What the portal layout puts in <c>data-plex-sso</c>: "1" for a signed-in person while Plex SSO is on, so the page
+    /// script copies <c>mpt</c> into Plex Web's storage only then (and removes its copy otherwise).
+    /// </summary>
+    public static async Task<string?> PortalFlagAsync(HttpContext http) =>
+        CurrentUser.From(http).IsSignedIn && await IsEnabledAsync(http, http.RequestAborted) ? "1" : null;
+
+    private static async Task<bool> IsEnabledAsync(HttpContext http, CancellationToken cancellationToken) =>
+        (await http.RequestServices.GetRequiredService<SettingsStore>().GetAsync<PlexSsoSettings>(PlexSsoSettings.Section, cancellationToken)).Enabled;
 
     /// <summary>Signing-out hook (and unlinking): deletes <c>mpt</c> wherever <see cref="SetCookieAsync"/> puts it.</summary>
     public static Task ClearCookieAsync(HttpContext http, User? user, CancellationToken cancellationToken)
