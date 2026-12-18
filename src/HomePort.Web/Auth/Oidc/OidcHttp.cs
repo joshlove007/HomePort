@@ -72,7 +72,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
             throw new OidcConfigurationException($"The discovery URL must be an https address {HttpsOnly}.");
         }
 
-        var key = ("oidc-discovery", url);
+        var key = DiscoveryKey(url);
         if (!fresh && cache.TryGetValue(key, out OidcDiscovery? cached) && cached is not null)
         {
             return cached;
@@ -88,6 +88,15 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
         cache.Set(key, discovery, CacheFor);
         return discovery;
     }
+
+    /// <summary>
+    /// The discovery document sign-in currently uses for <paramref name="url"/> (the one <see cref="GetDiscoveryAsync"/>
+    /// cached), without fetching anything; null when there is none.
+    /// </summary>
+    public static OidcDiscovery? CachedDiscovery(IMemoryCache cache, string url) =>
+        cache.TryGetValue(DiscoveryKey(url), out OidcDiscovery? cached) ? cached : null;
+
+    private static (string, string) DiscoveryKey(string url) => ("oidc-discovery", url);
 
     public async Task<IList<SecurityKey>> GetSigningKeysAsync(string jwksUri, bool fresh, CancellationToken cancellationToken)
     {
