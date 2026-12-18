@@ -34,6 +34,7 @@ edited in the UI and stored in the database.
 | `PublicUrl` | empty | Absolute URL people use, for links HomePort builds for others. |
 | `CookieDomain` | empty (host-only) | Set `.example.com` to share the session with sibling subdomains. |
 | `FrameAncestors__0..n` | empty (HomePort only) | Origins allowed to frame HomePort. |
+| `ImageCacheMaxMegabytes` | `500` | Total size of the homepage artwork cache in `<DataPath>/cache/images`; least recently used images go first. |
 
 **Behind a reverse proxy**, tell HomePort the proxy's network, or it ignores the proxy's `X-Forwarded-*` headers (client
 IPs, https and the public host name) and logs one warning naming the address it didn't trust. Only loopback is trusted
@@ -242,9 +243,11 @@ How it fits together:
   `@attribute [AdminNav("<Name>", Group = "Homepage", Order = <n>)]` and `@inherits AdminPage`, and point the
   widget's `SettingsPage` at it. Secrets use `SecretStore` as `homepage.<type>.<name>`.
 - **Images.** `GET /api/v2/homepage/image?source=<type>&img=..&height=..&width=..&key=..[&type=..]` checks the gate of
-  the widget named by `source` (Organizr's is open; HomePort's isn't), then calls its `LoadImageAsync`. Results are
-  cached in `<DataPath>/cache/images` for 7 days under a hash of the request (a `$` in `key` forces a refresh) and only
-  served through this route. Only JPEG, PNG, GIF and WebP bytes are passed on; anything else, or no image, gives the
+  the widget named by `source` (Organizr's is open; HomePort's isn't), then calls its `LoadImageAsync`. Height and
+  width are rounded up to one of a few sizes (100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400) and `type` must be
+  `Primary`, `Backdrop`, `Thumb`, `Logo` or `Banner` (else 422), so the request a widget gets is already one of those.
+  Results are cached in `<DataPath>/cache/images` for 7 days under a hash of the request (a `$` in `key` forces a
+  refresh), within a total size cap (`ImageCacheMaxMegabytes`), and only served through this route. Only JPEG, PNG, GIF and WebP bytes are passed on; anything else, or no image, gives the
   placeholder JPEG. A widget's `LoadImageAsync` must only ask its own app for the image (for Plex, an `img` that is a
   path on the server), never fetch a URL from the query.
 

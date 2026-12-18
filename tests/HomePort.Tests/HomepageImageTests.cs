@@ -48,10 +48,11 @@ public sealed class HomepageImageTests : IDisposable
     {
         await SetUpAsync();
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("img-cache", GroupLevels.User));
-        var expected = (byte[])[.. TestArtWidget.Jpeg, 20];
+        var expected = (byte[])[.. TestArtWidget.Jpeg, 100];
 
         var first = await GetImageAsync(client, ImageUri("cache-me"));
-        var second = await GetImageAsync(client, ImageUri("cache-me", key: "other-key"));
+        // Another key, and a width that snaps to the same size step (100), is the same cached image.
+        var second = await GetImageAsync(client, ImageUri("cache-me", width: 90, key: "other-key"));
 
         Assert.Equal(expected, first);
         Assert.Equal(expected, second);
@@ -67,8 +68,8 @@ public sealed class HomepageImageTests : IDisposable
         await GetImageAsync(client, ImageUri("cache-me"));
         Assert.Equal(3, TestArtWidget.Calls["cache-me"]);
 
-        // Another size is another image.
-        Assert.Equal((byte[])[.. TestArtWidget.Jpeg, 30], await GetImageAsync(client, ImageUri("cache-me", width: 30)));
+        // Another size step is another image.
+        Assert.Equal((byte[])[.. TestArtWidget.Jpeg, unchecked((byte)300)], await GetImageAsync(client, ImageUri("cache-me", width: 250)));
 
         // The cache folder is never served as files.
         using var direct = await client.GetAsync(new Uri($"/cache/images/{Path.GetFileName(file)}", UriKind.Relative), Cancel);
@@ -93,6 +94,56 @@ public sealed class HomepageImageTests : IDisposable
         Assert.Equal("image/jpeg", response.Content.Headers.ContentType?.MediaType);
         Assert.Equal(HomepageImages.Placeholder, await response.Content.ReadAsByteArrayAsync(Cancel));
         Assert.False(Directory.Exists(HomepageImages.CacheFolder(Options())) && Directory.GetFiles(HomepageImages.CacheFolder(Options())).Length > 0);
+    }
+
+    [Fact]
+    public async Task Only_known_image_types_are_accepted()
+    {
+        await SetUpAsync(groupId: GroupLevels.Guest);
+        using var guest = _factory.AnonymousClient();
+
+        (await CompatCalls.GetAsync(guest, "/api/v2/homepage/image?source=test-art&img=typed&height=10&width=10&type=Evil"))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "type is invalid");
+        Assert.False(TestArtWidget.Calls.ContainsKey("typed"));
+
+        Assert.Equal((byte[])[.. TestArtWidget.Jpeg, 100], await GetImageAsync(guest, new Uri("/api/v2/homepage/image?source=test-art&img=typed&height=10&width=10&type=backdrop", UriKind.Relative)));
+        Assert.Equal("Backdrop", HomepageImages.KnownImageType("backdrop"));
+        Assert.Null(HomepageImages.KnownImageType("../Primary"));
+    }
+
+    [Theory]
+    [InlineData(1, 100)]
+    [InlineData(100, 100)]
+    [InlineData(101, 150)]
+    [InlineData(675, 800)]
+    [InlineData(1350, 1600)]
+    [InlineData(2400, 2400)]
+    [InlineData(4000, 2400)]
+    public void Sizes_snap_to_a_few_fixed_steps(int requested, int snapped) => Assert.Equal(snapped, HomepageImages.Snap(requested));
+
+    [Fact]
+    public void The_cache_drops_the_least_recently_used_images_beyond_its_cap()
+    {
+        using var temp = new TempDirectory();
+        var folder = new DirectoryInfo(temp.Path);
+        var now = DateTime.UtcNow;
+        string Write(string name, int bytes, TimeSpan age, TimeSpan? readAgo = null)
+        {
+            var path = Path.Combine(temp.Path, name);
+            File.WriteAllBytes(path, new byte[bytes]);
+            File.SetLastWriteTimeUtc(path, now - age);
+            File.SetLastAccessTimeUtc(path, now - (readAgo ?? age));
+            return path;
+        }
+
+        Write("old-but-read.jpg", 400, TimeSpan.FromDays(3), readAgo: TimeSpan.FromMinutes(1));
+        Write("oldest.jpg", 400, TimeSpan.FromDays(2));
+        Write("older.jpg", 400, TimeSpan.FromDays(1));
+        var newest = Write("newest.jpg", 400, TimeSpan.FromDays(4));
+
+        HomepageImages.EnforceCap(folder, 1000, keep: newest);
+
+        Assert.Equal(["newest.jpg", "old-but-read.jpg"], folder.EnumerateFiles().Select(f => f.Name).Order());
     }
 
     [Fact]

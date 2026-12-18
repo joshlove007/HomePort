@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using HomePort.Web.Compat;
 using HomePort.Web.Hosting;
+using Microsoft.Extensions.Options;
 
 namespace HomePort.Web.Homepage;
 
@@ -10,6 +11,8 @@ namespace HomePort.Web.Homepage;
 /// <c>GET /api/v2/homepage/image</c>: artwork from Plex, Emby or Jellyfin through the server, so their tokens stay
 /// here. Unlike Organizr, the caller must pass the gate of the widget named by <c>source</c>. Images are cached in
 /// <c>&lt;DataPath&gt;/cache/images</c> for 7 days and only ever served through this route, never as static files.
+/// Sizes are snapped to a few fixed steps and image types to a short list, and the folder has a total size cap (least
+/// recently used images go first), so callers can't fill the data volume by asking for endless variants.
 /// </summary>
 internal static partial class HomepageImages
 {
@@ -19,16 +22,24 @@ internal static partial class HomepageImages
 
     public const int MaxBytes = 10 * 1024 * 1024;
 
+    /// <summary>The sizes images are fetched and cached at: a requested height or width is rounded up to one of these.</summary>
+    internal static readonly int[] SizeSteps = [100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400];
+
+    /// <summary>The Emby/Jellyfin image types the proxy passes on (<c>type</c>); anything else is refused.</summary>
+    internal static readonly string[] ImageTypes = ["Primary", "Backdrop", "Thumb", "Logo", "Banner"];
+
     public const string JpegContentType = "image/jpeg";
 
     private static readonly TimeSpan SweepInterval = TimeSpan.FromHours(12);
     private static long _lastSweepTicks;
+    private static readonly Lock CapLock = new();
 
     /// <summary>A small grey JPEG for anything that can't be shown (HTTP 200, as Organizr does).</summary>
     internal static readonly byte[] Placeholder = Convert.FromBase64String(
         "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9jQjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2P/wAARCAAUAB4DASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCCiiitzIKKKKACiiigAooooA//2Q==");
 
-    public static async Task<IResult> GetAsync(HttpContext http, HomepageWidgets widgets, HomePortOptions options, TimeProvider time, ILoggerFactory loggers)
+    public static async Task<IResult> GetAsync(
+        HttpContext http, HomepageWidgets widgets, HomePortOptions options, IOptions<HomepageImageOptions> imageOptions, TimeProvider time, ILoggerFactory loggers)
     {
         var query = http.Request.Query;
         if (widgets.Find(query["source"]) is not { } widget)
@@ -47,13 +58,20 @@ internal static partial class HomepageImages
             return PlaceholderResult();
         }
 
-        var request = new HomepageImageRequest(query["img"].ToString(), height, width, NullIfEmpty(query["type"]));
+        string? imageType = null;
+        if (!string.IsNullOrWhiteSpace(query["type"]) && (imageType = KnownImageType(query["type"])) is null)
+        {
+            return OrganizrResponse.Error("type is invalid", StatusCodes.Status422UnprocessableEntity);
+        }
+
+        var request = new HomepageImageRequest(query["img"].ToString(), Snap(height), Snap(width), imageType);
         var path = CachePath(options, widget.Type, request);
         var now = time.GetUtcNow().UtcDateTime;
         // Organizr's clients add "$<random>" to the key to ask for a fresh copy.
         var forceRefresh = query["key"].ToString().Contains('$', StringComparison.Ordinal);
         if (!forceRefresh && IsFresh(path, now) && await ReadCachedAsync(path, http.RequestAborted) is { } cached)
         {
+            MarkUsed(path, now);
             return ImageResult(http, cached);
         }
 
@@ -70,7 +88,7 @@ internal static partial class HomepageImages
 
         if (loaded is { Length: > 0 and <= MaxBytes } && ContentTypeOf(loaded) is not null)
         {
-            await WriteCacheAsync(path, loaded, now, http.RequestAborted);
+            await WriteCacheAsync(path, loaded, now, imageOptions.Value.MaxCacheBytes, http.RequestAborted);
             return ImageResult(http, loaded);
         }
 
@@ -92,6 +110,13 @@ internal static partial class HomepageImages
 
     internal static string CacheFolder(HomePortOptions options) => Path.Combine(options.ResolvedDataPath, "cache", "images");
 
+    /// <summary>The smallest size step at least as big as <paramref name="size"/>; the largest step above that.</summary>
+    internal static int Snap(int size) => SizeSteps.FirstOrDefault(step => step >= size, SizeSteps[^1]);
+
+    /// <summary>The allowed image type, spelled as the apps expect it, or null when it isn't one.</summary>
+    internal static string? KnownImageType(string? value) =>
+        ImageTypes.FirstOrDefault(type => string.Equals(type, value?.Trim(), StringComparison.OrdinalIgnoreCase));
+
     /// <summary>The image type from its first bytes (JPEG, PNG, GIF or WebP), or null for anything else, SVG and HTML included.</summary>
     internal static string? ContentTypeOf(ReadOnlySpan<byte> bytes) =>
         bytes.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xD8, 0xFF]) ? JpegContentType
@@ -112,7 +137,6 @@ internal static partial class HomepageImages
     private static int? Dimension(string? value) =>
         int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number is > 0 and <= MaxDimension ? number : null;
 
-    private static string? NullIfEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 
     private static bool IsFresh(string path, DateTime now) =>
         File.Exists(path) && now - File.GetLastWriteTimeUtc(path) < CacheLifetime;
@@ -129,7 +153,19 @@ internal static partial class HomepageImages
         }
     }
 
-    private static async Task WriteCacheAsync(string path, byte[] bytes, DateTime now, CancellationToken cancellationToken)
+    /// <summary>Records a cache hit, so eviction keeps images people still look at.</summary>
+    private static void MarkUsed(string path, DateTime now)
+    {
+        try
+        {
+            File.SetLastAccessTimeUtc(path, now);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private static async Task WriteCacheAsync(string path, byte[] bytes, DateTime now, long maxCacheBytes, CancellationToken cancellationToken)
     {
         var folder = PrivateDirectory.Ensure(Path.GetDirectoryName(path)!);
         var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
@@ -145,7 +181,36 @@ internal static partial class HomepageImages
         }
 
         SweepExpired(folder, now);
+        EnforceCap(folder, maxCacheBytes, keep: path);
     }
+
+    /// <summary>
+    /// Deletes the least recently used images (last read or written) until the folder is within
+    /// <paramref name="maxBytes"/>. The image just written stays; it's at most <see cref="MaxBytes"/>.
+    /// </summary>
+    internal static void EnforceCap(DirectoryInfo folder, long maxBytes, string? keep = null)
+    {
+        lock (CapLock)
+        {
+            var files = folder.EnumerateFiles().ToList();
+            var total = files.Sum(file => file.Length);
+            foreach (var file in files.OrderBy(LastUsed))
+            {
+                if (total <= maxBytes)
+                {
+                    break;
+                }
+
+                if (!string.Equals(file.FullName, keep, StringComparison.Ordinal))
+                {
+                    total -= file.Length;
+                    TryDelete(file);
+                }
+            }
+        }
+    }
+
+    private static DateTime LastUsed(FileInfo file) => file.LastAccessTimeUtc > file.LastWriteTimeUtc ? file.LastAccessTimeUtc : file.LastWriteTimeUtc;
 
     /// <summary>Now and then, deletes cached images (and leftover temporary files) older than <see cref="CacheLifetime"/>.</summary>
     private static void SweepExpired(DirectoryInfo folder, DateTime now)
@@ -178,4 +243,12 @@ internal static partial class HomepageImages
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Homepage image for '{Source}' couldn't be loaded ({Error}).")]
     private static partial void LogUpstreamFailed(ILogger logger, string source, string error);
+}
+
+/// <summary>Bootstrap setting <c>HomePort__ImageCacheMaxMegabytes</c>: the image cache's total size (default 500 MB).</summary>
+internal sealed class HomepageImageOptions
+{
+    public int ImageCacheMaxMegabytes { get; set; } = 500;
+
+    public long MaxCacheBytes => Math.Max(ImageCacheMaxMegabytes, 1) * 1024L * 1024L;
 }
