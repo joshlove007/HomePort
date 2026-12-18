@@ -7,7 +7,8 @@ namespace HomePort.Web.Auth;
 
 /// <summary>
 /// Interactive (admin) pages keep one connection open, so the per-request cookie check doesn't run while they're
-/// used. This re-checks the session every minute; a revoked session or changed group signs the page out.
+/// used. This re-checks the session every minute; a revoked session or changed group signs the page out, and an open
+/// page keeps the session's "last seen" current.
 /// </summary>
 internal sealed class SessionRevalidation(ILoggerFactory loggerFactory, IServiceScopeFactory scopes, TimeProvider time)
     : RevalidatingServerAuthenticationStateProvider(loggerFactory)
@@ -27,7 +28,14 @@ internal sealed class SessionRevalidation(ILoggerFactory loggerFactory, IService
 
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-        var active = await Sessions.FindActiveAsync(db, user.SessionId, time.GetUtcNow().UtcDateTime, cancellationToken);
-        return active is not null && active.GroupId == user.GroupId;
+        var now = time.GetUtcNow().UtcDateTime;
+        var active = await Sessions.FindActiveAsync(db, user.SessionId, now, cancellationToken);
+        if (active is null || active.GroupId != user.GroupId)
+        {
+            return false;
+        }
+
+        await Sessions.TouchAsync(db, user.SessionId, active, now, cancellationToken);
+        return true;
     }
 }

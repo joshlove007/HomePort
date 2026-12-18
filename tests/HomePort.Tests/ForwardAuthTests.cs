@@ -610,6 +610,26 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task A_forward_auth_check_counts_as_using_the_session_with_either_cookie()
+    {
+        var user = await AddUserAsync("seen", GroupLevels.User, password: "Correct-horse-1");
+        var cookie = await SessionCookieAsync(user);
+        using var login = await SigninFixture.CompatLoginAsync(Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", user.Username), ("password", "Correct-horse-1"));
+        var (name, token) = SigninFixture.FindCookie(login, CompatKeys.CookiePrefix) ?? throw new InvalidOperationException("No compat cookie");
+        var stale = fixture.Clock.GetUtcNow().UtcDateTime.AddMinutes(-10);
+        await Factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeen, stale), Cancel));
+
+        using var native = await SendAsync("/auth/check?group=4", cookie);
+        using var compat = await SendAsync("/api/v2/auth/4", $"{name}={token}");
+
+        Assert.Equal(HttpStatusCode.OK, native.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, compat.StatusCode);
+        var seen = await Factory.QueryAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.LastSeen).ToListAsync(Cancel));
+        Assert.Equal(2, seen.Count);
+        Assert.All(seen, lastSeen => Assert.True(lastSeen > stale.AddMinutes(5)));
+    }
+
+    [Fact]
     public async Task A_session_changed_outside_homeport_stops_working_once_the_short_cache_expires()
     {
         var user = await AddUserAsync("cached", GroupLevels.User);

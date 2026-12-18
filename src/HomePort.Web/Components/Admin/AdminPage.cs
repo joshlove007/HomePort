@@ -110,6 +110,8 @@ public abstract class AdminPage : ComponentBase
             return null;
         }
 
+        // Working on an admin page counts as using the session, like any other request.
+        await Sessions.TouchAsync(db, sessionId, session, now, cancellationToken);
         return caller with { Username = session.Username, GroupId = session.GroupId };
     }
 

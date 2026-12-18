@@ -71,6 +71,7 @@ internal static class ForwardAuthCaller
             return null;
         }
 
+        await Sessions.TouchAsync(db, sessionId, active, now.UtcDateTime, cancellationToken);
         var identity = await LoadAsync(db, active, cancellationToken);
         cache.Add(key, identity, generation, Earliest(SessionEnd(active), ticket.Properties.ExpiresUtc));
         return identity;
@@ -102,12 +103,14 @@ internal static class ForwardAuthCaller
         }
 
         var check = await CompatSession.CheckAsync(http, token, cancellationToken);
-        if (check is not { State: CompatSession.TokenState.Valid, Session: { } active, Claims: { } claims })
+        if (check is not { State: CompatSession.TokenState.Valid, Session: { } active, Claims: { } claims, SessionId: { } sessionId })
         {
             return ForwardAuthIdentity.Guest with { StaleCookie = true };
         }
 
-        var identity = await LoadAsync(http.RequestServices.GetRequiredService<HomePortDb>(), active, cancellationToken);
+        var db = http.RequestServices.GetRequiredService<HomePortDb>();
+        await Sessions.TouchAsync(db, sessionId, active, now.UtcDateTime, cancellationToken);
+        var identity = await LoadAsync(db, active, cancellationToken);
         cache.Add(key, identity, generation, Earliest(SessionEnd(active), claims.Expires));
         return identity;
     }
