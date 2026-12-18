@@ -3,6 +3,7 @@ using HomePort.Import;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -192,6 +193,132 @@ public sealed class AdminCliTests : IDisposable
         Assert.Contains("No Admin can sign in right now", output, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Create_admin_makes_a_first_admin_who_can_sign_in()
+    {
+        var (code, output) = await RunAsync("First-admin-pass-1\n", "create-admin", "root", "--email", "root@example.test");
+
+        Assert.Equal(0, code);
+        Assert.Contains("Created the Admin account root", output, StringComparison.Ordinal);
+        Assert.Contains("Next steps:", output, StringComparison.Ordinal);
+        Assert.Contains("Moving from Organizr? Its import keeps Organizr's user ids", output, StringComparison.Ordinal);
+        // The password form, even with single sign-on set to redirect automatically.
+        Assert.Contains("/signin?local=1", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("already", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("First-admin-pass-1", output, StringComparison.Ordinal);
+        User root = null!;
+        await _factory.UpdateAsync(async db => root = await db.Users.AsNoTracking().SingleAsync(Ct));
+        Assert.Equal(("root", "root@example.test", GroupLevels.Admin, UserRules.LocalSource), (root.Username, root.Email, root.GroupId, root.AuthSource));
+        Assert.True(LocalPasswords.Verify(root, "First-admin-pass-1", out _));
+        var audit = await LastAuditAsync();
+        Assert.Equal(("user.create", "command line"), (audit.Action, audit.Username));
+        Assert.DoesNotContain("First-admin-pass-1", audit.Detail, StringComparison.Ordinal);
+
+        using var signIn = await LoginAsync("root", "First-admin-pass-1");
+        Assert.Equal(System.Net.HttpStatusCode.OK, signIn.StatusCode);
+        Assert.Contains("can sign in yes", (await RunAsync(string.Empty, "list-admins")).Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Create_admin_still_works_when_admins_exist_but_says_so()
+    {
+        await AddUserAsync("old-root", GroupLevels.Admin);
+
+        var (code, output) = await RunAsync("Rescue-pass-1\n", "create-admin", "rescue");
+
+        Assert.Equal(0, code);
+        Assert.Contains("there was already an Admin (old-root)", output, StringComparison.Ordinal);
+        Assert.Contains("then sign in as that Admin and delete or disable this one", output, StringComparison.Ordinal);
+        Assert.Contains("while other Admins exist", (await LastAuditAsync()).Detail, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("ROOT", null, "Good-pass-word-1\n")]
+    [InlineData("new-name", "root@example.test", "Good-pass-word-1\n")]
+    [InlineData("root@example.test", null, "Good-pass-word-1\n")]
+    [InlineData("new-name", null, "short\n")]
+    [InlineData("new-name", null, "")]
+    [InlineData("new-name", "not an email", "Good-pass-word-1\n")]
+    public async Task Create_admin_refuses_taken_names_and_bad_input_and_creates_nothing(string username, string? email, string input)
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User { Username = "root", Email = "root@example.test", GroupId = GroupLevels.User, Created = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var (code, _) = await RunAsync(input, email is null ? ["create-admin", username] : ["create-admin", username, "--email", email]);
+
+        Assert.Equal(1, code);
+        await _factory.UpdateAsync(async db => Assert.Equal(1, await db.Users.CountAsync(Ct)));
+        Assert.Equal("admin-cli.refused", (await LastAuditAsync()).Action);
+    }
+
+    [Fact]
+    public async Task Create_admin_never_takes_the_password_as_an_argument()
+    {
+        using var output = new StringWriter();
+
+        Assert.Equal(2, await AdminCli.TryRunAsync(["admin", "create-admin", "root", "Secret-pass-1"], TextReader.Null, output));
+        Assert.Equal(2, await AdminCli.TryRunAsync(["admin", "create-admin", "root", "--password", "Secret-pass-1"], TextReader.Null, output));
+        Assert.Contains("create-admin <user> [--email <email>]", output.ToString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("ro\not", null)]
+    [InlineData("root\r", null)]
+    [InlineData("ro\u0007ot", null)]
+    [InlineData("root", "root@example.test\n")]
+    public async Task Create_admin_refuses_control_characters_before_asking_for_a_password(string username, string? email)
+    {
+        using var output = new StringWriter();
+        string[] args = email is null ? ["create-admin", username] : ["create-admin", username, "--email", email];
+
+        var code = await AdminCommands.RunAsync(AdminCommands.Parse(args)!, _factory.Services, new UnreadableInput(), output);
+
+        Assert.Equal(1, code);
+        Assert.Contains("control characters", output.ToString(), StringComparison.Ordinal);
+        await _factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Ct)));
+        var audit = await LastAuditAsync();
+        Assert.Equal("admin-cli.refused", audit.Action);
+        Assert.DoesNotContain(audit.Detail!, char.IsControl);
+    }
+
+    [Fact]
+    public async Task Create_admin_in_directory_only_mode_points_at_linking_instead_of_the_password()
+    {
+        await SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Mode = LdapSettings.External, Hosts = [DirectoryHost] });
+
+        var (code, output) = await RunAsync("Good-pass-word-1\n", "create-admin", "root");
+
+        Assert.Equal(0, code);
+        Assert.Contains("this password can't be used", output, StringComparison.Ordinal);
+        Assert.Contains("admin link-ldap root", output, StringComparison.Ordinal);
+        Assert.Contains("admin link-oidc root", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sign in at", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Create_admin_doesnt_take_an_option_for_the_user_name()
+    {
+        using var output = new StringWriter();
+
+        Assert.Equal(2, await AdminCli.TryRunAsync(["admin", "create-admin", "--email", "root@example.test"], TextReader.Null, output));
+        Assert.Equal(2, await AdminCli.TryRunAsync(["admin", "create-admin", "-root"], TextReader.Null, output));
+        Assert.Contains("create-admin <user> [--email <email>]", output.ToString(), StringComparison.Ordinal);
+        await _factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Ct)));
+    }
+
+    /// <summary>Fails the test if the command asks for a password.</summary>
+    private sealed class UnreadableInput : TextReader
+    {
+        public override string? ReadLine() => throw new InvalidOperationException("The password was asked for.");
+
+        public override Task<string?> ReadLineAsync() => throw new InvalidOperationException("The password was asked for.");
+
+        public override ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken) => throw new InvalidOperationException("The password was asked for.");
+    }
+
     private async Task<(int Code, string Output)> RunAsync(string input, params string[] args)
     {
         var command = AdminCommands.Parse(args) ?? throw new InvalidOperationException("Not a command: " + string.Join(' ', args));
@@ -282,5 +409,28 @@ public sealed class AdminCliHostTests
         Assert.Equal(0, exitCode);
         Assert.Contains("No Admin can sign in right now", output.ToString(), StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName)));
+    }
+
+    [Fact]
+    public async Task A_fresh_install_gets_its_first_admin()
+    {
+        using var data = new TempDirectory();
+        using var created = new StringWriter();
+        using var listed = new StringWriter();
+        var previousDataPath = Environment.GetEnvironmentVariable("HomePort__DataPath");
+        try
+        {
+            Environment.SetEnvironmentVariable("HomePort__DataPath", data.Path);
+            Assert.Equal(0, await AdminCli.TryRunAsync(["admin", "create-admin", "first"], new StringReader("First-pass-word-1\n"), created));
+            Assert.Equal(0, await AdminCli.TryRunAsync(["admin", "list-admins"], TextReader.Null, listed));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HomePort__DataPath", previousDataPath);
+        }
+
+        Assert.Contains("Created the Admin account first", created.ToString(), StringComparison.Ordinal);
+        Assert.Contains("first (id ", listed.ToString(), StringComparison.Ordinal);
+        Assert.Contains("can sign in yes", listed.ToString(), StringComparison.Ordinal);
     }
 }
