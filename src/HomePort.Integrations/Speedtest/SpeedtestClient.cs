@@ -30,9 +30,17 @@ public sealed class SpeedtestClient(HttpClient http)
             return new SpeedtestAnswer(response.StatusCode, null);
         }
 
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-        var bytes = await ReadAtMostAsync(stream, MaxResponseBytes, cancellationToken);
-        return new SpeedtestAnswer(response.StatusCode, bytes is null ? null : Parse(bytes));
+        try
+        {
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+            var bytes = await ReadAtMostAsync(stream, MaxResponseBytes, cancellationToken);
+            return new SpeedtestAnswer(response.StatusCode, bytes is null ? null : Parse(bytes));
+        }
+        catch (InvalidDataException)
+        {
+            // A compressed body that doesn't decompress (the handler unpacks gzip, deflate and brotli) isn't a result.
+            return new SpeedtestAnswer(response.StatusCode, null);
+        }
     }
 
     /// <summary>The body as a JSON object, or null when it's not one.</summary>

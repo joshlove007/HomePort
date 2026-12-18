@@ -8,6 +8,11 @@ using HomePort.Integrations;
 using HomePort.Integrations.Speedtest;
 using HomePort.Web.Auth;
 using HomePort.Web.Homepage.Widgets.Speedtest;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -266,6 +271,53 @@ public sealed class SpeedtestWidgetTests : IDisposable
         Assert.Null(SpeedtestView.Number(body, "c"));
         Assert.Null(SpeedtestView.Number(body, "d"));
         Assert.Null(SpeedtestView.PointOf(JsonElement.Parse("""{"data":{"id":1,"download":0,"upload":0,"failed":true}}""")));
+    }
+
+    [Fact]
+    public async Task A_gzip_body_that_does_not_decompress_is_a_cached_failed_answer()
+    {
+        // A real tracker stand-in on loopback, so the response goes through the shared handler's decompression.
+        var calls = 0;
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var tracker = builder.Build();
+        tracker.MapGet("/api/speedtest/latest", async (HttpContext http) =>
+        {
+            Interlocked.Increment(ref calls);
+            http.Response.ContentType = "application/json";
+            http.Response.Headers.ContentEncoding = "gzip";
+            await http.Response.Body.WriteAsync("this is not gzip at all"u8.ToArray());
+        });
+        await tracker.StartAsync(Cancel);
+        var url = tracker.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single();
+
+        using var factory = new HomePortFactory
+        {
+            TestServices = services => services.AddSingleton(provider => new SpeedtestFeed(_clock, provider.GetRequiredService<ILogger<SpeedtestFeed>>())),
+        };
+        await factory.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "speedtest", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync();
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(SpeedtestWidget.SettingsSection, new SpeedtestSettings { Url = url }, Cancel);
+        });
+        using var guest = factory.AnonymousClient();
+
+        using (var card = await guest.GetAsync(new Uri("/homepage/data/speedtest", UriKind.Relative), Cancel))
+        {
+            Assert.Equal(HttpStatusCode.BadGateway, card.StatusCode);
+        }
+
+        (await CompatCalls.GetAsync(guest, "/api/v2/homepage/speedtest/data")).AssertError(HttpStatusCode.Conflict, SpeedtestWidget.ConnectionError);
+        Assert.Equal(1, calls);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        (bool ok, string message) = await SpeedtestRules.TestAsync(scope.ServiceProvider.GetRequiredService<IntegrationClients>(), new SpeedtestSettings { Url = url }, Cancel);
+        Assert.False(ok);
+        Assert.StartsWith("Speedtest-Tracker answered 200 (OK) without a result.", message, StringComparison.Ordinal);
+        Assert.Equal(2, calls);
+
+        await tracker.StopAsync(Cancel);
     }
 
     [Fact]
