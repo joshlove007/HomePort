@@ -8,8 +8,12 @@
 
 <PageTitle>Menu · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Menu</MudText>
-<MudText Class="mud-text-secondary mb-4">How the portal lists tabs. People can choose their own navigation style on their account page.</MudText>
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Menu</MudText>
+        <MudText Class="mud-text-secondary">How the portal lists tabs. People can choose their own navigation style on their account page.</MudText>
+    </div>
+</div>
 
 @if (_settings is null)
 {
@@ -19,26 +23,26 @@ else
 {
     <MudPaper Outlined="true" Class="pa-4">
         <MudStack Spacing="3">
-            <MudSelect T="string" @bind-Value="_settings.NavigationStyle" Label="Navigation style" Variant="Variant.Outlined"
+            <MudSelect T="string" @bind-Value="_settings.NavigationStyle" Label="Navigation style"
                        HelperText="The sidebar also keeps the app launcher (9-dot button) in the header. With the app launcher only, tabs use the full width.">
                 <MudSelectItem T="string" Value="@PortalNavigation.Sidebar">Sidebar</MudSelectItem>
                 <MudSelectItem T="string" Value="@PortalNavigation.Launcher">App launcher only</MudSelectItem>
             </MudSelect>
-            <MudSelect T="string" @bind-Value="_settings.UnsortedTabs" Label="Tabs without a category" Variant="Variant.Outlined">
+            <MudSelect T="string" @bind-Value="_settings.UnsortedTabs" Label="Tabs without a category" HelperText="Where the sidebar lists tabs that aren't in a category.">
                 <MudSelectItem T="string" Value="@("top")">Above the categories</MudSelectItem>
                 <MudSelectItem T="string" Value="@("bottom")">Below the categories</MudSelectItem>
             </MudSelect>
             <MudSwitch T="bool" @bind-Value="_settings.ExpandCategoriesByDefault" Color="Color.Primary" Label="Open every sidebar category when the portal loads" />
             <MudSwitch T="bool" @bind-Value="_settings.AutoCollapseCategories" Color="Color.Primary" Label="Opening a sidebar category closes the others" />
-            <div>
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" OnClick="SaveAsync">Save</MudButton>
-            </div>
         </MudStack>
     </MudPaper>
+    <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
 }
 
 @code {
     private PortalSettings? _settings;
+    private readonly FormSnapshot _saved = new();
+    private bool _busy;
 
     private protected override async Task LoadAsync()
     {
@@ -46,24 +50,35 @@ else
         settings.NavigationStyle = PortalNavigation.Resolve(settings.NavigationStyle, null);
         settings.UnsortedTabs = settings.UnsortedAtBottom ? "bottom" : "top";
         _settings = settings;
+        _saved.Take(settings);
     }
 
+    private void Discard() => _settings = _saved.Restore<PortalSettings>();
+
     // Only these four change; the rest of the section (sandbox, iframe permissions, Organizr's other keys) is kept.
-    private Task SaveAsync()
+    private async Task SaveAsync()
     {
         var edited = _settings!;
-        return ChangeInScopeAsync(async (services, caller) =>
+        _busy = true;
+        try
         {
-            var store = services.GetRequiredService<SettingsStore>();
-            var stored = await store.GetAsync<Dictionary<string, System.Text.Json.Nodes.JsonNode?>>(PortalSettings.Section);
-            stored["navigationStyle"] = PortalNavigation.Resolve(edited.NavigationStyle, null);
-            stored["unsortedTabs"] = edited.UnsortedAtBottom ? "bottom" : "top";
-            stored["expandCategoriesByDefault"] = edited.ExpandCategoriesByDefault;
-            stored["autoCollapseCategories"] = edited.AutoCollapseCategories;
-            AdminAudit.Add(services.GetRequiredService<HomePortDb>(), caller, Time, "config.update",
-                "Portal menu: navigationStyle, unsortedTabs, expandCategoriesByDefault, autoCollapseCategories");
-            await store.SaveAsync(PortalSettings.Section, stored);
-            return null;
-        }, "Saved the menu settings");
+            await ChangeInScopeAsync(async (services, caller) =>
+            {
+                var store = services.GetRequiredService<SettingsStore>();
+                var stored = await store.GetAsync<Dictionary<string, System.Text.Json.Nodes.JsonNode?>>(PortalSettings.Section);
+                stored["navigationStyle"] = PortalNavigation.Resolve(edited.NavigationStyle, null);
+                stored["unsortedTabs"] = edited.UnsortedAtBottom ? "bottom" : "top";
+                stored["expandCategoriesByDefault"] = edited.ExpandCategoriesByDefault;
+                stored["autoCollapseCategories"] = edited.AutoCollapseCategories;
+                AdminAudit.Add(services.GetRequiredService<HomePortDb>(), caller, Time, "config.update",
+                    "Portal menu: navigationStyle, unsortedTabs, expandCategoriesByDefault, autoCollapseCategories");
+                await store.SaveAsync(PortalSettings.Section, stored);
+                return null;
+            }, "Menu settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
     }
 }

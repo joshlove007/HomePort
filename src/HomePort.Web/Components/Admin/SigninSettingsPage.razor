@@ -19,7 +19,12 @@
 
 <PageTitle>Sign-in · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-4">Sign-in</MudText>
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Sign-in</MudText>
+        <MudText Class="mud-text-secondary">How people sign in, what the sign-in page says and how long sessions last.</MudText>
+    </div>
+</div>
 
 @if (_signin is not null && _ldap is not null)
 {
@@ -41,13 +46,16 @@
                             <MudSwitch T="bool" @bind-Value="_ldap.Enabled" Color="Color.Primary" Label="Use the LDAP / Active Directory settings below" />
                         </MudItem>
                         <MudItem xs="12" md="4">
-                            <MudNumericField T="int" Label="Remember me for (days)" @bind-Value="_signin.RememberMeDays" Min="1" Max="365" />
+                            <MudNumericField T="int" Label="Remember me for" @bind-Value="_signin.RememberMeDays" Min="1" Max="365"
+                                             Adornment="Adornment.End" AdornmentText="days" HelperText="How long a session lasts with &quot;Remember me&quot; ticked." />
                         </MudItem>
                         <MudItem xs="12" md="4">
-                            <MudNumericField T="int" Label="Failed attempts before a lockout" @bind-Value="_signin.MaxLoginAttempts" Min="1" Max="100" />
+                            <MudNumericField T="int" Label="Failed attempts before a lockout" @bind-Value="_signin.MaxLoginAttempts" Min="1" Max="100"
+                                             HelperText="Wrong passwords for one account before it's locked out." />
                         </MudItem>
                         <MudItem xs="12" md="4">
-                            <MudNumericField T="int" Label="Lockout (milliseconds)" @bind-Value="_signin.LockoutMs" Min="0" Step="1000" />
+                            <DurationField Label="Lockout" @bind-Milliseconds="_signin.LockoutMs"
+                                           HelperText="How long sign-in stays blocked after that." />
                         </MudItem>
                         <MudItem xs="12">
                             <MudSwitch T="bool" @bind-Value="_signin.RememberMeDefault" Color="Color.Primary" Label="Tick &quot;Remember me&quot; by default" />
@@ -263,10 +271,8 @@
             </MudCardContent>
         </MudCard>
 
-        <div>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-        </div>
     </MudStack>
+    <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
 }
 
 @code {
@@ -287,6 +293,18 @@
     private string? _suggestedCookieDomain;
     private string? _backgroundUrl;
     private int _dim = SigninBackgroundSettings.DefaultDim;
+    private readonly FormSnapshot _saved = new();
+
+    /// <summary>Everything Save writes, for the unsaved-changes bar. Uploads and the API key apply at once and aren't in it.</summary>
+    private sealed record Form(SigninSettings Signin, LdapSettings Ldap, string? BindPassword, string? ReturnHosts, string? Hosts, int Dim);
+
+    private Form? CurrentForm => _signin is null || _ldap is null ? null : new(_signin, _ldap, _bindPassword, _returnHosts, _hosts, _dim);
+
+    private void Discard()
+    {
+        var saved = _saved.Restore<Form>();
+        (_signin, _ldap, _bindPassword, _returnHosts, _hosts, _dim) = (saved.Signin, saved.Ldap, saved.BindPassword, saved.ReturnHosts, saved.Hosts, saved.Dim);
+    }
 
     private string PreviewStyle =>
         "position:relative;overflow:hidden;width:100%;max-width:480px;aspect-ratio:16/9;border-radius:12px;border:1px solid var(--mud-palette-lines-default);" +
@@ -312,6 +330,7 @@
         _ldapCa = LdapCa.GetConnectionTrust();
         _suggestedCookieDomain = CompatCookies.UsableCookieDomainSuggestion(new Uri(Navigation.BaseUri).Host);
         await LoadBackgroundAsync();
+        _saved.Take(CurrentForm!);
     }
 
     private async Task LoadBackgroundAsync()
@@ -344,6 +363,8 @@
 
     private Task<SettingsAccess> AccessNowAsync() => AccessAsync(Db, _caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
 
+    private const string SavedMessage = "Sign-in settings saved";
+
     private async Task SaveAsync()
     {
         _busy = true;
@@ -363,7 +384,8 @@
                 var stored = await Settings.GetAsync<SigninSettings>(SigninSettings.Section);
                 stored.CopyPageTextFrom(_signin!);
                 await Settings.SaveAsync(SigninSettings.Section, stored);
-                Snackbar.Add("Saved", Severity.Success);
+                _saved.Take(CurrentForm!);
+                Snackbar.Add(SavedMessage, Severity.Success);
                 return;
             }
 
@@ -388,7 +410,8 @@
 
             _savedIssuer = PasswordSignIn.DirectoryIssuer(_ldap!);
             _bindPassword = await Secrets.GetAsync(LdapSettings.BindPasswordSecret) is null ? string.Empty : SecretStore.Masked;
-            Snackbar.Add("Saved", Severity.Success);
+            _saved.Take(CurrentForm!);
+            Snackbar.Add(SavedMessage, Severity.Success);
             if (moved > 0)
             {
                 Snackbar.Add($"{moved} directory account(s) now sign in through the new directory settings.", Severity.Warning);

@@ -1,0 +1,155 @@
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Components.Admin;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using MudBlazor.Services;
+
+namespace HomePort.Tests;
+
+/// <summary>The admin form conventions: units in words, the unsaved-changes bar and outlined inputs everywhere.</summary>
+public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
+{
+    private readonly HomePortFactory _factory;
+
+    public AdminFormsTests(HomePortFactory factory) => _factory = factory;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(999)]
+    [InlineData(1000)]
+    [InlineData(1500)]
+    [InlineData(59_999)]
+    [InlineData(60_000)]
+    [InlineData(90_000)]
+    [InlineData(3_600_000)]
+    [InlineData(5_400_000)]
+    [InlineData(int.MaxValue)]
+    [InlineData(-5000)]
+    public void Milliseconds_survive_being_shown_in_words(int milliseconds)
+    {
+        var (amount, unit) = Durations.FromMilliseconds(milliseconds);
+
+        Assert.Equal(milliseconds, Durations.ToMilliseconds(amount, unit));
+    }
+
+    [Theory]
+    [InlineData(60_000, 1, "Minutes")]
+    [InlineData(90_000, 90, "Seconds")]
+    [InlineData(1500, 1.5, "Seconds")]
+    [InlineData(7_200_000, 2, "Hours")]
+    [InlineData(0, 0, "Seconds")]
+    public void A_duration_is_shown_in_the_largest_unit_that_holds_it_exactly(int milliseconds, double amount, string unit) =>
+        Assert.Equal(((decimal)amount, Enum.Parse<DurationUnit>(unit)), Durations.FromMilliseconds(milliseconds));
+
+    [Fact]
+    public void A_typed_duration_becomes_milliseconds()
+    {
+        Assert.Equal(300_000, Durations.ToMilliseconds(5, DurationUnit.Minutes));
+        Assert.Equal(1235, Durations.ToMilliseconds(1.2345m, DurationUnit.Seconds));
+        Assert.Equal(int.MaxValue, Durations.ToMilliseconds(10_000, DurationUnit.Hours));
+    }
+
+    [Fact]
+    public void A_form_is_dirty_only_after_a_change_and_discard_puts_back_what_was_saved()
+    {
+        var snapshot = new FormSnapshot();
+        var form = new SigninForm(new SigninSettings { LockoutMs = 60_000, Title = "Welcome" }, new LdapSettings { Hosts = ["ldaps://dc1.example.test"] }, "***Secure***");
+        Assert.False(snapshot.IsDirty(form));
+
+        snapshot.Take(form);
+        Assert.False(snapshot.IsDirty(form));
+
+        form.Signin.LockoutMs = 300_000;
+        form.Ldap.Hosts.Add("ldaps://dc2.example.test");
+        Assert.True(snapshot.IsDirty(form));
+
+        var restored = snapshot.Restore<SigninForm>();
+        Assert.False(snapshot.IsDirty(restored));
+        Assert.Equal(60_000, restored.Signin.LockoutMs);
+        Assert.Equal("Welcome", restored.Signin.Title);
+        Assert.Equal(["ldaps://dc1.example.test"], restored.Ldap.Hosts);
+        // Computed properties (LockoutLength, IsConfigured) are read back as nothing, not as extra settings to save.
+        Assert.True(restored.Signin.Other is null || restored.Signin.Other.Count == 0);
+        Assert.True(restored.Ldap.Other is null || restored.Ldap.Other.Count == 0);
+    }
+
+    [Fact]
+    public async Task The_unsaved_changes_bar_only_shows_while_the_form_is_dirty()
+    {
+        var clean = await RenderBarAsync(dirty: false);
+        var dirty = await RenderBarAsync(dirty: true);
+
+        Assert.DoesNotContain("hp-unsaved", clean, StringComparison.Ordinal);
+        Assert.Contains("Unsaved changes", dirty, StringComparison.Ordinal);
+        Assert.Contains("Discard", dirty, StringComparison.Ordinal);
+        Assert.Contains("Save", dirty, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/admin/signin")]
+    [InlineData("/admin/portal")]
+    public async Task Settings_pages_open_without_unsaved_changes_and_with_outlined_inputs(string path)
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"forms-{path.Replace('/', '-')}", GroupLevels.Admin));
+
+        using var response = await client.GetAsync(new Uri(path, UriKind.Relative), Ct);
+        var html = await response.Content.ReadAsStringAsync(Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.DoesNotContain("hp-unsaved", html, StringComparison.Ordinal);
+        Assert.Contains("mud-input-outlined", html, StringComparison.Ordinal);
+        Assert.Contains("mud-input-margin-dense", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("mud-input-underline", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_lockout_is_shown_in_minutes_and_stored_in_milliseconds()
+    {
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(SigninSettings.Section, new SigninSettings { LockoutMs = 120_000 }, Ct));
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("forms-lockout", GroupLevels.Admin));
+
+        var html = await client.GetStringAsync(new Uri("/admin/signin", UriKind.Relative), Ct);
+
+        Assert.Contains("Lockout", html, StringComparison.Ordinal);
+        Assert.Contains("minutes", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("milliseconds", html, StringComparison.Ordinal);
+    }
+
+    private static async Task<string> RenderBarAsync(bool dirty)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddMudServices();
+        services.AddSingleton<NavigationManager, TestNavigation>();
+        services.AddSingleton<Microsoft.JSInterop.IJSRuntime, NoScripts>();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        return await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            var parameters = ParameterView.FromDictionary(new Dictionary<string, object?> { [nameof(UnsavedChangesBar.Dirty)] = dirty });
+            return (await renderer.RenderComponentAsync<UnsavedChangesBar>(parameters)).ToHtmlString();
+        });
+    }
+
+    internal sealed record SigninForm(SigninSettings Signin, LdapSettings Ldap, string? BindPassword);
+
+    private sealed class TestNavigation : NavigationManager
+    {
+        public TestNavigation() => Initialize("http://localhost/", "http://localhost/admin/portal");
+    }
+
+    // Rendering to HTML runs no scripts; the navigation lock only asks the browser once it's interactive.
+    private sealed class NoScripts : Microsoft.JSInterop.IJSRuntime
+    {
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => throw new InvalidOperationException("No browser.");
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => throw new InvalidOperationException("No browser.");
+    }
+}
