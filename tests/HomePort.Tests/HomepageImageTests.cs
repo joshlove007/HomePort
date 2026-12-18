@@ -76,6 +76,18 @@ public sealed class HomepageImageTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, direct.StatusCode);
     }
 
+    [Fact]
+    public async Task The_image_proxy_keeps_its_own_cache_header_under_the_compat_no_store_default()
+    {
+        await SetUpAsync(groupId: GroupLevels.Guest);
+        using var guest = _factory.AnonymousClient();
+
+        using var response = await guest.GetAsync(ImageUri("own-header"), Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl is { Private: true, NoCache: true, NoStore: false }, response.Headers.CacheControl?.ToString());
+    }
+
     [Theory]
     [InlineData("source=nope&img=a&height=10&width=10")]
     [InlineData("source=test-art&img=a&height=10")]

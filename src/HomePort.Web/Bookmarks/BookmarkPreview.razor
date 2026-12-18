@@ -1,0 +1,22 @@
+@* A bookmark as it will look, for the admin page (which doesn't load bookmarks.css), so the styles are inline. *@
+@{
+    var colors = BookmarkColors.From(Bookmark.BackgroundColor, Bookmark.TextColor);
+    var icon = TabIcons.Resolve(Bookmark.Image);
+}
+<div style="display: flex; align-items: center; gap: .6rem; min-height: 2.75rem; padding: .5rem .75rem; border-radius: 10px; font-weight: 600; border: 1px solid @colors.Border; background: @colors.Gradient; color: @colors.Text; overflow: hidden"
+     aria-label="Preview">
+    @if (icon.Text is { } letters)
+    {
+        <span style="display: inline-flex; width: 22px; height: 22px; align-items: center; justify-content: center; border-radius: 6px; background: rgba(255, 255, 255, .85); color: #0f172a; font-size: .65rem">@letters</span>
+    }
+    else
+    {
+        <img src="@icon.Url" alt="" width="22" height="22" referrerpolicy="no-referrer" style="padding: 2px; border-radius: 6px; background: rgba(255, 255, 255, .85); object-fit: contain" />
+    }
+    <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap">@(string.IsNullOrWhiteSpace(Bookmark.Name) ? "Preview" : Bookmark.Name)</span>
+</div>
+
+@code {
+    [Parameter, EditorRequired]
+    public Bookmark Bookmark { get; set; } = default!;
+}

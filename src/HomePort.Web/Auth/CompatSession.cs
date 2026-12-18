@@ -153,7 +153,7 @@ internal static class CompatSession
         return !settings.MatchUserIp || IsLocal(ip) || session.IpAddress == ip?.ToString();
     }
 
-    private static bool IsLocal(System.Net.IPAddress? address)
+    internal static bool IsLocal(System.Net.IPAddress? address)
     {
         if (address is null)
         {

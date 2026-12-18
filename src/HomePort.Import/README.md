@@ -2,7 +2,9 @@
 
 The Organizr importer: reads a copy of `organizr.db` and `config.php` and turns them into HomePort entities, with a
 dry-run report first. This is the only code that knows Organizr's storage format. What it maps where, and how to run
-it, is in [docs/import.md](../../docs/import.md); keep that in step with `SettingsMap.cs`.
+it, is in [docs/import.md](../../docs/import.md); keep that in step with `SettingsMap.cs`. `SettingsMap` is also what
+the web app's `/api/v2/config` routes translate through (both ways), so it stays the single place that says which
+config key lives in which settings section, secret or homepage widget.
 
 - Work **only from `docs/spec/data-model.md`** and the rest of `docs/spec/`. The clean-room rule from
   [CONTRIBUTING.md](../../CONTRIBUTING.md) applies: never read Organizr's source code.
