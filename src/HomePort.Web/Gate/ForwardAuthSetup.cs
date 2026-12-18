@@ -44,10 +44,11 @@ internal static class ForwardAuthSetup
                 statusPages.Enabled = false;
             }
 
-            // Registered first, so it runs last: nothing that answers here sends a cookie.
+            // Registered first, so it runs last: nothing that answers here sends a cookie, and no cache keeps the answer.
             context.Response.OnStarting(() =>
             {
                 context.Response.Headers.Remove(HeaderNames.SetCookie);
+                context.Response.Headers.CacheControl = "no-store";
                 return Task.CompletedTask;
             });
             return handler(context);

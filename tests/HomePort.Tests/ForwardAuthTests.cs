@@ -236,6 +236,31 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task Forward_auth_answers_are_never_cached()
+    {
+        var cookie = await SessionCookieAsync(await AddUserAsync("nostore", GroupLevels.User));
+
+        (string Path, string? Cookie, HttpStatusCode Status)[] cases =
+        [
+            ("/api/v2/auth/4", cookie, HttpStatusCode.OK),
+            ("/api/v2/auth/1", cookie, HttpStatusCode.Unauthorized),
+            ("/api/v2/auth-4", cookie, HttpStatusCode.OK),
+            ("/api/v2/organizr-auth/1", cookie, HttpStatusCode.Unauthorized),
+            ("/auth/check?group=4", cookie, HttpStatusCode.OK),
+            ("/auth/check?group=1", cookie, HttpStatusCode.Forbidden),
+            ("/auth/check", null, HttpStatusCode.Unauthorized),
+            ("/auth/check?redirect=1", null, HttpStatusCode.Redirect),
+        ];
+
+        foreach (var (path, sent, status) in cases)
+        {
+            using var response = await SendAsync(path, sent);
+            Assert.Equal(status, response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore == true, $"{path}: Cache-Control {response.Headers.CacheControl}");
+        }
+    }
+
+    [Fact]
     public async Task Every_alias_and_method_works()
     {
         var cookie = await SessionCookieAsync(await AddUserAsync("alias", GroupLevels.CoAdmin));
