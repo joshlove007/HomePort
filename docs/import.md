@@ -53,9 +53,10 @@ commit, so a failed apply leaves the image folders as they were. The report list
 - the names (never the values) of the secrets stored, and the config keys kept in the unmapped bag.
 
 Only one import runs at a time (an exclusive lock file, `<data folder>/import/.lock`); a second one, from the wizard
-or the command, stops at once with "Another import is running". An import that would leave no Admin who can sign in (an
-enabled, unlocked account in the Admin group with a password HomePort can check, an SSO link, or LDAP when LDAP sign-in
-is on) is refused (a dry run lists it as a warning). The wizard checks again before every upload and run that
+or the command, stops at once with "Another import is running". An import that would leave no Admin who can sign in is refused
+(a dry run lists it as a warning). "Can sign in" follows sign-in's own rules: an enabled, unlocked account in the Admin
+group with an SSO link, or, by the imported LDAP mode, a directory link (below; `both` and `external`) or a password
+HomePort can check (`both` and `internal`; in `external` mode a password never counts). The wizard checks again before every upload and run that
 the caller's session is still active and they're still in the Admin group.
 
 If the import fails for any reason, the transaction rolls back and nothing is written. Unexpected errors are shown
@@ -70,7 +71,7 @@ before the switch.
 | Organizr | HomePort | Notes |
 | --- | --- | --- |
 | `groups` | `Groups` | `group_id` becomes the id. Exactly one default group is kept (the least privileged if several were flagged). Name clashes get the next free number: `Family (2)`, `Family (3)`, ... (also for categories and tabs). |
-| `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. Each imported user gets a provenance record (an `ExternalLogin` with provider `organizr-import`, issuer = the Organizr install's `uuid`, subject = its Organizr id; not a sign-in method). If the id belongs to a different HomePort account (not imported, or imported from another Organizr install, whatever its name), that account's sessions, SSO links and `users.<id>.*` secrets are removed, whatever the session option, its HomePort-only state (disabled flag, last sign-in) is reset, and the report says so. Re-importing the same person keeps that state. Names are compared like the database does (ASCII letters without case, so `Änne` and `änne` are two people). Usernames and avatar references are HTML-decoded (`O&#039;Connor` becomes `O'Connor`). Admins can reset imported accounts' passwords like local ones; the account stays `import`. |
+| `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. Each imported user gets a provenance record (an `ExternalLogin` with provider `organizr-import`, issuer = the Organizr install's `uuid`, subject = its Organizr id; not a sign-in method). If the id belongs to a different HomePort account (not imported, or imported from another Organizr install, whatever its name), that account's sessions, SSO links and `users.<id>.*` secrets are removed, whatever the session option, its HomePort-only state (disabled flag, last sign-in) is reset, and the report says so. Re-importing the same person keeps that state. Names are compared like the database does (ASCII letters without case, so `Änne` and `änne` are two people). Usernames and avatar references are HTML-decoded (`O&#039;Connor` becomes `O'Connor`). Admins can reset imported accounts' passwords like local ones; the account stays `import`. With LDAP sign-in imported, `AuthSource` becomes `ldap`, see [Directory accounts](#directory-accounts). |
 | `categories` | `Categories` | `category_id` kept (tabs refer to it); the row id is HomePort's own. Exactly one default category. Names are HTML-decoded. |
 | `tabs` | `Tabs` | `id`, order, group range, type, ping and timeout kept. A missing category becomes 0 (Unsorted). Type 3 becomes new window. Only one start-up tab is kept. |
 | `BOOKMARK-categories`, `BOOKMARK-tabs` | `BookmarkCategories`, `Bookmarks` | Only when `BOOKMARK-enabled` is on. |
@@ -86,6 +87,17 @@ Organizr's hashes are PHP bcrypt (`$2y$10$...`, 60 characters). They're stored u
 the hash marks its own format (`OrganizrImport.IsBcryptHash`: `$2a$`, `$2b$`, `$2x$` or `$2y$` and 60 characters,
 which HomePort's own PBKDF2 hashes never are). The sign-in flow verifies such a hash with bcrypt on the user's next
 sign-in and then replaces it with a HomePort hash. A hash in any other format is dropped (the user needs a reset).
+
+### Directory accounts
+
+When the imported config signs people in through LDAP (`authBackend` = `ldap` and `authType` = `both` or `external`,
+with at least one server), every imported user becomes a directory account: `AuthSource` = `ldap` and a primary
+directory link (an `ExternalLogin` with provider `ldap`, issuer = the imported directory's servers and base DN, subject =
+the user's own normalised user name; `DirectoryIdentity` in HomePort.Data builds both). Importing that config is the
+admin's word that these accounts belong to that directory; without the link, sign-in never lets a directory into an
+Admin or Co-Admin account (auth-and-sso.md §9 item 11). If another HomePort account already holds that directory name,
+the user isn't linked and the report warns. Re-importing adds nothing twice. The `organizr-import` provenance record
+stays as well.
 
 Per-user secrets go to the secret store: a TOTP secret (`auth_service` = `google::<secret>`) as
 `users.<id>.totpSecret`, and `plex_token` as `users.<id>.plexToken`.

@@ -35,7 +35,7 @@ internal sealed partial class PasswordSignIn(
     ILogger<PasswordSignIn> logger)
 {
     public const string LocalMethod = "local";
-    public const string LdapMethod = "ldap";
+    public const string LdapMethod = DirectoryIdentity.Provider;
 
     public Task<SigninSettings> GetSettingsAsync(CancellationToken cancellationToken) =>
         settingsStore.GetAsync<SigninSettings>(SigninSettings.Section, cancellationToken);
@@ -60,17 +60,7 @@ internal sealed partial class PasswordSignIn(
     /// Organizr lower-cases user names before any check (it only skips that for Emby backends, which HomePort doesn't
     /// have). Only ASCII letters change, matching how the database compares names (SQLite NOCASE) and <see cref="SameUsername"/>.
     /// </summary>
-    public static string NormalizeUsername(string? username)
-    {
-        var trimmed = (username ?? string.Empty).Trim();
-        return string.Create(trimmed.Length, trimmed, static (span, text) =>
-        {
-            for (var i = 0; i < text.Length; i++)
-            {
-                span[i] = char.IsAsciiLetterUpper(text[i]) ? (char)(text[i] | 0x20) : text[i];
-            }
-        });
-    }
+    public static string NormalizeUsername(string? username) => DirectoryIdentity.NormalizeName(username);
 
     /// <summary>
     /// Checks a user name (or email) and password. Doesn't sign in: call <see cref="CompleteAsync"/> after any
@@ -333,16 +323,10 @@ internal sealed partial class PasswordSignIn(
     /// Identifies the configured directory (its servers and base DN), so a directory link only counts for the directory
     /// that made it. Pointing the settings at another server gives a different issuer.
     /// </summary>
-    internal static string DirectoryIssuer(LdapSettings directory)
-    {
-        var (hosts, port, useSsl) = directory.Endpoints();
-        var servers = string.Join(',', hosts.Select(h => h.ToLowerInvariant()).Order(StringComparer.Ordinal));
-        var issuer = $"{(useSsl ? "ldaps" : "ldap")}://{servers}:{port.ToString(System.Globalization.CultureInfo.InvariantCulture)}/{directory.BaseDn.Trim().ToLowerInvariant()}";
-        return issuer.Length > 500 ? issuer[..500] : issuer;
-    }
+    internal static string DirectoryIssuer(LdapSettings directory) => DirectoryIdentity.Issuer(directory.Hosts, directory.UseSsl, directory.BaseDn);
 
     /// <summary>The name the directory accepted, as stored in a directory link (<see cref="ExternalLogin.Subject"/>).</summary>
-    internal static string DirectorySubject(string normalizedName) => normalizedName.Length > 200 ? normalizedName[..200] : normalizedName;
+    internal static string DirectorySubject(string normalizedName) => DirectoryIdentity.Subject(normalizedName);
 
     /// <summary>
     /// An Admin or Co-Admin account is only reached through the directory with its primary directory link: it is a

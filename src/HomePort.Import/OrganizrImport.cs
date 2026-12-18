@@ -56,6 +56,7 @@ public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, T
             await ImportBookmarksAsync(run, cancellationToken);
             await ImportWidgetsAsync(run, cancellationToken);
             await ImportSettingsAsync(run, cancellationToken);
+            await LinkDirectoryAccountsAsync(run, cancellationToken);
             await ImportSecretsAsync(run, cancellationToken);
             await ImportUnmappedAsync(run, cancellationToken);
             images.ReportBundledImages();

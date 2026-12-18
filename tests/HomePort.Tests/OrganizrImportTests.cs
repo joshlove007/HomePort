@@ -53,7 +53,11 @@ public sealed class OrganizrImportTests
 
             var users = await db.Users.OrderBy(u => u.Id).ToListAsync(Cancel);
             Assert.Equal(["admin", "alice", "carol"], users.Select(u => u.Username));
-            Assert.All(users, u => Assert.Equal(OrganizrImport.ImportedAuthSource, u.AuthSource));
+            // The fixture signs in through LDAP ('both'), so imported accounts become directory accounts with their own link.
+            Assert.All(users, u => Assert.Equal(DirectoryIdentity.Provider, u.AuthSource));
+            var ldapLinks = await db.ExternalLogins.Where(l => l.Provider == DirectoryIdentity.Provider).OrderBy(l => l.UserId).ToListAsync(Cancel);
+            Assert.Equal([(1, "admin"), (2, "alice"), (3, "carol")], ldapLinks.Select(l => (l.UserId, l.Subject)));
+            Assert.All(ldapLinks, l => Assert.Equal(DirectoryIdentity.Issuer(["ldap://dc1.example.test, ldaps://dc2.example.test"], false, string.Empty), l.Issuer));
             Assert.Equal(OrganizrFixture.BcryptHash, users[0].PasswordHash);
             Assert.True(OrganizrImport.IsBcryptHash(users[0].PasswordHash));
             Assert.Equal("https://www.gravatar.com/avatar/0", users[0].Image);
@@ -294,7 +298,7 @@ public sealed class OrganizrImportTests
             Assert.Equal(GroupLevels.Admin, admin.GroupId);
             Assert.False(admin.Disabled);
             Assert.Null(admin.LastLogin);
-            Assert.Equal(OrganizrImport.ImportedAuthSource, admin.AuthSource);
+            Assert.Equal(DirectoryIdentity.Provider, admin.AuthSource);
             (await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled = true;
             await db.SaveChangesAsync(Cancel);
             Assert.Empty(await db.Sessions.Where(s => s.UserId == 1).ToListAsync(Cancel));
@@ -556,7 +560,7 @@ public sealed class OrganizrImportTests
         await RunAsync(factory, organizr, apply: true);
         await factory.UpdateAsync(async db =>
         {
-            Assert.Equal("11111111-2222-3333-4444-555555555555", (await db.ExternalLogins.SingleAsync(l => l.UserId == 2, Cancel)).Issuer);
+            Assert.Equal("11111111-2222-3333-4444-555555555555", (await db.ExternalLogins.SingleAsync(l => l.UserId == 2 && l.Provider == OrganizrImport.ImportProvenanceProvider, Cancel)).Issuer);
             db.Sessions.Add(new Session { Id = "alice-session", UserId = 2, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
             await db.SaveChangesAsync(Cancel);
         });
@@ -568,7 +572,7 @@ public sealed class OrganizrImportTests
         await factory.UpdateAsync(async db =>
         {
             Assert.Empty(await db.Sessions.ToListAsync(Cancel));
-            Assert.Equal("99999999-8888-7777-6666-555555555555", (await db.ExternalLogins.SingleAsync(l => l.UserId == 2, Cancel)).Issuer);
+            Assert.Equal("99999999-8888-7777-6666-555555555555", (await db.ExternalLogins.SingleAsync(l => l.UserId == 2 && l.Provider == OrganizrImport.ImportProvenanceProvider, Cancel)).Issuer);
         });
     }
 
@@ -713,6 +717,82 @@ public sealed class OrganizrImportTests
         Assert.Equal(2, images.PendingCopies);
     }
 
+    [Fact]
+    public async Task An_admin_imported_with_external_ldap_signs_in_through_the_directory()
+    {
+        var directory = new FakeLdapGateway();
+        directory.Accounts["admin"] = "Dir-pass-1";
+        using var factory = new HomePortFactory { ConfigureServices = s => s.AddSingleton<HomePort.Web.Auth.LdapGateway>(directory) };
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'authType' => 'both'", "'authType' => 'external'");
+
+        await RunAsync(factory, organizr, apply: true);
+        using var viaDirectory = await SigninFixture.CompatLoginAsync(factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "admin"), ("password", "Dir-pass-1"));
+        using var wrong = await SigninFixture.CompatLoginAsync(factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "admin"), ("password", "not-it"));
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, viaDirectory.StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, wrong.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_admin_imported_with_both_signs_in_through_the_directory_or_the_imported_password()
+    {
+        var directory = new FakeLdapGateway();
+        directory.Accounts["admin"] = "Dir-pass-1";
+        using var factory = new HomePortFactory { ConfigureServices = s => s.AddSingleton<HomePort.Web.Auth.LdapGateway>(directory) };
+        using var organizr = new OrganizrFixture();
+        var localHash = "$2y$" + BCrypt.Net.BCrypt.HashPassword("Local-pass-1", 4)[4..];
+        organizr.Execute($"UPDATE users SET password = '{localHash}' WHERE id = 1");
+
+        await RunAsync(factory, organizr, apply: true);
+        using var viaDirectory = await SigninFixture.CompatLoginAsync(factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "admin"), ("password", "Dir-pass-1"));
+        directory.Outage = HomePort.Web.Auth.LdapBindStatus.Unreachable;
+        using var viaLocalHash = await SigninFixture.CompatLoginAsync(factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "admin"), ("password", "Local-pass-1"));
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, viaDirectory.StatusCode);
+        Assert.Equal(System.Net.HttpStatusCode.OK, viaLocalHash.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_external_ldap_import_whose_directory_cant_be_used_is_refused()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'authType' => 'both'", "'authType' => 'external'");
+        organizr.EditConfig("'authBackendHost' => 'ldap://dc1.example.test, ldaps://dc2.example.test'", "'authBackendHost' => ''");
+
+        // The admin keeps a password hash, but in "external" mode only the directory counts, and it has no servers.
+        var error = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: true));
+
+        Assert.Contains("checked by the directory only", error.Message, StringComparison.Ordinal);
+        await factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Re_importing_keeps_one_directory_link_per_user_and_leaves_names_someone_else_holds()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        var issuer = DirectoryIdentity.Issuer(["ldap://dc1.example.test, ldaps://dc2.example.test"], false, string.Empty);
+        await factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User { Id = 50, Username = "carol-elsewhere", Created = DateTime.UtcNow });
+            db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = issuer, Subject = "carol", UserId = 50, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await RunAsync(factory, organizr, apply: true);
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("User 'carol' isn't linked to the directory", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db =>
+        {
+            var links = await db.ExternalLogins.Where(l => l.Provider == DirectoryIdentity.Provider).OrderBy(l => l.UserId).Select(l => new { l.UserId, l.Subject }).ToListAsync(Cancel);
+            Assert.Equal([(1, "admin"), (2, "alice"), (50, "carol")], links.Select(l => (l.UserId, l.Subject)));
+            Assert.Equal(OrganizrImport.ImportedAuthSource, (await db.Users.SingleAsync(u => u.Id == 3, Cancel)).AuthSource);
+        });
+    }
+
     [Theory]
     [InlineData("NULL")]
     [InlineData("'not-a-hash-homeport-can-check'")]
@@ -721,6 +801,8 @@ public sealed class OrganizrImportTests
         using var factory = new HomePortFactory();
         using var organizr = new OrganizrFixture();
         organizr.Execute($"UPDATE users SET password = {password} WHERE id = 1");
+        // Local passwords only: LDAP would otherwise make the admin usable.
+        organizr.EditConfig("'authType' => 'both'", "'authType' => 'internal'");
 
         var error = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: true));
 

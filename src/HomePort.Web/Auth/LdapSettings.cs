@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using HomePort.Data;
 
 namespace HomePort.Web.Auth;
 
@@ -66,31 +67,7 @@ internal sealed class LdapSettings
     /// The host names, the port and whether to use LDAPS. Only the first host's port counts and an <c>ldaps://</c>
     /// scheme on the first host turns LDAPS on (docs/spec/auth-and-sso.md §2.2).
     /// </summary>
-    public (string[] Hosts, int Port, bool UseSsl) Endpoints()
-    {
-        var hosts = new List<string>();
-        int? port = null;
-        var useSsl = UseSsl;
-        foreach (var entry in HostEntries())
-        {
-            var text = entry.Contains("://", StringComparison.Ordinal) ? entry : "ldap://" + entry;
-            if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Host))
-            {
-                continue;
-            }
-
-            var secure = uri.Scheme.Equals("ldaps", StringComparison.OrdinalIgnoreCase);
-            if (hosts.Count == 0)
-            {
-                useSsl |= secure;
-                port = uri.IsDefaultPort || uri.Port <= 0 ? (useSsl ? 636 : 389) : uri.Port;
-            }
-
-            hosts.Add(uri.Host);
-        }
-
-        return ([.. hosts], port ?? (useSsl ? 636 : 389), useSsl);
-    }
+    public (string[] Hosts, int Port, bool UseSsl) Endpoints() => DirectoryIdentity.Endpoints(Hosts, UseSsl);
 
     // Organizr keeps one comma separated string; accept that inside an entry too.
     private IEnumerable<string> HostEntries() =>
