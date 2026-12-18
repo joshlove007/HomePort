@@ -226,7 +226,7 @@ public sealed class OverseerrWidgetTests : IDisposable
         var (_, aliceBody) = await GetAsync(alice, DataPath);
         Assert.Equal(["Synthetic Movie One", "Declined Movie"], Rows(aliceBody).Select(r => r.GetProperty("title").GetString()));
         Assert.All(Rows(aliceBody), r => Assert.Equal("You", r.GetProperty("requestedBy").GetString()));
-        Assert.Contains("GET /api/v1/request?take=50&skip=0&filter=all&sort=added&mediaType=all&requestedBy=2", _seerr.Calls);
+        Assert.Contains("GET /api/v1/request?take=100&skip=0&filter=all&sort=added&mediaType=all&requestedBy=2", _seerr.Calls);
 
         var lists = _seerr.ListCalls;
         var (status, strangerBody) = await GetAsync(stranger, DataPath);
@@ -325,6 +325,22 @@ public sealed class OverseerrWidgetTests : IDisposable
         Assert.Equal(RequestCard.OpenTheHomepage, data.GetProperty("notice").GetString());
         Assert.Empty(data.GetProperty("requests").EnumerateArray());
         Assert.Empty(_seerr.Calls);
+    }
+
+    [Fact]
+    public async Task A_seerr_ignoring_requested_by_never_reveals_everyones_count_through_a_page_of_own_requests()
+    {
+        // Alice's request is the newest, so limit 1 at offset 0 gives a page holding only hers.
+        _seerr.IgnoreRequestedBy = true;
+        _seerr.RequestList = [.. Enumerable.Range(1, 30).Select(i =>
+            (System.Text.Json.Nodes.JsonNode)FakeSeerr.Request(2000 + i, 1, "movie", 100, 501, 2, i is 1 or 7 ? 2 : 3, "2026-12-01T10:00:00.000Z"))];
+        await SetUpAsync(new OverseerrSettings { LimitUser = true });
+        using var alice = await UserAsync(email: "alice@example.test");
+
+        var result = await CompatCalls.GetAsync(alice, ListPath + "/all/1/0");
+
+        Assert.Equal(2, result.Data.GetProperty("total").GetInt32());
+        Assert.Equal(2001, Assert.Single(result.Data.GetProperty("content").EnumerateArray()).GetProperty("id").GetInt32());
     }
 
     [Theory]

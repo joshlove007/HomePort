@@ -102,19 +102,22 @@ internal static class OverseerrSource
             }
         }
 
-        var page = await connection.Client.GetRequestsAsync(connection.Caller, take, skip, mediaType, own, cancellationToken);
         bool Wanted(SeerrRequest r) => (mediaType == "all" || r.MediaType == mediaType) && (own is null || r.RequestedBy?.Id == own);
-        var filtered = mediaType != "all" || own is not null;
 
-        // Seerr applied the filters itself when everything it sent matches them (or it sent nothing and counts nothing),
-        // and its count is then the filtered count.
-        if (!filtered || (page.Requests.Count > 0 ? page.Requests.All(Wanted) : page.Total == 0))
+        // Everyone's requests: Seerr's page and count are fine when it applied the media type filter, which shows when
+        // everything it sent matches (or it sent nothing and counts nothing). The caller's own requests are never taken
+        // from Seerr's page or count: a Seerr that ignores requestedBy can still send a page that happens to hold only
+        // theirs, and its count would then be everyone's. Those are always found, paged and counted here.
+        if (own is null)
         {
-            return ([.. page.Requests.Take(take)], page.Total, false);
+            var page = await connection.Client.GetRequestsAsync(connection.Caller, take, skip, mediaType, null, cancellationToken);
+            if (mediaType == "all" || (page.Requests.Count > 0 ? page.Requests.All(Wanted) : page.Total == 0))
+            {
+                return ([.. page.Requests.Take(take)], page.Total, false);
+            }
         }
 
-        // An older Seerr ignores filters it doesn't know: look through everyone's newest requests (a bounded number) for
-        // the wanted ones, page those, and count only them, never everyone's.
+        // Look through the newest requests (a bounded number) for the wanted ones, page those, and count only them.
         var found = new List<SeerrRequest>();
         var seen = new HashSet<int>();
         for (var scan = 0; scan < MaxScanPages; scan++)
