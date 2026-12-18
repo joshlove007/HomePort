@@ -14,6 +14,7 @@ internal static partial class OidcErrors
     public const string StateUsed = "This sign-in was already used or your session ended. Please start again.";
     public const string StateExpired = "Signing in took longer than 10 minutes. Please start again.";
     public const string StateInvalid = "Invalid or expired state parameter";
+    public const string TooManySignIns = "Too many sign-ins are in progress right now. Try again in a few minutes.";
     public const string InvalidNonce = "Invalid nonce";
     public const string NoUserInfo = "Failed to get user information";
     public const string CannotLink = "Failed to create or link user";

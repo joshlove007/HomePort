@@ -93,7 +93,8 @@ internal static partial class OidcFlow
         var stateMatches = pending?.Matches(providerId, state) == true;
         // An expired cookie is refused on its own, so only fresh ones need recording as used.
         var expired = stateMatches && pending!.IsExpired(Now(http));
-        var firstUse = stateMatches && !expired && pending!.TryConsume(http);
+        var use = stateMatches && !expired ? pending!.TryConsume(http) : StateUse.AlreadyUsed;
+        var firstUse = use == StateUse.Consumed;
 
         if (!string.IsNullOrEmpty(query["error"]))
         {
@@ -122,6 +123,11 @@ internal static partial class OidcFlow
         if (expired)
         {
             throw new OidcSignInException(OidcErrors.StateExpired);
+        }
+
+        if (use == StateUse.Full)
+        {
+            throw new OidcSignInException(OidcErrors.TooManySignIns);
         }
 
         if (!firstUse)

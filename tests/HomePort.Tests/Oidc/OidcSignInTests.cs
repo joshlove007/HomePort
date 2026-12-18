@@ -179,26 +179,45 @@ public sealed class OidcSignInTests : IDisposable
     }
 
     [Fact]
-    public void Used_states_are_capped_refused_twice_and_swept_once_expired()
+    public void Used_states_stay_refused_and_a_full_set_refuses_new_callbacks_until_entries_expire()
     {
         var time = new ShiftedTime();
         var used = new OidcConsumedStates(time, capacity: 100);
         var keepUntil = time.GetUtcNow() + OidcPending.Lifetime;
 
-        Assert.True(used.TryConsume("first", keepUntil));
-        Assert.False(used.TryConsume("first", keepUntil));
-        for (var i = 0; i < 1000; i++)
+        Assert.Equal(StateUse.Consumed, used.TryConsume("first", keepUntil));
+        Assert.Equal(StateUse.AlreadyUsed, used.TryConsume("first", keepUntil));
+        for (var i = 0; i < 99; i++)
         {
-            Assert.True(used.TryConsume($"flood-{i}", keepUntil));
-            Assert.True(used.Count <= 100);
+            Assert.Equal(StateUse.Consumed, used.TryConsume($"flood-{i}", keepUntil));
         }
 
-        // Once their cookies can't be accepted any more, they're swept on the next use after a minute.
+        // Full: nothing unexpired is forgotten, so the first state stays refused and new callbacks wait.
+        Assert.Equal(StateUse.Full, used.TryConsume("one-too-many", keepUntil));
+        Assert.Equal(StateUse.AlreadyUsed, used.TryConsume("first", keepUntil));
+        Assert.Equal(100, used.Count);
+
+        // Once their cookies can't be accepted any more, they're swept and there's room again.
         time.Offset = OidcPending.Lifetime + TimeSpan.FromMinutes(1);
-        Assert.True(used.TryConsume("later", time.GetUtcNow() + OidcPending.Lifetime));
+        Assert.Equal(StateUse.Consumed, used.TryConsume("later", time.GetUtcNow() + OidcPending.Lifetime));
         Assert.Equal(1, used.Count);
     }
 
+    [Fact]
+    public async Task A_callback_is_refused_readably_while_too_many_sign_ins_are_remembered()
+    {
+        await _test.ConfigureAsync();
+        var used = _test.App.Services.GetRequiredService<OidcConsumedStates>();
+        var keepUntil = _test.Time.GetUtcNow() + OidcPending.Lifetime;
+        for (var i = 0; used.TryConsume($"filler-{i}", keepUntil) == StateUse.Consumed; i++)
+        {
+        }
+
+        var html = await FailedSignInAsync();
+
+        Assert.Contains("Too many sign-ins are in progress", html, StringComparison.Ordinal);
+        Assert.Empty(_test.SignIns);
+    }
     [Fact]
     public async Task An_audience_that_only_differs_by_a_trailing_slash_is_rejected()
     {

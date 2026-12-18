@@ -45,8 +45,8 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     public void Save(HttpContext http) =>
         http.Response.Cookies.Append(Cookie, Protector(http).Protect(JsonSerializer.Serialize(this)), Options(http, KeepFor));
 
-    /// <summary>Marks this sign-in as finished server-side. False when it already was.</summary>
-    public bool TryConsume(HttpContext http) =>
+    /// <summary>Marks this sign-in as finished server-side, unless it already was or too many are remembered right now.</summary>
+    public StateUse TryConsume(HttpContext http) =>
         http.RequestServices.GetRequiredService<OidcConsumedStates>().TryConsume(State, DateTimeOffset.FromUnixTimeSeconds(Created) + Lifetime);
 
     /// <summary>The pending sign-in this browser started, or null; either way the cookie is deleted.</summary>
