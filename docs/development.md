@@ -393,10 +393,11 @@ How it fits together:
   tooltip) and a refresh button. Until the first load the body is replaced by skeleton lines (a shimmer, off under
   `prefers-reduced-motion`). When a load fails, an amber panel says what happened in plain words picked from the
   status code alone (never text from the response) with *Retry* and, for Co-Admins and up, *Fix in settings*: 5xx,
-  timeouts and network errors are `warn` (amber, keeps retrying, earlier data stays visible below); 401, 403, 409 and
+  timeouts and network errors are `warn` (amber, earlier data stays visible below, retried after 5 s and then twice as long each time up to 5 minutes, even on a card that loads once); 401, 403, 409 and
   422 need someone to act, so they're `error` (red) and wait for Retry. The page header (`PageHeader` widget) greets
   "Good morning/afternoon/evening, <name>" with today's date from the browser's clock. The grid is columns of at least
-  320px, 16px apart, at most 1600px wide; a card body taller than 36rem scrolls.
+  320px, 16px apart, at most 1600px wide; a card body taller than 36rem scrolls. A card with its own `data-hp-src`
+  regions inside (Plex, Emby, Jellyfin) shows its body from the start instead of the skeleton, so they load on their own.
 - **Data.** `homepage.js` fetches `GET /homepage/data/<type>` when the card is shown and then every refresh interval
   while it's visible. The route runs the same gate (401 guest, 403 signed in but not allowed, 409 off, 422 not set
   up) and returns `LoadAsync`'s result as JSON. It also needs the `X-HomePort-Homepage: 1` header, which homepage.js

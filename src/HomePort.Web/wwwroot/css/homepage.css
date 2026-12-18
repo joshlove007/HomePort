@@ -212,11 +212,12 @@
   width: 40%;
 }
 
-.hp-widget[data-hp-state="loading"]:not([data-hp-loaded]) > .hp-skeleton {
+/* A card with its own refreshing regions (Emby, Jellyfin, Plex) keeps its body: the regions load by themselves. */
+.hp-widget[data-hp-state="loading"]:not([data-hp-loaded], [data-hp-regions]) > .hp-skeleton {
   display: flex;
 }
 
-.hp-widget:not([data-hp-loaded]) > .hp-widget-body {
+.hp-widget:not([data-hp-loaded], [data-hp-regions]) > .hp-widget-body {
   display: none;
 }
 

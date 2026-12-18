@@ -42,6 +42,12 @@
 
   regions.forEach(region => region.setAttribute('data-hp-ready', ''));
 
+  // Cards with refreshing regions inside keep their body visible (homepage.css), whatever the card's own load does,
+  // so those regions load and refresh on their own.
+  regions
+    .filter(region => region.classList.contains('hp-widget') && regions.some(other => other !== region && region.contains(other)))
+    .forEach(card => card.setAttribute('data-hp-regions', ''));
+
   const minimumInterval = 5000;
   const maximumListItems = 500;
   const bindings = '[data-hp-text], [data-hp-datetime], [data-hp-attr], [data-hp-show], [data-hp-hide], [data-hp-class], [data-hp-percent], [data-hp-list]';
@@ -289,16 +295,22 @@
 
   // --- Loading and refreshing ---------------------------------------------------------------------------------
   // A card only refreshes while it can be seen (its tab is open and the browser tab is in front); one that came due
-  // while hidden loads as soon as it's visible again. A card with a problem someone has to fix waits for Retry.
-  const state = new Map(regions.map(region => [region, { timer: 0, busy: false, stale: false, blocked: false }]));
+  // while hidden loads as soon as it's visible again. After a temporary failure it tries again sooner or later,
+  // whatever its interval (even "load once"): after 5 s, then twice as long each time up to 5 minutes, back to its
+  // own interval once it works. A card with a problem someone has to fix waits for Retry.
+  const maximumRetryDelay = 300000;
+  const state = new Map(regions.map(region => [region, { timer: 0, busy: false, stale: false, blocked: false, failures: 0 }]));
   const visible = region => !document.hidden && region.getClientRects().length > 0;
 
   const schedule = region => {
     const interval = Number(region.dataset.hpInterval);
     const entry = state.get(region);
     clearTimeout(entry.timer);
-    if (interval > 0 && !entry.blocked) {
-      entry.timer = setTimeout(() => (visible(region) ? load(region) : (entry.stale = true)), Math.max(interval, minimumInterval));
+    const delay = entry.blocked ? 0
+      : entry.failures > 0 ? Math.min(minimumInterval * 2 ** (entry.failures - 1), maximumRetryDelay)
+      : interval > 0 ? Math.max(interval, minimumInterval) : 0;
+    if (delay > 0) {
+      entry.timer = setTimeout(() => (visible(region) ? load(region) : (entry.stale = true)), delay);
     }
   };
 
@@ -332,6 +344,7 @@
       }
 
       entry.blocked = false;
+      entry.failures = 0;
       bind(region, data);
       if (card) {
         loaded(region);
@@ -344,6 +357,7 @@
       const status = error instanceof LoadError ? error.status : error?.name === 'AbortError' ? -1 : 0;
       const problem = cause(status, titleOf(region));
       entry.blocked = problem.severity === 'error';
+      entry.failures = entry.blocked ? 0 : Math.min(entry.failures + 1, 32);
       if (card) {
         failed(region, problem);
       } else {
