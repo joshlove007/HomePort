@@ -39,6 +39,7 @@ internal static class HostingSetup
     public static void UseHomePortHosting(this WebApplication app, HomePortOptions options)
     {
         app.UseUntrustedProxyWarning(options.GetTrustedProxyNetworks());
+        app.UseTrustedProxyMarker(options.GetTrustedProxyNetworks());
         app.UseForwardedHeaders();
         if (!app.Environment.IsDevelopment())
         {
