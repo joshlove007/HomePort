@@ -204,8 +204,11 @@ A proxy asks about every request a browser makes, images and scripts included, s
 per-request session handling and keep each valid session in memory for **5 seconds** (at most 10,000 at a time; the
 list is cleared when full), and never past the end of that session or of the cookie that named it. A typical check is a cookie decryption and a dictionary lookup. Signing out, revoking
 sessions, locking, disabling or deleting an account, or changing someone's group or security stamp in HomePort drops
-what the cache holds, so forward auth sees it at once. Only a change made directly in the database waits up to 5
-seconds.
+what the cache holds, so forward auth sees it at once. That includes the [admin](admin-cli.md) and import commands,
+which run as processes of their own: when they change access they write a new stamp to the database, and every check
+first asks SQLite whether anything was committed since it last looked (`PRAGMA data_version` on a connection HomePort
+keeps open for this, no table read) and only then reads that stamp again, once for all the checks waiting on it. Only
+a change made directly in the database waits up to 5 seconds.
 
 ## How this differs from Organizr
 

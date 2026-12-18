@@ -11,7 +11,7 @@ dotnet HomePort.Web.dll admin <command>        # outside Docker, with HomePort__
 
 HomePort can keep running while you use it: every change is one database transaction, and sessions and groups are
 read from the database on every request, so the web app sees the change at once. Forward auth, which remembers
-sessions for a few seconds, hears about a command's changes within a second.
+sessions for a few seconds, hears about a command's changes on its next check.
 
 ## Commands
 
