@@ -1,0 +1,72 @@
+# HomePort on a Synology NAS (DSM 7, Container Manager or `docker compose`), behind DSM's reverse proxy.
+# Copy this file to /volume1/docker/homeport/docker-compose.yml and deploy/.env.example to /volume1/docker/homeport/.env,
+# then fill in .env. The full walk-through is docs/deploy.md.
+#
+# No secrets in this file or in .env. HomePort keeps secrets encrypted in its database (keys in /config/keys);
+# a few settings can instead point at a Docker secret file, see the commented `secrets:` blocks below.
+
+name: homeport
+
+services:
+  homeport:
+    image: joshlove007/homeport:${HOMEPORT_TAG:-latest}
+    container_name: homeport
+    restart: unless-stopped
+    # The image already runs as this user (the .NET "app" user); stated here so the folder ownership is obvious.
+    user: "1654:1654"
+    environment:
+      HomePort__DataPath: /config
+      HomePort__PublicUrl: ${HOMEPORT_PUBLIC_URL:?set HOMEPORT_PUBLIC_URL in .env}
+      # Empty means host-only cookies. Set it (for example .example.com) only at cutover, see docs/deploy.md.
+      HomePort__CookieDomain: ${HOMEPORT_COOKIE_DOMAIN:-}
+      # DSM's reverse proxy reaches the container from this network's gateway, so trust this network's
+      # X-Forwarded-* headers. Must be the subnet of the `homeport` network below.
+      HomePort__TrustedProxyNetworks__0: ${HOMEPORT_SUBNET:-10.250.80.0/24}
+    volumes:
+      - ${HOMEPORT_CONFIG:-/volume1/docker/homeport/config}:/config
+      # Only while importing from Organizr (docs/deploy.md, "Import from Organizr"). Remove it again afterwards.
+      # Read-write on purpose: SQLite has to create organizr.db-shm next to a WAL-mode copy even to read it. It holds
+      # copies only, owned by 1654 and owner-only; never mount Organizr's live folder here.
+      # - ${HOMEPORT_IMPORT:-/volume1/docker/homeport/import}:/import
+    ports:
+      # Localhost only: people reach HomePort through DSM's reverse proxy, never this port directly.
+      - "127.0.0.1:${HOMEPORT_PORT:-8090}:8080"
+    networks:
+      - homeport
+    # HomePort itself writes only under /config; /tmp is for the .NET runtime (large request bodies, diagnostics).
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Same as the image's own healthcheck. The image has no shell or curl, so the app probes /healthz itself.
+    healthcheck:
+      test: ["CMD", "dotnet", "HomePort.Web.dll", "--healthcheck"]
+      interval: 30s
+      timeout: 6s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    # secrets:
+    #   - entra_client_secret
+
+networks:
+  homeport:
+    # A fixed name and subnet, so the trusted network above stays right when the network is recreated, and so other
+    # containers (the nginx gate) can join it. Pick another private range if this one is already in use.
+    name: homeport
+    ipam:
+      config:
+        - subnet: ${HOMEPORT_SUBNET:-10.250.80.0/24}
+
+# A secret file the single sign-on provider page can use as file:/run/secrets/entra_client_secret instead of a stored
+# secret. It must be readable by uid 1654 (chown 1654:1654, chmod 400). Not needed with the Entra certificate credential.
+# secrets:
+#   entra_client_secret:
+#     file: ./secrets/entra_client_secret
