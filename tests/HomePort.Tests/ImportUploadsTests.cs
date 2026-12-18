@@ -12,14 +12,14 @@ public sealed class ImportUploadsTests
 
         await uploads.SaveDatabaseAsync(new MemoryStream([1, 2, 3]), TestContext.Current.CancellationToken);
         await uploads.SaveConfigAsync(new MemoryStream([4]), TestContext.Current.CancellationToken);
-        Assert.True(await uploads.SaveImageAsync("myapp.png", new MemoryStream([5]), TestContext.Current.CancellationToken));
-        Assert.False(await uploads.SaveImageAsync("../escape.png", new MemoryStream([6]), TestContext.Current.CancellationToken));
+        Assert.Null(await uploads.SaveImageAsync(ImportImageKind.TabImage, "myapp.png", new MemoryStream([5]), TestContext.Current.CancellationToken));
+        Assert.NotNull(await uploads.SaveImageAsync(ImportImageKind.TabImage, "../escape.png", new MemoryStream([6]), TestContext.Current.CancellationToken));
 
         var folder = uploads.Folder;
         Assert.StartsWith(Path.Combine(data.Path, "import", "upload-"), folder, StringComparison.Ordinal);
         Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(uploads.DatabasePath, TestContext.Current.CancellationToken));
         Assert.True(File.Exists(uploads.ConfigPath));
-        Assert.Equal(Path.Combine(folder, "images", "myapp.png"), Assert.Single(uploads.Images));
+        Assert.Equal(Path.Combine(folder, "images", "userTabs", "myapp.png"), Assert.Single(uploads.Images));
         Assert.False(File.Exists(Path.Combine(folder, "escape.png")));
         if (!OperatingSystem.IsWindows())
         {
@@ -30,6 +30,33 @@ public sealed class ImportUploadsTests
 
         Assert.False(Directory.Exists(folder));
         Assert.Empty(uploads.Images);
+    }
+
+    [Fact]
+    public async Task Tab_images_and_avatars_of_the_same_name_stay_apart_and_nothing_is_overwritten()
+    {
+        using var data = new TempDirectory();
+        using var uploads = new ImportUploads(data.Path);
+        var cancel = TestContext.Current.CancellationToken;
+
+        Assert.Null(await uploads.SaveImageAsync(ImportImageKind.TabImage, "same.png", new MemoryStream([1]), cancel));
+        Assert.Null(await uploads.SaveImageAsync(ImportImageKind.Avatar, "same.png", new MemoryStream([2]), cancel));
+        Assert.Contains("already uploaded", await uploads.SaveImageAsync(ImportImageKind.TabImage, "same.png", new MemoryStream([3]), cancel), StringComparison.Ordinal);
+
+        Assert.Equal(2, uploads.Images.Count);
+        Assert.Equal([1], await File.ReadAllBytesAsync(Path.Combine(uploads.Folder, "images", "userTabs", "same.png"), cancel));
+        Assert.Equal([2], await File.ReadAllBytesAsync(Path.Combine(uploads.Folder, "images", "userAvatars", "same.png"), cancel));
+
+        // The importer picks the upload from the folder matching the reference.
+        var report = new HomePort.Import.ImportReport();
+        var images = new HomePort.Import.ImageMapper(data.Path, webRoot: null, uploads.Images, report);
+        Assert.Equal("images/tabs/same.png", images.Map("data/userTabs/same.png", "tab 'T'"));
+        Assert.Equal("images/avatars/same.png", images.Map("plugins/images/userAvatars/same.png", "user 'U'"));
+        var staging = Directory.CreateDirectory(Path.Combine(data.Path, "staging")).FullName;
+        images.Stage(staging);
+        images.MoveStagedIntoPlace();
+        Assert.Equal([1], await File.ReadAllBytesAsync(Path.Combine(data.Path, "images", "tabs", "same.png"), cancel));
+        Assert.Equal([2], await File.ReadAllBytesAsync(Path.Combine(data.Path, "images", "avatars", "same.png"), cancel));
     }
 
     [Fact]

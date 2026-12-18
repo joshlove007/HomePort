@@ -46,7 +46,10 @@
                     Your own tab images from <code>data/userTabs/</code> and avatars from <code>plugins/images/userAvatars/</code>,
                     up to @MaxImages files of @(MaxImageBytes / 1024 / 1024) MB each. Organizr's bundled images aren't needed.
                 </MudText>
-                <InputFile OnChange="UploadImagesAsync" multiple accept="image/*" disabled="@_busy" />
+                <MudText Typo="Typo.body2" Class="mt-2">Tab images (<code>data/userTabs/</code>)</MudText>
+                <InputFile OnChange="e => UploadImagesAsync(e, ImportImageKind.TabImage)" multiple accept="image/*" disabled="@_busy" />
+                <MudText Typo="Typo.body2" Class="mt-2">Avatars (<code>plugins/images/userAvatars/</code>)</MudText>
+                <InputFile OnChange="e => UploadImagesAsync(e, ImportImageKind.Avatar)" multiple accept="image/*" disabled="@_busy" />
                 @if (_uploads.Images.Count > 0)
                 {
                     <MudText Typo="Typo.body2" Color="Color.Success">@_uploads.Images.Count image(s) uploaded</MudText>
@@ -153,7 +156,7 @@
     private Task UploadConfigAsync(InputFileChangeEventArgs e) =>
         SaveAsync(e.File, MaxConfigBytes, stream => _uploads.SaveConfigAsync(stream), () => _configName = e.File.Name);
 
-    private async Task UploadImagesAsync(InputFileChangeEventArgs e)
+    private async Task UploadImagesAsync(InputFileChangeEventArgs e, ImportImageKind kind)
     {
         if (e.FileCount > MaxImages)
         {
@@ -161,9 +164,21 @@
             return;
         }
 
+        var problems = new List<string>();
         foreach (var file in e.GetMultipleFiles(MaxImages))
         {
-            await SaveAsync(file, MaxImageBytes, stream => _uploads.SaveImageAsync(file.Name, stream), () => { });
+            await SaveAsync(file, MaxImageBytes, async stream =>
+            {
+                if (await _uploads.SaveImageAsync(kind, file.Name, stream) is { } problem)
+                {
+                    problems.Add(problem);
+                }
+            }, () => { });
+        }
+
+        if (problems.Count > 0)
+        {
+            _error = string.Join(" ", problems);
         }
     }
 

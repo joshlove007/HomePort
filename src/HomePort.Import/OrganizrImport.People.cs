@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text.Json.Nodes;
 using System.Text;
 using HomePort.Data;
 using Microsoft.EntityFrameworkCore;
@@ -26,11 +27,14 @@ public sealed partial class OrganizrImport
         hash is { Length: 60 } && hash[0] == '$' && hash[1] == '2' && hash[2] is 'a' or 'b' or 'x' or 'y' && hash[3] == '$';
 
     /// <summary>
-    /// The <see cref="Session.Id"/> of an imported Organizr session: lowercase hex SHA-256 of its token. The token itself
-    /// isn't stored; whoever checks an Organizr session cookie hashes it and looks the row up.
+    /// The <see cref="Session.Id"/> of an imported Organizr session: <see cref="ImportedSessionPrefix"/> and the
+    /// Base64Url SHA-256 of its token. The token itself isn't stored; whoever checks an Organizr session cookie hashes it
+    /// and looks the row up. The prefix (':' never occurs in HomePort's own session ids) marks the row as imported.
     /// </summary>
     public static string ImportedSessionId(string organizrToken) =>
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(organizrToken)));
+        ImportedSessionPrefix + System.Buffers.Text.Base64Url.EncodeToString(SHA256.HashData(Encoding.UTF8.GetBytes(organizrToken)));
+
+    public const string ImportedSessionPrefix = "organizr:";
 
     private async Task ImportGroupsAsync(Run run, CancellationToken cancellationToken)
     {
@@ -277,6 +281,7 @@ public sealed partial class OrganizrImport
         var count = run.Report.Count("Sessions");
         var rows = run.Snapshot.Read("tokens");
         count.Read = rows.Count;
+        var carried = new HashSet<string>(StringComparer.Ordinal);
         if (!run.Options.IncludeSessions)
         {
             count.Skipped = rows.Count;
@@ -285,6 +290,7 @@ public sealed partial class OrganizrImport
                 run.Report.Info("Organizr sessions aren't carried over, so everyone signs in once after the switch.");
             }
 
+            await RemoveStaleImportedSessionsAsync(run, carried, cancellationToken);
             return;
         }
 
@@ -313,6 +319,7 @@ public sealed partial class OrganizrImport
             }
 
             var id = ImportedSessionId(token);
+            carried.Add(id);
             var session = await db.Sessions.FindAsync([id], cancellationToken);
             if (session is null)
             {
@@ -344,22 +351,52 @@ public sealed partial class OrganizrImport
         }
 
         await db.SaveChangesAsync(cancellationToken);
+        await RemoveStaleImportedSessionsAsync(run, carried, cancellationToken);
+    }
+
+    /// <summary>
+    /// Sessions an earlier import carried over for the users of this run that this run doesn't carry over (gone,
+    /// expired or no longer opted into in Organizr's data) are removed. HomePort's own sessions are never touched.
+    /// </summary>
+    private async Task RemoveStaleImportedSessionsAsync(Run run, HashSet<string> carried, CancellationToken cancellationToken)
+    {
+        var stale = (await db.Sessions
+                .Where(s => s.Id.StartsWith(ImportedSessionPrefix) && run.ImportedUserIds.Contains(s.UserId))
+                .Select(s => s.Id)
+                .ToListAsync(cancellationToken))
+            .Where(id => !carried.Contains(id))
+            .ToList();
+        if (stale.Count == 0)
+        {
+            return;
+        }
+
+        await db.Sessions.Where(s => stale.Contains(s.Id)).ExecuteDeleteAsync(cancellationToken);
+        run.Report.Info($"{stale.Count} session(s) carried over by an earlier import were ended: this import doesn't carry them over.");
     }
 
     private static string? Decode(string? text) => text is null ? null : System.Net.WebUtility.HtmlDecode(text).Trim() is { Length: > 0 } decoded ? decoded : null;
 
     /// <summary>
     /// Refuses an import that would leave nobody able to administer HomePort: at least one enabled, unlocked user in the
-    /// Admin group must remain. A dry run reports it instead, so the admin sees it before applying.
+    /// Admin group must be able to sign in, with a password HomePort can check (a HomePort hash or an imported bcrypt
+    /// hash), an SSO link, or LDAP when LDAP sign-in is on. A dry run reports it instead, so the admin sees it before applying.
     /// </summary>
     private async Task CheckAnAdminRemainsAsync(Run run, bool apply, CancellationToken cancellationToken)
     {
-        if (await db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked, cancellationToken))
+        var ldapJson = await db.Settings.Where(s => s.Name == "ldap").Select(s => s.Json).FirstOrDefaultAsync(cancellationToken);
+        var ldapOn = ldapJson is not null && ParseObject(ldapJson)["enabled"] is JsonValue enabled && enabled.TryGetValue<bool>(out var on) && on;
+        if (await db.Users.AnyAsync(
+                u => u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked &&
+                     (u.PasswordHash != null ||
+                      db.ExternalLogins.Any(l => l.UserId == u.Id && l.Provider != ImportProvenanceProvider) ||
+                      (ldapOn && u.AuthSource == "ldap")),
+                cancellationToken))
         {
             return;
         }
 
-        const string message = "After this import no enabled, unlocked account would be in the Admin group, so nobody could administer HomePort. Unlock or promote an admin in Organizr (or HomePort) first.";
+        const string message = "After this import no account in the Admin group could sign in (enabled, unlocked, and with a password HomePort can check, an SSO link or LDAP), so nobody could administer HomePort. Fix an admin in Organizr (or HomePort) first.";
         if (apply)
         {
             throw new ImportException(message);

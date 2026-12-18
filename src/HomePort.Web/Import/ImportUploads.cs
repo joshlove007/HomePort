@@ -42,23 +42,34 @@ internal sealed class ImportUploads(string dataPath) : IDisposable
 
     public Task SaveConfigAsync(Stream content, CancellationToken cancellationToken = default) => SaveAsync(content, ConfigPath, cancellationToken);
 
-    /// <returns>False when <paramref name="fileName"/> isn't a plain file name (nothing is saved).</returns>
-    public async Task<bool> SaveImageAsync(string fileName, Stream content, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Saves an image under a folder named like the Organizr folder it came from (<c>userTabs</c> or
+    /// <c>userAvatars</c>), which is how the importer tells a tab image from an avatar of the same name. An upload never
+    /// replaces another one.
+    /// </summary>
+    /// <returns>Why it wasn't saved, or null when it was.</returns>
+    public async Task<string?> SaveImageAsync(ImportImageKind kind, string fileName, Stream content, CancellationToken cancellationToken = default)
     {
         var name = Path.GetFileName(fileName);
         if (name.Length == 0 || name != fileName || name is "." or ".." || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
         {
-            return false;
+            return $"{fileName} isn't a plain file name.";
         }
 
-        var path = Path.Combine(PrivateDirectory.Ensure(Path.Combine(Folder, "images")).FullName, name);
-        await SaveAsync(content, path, cancellationToken);
-        if (!_images.Contains(path))
+        var subfolder = kind == ImportImageKind.Avatar ? "userAvatars" : "userTabs";
+        var path = Path.Combine(PrivateDirectory.Ensure(Path.Combine(Folder, "images", subfolder)).FullName, name);
+        try
         {
-            _images.Add(path);
+            await using var target = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            await content.CopyToAsync(target, cancellationToken);
+        }
+        catch (IOException) when (File.Exists(path))
+        {
+            return $"{name} was already uploaded as a {(kind == ImportImageKind.Avatar ? "avatar" : "tab image")}; the first one is kept.";
         }
 
-        return true;
+        _images.Add(path);
+        return null;
     }
 
     public void Delete()
@@ -106,4 +117,14 @@ internal sealed class ImportUploads(string dataPath) : IDisposable
         {
         }
     }
+}
+
+/// <summary>Which Organizr folder an uploaded image comes from.</summary>
+internal enum ImportImageKind
+{
+    /// <summary><c>data/userTabs</c>: uploaded tab images.</summary>
+    TabImage,
+
+    /// <summary><c>plugins/images/userAvatars</c>: synced avatars.</summary>
+    Avatar,
 }

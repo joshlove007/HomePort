@@ -265,6 +265,7 @@ public sealed partial class OrganizrImport
     private async Task ImportUnmappedAsync(Run run, CancellationToken cancellationToken)
     {
         var bag = new JsonObject();
+        var stored = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (key, value) in run.Config.Values)
         {
             if (run.Config.IsUsed(key))
@@ -289,6 +290,7 @@ public sealed partial class OrganizrImport
                 }
 
                 var name = $"{UnmappedSection}.{key}";
+                stored.Add(name);
                 run.Report.Mappings.Add(new(key, $"secret {name}"));
                 await StoreSecretAsync(run, name, nested is null ? Reveal(run, key, secret) : secret, cancellationToken);
                 continue;
@@ -296,6 +298,16 @@ public sealed partial class OrganizrImport
 
             bag[key] = ToJson(value);
             run.Report.UnmappedKeys.Add(key);
+        }
+
+        // An unmapped secret that is now empty or gone from config.php goes from HomePort too.
+        var prefix = UnmappedSection + ".";
+        foreach (var name in await db.Secrets.Where(s => s.Name.StartsWith(prefix)).Select(s => s.Name).ToListAsync(cancellationToken))
+        {
+            if (!stored.Contains(name))
+            {
+                await RemoveSecretAsync(run, name, cancellationToken);
+            }
         }
 
         var row = await db.Settings.FindAsync([UnmappedSection], cancellationToken);

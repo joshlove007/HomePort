@@ -12,7 +12,7 @@ The importer is `src/HomePort.Import`. It is written only from [docs/spec](spec)
 ## Running it
 
 **In the browser:** *Admin > System > Import from Organizr* (`/admin/import`, Admin group only). Upload the database
-(up to 256 MB) and `config.php` (up to 1 MB), and optionally your own images (see [Images](#images)). *Check what
+(up to 256 MB) and `config.php` (up to 1 MB), and optionally your own images, tab images and avatars in separate fields (see [Images](#images)). *Check what
 would be imported* runs a dry run and shows the report; tick the confirmation and *Import* to apply it. The uploads
 live in an owner-only folder `<data folder>/import/upload-*` only while the page is open and are deleted after the import (folders left by
 a closed page are removed an hour later).
@@ -53,8 +53,9 @@ commit, so a failed apply leaves the image folders as they were. The report list
 - the names (never the values) of the secrets stored, and the config keys kept in the unmapped bag.
 
 Only one import runs at a time (an exclusive lock file, `<data folder>/import/.lock`); a second one, from the wizard
-or the command, stops at once with "Another import is running". An import that would leave no enabled, unlocked account
-in the Admin group is refused (a dry run lists it as a warning). The wizard checks again before every upload and run that
+or the command, stops at once with "Another import is running". An import that would leave no Admin who can sign in (an
+enabled, unlocked account in the Admin group with a password HomePort can check, an SSO link, or LDAP when LDAP sign-in
+is on) is refused (a dry run lists it as a warning). The wizard checks again before every upload and run that
 the caller's session is still active and they're still in the Admin group.
 
 If the import fails for any reason, the transaction rolls back and nothing is written. Unexpected errors are shown
@@ -93,10 +94,12 @@ Per-user secrets go to the secret store: a TOTP secret (`auth_service` = `google
 
 Off by default: everyone signs in once after the switch ([auth-and-sso.md §9 item 8](spec/auth-and-sso.md)). With
 the opt-in, each unexpired `tokens` row of a user imported in the same run (not a skipped one, not an account that exists only in
-HomePort) becomes a `Sessions` row whose id is the lowercase hex
-SHA-256 of the Organizr token (`OrganizrImport.ImportedSessionId`), keeping its original created/expiry times, IP and
-user agent. The token itself isn't stored. Whatever accepts an Organizr session cookie hashes the presented token,
-looks the row up, verifies the JWT with `compat.organizrHash`, and must revoke it if the user's group no longer
+HomePort) becomes a `Sessions` row whose id is `organizr:` followed by the Base64Url SHA-256 of the Organizr token
+(`OrganizrImport.ImportedSessionId`; the prefix marks it as imported, HomePort's own ids never contain `:`), keeping its
+original created/expiry times, IP and user agent. The token itself isn't stored. Every import ends the sessions an
+earlier import carried over for its users that it doesn't carry over itself (gone from Organizr, expired, or sessions
+not opted into this time); HomePort's own sessions are never touched. Whatever accepts an Organizr session cookie
+hashes the presented token, looks the row up, verifies the JWT with `compat.organizrHash`, and must revoke it if the user's group no longer
 matches the token's. Don't opt in if the old server may have been compromised.
 
 ### Images
@@ -115,8 +118,10 @@ Icon references (`image` columns of tabs, categories, groups, bookmarks and user
 
 Organizr's bundled image files are never copied. A reference with `.`, `..` or empty path segments is never followed
 (left empty with a warning), and files are only taken from `data/userTabs/` and `plugins/images/userAvatars/` themselves
-(no subfolders). Symbolic links (the file, or any folder between it and the web root) are never followed. Uploads are
-looked up under the web root (command line) or among the images uploaded in the wizard, by file name (case-sensitive,
+(no subfolders). Symbolic links (the file, or any folder between it and the web root) are never followed; the file is
+checked again right before it's opened and copied from that same handle (on Linux the kernel confirms which file the
+handle is). Uploads are looked up under the web root (command line) or among the images uploaded in the wizard (tab
+images and avatars kept apart, an upload never replaces another), by file name (case-sensitive,
 as on Organizr's server). Only image file types are copied (png, jpg, jpeg, gif, webp, svg, ico). `<name>` is the file
 name with anything but ASCII letters, digits, `-` and `_` replaced by `-`; names that would clash without regard to
 case get `-2`, `-3`, ... (`App.png` and `app.png` become `App.png` and `app-2.png`). A file already in HomePort's image
@@ -390,7 +395,7 @@ secrets are skipped).
 | `compat.organizrHash` | `organizrHash` (signs and verifies Organizr-compatible session tokens) |
 | `compat.apiKey` | `organizrAPI` (the global API key scripts and the gate may send) |
 | `users.<id>.totpSecret`, `users.<id>.plexToken` | `users.auth_service`, `users.plex_token` |
-| `unmapped.<key>` | any other secret-looking key (name contains password, token, secret, apikey, api_key, webhook or cookie, has the word key, hash, passwd or pwd, or ends with `API`), and any array with such a key anywhere inside it (stored whole, as JSON) |
+| `unmapped.<key>` | any other secret-looking key (name contains password, token, secret, apikey, api_key, webhook or cookie, has the word key, hash, passwd or pwd, or ends with `API`), and any array with such a key anywhere inside it (stored whole, as JSON). Removed again when the key is empty or gone from `config.php` (unless secrets are skipped) |
 
 ## Unmapped bag
 

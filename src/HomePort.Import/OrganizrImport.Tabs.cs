@@ -128,10 +128,12 @@ public sealed partial class OrganizrImport
 
             if (tab.Type == TabType.Internal)
             {
-                var page = url?.Split('?', '#')[0].TrimStart('/');
+                // The URL the tab actually uses: url, else url_local.
+                var page = (url ?? localUrl)?.Split('?', '#')[0].TrimStart('/');
                 if (page is not null && InternalPages.TryGetValue(page, out var homePortPage))
                 {
                     url = homePortPage;
+                    localUrl = null;
                 }
                 else
                 {

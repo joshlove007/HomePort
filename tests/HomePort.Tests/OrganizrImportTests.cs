@@ -662,7 +662,7 @@ public sealed class OrganizrImportTests
         var dryRun = await RunAsync(factory, organizr, apply: false);
         var error = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: true));
 
-        Assert.Contains(dryRun.Warnings, w => w.Message.StartsWith("Applying would fail: After this import no enabled, unlocked account", StringComparison.Ordinal));
+        Assert.Contains(dryRun.Warnings, w => w.Message.StartsWith("Applying would fail: After this import no account in the Admin group could sign in", StringComparison.Ordinal));
         Assert.Contains("Admin group", error.Message, StringComparison.Ordinal);
         await factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Cancel)));
     }
@@ -711,6 +711,103 @@ public sealed class OrganizrImportTests
         Assert.Equal("images/tabs/same.png", images.Map("data/userTabs/same.png", "tab 'A'"));
         Assert.Equal("images/avatars/same.png", images.Map("plugins/images/userAvatars/same.png", "user 'B'"));
         Assert.Equal(2, images.PendingCopies);
+    }
+
+    [Theory]
+    [InlineData("NULL")]
+    [InlineData("'not-a-hash-homeport-can-check'")]
+    public async Task An_admin_without_a_usable_password_doesnt_count(string password)
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.Execute($"UPDATE users SET password = {password} WHERE id = 1");
+
+        var error = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: true));
+
+        Assert.Contains("no account in the Admin group could sign in", error.Message, StringComparison.Ordinal);
+        await factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Sessions_an_earlier_import_carried_over_end_when_the_source_no_longer_has_them()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true, new ImportOptions { IncludeSessions = true });
+        await factory.UpdateAsync(async db =>
+        {
+            db.Sessions.Add(new Session { Id = "native-session", UserId = 2, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
+            await db.SaveChangesAsync(Cancel);
+        });
+        organizr.Execute("DELETE FROM tokens WHERE id = 1");
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { IncludeSessions = true });
+
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("1 session(s) carried over by an earlier import were ended", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db => Assert.Equal(["native-session"], await db.Sessions.Select(s => s.Id).ToListAsync(Cancel)));
+        Assert.StartsWith(OrganizrImport.ImportedSessionPrefix, OrganizrImport.ImportedSessionId(OrganizrFixture.ImportedToken), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Unmapped_secrets_that_are_emptied_or_removed_go_from_homeport_too()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        Assert.NotNull(await SecretAsync(factory, "unmapped.sonarrToken"));
+        organizr.EditConfig("'sonarrToken' => 'fake-sonarr-token'", "'sonarrToken' => ''");
+        organizr.EditConfig("'myPlugin' =>", "'myPluginGone' => 'x', 'notUsed' =>");
+
+        await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
+        Assert.NotNull(await SecretAsync(factory, "unmapped.sonarrToken"));
+
+        await RunAsync(factory, organizr, apply: true);
+        Assert.Null(await SecretAsync(factory, "unmapped.sonarrToken"));
+        Assert.Null(await SecretAsync(factory, "unmapped.myPlugin"));
+    }
+
+    [Fact]
+    public async Task An_internal_tab_with_only_a_local_url_is_mapped_too()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.Execute("INSERT INTO tabs (id, \"order\", category_id, name, url, url_local, enabled, group_id, type) VALUES (6, 6, 0, 'Local home', '', 'api/v2/page/homepage', 1, 4, 0)");
+
+        await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db =>
+        {
+            var tab = await db.Tabs.SingleAsync(t => t.Id == 6, Cancel);
+            Assert.Equal(("/homepage", (string?)null, true), (tab.Url, tab.LocalUrl, tab.Enabled));
+        });
+    }
+
+    [Fact]
+    public void An_image_swapped_for_a_link_after_mapping_isnt_copied()
+    {
+        using var organizr = new OrganizrFixture();
+        using var data = new TempDirectory();
+        var report = new ImportReport();
+        var images = new ImageMapper(data.Path, organizr.WebRoot, [], report);
+        Assert.Equal("images/tabs/myapp.png", images.Map("data/userTabs/myapp.png", "tab 'Swapped'"));
+
+        var file = Path.Combine(organizr.WebRoot, "data", "userTabs", "myapp.png");
+        File.Delete(file);
+        try
+        {
+            File.CreateSymbolicLink(file, organizr.ConfigPath);
+        }
+        catch (Exception exception) when (exception is UnauthorizedAccessException or IOException)
+        {
+            Assert.Skip("Creating symbolic links isn't permitted here: " + exception.Message);
+        }
+
+        var staging = Directory.CreateDirectory(Path.Combine(data.Path, "staging")).FullName;
+        images.Stage(staging);
+        images.MoveStagedIntoPlace();
+
+        Assert.False(Directory.Exists(Path.Combine(data.Path, "images")));
+        Assert.Contains(report.Warnings, w => w.Message.Contains("became a symbolic link", StringComparison.Ordinal));
     }
 
     private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)

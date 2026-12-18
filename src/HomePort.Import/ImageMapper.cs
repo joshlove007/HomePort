@@ -22,13 +22,8 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
         ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico",
     };
 
-    // Case-sensitive like Organizr's own file system: App.png and app.png are different files.
-    private readonly Dictionary<string, string> _uploads = uploadedFiles
-        .GroupBy(file => Path.GetFileName(file), StringComparer.Ordinal)
-        .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
-
-    // Target path -> source path. Compared without case: the data folder may be on a case-insensitive file system.
-    private readonly Dictionary<string, string> _copies = new(StringComparer.OrdinalIgnoreCase);
+    // Target path -> source. Compared without case: the data folder may be on a case-insensitive file system.
+    private readonly Dictionary<string, ImageSource> _copies = new(StringComparer.OrdinalIgnoreCase);
 
     // (Source path, HomePort folder) -> HomePort reference, so a file used by several rows is copied once per folder.
     private readonly Dictionary<(string Source, string Folder), string> _references = [];
@@ -139,8 +134,19 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
             var staged = Path.Combine(stagingFolder, Path.GetRelativePath(dataPath, target));
             try
             {
+                using var input = OpenWithoutLinks(source);
+                if (input is null)
+                {
+                    report.Warn($"Image {Path.GetFileName(source.Path)} became a symbolic link (or moved into a linked folder) after it was checked, so it isn't copied.");
+                    continue;
+                }
+
                 Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
-                File.Copy(source, staged, overwrite: false);
+                using (var output = new FileStream(staged, FileMode.CreateNew, FileAccess.Write))
+                {
+                    input.CopyTo(output);
+                }
+
                 _staged[staged] = target;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -184,7 +190,7 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
             return null;
         }
 
-        if (_references.TryGetValue((source, folder), out var reference))
+        if (_references.TryGetValue((source.Path, folder), out var reference))
         {
             return reference;
         }
@@ -195,7 +201,7 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
         var onDisk = FilesIn(folder);
         var target = TargetName(fileName, name =>
             _copies.ContainsKey(Path.Combine(dataPath, folder, name)) ||
-            (onDisk.TryGetValue(name, out var existing) && !(Path.GetFileName(existing) == name && SameContent(existing, source))));
+            (onDisk.TryGetValue(name, out var existing) && !(Path.GetFileName(existing) == name && SameContent(existing, source.Path))));
         var wanted = TargetName(fileName, _ => false);
         if (target != wanted && onDisk.ContainsKey(wanted))
         {
@@ -207,7 +213,7 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
             _copies[Path.Combine(dataPath, folder, target)] = source;
         }
 
-        return _references[(source, folder)] = $"{folder}/{target}";
+        return _references[(source.Path, folder)] = $"{folder}/{target}";
     }
 
     /// <summary>The files already in one of HomePort's image folders, by name without case.</summary>
@@ -249,9 +255,9 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
     /// <summary>
     /// The file in the web root's <paramref name="sourceFolder"/> (and nowhere else), or else the upload of that name.
     /// Symbolic links (on the file or any folder below the web root) are refused: one could point at config.php or
-    /// anything else the importer can read.
+    /// anything else the importer can read. <see cref="Stage"/> checks again when it opens the file.
     /// </summary>
-    private string? FindSource(string sourceFolder, string fileName, string owner)
+    private ImageSource? FindSource(string sourceFolder, string fileName, string owner)
     {
         if (webRoot is not null)
         {
@@ -266,18 +272,11 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
                     return null;
                 }
 
-                return candidate;
+                return new ImageSource(candidate, root);
             }
         }
 
-        var upload = _uploads.GetValueOrDefault(fileName);
-        if (upload is null)
-        {
-            // Uploads from a case-insensitive file system may have changed case; only an unambiguous match counts.
-            var matches = _uploads.Where(u => string.Equals(u.Key, fileName, StringComparison.OrdinalIgnoreCase)).ToList();
-            upload = matches.Count == 1 ? matches[0].Value : null;
-        }
-
+        var upload = FindUpload(sourceFolder, fileName);
         if (upload is not null && HasLink(upload, Path.GetDirectoryName(upload)!))
         {
             report.Warn($"{owner}: image file {fileName} is a symbolic link, so it isn't copied.");
@@ -287,9 +286,38 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
         if (upload is null)
         {
             report.Warn($"{owner}: image file {fileName} wasn't found (point the importer at Organizr's web root or upload it), left empty.");
+            return null;
         }
 
-        return upload;
+        return new ImageSource(upload, Path.GetDirectoryName(upload)!);
+    }
+
+    /// <summary>
+    /// An uploaded file for <paramref name="sourceFolder"/>: one in a folder named like it (<c>userTabs</c>,
+    /// <c>userAvatars</c>, as the wizard stores them) first, else one in any other folder. Names match exactly
+    /// (Organizr's file system is case-sensitive), or without case when that's unambiguous.
+    /// </summary>
+    private string? FindUpload(string sourceFolder, string fileName)
+    {
+        var kind = sourceFolder[(sourceFolder.LastIndexOf('/') + 1)..];
+        var ofThisKind = uploadedFiles.Where(file => FolderName(file).Equals(kind, StringComparison.OrdinalIgnoreCase)).ToList();
+        var generic = uploadedFiles.Where(file => FolderName(file) is not { } name ||
+            !(name.Equals(Path.GetFileName(UserTabsSource), StringComparison.OrdinalIgnoreCase) || name.Equals(Path.GetFileName(UserAvatarsSource), StringComparison.OrdinalIgnoreCase)));
+        return Match(ofThisKind, fileName) ?? Match(generic, fileName);
+
+        static string FolderName(string file) => Path.GetFileName(Path.GetDirectoryName(file)) ?? string.Empty;
+
+        static string? Match(IEnumerable<string> files, string fileName)
+        {
+            var list = files.ToList();
+            if (list.FirstOrDefault(file => Path.GetFileName(file) == fileName) is { } exact)
+            {
+                return exact;
+            }
+
+            var loose = list.Where(file => string.Equals(Path.GetFileName(file), fileName, StringComparison.OrdinalIgnoreCase)).ToList();
+            return loose.Count == 1 ? loose[0] : null;
+        }
     }
 
     /// <summary>Whether <paramref name="path"/> or any folder between it and <paramref name="root"/> is a link or other reparse point.</summary>
@@ -305,6 +333,53 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Opens a source image for copying, or null when it's (now) reached through a link. The path is checked right
+    /// before opening, which catches a link swapped in after <see cref="Map"/>. A swap in the tiny gap between that
+    /// check and the open is caught afterwards: on Linux (where HomePort runs in production) the kernel says which
+    /// file the handle really is, through <c>/proc/self/fd</c>, and it must be the expected one; elsewhere the path
+    /// check is simply repeated. The copy is read from this handle, so what was checked is what gets copied.
+    /// </summary>
+    internal static FileStream? OpenWithoutLinks(ImageSource source)
+    {
+        if (HasLink(source.Path, source.Root))
+        {
+            return null;
+        }
+
+        var stream = new FileStream(source.Path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var safe = OperatingSystem.IsLinux()
+            ? string.Equals(OpenedPath(stream), Path.Join(RealPath(source.Root), Path.GetRelativePath(source.Root, source.Path)), StringComparison.Ordinal)
+            : !HasLink(source.Path, source.Root);
+        if (safe)
+        {
+            return stream;
+        }
+
+        stream.Dispose();
+        return null;
+    }
+
+    private static string? OpenedPath(FileStream stream) =>
+        new FileInfo($"/proc/self/fd/{stream.SafeFileHandle.DangerousGetHandle()}").LinkTarget;
+
+    /// <summary>The path with every symbolic link in it resolved, like <c>realpath</c>.</summary>
+    private static string RealPath(string path, int depth = 0)
+    {
+        var full = Path.GetFullPath(path);
+        var real = Path.GetPathRoot(full)!;
+        foreach (var part in full[real.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            real = Path.Combine(real, part);
+            if (depth < 40 && new FileInfo(real).LinkTarget is { } target)
+            {
+                real = RealPath(Path.IsPathRooted(target) ? target : Path.Combine(Path.GetDirectoryName(real)!, target), depth + 1);
+            }
+        }
+
+        return real;
     }
 
     internal static bool IsSafeFileName(string fileName) =>
@@ -324,3 +399,6 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
         return name.Length > 0 && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.') ? name : null;
     }
 }
+
+/// <summary>A file to copy, and the folder below which no symbolic link is allowed (the web root, or the upload folder).</summary>
+internal sealed record ImageSource(string Path, string Root);
