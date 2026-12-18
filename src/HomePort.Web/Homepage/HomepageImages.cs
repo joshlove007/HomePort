@@ -71,11 +71,11 @@ internal static partial class HomepageImages
         var request = new HomepageImageRequest(query["img"].ToString(), Snap(height), Snap(width), imageType);
         var path = CachePath(options, widget.Type, request);
         var now = time.GetUtcNow().UtcDateTime;
-        if (IsFromAnotherSite(http))
+        if (!MayCallUpstream(http, options))
         {
             // <img> tags can't send a custom header, so this route can't require one like the data route. Instead a
-            // request another site's page triggers (with the visitor's cookie) only gets what's already cached: it
-            // never makes HomePort call the app, and can't force a refresh.
+            // request another site's page may have triggered (with the visitor's cookie) only gets what's already
+            // cached: it never makes HomePort call the app, and can't force a refresh.
             return await ReadCachedAsync(path, http.RequestAborted) is { } cachedOnly ? ImageResult(http, cachedOnly) : PlaceholderResult();
         }
 
@@ -121,11 +121,36 @@ internal static partial class HomepageImages
     }
 
     /// <summary>
-    /// True when the browser says a page on another site (or a sibling subdomain) made the request. Browsers set
-    /// <c>Sec-Fetch-Site</c> themselves; requests without it (scripts, older browsers) are treated as first-party.
+    /// True when the request is known to come from HomePort's own pages (or the address bar), so it may make HomePort
+    /// ask the app for the image. Browsers set <c>Sec-Fetch-Site</c> themselves: <c>same-origin</c> and <c>none</c> pass,
+    /// anything else (another site, a sibling subdomain, a value it doesn't know) doesn't. Without that header (older
+    /// browsers, scripts) the request has to show it's first-party with an <c>Origin</c> or <c>Referer</c> on HomePort's
+    /// own origin or <see cref="HomePortOptions.PublicUrl"/>; scripts that send neither still get cached images.
     /// </summary>
-    internal static bool IsFromAnotherSite(HttpContext http) =>
-        http.Request.Headers["Sec-Fetch-Site"].ToString() is "cross-site" or "same-site";
+    internal static bool MayCallUpstream(HttpContext http, HomePortOptions options) =>
+        http.Request.Headers["Sec-Fetch-Site"].ToString() switch
+        {
+            "same-origin" or "none" => true,
+            "" => IsFirstPartyPage(http.Request, options),
+            _ => false,
+        };
+
+    private static bool IsFirstPartyPage(HttpRequest request, HomePortOptions options)
+    {
+        var page = request.Headers.Origin.ToString() is { Length: > 0 } origin ? origin : request.Headers.Referer.ToString();
+        if (!Uri.TryCreate(page, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+        {
+            return false;
+        }
+
+        var own = request.Host.HasValue && Uri.TryCreate($"{request.Scheme}://{request.Host}", UriKind.Absolute, out var requestOrigin) && SameOrigin(uri, requestOrigin);
+        return own || (Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var publicUrl) && SameOrigin(uri, publicUrl));
+    }
+
+    private static bool SameOrigin(Uri a, Uri b) =>
+        string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(a.IdnHost, b.IdnHost, StringComparison.OrdinalIgnoreCase) &&
+        a.Port == b.Port;
 
     internal static string CacheFolder(HomePortOptions options) => Path.Combine(options.ResolvedDataPath, "cache", "images");
 

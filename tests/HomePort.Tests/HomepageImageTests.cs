@@ -82,7 +82,9 @@ public sealed class HomepageImageTests : IDisposable
         await SetUpAsync(groupId: GroupLevels.Guest);
         using var guest = _factory.AnonymousClient();
 
-        using var response = await guest.GetAsync(ImageUri("own-header"), Cancel);
+        using var request = new HttpRequestMessage(HttpMethod.Get, ImageUri("own-header"));
+        request.Headers.Add("Sec-Fetch-Site", "same-origin");
+        using var response = await guest.SendAsync(request, Cancel);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(response.Headers.CacheControl is { Private: true, NoCache: true, NoStore: false }, response.Headers.CacheControl?.ToString());
@@ -144,6 +146,67 @@ public sealed class HomepageImageTests : IDisposable
         // The page's own requests still refresh.
         await GetImageAsync(guest, ImageUri(img, key: "k$force"));
         Assert.Equal(2, TestArtWidget.Calls[img]);
+    }
+
+    [Theory]
+    [InlineData(null, null, null, false)]
+    [InlineData(null, "Origin", "https://elsewhere.example", false)]
+    [InlineData(null, "Referer", "https://elsewhere.example/page", false)]
+    [InlineData(null, "Referer", "http://localhost.evil.example/", false)]
+    [InlineData(null, "Origin", "null", false)]
+    [InlineData(null, "Referer", "http://localhost/", true)]
+    [InlineData(null, "Origin", "http://localhost", true)]
+    [InlineData(null, "Referer", "https://portal.example.com/tab/Home", true)]
+    [InlineData(null, "Referer", "https://portal.example.com:8443/", false)]
+    [InlineData("none", null, null, true)]
+    [InlineData("same-origin", null, null, true)]
+    [InlineData("cross-site", "Referer", "http://localhost/", false)]
+    [InlineData("something-new", null, null, false)]
+    public async Task Only_first_party_requests_make_the_proxy_call_the_app(string? fetchSite, string? header, string? value, bool callsApp)
+    {
+        using var factory = new HomePortFactory
+        {
+            Settings = [("HomePort:PublicUrl", "https://portal.example.com")],
+            TestServices = services => services.AddSingleton(TestArtWidget.Catalog()),
+        };
+        await factory.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "test-art", Enabled = true, RequiredGroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync();
+            await new SettingsStore(db, TimeProvider.System).SaveAsync("homepage.test-art", new TestArtWidget.Settings { Url = "http://art.test" }, Cancel);
+        });
+        using var guest = factory.AnonymousClient();
+        var img = $"first-party-{Guid.NewGuid():N}";
+        using var request = new HttpRequestMessage(HttpMethod.Get, ImageUri(img));
+        if (fetchSite is not null)
+        {
+            request.Headers.Add("Sec-Fetch-Site", fetchSite);
+        }
+
+        if (header is not null)
+        {
+            request.Headers.TryAddWithoutValidation(header, value);
+        }
+
+        using var response = await guest.SendAsync(request, Cancel);
+        var bytes = await response.Content.ReadAsByteArrayAsync(Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(callsApp, TestArtWidget.Calls.ContainsKey(img));
+        Assert.Equal(callsApp, !bytes.SequenceEqual(HomepageImages.Placeholder));
+    }
+
+    [Fact]
+    public async Task Clients_without_browser_headers_still_get_cached_images()
+    {
+        await SetUpAsync(groupId: GroupLevels.Guest);
+        using var guest = _factory.AnonymousClient();
+        var cached = await GetImageAsync(guest, ImageUri("script-reader"));
+
+        using var response = await guest.GetAsync(ImageUri("script-reader", key: "k$force"), Cancel);
+
+        Assert.Equal(cached, await response.Content.ReadAsByteArrayAsync(Cancel));
+        Assert.Equal(1, TestArtWidget.Calls["script-reader"]);
     }
 
     private static async Task<byte[]> GetFromAnotherSiteAsync(HttpClient client, Uri uri, string fetchSite)
@@ -250,9 +313,12 @@ public sealed class HomepageImageTests : IDisposable
 
     private HomePortOptions Options() => _factory.Services.GetRequiredService<HomePortOptions>();
 
+    /// <summary>Asks for an image as HomePort's own page would (a browser that sends <c>Sec-Fetch-Site</c>).</summary>
     private static async Task<byte[]> GetImageAsync(HttpClient client, Uri uri)
     {
-        using var response = await client.GetAsync(uri, Cancel);
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.Add("Sec-Fetch-Site", "same-origin");
+        using var response = await client.SendAsync(request, Cancel);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("image/jpeg", response.Content.Headers.ContentType?.MediaType);
         Assert.True(response.Headers.CacheControl is { Private: true, NoCache: true, MaxAge: null });
