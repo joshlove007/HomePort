@@ -147,18 +147,26 @@ internal static class TabsCompatEndpoints
             return OrganizrResponse.Error("data is empty or not in array", StatusCodes.Status422UnprocessableEntity);
         }
 
-        foreach (var (id, position) in order.Items)
-        {
-            await db.Tabs.Where(t => t.Id == id).ExecuteUpdateAsync(s => s.SetProperty(t => t.Order, position), cancellationToken);
-        }
-
-        AdminAudit.Add(db, CurrentUser.From(http), time, "tab.reorder", $"{order.Items.Count} tab(s)");
-        await db.SaveChangesAsync(cancellationToken);
+        // The valid elements before a malformed one still apply (the spec), together with their audit entry.
+        await ApplyOrderAsync(db, order.Items, CurrentUser.From(http), time, cancellationToken);
         return order.Malformed
             ? OrganizrResponse.Error("data is malformed", StatusCodes.Status422UnprocessableEntity)
             : OrganizrResponse.Success(message: "Tab Order updated");
     }
 
+    /// <summary>Sets the orders and records the change in one transaction: all of it is saved, or none.</summary>
+    internal static async Task ApplyOrderAsync(HomePortDb db, IReadOnlyList<(int Id, int Order)> items, CurrentUser caller, TimeProvider time, CancellationToken cancellationToken) =>
+        await AdminWrite.RunAsync(db, async () =>
+        {
+            foreach (var (id, position) in items)
+            {
+                await db.Tabs.Where(t => t.Id == id).ExecuteUpdateAsync(s => s.SetProperty(t => t.Order, position), cancellationToken);
+            }
+
+            AdminAudit.Add(db, caller, time, "tab.reorder", $"{items.Count} tab(s)");
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
     private static async Task<IResult> DeleteAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
     {
         var cancellationToken = http.RequestAborted;

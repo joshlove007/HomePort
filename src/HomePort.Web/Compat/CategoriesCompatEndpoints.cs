@@ -96,19 +96,27 @@ internal static class CategoriesCompatEndpoints
             return OrganizrResponse.Error("data is empty or not in array", StatusCodes.Status422UnprocessableEntity);
         }
 
-        foreach (var (id, position) in order.Items)
-        {
-            await db.Categories.Where(c => c.Id == id).ExecuteUpdateAsync(s => s.SetProperty(c => c.Order, position), cancellationToken);
-        }
-
-        AdminAudit.Add(db, CurrentUser.From(http), time, "category.reorder", $"{order.Items.Count} category(ies)");
-        await db.SaveChangesAsync(cancellationToken);
+        // The valid elements before a malformed one still apply (the spec), together with their audit entry.
+        await ApplyOrderAsync(db, order.Items, CurrentUser.From(http), time, cancellationToken);
         return order.Malformed
             ? OrganizrResponse.Error("data is malformed", StatusCodes.Status422UnprocessableEntity)
             : OrganizrResponse.Success(message: "Category Order updated");
     }
 
     /// <summary>Tabs in the deleted category are left alone; the portal shows them as Unsorted.</summary>
+    /// <summary>Sets the orders and records the change in one transaction: all of it is saved, or none.</summary>
+    internal static async Task ApplyOrderAsync(HomePortDb db, IReadOnlyList<(int Id, int Order)> items, CurrentUser caller, TimeProvider time, CancellationToken cancellationToken) =>
+        await AdminWrite.RunAsync(db, async () =>
+        {
+            foreach (var (id, position) in items)
+            {
+                await db.Categories.Where(c => c.Id == id).ExecuteUpdateAsync(s => s.SetProperty(c => c.Order, position), cancellationToken);
+            }
+
+            AdminAudit.Add(db, caller, time, "category.reorder", $"{items.Count} category(ies)");
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
     private static async Task<IResult> DeleteAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
     {
         var cancellationToken = http.RequestAborted;

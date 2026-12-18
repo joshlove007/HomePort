@@ -280,4 +280,50 @@ public sealed class TabsCompatTests : IClassFixture<HomePortFactory>
         (await DeleteAsync(client, $"/api/v2/categories/{created.Id}")).AssertSuccess(null, HttpStatusCode.NoContent);
         (await DeleteAsync(client, $"/api/v2/categories/{created.Id}")).AssertError(HttpStatusCode.NotFound, "id not found");
     }
+
+    [Fact]
+    public async Task Names_are_stored_as_typed_and_escaped_only_in_compat_output()
+    {
+        using var client = await CoAdminAsync();
+        var ct = TestContext.Current.CancellationToken;
+
+        (await PostAsync(client, "/api/v2/tabs", new { name = "Media & TV", url = "https://media.example.test", image = "i", enabled = 1 })).AssertSuccess("Tab added");
+        (await PostAsync(client, "/api/v2/tabs", new { name = "Media &amp; TV", url = "https://escaped.example.test", image = "i", enabled = 1 })).AssertSuccess("Tab added");
+
+        var stored = await _factory.QueryAsync(db => db.Tabs.Where(t => t.Name.StartsWith("Media &")).ToDictionaryAsync(t => t.Name, t => t.Id));
+        Assert.Equal(["Media & TV", "Media &amp; TV"], stored.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal("Media &amp; TV", (await GetAsync(client, $"/api/v2/tabs/{stored["Media & TV"]}")).Data.GetProperty("name").GetString());
+        Assert.Equal("Media &amp;amp; TV", (await GetAsync(client, $"/api/v2/tabs/{stored["Media &amp; TV"]}")).Data.GetProperty("name").GetString());
+
+        var plain = await client.GetStringAsync(new Uri("/tab/" + Uri.EscapeDataString("Media & TV"), UriKind.Relative), ct);
+        var literal = await client.GetStringAsync(new Uri("/tab/" + Uri.EscapeDataString("Media &amp; TV"), UriKind.Relative), ct);
+        Assert.Contains("data-hp-initial=\"Media &amp; TV\"", plain, StringComparison.Ordinal);
+        Assert.Contains("src=\"https://media.example.test\"", plain, StringComparison.Ordinal);
+        Assert.Contains("data-hp-initial=\"Media &amp;amp; TV\"", literal, StringComparison.Ordinal);
+        Assert.Contains("src=\"https://escaped.example.test\"", literal, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_reorder_that_fails_saves_neither_orders_nor_audit()
+    {
+        using var factory = new HomePortFactory();
+        var tab = new Tab { Name = "Reorder Me", Url = "https://x.test", Order = 1 };
+        await factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync();
+        });
+        var ct = TestContext.Current.CancellationToken;
+
+        await factory.UpdateAsync(async db =>
+        {
+            // A duplicate name makes the save inside the reorder fail after the order update ran.
+            db.Tabs.Add(new Tab { Name = tab.Name, Url = "https://y.test" });
+            await Assert.ThrowsAsync<DbUpdateException>(() => Web.Compat.TabsCompatEndpoints.ApplyOrderAsync(
+                db, [(tab.Id, 9)], new Web.Auth.CurrentUser(null, "test", GroupLevels.Admin, null), TimeProvider.System, ct));
+        });
+
+        Assert.Equal(1, await factory.QueryAsync(db => db.Tabs.Where(t => t.Id == tab.Id).Select(t => t.Order).SingleAsync()));
+        Assert.Empty(await factory.AuditAsync("tab.reorder"));
+    }
 }

@@ -1,4 +1,3 @@
-using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using Microsoft.EntityFrameworkCore;
@@ -141,7 +140,7 @@ internal sealed class PortalMenu
         var knownIds = sorted.Select(c => c.CategoryId).ToHashSet();
         var menuCategories = sorted
             .Select(c => new MenuCategory(
-                WebUtility.HtmlDecode(c.Name),
+                c.Name,
                 TabIcons.Resolve(c.Image),
                 [.. visible.Where(tab => tab.Tab.CategoryId == c.CategoryId)]))
             .Where(c => c.Tabs.Count > 0)
@@ -174,8 +173,8 @@ internal sealed class PortalMenu
             }
         }
 
-        // Organizr stores names HTML-escaped; Razor escapes again when rendering.
-        return new MenuTab(tab, WebUtility.HtmlDecode(tab.Name), kind, url, TabIcons.Resolve(tab.Image));
+        // Names are stored as typed (the importer decodes Organizr's escaped ones); Razor escapes them when rendering.
+        return new MenuTab(tab, tab.Name, kind, url, TabIcons.Resolve(tab.Image));
     }
 
     // Internal pages are recognised by their Organizr URL (api/v2/page/homepage, api/v2/page/settings,
