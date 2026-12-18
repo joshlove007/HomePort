@@ -126,6 +126,7 @@ Cases opt into these:
 | `status-host-details` | api/misc.md | HomePort may leave out `php`, `php_user`, `userConfigPath`. |
 | `csrf-instead-of-form-key` | api/index.md FK column, §E #30 | HomePort may answer 401 or 403; the body isn't compared then (even when Organizr also answers 401), cookies still are. |
 | `masked-config-secrets` | api/settings.md, §E #43 | HomePort returns `***Secure***` instead of ciphertext. |
+| `no-forward-auth-cookies` | compatibility.md §A.10, §E #23 | Forward auth sets no cookies, so it doesn't delete a stale `organizr_token_<uuid>`; the case asserts HomePort sends none. |
 
 Add a divergence to `KnownDivergences` (with its spec section) rather than relaxing a single case.
 
@@ -151,8 +152,9 @@ Placeholders, skipped with the reason in the code:
 `HOMEPORT_PARITY_CANDIDATE=upstream` puts the upstream container where HomePort normally goes and runs every case
 against the fork. It checks the harness and the cases' expectations against Organizr itself, without HomePort. Expected
 failures: #6 and #7 (over plain HTTP Organizr's session cookie isn't HttpOnly; HomePort's always is, §9.10), #25 and
-#26 (the fork adds `githubRepo`, `installType` and `oidcSecretExpiry` to `settings.misc`) and #43 (upstream returns
-ciphertext, the case expects HomePort's mask).
+#26 (the fork adds `githubRepo`, `installType` and `oidcSecretExpiry` to `settings.misc`), #43 (upstream returns
+ciphertext, the case expects HomePort's mask) and #23 (Organizr deletes a stale session cookie on the forward-auth
+answer; HomePort sets no cookies there).
 
 ## Observed while building the harness
 
