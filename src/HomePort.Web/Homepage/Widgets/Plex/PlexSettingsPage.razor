@@ -1,0 +1,314 @@
+@page "/admin/homepage/plex"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Plex", Icon = Icons.Material.Filled.Movie, Group = "Homepage", Order = 20)]
+@inherits AdminPage
+@using HomePort.Integrations.Plex
+@using HomePort.Web.Admin
+@using Microsoft.EntityFrameworkCore
+@inject IServiceScopeFactory ScopeFactory
+
+<PageTitle>Plex · Homepage · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Plex</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    Now playing, recently added and playlists from your Plex Media Server. Switch the card on and choose who sees it on
+    <MudLink Href="/admin/homepage">Homepage widgets</MudLink>; each block below has its own switch and group as well.
+</MudText>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudStack Spacing="4">
+        <MudCard Outlined="true">
+            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Server</MudText></MudCardHeader>
+            <MudCardContent>
+                @if (!_isAdmin)
+                {
+                    <MudAlert Severity="Severity.Info" Class="mb-3">Only admins can change the server, its token and certificate options, the Plex tab and whose names are shown.</MudAlert>
+                }
+                <MudGrid>
+                    <MudItem xs="12" md="6">
+                        <MudTextField T="string" Label="Plex URL" @bind-Value="_form.Url" Disabled="!_isAdmin" HelperText="For example http://plex.lan:32400" />
+                    </MudItem>
+                    <MudItem xs="12" md="6">
+                        <MudTextField T="string" Label="Plex token" @bind-Value="_token" InputType="InputType.Password" Disabled="!_isAdmin"
+                                      HelperText="Stored encrypted and never shown again. Leave as it is to keep it." />
+                    </MudItem>
+                    <MudItem xs="12" md="6">
+                        <MudTextField T="string" Label="Server machine ID" @bind-Value="_machineId" Disabled="!_isAdmin"
+                                      HelperText="Plex web links name the server by it. Test the connection to fill it in." />
+                    </MudItem>
+                    <MudItem xs="12" md="6" Class="d-flex align-center gap-2 flex-wrap">
+                        <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin">Test and fetch machine ID</MudButton>
+                    </MudItem>
+                    <MudItem xs="12">
+                        <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Primary" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+                        <MudSwitch T="bool" @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
+                                   Label="Check the certificate against the custom CA (uploaded on Homepage widgets)" />
+                    </MudItem>
+                    <MudItem xs="12" md="6">
+                        <MudTextField T="string" Label="Plex tab URL (optional)" @bind-Value="_form.TabUrl" Disabled="!_isAdmin"
+                                      HelperText="Links open Plex web here instead of app.plex.tv, for example https://plex.example.com" />
+                    </MudItem>
+                    <MudItem xs="12" md="6">
+                        <MudTextField T="string" Label="Plex tab name (optional)" @bind-Value="_form.TabName" Disabled="!_isAdmin" />
+                    </MudItem>
+                </MudGrid>
+            </MudCardContent>
+        </MudCard>
+
+        <MudCard Outlined="true">
+            <MudCardHeader>
+                <CardHeaderContent><MudText Typo="Typo.h6" HtmlTag="h2">Blocks</MudText></CardHeaderContent>
+                <CardHeaderActions>
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Refresh" OnClick="LoadSectionsAsync" Disabled="_busy">Load libraries</MudButton>
+                </CardHeaderActions>
+            </MudCardHeader>
+            <MudCardContent>
+                <MudGrid>
+                    <MudItem xs="12" md="4">
+                        <MudSwitch T="bool" @bind-Value="_form.Streams" Color="Color.Primary" Label="Now playing" />
+                    </MudItem>
+                    <MudItem xs="12" md="4">
+                        <MudSelect T="int" Label="Who sees now playing" @bind-Value="_form.StreamsGroupId" Dense="true">
+                            @foreach (var (id, name) in GroupChoices())
+                            {
+                                <MudSelectItem T="int" Value="id">@name</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" md="4">
+                        <MudNumericField T="int" Label="Refresh now playing (seconds, 0 = once)" @bind-Value="_streamRefreshSeconds" Min="0" Max="86400" />
+                    </MudItem>
+                    <MudItem xs="12">
+                        @ExclusionPicker("Hide sessions from these libraries", _streamsExcluded, values => _streamsExcluded = values)
+                    </MudItem>
+
+                    <MudItem xs="12" md="4">
+                        <MudSwitch T="bool" @bind-Value="_form.Recent" Color="Color.Primary" Label="Recently added" />
+                    </MudItem>
+                    <MudItem xs="12" md="4">
+                        <MudSelect T="int" Label="Who sees recently added" @bind-Value="_form.RecentGroupId" Dense="true">
+                            @foreach (var (id, name) in GroupChoices())
+                            {
+                                <MudSelectItem T="int" Value="id">@name</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" md="2">
+                        <MudNumericField T="int" Label="Refresh (seconds, 0 = once)" @bind-Value="_recentRefreshSeconds" Min="0" Max="86400" />
+                    </MudItem>
+                    <MudItem xs="12" md="2">
+                        <MudNumericField T="int" Label="Items per type" @bind-Value="_form.RecentLimit" Min="1" Max="PlexSource.MaxRecentPerType" />
+                    </MudItem>
+                    <MudItem xs="12">
+                        @ExclusionPicker("Hide these libraries from recently added", _recentExcluded, values => _recentExcluded = values)
+                    </MudItem>
+
+                    <MudItem xs="12" md="4">
+                        <MudSwitch T="bool" @bind-Value="_form.Playlist" Color="Color.Primary" Label="Playlists" />
+                    </MudItem>
+                    <MudItem xs="12" md="4">
+                        <MudSelect T="int" Label="Who sees playlists" @bind-Value="_form.PlaylistGroupId" Dense="true">
+                            @foreach (var (id, name) in GroupChoices())
+                            {
+                                <MudSelectItem T="int" Value="id">@name</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" md="4">
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary">Video playlists only; ones with "private" in the title are left out.</MudText>
+                    </MudItem>
+
+                    <MudItem xs="12" md="4">
+                        <MudSelect T="int" Label="Artwork resolution" @bind-Value="_form.CacheImageSize" Dense="true">
+                            <MudSelectItem T="int" Value="1">Standard</MudSelectItem>
+                            <MudSelectItem T="int" Value="2">High (2x)</MudSelectItem>
+                            <MudSelectItem T="int" Value="3">Highest (3x)</MudSelectItem>
+                        </MudSelect>
+                    </MudItem>
+                </MudGrid>
+            </MudCardContent>
+        </MudCard>
+
+        <MudCard Outlined="true">
+            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Who is watching</MudText></MudCardHeader>
+            <MudCardContent>
+                <MudText Class="mud-text-secondary mb-2">Off by default: nobody sees other people's names or addresses on now playing.</MudText>
+                <MudGrid>
+                    <MudItem xs="12" md="6">
+                        <MudSwitch T="bool" @bind-Value="_form.ShowStreamNames" Color="Color.Primary" Disabled="!_isAdmin" Label="Show user names and player addresses" />
+                    </MudItem>
+                    <MudItem xs="12" md="6">
+                        <MudSelect T="int" Label="To" @bind-Value="_form.ShowStreamNamesGroupId" Dense="true" Disabled="!_isAdmin">
+                            @foreach (var (id, name) in GroupChoices())
+                            {
+                                <MudSelectItem T="int" Value="id">@name</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" md="6">
+                        <MudSwitch T="bool" @bind-Value="_form.ShowStreamNamesWithoutIp" Color="Color.Primary" Disabled="!_isAdmin" Label="Show user names only" />
+                    </MudItem>
+                    <MudItem xs="12" md="6">
+                        <MudSelect T="int" Label="To" @bind-Value="_form.ShowStreamNamesWithoutIpGroupId" Dense="true" Disabled="!_isAdmin">
+                            @foreach (var (id, name) in GroupChoices())
+                            {
+                                <MudSelectItem T="int" Value="id">@name</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudItem>
+                </MudGrid>
+            </MudCardContent>
+        </MudCard>
+
+        <div>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+        </div>
+    </MudStack>
+}
+
+@code {
+    private PlexSettings? _form;
+    private string? _token;
+    private string? _machineId;
+    private int _streamRefreshSeconds;
+    private int _recentRefreshSeconds;
+    private IReadOnlyCollection<string> _streamsExcluded = [];
+    private IReadOnlyCollection<string> _recentExcluded = [];
+    private IReadOnlyList<PlexLibrarySection>? _sections;
+    private List<Group> _groups = [];
+    private bool _isAdmin;
+    private bool _busy;
+
+    private protected override async Task LoadAsync()
+    {
+        await using var scope = ScopeFactory.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomePortDb>();
+        var secrets = services.GetRequiredService<SecretStore>();
+        _form = await services.GetRequiredService<SettingsStore>().GetAsync<PlexSettings>(PlexSettings.Section);
+        _token = await secrets.ExistsAsync(PlexSettings.TokenSecret) ? SecretStore.Masked : string.Empty;
+        _machineId = await secrets.GetAsync(PlexSettings.MachineIdSecret) ?? string.Empty;
+        _streamRefreshSeconds = _form.StreamRefreshMs / 1000;
+        _recentRefreshSeconds = _form.RecentRefreshMs / 1000;
+        _streamsExcluded = PlexSettings.SectionIds(_form.StreamsExclude);
+        _recentExcluded = PlexSettings.SectionIds(_form.RecentExclude);
+        _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
+        _isAdmin = await AdminPage.ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is { GroupId: GroupLevels.Admin };
+    }
+
+    private RenderFragment ExclusionPicker(string label, IReadOnlyCollection<string> selected, Action<IReadOnlyCollection<string>> changed) => __builder =>
+    {
+        if (_sections is null)
+        {
+            <MudTextField T="string" Label="@label" Value="@string.Join(", ", selected)" ValueChanged="text => changed(PlexSettings.SectionIds(text))"
+                          HelperText="Library section ids, comma separated. Load libraries to pick them by name." />
+        }
+        else
+        {
+            <MudSelect T="string" Label="@label" MultiSelection="true" SelectedValues="selected" SelectedValuesChanged="values => changed(values ?? [])"
+                       ToStringFunc="@(id => _sections.FirstOrDefault(s => s.Id == id)?.Title ?? id)">
+                @foreach (var section in _sections)
+                {
+                    <MudSelectItem T="string" Value="section.Id">@section.Title (@section.Type)</MudSelectItem>
+                }
+            </MudSelect>
+        }
+    };
+
+    private IEnumerable<(int Id, string Name)> GroupChoices()
+    {
+        foreach (var group in _groups.Where(g => g.Id != GroupLevels.Guest))
+        {
+            yield return (group.Id, group.Id == GroupLevels.Admin ? group.Name : $"{group.Name} and above");
+        }
+
+        yield return (GroupLevels.AnySignedIn, "Anyone signed in");
+        yield return (GroupLevels.Guest, "Everyone, also guests");
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            _form!.StreamRefreshMs = _streamRefreshSeconds * 1000;
+            _form.RecentRefreshMs = _recentRefreshSeconds * 1000;
+            _form.StreamsExclude = string.Join(',', _streamsExcluded);
+            _form.RecentExclude = string.Join(',', _recentExcluded);
+            AdminError? error;
+            await using (var scope = ScopeFactory.CreateAsyncScope())
+            {
+                error = await PlexAdmin.SaveAsync(scope.ServiceProvider, Caller, new PlexForm(_form, _token, _machineId), CancellationToken.None);
+            }
+
+            if (error is null)
+            {
+                Snackbar.Add("Saved", Severity.Success);
+                await LoadAsync();
+            }
+            else
+            {
+                Snackbar.Add(error.Message, Severity.Error);
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var (result, error) = await PlexAdmin.TestAsync(scope.ServiceProvider, Caller, _form!, _token, CancellationToken.None);
+            if (result is null)
+            {
+                Snackbar.Add(error!, Severity.Error);
+                return;
+            }
+
+            _sections = result.Sections;
+            if (!string.IsNullOrEmpty(result.MachineId))
+            {
+                _machineId = result.MachineId;
+            }
+
+            Snackbar.Add($"Connected: {result.Sections.Count} libraries. Save to keep the settings.", Severity.Success);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task LoadSectionsAsync()
+    {
+        _busy = true;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var (result, error) = await PlexAdmin.LoadSectionsAsync(scope.ServiceProvider, Caller, CancellationToken.None);
+            if (result is null)
+            {
+                Snackbar.Add(error!, Severity.Error);
+                return;
+            }
+
+            _sections = result.Sections;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
