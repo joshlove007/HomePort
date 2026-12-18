@@ -1,0 +1,291 @@
+@page "/admin/import"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Import from Organizr", Icon = Icons.Material.Filled.Upload, Group = "System", Order = 90)]
+@implements IDisposable
+@using HomePort.Import
+@using HomePort.Web.Hosting
+@using HomePort.Web.Import
+@inject IServiceScopeFactory ScopeFactory
+@inject HomePortOptions Options
+@inject TimeProvider Time
+
+<PageTitle>Import from Organizr · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Import from Organizr</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    Upload a copy of Organizr's database and its <code>config.php</code>. HomePort reads them as data only (the PHP
+    file is never run), shows what it would import, and writes nothing until you confirm. Uploaded files are deleted
+    afterwards. Run it again any time; rows are matched by their Organizr ids.
+</MudText>
+
+<MudCard Outlined="true" Class="mb-4">
+    <MudCardContent>
+        <MudStack Spacing="3">
+            <div>
+                <MudText Typo="Typo.subtitle1">Organizr database</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">The <code>.db</code> file named by <code>dbLocation</code> and <code>dbName</code>, up to @(MaxDatabaseBytes / 1024 / 1024) MB.</MudText>
+                <InputFile OnChange="UploadDatabaseAsync" accept=".db,.sqlite,.sqlite3" disabled="@_busy" />
+                @if (_databaseName is not null)
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Success">Uploaded @_databaseName</MudText>
+                }
+            </div>
+            <div>
+                <MudText Typo="Typo.subtitle1">config.php</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">From <code>data/config/</code> in Organizr's web root.</MudText>
+                <InputFile OnChange="UploadConfigAsync" accept=".php" disabled="@_busy" />
+                @if (_configName is not null)
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Success">Uploaded @_configName</MudText>
+                }
+            </div>
+            <div>
+                <MudText Typo="Typo.subtitle1">Images (optional)</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                    Your own tab images from <code>data/userTabs/</code> and avatars from <code>plugins/images/userAvatars/</code>,
+                    up to @MaxImages files of @(MaxImageBytes / 1024 / 1024) MB each. Organizr's bundled images aren't needed.
+                </MudText>
+                <MudText Typo="Typo.body2" Class="mt-2">Tab images (<code>data/userTabs/</code>)</MudText>
+                <InputFile OnChange="e => UploadImagesAsync(e, ImportImageKind.TabImage)" multiple accept="image/*" disabled="@_busy" />
+                <MudText Typo="Typo.body2" Class="mt-2">Avatars (<code>plugins/images/userAvatars/</code>)</MudText>
+                <InputFile OnChange="e => UploadImagesAsync(e, ImportImageKind.Avatar)" multiple accept="image/*" disabled="@_busy" />
+                @if (_uploads.Images.Count > 0)
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Success">@_uploads.Images.Count image(s) uploaded</MudText>
+                }
+            </div>
+            <MudCheckBox T="bool" Value="_includeSessions" ValueChanged="SetIncludeSessions" Disabled="_busy"
+                         Label="Keep people signed in (carry over Organizr's unexpired sessions). Not recommended if the old server may have been compromised." />
+            <MudCheckBox T="bool" Value="_skipSecrets" ValueChanged="SetSkipSecrets" Disabled="_busy"
+                         Label="Don't import passwords, tokens and API keys; I'll enter them again." />
+        </MudStack>
+    </MudCardContent>
+    <MudCardActions>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _databaseName is null || _configName is null)" OnClick="DryRunAsync">
+            Check what would be imported
+        </MudButton>
+    </MudCardActions>
+</MudCard>
+
+@if (_busy)
+{
+    <MudProgressLinear Indeterminate="true" Class="mb-4" />
+}
+
+@if (_error is not null)
+{
+    <MudAlert Severity="Severity.Error" Class="mb-4">@_error</MudAlert>
+}
+
+@if (_report is not null)
+{
+    <MudCard Outlined="true" Class="mb-4">
+        <MudCardContent>
+            <MudText Typo="Typo.h6" HtmlTag="h2">@(_report.Applied ? "Imported" : "Dry run: nothing written yet")</MudText>
+            <MudSimpleTable Dense="true" Class="my-3">
+                <thead><tr><th>What</th><th>Read</th><th>New</th><th>Updated</th><th>Skipped</th></tr></thead>
+                <tbody>
+                    @foreach (var count in _report.Counts)
+                    {
+                        <tr><td>@count.What</td><td>@count.Read</td><td>@count.Created</td><td>@count.Updated</td><td>@count.Skipped</td></tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+            @foreach (var warning in _report.Warnings)
+            {
+                <MudAlert Dense="true" Class="mb-1" Severity="@(warning.Severity == ImportSeverity.Warning ? Severity.Warning : Severity.Info)">@warning.Message</MudAlert>
+            }
+            <MudExpansionPanels Class="mt-3" Outlined="false">
+                <MudExpansionPanel Text="@($"What maps where ({_report.Mappings.Count})")">
+                    <MudSimpleTable Dense="true">
+                        <tbody>
+                            @foreach (var mapping in _report.Mappings)
+                            {
+                                <tr><td><code>@mapping.From</code></td><td>@mapping.To</td></tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                </MudExpansionPanel>
+                <MudExpansionPanel Text="@($"Secrets stored encrypted ({_report.Secrets.Count})")">
+                    <MudText Typo="Typo.body2">@string.Join(", ", _report.Secrets)</MudText>
+                </MudExpansionPanel>
+                <MudExpansionPanel Text="@($"Kept as they are in the unmapped settings ({_report.UnmappedKeys.Count})")">
+                    <MudText Typo="Typo.body2">@string.Join(", ", _report.UnmappedKeys)</MudText>
+                </MudExpansionPanel>
+            </MudExpansionPanels>
+        </MudCardContent>
+        @if (!_report.Applied)
+        {
+            <MudCardActions>
+                <MudCheckBox T="bool" @bind-Value="_confirmed" Disabled="_busy" Label="I've read the report; import it." />
+                <MudButton Variant="Variant.Filled" Color="Color.Warning" Disabled="@(_busy || !_confirmed)" OnClick="ApplyAsync">Import</MudButton>
+            </MudCardActions>
+        }
+    </MudCard>
+}
+
+@code {
+    private const long MaxDatabaseBytes = 256L * 1024 * 1024;
+    private const long MaxConfigBytes = 1024 * 1024;
+    private const long MaxImageBytes = 5L * 1024 * 1024;
+    private const int MaxImages = 500;
+
+    [CascadingParameter]
+    private Task<AuthenticationState>? AuthenticationState { get; set; }
+
+    private ImportUploads _uploads = null!;
+    private string? _databaseName;
+    private string? _configName;
+    private bool _includeSessions;
+    private bool _skipSecrets;
+    private bool _busy;
+    private bool _confirmed;
+    private string? _error;
+    private ImportReport? _report;
+
+    protected override void OnInitialized()
+    {
+        ImportUploads.DeleteAbandoned(Options.ResolvedDataPath, DateTime.UtcNow);
+        _uploads = new ImportUploads(Options.ResolvedDataPath);
+    }
+
+    private Task UploadDatabaseAsync(InputFileChangeEventArgs e) =>
+        SaveAsync(e.File, MaxDatabaseBytes, stream => _uploads.SaveDatabaseAsync(stream), () => _databaseName = e.File.Name);
+
+    private Task UploadConfigAsync(InputFileChangeEventArgs e) =>
+        SaveAsync(e.File, MaxConfigBytes, stream => _uploads.SaveConfigAsync(stream), () => _configName = e.File.Name);
+
+    private async Task UploadImagesAsync(InputFileChangeEventArgs e, ImportImageKind kind)
+    {
+        if (e.FileCount > MaxImages)
+        {
+            _error = $"Upload at most {MaxImages} images.";
+            return;
+        }
+
+        var problems = new List<string>();
+        foreach (var file in e.GetMultipleFiles(MaxImages))
+        {
+            await SaveAsync(file, MaxImageBytes, async stream =>
+            {
+                if (await _uploads.SaveImageAsync(kind, file.Name, stream) is { } problem)
+                {
+                    problems.Add(problem);
+                }
+            }, () => { });
+        }
+
+        if (problems.Count > 0)
+        {
+            _error = string.Join(" ", problems);
+        }
+    }
+
+    private async Task SaveAsync(IBrowserFile file, long maxBytes, Func<Stream, Task> save, Action saved)
+    {
+        _error = null;
+        _report = null;
+        if (file.Size > maxBytes)
+        {
+            _error = $"{file.Name} is larger than {maxBytes / 1024 / 1024} MB.";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            if (await CallerAsync() is null)
+            {
+                return;
+            }
+
+            await using var stream = file.OpenReadStream(maxBytes);
+            await save(stream);
+            saved();
+        }
+        catch (IOException exception)
+        {
+            _error = $"Upload of {file.Name} failed: {exception.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void SetIncludeSessions(bool value)
+    {
+        _includeSessions = value;
+        _report = null;
+    }
+
+    private void SetSkipSecrets(bool value)
+    {
+        _skipSecrets = value;
+        _report = null;
+    }
+
+    private Task DryRunAsync() => RunAsync(apply: false);
+
+    private async Task ApplyAsync()
+    {
+        await RunAsync(apply: true);
+        if (_report?.Applied == true)
+        {
+            _uploads.Delete();
+            _databaseName = null;
+            _configName = null;
+        }
+    }
+
+    private async Task RunAsync(bool apply)
+    {
+        _busy = true;
+        _error = null;
+        _confirmed = false;
+        try
+        {
+            if (await CallerAsync() is not { } user)
+            {
+                _report = null;
+                return;
+            }
+
+            var options = new ImportOptions
+            {
+                IncludeSessions = _includeSessions,
+                SkipSecrets = _skipSecrets,
+                ImageFiles = [.. _uploads.Images],
+                ActorUserId = user.Id,
+                ActorUsername = user.Username,
+            };
+
+            var (report, error) = await ImportRunner.RunAsync(ScopeFactory, apply, _uploads.DatabasePath, _uploads.ConfigPath, Options.ResolvedDataPath, options);
+            _report = report;
+            _error = error is ImportRunner.UnexpectedError ? error + " The details are in HomePort's log." : error;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// The caller, if they may still import: the page stays open for as long as its connection, so their session and
+    /// Admin group are checked again (from the database) before every upload and run. Null, with a message, if not.
+    /// </summary>
+    private async Task<CurrentUser?> CallerAsync()
+    {
+        var caller = AuthenticationState is null ? CurrentUser.Guest : CurrentUser.From((await AuthenticationState).User);
+        if (await ImportRunner.CallerMayImportAsync(ScopeFactory, caller, Time.GetUtcNow().UtcDateTime))
+        {
+            return caller;
+        }
+
+        _error = "Your session has ended or you're no longer an admin, so nothing was uploaded or imported. Sign in again.";
+        return null;
+    }
+
+    public void Dispose() => _uploads?.Dispose();
+}

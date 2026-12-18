@@ -1,10 +1,13 @@
 # HomePort.Import
 
 The Organizr importer: reads a copy of `organizr.db` and `config.php` and turns them into HomePort entities, with a
-dry-run report first. This is the only code that knows Organizr's storage format.
+dry-run report first. This is the only code that knows Organizr's storage format. What it maps where, and how to run
+it, is in [docs/import.md](../../docs/import.md); keep that in step with `SettingsMap.cs`.
 
 - Work **only from `docs/spec/data-model.md`** and the rest of `docs/spec/`. The clean-room rule from
   [CONTRIBUTING.md](../../CONTRIBUTING.md) applies: never read Organizr's source code.
-- `config.php` is parsed with a small tokenizer for the array literal it contains. It is never executed.
-- Imported secrets are re-protected with `SecretStore` straight away; nothing is kept in Organizr's encryption.
+- `config.php` is parsed with a small tokenizer for the array literal it contains (`PhpConfigParser`). It is never executed.
+- The database is copied with SQLite's online backup API (`OrganizrSnapshot`) and only the copy is read.
+- Imported secrets are re-protected with `SecretStore` straight away; nothing is kept in Organizr's encryption (`OrganizrCrypto` only decrypts).
+- `OrganizrImport` runs the whole import in one transaction; a dry run rolls it back and returns the same `ImportReport`.
 - Tests use a synthetic fixture database built from the spec. Never commit a real Organizr database, config or export.
