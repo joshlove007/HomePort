@@ -102,6 +102,8 @@ public sealed partial class AvatarAccountTests : IClassFixture<AvatarFixture>
 
         Assert.Contains("src=\"/images/avatars/0123abcd.png?v=0a0b0c0d\"", html, StringComparison.Ordinal);
         Assert.Contains(AvatarEndpoints.RemovePath, html, StringComparison.Ordinal);
+        var hub = await client.GetStringAsync(new Uri("/account", UriKind.Relative), Cancel);
+        Assert.Contains($"href=\"{AvatarEndpoints.PagePath}\"", hub, StringComparison.Ordinal);
     }
 
     private static Task<HttpResponseMessage> UploadAsync(HttpClient client, byte[] bytes)

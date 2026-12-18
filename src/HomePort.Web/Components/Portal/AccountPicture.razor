@@ -1,5 +1,6 @@
 @page "/account/picture"
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
+@attribute [AccountLink("Profile picture", "Upload or remove the picture shown next to your name", Order = 30)]
 @using HomePort.Web.Users.Avatars
 @using Microsoft.EntityFrameworkCore
 @inject HomePortDb Db
