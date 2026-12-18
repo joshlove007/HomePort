@@ -141,6 +141,18 @@ internal static partial class TautulliAdmin
 
     internal static bool KeepsKey(string? apiKey) => apiKey is null || apiKey == SecretStore.Masked;
 
+    /// <summary>
+    /// The settings page's form from the stored settings. An imported URL may be Organizr's comma-separated list, which
+    /// the page doesn't take; the form gets its first entry, the one HomePort uses (and the stored key is for), so saving
+    /// or testing it unchanged works.
+    /// </summary>
+    internal static TautulliSettings FormOf(TautulliSettings stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        stored.Url = TautulliSettings.First(stored.Url);
+        return stored;
+    }
+
     /// <summary>Same normalized address and a certificate check at least as strict: where the stored key may go.</summary>
     internal static bool MayKeepKey(TautulliSettings saved, TautulliSettings next) =>
         string.Equals(Address(saved), Address(next), StringComparison.Ordinal) &&

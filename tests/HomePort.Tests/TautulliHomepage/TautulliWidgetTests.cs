@@ -481,6 +481,22 @@ public sealed class TautulliWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task An_imported_url_list_saves_and_tests_unchanged_with_its_first_address()
+    {
+        await SetUpAsync(Settings(s => s.Url = $"{FakeTautulli.BaseUrl}, http://tautulli2.test:8181"), apiKey: $"{FakeTautulli.ApiKey},second-synthetic-key");
+        var admin = await CallerAsync(GroupLevels.Admin);
+
+        var form = TautulliAdmin.FormOf(await InScopeAsync(s => s.GetRequiredService<SettingsStore>().GetAsync<TautulliSettings>(TautulliSettings.Section, Cancel)));
+        var test = await InScopeAsync(s => TautulliAdmin.TestAsync(s, admin, form, SecretStore.Masked, Cancel));
+
+        Assert.Equal(FakeTautulli.BaseUrl, form.Url);
+        Assert.Equal((true, "Connected. Tautulli has 3 libraries."), test);
+        Assert.Null(await InScopeAsync(s => TautulliAdmin.SaveAsync(s, admin, form, SecretStore.Masked, Cancel)));
+        Assert.Equal(FakeTautulli.BaseUrl, (await InScopeAsync(s => s.GetRequiredService<SettingsStore>().GetAsync<TautulliSettings>(TautulliSettings.Section, Cancel))).Url);
+        Assert.Equal($"{FakeTautulli.ApiKey},second-synthetic-key", await InScopeAsync(s => s.GetRequiredService<SecretStore>().GetAsync(TautulliSettings.ApiKeySecret, Cancel)));
+    }
+
+    [Fact]
     public async Task The_settings_page_and_homepage_never_show_the_key()
     {
         await _factory.UpdateAsync(async db =>
