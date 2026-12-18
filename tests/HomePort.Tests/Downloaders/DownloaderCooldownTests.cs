@@ -51,12 +51,12 @@ public sealed class DownloaderCooldownTests : IDisposable
     public async Task The_pause_ends_and_working_credentials_skip_the_gate()
     {
         var clock = new ManualClock(DateTimeOffset.UnixEpoch);
-        using var sessions = new DownloaderSessions(clock);
+        var sessions = new DownloaderSessions(clock);
         using var http = new HttpClient(_app.Sabnzbd, disposeHandler: false) { BaseAddress = new Uri(FakeSabnzbd.BaseUrl + "/") };
         var client = new SabnzbdClient(http);
         var settings = new SabnzbdSettings { Url = FakeSabnzbd.BaseUrl };
         Task<DownloaderSnapshot> LoadAsync(string key) =>
-            sessions.CheckedAsync("sabnzbd", DownloaderSessions.Key(settings, key), () => client.LoadAsync(key, DownloaderTestApp.Cancel), DownloaderTestApp.Cancel);
+            sessions.CheckedAsync("sabnzbd", DownloaderSessions.Key(settings, key), token => client.LoadAsync(key, token), DownloaderTestApp.Cancel);
 
         Assert.Equal(DownloaderOutcome.Refused, (await LoadAsync("wrong-synthetic")).Outcome);
         clock.Advance(DownloaderSessions.RefusedLoginPause - TimeSpan.FromSeconds(1));

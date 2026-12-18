@@ -16,7 +16,7 @@ public partial class NzbgetWidget
         {
             var username = ((NzbgetSettings)settings).Username;
             var client = DownloaderSource.Client<NzbgetClient>(services, TypeId, settings);
-            return sessions.CheckedAsync(TypeId, DownloaderSessions.Key(settings, username, password), () => client.LoadAsync(username, password, cancellationToken), cancellationToken);
+            return sessions.CheckedAsync(TypeId, DownloaderSessions.Key(settings, username, password), token => client.LoadAsync(username, password, token), cancellationToken);
         });
 
     internal override DownloaderApp Downloader => App;

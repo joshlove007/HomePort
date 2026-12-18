@@ -128,7 +128,7 @@ public sealed class DownloaderClientTests : IDisposable
         _app.Transmission.RpcPath = path;
         using var http = new HttpClient(_app.Transmission, disposeHandler: false) { BaseAddress = IntegrationServer.Create(url)!.BaseUri };
 
-        using var sessions = new DownloaderSessions(TimeProvider.System);
+        var sessions = new DownloaderSessions(TimeProvider.System);
         var queue = await new TransmissionClient(http).LoadAsync(sessions, "key", FakeTransmission.Username, FakeTransmission.Password, Cancel);
 
         Assert.Equal(DownloaderOutcome.Ok, queue.Outcome);
@@ -219,7 +219,7 @@ public sealed class DownloaderClientTests : IDisposable
         services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromSeconds(1));
         await using var provider = services.BuildServiceProvider();
         var client = provider.GetRequiredService<IntegrationClients>().Create<DelugeClient>("deluge", IntegrationServer.Create($"http://127.0.0.1:{port}")!);
-        using var sessions = new DownloaderSessions(TimeProvider.System);
+        var sessions = new DownloaderSessions(TimeProvider.System);
         var started = TimeProvider.System.GetTimestamp();
 
         var exception = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>

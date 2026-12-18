@@ -79,7 +79,7 @@ internal static partial class DownloaderCompat
 
         return await CallAsync(http, app, loggers, async () =>
         {
-            using var sessions = new DownloaderSessions(services.GetRequiredService<TimeProvider>());
+            var sessions = new DownloaderSessions(services.GetRequiredService<TimeProvider>());
             var queue = await app.Load(services, sessions, settings, secret, http.RequestAborted);
             return queue.Outcome == DownloaderOutcome.Ok ? OrganizrResponse.Success(message: TestSucceeded) : Failure(app, queue.Outcome);
         });

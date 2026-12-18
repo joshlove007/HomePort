@@ -26,12 +26,20 @@ internal abstract class FakeDownloader : HttpMessageHandler
         }
     }
 
-    /// <summary>How long each answer takes, so concurrent calls really overlap.</summary>
+    private int _calls;
+
+    /// <summary>How long each answer takes (those <see cref="DelayWhen"/> picks, all when it's null), so calls overlap or stall.</summary>
     public TimeSpan Delay { get; set; }
 
-    protected async Task ThrowIfDownAsync(CancellationToken cancellationToken)
+    public Func<HttpRequestMessage, bool>? DelayWhen { get; set; }
+
+    /// <summary>Requests received, counted when they arrive (before any delay).</summary>
+    public int Calls => Volatile.Read(ref _calls);
+
+    protected async Task ThrowIfDownAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        if (Delay > TimeSpan.Zero)
+        Interlocked.Increment(ref _calls);
+        if (Delay > TimeSpan.Zero && (DelayWhen?.Invoke(request) ?? true))
         {
             await Task.Delay(Delay, cancellationToken);
         }
@@ -67,7 +75,7 @@ internal sealed class FakeSabnzbd : FakeDownloader
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        await ThrowIfDownAsync(cancellationToken);
+        await ThrowIfDownAsync(request, cancellationToken);
         var query = HttpUtility.ParseQueryString(request.RequestUri!.Query);
         var mode = query["mode"];
         Record($"{request.Method} {request.RequestUri.AbsolutePath} {mode} limit={query["limit"]}");
@@ -166,7 +174,7 @@ internal sealed class FakeNzbget : FakeDownloader
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        await ThrowIfDownAsync(cancellationToken);
+        await ThrowIfDownAsync(request, cancellationToken);
         var body = request.Content is null ? null : JsonNode.Parse(await request.Content.ReadAsStringAsync(cancellationToken)) as JsonObject;
         var method = body?["method"]?.GetValue<string>();
         Record($"{request.Method} {request.RequestUri!.AbsolutePath} {method}");
@@ -235,7 +243,7 @@ internal sealed class FakeTransmission : FakeDownloader
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        await ThrowIfDownAsync(cancellationToken);
+        await ThrowIfDownAsync(request, cancellationToken);
         Record($"{request.Method} {request.RequestUri!.AbsolutePath}");
         if (request.Method != HttpMethod.Post || request.RequestUri.AbsolutePath != RpcPath)
         {
@@ -316,7 +324,7 @@ internal sealed class FakeDeluge : FakeDownloader
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        await ThrowIfDownAsync(cancellationToken);
+        await ThrowIfDownAsync(request, cancellationToken);
         var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!.AsObject();
         var method = body["method"]!.GetValue<string>();
         Record($"{request.Method} {request.RequestUri!.AbsolutePath} {method}");

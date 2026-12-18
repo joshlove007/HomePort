@@ -138,7 +138,7 @@ internal static class DownloaderAdmin
         timeout.CancelAfter(TestTimeout);
         try
         {
-            using var sessions = new DownloaderSessions(time);
+            var sessions = new DownloaderSessions(time);
             var queue = await app.Load(services, sessions, form, secret, timeout.Token);
             return queue.Outcome switch
             {

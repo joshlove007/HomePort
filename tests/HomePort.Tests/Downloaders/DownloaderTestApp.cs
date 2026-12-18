@@ -8,7 +8,7 @@ namespace HomePort.Tests.Downloaders;
 /// <summary>HomePort with the SABnzbd, NZBGet, Transmission and Deluge widgets pointed at fakes.</summary>
 internal sealed class DownloaderTestApp : IDisposable
 {
-    public DownloaderTestApp()
+    public DownloaderTestApp(TimeSpan? requestTimeout = null)
     {
         Factory = new HomePortFactory
         {
@@ -20,6 +20,11 @@ internal sealed class DownloaderTestApp : IDisposable
                     {
                         services.AddHttpClient(IntegrationHttp.ClientName(type, tls)).ConfigurePrimaryHttpMessageHandler(() => fake);
                     }
+                }
+
+                if (requestTimeout is { } timeout)
+                {
+                    services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = timeout);
                 }
             },
         };

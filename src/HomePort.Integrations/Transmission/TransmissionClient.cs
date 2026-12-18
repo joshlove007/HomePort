@@ -33,7 +33,7 @@ public sealed class TransmissionClient(HttpClient http)
     public Task<DownloaderSnapshot> LoadAsync(DownloaderSessions sessions, string key, string? username, string? password, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(sessions);
-        return sessions.CheckedAsync(App, key, () => GetTorrentsAsync(sessions, key, username, password, cancellationToken), cancellationToken);
+        return sessions.CheckedAsync(App, key, token => GetTorrentsAsync(sessions, key, username, password, token), cancellationToken);
     }
 
     /// <summary>One <c>torrent-get</c>, with the handshake when the session id is missing or stale. Remembers the id that worked.</summary>

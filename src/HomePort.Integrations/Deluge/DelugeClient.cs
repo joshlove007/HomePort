@@ -44,12 +44,12 @@ public sealed class DelugeClient(HttpClient http)
             sessions.Forget(App, cookie);
         }
 
-        return await sessions.GuardAsync(App, key, async () =>
+        return await sessions.GuardAsync(App, key, async token =>
         {
             // The call before this one may have signed in already.
             if (sessions.Session(App, key) is not { } session)
             {
-                var (refused, fresh) = await LoginAsync(password ?? string.Empty, cancellationToken);
+                var (refused, fresh) = await LoginAsync(password ?? string.Empty, token);
                 if (refused)
                 {
                     return DownloaderSnapshot.Refused;
@@ -64,7 +64,7 @@ public sealed class DelugeClient(HttpClient http)
                 session = fresh;
             }
 
-            var (expired, result) = await UpdateAsync(session, cancellationToken);
+            var (expired, result) = await UpdateAsync(session, token);
             return expired ? DownloaderSnapshot.Failed : Snapshot(result);
         }, cancellationToken);
     }
