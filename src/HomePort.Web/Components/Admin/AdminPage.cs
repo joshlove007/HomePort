@@ -17,7 +17,7 @@ namespace HomePort.Web.Components.Admin;
 public abstract class AdminPage : ComponentBase
 {
     [Inject]
-    private IServiceScopeFactory Scopes { get; set; } = default!;
+    private protected IServiceScopeFactory Scopes { get; set; } = default!;
 
     [Inject]
     private protected TimeProvider Time { get; set; } = default!;

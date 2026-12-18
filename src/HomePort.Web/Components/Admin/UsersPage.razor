@@ -396,6 +396,8 @@
             return;
         }
 
+        // Read before the change's transaction: which of their other links still work depends on the providers' documents.
+        await SignInMethods.LoadDiscoveryAsync(Scopes, CancellationToken.None);
         UserSignIns.Removal? removal = null;
         var error = await ChangeInScopeAsync(async (services, caller) =>
         {

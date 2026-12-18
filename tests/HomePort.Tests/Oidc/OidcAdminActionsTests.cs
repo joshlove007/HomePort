@@ -82,12 +82,6 @@ public sealed class OidcAdminActionsTests : IDisposable
     public async Task Removing_your_own_last_way_to_sign_in_is_refused()
     {
         await _test.ConfigureAsync();
-        await using (var scope = _test.App.Services.CreateAsyncScope())
-        {
-            // Keycloak's discovery document as sign-in has it cached.
-            await scope.ServiceProvider.GetRequiredService<OidcHttp>().GetDiscoveryAsync(FakeIdp.DiscoveryUrl, fresh: false, Ct);
-        }
-
         var alice = await _test.AddUserAsync("alice", GroupLevels.User);
         var caller = await CallerAsync(alice);
         var (keycloak, synology) = await _test.WithDbAsync(async db =>
@@ -125,18 +119,24 @@ public sealed class OidcAdminActionsTests : IDisposable
     [InlineData("stale issuer", false)]
     [InlineData("no client id", false)]
     [InlineData("no discovery url", false)]
-    [InlineData("discovery not read yet", false)]
+    [InlineData("discovery not read yet", true)]
+    [InlineData("discovery unreachable", false)]
     public async Task Another_link_counts_only_while_sign_in_would_accept_it(string state, bool counts)
     {
         await _test.ConfigureAsync("keycloak");
         await _test.ConfigureAsync("authentik", provider: p =>
         {
             p.ClientId = state == "no client id" ? string.Empty : p.ClientId;
-            p.DiscoveryUrl = state == "no discovery url" ? string.Empty : p.DiscoveryUrl;
+            p.DiscoveryUrl = state switch
+            {
+                "no discovery url" => string.Empty,
+                "discovery unreachable" => "https://idp.test/no-such-document",
+                _ => p.DiscoveryUrl,
+            };
         });
-        if (state != "discovery not read yet")
+        if (state == "works")
         {
-            // What a sign-in through the provider leaves behind; checking a link never fetches it.
+            // What a sign-in through the provider leaves behind. Otherwise removing a link reads the document first.
             await using var scope = _test.App.Services.CreateAsyncScope();
             await scope.ServiceProvider.GetRequiredService<OidcHttp>().GetDiscoveryAsync(FakeIdp.DiscoveryUrl, fresh: false, Ct);
         }

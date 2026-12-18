@@ -15,7 +15,8 @@ internal static class SignInMethods
 {
     /// <summary>
     /// True when <paramref name="user"/> could still sign in without the links in <paramref name="withoutLinkIds"/>. Uses
-    /// the database, settings and discovery cache of <paramref name="services"/> (one scope); never goes to the network.
+    /// the database, settings and discovery cache of <paramref name="services"/> (one scope); never goes to the network,
+    /// so call <see cref="LoadDiscoveryAsync"/> first.
     /// </summary>
     public static async Task<bool> HasAnyAsync(IServiceProvider services, User user, IReadOnlyCollection<int> withoutLinkIds, CancellationToken cancellationToken)
     {
@@ -40,6 +41,40 @@ internal static class SignInMethods
                            links.Any(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && l.Subject == subject);
         var viaPassword = !string.IsNullOrEmpty(user.PasswordHash) && ldap.Mode != LdapSettings.External;
         return viaDirectory || viaPassword;
+    }
+
+    /// <summary>
+    /// Reads every usable provider's discovery document into sign-in's cache (a cached one is reused), so that
+    /// <see cref="HasAnyAsync"/> right after can tell which links work. A provider that can't be read is skipped: sign-in
+    /// couldn't use it either, so its links don't count. May wait on the network, so call it before a write transaction.
+    /// </summary>
+    public static async Task LoadDiscoveryAsync(IServiceScopeFactory scopes, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var oidc = scope.ServiceProvider.GetService<OidcHttp>();
+        if (oidc is null)
+        {
+            return;
+        }
+
+        var config = await OidcConfig.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), cancellationToken);
+        await Task.WhenAll(config.UsableProviders()
+            .Where(p => !string.IsNullOrWhiteSpace(p.Settings.ClientId))
+            .Select(p => p.Preset.DiscoveryUrlFor(p.Settings))
+            .OfType<string>()
+            .Distinct(StringComparer.Ordinal)
+            .Select(async url =>
+            {
+                try
+                {
+                    await oidc.GetDiscoveryAsync(url, fresh: false, cancellationToken);
+                }
+                catch (Exception exception) when (exception is OidcConfigurationException or HttpRequestException or System.Text.Json.JsonException or NotSupportedException ||
+                                                  (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+                {
+                    // Sign-in couldn't use this provider either; its links don't count.
+                }
+            }));
     }
 
     /// <summary>

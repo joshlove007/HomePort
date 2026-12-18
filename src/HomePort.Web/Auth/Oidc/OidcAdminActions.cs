@@ -99,10 +99,13 @@ internal static class OidcAdminActions
 
     /// <summary>
     /// Removes a single sign-on link. Anyone may remove their own, but not their last way to sign in; only Admins
-    /// someone else's. Directory and import records stay.
+    /// someone else's. Directory and import records stay. The providers' discovery documents are read (or taken from
+    /// the cache) before the write transaction, so the last-way check knows which other links work.
     /// </summary>
-    public static Task<string?> RemoveLinkAsync(IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken) =>
-        InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
+    public static async Task<string?> RemoveLinkAsync(IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken)
+    {
+        await SignInMethods.LoadDiscoveryAsync(scopes, cancellationToken);
+        return await InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
         {
             if (await CurrentGroupAsync(db, caller, Now(services), cancellationToken) is not { } group)
             {
@@ -135,6 +138,7 @@ internal static class OidcAdminActions
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken));
+    }
 
     private static async Task<bool> IsAdminAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>
         await CurrentGroupAsync(db, caller, now, cancellationToken) == GroupLevels.Admin;

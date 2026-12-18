@@ -42,11 +42,11 @@ internal static class AdminCommands
     /// <summary>Runs <paramref name="command"/>, prints what happened and returns the exit code (0 done, 1 refused).</summary>
     public static async Task<int> RunAsync(Command command, IServiceProvider services, TextReader input, TextWriter output)
     {
-        // Whether a single sign-on link still gets someone in depends on the provider's discovery document, which only
-        // the web app has cached; read it the way sign-in does first (this is a separate process).
+        // Whether a single sign-on link still gets someone in depends on the provider's discovery document; read it the
+        // way sign-in does first (this is a separate process with its own cache).
         if (command.Name is "list-admins" or "unlink")
         {
-            await LoadDiscoveryAsync(services);
+            await SignInMethods.LoadDiscoveryAsync(services.GetRequiredService<IServiceScopeFactory>(), CancellationToken.None);
         }
 
         if (command.Name == "list-admins")
@@ -199,31 +199,6 @@ internal static class AdminCommands
         }
 
         return new Outcome(message + BlockedNote(user));
-    }
-
-    /// <summary>
-    /// Reads every usable provider's discovery document into the cache, as sign-in would, so <see cref="SignInMethods"/>
-    /// can tell which links work. A provider that can't be read just isn't counted.
-    /// </summary>
-    private static async Task LoadDiscoveryAsync(IServiceProvider services)
-    {
-        var config = await InScopeAsync(services, (scope, _) => OidcConfig.LoadAsync(scope.GetRequiredService<SettingsStore>(), CancellationToken.None));
-        foreach (var (preset, provider) in config.UsableProviders())
-        {
-            if (string.IsNullOrWhiteSpace(provider.ClientId) || preset.DiscoveryUrlFor(provider) is not { } discoveryUrl)
-            {
-                continue;
-            }
-
-            try
-            {
-                await services.GetRequiredService<OidcHttp>().GetDiscoveryAsync(discoveryUrl, fresh: false, CancellationToken.None);
-            }
-            catch (Exception exception) when (exception is OidcConfigurationException or HttpRequestException or JsonException or TaskCanceledException or NotSupportedException)
-            {
-                // Sign-in couldn't use this provider either; its links don't count.
-            }
-        }
     }
 
     /// <summary>

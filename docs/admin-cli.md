@@ -66,7 +66,8 @@ Admins (not Co-Admins) also get these buttons on *Admin > People > Users*:
 Each one checks again on the server that you're still a signed-in Admin. Nobody can remove their own last way to sign
 in, here or on the single sign-on pages: set a password or link another sign-in first. A single sign-on link only
 counts as a way in while sign-in would accept it: its provider is switched on with a client id and discovery URL, and
-the provider's discovery document (as sign-in last read it) names the issuer the link was made with.
+the provider's discovery document, which HomePort reads (or takes from sign-in's cache) just before the check, names the
+issuer the link was made with. A provider whose document can't be read doesn't count.
 
 ## Cutover: signing in as an imported admin
 
