@@ -1,0 +1,135 @@
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Web.Compat;
+
+namespace HomePort.Web.Auth.Oidc;
+
+/// <summary>
+/// OIDC routes. The Organizr-compatible ones (<c>/api/v2/oidc/...</c>, where existing redirect URIs point) are mapped
+/// by <see cref="OidcCompatEndpoints"/> and handled here; HomePort's own routes are mapped by <see cref="MapOidcEndpoints"/>.
+/// </summary>
+internal static partial class OidcEndpoints
+{
+    public const string CertificatePath = "/admin/oidc/entra/homeport-entra.cer";
+
+    public static IEndpointRouteBuilder MapOidcEndpoints(this IEndpointRouteBuilder app)
+    {
+        // The public part only: what an admin uploads to the app registration.
+        app.MapGet(CertificatePath, (EntraCertificate certificates) =>
+            certificates.Current is { } certificate
+                ? Results.File(EntraCertificate.PublicCertificate(certificate), "application/pkix-cert", "homeport-entra.cer")
+                : Results.NotFound())
+            .RequireGroup(GroupLevels.CoAdmin);
+
+        // A signed-in user links an identity to their account; the only way admins get SSO (spec §9 item 7).
+        app.MapGet("/oidc/{provider}/link", async (HttpContext http, string provider, string? rd) =>
+        {
+            provider = provider.ToLowerInvariant();
+            var config = await OidcConfig.LoadAsync(http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted);
+            if (!config.IsUsable(provider))
+            {
+                return Results.NotFound();
+            }
+
+            try
+            {
+                return Results.Redirect(await OidcFlow.StartAsync(http, OidcPresets.Find(provider)!, config.GetProvider(provider), rd ?? "/admin/oidc", CurrentUser.From(http).Id));
+            }
+            catch (Exception exception) when (IsProviderFailure(exception))
+            {
+                LogStartFailed(Logger(http), exception, provider);
+                return OidcErrors.Page(http, "The identity provider can't be reached right now. Try again in a moment.");
+            }
+        }).RequireGroup(GroupLevels.AnySignedIn);
+
+        return app;
+    }
+
+    /// <summary><c>GET /api/v2/oidc/providers</c>: enabled providers keyed by id, or an empty array.</summary>
+    public static async Task<IResult> ProvidersAsync(SettingsStore store, CancellationToken cancellationToken)
+    {
+        var config = await OidcConfig.LoadAsync(store, cancellationToken);
+        var providers = config.UsableProviders().ToDictionary(p => p.Preset.Id, p => (object)new { name = p.Preset.NameFor(p.Settings), enabled = true });
+        return OrganizrResponse.Success(providers.Count == 0 ? Array.Empty<object>() : providers);
+    }
+
+    /// <summary><c>GET /api/v2/oidc/{provider}/authorize</c>: 302 to the identity provider, or Organizr's JSON errors.</summary>
+    public static async Task<IResult> AuthorizeAsync(HttpContext http, string provider, string? rd)
+    {
+        provider = provider.ToLowerInvariant();
+        var config = await OidcConfig.LoadAsync(http.RequestServices.GetRequiredService<SettingsStore>(), http.RequestAborted);
+        if (!config.Global.Enabled)
+        {
+            return OrganizrResponse.Error("OIDC is not enabled", StatusCodes.Status403Forbidden);
+        }
+
+        if (!config.IsUsable(provider))
+        {
+            return OrganizrResponse.Error($"Provider not enabled: {provider}", StatusCodes.Status404NotFound);
+        }
+
+        try
+        {
+            return Results.Redirect(await OidcFlow.StartAsync(http, OidcPresets.Find(provider)!, config.GetProvider(provider), rd, linkUserId: null));
+        }
+        catch (Exception exception) when (IsProviderFailure(exception))
+        {
+            LogStartFailed(Logger(http), exception, provider);
+            return OrganizrResponse.Error("Failed to generate authorization URL", StatusCodes.Status500InternalServerError);
+        }
+    }
+
+    /// <summary><c>GET /api/v2/oidc/{provider}/callback</c>: the redirect URI registered at the identity provider.</summary>
+    public static Task<IResult> CallbackAsync(HttpContext http, string provider) =>
+        OidcFlow.CompleteAsync(http, provider.ToLowerInvariant());
+
+    /// <summary><c>GET /api/v2/oidc/{provider}/test</c> (level 1): checks the saved settings' discovery document.</summary>
+    public static async Task<IResult> TestAsync(HttpContext http, string provider)
+    {
+        var preset = OidcPresets.Find(provider.ToLowerInvariant());
+        if (preset is null)
+        {
+            return OrganizrResponse.Error("Provider not found", StatusCodes.Status404NotFound);
+        }
+
+        var saved = await http.RequestServices.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(preset.Id), http.RequestAborted);
+        var (status, message) = await TestDiscoveryAsync(http.RequestServices.GetRequiredService<OidcHttp>(), preset, saved, http.RequestAborted);
+        return status == StatusCodes.Status200OK ? OrganizrResponse.Success(message: message) : OrganizrResponse.Error(message, status);
+    }
+
+    /// <summary>The connection test from docs/spec/api/settings.md ("OIDC test"), also behind the admin page's button.</summary>
+    public static async Task<(int Status, string Message)> TestDiscoveryAsync(OidcHttp oidc, OidcPreset preset, OidcProviderSettings provider, CancellationToken cancellationToken)
+    {
+        if (preset.DiscoveryUrlFor(provider) is not { } url)
+        {
+            return (StatusCodes.Status422UnprocessableEntity, "Discovery URL not configured");
+        }
+
+        if (string.IsNullOrWhiteSpace(provider.ClientId))
+        {
+            return (StatusCodes.Status422UnprocessableEntity, "Client ID not configured");
+        }
+
+        OidcDiscovery discovery;
+        try
+        {
+            discovery = await oidc.GetDiscoveryAsync(url, fresh: true, cancellationToken);
+        }
+        catch (Exception exception) when (IsProviderFailure(exception) && !cancellationToken.IsCancellationRequested)
+        {
+            return (StatusCodes.Status500InternalServerError, "Failed to fetch discovery document");
+        }
+
+        return discovery.MissingField() is { } missing
+            ? (StatusCodes.Status500InternalServerError, $"Discovery document missing: {missing}")
+            : (StatusCodes.Status200OK, $"OIDC connection successful - Issuer: {discovery.Issuer}");
+    }
+
+    private static bool IsProviderFailure(Exception exception) =>
+        exception is HttpRequestException or JsonException or InvalidOperationException or UriFormatException or TaskCanceledException or NotSupportedException;
+
+    private static ILogger Logger(HttpContext http) => http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcEndpoints));
+
+    [LoggerMessage(EventId = 411, Level = LogLevel.Warning, Message = "OIDC: couldn't start a sign-in with {Provider}")]
+    private static partial void LogStartFailed(ILogger logger, Exception exception, string provider);
+}
