@@ -276,7 +276,7 @@ How it fits together:
   (extra HomePort routes), `MapCompat` (its Organizr routes on the `/api/v2` group, such as
   `homepage/speedtest/data`, guarded with `HomepageGate.CheckCompatAsync(http, "speedtest")`, which returns the gate's
   failure as Organizr's envelope via `failure.ToCompatResult()`; pass `HomepageGateRule`s for sub-blocks with their
-  own switch and group) and `LoadImageAsync` (artwork for the image proxy, below). Hooks run on a fresh instance,
+  own switch and group), `LoadImageAsync`, `CanServeCachedImageAsync` and `ImageCacheScopeAsync` (artwork for the image proxy, below). Hooks run on a fresh instance,
   outside rendering, so use `context.Services` rather than `[Inject]` in them. `context.GetSettingsAsync<T>()` reads
   the widget's settings section.
 - **Settings page.** Add `Widgets/<Name>/<Name>SettingsPage.razor` with `@layout AdminLayout`,
@@ -290,7 +290,16 @@ How it fits together:
   Results are cached in `<DataPath>/cache/images` for 7 days under a hash of the request (a `$` in `key` forces a
   refresh), within a total size cap (`ImageCacheMaxMegabytes`), and only served through this route. A request another site's page made (`Sec-Fetch-Site: cross-site` or `same-site`) only gets cached copies, never an upstream call. Only JPEG, PNG, GIF and WebP bytes are passed on; anything else, or no image, gives the
   placeholder JPEG. A widget's `LoadImageAsync` must only ask its own app for the image (for Plex, an `img` that is a
-  path on the server), never fetch a URL from the query.
+  path on the server), never fetch a URL from the query. When the app is down (null or an exception), an expired
+  cached copy is served instead. When the caller may not have the image (it belongs to something the widget hides),
+  `LoadImageAsync` throws `HomepageImageRefusedException`: that's final, the placeholder is served, never a cached copy,
+  and the cached file is deleted. A widget whose rules depend on more than the gate (Plex's library exclusions and
+  hidden playlists) also overrides `CanServeCachedImageAsync`, which the route calls before serving any cached copy,
+  fresh or expired: false deletes the copy and serves the placeholder, an exception only serves the placeholder. Such
+  a widget gets the placeholder for requests from another site, since checking might mean asking its app. When the
+  same `img` means different images on different servers (Plex paths repeat across servers), override
+  `ImageCacheScopeAsync` to return the server's identity (Plex: its URL and machine id); it's part of the cache file's
+  hash, so after the app moves or is replaced, the old server's artwork is never served.
 
 `Homepage/Widgets/Welcome/WelcomeWidget.razor` is the working example, and the widget the homepage tests use.
 

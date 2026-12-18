@@ -1,0 +1,163 @@
+/* Plex homepage card (Homepage/Widgets/Plex). Colours come from the theme variables, so light and dark both work. */
+.hp-plex-block + .hp-plex-block {
+  margin-top: 1.25rem;
+}
+
+.hp-plex-heading {
+  font-family: var(--hp-heading-font);
+  font-size: .95rem;
+  font-weight: 600;
+  margin: 0 0 .6rem;
+  color: var(--hp-muted);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+.hp-plex-subheading {
+  font-size: .9rem;
+  font-weight: 600;
+  margin: .75rem 0 .4rem;
+}
+
+/* Now playing: backdrop cards with the title over a shade. */
+.hp-plex-streams {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: .75rem;
+}
+
+.hp-plex-stream {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  border-radius: calc(var(--hp-radius) - 4px);
+  overflow: hidden;
+  background: var(--hp-navy);
+  color: #f8fafc;
+  text-decoration: none;
+}
+
+.hp-plex-backdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hp-plex-stream-body {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: .15rem;
+  padding: 2rem .75rem .6rem;
+  background: linear-gradient(to top, rgb(15 23 42 / .92), rgb(15 23 42 / .55) 70%, transparent);
+}
+
+.hp-plex-stream-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hp-plex-stream-sub,
+.hp-plex-stream-meta {
+  font-size: .8rem;
+  opacity: .85;
+}
+
+.hp-plex-stream-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .15rem .5rem;
+  align-items: center;
+}
+
+/* Empty text spans go; the state span is empty by design (its icon is ::before). */
+.hp-plex-stream-meta > span:empty:not(.hp-plex-state) {
+  display: none;
+}
+
+.hp-plex-state::before {
+  content: "\25B6";
+}
+
+.hp-plex-stream[data-state="pause"] .hp-plex-state::before {
+  content: "\275A\275A";
+  letter-spacing: -.1em;
+}
+
+.hp-plex-user {
+  font-weight: 600;
+}
+
+.hp-plex-progress {
+  margin-top: .35rem;
+  background: rgb(248 250 252 / .25);
+}
+
+.hp-plex-stream:focus-visible,
+.hp-plex-poster:focus-visible {
+  outline: 2px solid var(--hp-blue);
+  outline-offset: 2px;
+}
+
+/* Recently added and playlists: a row of posters that scrolls sideways. */
+.hp-plex-row {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 7.5rem;
+  gap: .75rem;
+  overflow-x: auto;
+  padding-bottom: .4rem;
+  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
+}
+
+.hp-plex-poster {
+  display: flex;
+  flex-direction: column;
+  gap: .15rem;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+  scroll-snap-align: start;
+}
+
+.hp-plex-poster img {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--hp-border);
+  background: var(--hp-border);
+}
+
+.hp-plex-poster-title,
+.hp-plex-poster-sub {
+  font-size: .8rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hp-plex-poster-title {
+  font-weight: 600;
+}
+
+.hp-plex-poster-sub {
+  color: var(--hp-muted);
+}
+
+.hp-plex-poster:hover .hp-plex-poster-title {
+  text-decoration: underline;
+}
+
+@media (max-width: 700px) {
+  .hp-plex-row {
+    grid-auto-columns: 6.25rem;
+    gap: .6rem;
+  }
+}
