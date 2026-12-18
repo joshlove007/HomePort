@@ -6,7 +6,7 @@ namespace HomePort.Tests.Avatars;
 
 public sealed class AvatarHttpTests
 {
-    private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
+    private static readonly byte[] Png = TestImages.Png;
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -56,8 +56,11 @@ public sealed class AvatarHttpTests
     public async Task Something_that_is_not_an_image_is_refused()
     {
         using var stub = new StubHttpHandler { Respond = _ => Image("<svg onload=alert(1)>"u8.ToArray()) };
+        using var cutShort = new StubHttpHandler { Respond = _ => Image(TestImages.Jpeg[..^20]) };
 
         Assert.Null(await NewClient(stub).DownloadPictureAsync("https://idp.example.test/me.svg", null, Cancel));
+        Assert.Null(await NewClient(cutShort).DownloadPictureAsync("https://idp.example.test/me.jpg", null, Cancel));
+        Assert.Null(await NewClient(cutShort).GetGraphPhotoAsync("synthetic-token", Cancel));
     }
 
     [Fact]

@@ -7,7 +7,14 @@ namespace HomePort.Web.Users.Avatars;
 /// </summary>
 internal static class AvatarRules
 {
-    public static bool IsReplaceable(string? current, string? providerPicture, IEnumerable<string?> groupImages, Func<string, bool> localFileExists)
+    public static bool IsReplaceable(string? current, string? providerPicture, IEnumerable<string?> groupImages, Func<string, bool> localFileExists) =>
+        IsReplaceableWhateverTheGroups(current, providerPicture, localFileExists) || IsGroupImage(current, groupImages);
+
+    /// <summary>
+    /// The rules that don't need the group images: when this is true the picture may be replaced, otherwise only
+    /// <see cref="IsGroupImage"/> can still allow it. Lets callers skip reading the groups.
+    /// </summary>
+    public static bool IsReplaceableWhateverTheGroups(string? current, string? providerPicture, Func<string, bool> localFileExists)
     {
         current = current?.Trim();
         if (string.IsNullOrEmpty(current) || AvatarFiles.IsSynced(current) || IsGravatar(current))
@@ -20,12 +27,15 @@ internal static class AvatarRules
             return true;
         }
 
-        if (groupImages.Any(image => !string.IsNullOrWhiteSpace(image) && string.Equals(current, image.Trim(), StringComparison.Ordinal)))
-        {
-            return true;
-        }
-
         return !localFileExists(current);
+    }
+
+    /// <summary>Whether <paramref name="current"/> is one of the groups' default images.</summary>
+    public static bool IsGroupImage(string? current, IEnumerable<string?> groupImages)
+    {
+        current = current?.Trim();
+        return !string.IsNullOrEmpty(current) &&
+               groupImages.Any(image => !string.IsNullOrWhiteSpace(image) && string.Equals(current, image.Trim(), StringComparison.Ordinal));
     }
 
     public static bool IsGravatar(string reference) =>

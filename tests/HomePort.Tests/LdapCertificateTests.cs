@@ -18,7 +18,8 @@ public sealed class LdapCertificateTests
     // PrintableString values; leading, trailing and repeated whitespace (a tab too), upper case, non-ASCII letters and
     // an IA5String email; DC components and a multi-valued RDN; a name .NET encodes (PrintableString throughout);
     // characters their string types don't allow, which OpenSSL reads as Latin-1: "AT&T_" in a PrintableString and
-    // bytes above 0x7F in an IA5String.
+    // bytes above 0x7F in an IA5String; a UniversalString (UCS-4) with repeated spaces, upper case, non-ASCII letters and
+    // a character outside the BMP.
     [Theory]
     [InlineData("MDsxCzAJBgNVBAYTAlVTMRUwEwYDVQQKDAxFeGFtcGxlIENvcnAxFTATBgNVBAMMDENvcnAgUm9vdCBDQQ==", "cbcd6e89")]
     [InlineData("MFoxHTAbBgNVBAMMFCAgTWl4ZWQgICBDQVNFCU5hbWUgMRcwFQYDVQQKDA7DnG7Dr2NvZGUgw5ZSRzEgMB4GCSqGSIb3DQEJARYRQWRtaW5ARXhhbXBsZS5DT00=", "1118582e")]
@@ -26,8 +27,20 @@ public sealed class LdapCertificateTests
     [InlineData("MF4xCzAJBgNVBAYTAkRFMREwDwYDVQQKEwhIb21lUG9ydDEcMBoGA1UECxMTRGlyZWN0b3J5ICBTZXJ2aWNlczEeMBwGA1UEAxMVSG9tZVBvcnQgTERBUCBUZXN0IENB", "5c4a7dba")]
     [InlineData("MCsxFzAVBgNVBAMTDkFUJlRfIFJvb3QgIENBMRAwDgYDVQQKDAdFeGFtcGxl", "27ba6cf2")]
     [InlineData("MCoxEjAQBgNVBAMWCUNhZukgUtZPVDEUMBIGCgmSJomT8ixkARkWBENvcnA=", "9fd4ce20")]
+    [InlineData("MGoxUTBPBgNVBAMcSAAAACAAAAAgAAAA3AAAAG4AAADvAAAAIAAAACAAAAAgAAAAUgAAAE8AAABPAAAAVAAAACAAAABDAAAAQQAAACAAAdUYAAAAIDEVMBMGA1UECgwMRXhhbXBsZSBDb3Jw", "cc3aa303")]
     public void The_subject_hash_matches_openssl(string subject, string expected) =>
         Assert.Equal(expected, LdapCertificateAuthority.SubjectHash(new X500DistinguishedName(Convert.FromBase64String(subject))));
+
+    [Fact]
+    public void A_universal_string_that_is_not_ucs4_cannot_be_hashed()
+    {
+        // CN as a UniversalString of three bytes, and of one code point above U+10FFFF.
+        byte[] truncated = [0x30, 0x0E, 0x31, 0x0C, 0x30, 0x0A, 0x06, 0x03, 0x55, 0x04, 0x03, 0x1C, 0x03, 0x00, 0x00, 0x41];
+        byte[] outOfRange = [0x30, 0x0F, 0x31, 0x0D, 0x30, 0x0B, 0x06, 0x03, 0x55, 0x04, 0x03, 0x1C, 0x04, 0x00, 0x11, 0x00, 0x00];
+
+        Assert.ThrowsAny<ArgumentException>(() => LdapCertificateAuthority.CanonicalName(truncated));
+        Assert.ThrowsAny<ArgumentException>(() => LdapCertificateAuthority.CanonicalName(outOfRange));
+    }
 
     [Fact]
     public void A_directory_certificate_is_trusted_only_from_the_uploaded_ca_and_for_its_own_host_name()
@@ -120,19 +133,22 @@ public sealed class LdapCertificateTests
     }
 
     [Fact]
-    public async Task Names_outside_their_string_type_upload_and_get_the_file_names_openssl_expects()
+    public async Task Unusual_names_upload_and_get_the_file_names_openssl_expects()
     {
         using var data = new TempDirectory();
         var authority = new LdapCertificateAuthority(Path.Combine(data.Path, "certs"));
         using var printable = TestCertificates.CreateCa(new X500DistinguishedName(Convert.FromBase64String("MCsxFzAVBgNVBAMTDkFUJlRfIFJvb3QgIENBMRAwDgYDVQQKDAdFeGFtcGxl")));
         using var highBytes = TestCertificates.CreateCa(new X500DistinguishedName(Convert.FromBase64String("MCoxEjAQBgNVBAMWCUNhZukgUtZPVDEUMBIGCgmSJomT8ixkARkWBENvcnA=")));
+        using var universal = TestCertificates.CreateCa(new X500DistinguishedName(Convert.FromBase64String(
+            "MGoxUTBPBgNVBAMcSAAAACAAAAAgAAAA3AAAAG4AAADvAAAAIAAAACAAAAAgAAAAUgAAAE8AAABPAAAAVAAAACAAAABDAAAAQQAAACAAAdUYAAAAIDEVMBMGA1UECgwMRXhhbXBsZSBDb3Jw")));
 
-        var saved = await authority.SaveAsync(Encoding.ASCII.GetBytes(printable.ExportCertificatePem() + "\n" + highBytes.ExportCertificatePem()), Cancel);
+        var saved = await authority.SaveAsync(
+            Encoding.ASCII.GetBytes(printable.ExportCertificatePem() + "\n" + highBytes.ExportCertificatePem() + "\n" + universal.ExportCertificatePem()), Cancel);
 
         Assert.Equal((true, null), saved);
         var trust = authority.GetTrust(withDirectory: true);
         Assert.Equal(LdapTrustState.Ready, trust.State);
-        Assert.Equal(["27ba6cf2.0", "9fd4ce20.0"], Directory.GetFiles(trust.Directory!).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        Assert.Equal(["27ba6cf2.0", "9fd4ce20.0", "cc3aa303.0"], Directory.GetFiles(trust.Directory!).Select(Path.GetFileName).Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -199,6 +215,23 @@ public sealed class LdapCertificateTests
         Assert.Equal(LdapTrustState.Error, authority.GetTrust().State);
         Assert.Equal(LdapBindStatus.Failed, result.Status);
         Assert.Contains("CA certificate can't be read", result.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_settings_page_shows_the_ca_the_way_connections_on_this_platform_see_it()
+    {
+        using var factory = new HomePortFactory();
+        var admin = await factory.AddUserAsync("ca-status-admin", GroupLevels.Admin);
+        using var client = await factory.SignedInClientAsync(admin);
+        var certs = Directory.CreateDirectory(Path.Combine(factory.DataPath, "certs")).FullName;
+        using var ca = TestCertificates.CreateCa("CN=Corp Root CA");
+        await File.WriteAllTextAsync(Path.Combine(certs, LdapCertificateAuthority.FileName), ca.ExportCertificatePem(), Cancel);
+        // The CA reads fine, but the folder OpenLDAP needs on Linux can't be written (a file is in its way).
+        await File.WriteAllTextAsync(Path.Combine(certs, "ldap-ca.d"), "in the way", Cancel);
+
+        var page = await client.GetStringAsync(new Uri("/admin/signin", UriKind.Relative), Cancel);
+
+        Assert.Contains(OperatingSystem.IsWindows() ? "A CA certificate is uploaded" : "LDAPS and StartTLS are refused", page, StringComparison.Ordinal);
     }
 
     [Fact]

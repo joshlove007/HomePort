@@ -260,7 +260,7 @@
         _caller = CurrentUser.From((await AuthenticationState).User);
         _isAdmin = await AccessNowAsync() == SettingsAccess.Admin;
         _hasApiKey = _isAdmin && await CompatKeys.GetApiKeyAsync(CancellationToken.None) is not null;
-        _ldapCa = LdapCa.GetTrust();
+        _ldapCa = LdapCa.GetConnectionTrust();
         _suggestedCookieDomain = CompatCookies.UsableCookieDomainSuggestion(new Uri(Navigation.BaseUri).Host);
     }
 
@@ -413,7 +413,7 @@
 
             var error = await SaveLdapCaAsync(Db, _caller, Time, LdapCa, bytes, CancellationToken.None);
             Snackbar.Add(error ?? "CA certificate saved. Use Test LDAP to check the connection.", error is null ? Severity.Success : Severity.Error);
-            _ldapCa = LdapCa.GetTrust();
+            _ldapCa = LdapCa.GetConnectionTrust();
         }
         finally
         {
@@ -428,7 +428,7 @@
         {
             var error = await RemoveLdapCaAsync(Db, _caller, Time, LdapCa, CancellationToken.None);
             Snackbar.Add(error ?? "CA certificate removed.", error is null ? Severity.Success : Severity.Error);
-            _ldapCa = LdapCa.GetTrust();
+            _ldapCa = LdapCa.GetConnectionTrust();
         }
         finally
         {

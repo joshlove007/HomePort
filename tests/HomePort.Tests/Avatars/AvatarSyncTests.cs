@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth;
@@ -5,6 +7,7 @@ using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Users.Avatars;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Avatars;
@@ -12,9 +15,9 @@ namespace HomePort.Tests.Avatars;
 /// <summary>HomePort with a fake directory and a stub for outgoing picture downloads, shared by one test class.</summary>
 public sealed class AvatarFixture : IDisposable
 {
-    public static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4];
-    public static readonly byte[] Jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 5, 6, 7, 8];
-    public static readonly byte[] OtherJpeg = [0xFF, 0xD8, 0xFF, 0xE0, 9, 9, 9, 9];
+    public static readonly byte[] Png = TestImages.Png;
+    public static readonly byte[] Jpeg = TestImages.Jpeg;
+    public static readonly byte[] OtherJpeg = TestImages.OtherJpeg;
 
     public AvatarFixture()
     {
@@ -24,6 +27,7 @@ public sealed class AvatarFixture : IDisposable
             {
                 services.AddSingleton<LdapGateway>(Ldap);
                 services.AddHttpClient<AvatarHttp>().ConfigurePrimaryHttpMessageHandler(() => Http);
+                services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Commands));
                 // Tests run the refresh and the orphan sweep themselves; the hosted one would sweep files they set up.
                 foreach (var hosted in services.Where(s => s.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService) && s.ImplementationType == typeof(AvatarRefreshService)).ToList())
                 {
@@ -38,6 +42,9 @@ public sealed class AvatarFixture : IDisposable
     internal FakeLdapGateway Ldap { get; } = new();
 
     internal StubHttpHandler Http { get; } = new();
+
+    /// <summary>The SQL the app runs, for tests that count queries.</summary>
+    internal CommandRecorder Commands { get; } = new();
 
     /// <summary>A user; <paramref name="trusted"/> as if the directory, an import or an admin set the name and email.</summary>
     public async Task<User> AddUserAsync(string username, string? image = null, string? email = null, string? password = null, bool trusted = true)
@@ -111,6 +118,21 @@ public sealed class AvatarFixture : IDisposable
     {
         Factory.Dispose();
         Http.Dispose();
+    }
+}
+
+/// <summary>Remembers the text of every command a database context runs.</summary>
+internal sealed class CommandRecorder : DbCommandInterceptor
+{
+    private readonly ConcurrentQueue<string> _texts = new();
+
+    public IReadOnlyCollection<string> Texts => _texts;
+
+    public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        _texts.Enqueue(command.CommandText);
+        return ValueTask.FromResult(result);
     }
 }
 
@@ -348,11 +370,15 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
     public async Task A_directory_photo_that_is_not_an_image_is_ignored()
     {
         var user = await _fixture.AddUserAsync("bad.photo");
+        var cut = await _fixture.AddUserAsync("cut.photo");
         _fixture.Ldap.People["bad.photo"] = new LdapPerson(null, null, "not a picture"u8.ToArray());
+        _fixture.Ldap.People["cut.photo"] = new LdapPerson(null, null, AvatarFixture.Png[..^12]);
 
         await _fixture.SignedInAsync(user, PasswordSignIn.LdapMethod);
+        await _fixture.SignedInAsync(cut, PasswordSignIn.LdapMethod);
 
         Assert.Null(await _fixture.ImageOfAsync(user.Id));
+        Assert.Null(await _fixture.ImageOfAsync(cut.Id));
     }
 
     [Fact]
@@ -428,6 +454,83 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
         Assert.Equal(0, await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel)));
         Assert.Equal(before + 2, LookupBinds());
         Assert.DoesNotContain(_fixture.Factory.Logs.Entries, e => e.Message.Contains("Stale-pass-0", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_refresh_stops_at_any_lookup_the_directory_does_not_answer_with_success()
+    {
+        await _fixture.AddUserAsync("failed.one");
+        await _fixture.AddUserAsync("failed.two");
+        var before = _fixture.Ldap.Binds.Count;
+        _fixture.Ldap.Outage = LdapBindStatus.Failed;
+        try
+        {
+            Assert.Equal(0, await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel)));
+        }
+        finally
+        {
+            _fixture.Ldap.Outage = null;
+        }
+
+        Assert.Equal(before + 1, _fixture.Ldap.Binds.Count);
+    }
+
+    [Fact]
+    public async Task The_refresh_uses_one_directory_and_stops_when_the_settings_name_another()
+    {
+        var first = await _fixture.AddUserAsync("moved.one");
+        var second = await _fixture.AddUserAsync("moved.two");
+        _fixture.Ldap.People["moved.one"] = new LdapPerson(null, null, AvatarFixture.Png);
+        _fixture.Ldap.People["moved.two"] = new LdapPerson(null, null, AvatarFixture.Png);
+        var before = _fixture.Ldap.Binds.Count;
+        var moved = false;
+        _fixture.Ldap.DuringBind = async () =>
+        {
+            if (!moved)
+            {
+                moved = true;
+                var ldap = await _fixture.WithScopeAsync(s => s.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section));
+                ldap.Hosts = ["ldaps://other-dc.elsewhere.test"];
+                await _fixture.SaveAsync(LdapSettings.Section, ldap);
+            }
+        };
+        try
+        {
+            Assert.Equal(0, await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel)));
+        }
+        finally
+        {
+            _fixture.Ldap.DuringBind = null;
+        }
+
+        Assert.Equal(before + 1, _fixture.Ldap.Binds.Count);
+        Assert.Equal("ldaps://dc.corp.test", _fixture.Ldap.BoundHosts[^1]);
+        Assert.Null(await _fixture.ImageOfAsync(first.Id));
+        Assert.Null(await _fixture.ImageOfAsync(second.Id));
+        Assert.Contains(_fixture.Factory.Logs.Entries, e => e.Message.Contains("directory settings changed while it ran", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Group_images_are_read_once_per_refresh_and_only_when_the_rules_need_them()
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            await _fixture.AddUserAsync($"picked.{i}", image: $"https://example.test/picked-{i}.png");
+        }
+
+        var fresh = await _fixture.AddUserAsync("no.picture.yet");
+        _fixture.Ldap.People["no.picture.yet"] = new LdapPerson(null, null, AvatarFixture.Png);
+        int GroupReads() => _fixture.Commands.Texts.Count(t => t.TrimStart().StartsWith("SELECT \"g\".\"Image\"", StringComparison.Ordinal) && t.Contains("FROM \"Groups\"", StringComparison.Ordinal));
+
+        var before = GroupReads();
+        await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel));
+        Assert.Equal(before + 1, GroupReads());
+
+        await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Id == fresh.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.Image, (string?)null), Cancel));
+        before = GroupReads();
+        await _fixture.SignedInAsync(fresh, PasswordSignIn.LdapMethod);
+        Assert.True(AvatarFiles.IsSynced(await _fixture.ImageOfAsync(fresh.Id)));
+        Assert.Equal(before, GroupReads());
     }
 
     [Fact]
