@@ -85,34 +85,43 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
         }
 
         var written = 0;
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-        db.Database.SetCommandTimeout(WriteTimeout);
-        for (var i = 0; i < batch.Count; i++)
+        var attempted = 0;
+        try
         {
-            var (id, seen) = batch[i];
-            var stale = seen - Precision;
-            try
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            db.Database.SetCommandTimeout(WriteTimeout);
+            for (; attempted < batch.Count; attempted++)
             {
-                // Also refuses to move "last seen" backwards or to write again within the precision.
-                written += await db.Sessions
-                    .Where(s => s.Id == id && s.LastSeen <= stale)
-                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeen, seen), cancellationToken);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
-            {
-                var error = exception.GetType().Name;
-                LogWriteFailed(logger, error, batch.Count - i);
-                foreach (var (laterId, laterSeen) in batch.Skip(i))
+                var (id, seen) = batch[attempted];
+                var stale = seen - Precision;
+                try
                 {
-                    Note(laterId, laterSeen);
+                    // Also refuses to move "last seen" backwards or to write again within the precision.
+                    written += await db.Sessions
+                        .Where(s => s.Id == id && s.LastSeen <= stale)
+                        .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeen, seen), cancellationToken);
                 }
-
-                break;
+                catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    var error = exception.GetType().Name;
+                    LogWriteFailed(logger, error, batch.Count - attempted);
+                    break;
+                }
             }
         }
+        finally
+        {
+            // Whatever wasn't written (a failure, or cancellation when HomePort stops) is noted again, so the next flush,
+            // the final one at shutdown included, still has it. Writing one twice is harmless: see the condition above.
+            foreach (var (id, seen) in batch.Skip(attempted))
+            {
+                Note(id, seen);
+            }
 
-        Interlocked.Add(ref _written, written);
+            Interlocked.Add(ref _written, written);
+        }
+
         return written;
     }
 
