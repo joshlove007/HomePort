@@ -1,0 +1,115 @@
+namespace HomePort.Web.Tabs;
+
+/// <summary>What to show for an icon reference: an image URL, or (for <c>alphanumeric::</c>) a few letters.</summary>
+public sealed record TabIcon(string? Url, string? Text = null)
+{
+    /// <summary>HomePort's own generic icon, used when a reference can't be shown.</summary>
+    public const string FallbackUrl = "/icons/tab.svg";
+
+    public static TabIcon Fallback { get; } = new(FallbackUrl);
+}
+
+/// <summary>
+/// Turns an icon reference (tabs, categories; format in docs/spec/api/tabs.md "Icon references") into something
+/// HomePort can show. HomePort ships no icon fonts, so <c>fontawesome::</c>, <c>materialize::</c> and the like get
+/// the generic icon. App logos come from homarr-labs/dashboard-icons (Apache-2.0).
+/// </summary>
+internal static class TabIcons
+{
+    public const string DashboardIconsBase = "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/svg/";
+
+    /// <summary>Where uploaded tab images are served from (files in <c>&lt;DataPath&gt;/images/tabs</c>).</summary>
+    public const string UploadPath = "/images/tabs/";
+
+    private static readonly string[] UploadFolders = ["images/tabs/", "data/userTabs/"];
+    private const string BundledFolder = "plugins/images/tabs/";
+
+    public static TabIcon Resolve(string? reference)
+    {
+        reference = reference?.Trim();
+        if (string.IsNullOrEmpty(reference))
+        {
+            return TabIcon.Fallback;
+        }
+
+        var separator = reference.IndexOf("::", StringComparison.Ordinal);
+        if (separator > 0)
+        {
+            var name = reference[(separator + 2)..].Trim();
+            return reference[..separator].ToLowerInvariant() switch
+            {
+                "url" => FromUrl(name),
+                "alphanumeric" when name.Length > 0 => new TabIcon(null, name.Length > 3 ? name[..3] : name),
+                "dashboard-icons" or "dashboard" => DashboardIcon(name),
+                _ => TabIcon.Fallback,
+            };
+        }
+
+        if (reference.Contains("://", StringComparison.Ordinal) || reference.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            return FromUrl(reference);
+        }
+
+        if (reference.StartsWith('/') && !reference.StartsWith("//", StringComparison.Ordinal))
+        {
+            return new TabIcon(reference);
+        }
+
+        foreach (var folder in UploadFolders)
+        {
+            if (reference.StartsWith(folder, StringComparison.OrdinalIgnoreCase))
+            {
+                var file = reference[folder.Length..];
+                return IsUploadFileName(file) ? new TabIcon(UploadPath + file) : TabIcon.Fallback;
+            }
+        }
+
+        // Organizr's bundled app images aren't shipped; their file names are usually the app name, as in dashboard-icons.
+        if (reference.StartsWith(BundledFolder, StringComparison.OrdinalIgnoreCase))
+        {
+            return DashboardIcon(Path.GetFileNameWithoutExtension(reference[BundledFolder.Length..]));
+        }
+
+        return DashboardIcon(reference);
+    }
+
+    /// <summary>A plain file name with an image extension, nothing that could leave the folder.</summary>
+    public static bool IsUploadFileName(string file) =>
+        file.Length is > 0 and <= 200 &&
+        char.IsAsciiLetterOrDigit(file[0]) &&
+        file.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' || c is '-' || c is '_') &&
+        !file.Contains("..", StringComparison.Ordinal) &&
+        ContentType(file) is not null;
+
+    public static string? ContentType(string file) => Path.GetExtension(file).ToLowerInvariant() switch
+    {
+        ".png" => "image/png",
+        ".jpg" or ".jpeg" => "image/jpeg",
+        ".gif" => "image/gif",
+        ".webp" => "image/webp",
+        ".svg" => "image/svg+xml",
+        ".ico" => "image/x-icon",
+        _ => null,
+    };
+
+    private static TabIcon FromUrl(string url) =>
+        url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+        url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+        url.StartsWith("data:image/", StringComparison.OrdinalIgnoreCase)
+            ? new TabIcon(url)
+            : TabIcon.Fallback;
+
+    /// <summary>dashboard-icons names are lowercase with dashes, for example <c>home-assistant</c>.</summary>
+    private static TabIcon DashboardIcon(string name)
+    {
+        name = name.Trim().ToLowerInvariant().Replace(' ', '-').Replace('_', '-');
+        if (name.EndsWith(".svg", StringComparison.Ordinal) || name.EndsWith(".png", StringComparison.Ordinal))
+        {
+            name = name[..^4];
+        }
+
+        return name.Length is > 0 and <= 100 && name.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-')
+            ? new TabIcon(DashboardIconsBase + name + ".svg")
+            : TabIcon.Fallback;
+    }
+}
