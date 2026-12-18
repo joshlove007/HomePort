@@ -24,6 +24,11 @@ public sealed class AvatarFixture : IDisposable
             {
                 services.AddSingleton<LdapGateway>(Ldap);
                 services.AddHttpClient<AvatarHttp>().ConfigurePrimaryHttpMessageHandler(() => Http);
+                // Tests run the refresh and the orphan sweep themselves; the hosted one would sweep files they set up.
+                foreach (var hosted in services.Where(s => s.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService) && s.ImplementationType == typeof(AvatarRefreshService)).ToList())
+                {
+                    services.Remove(hosted);
+                }
             },
         };
     }

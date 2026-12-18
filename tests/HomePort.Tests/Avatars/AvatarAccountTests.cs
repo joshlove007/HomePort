@@ -124,7 +124,7 @@ public sealed partial class AvatarAccountTests : IClassFixture<AvatarFixture>
         var deleted = await _fixture.WithScopeAsync(s =>
             s.GetRequiredService<AvatarFiles>().SweepOrphansAsync(s.GetRequiredService<HomePortDb>(), DateTime.UtcNow - AvatarRefreshService.SweepInterval, Cancel));
 
-        Assert.True(deleted >= 1);
+        Assert.Equal(1, deleted);
         Assert.False(File.Exists(orphan));
         Assert.True(File.Exists(fresh));
         Assert.True(File.Exists(userFile));
