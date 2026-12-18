@@ -15,16 +15,26 @@ public sealed class PlexWidgetTests : IDisposable
 
     public void Dispose() => _app.Dispose();
 
-    private static async Task<(HttpStatusCode Status, string Body)> GetAsync(HttpClient client, string path, string? fetchSite = null)
+    /// <summary>A homepage data route, as homepage.js calls it (with the homepage header unless <paramref name="homepageHeader"/> is false).</summary>
+    private static async Task<(HttpStatusCode Status, string Body)> GetAsync(HttpClient client, string path, string? fetchSite = null, bool homepageHeader = true)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
+        if (homepageHeader)
+        {
+            request.Headers.Add(HomepageEndpoints.RequestHeader, "1");
+        }
+
         if (fetchSite is not null)
         {
             request.Headers.Add("Sec-Fetch-Site", fetchSite);
         }
 
         using var response = await client.SendAsync(request, Cancel);
-        Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        if (homepageHeader)
+        {
+            Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
+        }
+
         return (response.StatusCode, await response.Content.ReadAsStringAsync(Cancel));
     }
 
@@ -310,6 +320,8 @@ public sealed class PlexWidgetTests : IDisposable
         using var user = await _app.ClientAsync("plex-csrf", GroupLevels.User);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await GetAsync(user, PlexEndpoints.RecentPath, "cross-site")).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await GetAsync(user, PlexEndpoints.RecentPath, homepageHeader: false)).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await GetAsync(user, PlexEndpoints.PlaylistsPath, homepageHeader: false)).Status);
         var (cardStatus, card) = await GetAsync(user, "/homepage/data/plex", "same-site");
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/v2/homepage/plex/streams", UriKind.Relative));
         request.Headers.Add("Sec-Fetch-Site", "cross-site");

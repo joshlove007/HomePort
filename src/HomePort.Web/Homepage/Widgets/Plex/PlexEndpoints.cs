@@ -24,16 +24,18 @@ internal static partial class PlexEndpoints
 
     public static void MapHomePort(IEndpointRouteBuilder app)
     {
-        app.MapGet(RecentPath, (HttpContext http, SettingsStore settings) => HomePortAsync(http, settings, PlexBlock.Recent));
-        app.MapGet(PlaylistsPath, (HttpContext http, SettingsStore settings) => HomePortAsync(http, settings, PlexBlock.Playlists));
+        app.MapGet(RecentPath, (HttpContext http, SettingsStore settings) => HomePortAsync(http, settings, PlexBlock.Recent))
+            .WithWidgetErrors(PlexWidget.Type).RequireHomepageHeader();
+        app.MapGet(PlaylistsPath, (HttpContext http, SettingsStore settings) => HomePortAsync(http, settings, PlexBlock.Playlists))
+            .WithWidgetErrors(PlexWidget.Type).RequireHomepageHeader();
     }
 
     public static void MapCompat(RouteGroupBuilder api)
     {
-        api.MapGet("/homepage/plex/streams", (HttpContext http, SettingsStore settings) => CompatListAsync(http, settings, PlexBlock.Streams));
-        api.MapGet("/homepage/plex/recent", (HttpContext http, SettingsStore settings) => CompatListAsync(http, settings, PlexBlock.Recent));
-        api.MapGet("/homepage/plex/playlists", CompatPlaylistsAsync);
-        api.MapPost("/homepage/plex/metadata", CompatMetadataAsync).RequireCompatFormKey();
+        api.MapGet("/homepage/plex/streams", (HttpContext http, SettingsStore settings) => CompatListAsync(http, settings, PlexBlock.Streams)).WithWidgetErrors(PlexWidget.Type);
+        api.MapGet("/homepage/plex/recent", (HttpContext http, SettingsStore settings) => CompatListAsync(http, settings, PlexBlock.Recent)).WithWidgetErrors(PlexWidget.Type);
+        api.MapGet("/homepage/plex/playlists", CompatPlaylistsAsync).WithWidgetErrors(PlexWidget.Type);
+        api.MapPost("/homepage/plex/metadata", CompatMetadataAsync).WithWidgetErrors(PlexWidget.Type).RequireCompatFormKey();
     }
 
     /// <summary>The card's data (<c>/homepage/data/plex</c>): now playing, when the caller may see it.</summary>
