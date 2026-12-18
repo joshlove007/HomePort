@@ -209,11 +209,15 @@ internal static class UserRules
             : null;
     }
 
-    /// <summary>Removes the user's sessions and SSO links, then the user.</summary>
+    /// <summary>
+    /// Removes the user's sessions and SSO links, then the user. Their speed test results stay (admins see them) but are
+    /// detached, so a later account with the same id doesn't inherit them.
+    /// </summary>
     public static async Task DeleteAsync(HomePortDb db, User user, CancellationToken cancellationToken)
     {
         await db.Sessions.Where(s => s.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
         await db.ExternalLogins.Where(l => l.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
+        await db.SpeedtestResults.Where(r => r.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(r => r.UserId, (int?)null), cancellationToken);
         db.Users.Remove(user);
         await db.SaveChangesAsync(cancellationToken);
     }

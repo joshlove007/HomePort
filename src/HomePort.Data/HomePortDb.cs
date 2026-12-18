@@ -33,6 +33,8 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<AuditEntry> AuditLog => Set<AuditEntry>();
 
+    public DbSet<SpeedtestResult> SpeedtestResults => Set<SpeedtestResult>();
+
     /// <summary>
     /// Call after changing users or sessions with <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> in a way that can end or
     /// narrow access (revoking sessions, for example), so caches of access decisions drop what they read. Tracked changes
@@ -103,6 +105,8 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         });
 
         modelBuilder.Entity<AuditEntry>().HasIndex(a => a.Time);
+
+        modelBuilder.Entity<SpeedtestResult>().HasIndex(r => r.UserId);
     }
 
     /// <summary>The groups every install starts with, at Organizr's levels.</summary>
