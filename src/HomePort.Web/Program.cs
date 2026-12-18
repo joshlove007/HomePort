@@ -3,6 +3,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
 using HomePort.Web.Components;
+using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Import;
 using HomePort.Web.Plugins.Speedtest;
@@ -28,6 +29,7 @@ builder.AddHomePortAuth(options);
 builder.AddHomePortSignin();
 builder.AddHomePortOidc();
 builder.AddHomePortUi();
+builder.AddHomepage(options);
 
 var app = builder.Build();
 
@@ -45,6 +47,7 @@ app.MapSignOutEndpoints();
 app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();
 app.MapSpeedtestEndpoints();
+app.MapHomepageEndpoints();
 app.MapHomePortUi();
 
 await app.RunAsync();

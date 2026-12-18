@@ -59,6 +59,9 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
     /// <summary>Everything the app logged.</summary>
     public ListLoggerProvider Logs { get; } = new();
 
+    /// <summary>Test-only service changes, applied after the app's own registrations.</summary>
+    public Action<IServiceCollection>? TestServices { get; init; }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("HomePort:DataPath", _data.Path);
@@ -74,6 +77,7 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
             services.AddTransient<IStartupFilter, TestHooksStartupFilter>();
             services.ConfigureDbContext<HomePortDb>(options => options.ConfigureWarnings(warnings => warnings.Ignore(RelationalEventId.PendingModelChangesWarning)));
             ConfigureServices?.Invoke(services);
+            TestServices?.Invoke(services);
         });
     }
 
