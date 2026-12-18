@@ -3,7 +3,21 @@ using System.Globalization;
 namespace HomePort.Web.Tabs;
 
 /// <summary>The caller's values for the tab URL variables.</summary>
-internal sealed record TabUrlContext(string Domain, string Username, string Email, string GroupName, int GroupId, string Komga);
+internal sealed record TabUrlContext(string Domain, string Username, string Email, string GroupName, int GroupId, string Komga)
+{
+    /// <summary>The values for the caller of <paramref name="http"/>, given their user row (null for guests) and group name.</summary>
+    public static TabUrlContext For(HttpContext http, Data.User? user, string? groupName)
+    {
+        var caller = Auth.CurrentUser.From(http);
+        return new TabUrlContext(
+            http.Request.Host.Value ?? string.Empty,
+            user?.Username ?? caller.Username ?? string.Empty,
+            user?.Email ?? string.Empty,
+            groupName ?? string.Empty,
+            caller.GroupId,
+            http.Request.Cookies[PortalMenu.KomgaCookie] ?? string.Empty);
+    }
+}
 
 /// <summary>Tab URLs as shown to the caller. Variables: docs/spec/api/tabs.md "URL variables".</summary>
 internal static class TabUrls
