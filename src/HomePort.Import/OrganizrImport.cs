@@ -17,7 +17,7 @@ public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, T
     public const string WorkFolderName = "import";
 
     /// <summary>Settings section with every config key the importer didn't map, kept verbatim (secrets excepted).</summary>
-    public const string UnmappedSection = "unmapped";
+    public const string UnmappedSection = SettingsMap.UnmappedSection;
 
     public Task<ImportReport> DryRunAsync(string databasePath, string configPath, string dataPath, ImportOptions? options = null, CancellationToken cancellationToken = default) =>
         RunAsync(databasePath, configPath, dataPath, options ?? new ImportOptions(), apply: false, cancellationToken);

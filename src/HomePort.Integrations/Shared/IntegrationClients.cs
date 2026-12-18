@@ -17,7 +17,17 @@ public sealed class IntegrationClients(IHttpClientFactory factory, IServiceProvi
     public HttpClient CreateHttpClient(string name, IntegrationServer server)
     {
         ArgumentNullException.ThrowIfNull(server);
-        var http = factory.CreateClient(IntegrationHttp.ClientName(name, IntegrationHttp.TlsFor(server, authority.IsAvailable)));
+        return CreateHttpClient(name, server, IntegrationHttp.TlsFor(server, authority.IsAvailable));
+    }
+
+    /// <summary>
+    /// Like <see cref="CreateHttpClient(string, IntegrationServer)"/>, but with a TLS mode the caller chose, for clients
+    /// that need a stricter policy than <see cref="IntegrationHttp.TlsFor"/> (single sign-on sends passwords).
+    /// </summary>
+    public HttpClient CreateHttpClient(string name, IntegrationServer server, IntegrationTls tls)
+    {
+        ArgumentNullException.ThrowIfNull(server);
+        var http = factory.CreateClient(IntegrationHttp.ClientName(name, tls));
         http.BaseAddress = server.BaseUri;
         http.Timeout = IntegrationHttp.ClampTimeout(server.Timeout);
         http.MaxResponseContentBufferSize = IntegrationHttp.MaxResponseBytes;

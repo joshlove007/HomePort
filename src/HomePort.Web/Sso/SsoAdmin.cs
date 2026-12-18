@@ -1,0 +1,137 @@
+using System.Data;
+using HomePort.Data;
+using HomePort.Integrations;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Components.Admin;
+using HomePort.Web.Sso.Jellyfin;
+using HomePort.Web.Sso.Seerr;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Sso;
+
+/// <summary>One line of a connection test on the admin pages.</summary>
+internal sealed record SsoCheck(bool Ok, string Text);
+
+/// <summary>
+/// The Jellyfin and Seerr admin pages' changes, checked on the server. The settings decide where people's passwords
+/// are sent at sign-in and which accounts Quick Connect may approve, so only Admins may change them; Co-Admins can view
+/// them, run the tests and use the plugin buttons. An admin page stays open as long as its connection, so every action
+/// first re-reads the caller (<see cref="AdminPage.ResolveCallerAsync"/>) in its own scope.
+/// </summary>
+internal static class SsoAdmin
+{
+    public const string NotAllowed = "Your session has ended or you may no longer do this. Reload the page.";
+    public const string AdminOnly = "Only Admins can change single sign-on into other apps: it decides where people's passwords are sent.";
+
+    /// <summary>True when the caller is, right now, an Admin with an active session.</summary>
+    public static async Task<bool> IsAdminAsync(IServiceScopeFactory scopes, CurrentUser caller, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        return await ResolveAsync(scope.ServiceProvider, caller, cancellationToken) is { GroupId: GroupLevels.Admin };
+    }
+
+    /// <summary>Runs <paramref name="work"/> in a fresh scope if the caller is still at least a Co-Admin; false when they aren't.</summary>
+    public static async Task<bool> RunAsync(IServiceScopeFactory scopes, CurrentUser caller, Func<IServiceProvider, Task> work, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        if (await ResolveAsync(scope.ServiceProvider, caller, cancellationToken) is null)
+        {
+            return false;
+        }
+
+        await work(scope.ServiceProvider);
+        return true;
+    }
+
+    public static Task<string?> SaveJellyfinAsync(IServiceScopeFactory scopes, CurrentUser caller, JellyfinSsoSettings submitted, string? apiKey, CancellationToken cancellationToken)
+    {
+        submitted.Url = submitted.Url.Trim();
+        submitted.PublicUrl = submitted.PublicUrl.Trim();
+        submitted.ApiKeyFile = submitted.ApiKeyFile.Trim();
+        submitted.PluginRepository = string.IsNullOrWhiteSpace(submitted.PluginRepository) ? JellyfinSsoSettings.DefaultPluginRepository : submitted.PluginRepository.Trim();
+        var problem = SsoUrls.Problem("The Jellyfin API URL", submitted.Url)
+            ?? SsoUrls.Problem("The public Jellyfin URL", submitted.PublicUrl)
+            ?? FileProblem(submitted.ApiKeyFile)
+            ?? (Uri.TryCreate(submitted.PluginRepository, UriKind.Absolute, out var repository) && repository.Scheme == Uri.UriSchemeHttps
+                ? null
+                : "The plugin repository must be an https:// address: Jellyfin installs code from it.");
+        return problem is not null
+            ? Task.FromResult<string?>(problem)
+            : SaveAsync(scopes, caller, "sso.jellyfin.update", async services =>
+            {
+                await services.GetRequiredService<SettingsStore>().SaveAsync(JellyfinSsoSettings.Section, submitted, cancellationToken);
+                await services.GetRequiredService<SecretStore>().ApplyAsync(JellyfinSsoSettings.ApiKeySecret, apiKey, cancellationToken);
+            }, cancellationToken);
+    }
+
+    public static Task<string?> SaveSeerrAsync(
+        IServiceScopeFactory scopes, CurrentUser caller, SeerrSsoSettings submitted, string? apiKey, string? fallbackPassword, CancellationToken cancellationToken)
+    {
+        submitted.Url = submitted.Url.Trim();
+        submitted.FallbackUser = submitted.FallbackUser.Trim();
+        submitted.ApiKeyFile = submitted.ApiKeyFile.Trim();
+        submitted.FallbackPasswordFile = submitted.FallbackPasswordFile.Trim();
+        var problem = SsoUrls.Problem("The Seerr URL", submitted.Url)
+            ?? FileProblem(submitted.ApiKeyFile)
+            ?? FileProblem(submitted.FallbackPasswordFile)
+            ?? (submitted.AuthType is SeerrSsoSettings.AuthAuto or SeerrSsoSettings.AuthLocal or SeerrSsoSettings.AuthJellyfin
+                ? null
+                : "Choose how HomePort signs people in to Seerr.");
+        return problem is not null
+            ? Task.FromResult<string?>(problem)
+            : SaveAsync(scopes, caller, "sso.seerr.update", async services =>
+            {
+                await services.GetRequiredService<SettingsStore>().SaveAsync(SeerrSsoSettings.Section, submitted, cancellationToken);
+                var secrets = services.GetRequiredService<SecretStore>();
+                await secrets.ApplyAsync(SeerrSsoSettings.ApiKeySecret, apiKey, cancellationToken);
+                await secrets.ApplyAsync(SeerrSsoSettings.FallbackPasswordSecret, fallbackPassword, cancellationToken);
+            }, cancellationToken);
+    }
+
+    /// <summary>What went wrong talking to <paramref name="app"/>, safe to show: no credentials, no URLs with codes.</summary>
+    public static string Describe(string app, Exception exception) => exception switch
+    {
+        IntegrationException integration => integration.Message,
+        HttpRequestException http => $"{app} couldn't be reached ({http.HttpRequestError})",
+        _ => $"{app} didn't answer in time",
+    };
+
+    public static bool IsAppFailure(Exception exception, CancellationToken cancellationToken) =>
+        exception is IntegrationException or HttpRequestException || (exception is TaskCanceledException && !cancellationToken.IsCancellationRequested);
+
+    private static string? FileProblem(string reference) =>
+        reference.Length == 0 || reference.StartsWith(SecretStore.FileReferencePrefix, StringComparison.Ordinal)
+            ? null
+            : $"A secret file must look like {SecretStore.FileReferencePrefix}/run/secrets/name.";
+
+    // BEGIN IMMEDIATE (Serializable on SQLite) before the caller is read, as in AdminWrite: the check, the settings and
+    // the secrets are written as one, against the caller as they are at that moment.
+    private static async Task<string?> SaveAsync(IServiceScopeFactory scopes, CurrentUser caller, string action, Func<IServiceProvider, Task> save, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomePortDb>();
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        var current = await ResolveAsync(services, caller, cancellationToken);
+        if (current is null)
+        {
+            return NotAllowed;
+        }
+
+        if (current.GroupId != GroupLevels.Admin)
+        {
+            return AdminOnly;
+        }
+
+        await save(services);
+        AdminAudit.Add(db, current, services.GetRequiredService<TimeProvider>(), action, "Settings saved");
+        await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return null;
+    }
+
+    private static Task<CurrentUser?> ResolveAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken) =>
+        AdminPage.ResolveCallerAsync(
+            services.GetRequiredService<HomePortDb>(), caller, services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime, cancellationToken);
+}

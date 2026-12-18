@@ -9,6 +9,7 @@ using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Import;
 using HomePort.Web.Plugins.Speedtest;
+using HomePort.Web.Sso;
 using HomePort.Web.Tabs;
 
 // The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
@@ -36,6 +37,7 @@ builder.AddHomePortAuth(options);
 builder.AddHomePortSignin();
 builder.AddHomePortOidc();
 builder.AddHomePortForwardAuth();
+builder.AddHomePortSso();
 builder.AddHomePortUi();
 builder.AddHomepage(options);
 
@@ -46,6 +48,7 @@ await app.MigrateHomePortDataAsync();
 app.UseHomePortHosting(options);
 app.UseForwardAuth();
 app.UseAuthentication();
+app.UseHomePortSso();
 app.UseAuthorization();
 app.UseAntiforgery();
 
