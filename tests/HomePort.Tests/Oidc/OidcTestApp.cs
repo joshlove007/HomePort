@@ -5,6 +5,8 @@ using HomePort.Web.Auth.Oidc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Oidc;
@@ -20,6 +22,7 @@ internal sealed class OidcTestApp : IDisposable
         {
             services.AddHttpClient<OidcHttp>().ConfigurePrimaryHttpMessageHandler(() => Idp);
             services.AddSingleton<TimeProvider>(Time);
+            services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(Saves));
         }));
         App.Services.GetRequiredService<SignInHooks>().OnSignedIn((signIn, _) =>
         {
@@ -31,6 +34,11 @@ internal sealed class OidcTestApp : IDisposable
     public WebApplicationFactory<Program> App { get; }
 
     public FakeIdp Idp { get; } = new();
+
+    /// <summary>Runs <see cref="SaveHook.Before"/> as any of the app's database contexts starts saving.</summary>
+    public SaveHook Saves { get; } = new();
+
+    public IServiceScopeFactory Scopes => App.Services.GetRequiredService<IServiceScopeFactory>();
 
     /// <summary>HomePort's clock; move it forward to make a sign-in late.</summary>
     public ShiftedTime Time { get; } = new();
@@ -122,4 +130,20 @@ internal sealed class ShiftedTime : TimeProvider
     public TimeSpan Offset { get; set; }
 
     public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Offset;
+}
+
+/// <summary>Lets a test act at the moment the app saves, for example to fail it or to race it.</summary>
+internal sealed class SaveHook : SaveChangesInterceptor
+{
+    public Func<DbContextEventData, Task>? Before { get; set; }
+
+    public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+    {
+        if (Before is { } before)
+        {
+            await before(eventData);
+        }
+
+        return result;
+    }
 }

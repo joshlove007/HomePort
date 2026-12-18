@@ -244,6 +244,22 @@ internal static class UserRules
         }
     }
 
+    /// <summary>
+    /// Whether two usernames or emails are the same the way the database compares them (SQLite NOCASE folds ASCII A-Z
+    /// only), so "Änne" and "änne" differ here too.
+    /// </summary>
+    public static bool SameIdentifier(string? a, string? b) =>
+        a is null || b is null ? a == b : string.Equals(FoldAscii(a), FoldAscii(b), StringComparison.Ordinal);
+
+    private static string FoldAscii(string text) =>
+        string.Create(text.Length, text, (span, source) =>
+        {
+            for (var i = 0; i < source.Length; i++)
+            {
+                span[i] = char.IsAsciiLetterUpper(source[i]) ? (char)(source[i] + 32) : source[i];
+            }
+        });
+
     public static bool IsValidEmail(string email) =>
         MailAddress.TryCreate(email, out var address) && address.Address == email && address.Host.Length > 0;
 

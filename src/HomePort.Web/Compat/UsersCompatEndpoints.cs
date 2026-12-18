@@ -143,7 +143,7 @@ internal static class UsersCompatEndpoints
                 return error;
             }
 
-            identifierChanged |= !string.Equals(username, user.Username, StringComparison.OrdinalIgnoreCase);
+            identifierChanged |= !UserRules.SameIdentifier(username, user.Username);
             user.Username = username!;
             changed.Add("username");
         }
@@ -156,7 +156,7 @@ internal static class UsersCompatEndpoints
                 return error;
             }
 
-            identifierChanged |= !string.Equals(email, user.Email, StringComparison.OrdinalIgnoreCase);
+            identifierChanged |= !UserRules.SameIdentifier(email, user.Email);
             user.Email = email;
             changed.Add("email");
         }

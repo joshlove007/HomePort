@@ -174,7 +174,7 @@
                 return emailError;
             }
 
-            if (!string.Equals(email, user.Email, StringComparison.OrdinalIgnoreCase))
+            if (!UserRules.SameIdentifier(email, user.Email))
             {
                 UserRules.NoteIdentifierChange(caller, user);
             }

@@ -1,13 +1,10 @@
 @page "/admin/oidc/{Provider}"
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@inject SettingsStore Settings
-@inject SecretStore Secrets
-@inject HomePortDb Db
+@inject IServiceScopeFactory Scopes
 @inject OidcHttp Oidc
 @inject EntraCertificate Certificates
 @inject HomePortOptions Options
-@inject TimeProvider Time
 @inject ISnackbar Snackbar
 @inject IDialogService Dialogs
 @inject NavigationManager Navigation
@@ -201,28 +198,33 @@ else if (_provider is not null)
         }
 
         _caller = CurrentUser.From((await AuthenticationState).User);
-        _isAdmin = await OidcAdminActions.IsAdminAsync(Db, _caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
         await LoadAsync();
     }
 
+    // The page lives as long as its connection, so every load and change uses a fresh scope (and database context).
     private async Task LoadAsync()
     {
-        _provider = await Settings.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
+        _isAdmin = await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None);
+        await using var scope = Scopes.CreateAsyncScope();
+        _provider = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
         _mappings = GroupMapper.Format(_provider.GroupMappings ?? []);
         _scopes = string.Join(",", _provider.Scopes);
         _secretExpires = _provider.ClientSecretExpiryDate?.ToDateTime(TimeOnly.MinValue);
-        _secret = await Secrets.GetAsync(OidcProviderSettings.SecretName(_preset.Id)) is null ? string.Empty : SecretStore.Masked;
+        _secret = await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(OidcProviderSettings.SecretName(_preset.Id)) is null ? string.Empty : SecretStore.Masked;
         _certificate = _preset.IsEntra ? Certificates.Current : null;
         _breadcrumbs = [new("Single sign-on", "/admin/oidc"), new(_preset.NameFor(_provider), null, disabled: true)];
         await LoadLinksAsync();
     }
 
-    private async Task LoadLinksAsync() =>
-        _links = await Db.ExternalLogins.AsNoTracking()
+    private async Task LoadLinksAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        _links = await scope.ServiceProvider.GetRequiredService<HomePortDb>().ExternalLogins.AsNoTracking()
             .Where(l => l.Provider == _preset!.Id)
             .OrderBy(l => l.User!.Username)
             .Select(l => new LinkRow(l.Id, l.User!.Username, _isAdmin ? l.Subject : null, l.Linked))
             .ToListAsync();
+    }
 
     private async Task SaveAsync()
     {
@@ -250,7 +252,7 @@ else if (_provider is not null)
             _provider.TenantId = _provider.TenantId.Trim();
             _provider.DiscoveryUrl = _provider.DiscoveryUrl.Trim();
 
-            if (await OidcAdminActions.SaveProviderAsync(Db, Time, Secrets, _caller, _preset!.Id, _provider, _secret, CancellationToken.None) is { } refused)
+            if (await OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, CancellationToken.None) is { } refused)
             {
                 _isAdmin = false;
                 Snackbar.Add(refused, Severity.Error);
@@ -274,9 +276,17 @@ else if (_provider is not null)
         try
         {
             // Admins test what's in the form before saving it; everyone else only ever tests the saved settings.
-            var settings = await OidcAdminActions.IsAdminAsync(Db, _caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)
-                ? _provider!
-                : await Settings.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
+            OidcProviderSettings settings;
+            if (await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None))
+            {
+                settings = _provider!;
+            }
+            else
+            {
+                await using var scope = Scopes.CreateAsyncScope();
+                settings = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
+            }
+
             _testResult = await OidcEndpoints.TestDiscoveryAsync(Oidc, _preset!, settings, CancellationToken.None);
         }
         finally
@@ -293,7 +303,7 @@ else if (_provider is not null)
             return;
         }
 
-        if (await OidcAdminActions.CreateEntraCertificateAsync(Db, Certificates, _caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is { } refused)
+        if (await OidcAdminActions.CreateEntraCertificateAsync(Scopes, _caller, CancellationToken.None) is { } refused)
         {
             Snackbar.Add(refused, Severity.Error);
             return;
@@ -310,7 +320,7 @@ else if (_provider is not null)
         _busy = true;
         try
         {
-            if (await OidcAdminActions.RemoveLinkAsync(Db, _caller, Time.GetUtcNow().UtcDateTime, linkId, CancellationToken.None) is { } refused)
+            if (await OidcAdminActions.RemoveLinkAsync(Scopes, _caller, linkId, CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
             }

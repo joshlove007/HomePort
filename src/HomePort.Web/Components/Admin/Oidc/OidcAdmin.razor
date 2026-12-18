@@ -2,11 +2,9 @@
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @attribute [AdminNav("Single sign-on", Icon = Icons.Material.Filled.Key, Group = "Sign-in", Order = 20)]
-@inject SettingsStore Settings
-@inject HomePortDb Db
+@inject IServiceScopeFactory Scopes
 @inject ISnackbar Snackbar
 @inject NavigationManager Navigation
-@inject TimeProvider Time
 
 <PageTitle>Single sign-on · HomePort</PageTitle>
 
@@ -130,17 +128,20 @@ else
     protected override async Task OnInitializedAsync()
     {
         _caller = CurrentUser.From((await AuthenticationState).User);
-        _isAdmin = await OidcAdminActions.IsAdminAsync(Db, _caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
         await LoadAsync();
-        _groups = await Db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
     }
 
+    // The page lives as long as its connection, so every load and change uses a fresh scope (and database context).
     private async Task LoadAsync()
     {
-        _config = await OidcConfig.LoadAsync(Settings, CancellationToken.None);
+        _isAdmin = await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None);
+        await using var scope = Scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        _config = await OidcConfig.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None);
         _settings = _config.Global;
         _mappings = GroupMapper.Format(_settings.GroupMappings ?? []);
-        _myLinks = await Db.ExternalLogins.AsNoTracking()
+        _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
+        _myLinks = await db.ExternalLogins.AsNoTracking()
             .Where(l => l.UserId == _caller.Id && !ExternalLoginKinds.NotSso.Contains(l.Provider))
             .OrderBy(l => l.Provider)
             .ToListAsync();
@@ -159,7 +160,7 @@ else
         {
             _settings!.GroupClaim = string.IsNullOrWhiteSpace(_settings.GroupClaim) ? "groups" : _settings.GroupClaim.Trim();
             _settings.GroupMappings = mappings;
-            if (await OidcAdminActions.SaveGlobalAsync(Db, Time, _caller, _settings, CancellationToken.None) is { } refused)
+            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings, CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
             }
@@ -168,7 +169,6 @@ else
                 Snackbar.Add("Saved", Severity.Success);
             }
 
-            _isAdmin = await OidcAdminActions.IsAdminAsync(Db, _caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
             await LoadAsync();
         }
         finally
@@ -185,7 +185,7 @@ else
         _busy = true;
         try
         {
-            if (await OidcAdminActions.RemoveLinkAsync(Db, _caller, Time.GetUtcNow().UtcDateTime, link.Id, CancellationToken.None) is { } refused)
+            if (await OidcAdminActions.RemoveLinkAsync(Scopes, _caller, link.Id, CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
             }
