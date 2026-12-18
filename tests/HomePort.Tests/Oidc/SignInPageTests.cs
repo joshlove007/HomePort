@@ -31,6 +31,12 @@ public sealed class SignInPageTests : IDisposable
         // The sign-in page's default layout, SSO first with the password form folded away.
         Assert.Contains("<details id=\"local\"", page, StringComparison.Ordinal);
         Assert.DoesNotContain("data-auto-redirect", page, StringComparison.Ordinal);
+        // One filled button, the provider's; the password form's is outlined.
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(page, "class=\"hp-button[\" ]"));
+        Assert.Contains("class=\"hp-button hp-signin-sso-button\" href=\"/api/v2/oidc/keycloak/authorize", page, StringComparison.Ordinal);
+        Assert.Contains("<button type=\"submit\" class=\"hp-signin-secondary\">Sign in</button>", page, StringComparison.Ordinal);
+        // Nothing grabs focus from the folded-away form.
+        Assert.DoesNotContain("autofocus", page, StringComparison.Ordinal);
     }
 
     [Fact]

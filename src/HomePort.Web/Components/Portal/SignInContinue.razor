@@ -1,4 +1,5 @@
 @page "/signin/continue"
+@layout SignInLayout
 @inject PasswordSignIn PasswordSignIn
 @inject NavigationManager Navigation
 
@@ -12,9 +13,10 @@
         <meta http-equiv="refresh" content="@($"0;url={_target}")" />
     </HeadContent>
 
-    <section class="hp-card hp-narrow">
+    <section class="hp-card hp-signin">
         <h1>Signed in</h1>
-        <p><a href="@_target">Continue to @_host</a></p>
+        <p class="hp-signin-intro">Taking you to @_host…</p>
+        <a class="hp-button hp-signin-continue" href="@_target">Continue to @_host</a>
     </section>
 }
 

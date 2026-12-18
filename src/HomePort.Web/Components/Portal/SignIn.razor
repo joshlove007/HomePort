@@ -1,4 +1,5 @@
 @page "/signin"
+@layout SignInLayout
 @using HomePort.Web.Auth.Oidc
 @inject PasswordSignIn PasswordSignIn
 @inject SignInHooks Hooks
@@ -7,15 +8,21 @@
 @inject NavigationManager Navigation
 
 <PageTitle>Sign in · HomePort</PageTitle>
-<HeadContent>
-    <link rel="stylesheet" href="@Assets["signin.css"]" />
-</HeadContent>
 
-<section class="hp-card hp-narrow hp-signin" data-auto-redirect="@_autoRedirect">
-    <h1>@(string.IsNullOrWhiteSpace(_settings.Title) ? "Sign in" : _settings.Title)</h1>
-    @if (!string.IsNullOrWhiteSpace(_settings.Text))
+@* One primary (filled) button per step: the first single sign-on button when single sign-on comes first, else the
+   password form's. Everything else is outlined or a link. *@
+<section class="hp-card hp-signin" data-auto-redirect="@_autoRedirect">
+    @if (_pendingKey is not null)
     {
-        <p class="hp-muted">@_settings.Text</p>
+        <h1>Two-factor sign-in</h1>
+    }
+    else
+    {
+        <h1>@(string.IsNullOrWhiteSpace(_settings.Title) ? "Sign in" : _settings.Title)</h1>
+        @if (!string.IsNullOrWhiteSpace(_settings.Text))
+        {
+            <p class="hp-signin-intro">@_settings.Text</p>
+        }
     }
 
     @if (_error is not null)
@@ -29,18 +36,19 @@
             <AntiforgeryToken />
             <input type="hidden" name="PendingKey" value="@_pendingKey" />
             <label for="signin-code">Code from your authenticator app</label>
-            <input id="signin-code" name="Code" inputmode="numeric" autocomplete="one-time-code" required autofocus />
-            <p class="hp-muted hp-signin-hint">Lost your phone? Enter one of your recovery codes instead.</p>
+            <input id="signin-code" class="hp-signin-code" name="Code" inputmode="numeric" autocomplete="one-time-code" aria-describedby="signin-code-hint" required autofocus />
+            <p id="signin-code-hint" class="hp-signin-hint">Lost your phone? Enter one of your recovery codes instead.</p>
             <button type="submit" class="hp-button">Verify</button>
         </form>
+        <p class="hp-signin-links"><a href="@StartOverUrl">Start over</a></p>
     }
     else if (_layout == SigninSettings.LayoutClassic)
     {
         @PasswordForm
         @if (_buttons.Count > 0)
         {
+            <div class="hp-signin-divider"><span>or</span></div>
             <div class="hp-signin-sso hp-signin-sso-below">
-                <p class="hp-muted">Or sign in with</p>
                 @SsoButtons
             </div>
         }
@@ -53,6 +61,7 @@
 
         @if (_layout == SigninSettings.LayoutSsoFirst)
         {
+            <div class="hp-signin-divider"><span>or</span></div>
             <details id="local" class="hp-signin-local" open="@_showLocal">
                 <summary>Sign in with a password</summary>
                 @PasswordForm
@@ -66,7 +75,7 @@
         }
     }
 
-    @if (SafeLink(_settings.ResetUrl) is not null || SafeLink(_settings.RegisterUrl) is not null)
+    @if (_pendingKey is null && (SafeLink(_settings.ResetUrl) is not null || SafeLink(_settings.RegisterUrl) is not null))
     {
         <p class="hp-signin-links">
             @if (SafeLink(_settings.ResetUrl) is { } reset)
@@ -81,29 +90,47 @@
     }
 </section>
 
-<script src="@Assets["signin.js"]"></script>
-
 @code {
     private RenderFragment PasswordForm => @<form method="post" @formname="signin" @onsubmit="SignInAsync" class="hp-signin-form">
         <AntiforgeryToken />
         <label for="signin-username">User name or email</label>
-        <input id="signin-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false" required />
+        <input id="signin-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus="@(FormShown && string.IsNullOrEmpty(Username))" />
         <label for="signin-password">Password</label>
-        @* The password is never written back into the page. *@
-        <input id="signin-password" name="Password" type="password" autocomplete="current-password" required />
+        @* The password is never written back into the page. The show/hide button and the Caps Lock note need signin.js. *@
+        <div class="hp-signin-password">
+            <input id="signin-password" name="Password" type="password" autocomplete="current-password" aria-describedby="signin-caps" required autofocus="@(FormShown && !string.IsNullOrEmpty(Username))" />
+            <button type="button" class="hp-signin-reveal" data-hp-reveal="signin-password" aria-label="Show password" aria-pressed="false" hidden>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">@((MarkupString)Icons.Material.Outlined.Visibility)</svg>
+            </button>
+        </div>
+        <p id="signin-caps" class="hp-signin-caps" aria-live="polite"></p>
         <label class="hp-signin-remember">
             <input type="checkbox" name="Remember" value="true" checked="@_remember" />
             Remember me
         </label>
-        <button type="submit" class="hp-button">Sign in</button>
+        <button type="submit" class="@(_layout == SigninSettings.LayoutClassic ? "hp-button" : "hp-signin-secondary")">Sign in</button>
     </form>;
 
+    // Single sign-on comes first: its first button is the page's primary action. Below the password form, all are outlined.
     private RenderFragment SsoButtons => @<text>
-        @foreach (var button in _buttons)
+        @for (var i = 0; i < _buttons.Count; i++)
         {
-            <a class="hp-button hp-signin-sso-button" href="@StartUrl(button)" data-enhance-nav="false">@button.Label</a>
+            var button = _buttons[i];
+            <a class="@(i == 0 && _layout != SigninSettings.LayoutClassic ? "hp-button" : "hp-signin-secondary") hp-signin-sso-button" href="@StartUrl(button)" data-enhance-nav="false">
+                <span class="hp-signin-provider" aria-hidden="true">@ProviderLogo(button.Key)</span>
+                <span>@button.Label</span>
+            </a>
         }
     </text>;
+
+    // Microsoft's four squares as its sign-in branding guidelines show them for "Sign in with Microsoft"; other providers
+    // get a neutral key (Material icon, Apache-2.0) rather than a logo whose licence is unclear.
+    private static RenderFragment ProviderLogo(string key) => key == "oidc:entra"
+        ? @<svg viewBox="0 0 21 21" width="20" height="20"><rect x="1" y="1" width="9" height="9" fill="#f25022" /><rect x="11" y="1" width="9" height="9" fill="#7fba00" /><rect x="1" y="11" width="9" height="9" fill="#00a4ef" /><rect x="11" y="11" width="9" height="9" fill="#ffb900" /></svg>
+        : @<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">@((MarkupString)Icons.Material.Outlined.Key)</svg>;
+
+    // The password form is on screen when the page loads: focus goes to it then, never to a folded-away form.
+    private bool FormShown => _pendingKey is null && (_layout == SigninSettings.LayoutClassic || _showLocal);
 
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
@@ -144,6 +171,11 @@
     private string? LinkTarget => _settings.NewTab ? "_blank" : null;
 
     private string? LinkRel => _settings.NewTab ? "noopener noreferrer" : null;
+
+    // Back to the password form (a two-factor step only follows a password), keeping where to go afterwards.
+    private string StartOverUrl => _returnTo == "/"
+        ? $"{AuthSetup.SignInPath}?local=1"
+        : $"{AuthSetup.SignInPath}?local=1&{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(_returnTo)}";
 
     protected override async Task OnInitializedAsync()
     {

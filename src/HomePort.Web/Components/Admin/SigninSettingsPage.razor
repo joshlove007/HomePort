@@ -15,6 +15,7 @@
 @inject HomePort.Web.Hosting.HomePortOptions Options
 @inject NavigationManager Navigation
 @inject TimeProvider Time
+@inject SigninBackground Background
 
 <PageTitle>Sign-in · Admin · HomePort</PageTitle>
 
@@ -59,7 +60,7 @@
         }
         else
         {
-            <MudAlert Severity="Severity.Info">Only admins can change how passwords are checked, the directory, lockouts and return hosts.</MudAlert>
+            <MudAlert Severity="Severity.Info">Only admins can change how passwords are checked, the directory, lockouts, return hosts and the background.</MudAlert>
         }
 
         <MudCard Outlined="true">
@@ -107,6 +108,46 @@
 
         @if (_isAdmin)
         {
+            <MudCard Outlined="true">
+                <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Background</MudText></MudCardHeader>
+                <MudCardContent>
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                        A photo behind the sign-in card: JPEG, PNG or WebP, at most 8 MB. Everyone sees it, also before
+                        signing in. Without one, the page shows a quiet brand gradient.
+                    </MudText>
+                    @* A small picture of the sign-in page: the photo (or the default), the dim overlay and the frosted card. *@
+                    <div role="img" aria-label="@(_backgroundUrl is null ? "Preview: the default background" : "Preview: the uploaded photo behind the sign-in card")"
+                         style="@PreviewStyle">
+                        @if (_backgroundUrl is not null)
+                        {
+                            <div style="@($"position:absolute;inset:0;background:rgba(15,23,42,{(_dim / 100.0).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)});")"></div>
+                        }
+                        <div style="position:absolute;left:50%;top:50%;width:34%;height:56%;transform:translate(-50%,-50%);border-radius:8px;background:rgba(255,255,255,.82);backdrop-filter:blur(8px);box-shadow:0 4px 16px rgba(15,23,42,.2);"></div>
+                    </div>
+                    <div class="d-flex align-center gap-2 flex-wrap mt-3">
+                        <MudFileUpload T="IBrowserFile" Accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" FilesChanged="UploadBackgroundAsync">
+                            <CustomContent>
+                                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Upload" Disabled="_busy" OnClick="@context.OpenFilePickerAsync">@(_backgroundUrl is null ? "Upload photo" : "Replace photo")</MudButton>
+                            </CustomContent>
+                            @* The preview shows the result; no list of chosen files. *@
+                            <SelectedTemplate />
+                        </MudFileUpload>
+                        @if (_backgroundUrl is not null)
+                        {
+                            <MudButton Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" Disabled="_busy" OnClick="RemoveBackgroundAsync">Remove photo</MudButton>
+                        }
+                    </div>
+                    @if (_backgroundUrl is not null)
+                    {
+                        <div style="max-width:480px" class="mt-4">
+                            <MudSlider T="int" @bind-Value="_dim" Min="SigninBackgroundSettings.MinDim" Max="SigninBackgroundSettings.MaxDim" Step="5" Color="Color.Primary">
+                                Dim the photo: @_dim % (saved with Save)
+                            </MudSlider>
+                        </div>
+                    }
+                </MudCardContent>
+            </MudCard>
+
             <MudCard Outlined="true">
                 <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">LDAP / Active Directory</MudText></MudCardHeader>
                 <MudCardContent>
@@ -244,6 +285,14 @@
     private string? _savedIssuer;
     private CurrentUser _caller = CurrentUser.Guest;
     private string? _suggestedCookieDomain;
+    private string? _backgroundUrl;
+    private int _dim = SigninBackgroundSettings.DefaultDim;
+
+    private string PreviewStyle =>
+        "position:relative;overflow:hidden;width:100%;max-width:480px;aspect-ratio:16/9;border-radius:12px;border:1px solid var(--mud-palette-lines-default);" +
+        (_backgroundUrl is null
+            ? "background-color:#f6f8fb;background-image:radial-gradient(70% 80% at 0% 0%,rgba(37,99,235,.18),transparent 70%),radial-gradient(70% 80% at 100% 100%,rgba(13,148,136,.18),transparent 70%);"
+            : $"background:#0f172a url('{_backgroundUrl}') center/cover no-repeat;");
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
@@ -262,6 +311,14 @@
         _hasApiKey = _isAdmin && await CompatKeys.GetApiKeyAsync(CancellationToken.None) is not null;
         _ldapCa = LdapCa.GetConnectionTrust();
         _suggestedCookieDomain = CompatCookies.UsableCookieDomainSuggestion(new Uri(Navigation.BaseUri).Host);
+        await LoadBackgroundAsync();
+    }
+
+    private async Task LoadBackgroundAsync()
+    {
+        var background = await Background.GetSettingsAsync(CancellationToken.None);
+        _backgroundUrl = Background.UrlFor(background);
+        _dim = background.EffectiveDim;
     }
 
     internal enum SettingsAccess
@@ -322,6 +379,11 @@
                 await Secrets.ApplyAsync(LdapSettings.BindPasswordSecret, _bindPassword);
                 moved = await DirectoryLinks.MoveToIssuerAsync(Db, oldIssuer, PasswordSignIn.DirectoryIssuer(_ldap!), Time.GetUtcNow().UtcDateTime, CancellationToken.None);
                 await transaction.CommitAsync();
+            }
+
+            if (_backgroundUrl is not null)
+            {
+                await SaveBackgroundDimAsync(Db, _caller, Time, Background, _dim, CancellationToken.None);
             }
 
             _savedIssuer = PasswordSignIn.DirectoryIssuer(_ldap!);
@@ -469,6 +531,110 @@
 
         authority.Remove();
         AdminAudit.Add(db, caller, time, "ldap.ca", "LDAP CA certificate removed");
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    private async Task UploadBackgroundAsync(IBrowserFile? file)
+    {
+        if (file is null)
+        {
+            return;
+        }
+
+        if (file.Size > SigninBackground.MaxBytes)
+        {
+            Snackbar.Add(SigninBackground.TooBig, Severity.Error);
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            byte[] bytes;
+            await using (var stream = file.OpenReadStream(SigninBackground.MaxBytes))
+            using (var buffer = new MemoryStream())
+            {
+                await stream.CopyToAsync(buffer);
+                bytes = buffer.ToArray();
+            }
+
+            var error = await SaveBackgroundAsync(Db, _caller, Time, Background, bytes, CancellationToken.None);
+            Snackbar.Add(error ?? "Background saved. The sign-in page shows it now.", error is null ? Severity.Success : Severity.Error);
+            await LoadBackgroundAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RemoveBackgroundAsync()
+    {
+        _busy = true;
+        try
+        {
+            var error = await RemoveBackgroundAsync(Db, _caller, Time, Background, CancellationToken.None);
+            Snackbar.Add(error ?? "Background removed.", error is null ? Severity.Success : Severity.Error);
+            await LoadBackgroundAsync();
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// Stores the sign-in background for <paramref name="caller"/> if they're an admin right now (everyone sees it, before
+    /// signing in too), and audits it. Returns an error message, or null when saved.
+    /// </summary>
+    internal static async Task<string?> SaveBackgroundAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, SigninBackground background, byte[] upload, CancellationToken cancellationToken)
+    {
+        if (await AccessAsync(db, caller, time.GetUtcNow().UtcDateTime, cancellationToken) != SettingsAccess.Admin)
+        {
+            return "Only admins can do that.";
+        }
+
+        var error = await background.SaveAsync(upload, cancellationToken);
+        if (error is null)
+        {
+            AdminAudit.Add(db, caller, time, "signin.background", "Sign-in background uploaded");
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return error;
+    }
+
+    /// <summary>Sets how much the photo is dimmed if <paramref name="caller"/> is an admin right now, and audits a change; see <see cref="SaveBackgroundAsync"/>.</summary>
+    internal static async Task<string?> SaveBackgroundDimAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, SigninBackground background, int dim, CancellationToken cancellationToken)
+    {
+        if (await AccessAsync(db, caller, time.GetUtcNow().UtcDateTime, cancellationToken) != SettingsAccess.Admin)
+        {
+            return "Only admins can do that.";
+        }
+
+        if (await background.SaveDimAsync(dim, cancellationToken) is { } change)
+        {
+            AdminAudit.Add(db, caller, time, "signin.background", $"Sign-in background dim: {change.From}% -> {change.To}%");
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return null;
+    }
+
+    /// <summary>Goes back to the default background if <paramref name="caller"/> is an admin right now; see <see cref="SaveBackgroundAsync"/>.</summary>
+    internal static async Task<string?> RemoveBackgroundAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, SigninBackground background, CancellationToken cancellationToken)
+    {
+        if (await AccessAsync(db, caller, time.GetUtcNow().UtcDateTime, cancellationToken) != SettingsAccess.Admin)
+        {
+            return "Only admins can do that.";
+        }
+
+        await background.RemoveAsync(cancellationToken);
+        AdminAudit.Add(db, caller, time, "signin.background", "Sign-in background removed");
         await db.SaveChangesAsync(cancellationToken);
         return null;
     }

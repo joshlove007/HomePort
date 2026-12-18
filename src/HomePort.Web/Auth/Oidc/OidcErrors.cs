@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
+using HomePort.Web.Components.Layout;
 
 namespace HomePort.Web.Auth.Oidc;
 
@@ -57,39 +58,61 @@ internal static partial class OidcErrors
             : $"Failed to exchange authorization code. {description}";
     }
 
-    /// <summary>Organizr's answer to a failed callback: an HTML page with status 200, the message and a link back.</summary>
-    public static IResult Page(HttpContext http, string message)
-    {
-        var encoder = HtmlEncoder.Default;
-        var home = encoder.Encode(http.Request.PathBase + "/");
-        var signIn = encoder.Encode(http.Request.PathBase + AuthSetup.SignInPath);
-        var html = string.Create(CultureInfo.InvariantCulture, $"""
-            <!DOCTYPE html>
-            <html lang="en">
-            <head>
-            <meta charset="utf-8" />
-            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-            <meta name="color-scheme" content="light dark" />
-            <title>Sign-in failed · HomePort</title>
-            <link rel="stylesheet" href="{encoder.Encode(http.Request.PathBase + "/app.css")}" />
-            </head>
-            <body>
-            <div class="hp-portal">
-            <main class="hp-content">
-            <section class="hp-card hp-narrow">
-            <h1>Sign-in didn't work</h1>
-            <p>{encoder.Encode(message)}</p>
-            <p><a class="hp-button" href="{signIn}">Try again</a> <a href="{home}">Back to HomePort</a></p>
-            </section>
-            </main>
-            </div>
-            </body>
-            </html>
-            """);
-        http.Response.Headers.CacheControl = "no-store";
-        return Results.Content(html, "text/html; charset=utf-8", statusCode: StatusCodes.Status200OK);
-    }
+    /// <summary>
+    /// Organizr's answer to a failed callback: an HTML page with status 200, the message and a link back. It looks like
+    /// the sign-in page (Components/Layout/SignInLayout.razor): same theme cookie, background and card.
+    /// </summary>
+    public static IResult Page(HttpContext http, string message) => new ErrorPage(message);
 
+    private sealed class ErrorPage(string message) : IResult
+    {
+        public async Task ExecuteAsync(HttpContext http)
+        {
+            var encoder = HtmlEncoder.Default;
+            var root = http.Request.PathBase;
+            var themeChoice = SignInChrome.ThemeFrom(http.Request);
+            var theme = themeChoice is null ? string.Empty : $" data-theme=\"{themeChoice}\"";
+            var background = http.RequestServices.GetRequiredService<SigninBackground>();
+            var settings = await background.GetSettingsAsync(http.RequestAborted);
+            var photo = background.UrlFor(settings) is { } url
+                ? (Class: " hp-signin-photo",
+                   Style: string.Create(CultureInfo.InvariantCulture, $" style=\"--hp-signin-dim: {settings.EffectiveDim / 100.0:0.00};\""),
+                   Backdrop: $"<div class=\"hp-signin-backdrop\" style=\"background-image: url('{encoder.Encode(root + url)}')\" aria-hidden=\"true\"></div>")
+                : (Class: string.Empty, Style: string.Empty, Backdrop: string.Empty);
+            var html = $"""
+                <!DOCTYPE html>
+                <html lang="en">
+                <head>
+                <meta charset="utf-8" />
+                <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+                <meta name="color-scheme" content="light dark" />
+                <title>Sign-in failed · HomePort</title>
+                <link rel="icon" type="image/svg+xml" href="{encoder.Encode(root + "/homeport-logo.svg")}" />
+                <link rel="stylesheet" href="{encoder.Encode(root + "/app.css")}" />
+                <link rel="stylesheet" href="{encoder.Encode(root + "/signin.css")}" />
+                </head>
+                <body>
+                <div class="hp-signin-page{photo.Class}"{theme}{photo.Style}>
+                {photo.Backdrop}
+                {SignInChrome.ThemeSwitcher(themeChoice)}
+                <main class="hp-signin-main">
+                {SignInChrome.Brand(root + "/homeport-logo.svg")}
+                <section class="hp-card hp-signin">
+                <h1>Sign-in didn't work</h1>
+                <p class="hp-signin-error" role="alert">{encoder.Encode(message)}</p>
+                <a class="hp-button hp-signin-continue" href="{encoder.Encode(root + AuthSetup.SignInPath)}">Try again</a>
+                <p class="hp-signin-links"><a href="{encoder.Encode(root + "/")}">Back to HomePort</a></p>
+                </section>
+                </main>
+                </div>
+                <script src="{encoder.Encode(root + "/signin.js")}"></script>
+                </body>
+                </html>
+                """;
+            http.Response.Headers.CacheControl = "no-store";
+            await Results.Content(html, "text/html; charset=utf-8", statusCode: StatusCodes.Status200OK).ExecuteAsync(http);
+        }
+    }
     private const string ClientSecretExpired =
         "The client secret has expired. Create a new one in the app registration and enter it in HomePort's single sign-on settings.";
 
