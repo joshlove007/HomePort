@@ -28,7 +28,10 @@ Requires the .NET 11 SDK.
 ```bash
 dotnet build HomePort.slnx
 dotnet test --solution HomePort.slnx
+dotnet run --project src/HomePort.Web
 ```
+
+See [docs/development.md](docs/development.md) for settings, project layout and the conventions features follow.
 
 The Docker image is built from `docker/Dockerfile` and published to Docker Hub as
 [`joshlove007/homeport`](https://hub.docker.com/r/joshlove007/homeport) from the `main` branch.

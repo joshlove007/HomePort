@@ -1,0 +1,132 @@
+# Developing HomePort
+
+How to build, run and test HomePort, and the conventions every feature follows. Read
+[CONTRIBUTING.md](../CONTRIBUTING.md) (clean-room rules) and [design.md](design.md) first.
+
+## Build, run, test
+
+Requires the .NET 11 SDK (see `global.json`). Docker is only needed for the image and the parity tests.
+
+```bash
+dotnet build HomePort.slnx -c Release          # TreatWarningsAsErrors is on: a warning fails the build
+dotnet test --solution HomePort.slnx -c Release
+dotnet run --project src/HomePort.Web          # http://localhost:5180, data in src/HomePort.Web/App_Data
+```
+
+`App_Data` (database, keys, backups) is git-ignored. Delete it to start from an empty install.
+
+Docker image:
+
+```bash
+docker build -f docker/Dockerfile -t homeport:dev .
+docker run --rm -p 18092:8080 -v homeport-config:/config homeport:dev
+```
+
+### Bootstrap settings
+
+Read from the `HomePort` configuration section, so environment variables are `HomePort__<Name>`. Everything else is
+edited in the UI and stored in the database.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `DataPath` | `/config` in the image, else `App_Data` under the content root | Database, `keys/` (mode 700) and `backups/`. |
+| `TrustedProxyNetworks__0..n` | loopback + 10/8, 172.16/12, 192.168/16 | Only these may set `X-Forwarded-For/-Proto/-Host`. |
+| `PublicUrl` | empty | Absolute URL people use, for links HomePort builds for others. |
+| `CookieDomain` | empty (host-only) | Set `.example.com` to share the session with sibling subdomains. |
+| `FrameAncestors__0..n` | empty (HomePort only) | Origins allowed to frame HomePort. |
+
+## Projects
+
+| Project | Holds |
+| --- | --- |
+| `src/HomePort.Web` | The app: hosting, Blazor UI, endpoints, sign-in. One folder per feature. |
+| `src/HomePort.Data` | Entities, `HomePortDb`, migrations, `DatabaseSetup`, `SecretStore`. |
+| `src/HomePort.Integrations` | One folder per third-party app (typed `HttpClient` + settings class). |
+| `src/HomePort.Import` | The Organizr importer. The only code that knows Organizr's storage format. |
+| `tests/HomePort.Tests` | Unit and in-process tests (`HomePortFactory`). Runs in CI. |
+| `tests/HomePort.Parity` | Black-box parity tests against throwaway Organizr containers. Opt-in, see its README. |
+
+## Conventions
+
+### One folder per feature, one line in Program.cs
+
+Each feature in `HomePort.Web` gets a folder (`Tabs/`, `Users/`, `Homepage/`, `Gate/`, `Settings/`, ...) with:
+
+- `<Feature>Setup.cs`: a static class with `Add<Feature>(this WebApplicationBuilder builder, ...)` for services and,
+  if needed, `Use<Feature>(this WebApplication app)` for middleware.
+- `<Feature>Endpoints.cs`: a static class with `Map<Feature>Endpoints(this IEndpointRouteBuilder app)`.
+- Pages go under `Components/Portal/` (everyday, static) or `Components/Admin/` (interactive MudBlazor).
+
+`Program.cs` stays short: a feature adds **one** line in the services block and/or one in the endpoints block,
+nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`, `Components/UiSetup.cs`,
+`Compat/CompatEndpoints.cs`.
+
+### Plain code
+
+- Endpoints and pages use `HomePortDb` directly. No repository layer, no mediator/CQRS, no interfaces or generics
+  without a real second implementation.
+- Short files, clear names, comments only where something isn't obvious.
+- Times are UTC `DateTime` (the database marks them UTC on the way out). Use the registered `TimeProvider`.
+- Log with `[LoggerMessage]` source-generated methods (the analyzers require it).
+
+### Users, groups and access
+
+- Group ids are Organizr's levels: 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User (default), 5+ custom,
+  999 Guest. A check "level N" passes when the caller's group id is `<= N`; 998 means any signed-in user. Constants
+  and the rule are in `HomePort.Data.GroupLevels`.
+- `CurrentUser.From(httpContext)` tells you who is calling (guests have group 999).
+- HomePort endpoints: `.RequireGroup(GroupLevels.CoAdmin)` (401 when not signed in, 403 when not allowed).
+- Pages: `@attribute [RequireGroup(GroupLevels.CoAdmin)]`.
+- Sessions are rows in `Sessions`; the cookie only names one. Every request re-checks the row and reads the user's
+  current group, so revoking a session or changing a group applies at once. Sign-in flows call
+  `Sessions.StartAsync(...)`; sign-out calls `Sessions.EndAsync(...)`.
+
+### UI
+
+- Everyday pages (`Components/Portal/`) are static server-rendered HTML in `PortalLayout`. No live connection.
+- Admin pages (`Components/Admin/`) use MudBlazor in `AdminLayout` and declare `@rendermode InteractiveServer`.
+- Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor.
+
+### Organizr-compatible routes
+
+- They live in `HomePort.Web/Compat/`, one file per area (`AuthCompatEndpoints.cs`, `TabsCompatEndpoints.cs`, ...),
+  each with a `Map<Area>Compat(this RouteGroupBuilder api)` that `CompatEndpoints.MapCompatEndpoints` calls. The group
+  is already mapped at `/api/v2`.
+- Answer through `OrganizrResponse` (the envelope from docs/spec/api/index.md) and guard with
+  `.RequireCompatGroup(level)`, which answers Organizr's 401 "Not Authorized" envelope.
+- Implement only from `docs/spec/`. If the spec doesn't say, ask for it to be extended; don't go looking.
+
+### Integrations
+
+One folder per app in `HomePort.Integrations`, written from that app's public API docs. Register the client from the
+feature's `<Feature>Setup`. See `src/HomePort.Integrations/README.md`.
+
+### Database changes and migrations
+
+**Only the coordinator adds migrations.** Feature branches that need a schema change must not add or edit files in
+`src/HomePort.Data/Migrations/`. Describe the change in the pull request instead (tables, columns, types, indexes,
+defaults, why), and the coordinator folds it into one migration. This keeps parallel branches from producing
+conflicting migrations. The coordinator runs:
+
+```bash
+dotnet tool restore
+dotnet ef migrations add <Name> --project src/HomePort.Data --startup-project src/HomePort.Data
+```
+
+At startup, `DatabaseSetup` copies an existing database to `<DataPath>/backups/homeport-<yyyyMMddHHmmss>.db` before
+it applies pending migrations.
+
+## Secrets
+
+- Never commit secrets, tokens, real user data or anything from a real Organizr install, not even in tests.
+- Integration keys and tokens go through `SecretStore` (Data Protection, purpose `HomePort.Secrets`). A setting can
+  instead hold `file:/run/secrets/<name>`; `SecretStore.ResolveAsync` then reads that file and nothing is stored.
+- Secret fields are write-only in the UI and API: they can be replaced, never read back.
+- Never log a secret value, never put one in an exception message, an audit entry, an export or a diagnostics page.
+- The Data Protection keys in `<DataPath>/keys` are what make the stored secrets readable. Back them up with the
+  database; without them every stored secret has to be entered again.
+
+## Clean room
+
+If you write HomePort code, don't read Organizr's source code or website. Work from `docs/spec/`, public docs of the
+apps HomePort integrates with, and black-box tests. See [CONTRIBUTING.md](../CONTRIBUTING.md).
