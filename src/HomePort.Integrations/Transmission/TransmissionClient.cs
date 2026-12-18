@@ -30,14 +30,15 @@ public sealed class TransmissionClient(HttpClient http)
     /// The torrent list. With the default RPC folder the URL is just Transmission's address; a URL with a path (a reverse
     /// proxy, a custom <c>rpc-url</c>) names the RPC folder, and one ending in <c>/rpc</c> is the RPC endpoint itself.
     /// </summary>
-    public async Task<DownloaderSnapshot> LoadAsync(DownloaderSessions sessions, string key, string? username, string? password, CancellationToken cancellationToken)
+    public Task<DownloaderSnapshot> LoadAsync(DownloaderSessions sessions, string key, string? username, string? password, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(sessions);
-        if (sessions.IsPaused(App, key))
-        {
-            return DownloaderSnapshot.Refused;
-        }
+        return sessions.CheckedAsync(App, key, () => GetTorrentsAsync(sessions, key, username, password, cancellationToken), cancellationToken);
+    }
 
+    /// <summary>One <c>torrent-get</c>, with the handshake when the session id is missing or stale. Remembers the id that worked.</summary>
+    private async Task<DownloaderSnapshot> GetTorrentsAsync(DownloaderSessions sessions, string key, string? username, string? password, CancellationToken cancellationToken)
+    {
         var body = new JsonObject { ["method"] = "torrent-get", ["arguments"] = new JsonObject { ["fields"] = new JsonArray([.. Fields.Select(f => (JsonNode)f)]) } };
         var sessionId = sessions.Session(App, key);
         for (var attempt = 0; attempt < 2; attempt++)
@@ -52,19 +53,12 @@ public sealed class TransmissionClient(HttpClient http)
             using var response = await DownloaderHttp.SendAsync(http, request, cancellationToken);
             if (response.StatusCode == HttpStatusCode.Conflict && attempt == 0 && SessionId(response) is { } fresh)
             {
-                if (sessionId is not null)
-                {
-                    sessions.Forget(App, sessionId);
-                }
-
                 sessionId = fresh;
-                sessions.Remember(App, key, fresh);
                 continue;
             }
 
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             {
-                sessions.Refused(App, key);
                 return DownloaderSnapshot.Refused;
             }
 
@@ -74,6 +68,11 @@ public sealed class TransmissionClient(HttpClient http)
                 answer["arguments"] is not JsonObject arguments || arguments["torrents"] is not JsonArray torrents)
             {
                 return DownloaderSnapshot.Failed;
+            }
+
+            if (sessionId is not null)
+            {
+                sessions.Remember(App, key, sessionId);
             }
 
             var items = torrents.OfType<JsonObject>().Select(Item).ToList();

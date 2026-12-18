@@ -25,50 +25,52 @@ public sealed class DelugeClient(HttpClient http)
         "time_added", "queue",
     ];
 
+    /// <summary>
+    /// The torrents, with the remembered session when there is one. Signing in (when there's none, or it expired) goes
+    /// through <see cref="DownloaderSessions.GuardAsync"/>, so concurrent card loads sign in once and a refused password
+    /// is tried once per pause.
+    /// </summary>
     public async Task<DownloaderSnapshot> LoadAsync(DownloaderSessions sessions, string key, string? password, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(sessions);
-        var cookie = sessions.Session(App, key);
-        for (var attempt = 0; attempt < 2; attempt++)
+        if (sessions.Session(App, key) is { } cookie)
         {
-            var fresh = cookie is null;
-            if (cookie is null)
+            var (expired, result) = await UpdateAsync(cookie, cancellationToken);
+            if (!expired)
             {
-                if (sessions.IsPaused(App, key))
-                {
-                    return DownloaderSnapshot.Refused;
-                }
+                return Snapshot(result);
+            }
 
-                var (refused, session) = await LoginAsync(password ?? string.Empty, cancellationToken);
+            sessions.Forget(App, cookie);
+        }
+
+        return await sessions.GuardAsync(App, key, async () =>
+        {
+            // The call before this one may have signed in already.
+            if (sessions.Session(App, key) is not { } session)
+            {
+                var (refused, fresh) = await LoginAsync(password ?? string.Empty, cancellationToken);
                 if (refused)
                 {
-                    sessions.Refused(App, key);
                     return DownloaderSnapshot.Refused;
                 }
 
-                if (session is null)
+                if (fresh is null)
                 {
                     return DownloaderSnapshot.Failed;
                 }
 
-                sessions.Remember(App, key, session);
-                cookie = session;
+                sessions.Remember(App, key, fresh);
+                session = fresh;
             }
 
-            var fields = new JsonArray([.. Fields.Select(field => (JsonNode)field)]);
-            var (expired, result) = await CallAsync("web.update_ui", [fields, new JsonObject()], cookie, cancellationToken);
-            if (expired && !fresh)
-            {
-                sessions.Forget(App, cookie);
-                cookie = null;
-                continue;
-            }
-
-            return Snapshot(result);
-        }
-
-        return DownloaderSnapshot.Failed;
+            var (expired, result) = await UpdateAsync(session, cancellationToken);
+            return expired ? DownloaderSnapshot.Failed : Snapshot(result);
+        }, cancellationToken);
     }
+
+    private Task<(bool Expired, JsonNode? Result)> UpdateAsync(string cookie, CancellationToken cancellationToken) =>
+        CallAsync("web.update_ui", [new JsonArray([.. Fields.Select(field => (JsonNode)field)]), new JsonObject()], cookie, cancellationToken);
 
     internal static DownloaderSnapshot Snapshot(JsonNode? result)
     {

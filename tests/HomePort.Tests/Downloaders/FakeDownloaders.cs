@@ -26,8 +26,16 @@ internal abstract class FakeDownloader : HttpMessageHandler
         }
     }
 
-    protected void ThrowIfDown()
+    /// <summary>How long each answer takes, so concurrent calls really overlap.</summary>
+    public TimeSpan Delay { get; set; }
+
+    protected async Task ThrowIfDownAsync(CancellationToken cancellationToken)
     {
+        if (Delay > TimeSpan.Zero)
+        {
+            await Task.Delay(Delay, cancellationToken);
+        }
+
         if (Down)
         {
             throw new HttpRequestException(ErrorDetail);
@@ -57,31 +65,31 @@ internal sealed class FakeSabnzbd : FakeDownloader
 
     public bool Paused { get; set; }
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        ThrowIfDown();
+        await ThrowIfDownAsync(cancellationToken);
         var query = HttpUtility.ParseQueryString(request.RequestUri!.Query);
         var mode = query["mode"];
         Record($"{request.Method} {request.RequestUri.AbsolutePath} {mode} limit={query["limit"]}");
         if (request.RequestUri.AbsolutePath != "/api" || query["output"] != "json")
         {
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
 
         if (query["apikey"] != ApiKey)
         {
             var error = string.IsNullOrEmpty(query["apikey"]) ? "API Key Required" : "API Key Incorrect";
-            return Task.FromResult(Json(new JsonObject { ["status"] = false, ["error"] = error }));
+            return Json(new JsonObject { ["status"] = false, ["error"] = error });
         }
 
-        return Task.FromResult(mode switch
+        return mode switch
         {
             "queue" when RawAnswer is not null => Json(RawAnswer),
             "queue" => Json(Queue()),
             "history" => Json(History()),
             "pause" or "resume" => Pause(mode == "pause"),
             _ => Json(new JsonObject { ["status"] = false, ["error"] = "not implemented" }),
-        });
+        };
     }
 
     private HttpResponseMessage Pause(bool pause)
@@ -158,7 +166,7 @@ internal sealed class FakeNzbget : FakeDownloader
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        ThrowIfDown();
+        await ThrowIfDownAsync(cancellationToken);
         var body = request.Content is null ? null : JsonNode.Parse(await request.Content.ReadAsStringAsync(cancellationToken)) as JsonObject;
         var method = body?["method"]?.GetValue<string>();
         Record($"{request.Method} {request.RequestUri!.AbsolutePath} {method}");
@@ -227,7 +235,7 @@ internal sealed class FakeTransmission : FakeDownloader
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        ThrowIfDown();
+        await ThrowIfDownAsync(cancellationToken);
         Record($"{request.Method} {request.RequestUri!.AbsolutePath}");
         if (request.Method != HttpMethod.Post || request.RequestUri.AbsolutePath != RpcPath)
         {
@@ -308,7 +316,7 @@ internal sealed class FakeDeluge : FakeDownloader
 
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        ThrowIfDown();
+        await ThrowIfDownAsync(cancellationToken);
         var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellationToken))!.AsObject();
         var method = body["method"]!.GetValue<string>();
         Record($"{request.Method} {request.RequestUri!.AbsolutePath} {method}");

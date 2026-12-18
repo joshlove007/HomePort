@@ -138,7 +138,8 @@ internal static class DownloaderAdmin
         timeout.CancelAfter(TestTimeout);
         try
         {
-            var queue = await app.Load(services, new DownloaderSessions(time), form, secret, timeout.Token);
+            using var sessions = new DownloaderSessions(time);
+            var queue = await app.Load(services, sessions, form, secret, timeout.Token);
             return queue.Outcome switch
             {
                 DownloaderOutcome.Ok => (true, $"Connected. {app.Title} has {queue.Queue.Count} {app.ItemNoun}(s) in its queue."),
