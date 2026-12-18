@@ -33,10 +33,11 @@ The first run builds the fork image (a minute or two); later runs reuse it and t
 ## What a run does
 
 1. **Removes leftovers** from earlier runs on this host that were killed: containers labelled `homeport.parity` whose
-   owner label names this machine and boot (Linux `boot_id`, macOS `kern.boottime`, on Windows the boot time from the
-   uptime counter within a minute), and a test process (id and start time, so a reused id doesn't count) that
-   no longer runs. Containers started from other hosts or users of the same Docker engine are never touched, and neither
-   is anything else. Leftovers from before a reboot need the manual command in step 6.
+   owner label names this machine and boot, and a test process (id and start time, so a reused id doesn't count) that
+   no longer runs. The boot is Linux's `boot_id` plus the PID namespace (process ids only mean something inside one),
+   macOS's `kern.boottime`, or on Windows the boot time from the uptime counter, within a minute. If it can't be read,
+   nothing is swept. Containers started from other hosts or users of the same Docker engine are never touched, and
+   neither is anything else. Leftovers from before a reboot need the manual command in step 6.
 2. **Starts two Organizr containers**, published on `127.0.0.1` only, on a port Docker picks (the harness refuses 8091,
    Josh's dev container, and never talks to the NAS):
    - **Fork**: Josh's fork at the commit the spec pins, `2853c1385ac6cc0532756faa0af5b47e34636866`. The fork has no

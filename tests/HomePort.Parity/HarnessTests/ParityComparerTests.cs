@@ -124,6 +124,22 @@ public sealed class ParityComparerTests
     }
 
     [Fact]
+    public void Linux_boot_identity_includes_the_pid_namespace()
+    {
+        const string BootId = "3f1c2a8e-5b7d-4c11-9a0e-2d6f8b9c1e47";
+        var host = ContainerOwner.LinuxBoot(BootId, "pid:[4026531836]");
+
+        Assert.Equal($"{BootId}:pid:[4026531836]", host);
+        Assert.True(ContainerOwner.SameBoot(host!, $"{BootId}:pid:[4026531836]", tolerant: false));
+        Assert.False(ContainerOwner.SameBoot(host!, ContainerOwner.LinuxBoot(BootId, "pid:[4026532201]")!, tolerant: false));
+        Assert.Null(ContainerOwner.LinuxBoot(BootId, null));
+        Assert.Null(ContainerOwner.LinuxBoot(null, "pid:[4026531836]"));
+
+        var owner = new ContainerOwner("builder", host!, 42, 1765432100);
+        Assert.Equal(owner, ContainerOwner.Parse(owner.ToString()));
+    }
+
+    [Fact]
     public void Samesite_none_is_never_stricter_than_no_samesite()
     {
         var baseline = Snapshot(200, null, "organizr_token_u=a; path=/");

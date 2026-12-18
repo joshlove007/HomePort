@@ -10,7 +10,9 @@ namespace HomePort.Parity;
 /// users keeps theirs.
 /// </summary>
 /// <param name="Boot">
-/// The boot identity: Linux's <c>boot_id</c>, macOS's <c>kern.boottime</c> seconds (both compared exactly), or on Windows
+/// The boot identity: on Linux <c>boot_id:pid namespace</c> (two containers or hosts can share a kernel boot but not a
+/// PID namespace, and process ids only mean something inside one), on macOS <c>kern.boottime</c> seconds (both compared
+/// exactly), or on Windows
 /// the boot time in unix seconds derived from the uptime counter (compared within a minute, since it wobbles).
 /// </param>
 public sealed record ContainerOwner(string Host, string Boot, int ProcessId, long StartTime)
@@ -52,6 +54,10 @@ public sealed record ContainerOwner(string Host, string Boot, int ProcessId, lon
               && Math.Abs(a - b) <= WindowsBootTolerance
             : labelled == current;
 
+    /// <summary><c>&lt;boot_id&gt;:&lt;pid namespace link&gt;</c> (for example <c>pid:[4026531836]</c>); null when either is missing.</summary>
+    internal static string? LinuxBoot(string? bootId, string? pidNamespace) =>
+        string.IsNullOrEmpty(bootId) || string.IsNullOrEmpty(pidNamespace) ? null : $"{bootId}:{pidNamespace}";
+
     /// <summary>The seconds of <c>sysctl -n kern.boottime</c> output such as <c>{ sec = 1765432100, usec = 5 } Thu Dec ...</c>.</summary>
     internal static string? ParseMacBootTime(string output)
     {
@@ -65,7 +71,9 @@ public sealed record ContainerOwner(string Host, string Boot, int ProcessId, lon
         {
             if (OperatingSystem.IsLinux())
             {
-                return File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim();
+                return LinuxBoot(
+                    File.ReadAllText("/proc/sys/kernel/random/boot_id").Trim(),
+                    new FileInfo("/proc/self/ns/pid").LinkTarget);
             }
 
             if (OperatingSystem.IsMacOS())
