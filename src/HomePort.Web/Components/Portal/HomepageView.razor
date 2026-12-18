@@ -1,5 +1,39 @@
-@* The Homepage tab's content (widgets). Placeholder until the homepage feature fills it in. *@
-<section class="hp-card hp-internal-page">
-    <h2>Homepage</h2>
-    <p class="hp-muted">Homepage widgets will appear here.</p>
-</section>
+@using HomePort.Web.Homepage
+@* The Homepage tab's content: the caller's widgets as cards, in the configured order. Each card loads and refreshes its
+   own data from /homepage/data/<type> (homepage.js); there's no live connection. *@
+<link rel="stylesheet" href="@Assets["css/homepage.css"]" />
+@if (_cards.Count == 0)
+{
+    <section class="hp-card hp-internal-page">
+        <h2>Homepage</h2>
+        <p class="hp-muted">Nothing to show here yet.</p>
+    </section>
+}
+else
+{
+    <div class="hp-homepage">
+        @foreach (var view in _cards)
+        {
+            var card = view.Card;
+            <article class="hp-widget hp-widget-@card.Type" aria-label="@card.Title" data-hp-widget="@card.Type"
+                     data-hp-src="@card.DataUrl" data-hp-interval="@card.RefreshMs" data-hp-state="loading">
+                <DynamicComponent Type="view.Widget.Component" Parameters="@(new Dictionary<string, object?> { [nameof(HomepageWidgetComponent.Card)] = card })" />
+                <p class="hp-widget-error" data-hp-error role="status" hidden></p>
+            </article>
+        }
+    </div>
+    @foreach (var script in _cards.Select(view => view.Widget.Attribute.Script).OfType<string>().Distinct(StringComparer.Ordinal))
+    {
+        <script src="@Assets[script]"></script>
+    }
+    <script src="@Assets["js/homepage.js"]"></script>
+}
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private IReadOnlyList<HomepageCardView> _cards = [];
+
+    protected override async Task OnInitializedAsync() => _cards = await HomepageCards.ForCallerAsync(HttpContext);
+}

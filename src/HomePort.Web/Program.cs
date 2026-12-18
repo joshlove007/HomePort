@@ -2,6 +2,7 @@ using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Compat;
 using HomePort.Web.Components;
+using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Tabs;
 
@@ -18,6 +19,7 @@ var options = builder.AddHomePortHosting();
 builder.AddHomePortData(options.ResolvedDataPath);
 builder.AddHomePortAuth(options);
 builder.AddHomePortUi();
+builder.AddHomepage(options);
 
 var app = builder.Build();
 
@@ -32,6 +34,7 @@ app.MapHealthChecks("/healthz");
 app.MapCompatEndpoints();
 app.MapSignOutEndpoints();
 app.MapTabsEndpoints();
+app.MapHomepageEndpoints();
 app.MapHomePortUi();
 
 await app.RunAsync();

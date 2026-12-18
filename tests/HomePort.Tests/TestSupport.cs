@@ -55,6 +55,9 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
     /// <summary>Everything the app logged.</summary>
     public ListLoggerProvider Logs { get; } = new();
 
+    /// <summary>Test-only service changes, applied after the app's own registrations.</summary>
+    public Action<IServiceCollection>? TestServices { get; init; }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseSetting("HomePort:DataPath", _data.Path);
@@ -64,7 +67,11 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
         }
 
         builder.ConfigureLogging(logging => logging.AddProvider(Logs));
-        builder.ConfigureTestServices(services => services.AddTransient<IStartupFilter, TestHooksStartupFilter>());
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddTransient<IStartupFilter, TestHooksStartupFilter>();
+            TestServices?.Invoke(services);
+        });
     }
 
     public async Task<User> AddUserAsync(string username, int groupId)
