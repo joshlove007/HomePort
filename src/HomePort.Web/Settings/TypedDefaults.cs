@@ -1,0 +1,49 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Tabs;
+
+namespace HomePort.Web.Settings;
+
+/// <summary>
+/// The defaults HomePort runs with for settings sections that have a typed settings class: a property nobody saved
+/// takes the class's default, which isn't always Organizr's (the sign-in layout, for example). The config routes report
+/// and compare against these, so a config read and saved back changes nothing. Sections without a class yet fall back
+/// to Organizr's default in <see cref="Import.SettingsMap"/>.
+/// </summary>
+internal static class TypedDefaults
+{
+    private static readonly Dictionary<string, (Type Type, JsonObject Defaults)> Sections = Build();
+
+    /// <summary>The class default for <paramref name="property"/> of <paramref name="section"/>, or null when there's none (or it's null).</summary>
+    public static JsonNode? Property(string section, string property) =>
+        Sections.TryGetValue(section, out var typed) && typed.Defaults[property] is { } value ? value.DeepClone() : null;
+
+    /// <summary>Whether the class keeps <paramref name="property"/> as a nullable number, where null means "not set" (not zero, not the default).</summary>
+    public static bool IsNullableNumber(string section, string property) =>
+        Sections.TryGetValue(section, out var typed) &&
+        typed.Type.GetProperties().FirstOrDefault(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name) == property) is { } info &&
+        Nullable.GetUnderlyingType(info.PropertyType) is { } inner && (inner == typeof(int) || inner == typeof(long));
+
+    private static Dictionary<string, (Type, JsonObject)> Build()
+    {
+        var sections = new Dictionary<string, (Type, JsonObject)>(StringComparer.Ordinal)
+        {
+            [LdapSettings.Section] = Typed(new LdapSettings()),
+            [SigninSettings.Section] = Typed(new SigninSettings()),
+            [OidcSettings.Section] = Typed(new OidcSettings()),
+            [PortalSettings.Section] = Typed(new PortalSettings()),
+            [CompatSettings.Section] = Typed(new CompatSettings()),
+        };
+        foreach (var preset in OidcPresets.All)
+        {
+            sections[OidcProviderSettings.SectionFor(preset.Id)] = Typed(new OidcProviderSettings());
+        }
+
+        return sections;
+    }
+
+    // The same serializer settings as SettingsStore, so property names and shapes are the stored ones.
+    private static (Type, JsonObject) Typed<T>(T value) => (typeof(T), JsonSerializer.SerializeToNode(value, JsonSerializerOptions.Web)!.AsObject());
+}
