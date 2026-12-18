@@ -25,7 +25,18 @@ internal sealed class GateSettings
     /// </summary>
     public List<string> ResolvableHostNames { get; set; } = [];
 
-    /// <summary>Properties other code (the built-in gate, a newer version) wrote, kept when this section is saved again.</summary>
+    /// <summary>
+    /// <c>gate.proxyEnabled</c>: the built-in gate proxies the hosts on Admin > Gate (Gate/Proxy). Off by default; needs
+    /// <c>HomePort__PublicUrl</c>, so sign-in links never point at a proxied host.
+    /// </summary>
+    public bool ProxyEnabled { get; set; }
+
+    public const int MaxLanNetworks = 50;
+
+    /// <summary><c>gate.lanNetworks</c>: CIDRs the built-in gate's <c>lan</c> mode lets in without sign-in, unless an app lists its own.</summary>
+    public List<string> LanNetworks { get; set; } = [];
+
+    /// <summary>Properties a newer version wrote, kept when this section is saved again.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Other { get; set; }
 
@@ -58,7 +69,7 @@ internal sealed class GateSettings
     /// <summary>The form host names are compared in: lower case, without a trailing dot (<c>NAS.example.com.</c> is <c>nas.example.com</c>).</summary>
     public static string NormalizeHostName(string name) => name.Trim().ToLowerInvariant().TrimEnd('.');
 
-    private static bool IsValid(string host)
+    internal static bool IsValid(string host)
     {
         var name = host.StartsWith("*.", StringComparison.Ordinal) ? host[2..] : host.StartsWith('.') ? host[1..] : host;
         var wildcard = name.Length != host.Length;

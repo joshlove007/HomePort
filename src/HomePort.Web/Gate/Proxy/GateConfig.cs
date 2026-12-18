@@ -1,0 +1,223 @@
+using System.Collections.Frozen;
+using System.Globalization;
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Hosting;
+using Microsoft.EntityFrameworkCore;
+using Yarp.ReverseProxy.Configuration;
+using Yarp.ReverseProxy.Forwarder;
+using Yarp.ReverseProxy.Model;
+
+namespace HomePort.Web.Gate.Proxy;
+
+/// <summary>
+/// An enabled <see cref="GatedApp"/> as the gate uses it, read once per reload. <see cref="Revision"/> is the reload it came
+/// from: the YARP route and cluster carry it in their id, so a request only ever goes through the endpoint built from the
+/// very policy it was checked against.
+/// </summary>
+internal sealed record GateRoute(
+    int Id,
+    string Host,
+    Uri Backend,
+    bool AcceptAnyCertificate,
+    GateMode Mode,
+    int MinGroupId,
+    FrozenSet<int> AllowedUserIds,
+    FrozenSet<int> AllowedGroupIds,
+    IReadOnlyList<IPNetwork> LanNetworks,
+    IReadOnlyList<string> PathPrefixes,
+    bool PreserveHost,
+    bool PassPortalCookies,
+    bool HostOnlyCookie,
+    bool Maintenance,
+    string? MaintenanceMessage,
+    long Revision)
+{
+    public string RouteId => string.Create(CultureInfo.InvariantCulture, $"{GateConfig.RoutePrefix}{Id}-r{Revision}");
+}
+
+/// <summary>
+/// The gate's routes, built from the <see cref="GatedApp"/> table and the <c>gate</c> settings. It feeds YARP's in-memory
+/// config provider (one route and one cluster per app) and keeps the same apps by host for <see cref="GateMiddleware"/>.
+/// Admin changes call <see cref="ReloadAsync"/>; nothing is read from appsettings.
+/// </summary>
+internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryConfigProvider proxy, HomePortOptions options, ILogger<GateConfig> logger) : IDisposable
+{
+    public const string RoutePrefix = "homeport-gate-";
+    public const string AppIdMetadata = "homeport.gateAppId";
+
+    // Ahead of every HomePort endpoint, should routing ever pick one of these for a gated host.
+    private const int RouteOrder = -100_000;
+
+    private readonly SemaphoreSlim _reloading = new(1, 1);
+    private long _revision;
+    private Snapshot _current = Snapshot.Off;
+    private EndpointDataSource? _endpoints;
+    private EndpointIndex? _index;
+
+    /// <summary>True when <c>gate.proxyEnabled</c> is on and HomePort has a public URL.</summary>
+    public bool Enabled => Volatile.Read(ref _current).Enabled;
+
+    /// <summary>The enabled apps, or none while the gate is off.</summary>
+    public IReadOnlyCollection<GateRoute> Routes => Volatile.Read(ref _current).ByHost.Values;
+
+    /// <summary>HomePort's own host from <see cref="HomePortOptions.PublicUrl"/>, lower case; never proxied.</summary>
+    public string? PortalHost { get; } = PublicHost(options.PublicUrl);
+
+    /// <summary>The app for a request's host (after trusted proxy headers), or null when it isn't gated.</summary>
+    public GateRoute? Match(HostString host)
+    {
+        var snapshot = Volatile.Read(ref _current);
+        if (!snapshot.Enabled || string.IsNullOrEmpty(host.Host))
+        {
+            return null;
+        }
+
+        var name = GateSettings.NormalizeHostName(host.Host);
+        return name != PortalHost && snapshot.ByHost.TryGetValue(name, out var route) ? route : null;
+    }
+
+    public GateRoute? Find(int id) => Routes.FirstOrDefault(route => route.Id == id);
+
+    /// <summary>Reads the apps and settings again and hands YARP the new routes and clusters.</summary>
+    public async Task ReloadAsync(CancellationToken cancellationToken = default)
+    {
+        await _reloading.WaitAsync(cancellationToken);
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            var gate = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+            var enabled = gate.ProxyEnabled && PortalHost is not null;
+            var apps = enabled
+                ? await db.GatedApps.AsNoTracking().Where(a => a.Enabled).OrderBy(a => a.Id).ToListAsync(cancellationToken)
+                : [];
+
+            var globalLan = GateRules.ParseNetworks(gate.LanNetworks).Networks;
+            var revision = ++_revision;
+            var byHost = new Dictionary<string, GateRoute>(StringComparer.Ordinal);
+            foreach (var app in apps)
+            {
+                if (ToRoute(app, globalLan, revision) is { } route && route.Host != PortalHost)
+                {
+                    byHost.TryAdd(route.Host, route);
+                }
+                else
+                {
+                    LogSkipped(logger, app.Id);
+                }
+            }
+
+            var routes = byHost.Values.OrderBy(route => route.Id).ToList();
+            proxy.Update([.. routes.Select(ToRouteConfig)], [.. routes.Select(ToClusterConfig)]);
+            Volatile.Write(ref _current, new Snapshot(enabled, byHost.ToFrozenDictionary(StringComparer.Ordinal)));
+            LogReloaded(logger, enabled ? "on" : "off", routes.Count);
+        }
+        finally
+        {
+            _reloading.Release();
+        }
+    }
+
+    public void Dispose() => _reloading.Dispose();
+
+    /// <summary>Where YARP's route endpoints live (the data source <c>MapReverseProxy</c> added).</summary>
+    internal void UseEndpoints(EndpointDataSource source) => _endpoints = source;
+
+    /// <summary>YARP's endpoint for <paramref name="route"/>, or null if YARP hasn't applied it yet.</summary>
+    public Endpoint? EndpointFor(GateRoute route)
+    {
+        if (_endpoints is not { } source)
+        {
+            return null;
+        }
+
+        // YARP keeps one list until its config changes, so the index is rebuilt only then.
+        var list = source.Endpoints;
+        var index = Volatile.Read(ref _index);
+        if (index is null || !ReferenceEquals(index.List, list))
+        {
+            var byRoute = new Dictionary<string, Endpoint>(StringComparer.Ordinal);
+            foreach (var endpoint in list)
+            {
+                if (endpoint.Metadata.GetMetadata<RouteModel>() is { } model)
+                {
+                    byRoute[model.Config.RouteId] = endpoint;
+                }
+            }
+
+            index = new EndpointIndex(list, byRoute);
+            Volatile.Write(ref _index, index);
+        }
+
+        return index.ByRoute.GetValueOrDefault(route.RouteId);
+    }
+
+    internal static GateRoute? ToRoute(GatedApp app, IReadOnlyList<IPNetwork> globalLan, long revision)
+    {
+        if (!Uri.TryCreate(app.BackendUrl, UriKind.Absolute, out var backend))
+        {
+            return null;
+        }
+
+        var lan = GateRules.ParseNetworks(app.LanCidrs).Networks;
+        return new GateRoute(
+            app.Id,
+            GateSettings.NormalizeHostName(app.Host),
+            backend,
+            app.AcceptAnyCertificate,
+            app.Mode,
+            app.MinGroupId,
+            app.AllowedUserIds.ToFrozenSet(),
+            app.AllowedGroupIds.ToFrozenSet(),
+            lan.Count > 0 ? lan : globalLan,
+            app.PathPrefixes,
+            app.PreserveHost,
+            app.PassPortalCookies,
+            app.HostOnlyCookie,
+            app.Maintenance,
+            app.MaintenanceMessage,
+            revision);
+    }
+
+    private static RouteConfig ToRouteConfig(GateRoute route) => new()
+    {
+        RouteId = route.RouteId,
+        ClusterId = route.RouteId,
+        Order = RouteOrder,
+        // No limit: apps behind the gate take uploads of any size, streamed through (Kestrel's default stops at 30 MB).
+        MaxRequestBodySize = -1,
+        Match = new RouteMatch { Hosts = [route.Host], Path = "/{**catch-all}" },
+        Metadata = new Dictionary<string, string> { [AppIdMetadata] = route.Id.ToString(CultureInfo.InvariantCulture) },
+        Transforms =
+        [
+            new Dictionary<string, string> { ["RequestHeaderOriginalHost"] = route.PreserveHost ? "true" : "false" },
+            new Dictionary<string, string> { ["X-Forwarded"] = "Set" },
+        ],
+    };
+
+    private static ClusterConfig ToClusterConfig(GateRoute route) => new()
+    {
+        ClusterId = route.RouteId,
+        Destinations = new Dictionary<string, DestinationConfig> { ["backend"] = new() { Address = route.Backend.AbsoluteUri } },
+        HttpClient = new HttpClientConfig { DangerousAcceptAnyServerCertificate = route.AcceptAnyCertificate },
+        // Long enough for long polling; a backend that sends nothing for this long is treated as down.
+        HttpRequest = new ForwarderRequestConfig { ActivityTimeout = TimeSpan.FromSeconds(100) },
+    };
+
+    private static string? PublicHost(string? publicUrl) =>
+        Uri.TryCreate(publicUrl, UriKind.Absolute, out var url) ? GateSettings.NormalizeHostName(url.IdnHost) : null;
+
+    private sealed record Snapshot(bool Enabled, FrozenDictionary<string, GateRoute> ByHost)
+    {
+        public static Snapshot Off { get; } = new(false, FrozenDictionary<string, GateRoute>.Empty);
+    }
+
+    private sealed record EndpointIndex(IReadOnlyList<Endpoint> List, Dictionary<string, Endpoint> ByRoute);
+
+    [LoggerMessage(EventId = 900, Level = LogLevel.Information, Message = "Built-in gate {State}: {Count} gated host(s)")]
+    private static partial void LogReloaded(ILogger logger, string state, int count);
+
+    [LoggerMessage(EventId = 901, Level = LogLevel.Warning, Message = "Gated app {Id} was skipped: its backend URL or host isn't usable")]
+    private static partial void LogSkipped(ILogger logger, int id);
+}
