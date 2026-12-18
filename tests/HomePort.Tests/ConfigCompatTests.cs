@@ -70,7 +70,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
     {
         using var client = await SignedInAsync(GroupLevels.CoAdmin);
         await SetSecretAsync("homepage.plex.token", "synthetic-plex-token-1");
-        await SetSecretAsync(SettingsMap.UnmappedSecretName("sonarrToken"), "synthetic-sonarr-token-1");
+        await SetSecretAsync(SettingsMap.UnmappedSecretName("couchpotatoToken"), "synthetic-couchpotato-token-1");
         await SetSecretAsync(CompatKeys.HashSecret, "synthetic-install-hash-1");
         await _factory.UpdateAsync(db => db.Secrets.Where(s => s.Name == "homepage.unifi.password").ExecuteDeleteAsync(Cancel));
 
@@ -80,7 +80,7 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(Masked, data.GetProperty("plexToken").GetString());
-        Assert.Equal(Masked, data.GetProperty("sonarrToken").GetString());
+        Assert.Equal(Masked, data.GetProperty("couchpotatoToken").GetString());
         Assert.Equal(Masked, data.GetProperty("organizrHash").GetString());
         Assert.Equal(string.Empty, data.GetProperty("unifiPassword").GetString());
         Assert.DoesNotContain("synthetic-", text, StringComparison.Ordinal);
@@ -197,27 +197,27 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
 
         var result = await PutAsync(client, "/api/v2/config", new
         {
-            sonarrURL = "https://sonarr.example.test",
-            homepageSonarrEnabled = "true",
-            sonarrNote = (string?)null,
+            couchpotatoURL = "https://couchpotato.example.test",
+            homepageCouchpotatoEnabled = "true",
+            couchpotatoNote = (string?)null,
             dbLocation = @"data\db",
-            radarrToken = "synthetic-radarr",
+            sickrageToken = "synthetic-sickrage",
             nested = new { inner = 1 },
         });
 
         result.AssertSuccess("Config items updated");
         using var bag = JsonDocument.Parse((await SectionAsync(SettingsMap.UnmappedSection))!);
-        Assert.Equal("https://sonarr.example.test", bag.RootElement.GetProperty("sonarrURL").GetString());
-        Assert.True(bag.RootElement.GetProperty("homepageSonarrEnabled").GetBoolean());
-        Assert.Equal(string.Empty, bag.RootElement.GetProperty("sonarrNote").GetString());
+        Assert.Equal("https://couchpotato.example.test", bag.RootElement.GetProperty("couchpotatoURL").GetString());
+        Assert.True(bag.RootElement.GetProperty("homepageCouchpotatoEnabled").GetBoolean());
+        Assert.Equal(string.Empty, bag.RootElement.GetProperty("couchpotatoNote").GetString());
         Assert.Equal("/data/db/", bag.RootElement.GetProperty("dbLocation").GetString());
         Assert.Equal(1, bag.RootElement.GetProperty("nested").GetProperty("inner").GetInt32());
-        Assert.False(bag.RootElement.TryGetProperty("radarrToken", out _));
-        Assert.Equal("synthetic-radarr", await SecretAsync(SettingsMap.UnmappedSecretName("radarrToken")));
+        Assert.False(bag.RootElement.TryGetProperty("sickrageToken", out _));
+        Assert.Equal("synthetic-sickrage", await SecretAsync(SettingsMap.UnmappedSecretName("sickrageToken")));
 
         var config = (await GetAsync(client, "/api/v2/config")).Data;
-        Assert.Equal("https://sonarr.example.test", config.GetProperty("sonarrURL").GetString());
-        Assert.Equal(Masked, config.GetProperty("radarrToken").GetString());
+        Assert.Equal("https://couchpotato.example.test", config.GetProperty("couchpotatoURL").GetString());
+        Assert.Equal(Masked, config.GetProperty("sickrageToken").GetString());
     }
 
     [Fact]

@@ -25,6 +25,10 @@ internal static class CredentialBindings
         new("homepage.qbittorrent", ["homepage.qbittorrent.password"], [], IntegrationAddress),
         new("homepage.unifi", ["homepage.unifi.password"], [], IntegrationAddress),
         new("homepage.plex", ["homepage.plex.token"], [], IntegrationAddress),
+        // A list of several servers doesn't normalize to one address, so it only counts as unchanged when it's identical.
+        new("homepage.sonarr", ["homepage.sonarr.token"], [], IntegrationAddress),
+        new("homepage.radarr", ["homepage.radarr.token"], [], IntegrationAddress),
+        new("homepage.lidarr", ["homepage.lidarr.token"], [], IntegrationAddress),
         new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"], SsoAddress),
         new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress),
     ];

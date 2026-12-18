@@ -53,6 +53,8 @@ public sealed class OrganizrFixture : IDisposable
         <?php
         return [
         	'configVersion' => '2.1.5000',
+        	'couchpotatoToken' => 'fake-couchpotato-token',
+        	'couchpotatoURL' => 'http://couchpotato.example.test',
         	'authBackend' => 'ldap',
         	'authBackendHost' => 'ldap://dc1.example.test, ldaps://dc2.example.test',
         	'authType' => 'both',
