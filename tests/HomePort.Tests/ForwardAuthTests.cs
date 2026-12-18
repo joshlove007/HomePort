@@ -391,6 +391,44 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         }
     }
 
+    [Fact]
+    public async Task Long_host_name_lists_fill_in_over_a_few_requests()
+    {
+        // A deny list of six names that aren't the client, and an allow list of five other such names plus the client's.
+        var others = Enumerable.Range(0, 11).Select(i => $"long{i}-{Guid.NewGuid():N}.example.test").ToList();
+        var clientName = $"client-{Guid.NewGuid():N}.example.test";
+        others.ForEach(name => fixture.Lookups.Answers[name] = "10.99.99.99");
+        fixture.Lookups.Answers[clientName] = ClientIp;
+        var denyList = string.Join(',', others[..6]);
+        var allowList = string.Join(',', [.. others[6..], clientName]);
+        (string, string)[] client = [("X-Forwarded-For", ClientIp)];
+        await SaveGateAsync(resolveListHostNames: true);
+        try
+        {
+            var denied = new List<HttpStatusCode>();
+            var allowed = new List<HttpStatusCode>();
+            for (var i = 0; i < 3; i++)
+            {
+                using var deny = await SendAsync($"/api/v2/auth/999/deny/{denyList}", headers: client);
+                using var allow = await SendAsync($"/api/v2/auth/0/allow/{allowList}", headers: client);
+                denied.Add(deny.StatusCode);
+                allowed.Add(allow.StatusCode);
+            }
+
+            // First request: 4 names looked up, the rest unknown, so the deny list denies and the allow list doesn't allow.
+            Assert.Equal(HttpStatusCode.Unauthorized, denied[0]);
+            Assert.Equal(HttpStatusCode.Unauthorized, allowed[0]);
+            // The second looks up the remaining two; from then on every name is answered from the cache.
+            Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK], denied[1..]);
+            Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK], allowed[1..]);
+            Assert.All([.. others, clientName], name => Assert.Equal(1, fixture.Lookups.Calls.Count(n => n == name)));
+        }
+        finally
+        {
+            await SaveGateAsync(resolveListHostNames: false);
+        }
+    }
+
     private async Task SaveGateAsync(bool resolveListHostNames) =>
         await WithScopeAsync(async s =>
         {
@@ -680,16 +718,16 @@ public sealed class ForwardAuthUnitTests
         lookups.Answers["nas.example.test"] = "10.0.0.5";
 
         var slow = Enumerable.Range(0, HostNameLookups.MaxConcurrent).Select(i => lookups.MatchAsync($"slow{i}.example.test", "10.0.0.5", true, cancel)).ToList();
-        var whileBusy = await lookups.MatchAsync("nas.example.test", "10.0.0.5", true, cancel);
+        var whileBusy = (await lookups.MatchAsync("nas.example.test", "10.0.0.5", true, cancel)).Match;
         lookups.Hold.SetResult();
         await Task.WhenAll(slow);
-        var notAllowedToLookUp = await lookups.MatchAsync("nas.example.test", "10.0.0.5", false, cancel);
-        var first = await lookups.MatchAsync("nas.example.test", "10.0.0.5", true, cancel);
-        var cached = await lookups.MatchAsync("NAS.example.test", "10.0.0.5", false, cancel);
-        var otherClient = await lookups.MatchAsync("nas.example.test", "10.0.0.6", true, cancel);
+        var notAllowedToLookUp = (await lookups.MatchAsync("nas.example.test", "10.0.0.5", false, cancel)).Match;
+        var first = (await lookups.MatchAsync("nas.example.test", "10.0.0.5", true, cancel)).Match;
+        var cached = (await lookups.MatchAsync("NAS.example.test", "10.0.0.5", false, cancel)).Match;
+        var otherClient = (await lookups.MatchAsync("nas.example.test", "10.0.0.6", true, cancel)).Match;
         var callsBeforeExpiry = lookups.Calls.Count(n => n.Equals("nas.example.test", StringComparison.OrdinalIgnoreCase));
         clock.Advance(HostNameLookups.Lifetime);
-        var afterExpiry = await lookups.MatchAsync("nas.example.test", "10.0.0.5", true, cancel);
+        var afterExpiry = (await lookups.MatchAsync("nas.example.test", "10.0.0.5", true, cancel)).Match;
 
         Assert.Equal(HostNameMatch.Unknown, whileBusy);
         Assert.Equal(HostNameMatch.Unknown, notAllowedToLookUp);
@@ -710,10 +748,10 @@ public sealed class ForwardAuthUnitTests
         lookups.TimingOut["timeout.example.test"] = true;
         lookups.NotFound["gone.example.test"] = true;
 
-        var timeout = await lookups.MatchAsync("timeout.example.test", "10.0.0.5", true, cancel);
-        var timeoutAgain = await lookups.MatchAsync("timeout.example.test", "10.0.0.5", true, cancel);
-        var missing = await lookups.MatchAsync("gone.example.test", "10.0.0.5", true, cancel);
-        var missingCached = await lookups.MatchAsync("gone.example.test", "10.0.0.5", true, cancel);
+        var timeout = (await lookups.MatchAsync("timeout.example.test", "10.0.0.5", true, cancel)).Match;
+        var timeoutAgain = (await lookups.MatchAsync("timeout.example.test", "10.0.0.5", true, cancel)).Match;
+        var missing = (await lookups.MatchAsync("gone.example.test", "10.0.0.5", true, cancel)).Match;
+        var missingCached = (await lookups.MatchAsync("gone.example.test", "10.0.0.5", true, cancel)).Match;
         clock.Advance(HostNameLookups.NotFoundLifetime);
         await lookups.MatchAsync("gone.example.test", "10.0.0.5", true, cancel);
 
@@ -740,13 +778,13 @@ public sealed class ForwardAuthUnitTests
             await lookups.MatchAsync($"filler{i}.example.test", "10.0.0.5", true, cancel);
         }
 
-        var whileFull = await lookups.MatchAsync("late.example.test", "10.0.0.5", true, cancel);
-        var kept = await lookups.MatchAsync("keep.example.test", "10.0.0.5", true, cancel);
+        var whileFull = (await lookups.MatchAsync("late.example.test", "10.0.0.5", true, cancel)).Match;
+        var kept = (await lookups.MatchAsync("keep.example.test", "10.0.0.5", true, cancel)).Match;
         var lateCallsWhileFull = lookups.Calls.Count(n => n == "late.example.test");
         var countWhileFull = lookups.Count;
         // keep.example.test (the oldest) expires first and makes room; the fillers are still live.
         clock.Advance(HostNameLookups.Lifetime - TimeSpan.FromSeconds(30));
-        var afterExpiry = await lookups.MatchAsync("late.example.test", "10.0.0.5", true, cancel);
+        var afterExpiry = (await lookups.MatchAsync("late.example.test", "10.0.0.5", true, cancel)).Match;
 
         Assert.Equal(HostNameMatch.Unknown, whileFull);
         Assert.Equal(0, lateCallsWhileFull);

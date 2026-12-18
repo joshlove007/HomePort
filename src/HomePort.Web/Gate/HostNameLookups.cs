@@ -46,26 +46,26 @@ internal class HostNameLookups(TimeProvider time)
 
     /// <summary>
     /// Whether <paramref name="name"/> has <paramref name="clientIp"/> as an A record, from the cache when it can. Without
-    /// <paramref name="mayLookUp"/> only the cache answers.
+    /// <paramref name="mayLookUp"/> only the cache answers. <c>LookedUp</c> says whether DNS was actually queried.
     /// </summary>
-    public async Task<HostNameMatch> MatchAsync(string name, string clientIp, bool mayLookUp, CancellationToken cancellationToken)
+    public async Task<(HostNameMatch Match, bool LookedUp)> MatchAsync(string name, string clientIp, bool mayLookUp, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
         if (_cache.TryGetValue(name, out var entry) && entry.Expires > now)
         {
-            return Compare(entry.Addresses, clientIp);
+            return (Compare(entry.Addresses, clientIp), false);
         }
 
         if (!mayLookUp || !HasRoom(now))
         {
-            return HostNameMatch.Unknown;
+            return (HostNameMatch.Unknown, false);
         }
 
         // A counter rather than a SemaphoreSlim: never waits, and nothing to dispose.
         if (Interlocked.Increment(ref _running) > MaxConcurrent)
         {
             Interlocked.Decrement(ref _running);
-            return HostNameMatch.Unknown;
+            return (HostNameMatch.Unknown, false);
         }
 
         string[]? addresses;
@@ -81,7 +81,7 @@ internal class HostNameLookups(TimeProvider time)
 
         if (addresses is null)
         {
-            return HostNameMatch.Unknown;
+            return (HostNameMatch.Unknown, true);
         }
 
         if (HasRoom(now))
@@ -89,7 +89,7 @@ internal class HostNameLookups(TimeProvider time)
             _cache[name] = new Entry(now + lifetime, addresses);
         }
 
-        return Compare(addresses, clientIp);
+        return (Compare(addresses, clientIp), true);
     }
 
     /// <summary>The name's IPv4 addresses. Separate so tests can answer without DNS.</summary>

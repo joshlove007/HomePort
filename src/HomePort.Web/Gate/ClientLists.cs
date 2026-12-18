@@ -42,9 +42,10 @@ internal static class ClientLists
     /// <summary>
     /// Whether <paramref name="clientIp"/> is on the list. Host-name entries only count when <paramref name="lookups"/>
     /// is given (an admin turned on <see cref="GateSettings.ResolveListHostNames"/>); otherwise they are compared as text
-    /// like every other entry, which never equals an address. A host name whose answer is unknown (lookups busy or
-    /// failing, or more than a few new names in one list) counts as listed when <paramref name="unknownIsListed"/>: a
-    /// deny list fails closed, an allow list doesn't let anyone in on a guess.
+    /// like every other entry, which never equals an address. Cached names are always answered; at most
+    /// <see cref="MaxLookups"/> uncached ones are looked up per request, so a long list fills the cache over a few
+    /// requests. A host name whose answer is still unknown (lookups busy or failing, or not reached yet) counts as listed
+    /// when <paramref name="unknownIsListed"/>: a deny list fails closed, an allow list doesn't let anyone in on a guess.
     /// </summary>
     public static async Task<bool> ContainsAsync(IReadOnlyList<string> entries, string clientIp, HostNameLookups? lookups, bool unknownIsListed, CancellationToken cancellationToken)
     {
@@ -58,17 +59,26 @@ internal static class ClientLists
             return false;
         }
 
-        var position = 0;
+        var lookupsLeft = MaxLookups;
+        var unknown = false;
         foreach (var name in entries.Where(IsHostName))
         {
-            var match = await lookups.MatchAsync(name, clientIp, mayLookUp: position++ < MaxLookups, cancellationToken);
-            if (match == HostNameMatch.Match || (match == HostNameMatch.Unknown && unknownIsListed))
+            var (match, lookedUp) = await lookups.MatchAsync(name, clientIp, mayLookUp: lookupsLeft > 0, cancellationToken);
+            if (lookedUp)
+            {
+                lookupsLeft--;
+            }
+
+            if (match == HostNameMatch.Match)
             {
                 return true;
             }
+
+            // Keep going rather than stop here: the remaining names may be cached or looked up, which a later request needs.
+            unknown |= match == HostNameMatch.Unknown;
         }
 
-        return false;
+        return unknown && unknownIsListed;
     }
 
     /// <summary>An entry Organizr would look up in DNS: it doesn't start with a digit and looks like a host name.</summary>

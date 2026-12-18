@@ -145,9 +145,10 @@ The Organizr forward-auth endpoint as docs/spec/api/auth.md describes it, so an 
   (Admin > Settings > Forward auth, setting `gate.resolveListHostNames`, off by default). Then they are looked up (A
   records) and the answer is kept for 5 minutes (10 seconds for a name DNS says doesn't exist; timeouts and errors aren't
   kept), for at most 1,000 names, with at most 4 lookups running at a time across all requests. When HomePort can't tell
-  (lookups busy, timed out or failed, more than 4 new names in one list, or the cache full of live names, which are never
-  pushed out) a deny list treats the name as listed and an allow list as not listed, so a failing lookup denies rather
-  than lets anyone through.
+  (lookups busy, timed out or failed, the cache full of live names, which are never pushed out, or a name not reached yet)
+  a deny list treats the name as listed and an allow list as not listed, so a failing lookup denies rather than lets
+  anyone through. Each request looks up at most 4 names that aren't cached yet, so a longer list is filled in over the
+  next few requests.
 - "Traefik mode" (Admin > Settings > Forward auth, imported from Organizr's `traefikAuthEnable`, or a request header
   `X-Forwarded-Server: traefik`): a denial is an empty `401` with `Location: <portal>?return=<original URL>`.
 
