@@ -1,6 +1,7 @@
 @attribute [HomepageWidget("welcome", "Welcome", Order = 1000, RefreshSeconds = 300,
     Description = "Greets whoever is looking. A small example of a homepage widget.")]
 @inherits HomepageWidgetComponent
+@using Microsoft.EntityFrameworkCore
 @inject TimeProvider Time
 
 @* The card's markup. Elements marked data-hp-* are filled from LoadAsync's JSON by homepage.js on every refresh;
@@ -10,15 +11,20 @@
 <p class="hp-muted">Checked <time data-hp-datetime="checkedAt" data-hp-attr="datetime:checkedAt">@Time.GetUtcNow().ToString("u", CultureInfo.InvariantCulture)</time></p>
 
 @code {
-    public override Task<object?> LoadAsync(HomepageWidgetContext context)
+    public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
         var caller = CurrentUser.From(context.Http);
         var time = context.Services.GetRequiredService<TimeProvider>();
-        return Task.FromResult<object?>(new
+        // The person's display name (from the directory or single sign-on) when they have one.
+        var name = caller.Id is { } id
+            ? await context.Services.GetRequiredService<HomePortDb>().Users.AsNoTracking()
+                .Where(u => u.Id == id).Select(u => u.DisplayName).FirstOrDefaultAsync(context.Http.RequestAborted)
+            : null;
+        return new
         {
-            greeting = caller.IsSignedIn ? $"Welcome back, {caller.Username}" : "Welcome to HomePort",
+            greeting = caller.IsSignedIn ? $"Welcome back, {(string.IsNullOrWhiteSpace(name) ? caller.Username : name)}" : "Welcome to HomePort",
             signedIn = caller.IsSignedIn,
             checkedAt = time.GetUtcNow().ToString("O", CultureInfo.InvariantCulture),
-        });
+        };
     }
 }

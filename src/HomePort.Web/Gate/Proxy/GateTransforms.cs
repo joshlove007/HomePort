@@ -10,8 +10,8 @@ namespace HomePort.Web.Gate.Proxy;
 
 /// <summary>
 /// What the gate changes on the way to and from an app, for every gate route: drops HomePort's own credential cookies and any
-/// identity headers the browser sent, names the allowed user in <c>Remote-User</c>, <c>Remote-Email</c> and
-/// <c>Remote-Groups</c> (encoded like forward auth), passes the real client address, keeps gated responses out of
+/// identity headers the browser sent, names the allowed user in <c>Remote-User</c>, <c>Remote-Email</c>,
+/// <c>Remote-Groups</c> and <c>Remote-Name</c> (the display name; encoded like forward auth), passes the real client address, keeps gated responses out of
 /// shared caches and makes caches keep a guest's open-path answers apart from signed-in browsers' (<c>Vary: Cookie,
 /// Sec-Fetch-Site</c>).
 /// <c>X-Forwarded-For/-Proto/-Host</c> come from YARP's own transform (set, never appended).
@@ -87,6 +87,7 @@ internal sealed class GateTransforms : ITransformProvider
             headers.TryAddWithoutValidation("Remote-User", ForwardAuthEndpoints.HeaderValue(identity.Username));
             headers.TryAddWithoutValidation("Remote-Email", ForwardAuthEndpoints.HeaderValue(identity.Email));
             headers.TryAddWithoutValidation("Remote-Groups", ForwardAuthEndpoints.HeaderValue(identity.GroupName));
+            headers.TryAddWithoutValidation("Remote-Name", ForwardAuthEndpoints.HeaderValue(identity.NameToShow));
         }
 
         return ValueTask.CompletedTask;
