@@ -24,6 +24,8 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
 {
     public const string FileName = "ldap-ca.pem";
 
+    private static readonly UTF32Encoding Utf32BigEndian = new(bigEndian: true, byteOrderMark: false, throwOnInvalidCharacters: true);
+
     private readonly Lock _lock = new();
     private (DateTime Written, long Length, X509Certificate2Collection Certificates, string? Directory)? _cached;
     private bool _cleanedUp;
@@ -35,6 +37,12 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
     private string TrustRoot => Path.Combine(certsDirectory, "ldap-ca.d");
 
     public bool IsUploaded => GetTrust().State != LdapTrustState.None;
+
+    /// <summary>
+    /// <see cref="GetTrust"/> as an LDAP connection on this platform needs it, with the folder on Linux, where OpenLDAP
+    /// reads the CA from it. What the gateway uses, so a status shown from it is what binds will meet.
+    /// </summary>
+    public LdapTrust GetConnectionTrust() => GetTrust(withDirectory: !OperatingSystem.IsWindows());
 
     /// <summary>
     /// The uploaded CA as the LDAP connection needs it: <see cref="LdapTrustState.None"/> when nothing is uploaded,
@@ -239,8 +247,11 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
         {
             case UniversalTagNumber.UTF8String:
             case UniversalTagNumber.BMPString:
+            text = reader.ReadCharacterString((UniversalTagNumber)tag.TagValue);
+            break;
             case UniversalTagNumber.UniversalString:
-                text = reader.ReadCharacterString((UniversalTagNumber)tag.TagValue);
+            // UCS-4, big-endian, which AsnReader doesn't decode. Like OpenSSL, refuse code points that aren't valid.
+            text = Utf32BigEndian.GetString(PrimitiveContents(encoded.Span));
                 break;
             case UniversalTagNumber.PrintableString:
             case UniversalTagNumber.IA5String:
@@ -249,8 +260,7 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
                 // OpenSSL takes these one byte per character (Latin-1) without checking the type's character set, and
                 // real certificates do break it ("AT&T" in a PrintableString), so do the same rather than refuse them.
                 // AsnReader refuses such content for these tags, so take the primitive value's octets directly.
-                AsnDecoder.ReadEncodedValue(encoded.Span, AsnEncodingRules.BER, out var start, out var length, out _);
-                text = Encoding.Latin1.GetString(encoded.Span.Slice(start, length));
+            text = Encoding.Latin1.GetString(PrimitiveContents(encoded.Span));
                 break;
             default:
                 return null;
@@ -276,6 +286,13 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
         }
 
         return builder.ToString();
+    }
+
+    // The contents octets of a primitive value (after its tag and length).
+    private static ReadOnlySpan<byte> PrimitiveContents(ReadOnlySpan<byte> encoded)
+    {
+        AsnDecoder.ReadEncodedValue(encoded, AsnEncodingRules.BER, out var start, out var length, out _);
+        return encoded.Slice(start, length);
     }
 
     private void Forget()

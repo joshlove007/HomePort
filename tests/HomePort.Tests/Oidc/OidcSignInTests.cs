@@ -1,6 +1,7 @@
 using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Users.Avatars;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -50,6 +51,8 @@ public sealed class OidcSignInTests : IDisposable
         Assert.Equal(GroupLevels.User, user.GroupId);
         Assert.Equal("oidc", user.AuthSource);
         Assert.Null(user.PasswordHash);
+        // Picture sync is on, so the claim URL is only downloaded (here it can't be), never stored as the picture.
+        Assert.Null(user.Image);
         var link = await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(Ct));
         Assert.Equal(("keycloak", FakeIdp.Issuer, "sub-alice", user.Id), (link.Provider, link.Issuer, link.Subject, link.UserId));
         Assert.True(await _test.WithDbAsync(db => db.Sessions.AnyAsync(s => s.UserId == user.Id && !s.Revoked, Ct)));
@@ -64,6 +67,24 @@ public sealed class OidcSignInTests : IDisposable
         // The session is real: a signed-in user who isn't an admin is refused (403), not sent to sign in.
         using var admin = await client.GetAsync(new Uri("/admin", UriKind.Relative), Ct);
         Assert.Equal(HttpStatusCode.Forbidden, admin.StatusCode);
+    }
+
+    [Fact]
+    public async Task Without_picture_sync_a_new_account_starts_with_the_picture_claim_url()
+    {
+        await _test.ConfigureAsync();
+        await _test.WithDbAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(AvatarSettings.Section, new AvatarSettings { Sync = false }, Ct);
+            return true;
+        });
+        _test.Idp.Claims["picture"] = "https://idp.test/alice.png";
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("https://idp.test/alice.png", await _test.WithDbAsync(db => db.Users.Where(u => u.Username == "alice").Select(u => u.Image).SingleAsync(Ct)));
     }
 
     [Fact]

@@ -111,6 +111,42 @@ public sealed class SessionTests : IClassFixture<HomePortFactory>
         Assert.False(await revalidation.IsStillValidAsync(Sessions.CreatePrincipal(user.Id, user.Username, GroupLevels.Admin, "unknown-session"), TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task Working_on_an_open_admin_page_keeps_last_seen_current()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var user = await _factory.AddUserAsync("circuit-seen", GroupLevels.Admin);
+        using var client = await _factory.SignedInClientAsync(user);
+        var stale = DateTime.UtcNow.AddMinutes(-10);
+        Task MakeStaleAsync() => _factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeen, stale), ct));
+        async Task<DateTime> LastSeenAsync()
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<HomePortDb>().Sessions.Where(s => s.UserId == user.Id).Select(s => s.LastSeen).SingleAsync(ct);
+        }
+
+        await MakeStaleAsync();
+        string sessionId;
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            sessionId = await scope.ServiceProvider.GetRequiredService<HomePortDb>().Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).SingleAsync(ct);
+        }
+
+        var touches = _factory.Services.GetRequiredService<SessionTouches>();
+        var revalidation = new SessionRevalidation(NullLoggerFactory.Instance, _factory.Services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System);
+        Assert.True(await revalidation.IsStillValidAsync(Sessions.CreatePrincipal(user.Id, user.Username, GroupLevels.Admin, sessionId), ct));
+        await touches.FlushAsync(ct);
+        Assert.True(await LastSeenAsync() > stale.AddMinutes(5));
+
+        await MakeStaleAsync();
+        var caller = new CurrentUser(user.Id, user.Username, GroupLevels.Admin, sessionId);
+        Assert.Null(await HomePort.Web.Components.Admin.AdminPage.RunAsCallerAsync(
+            _factory.Services.GetRequiredService<IServiceScopeFactory>(), caller, TimeProvider.System, (_, _) => Task.FromResult<HomePort.Web.Admin.AdminError?>(null)));
+        await touches.FlushAsync(ct);
+
+        Assert.True(await LastSeenAsync() > stale.AddMinutes(5));
+    }
+
     private static Task<HttpResponseMessage> GetAdminAsync(HttpClient client) =>
         client.GetAsync(new Uri("/admin", UriKind.Relative), TestContext.Current.CancellationToken);
 

@@ -207,8 +207,14 @@ public sealed partial class OrganizrImport
             user.GroupId = groupId.Value;
             user.Image = run.Images.Map(Decode(Text(row, "image")), $"user '{username}'");
             user.Created = Loose.Time(row.GetValueOrDefault("register_date")) ?? run.Now;
-            // The import vouches for the username and email it writes (single sign-on may link by them).
-            user.IdentifiersTrusted = true;
+            // The import vouches for the username and email of an account it creates or gives to someone new (single
+            // sign-on may link by them). The same person keeps whatever trust the account has now: removing their SSO
+            // link cleared it, and a re-import mustn't let the next SSO sign-in link the account again by itself.
+            if (!samePerson)
+            {
+                user.IdentifiersTrusted = true;
+            }
+
             // Organizr's users.locked is its idle lock screen, not a block; HomePort's Locked is an admin's block. New
             // and replaced accounts start unblocked; the same person keeps whatever HomePort set.
             if (Flag(row, "locked"))
