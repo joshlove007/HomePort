@@ -1,0 +1,87 @@
+@* The "Plex" section of the account page: link a Plex account once (plex.tv's PIN sign-in) or unlink it. The forms post
+   to Sso/Plex/PlexSsoEndpoints.cs; this only shows the state. Hidden while Plex single sign-on is off, unless the
+   person still has a token linked (so they can remove it). *@
+@using System.Globalization
+@using HomePort.Integrations.PlexTv
+@using HomePort.Web.Sso.Plex
+@using Microsoft.EntityFrameworkCore
+@inject SettingsStore Settings
+@inject HomePortDb Db
+
+@if (_visible)
+{
+    <h2 id="plex">Plex</h2>
+    @if (_message is not null)
+    {
+        <p role="status">@_message</p>
+    }
+
+    @if (_linkedSince is { } since)
+    {
+        <p>Your Plex account is linked (since @since.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)).@(_enabled ? " When you sign in, HomePort signs Plex Web in for you where it can." : "")</p>
+        <form method="post" action="@PlexSso.UnlinkPath" class="hp-signin-form" data-enhance="false">
+            <AntiforgeryToken />
+            <button type="submit" class="hp-button">Unlink Plex account</button>
+        </form>
+    }
+    else if (_authUrl is not null)
+    {
+        <p>Approve HomePort in Plex. Plex then sends you back here.</p>
+        <p><a class="hp-button" href="@_authUrl" rel="noreferrer" data-hp-plex-auth="@(_openNow ? "open" : "wait")">Continue to Plex</a></p>
+        <p><a href="@PlexSso.CallbackPath">I've approved it, check again</a></p>
+    }
+    else
+    {
+        <p>Link your Plex account once, and HomePort signs Plex Web in for you whenever you sign in here.</p>
+        <form method="post" action="@PlexSso.LinkPath" class="hp-signin-form" data-enhance="false">
+            <AntiforgeryToken />
+            <button type="submit" class="hp-button">Link Plex account</button>
+        </form>
+    }
+}
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private bool _visible;
+    private bool _enabled;
+    private bool _openNow;
+    private DateTime? _linkedSince;
+    private string? _authUrl;
+    private string? _message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var caller = CurrentUser.From(HttpContext);
+        if (caller.Id is not { } userId)
+        {
+            return;
+        }
+
+        var aborted = HttpContext.RequestAborted;
+        _enabled = (await Settings.GetAsync<PlexSsoSettings>(PlexSsoSettings.Section, aborted)).Enabled;
+        var name = PlexSsoSettings.TokenSecretName(userId);
+        _linkedSince = await Db.Secrets.AsNoTracking().Where(s => s.Name == name).Select(s => (DateTime?)s.Updated).FirstOrDefaultAsync(aborted);
+        _visible = _enabled || _linkedSince is not null;
+
+        if (_visible && _enabled && _linkedSince is null && PlexPendingPin.Read(HttpContext, caller) is { } pending)
+        {
+            _authUrl = PlexTvClient.AuthUrl(await PlexSso.ClientIdAsync(HttpContext, aborted), pending.Pin, PlexSso.CallbackUrl(HttpContext));
+        }
+
+        var status = HttpContext.Request.Query["plex"].ToString();
+        // Right after "Link Plex account" the page script opens Plex straight away; a form can't redirect to another site.
+        _openNow = status == "continue";
+        _message = status switch
+        {
+            "linked" => "Your Plex account is linked.",
+            "unlinked" => "Your Plex account is unlinked. To also end HomePort's access on Plex's side, remove HomePort under Authorized Devices in your Plex account.",
+            "pending" => "Plex hasn't confirmed it yet. Approve HomePort in Plex, then check again.",
+            "expired" => "That took too long or was cancelled. Please start again.",
+            "error" => "Plex couldn't be reached. Please try again in a moment.",
+            "disabled" => "Plex single sign-on is turned off.",
+            _ => null,
+        };
+    }
+}
