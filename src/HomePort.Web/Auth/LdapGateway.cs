@@ -1,5 +1,7 @@
 using System.DirectoryServices.Protocols;
 using System.Net;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography.X509Certificates;
 
 namespace HomePort.Web.Auth;
 
@@ -17,14 +19,21 @@ internal sealed record LdapLookup(string? Dn, string? LoginName, string BaseDn, 
 /// <summary><see cref="PhotoRead"/>: the photo attributes were asked for, so a null <see cref="Photo"/> means the person has none.</summary>
 internal sealed record LdapPerson(string? Email, string? DisplayName, byte[]? Photo, bool PhotoRead = false);
 
-/// <summary><see cref="Error"/> is the directory's own message (never contains the password).</summary>
-internal sealed record LdapBindResult(LdapBindStatus Status, string? Error = null, LdapPerson? Person = null);
+/// <summary><see cref="Error"/> is the directory's own message (never contains the password); <see cref="Server"/> the configured host that answered (or was tried last).</summary>
+internal sealed record LdapBindResult(LdapBindStatus Status, string? Error = null, LdapPerson? Person = null, string? Server = null);
 
 /// <summary>
-/// The only code that talks to the directory, through System.DirectoryServices.Protocols: one connection, one bind,
-/// optionally one lookup. Tests replace it with a fake (registered in DI), which is why its method is virtual.
+/// The only code that talks to the directory, through System.DirectoryServices.Protocols: one connection per configured
+/// server in order until one answers, one bind, optionally one lookup. Tests replace it with a fake (registered in DI), which is why its method is virtual.
+/// <para>
+/// TLS certificates (LDAPS and StartTLS) are always checked unless an admin turned that off on Windows. With an
+/// uploaded CA (<see cref="LdapCertificateAuthority"/>) the directory's certificate must chain to it and match the
+/// host name: on Windows a managed check answers the library's certificate callback; on Linux that callback isn't
+/// supported by OpenLDAP, so the CA goes to OpenLDAP as its trusted-certificates folder in a fresh TLS context for
+/// this connection, and OpenLDAP does the chain and host name checks. On Linux the check can't be turned off.
+/// </para>
 /// </summary>
-internal class LdapGateway
+internal class LdapGateway(LdapCertificateAuthority? authority = null)
 {
     private const int InvalidCredentialsCode = 49;
     private const int ServerDownCode = 81;
@@ -37,7 +46,10 @@ internal class LdapGateway
     public virtual Task<LdapBindResult> BindAsync(LdapSettings settings, string name, string password, LdapLookup? lookup, CancellationToken cancellationToken) =>
         Task.Run(() => Bind(settings, name, password, lookup), cancellationToken);
 
-    private static LdapBindResult Bind(LdapSettings settings, string name, string password, LdapLookup? lookup)
+    /// <summary>True where an admin can turn the certificate check off (<see cref="LdapSettings.VerifyCertificate"/>).</summary>
+    public static bool CanSkipCertificateCheck => OperatingSystem.IsWindows();
+
+    private LdapBindResult Bind(LdapSettings settings, string name, string password, LdapLookup? lookup)
     {
         var (hosts, port, useSsl) = settings.Endpoints();
         if (hosts.Length == 0)
@@ -45,15 +57,47 @@ internal class LdapGateway
             return new LdapBindResult(LdapBindStatus.Unreachable, "No LDAP host is configured");
         }
 
+        var trust = LdapTrust.None;
+        if (useSsl || settings.UseStartTls)
+        {
+            // On Linux OpenLDAP reads the CA from its folder; Windows checks in managed code and needs no folder.
+            trust = authority?.GetTrust(withDirectory: !OperatingSystem.IsWindows()) ?? LdapTrust.None;
+            if (trust.State == LdapTrustState.Error)
+            {
+                // Never quietly fall back to weaker trust than the admin configured.
+                return new LdapBindResult(LdapBindStatus.Failed, $"The uploaded LDAP CA certificate can't be read: {trust.Error}");
+            }
+        }
+
+        // One connection per server, in the configured order, so each certificate is checked against the very server it
+        // came from. The next server is only tried when this one can't be reached (a failed TLS check counts): a wrong
+        // password is never tried twice.
+        LdapBindResult? result = null;
+        foreach (var host in hosts)
+        {
+            result = BindTo(host, port, useSsl, settings, trust, name, password, lookup);
+            if (result.Status != LdapBindStatus.Unreachable)
+            {
+                break;
+            }
+        }
+
+        return result!;
+    }
+
+    private static LdapBindResult BindTo(
+        string host, int port, bool useSsl, LdapSettings settings, LdapTrust trust, string name, string password, LdapLookup? lookup)
+    {
+        var refused = new StrongBox<bool>();
         try
         {
-            using var connection = new LdapConnection(new LdapDirectoryIdentifier(hosts, port, fullyQualifiedDnsHostName: false, connectionless: false));
+            using var connection = new LdapConnection(new LdapDirectoryIdentifier([host], port, fullyQualifiedDnsHostName: false, connectionless: false));
             connection.Timeout = Timeout;
             connection.SessionOptions.ProtocolVersion = 3;
             connection.SessionOptions.ReferralChasing = ReferralChasingOptions.None;
-            if (!settings.VerifyCertificate && OperatingSystem.IsWindows())
+            if (useSsl || settings.UseStartTls)
             {
-                connection.SessionOptions.VerifyServerCertificate = (_, _) => true;
+                CheckCertificates(connection, settings, host, trust, refused);
             }
 
             if (useSsl)
@@ -62,6 +106,27 @@ internal class LdapGateway
             }
             else if (settings.UseStartTls)
             {
+                if (!OperatingSystem.IsWindows())
+                {
+                    // On Linux .NET only hands libldap the server when it binds, so StartTLS (sent before the bind)
+                    // would go to libldap's default host instead. An anonymous bind connects first (it sends no
+                    // credentials, and a directory refusing anonymous binds is fine); the real bind then happens on
+                    // this connection once it's encrypted.
+                    connection.AuthType = AuthType.Anonymous;
+                    try
+                    {
+                        connection.Bind();
+                    }
+                    catch (LdapException exception) when (exception.ErrorCode is not (ServerDownCode or TimeoutCode or ConnectErrorCode))
+                    {
+                    }
+                    catch (DirectoryOperationException)
+                    {
+                        // The directory answered but refused the anonymous bind ("disallow bind_anon", result codes such
+                        // as 48 or 53): connected all the same.
+                    }
+                }
+
                 connection.SessionOptions.StartTransportLayerSecurity(null);
             }
 
@@ -76,21 +141,66 @@ internal class LdapGateway
                 connection.Bind(new NetworkCredential(name, password));
             }
 
-            return new LdapBindResult(LdapBindStatus.Ok, null, lookup is null ? null : Find(connection, lookup));
+            return new LdapBindResult(LdapBindStatus.Ok, null, lookup is null ? null : Find(connection, lookup), host);
+        }
+        catch (DirectoryException) when (refused.Value)
+        {
+            // Windows reports our own refusal as a local error; like a failed TLS check on Linux, try the next server.
+            return new LdapBindResult(LdapBindStatus.Unreachable, $"{host}: the server's certificate isn't trusted (it must chain to the uploaded CA and name {host})", Server: host);
         }
         catch (LdapException exception)
         {
+            // The library's own reason (on Linux for example "certificate verify failed (unable to get local issuer
+            // certificate)") says far more than the generic message.
+            var error = string.IsNullOrWhiteSpace(exception.ServerErrorMessage) ? exception.Message : $"{exception.Message} {exception.ServerErrorMessage.Trim()}";
             return exception.ErrorCode switch
             {
-                InvalidCredentialsCode => new LdapBindResult(LdapBindStatus.InvalidCredentials, exception.Message),
-                ServerDownCode or TimeoutCode or ConnectErrorCode => new LdapBindResult(LdapBindStatus.Unreachable, exception.Message),
-                _ => new LdapBindResult(LdapBindStatus.Failed, exception.Message),
+                InvalidCredentialsCode => new LdapBindResult(LdapBindStatus.InvalidCredentials, error, Server: host),
+                ServerDownCode or TimeoutCode or ConnectErrorCode => new LdapBindResult(LdapBindStatus.Unreachable, $"{host}: {error}", Server: host),
+                _ => new LdapBindResult(LdapBindStatus.Failed, error, Server: host),
             };
         }
         catch (DirectoryException exception)
         {
-            return new LdapBindResult(LdapBindStatus.Failed, exception.Message);
+            return new LdapBindResult(LdapBindStatus.Failed, exception.Message, Server: host);
         }
+    }
+
+    /// <summary>Applies the certificate rules (see the class summary) to a connection to <paramref name="host"/> before its TLS handshake.</summary>
+    private static void CheckCertificates(LdapConnection connection, LdapSettings settings, string host, LdapTrust trust, StrongBox<bool> refused)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            if (!settings.VerifyCertificate)
+            {
+                connection.SessionOptions.VerifyServerCertificate = (_, _) => true;
+            }
+            else if (trust is { State: LdapTrustState.Ready, Certificates: { Count: > 0 } roots })
+            {
+                connection.SessionOptions.VerifyServerCertificate = (_, certificate) =>
+                {
+                    var trusted = IsTrusted(certificate, roots, host);
+                    refused.Value = !trusted;
+                    return trusted;
+                };
+            }
+
+            return;
+        }
+
+        if (trust is { State: LdapTrustState.Ready, Directory: { } directory })
+        {
+            // Options set on the connection only apply to a TLS context created after them.
+            connection.SessionOptions.TrustedCertificatesDirectory = directory;
+            connection.SessionOptions.StartNewTlsSessionContext();
+        }
+    }
+
+    // The connection has exactly one server, so this is the name the certificate must carry.
+    private static bool IsTrusted(X509Certificate certificate, X509Certificate2Collection roots, string host)
+    {
+        using var copy = certificate as X509Certificate2 is null ? X509CertificateLoader.LoadCertificate(certificate.GetRawCertData()) : null;
+        return LdapCertificateAuthority.IsTrusted(certificate as X509Certificate2 ?? copy!, roots, host);
     }
 
     private static LdapPerson? Find(LdapConnection connection, LdapLookup lookup)

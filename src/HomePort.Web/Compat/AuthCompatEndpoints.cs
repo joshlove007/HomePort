@@ -141,6 +141,7 @@ internal static class AuthCompatEndpoints
             if (match is not null)
             {
                 await db.Sessions.Where(s => s.Id == match).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+                db.AccessChanged();
             }
         }
 

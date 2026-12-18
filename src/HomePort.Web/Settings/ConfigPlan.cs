@@ -269,6 +269,11 @@ internal sealed class ConfigPlan
             return new AdminError(StatusCodes.Status422UnprocessableEntity, $"{ConfigUpdate.UuidKey} can't be changed");
         }
 
+        if (await CheckCredentialBindingsAsync(db, Section, cancellationToken) is { } rebind)
+        {
+            return rebind;
+        }
+
         var oldIssuer = Issuer(Section(SettingsMap.LdapSection));
         var touched = new HashSet<string>(StringComparer.Ordinal);
         JsonObject Change(string name)
@@ -383,6 +388,51 @@ internal sealed class ConfigPlan
         {
             // As on the sign-in settings page: an Admin pointing HomePort at the directory under a new address moves its links.
             await DirectoryLinks.MoveToIssuerAsync(db, oldIssuer, Issuer(Section(SettingsMap.LdapSection)), now, cancellationToken);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Refuses a change that would send a stored credential to another URL or with a weaker certificate check unless the
+    /// credential is sent again (or cleared) in the same request (<see cref="CredentialBindings"/>). Applies to everyone.
+    /// </summary>
+    private async Task<AdminError?> CheckCredentialBindingsAsync(HomePortDb db, Func<string, JsonObject> section, CancellationToken cancellationToken)
+    {
+        var resent = _secrets.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var binding in CredentialBindings.All)
+        {
+            var planned = _settings.Where(s => s.Rule.Section == binding.Section).ToDictionary(s => s.Rule.Property, s => s.Value, StringComparer.Ordinal);
+            if (planned.Count == 0)
+            {
+                continue;
+            }
+
+            JsonNode? Before(string property) =>
+                Array.Find(SettingsMap.Settings, rule => rule.Section == binding.Section && rule.Property == property) is { } rule
+                    ? ConfigView.ConfigValue(rule, section(binding.Section))
+                    : null;
+            JsonNode? After(string property) => planned.TryGetValue(property, out var value) ? value : Before(property);
+            if (!CredentialBindings.NeedsSecretsAgain(Before, After))
+            {
+                continue;
+            }
+
+            foreach (var file in binding.Files)
+            {
+                if (SettingsMap.Scalar(section(binding.Section)[file]) is string reference && reference.Trim().Length > 0)
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, CredentialBindings.FileMessage(binding.Section, file));
+                }
+            }
+
+            foreach (var name in binding.Secrets.Where(name => !resent.Contains(name)))
+            {
+                if (await db.Secrets.AnyAsync(s => s.Name == name, cancellationToken))
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, CredentialBindings.Message(CredentialBindings.KeyOf(name)));
+                }
+            }
         }
 
         return null;

@@ -49,8 +49,9 @@ internal sealed class LdapSettings
     public string DirectoryType { get; set; } = "activeDirectory";
 
     /// <summary>
-    /// Check the server's TLS certificate (on by default; Organizr never checks it). On Linux the container's trusted
-    /// CAs apply; add yours there, or turn this off for a self-signed directory you trust (Windows only).
+    /// Check the server's TLS certificate (on by default; Organizr never checks it). Turning it off only works on
+    /// Windows (<see cref="LdapGateway.CanSkipCertificateCheck"/>); on Linux the check always happens. For a private CA,
+    /// upload it instead (<see cref="LdapCertificateAuthority"/>).
     /// </summary>
     public bool VerifyCertificate { get; set; } = true;
 

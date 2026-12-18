@@ -300,7 +300,7 @@
 
         if (!UserRules.HasHomePortPassword(user))
         {
-            return new AdminError(StatusCodes.Status409Conflict, "Only local and imported accounts have a HomePort password");
+            return new AdminError(StatusCodes.Status409Conflict, "This account has no HomePort password to reset");
         }
 
         if ((UserRules.CheckCanManage(caller, user) ?? UserRules.CheckPassword(password)) is { } error)
@@ -388,8 +388,7 @@
             return;
         }
 
-        // Read before the change's transaction: which of their other links still work depends on the providers' documents.
-        await SignInMethods.LoadDiscoveryAsync(Scopes, CancellationToken.None);
+        // No discovery read needed: every single sign-on link goes, so only the password and directory are left to count.
         UserSignIns.Removal? removal = null;
         var error = await ChangeInScopeAsync(async (services, caller) =>
         {

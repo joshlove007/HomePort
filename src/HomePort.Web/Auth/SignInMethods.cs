@@ -7,9 +7,10 @@ namespace HomePort.Web.Auth;
 
 /// <summary>
 /// Whether an account still has a way to sign in, by the rules sign-in itself applies, so nobody removes their own last
-/// one by accident. Counted: a single sign-on link sign-in would accept right now (see <see cref="SsoLinkWorks"/>); a
+/// one by accident. Counted: a single sign-on link sign-in would accept right now (see <see cref="SsoLinkWorksAsync"/>); a
 /// directory link in the configured directory under the account's own user name (Admins and Co-Admins only as directory
 /// accounts, auth-and-sso.md §9 item 11); a local password, unless the directory is the only thing checked (<c>external</c>).
+/// The last two only while the account's two-factor sign-in, if on, can still be completed.
 /// </summary>
 internal static class SignInMethods
 {
@@ -29,9 +30,13 @@ internal static class SignInMethods
         var oidc = await OidcConfig.LoadAsync(settings, cancellationToken);
         var cache = services.GetService<IMemoryCache>();
         var certificates = services.GetService<EntraCertificate>();
-        if (links.Any(l => ExternalLoginKinds.IsSso(l.Provider) && SsoLinkWorks(oidc, cache, certificates, l)))
+        var secrets = services.GetRequiredService<SecretStore>();
+        foreach (var link in links.Where(l => ExternalLoginKinds.IsSso(l.Provider)))
         {
-            return true;
+            if (await SsoLinkWorksAsync(oidc, cache, certificates, secrets, link, cancellationToken))
+            {
+                return true;
+            }
         }
 
         var ldap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
@@ -41,7 +46,37 @@ internal static class SignInMethods
                            (user.GroupId > GroupLevels.CoAdmin || user.AuthSource == DirectoryIdentity.Provider) &&
                            links.Any(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && l.Subject == subject);
         var viaPassword = !string.IsNullOrEmpty(user.PasswordHash) && ldap.Mode != LdapSettings.External;
-        return viaDirectory || viaPassword;
+        return (viaDirectory || viaPassword) && await TwoFactorUsableAsync(secrets, user, cancellationToken);
+    }
+
+    /// <summary>
+    /// A password or directory sign-in also needs the second step when two-factor sign-in is on: a TOTP secret HomePort
+    /// can decrypt and use (valid Base32, the key sign-in computes codes with), or a recovery code left (sign-in takes
+    /// those when the secret is unusable).
+    /// </summary>
+    private static async Task<bool> TwoFactorUsableAsync(SecretStore secrets, User user, CancellationToken cancellationToken)
+    {
+        var name = PasswordSignIn.TotpSecretName(user.Id);
+        return !await secrets.ExistsAsync(name, cancellationToken) ||
+               !string.IsNullOrWhiteSpace(user.TotpRecoveryCodes) ||
+               IsUsableTotpSecret(await secrets.GetAsync(name, cancellationToken));
+    }
+
+    private static bool IsUsableTotpSecret(string? secret)
+    {
+        if (string.IsNullOrEmpty(secret))
+        {
+            return false;
+        }
+
+        try
+        {
+            return Totp.FromBase32(secret).Length > 0;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -80,12 +115,14 @@ internal static class SignInMethods
 
     /// <summary>
     /// Whether sign-in would accept <paramref name="link"/> now: its provider is switched on, has the client id and
-    /// discovery URL the flow needs (<see cref="OidcFlow.StartAsync"/>) and, for Entra with a certificate, a certificate
-    /// HomePort can read (the token exchange refuses without one), and the discovery document sign-in has cached
-    /// (what it checks the tokens' issuer against, and so what links are matched on) is complete and names the link's
-    /// issuer. Without a cached document the issuer isn't known, so the link doesn't count.
+    /// discovery URL the flow needs (<see cref="OidcFlow.StartAsync"/>) and the credential the token exchange sends (for
+    /// Entra with a certificate, a certificate HomePort can read; for a confidential client, its client secret, stored or
+    /// in its file, readable; a public client has neither), and the discovery document sign-in has cached (what it checks
+    /// the tokens' issuer against, and so what links are matched on) is complete and names the link's issuer. Without a
+    /// cached document the issuer isn't known, so the link doesn't count.
     /// </summary>
-    private static bool SsoLinkWorks(OidcConfig oidc, IMemoryCache? cache, EntraCertificate? certificates, ExternalLogin link)
+    private static async Task<bool> SsoLinkWorksAsync(
+        OidcConfig oidc, IMemoryCache? cache, EntraCertificate? certificates, SecretStore secrets, ExternalLogin link, CancellationToken cancellationToken)
     {
         if (!oidc.IsUsable(link.Provider) || OidcPresets.Find(link.Provider) is not { } preset)
         {
@@ -93,16 +130,26 @@ internal static class SignInMethods
         }
 
         var provider = oidc.GetProvider(preset.Id);
-        if (preset.IsEntra && provider.UsesCertificate && certificates?.Current is null)
+        var configured = !string.IsNullOrWhiteSpace(provider.ClientId) &&
+                         preset.DiscoveryUrlFor(provider) is { } discoveryUrl &&
+                         cache is not null &&
+                         OidcHttp.CachedDiscovery(cache, discoveryUrl) is { } discovery &&
+                         discovery.MissingField() is null &&
+                         discovery.Issuer == link.Issuer;
+        if (!configured)
         {
             return false;
         }
 
-        return !string.IsNullOrWhiteSpace(provider.ClientId) &&
-               preset.DiscoveryUrlFor(provider) is { } discoveryUrl &&
-               cache is not null &&
-               OidcHttp.CachedDiscovery(cache, discoveryUrl) is { } discovery &&
-               discovery.MissingField() is null &&
-               discovery.Issuer == link.Issuer;
+        if (preset.IsEntra && provider.UsesCertificate)
+        {
+            return certificates?.Current is not null;
+        }
+
+        // As OidcFlow sends it: the file named in the settings, else the stored secret, else nothing (a public client).
+        var secretName = OidcProviderSettings.SecretName(preset.Id);
+        var fileReference = string.IsNullOrWhiteSpace(provider.ClientSecretFile) ? null : provider.ClientSecretFile.Trim();
+        var confidential = fileReference is not null || await secrets.ExistsAsync(secretName, cancellationToken);
+        return !confidential || await secrets.ResolveAsync(secretName, fileReference, cancellationToken) is { Length: > 0 };
     }
 }

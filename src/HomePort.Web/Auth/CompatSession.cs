@@ -124,6 +124,7 @@ internal static class CompatSession
         if (imported && active.GroupId != claims.GroupId)
         {
             await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+            db.AccessChanged();
             return new TokenCheck(TokenState.NotApproved, claims, null, null);
         }
 
