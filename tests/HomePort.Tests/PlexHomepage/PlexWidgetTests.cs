@@ -301,13 +301,20 @@ public sealed class PlexWidgetTests : IDisposable
         await _app.SetUpAsync();
         using var user = await _app.ClientAsync("plex-stall", GroupLevels.User);
         _app.Fake.Stall = true;
-        var watch = System.Diagnostics.Stopwatch.StartNew();
 
-        Assert.Equal(HttpStatusCode.BadGateway, (await GetAsync(user, "/homepage/data/plex")).Status);
-        Assert.Equal(HttpStatusCode.BadGateway, (await GetAsync(user, PlexEndpoints.RecentPath)).Status);
-        (await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/streams")).AssertError(HttpStatusCode.UnprocessableEntity, "Plex connection error");
+        // A stalled body read only ends when it's cancelled, and the test never cancels one: HomePort's own request
+        // timeout (2 s in PlexTestApp) has to, and the answers then come from HomePort. The deadline is only there so a
+        // read nobody cancels fails the test instead of hanging it; it's far above the timeout, so load can't trip it.
+        var calls = Task.Run(async () =>
+        {
+            Assert.Equal(HttpStatusCode.BadGateway, (await GetAsync(user, "/homepage/data/plex")).Status);
+            Assert.Equal(HttpStatusCode.BadGateway, (await GetAsync(user, PlexEndpoints.RecentPath)).Status);
+            (await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/streams")).AssertError(HttpStatusCode.UnprocessableEntity, "Plex connection error");
+        }, Cancel);
+        await calls.WaitAsync(TimeSpan.FromSeconds(90), Cancel);
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"took {watch.Elapsed}");
+        Assert.True(_app.Fake.StalledReads >= 3, $"{_app.Fake.StalledReads} stalled reads");
+        Assert.Equal(_app.Fake.StalledReads, _app.Fake.StalledReadsCancelled);
     }
 
     [Fact]

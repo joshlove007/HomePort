@@ -134,7 +134,7 @@ internal static class HealthChecksAdmin
         return Upstream.CheckRefresh(settings.RefreshMs);
     }
 
-    internal static bool KeepsApiKeys(string? apiKeys) => apiKeys is null || apiKeys == SecretStore.Masked;
+    internal static bool KeepsApiKeys(string? apiKeys) => SecretStore.KeepsStored(apiKeys);
 
     /// <summary>The same URLs in the same order and a certificate check at least as strict: where the stored keys may go.</summary>
     internal static bool MayKeepApiKeys(HealthChecksSettings saved, HealthChecksSettings next)

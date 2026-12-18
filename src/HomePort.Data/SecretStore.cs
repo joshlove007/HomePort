@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
@@ -82,12 +83,21 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
     }
 
     /// <summary>
-    /// Applies a value submitted from a form or the API: null or <see cref="Masked"/> leaves the secret as it is, an
-    /// empty string removes it, anything else replaces it.
+    /// Whether a submitted value is <see cref="Masked"/>, whitespace around it ignored (a pasted or padded mask is still
+    /// the mask). Every "keep the stored secret" decision uses this, so it always agrees with <see cref="ApplyAsync"/>.
+    /// </summary>
+    public static bool IsMasked(string? submitted) => submitted is not null && submitted.Trim() == Masked;
+
+    /// <summary>Whether a submitted value leaves the stored secret as it is: null or <see cref="IsMasked"/>.</summary>
+    public static bool KeepsStored([NotNullWhen(false)] string? submitted) => submitted is null || IsMasked(submitted);
+
+    /// <summary>
+    /// Applies a value submitted from a form or the API: null or <see cref="Masked"/> (<see cref="IsMasked"/>) leaves the
+    /// secret as it is, an empty string removes it, anything else replaces it.
     /// </summary>
     public async Task ApplyAsync(string name, string? submitted, CancellationToken cancellationToken = default)
     {
-        if (submitted is null || submitted == Masked)
+        if (KeepsStored(submitted))
         {
             return;
         }

@@ -29,7 +29,7 @@ internal static class NetdataCompat
             return CompatFormKey.NotAuthorized(http.Request);
         }
 
-        var (slots, reading) = await NetdataFeed.LoadSavedAsync(context!.Services, http.RequestAborted);
+        var (slots, reading) = await NetdataFeed.LoadSavedAsync(context!);
         return reading.Outcome switch
         {
             UpstreamOutcome.Ok => OrganizrResponse.Success(NetdataCard.Compat(slots, reading)),
