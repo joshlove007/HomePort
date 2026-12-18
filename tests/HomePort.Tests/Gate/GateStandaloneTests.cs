@@ -245,6 +245,28 @@ public sealed class GateStandaloneTests
     }
 
     [Fact]
+    public async Task The_admin_page_warns_about_host_only_cookie_apps_on_another_site_and_names_their_iframe_tabs()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
+        await factory.UpdateAsync(async db =>
+        {
+            db.GatedApps.AddRange(
+                new GatedApp { Host = "media.other-site.net", BackendUrl = "http://192.168.1.10/", HostOnlyCookie = true },
+                new GatedApp { Host = "sonarr.example.com", BackendUrl = "http://192.168.1.11/", HostOnlyCookie = true });
+            db.Tabs.Add(new Tab { Name = "Media frame", Url = "https://media.other-site.net/web", Type = TabType.Iframe, Enabled = true });
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync("gate-warn-admin", GroupLevels.Admin));
+
+        using var page = await admin.GetAsync(new Uri("/admin/gate", UriKind.Relative), Cancel);
+        var html = await page.Content.ReadAsStringAsync(Cancel);
+
+        Assert.Contains("media.other-site.net is on a different site than HomePort", html, StringComparison.Ordinal);
+        Assert.Contains("Media frame", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("sonarr.example.com is on a different site", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_admin_page_is_for_admins_and_co_admins()
     {
         using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", PublicUrl)] };
@@ -352,6 +374,40 @@ public sealed class GateRulesTests
         http.Request.Headers.Cookie = cookieHeader;
 
         Assert.Equal(expected, GateHandshake.ReadCookie(http, "__Host-homeport_gate"));
+    }
+
+    [Theory]
+    [InlineData("sonarr.example.com", "example.com")]
+    [InlineData("a.b.example.com", "example.com")]
+    [InlineData("example.com", "example.com")]
+    [InlineData("nas.example.co.uk", "example.co.uk")]
+    [InlineData("NAS.Example.COM.", "example.com")]
+    [InlineData("192.168.1.10", "192.168.1.10")]
+    [InlineData("localhost", "localhost")]
+    public void Registrable_domains_are_a_best_effort_site(string host, string expected) =>
+        Assert.Equal(expected, GateRules.RegistrableDomain(host));
+
+    [Fact]
+    public void Host_only_cookie_apps_on_another_site_get_a_warning_naming_their_iframe_tabs()
+    {
+        Tab[] tabs =
+        [
+            new() { Name = "Framed", Url = "https://media.other.net/web", Type = TabType.Iframe },
+            new() { Name = "Local framed", Url = "/relative", LocalUrl = "http://media.other.net:8096/", Type = TabType.Iframe },
+            new() { Name = "Window", Url = "https://media.other.net/", Type = TabType.NewWindow },
+            new() { Name = "Elsewhere", Url = "https://elsewhere.other.net/", Type = TabType.Iframe },
+        ];
+
+        var warning = GateAdmin.CrossSiteWarning("media.other.net", hostOnlyCookie: true, "portal.example.com", tabs);
+
+        Assert.NotNull(warning);
+        Assert.Contains("Framed, Local framed.", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("Window", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("Elsewhere", warning, StringComparison.Ordinal);
+        Assert.EndsWith("own window, not inside a HomePort tab.", GateAdmin.CrossSiteWarning("media.other.net", true, "portal.example.com", [])!, StringComparison.Ordinal);
+        Assert.Null(GateAdmin.CrossSiteWarning("media.other.net", hostOnlyCookie: false, "portal.example.com", tabs));
+        Assert.Null(GateAdmin.CrossSiteWarning("media.example.com", hostOnlyCookie: true, "portal.example.com", tabs));
+        Assert.Null(GateAdmin.CrossSiteWarning("media.other.net", hostOnlyCookie: true, null, tabs));
     }
 
     [Fact]

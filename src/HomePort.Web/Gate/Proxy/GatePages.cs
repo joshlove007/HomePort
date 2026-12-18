@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Encodings.Web;
+using HomePort.Web.Hosting;
 
 namespace HomePort.Web.Gate.Proxy;
 
@@ -48,7 +49,7 @@ internal static class GatePages
         response.ContentType = "text/html; charset=utf-8";
         var headers = response.Headers;
         headers.CacheControl = "no-store";
-        headers.ContentSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
+        headers.ContentSecurityPolicy = $"default-src 'none'; style-src 'unsafe-inline'; frame-ancestors {FrameAncestors(http)}; base-uri 'none'; form-action 'none'";
         headers.XContentTypeOptions = "nosniff";
         headers["Referrer-Policy"] = "no-referrer";
         if (status == StatusCodes.Status503ServiceUnavailable)
@@ -74,6 +75,16 @@ internal static class GatePages
             await response.WriteAsync(body.ToString(), http.RequestAborted);
         }
     }
+
+    /// <summary>
+    /// <c>'self'</c> and HomePort's own origin (from <c>PublicUrl</c>, nothing else): the portal shows apps in iframe tabs,
+    /// so these pages must be allowed in that frame too.
+    /// </summary>
+    internal static string FrameAncestors(HttpContext http) =>
+        Uri.TryCreate(http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl, UriKind.Absolute, out var portal) &&
+        portal.Scheme is "http" or "https"
+            ? $"'self' {portal.GetLeftPart(UriPartial.Authority)}"
+            : "'self'";
 
     private static string ReasonPhrase(int status) => Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(status) is { Length: > 0 } phrase
         ? phrase

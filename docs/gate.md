@@ -104,6 +104,13 @@ subdomain can't plant one, and a cookie under the plain name is ignored. The gat
 (case-sensitive, so a planted `__HOST-homeport_gate` doesn't count), and treats two cookies whose names differ only in
 case as no cookie at all. Only an http public URL uses the plain names.
 
+**Apps on another site open in their own window.** The handshake cookies are `SameSite=Lax`, which browsers don't send
+inside a frame whose page is on another site. So a host-only cookie app on another registrable domain than HomePort
+(`media.other.net` next to `homepage.example.com`) can't sign in inside a HomePort iframe tab: make its tab a
+new-window tab. Admin > Gate warns about such apps and names the iframe tabs that show them (tabs whose URL is an
+absolute URL on that host; the site is worked out without the public suffix list, so treat it as a hint). Apps on
+HomePort's own site work in iframe tabs either way.
+
 The cookie names the session, so signing out or revoking the session ends it too. Return URLs never leave the app's
 host. `/.homeport/` on a gated host belongs to the gate.
 
@@ -112,7 +119,8 @@ host. `/.homeport/` on a gated host belongs to the gate.
 - Every enabled backend is checked once a minute (an HTTP GET with a 5 second limit, four at a time). Any HTTP answer is
   "up"; a refused connection or a timeout is "down". The status shows on Admin > Gate.
 - When the app can't be reached, people see a HomePort "App unavailable" page (503) instead of an error; with
-  Maintenance on, the maintenance page.
+  Maintenance on, the maintenance page. These pages (and the 403 page) may be framed by HomePort's own origin from
+  `PublicUrl`, so they show inside iframe tabs, and by no other site.
 - Decisions are logged at Debug; denied requests are counted per app per hour on the admin page. Every admin change is
   in the audit log.
 

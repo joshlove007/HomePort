@@ -56,6 +56,11 @@
             }
         </MudStack>
 
+        @foreach (var warning in _apps.Select(app => GateAdmin.CrossSiteWarning(app.Host, app.HostOnlyCookie, Config.PortalHost, _framedTabs)).OfType<string>())
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true">@warning</MudAlert>
+        }
+
         <MudTable T="GatedApp" Items="_apps" Hover="true" Outlined="true" Elevation="0" Dense="true">
             <HeaderContent>
                 <MudTh>Host</MudTh>
@@ -129,6 +134,10 @@
                     }
                     <MudSwitch T="bool" @bind-Value="_form.PreserveHost" Label="Send the public host name to the app" />
                     <MudSwitch T="bool" @bind-Value="_form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
+                    @if (GateAdmin.CrossSiteWarning(_form.Host, _form.HostOnlyCookie, Config.PortalHost, _framedTabs) is { } formWarning)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2">@formWarning</MudAlert>
+                    }
                     <MudSwitch T="bool" @bind-Value="_form.PassPortalCookies" Label="Pass the Organizr-compatible cookie (organizr_token_...) to the app (only for apps that read it)" />
                     <MudSwitch T="bool" @bind-Value="_form.Enabled" Color="Color.Primary" Label="Enabled" />
                     <MudSwitch T="bool" @bind-Value="_form.Maintenance" Color="Color.Warning" Label="Maintenance (show a maintenance page)" />
@@ -148,6 +157,7 @@
 
 @code {
     private List<GatedApp>? _apps;
+    private List<Tab> _framedTabs = [];
     private List<(int Id, string Name)> _groups = [];
     private Dictionary<int, string> _users = [];
     private bool _proxyEnabled;
@@ -159,14 +169,15 @@
     private protected override async Task LoadAsync()
     {
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
-        (_apps, _groups, _users, var gate) = await ReadAsync(async db =>
+        (_apps, _groups, _users, _framedTabs, var gate) = await ReadAsync(async db =>
         {
             var apps = await db.GatedApps.AsNoTracking().OrderBy(a => a.Host).ToListAsync();
             var groups = (await db.Groups.AsNoTracking().OrderBy(g => g.Id).Select(g => new { g.Id, g.Name }).ToListAsync())
                 .Select(g => (g.Id, g.Name)).ToList();
             var users = (await db.Users.AsNoTracking().Select(u => new { u.Id, u.Username }).ToListAsync())
                 .OrderBy(u => u.Username, StringComparer.OrdinalIgnoreCase).ToDictionary(u => u.Id, u => u.Username);
-            return (apps, groups, users, await new SettingsStore(db, Time).GetAsync<GateSettings>(GateSettings.Section));
+            var framedTabs = await db.Tabs.AsNoTracking().Where(t => t.Type == TabType.Iframe).ToListAsync();
+            return (apps, groups, users, framedTabs, await new SettingsStore(db, Time).GetAsync<GateSettings>(GateSettings.Section));
         });
         _proxyEnabled = gate.ProxyEnabled;
         _lan = string.Join(Environment.NewLine, gate.LanNetworks);

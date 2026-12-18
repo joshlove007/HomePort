@@ -290,6 +290,9 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, maintenance.StatusCode);
         Assert.Contains("Back at &lt;noon&gt;", await maintenance.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        // The portal shows apps in iframe tabs, so its own origin (and only it) may frame these pages.
+        Assert.Contains($"frame-ancestors 'self' {GateFixture.PublicUrl};", string.Join(",", maintenance.Headers.GetValues("Content-Security-Policy")), StringComparison.Ordinal);
+        Assert.Contains($"frame-ancestors 'self' {GateFixture.PublicUrl};", string.Join(",", down.Headers.GetValues("Content-Security-Policy")), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, down.StatusCode);
         Assert.Contains("App unavailable", await down.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
         Assert.True(down.Headers.CacheControl?.NoStore);

@@ -243,5 +243,26 @@ internal static class GateAdmin
         var found = await existing.Where(id => wanted.Contains(id)).CountAsync();
         return found == wanted.Count ? wanted : null;
     }
+    /// <summary>
+    /// A warning for a host-only cookie app on another site than HomePort: its handshake cookies are SameSite=Lax, which a
+    /// browser doesn't send inside a HomePort iframe on another site, so the app has to open in its own window. Names the
+    /// iframe tabs that show the host (best effort: tabs whose URL is an absolute URL on it). Null when nothing is wrong.
+    /// </summary>
+    public static string? CrossSiteWarning(string? host, bool hostOnlyCookie, string? portalHost, IEnumerable<Tab> tabs)
+    {
+        if (!hostOnlyCookie || portalHost is null || GateRules.NormalizeAppHost(host) is not { } name || GateRules.IsSameSite(name, portalHost))
+        {
+            return null;
+        }
+
+        var framed = tabs
+            .Where(tab => tab.Type == TabType.Iframe && new[] { tab.Url, tab.LocalUrl }.Any(url =>
+                Uri.TryCreate(url, UriKind.Absolute, out var uri) && GateSettings.NormalizeHostName(uri.IdnHost) == name))
+            .Select(tab => tab.Name)
+            .ToList();
+        var warning = $"{name} is on a different site than HomePort ({portalHost}), so its host-only cookie sign-in only works when the app opens in its own window, not inside a HomePort tab.";
+        return framed.Count == 0 ? warning : $"{warning} Iframe tab(s) showing it: {string.Join(", ", framed)}. Make them new-window tabs.";
+    }
+
     private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
 }
