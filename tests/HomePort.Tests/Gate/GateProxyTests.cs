@@ -203,6 +203,16 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     }
 
     [Fact]
+    public async Task A_guests_open_path_answer_varies_on_the_cookie_besides_what_the_app_varies_on()
+    {
+        using var open = await SendAsync("paths.example.com", "/public");
+
+        Assert.True(open.Headers.CacheControl?.Public);
+        Assert.Contains("Accept-Encoding", open.Headers.Vary);
+        Assert.Contains("Cookie", open.Headers.Vary);
+    }
+
+    [Fact]
     public async Task A_reload_between_the_policy_check_and_forwarding_fails_closed()
     {
         var config = Factory.Services.GetRequiredService<GateConfig>();

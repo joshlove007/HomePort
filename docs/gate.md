@@ -44,7 +44,8 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 - **lan**: clients on a LAN network pass without signing in; everyone else as in `gate`. The client address is the
   connection's, or the `X-Forwarded-For` entry a trusted proxy added. A forwarded header from anyone else is ignored,
   and a trusted proxy's own address never counts as LAN: when a trusted proxy sends no usable `X-Forwarded-For`, the
-  client is unknown and has to sign in. `0.0.0.0/0` isn't
+  client is unknown and has to sign in. IPv4 networks and addresses may also be written in IPv6 form
+  (`::ffff:192.168.0.0/120`); they match IPv4 clients either way. `0.0.0.0/0` (or `::ffff:0.0.0.0/96`) isn't
   accepted as a LAN.
 - **paths**: only the listed path prefixes need sign-in, by whole segments and ignoring case (`/admin` covers
   `/admin/users` and `/ADMIN`, not `/administrator`). Anything a backend might read differently than HomePort (an
@@ -85,7 +86,8 @@ On the way to the app HomePort:
 
 On the way back, gated responses get `Cache-Control: private, no-cache` (unless the app said `no-store`), so a browser
 checks access again before reusing them. That includes open `paths` pages asked for by someone signed in (the app gets their
-`Remote-*` headers); only anonymous requests for open pages keep the app's own caching. HomePort's own security
+`Remote-*` headers); only anonymous requests for open pages keep the app's own caching, with `Cookie` added to their
+`Vary` so no cache hands a guest's copy to someone signed in (or the other way round). HomePort's own security
 headers are not added to the app's responses. WebSockets and streaming pass through, and request bodies have no size
 limit on gated hosts (Kestrel's usual 30 MB doesn't apply), so large uploads reach the app as they arrive.
 
