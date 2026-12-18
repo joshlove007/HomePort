@@ -25,7 +25,9 @@ services:
     volumes:
       - ${HOMEPORT_CONFIG:-/volume1/docker/homeport/config}:/config
       # Only while importing from Organizr (docs/deploy.md, "Import from Organizr"). Remove it again afterwards.
-      # - ${HOMEPORT_IMPORT:-/volume1/docker/homeport/import}:/import:ro
+      # Read-write on purpose: SQLite has to create organizr.db-shm next to a WAL-mode copy even to read it. It holds
+      # copies only, owned by 1654 and owner-only; never mount Organizr's live folder here.
+      # - ${HOMEPORT_IMPORT:-/volume1/docker/homeport/import}:/import
     ports:
       # Localhost only: people reach HomePort through DSM's reverse proxy, never this port directly.
       - "127.0.0.1:${HOMEPORT_PORT:-8090}:8080"

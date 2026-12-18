@@ -182,7 +182,7 @@ imported, and the report, are in [import.md](import.md).
 **Never point it at the live files.** Work from copies:
 
 1. Stop Organizr for a minute so its database is quiet, copy the files, start it again. HomePort needs:
-   - `organizr.db` (Organizr's SQLite database),
+   - `organizr.db` (Organizr's SQLite database; if an `organizr.db-wal` file sits next to it, copy that too),
    - `config.php` (from Organizr's `data/config/` folder),
    - optionally your uploaded tab images (`data/userTabs/`) and synced avatars (`plugins/images/userAvatars/`).
 
@@ -204,6 +204,10 @@ imported, and the report, are in [import.md](import.md).
    `config.php` holds secrets: keep the folder owner-only and delete it when you're done.
 
 2. Uncomment the `/import` line under `volumes:` in `docker-compose.yml` and recreate: `sudo docker compose up -d`.
+   The mount is read-write on purpose: if Organizr's database is in SQLite's WAL mode, SQLite has to create
+   `organizr.db-shm` next to it even to read it, which fails on a read-only mount. That's safe because the folder
+   holds only your copies (owned by 1654, owner-only): what's imported is the copy, never Organizr's live file. Never
+   mount Organizr's own folder here. (The importer itself also works from a private snapshot of that copy.)
 
 3. **Dry run** (writes nothing, prints the report):
 
@@ -295,9 +299,11 @@ running untouched until then, and going back is one switch.
 5. **Switch:**
    1. In `.env` set `HOMEPORT_PUBLIC_URL=https://homepage.josh-nas.com` and
       `HOMEPORT_COOKIE_DOMAIN=.josh-nas.com`, then `sudo docker compose up -d`.
-   2. In DSM's reverse proxy, edit the existing `homepage.josh-nas.com` rule (the one pointing at Organizr) and
-      change its destination port to `8090`. Make sure it has the WebSocket custom header. Remove or keep the test
-      rule as you like.
+   2. In DSM's reverse proxy, edit the existing `homepage.josh-nas.com` rule (the one pointing at Organizr). First
+      **write down its current destination protocol, hostname and port**; the rollback needs them. Then set the
+      destination to `HTTP` / `localhost` / `8090`: HomePort's port is published on `127.0.0.1` only, so the NAS's
+      LAN address or another host name won't reach it. Make sure the rule has the WebSocket custom header. Remove or
+      keep the test rule as you like.
    3. Point the gate at HomePort (below).
    4. Everyone signs in once (unless sessions were imported).
 6. **Gate (`organizr-gate`).** The nginx gate asks the portal `/api/v2/auth/<group>` for each request and forwards
@@ -317,8 +323,8 @@ running untouched until then, and going back is one switch.
 7. **Afterwards:** remove the test host's redirect URI from the Entra app registration and the test reverse proxy
    rule; keep Organizr stopped but in place for a while.
 
-**Rollback:** change the `homepage.josh-nas.com` rule's destination port back to Organizr's and the gate's upstream
-back to Organizr, then restart the gate. Nothing was changed in Organizr. People sign in to Organizr again (HomePort
+**Rollback:** set the `homepage.josh-nas.com` rule's destination back to the protocol, hostname and port you wrote
+down (all three, not just the port), and the gate's upstream back to Organizr, then restart the gate. Nothing was changed in Organizr. People sign in to Organizr again (HomePort
 wrote over its cookie). HomePort's data stays in `/config` for the next attempt.
 
 ## 9. Single sign-on redirect URIs
@@ -356,12 +362,13 @@ The simplest consistent backup: stop the container, copy or Hyper Backup the fol
 ```bash
 cd /volume1/docker/homeport
 sudo docker compose stop
-sudo tar -C /volume1/docker/homeport -czf /path/to/your/backups/homeport-$(date +%Y%m%d).tar.gz config
+sudo sh -c 'umask 077; tar -C /volume1/docker/homeport -czf /path/to/your/backups/homeport-$(date +%Y%m%d).tar.gz config'
 sudo docker compose start
 ```
 
-Treat the backup like a password store: with the database and keys together, the stored secrets can be decrypted.
-Keep it owner-only and off shared folders that others can read.
+`umask 077` makes the archive owner-only (root) from the moment it's created. Treat the backup like a password store:
+with the database and keys together, the stored secrets can be decrypted. Keep it off shared folders that others can
+read, and if you copy it elsewhere, `chmod 600` it there too.
 
 Restore: stop the container, put the folder back, `sudo chown -R 1654:1654 config`, start it.
 
