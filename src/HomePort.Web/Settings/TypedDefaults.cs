@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Integrations.QBittorrent;
+using HomePort.Integrations.Tautulli;
 using HomePort.Integrations.UniFi;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
@@ -47,6 +48,7 @@ internal static class TypedDefaults
             [SpeedtestWidget.SettingsSection] = Typed(new SpeedtestWidgetSettings()),
             [QBittorrentSettings.Section] = Typed(new QBittorrentSettings()),
             [UnifiSettings.Section] = Typed(new UnifiSettings()),
+            [TautulliSettings.Section] = Typed(new TautulliSettings()),
             [JellyfinSsoSettings.Section] = Typed(new JellyfinSsoSettings()),
             [SeerrSsoSettings.Section] = Typed(new SeerrSsoSettings()),
         };

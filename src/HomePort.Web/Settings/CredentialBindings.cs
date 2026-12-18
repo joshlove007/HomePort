@@ -25,6 +25,7 @@ internal static class CredentialBindings
         new("homepage.qbittorrent", ["homepage.qbittorrent.password"], [], IntegrationAddress),
         new("homepage.unifi", ["homepage.unifi.password"], [], IntegrationAddress),
         new("homepage.plex", ["homepage.plex.token"], [], IntegrationAddress),
+        new("homepage.tautulli", ["homepage.tautulli.apiKey"], [], TautulliAddress),
         new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"], SsoAddress),
         new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress),
     ];
@@ -64,6 +65,9 @@ internal static class CredentialBindings
 
     /// <summary>Homepage widgets: <see cref="IntegrationServer"/> drops spaces and trailing slashes.</summary>
     private static Uri? IntegrationAddress(string url) => IntegrationServer.TryNormalize(url, out var uri) ? uri : null;
+
+    /// <summary>Tautulli: like the other widgets, but of Organizr's comma separated URLs only the first is used.</summary>
+    private static Uri? TautulliAddress(string url) => IntegrationAddress(Integrations.Tautulli.TautulliSettings.First(url));
 
     /// <summary>
     /// Jellyfin and Seerr: their clients send to <see cref="SsoUrls.Parse"/>'s address plus one trailing slash, which keeps
