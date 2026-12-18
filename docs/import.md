@@ -184,7 +184,7 @@ the chain and host name itself in the library's certificate callback. The *check
 only turn the check off on Windows; on Linux it's always on, and the page says so. Without an uploaded CA, the
 platform's trusted CAs apply (on Windows the machine's trusted roots, in the container image the public CA bundle), so a
 directory with a publicly trusted certificate needs no upload. With one uploaded, only it is trusted for the directory
-(unless an `/etc/ldap/ldap.conf` or `LDAPTLS_*` variable you add to the container names more CAs).
+(unless an `/etc/ldap/ldap.conf` or `LDAPTLS_*` variable you add to the container names more CAs). If the uploaded CA is there but can't be read or prepared (permissions, a disk error, a file edited by hand), LDAPS and StartTLS are refused rather than falling back to the platform's CAs, and the settings page says why.
 
 #### `oidc`
 

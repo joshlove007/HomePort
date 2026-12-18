@@ -167,8 +167,8 @@
                                 from the homepage's custom CA.
                             </MudText>
                             <div class="d-flex align-center gap-2 flex-wrap">
-                                <MudChip T="string" Color="@(_hasLdapCa ? Color.Success : Color.Default)" Variant="Variant.Outlined">
-                                    @(_hasLdapCa ? "A CA certificate is uploaded" : "No CA certificate: the system's trusted CAs apply")
+                                <MudChip T="string" Color="@(_ldapCa.State switch { LdapTrustState.Ready => Color.Success, LdapTrustState.Error => Color.Error, _ => Color.Default })" Variant="Variant.Outlined">
+                                    @(_ldapCa.State switch { LdapTrustState.Ready => "A CA certificate is uploaded", LdapTrustState.Error => $"The uploaded CA certificate can't be read ({_ldapCa.Error}): LDAPS and StartTLS are refused", _ => "No CA certificate: the system's trusted CAs apply" })
                                 </MudChip>
                                 <MudFileUpload T="IBrowserFile" Accept=".pem,.crt,.cer,.der" FilesChanged="UploadLdapCaAsync">
                                     <CustomContent>
@@ -238,7 +238,8 @@
     private string? _testPassword;
     private string? _newApiKey;
     private bool _hasApiKey;
-    private bool _hasLdapCa;
+    private LdapTrust _ldapCa = LdapTrust.None;
+    private bool _hasLdapCa => _ldapCa.State != LdapTrustState.None;
     private bool _isAdmin;
     private string? _savedIssuer;
     private CurrentUser _caller = CurrentUser.Guest;
@@ -259,7 +260,7 @@
         _caller = CurrentUser.From((await AuthenticationState).User);
         _isAdmin = await AccessNowAsync() == SettingsAccess.Admin;
         _hasApiKey = _isAdmin && await CompatKeys.GetApiKeyAsync(CancellationToken.None) is not null;
-        _hasLdapCa = LdapCa.IsUploaded;
+        _ldapCa = LdapCa.GetTrust();
         _suggestedCookieDomain = CompatCookies.UsableCookieDomainSuggestion(new Uri(Navigation.BaseUri).Host);
     }
 
@@ -412,7 +413,7 @@
 
             var error = await SaveLdapCaAsync(Db, _caller, Time, LdapCa, bytes, CancellationToken.None);
             Snackbar.Add(error ?? "CA certificate saved. Use Test LDAP to check the connection.", error is null ? Severity.Success : Severity.Error);
-            _hasLdapCa = LdapCa.IsUploaded;
+            _ldapCa = LdapCa.GetTrust();
         }
         finally
         {
@@ -427,7 +428,7 @@
         {
             var error = await RemoveLdapCaAsync(Db, _caller, Time, LdapCa, CancellationToken.None);
             Snackbar.Add(error ?? "CA certificate removed.", error is null ? Severity.Success : Severity.Error);
-            _hasLdapCa = LdapCa.IsUploaded;
+            _ldapCa = LdapCa.GetTrust();
         }
         finally
         {
@@ -447,14 +448,14 @@
             return "Only admins can do that.";
         }
 
-        if (await authority.SaveAsync(upload, cancellationToken) is { } error)
+        var (saved, error) = await authority.SaveAsync(upload, cancellationToken);
+        if (saved)
         {
-            return error;
+            AdminAudit.Add(db, caller, time, "ldap.ca", "LDAP CA certificate uploaded");
+            await db.SaveChangesAsync(cancellationToken);
         }
 
-        AdminAudit.Add(db, caller, time, "ldap.ca", "LDAP CA certificate uploaded");
-        await db.SaveChangesAsync(cancellationToken);
-        return null;
+        return error;
     }
 
     /// <summary>Removes the LDAP CA if <paramref name="caller"/> is an admin right now; see <see cref="SaveLdapCaAsync"/>.</summary>

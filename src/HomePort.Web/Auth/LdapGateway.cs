@@ -63,13 +63,15 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
             connection.SessionOptions.ReferralChasing = ReferralChasingOptions.None;
             if (useSsl || settings.UseStartTls)
             {
-                if (authority is { IsUnreadable: true })
+                // On Linux OpenLDAP reads the CA from its folder; Windows checks in managed code and needs no folder.
+                var trust = authority?.GetTrust(withDirectory: !OperatingSystem.IsWindows()) ?? LdapTrust.None;
+                if (trust.State == LdapTrustState.Error)
                 {
                     // Never quietly fall back to weaker trust than the admin configured.
-                    return new LdapBindResult(LdapBindStatus.Failed, "The uploaded LDAP CA certificate can't be read; upload it again");
+                    return new LdapBindResult(LdapBindStatus.Failed, $"The uploaded LDAP CA certificate can't be read: {trust.Error}");
                 }
 
-                CheckCertificates(connection, settings, hosts);
+                CheckCertificates(connection, settings, hosts, trust);
             }
 
             if (useSsl)
@@ -91,6 +93,11 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
                     }
                     catch (LdapException exception) when (exception.ErrorCode is not (ServerDownCode or TimeoutCode or ConnectErrorCode))
                     {
+                    }
+                    catch (DirectoryOperationException)
+                    {
+                        // The directory answered but refused the anonymous bind ("disallow bind_anon", result codes such
+                        // as 48 or 53): connected all the same.
                     }
                 }
 
@@ -129,7 +136,7 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
     }
 
     /// <summary>Applies the certificate rules (see the class summary) before the connection's TLS handshake.</summary>
-    private void CheckCertificates(LdapConnection connection, LdapSettings settings, string[] hosts)
+    private static void CheckCertificates(LdapConnection connection, LdapSettings settings, string[] hosts, LdapTrust trust)
     {
         if (OperatingSystem.IsWindows())
         {
@@ -137,7 +144,7 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
             {
                 connection.SessionOptions.VerifyServerCertificate = (_, _) => true;
             }
-            else if (authority?.Load() is { Count: > 0 } roots)
+            else if (trust is { State: LdapTrustState.Ready, Certificates: { Count: > 0 } roots })
             {
                 connection.SessionOptions.VerifyServerCertificate = (current, certificate) => IsTrusted(current, certificate, roots, hosts);
             }
@@ -145,7 +152,7 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
             return;
         }
 
-        if (authority?.TrustDirectory() is { } directory)
+        if (trust is { State: LdapTrustState.Ready, Directory: { } directory })
         {
             // Options set on the connection only apply to a TLS context created after them.
             connection.SessionOptions.TrustedCertificatesDirectory = directory;

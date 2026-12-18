@@ -33,31 +33,90 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
     /// <summary>Generated per CA content; never edit it, it's rebuilt from <see cref="FilePath"/>.</summary>
     private string TrustRoot => Path.Combine(certsDirectory, "ldap-ca.d");
 
-    public bool IsUploaded => Load() is { Count: > 0 };
-
-    /// <summary>A CA file exists but holds no usable certificate (edited by hand?): LDAP over TLS then refuses to connect.</summary>
-    public bool IsUnreadable => File.Exists(FilePath) && Current() is null;
-
-    /// <summary>The uploaded certificates (empty when there are none).</summary>
-    public X509Certificate2Collection Load() => Current()?.Certificates ?? [];
+    public bool IsUploaded => GetTrust().State != LdapTrustState.None;
 
     /// <summary>
-    /// A folder with only the uploaded certificates, for OpenLDAP's <c>LDAP_OPT_X_TLS_CACERTDIR</c>; null when nothing
-    /// is uploaded. Each CA content gets its own folder, written completely before it is used, so a connection never
-    /// sees a half-written one.
+    /// The uploaded CA as the LDAP connection needs it: <see cref="LdapTrustState.None"/> when nothing is uploaded,
+    /// <see cref="LdapTrustState.Ready"/> with the certificates (and, with <paramref name="withDirectory"/>, the folder
+    /// for OpenLDAP's <c>LDAP_OPT_X_TLS_CACERTDIR</c>), or <see cref="LdapTrustState.Error"/> when a CA is there but
+    /// can't be read or prepared. TLS must then be refused, never fall back to the platform's trust. Never throws.
+    /// Each CA content gets its own folder, written completely before it is used, so a connection never sees a
+    /// half-written one.
     /// </summary>
-    public string? TrustDirectory() => Current(withDirectory: true)?.Directory;
+    public LdapTrust GetTrust(bool withDirectory = false)
+    {
+        lock (_lock)
+        {
+            try
+            {
+                DateTime written;
+                long length;
+                try
+                {
+                    // Unlike File.Exists, this tells "not there" apart from "can't look" (permissions, I/O).
+                    _ = File.GetAttributes(FilePath);
+                    var file = new FileInfo(FilePath);
+                    (written, length) = (file.LastWriteTimeUtc, file.Length);
+                }
+                catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    _cached = null;
+                    return LdapTrust.None;
+                }
+
+                if (_cached is not { } cached || cached.Written != written || cached.Length != length)
+                {
+                    if (CustomCertificateAuthority.Parse(File.ReadAllBytes(FilePath)) is not { } certificates)
+                    {
+                        _cached = null;
+                        return LdapTrust.Failed("the file holds no usable certificate; upload it again");
+                    }
+
+                    cached = (written, length, certificates, null);
+                    _cached = cached;
+                }
+
+                if (withDirectory && cached.Directory is null)
+                {
+                    cached = cached with { Directory = WriteTrustDirectory(cached.Certificates) };
+                    _cached = cached;
+                }
+
+                return new LdapTrust(LdapTrustState.Ready, cached.Certificates, cached.Directory, null);
+            }
+            catch (Exception ex)
+            {
+                // I/O and permission errors, a sharing violation, a name that can't be hashed: refuse, retry next time.
+                return LdapTrust.Failed(ex.Message);
+            }
+        }
+    }
 
     /// <summary>
     /// Stores an upload (PEM or DER, at most <see cref="CustomCertificateAuthority.MaxFileBytes"/>, certificates only, no
     /// private key) as PEM: written to a temporary file and moved over the old one, so it's never read half-written and
-    /// a failed write keeps the previous CA. Returns an error message for an unusable upload, otherwise null.
+    /// a failed write keeps the previous CA. Returns whether it was stored and what's wrong, if anything: an unusable
+    /// upload isn't stored; a stored one whose trust folder can't be written yet makes LDAP over TLS refuse until it can.
     /// </summary>
-    public async Task<string?> SaveAsync(byte[] upload, CancellationToken cancellationToken)
+    public async Task<(bool Saved, string? Error)> SaveAsync(byte[] upload, CancellationToken cancellationToken)
     {
         if (CustomCertificateAuthority.Parse(upload) is not { } certificates)
         {
-            return "Upload a CA certificate (PEM or DER, at most 64 KB) without a private key.";
+            return (false, "Upload a CA certificate (PEM or DER, at most 64 KB) without a private key.");
+        }
+
+        // The trust folder names each certificate by its subject hash; a name that can't be hashed would break every
+        // connection later, so refuse it now.
+        try
+        {
+            foreach (var certificate in certificates)
+            {
+                _ = SubjectHash(certificate.SubjectName);
+            }
+        }
+        catch (Exception ex) when (ex is AsnContentException or CryptographicException or ArgumentException)
+        {
+            return (false, "This certificate's name can't be read; upload the CA certificate as your directory's CA issued it.");
         }
 
         Directory.CreateDirectory(certsDirectory);
@@ -73,7 +132,8 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
         }
 
         Forget();
-        return null;
+        var trust = GetTrust(withDirectory: true);
+        return (true, trust.State == LdapTrustState.Ready ? null : $"Saved, but it can't be used yet: {trust.Error}");
     }
 
     public void Remove()
@@ -172,14 +232,17 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
             case UniversalTagNumber.UTF8String:
             case UniversalTagNumber.BMPString:
             case UniversalTagNumber.UniversalString:
+                text = reader.ReadCharacterString((UniversalTagNumber)tag.TagValue);
+                break;
             case UniversalTagNumber.PrintableString:
             case UniversalTagNumber.IA5String:
             case UniversalTagNumber.VisibleString:
-                text = reader.ReadCharacterString((UniversalTagNumber)tag.TagValue);
-                break;
             case UniversalTagNumber.T61String:
-                // OpenSSL reads T61String bytes as Latin-1.
-                text = Encoding.Latin1.GetString(reader.ReadOctetString(new Asn1Tag(UniversalTagNumber.T61String)));
+                // OpenSSL takes these one byte per character (Latin-1) without checking the type's character set, and
+                // real certificates do break it ("AT&T" in a PrintableString), so do the same rather than refuse them.
+                // AsnReader refuses such content for these tags, so take the primitive value's octets directly.
+                AsnDecoder.ReadEncodedValue(encoded.Span, AsnEncodingRules.BER, out var start, out var length, out _);
+                text = Encoding.Latin1.GetString(encoded.Span.Slice(start, length));
                 break;
             default:
                 return null;
@@ -212,47 +275,6 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
         lock (_lock)
         {
             _cached = null;
-        }
-    }
-
-    private (X509Certificate2Collection Certificates, string? Directory)? Current(bool withDirectory = false)
-    {
-        lock (_lock)
-        {
-            try
-            {
-                var file = new FileInfo(FilePath);
-                if (!file.Exists)
-                {
-                    _cached = null;
-                    return null;
-                }
-
-                if (_cached is not { } cached || cached.Written != file.LastWriteTimeUtc || cached.Length != file.Length)
-                {
-                    // Unreadable content trusts nothing (see IsUnreadable) rather than falling back to something weaker.
-                    var bytes = File.ReadAllBytes(file.FullName);
-                    cached = (file.LastWriteTimeUtc, file.Length, CustomCertificateAuthority.Parse(bytes) ?? [], null);
-                    _cached = cached;
-                }
-
-                if (cached.Certificates.Count == 0)
-                {
-                    return null;
-                }
-
-                if (withDirectory && cached.Directory is null)
-                {
-                    cached = cached with { Directory = WriteTrustDirectory(cached.Certificates) };
-                    _cached = cached;
-                }
-
-                return (cached.Certificates, cached.Directory);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return null;
-            }
         }
     }
 
@@ -298,4 +320,19 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
 
         return target;
     }
+}
+
+internal enum LdapTrustState
+{
+    None,
+    Ready,
+    Error,
+}
+
+/// <summary>See <see cref="LdapCertificateAuthority.GetTrust"/>.</summary>
+internal sealed record LdapTrust(LdapTrustState State, X509Certificate2Collection Certificates, string? Directory, string? Error)
+{
+    public static LdapTrust None { get; } = new(LdapTrustState.None, [], null, null);
+
+    public static LdapTrust Failed(string error) => new(LdapTrustState.Error, [], null, error);
 }

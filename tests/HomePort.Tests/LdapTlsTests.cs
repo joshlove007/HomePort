@@ -68,7 +68,7 @@ public sealed class LdapTlsTests(OpenLdapContainer server) : IClassFixture<OpenL
     private static async Task<LdapGateway> GatewayTrustingAsync(TempDirectory data, X509Certificate2 ca)
     {
         var authority = new LdapCertificateAuthority(Path.Combine(data.Path, Guid.NewGuid().ToString("N")));
-        Assert.Null(await authority.SaveAsync(ca.RawData, Cancel));
+        Assert.Equal((true, null), await authority.SaveAsync(ca.RawData, Cancel));
         return new LdapGateway(authority);
     }
 
@@ -80,6 +80,32 @@ public sealed class LdapTlsTests(OpenLdapContainer server) : IClassFixture<OpenL
 
     private LdapSettings StartTls(string host) =>
         new() { Enabled = true, Hosts = [$"ldap://{host}:{server.LdapPort}"], UseStartTls = true, BaseDn = OpenLdapContainer.BaseDn };
+}
+
+/// <summary>The same against a directory that refuses anonymous binds, which StartTLS on Linux must cope with.</summary>
+public sealed class LdapTlsWithoutAnonymousBindsTests(OpenLdapContainerWithoutAnonymousBinds server) : IClassFixture<OpenLdapContainerWithoutAnonymousBinds>
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [LdapTlsFact]
+    public async Task Starttls_and_ldaps_still_bind_when_anonymous_binds_are_refused()
+    {
+        using var data = new TempDirectory();
+        var authority = new LdapCertificateAuthority(Path.Combine(data.Path, "certs"));
+        Assert.Equal((true, null), await authority.SaveAsync(server.Ca.RawData, Cancel));
+        var gateway = new LdapGateway(authority);
+        var plain = new LdapSettings { Enabled = true, Hosts = [$"ldap://{server.Host}:{server.LdapPort}"], BaseDn = OpenLdapContainer.BaseDn };
+        var startTls = new LdapSettings { Enabled = true, Hosts = [$"ldap://{server.Host}:{server.LdapPort}"], UseStartTls = true, BaseDn = OpenLdapContainer.BaseDn };
+        var ldaps = new LdapSettings { Enabled = true, Hosts = [$"ldaps://{server.Host}:{server.LdapsPort}"], BaseDn = OpenLdapContainer.BaseDn };
+
+        var anonymous = await gateway.BindAsync(plain, string.Empty, string.Empty, null, Cancel);
+        var overStartTls = await gateway.BindAsync(startTls, OpenLdapContainer.BindDn, OpenLdapContainer.Password, null, Cancel);
+        var overLdaps = await gateway.BindAsync(ldaps, OpenLdapContainer.BindDn, OpenLdapContainer.Password, null, Cancel);
+
+        Assert.NotEqual(LdapBindStatus.Ok, anonymous.Status);
+        Assert.True(overStartTls.Status == LdapBindStatus.Ok, $"{overStartTls.Status}: {overStartTls.Error}");
+        Assert.True(overLdaps.Status == LdapBindStatus.Ok, $"{overLdaps.Status}: {overLdaps.Error}");
+    }
 }
 
 /// <summary>Runs only with <c>HOMEPORT_LDAP_TLS=1</c>: it needs Docker and starts an OpenLDAP container.</summary>
@@ -109,14 +135,14 @@ public sealed class LdapTlsFactAttribute : FactAttribute
 /// <c>localhost</c>. When the tests themselves run in a container, set <c>HOMEPORT_LDAP_TLS_NETWORK</c> to a Docker
 /// network both containers are on: the server is then reached by its container name on that network.
 /// </summary>
-public sealed class OpenLdapContainer : IAsyncLifetime
+public class OpenLdapContainer : IAsyncLifetime
 {
     public const string BaseDn = "dc=corp,dc=test";
     public const string BindDn = "cn=probe,dc=corp,dc=test";
     public const string Password = "Probe-pass-1";
     public const string NetworkVariable = "HOMEPORT_LDAP_TLS_NETWORK";
 
-    private const string Image = "homeport-ldap-tls-test:1";
+    private const string Image = "homeport-ldap-tls-test:2";
 
     private const string Dockerfile = """
         FROM alpine:3.22
@@ -133,13 +159,16 @@ public sealed class OpenLdapContainer : IAsyncLifetime
               'rootdn "cn=probe,dc=corp,dc=test"' \
               'rootpw Probe-pass-1' \
               'directory /data' > /etc/openldap/slapd.conf
-        ENTRYPOINT ["sh", "-c", "printf '%s' \"$LDAP_CERT\" > /certs/server.pem && printf '%s' \"$LDAP_KEY\" > /certs/server.key && exec slapd -d 0 -f /etc/openldap/slapd.conf -h 'ldap:/// ldaps:///'"]
+        ENTRYPOINT ["sh", "-c", "printf '%s' \"$LDAP_CERT\" > /certs/server.pem && printf '%s' \"$LDAP_KEY\" > /certs/server.key && if [ -n \"$LDAP_DISALLOW_ANONYMOUS\" ]; then sed -i '1i disallow bind_anon' /etc/openldap/slapd.conf; fi && exec slapd -d 0 -f /etc/openldap/slapd.conf -h 'ldap:/// ldaps:///'"]
         """;
 
     private readonly string _name = "homeport-ldap-tls-" + Guid.NewGuid().ToString("N")[..12];
     private readonly string? _network = Environment.GetEnvironmentVariable(NetworkVariable) is { Length: > 0 } network ? network : null;
 
     public X509Certificate2 Ca { get; } = TestCertificates.CreateCa("CN=HomePort LDAP Test CA, O=HomePort");
+
+    /// <summary>Runs slapd with <c>disallow bind_anon</c>, as many directories are set up.</summary>
+    protected virtual bool DisallowAnonymousBinds => false;
 
     /// <summary>The name in the server's certificate.</summary>
     public string Host => _network is null ? "localhost" : _name;
@@ -165,9 +194,9 @@ public sealed class OpenLdapContainer : IAsyncLifetime
             await DockerAsync(["build", "-t", Image, "-"], timeout.Token, Dockerfile);
             string[] placement = _network is null ? ["-p", "127.0.0.1::389", "-p", "127.0.0.1::636"] : ["--network", _network];
             await DockerAsync(
-                ["run", "-d", "--rm", "--name", _name, "--label", "homeport.ldaptls=1", .. placement, "-e", "LDAP_CERT", "-e", "LDAP_KEY", Image],
+                ["run", "-d", "--rm", "--name", _name, "--label", "homeport.ldaptls=1", .. placement, "-e", "LDAP_CERT", "-e", "LDAP_KEY", "-e", "LDAP_DISALLOW_ANONYMOUS", Image],
                 timeout.Token,
-                environment: new() { ["LDAP_CERT"] = certificate.ExportCertificatePem() + "\n", ["LDAP_KEY"] = key });
+                environment: new() { ["LDAP_CERT"] = certificate.ExportCertificatePem() + "\n", ["LDAP_KEY"] = key, ["LDAP_DISALLOW_ANONYMOUS"] = DisallowAnonymousBinds ? "1" : string.Empty });
             if (_network is null)
             {
                 LdapPort = await PortAsync(389, timeout.Token);
@@ -220,14 +249,14 @@ public sealed class OpenLdapContainer : IAsyncLifetime
         }
     }
 
-    // slapd needs a moment after the container starts: wait for an actual (anonymous, plain) LDAP answer.
+    // slapd needs a moment after the container starts: wait for an actual (plain) LDAP answer.
     private async Task WaitForAsync(CancellationToken cancellationToken)
     {
         var plain = new LdapGateway();
         var settings = new LdapSettings { Enabled = true, Hosts = [$"ldap://{Host}:{LdapPort}"], BaseDn = BaseDn };
         for (var attempt = 0; ; attempt++)
         {
-            if ((await plain.BindAsync(settings, string.Empty, string.Empty, null, cancellationToken)).Status == LdapBindStatus.Ok)
+            if ((await plain.BindAsync(settings, BindDn, Password, null, cancellationToken)).Status == LdapBindStatus.Ok)
             {
                 return;
             }
@@ -290,4 +319,10 @@ public sealed class OpenLdapContainer : IAsyncLifetime
 
         return (await output).Trim();
     }
+}
+
+/// <summary><see cref="OpenLdapContainer"/> with <c>disallow bind_anon</c>.</summary>
+public sealed class OpenLdapContainerWithoutAnonymousBinds : OpenLdapContainer
+{
+    protected override bool DisallowAnonymousBinds => true;
 }

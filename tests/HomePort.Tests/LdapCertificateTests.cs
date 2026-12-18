@@ -15,12 +15,16 @@ public sealed class LdapCertificateTests
 
     // Subject names and the hashes `openssl x509 -subject_hash` printed for them (OpenSSL 3): UTF8String and
     // PrintableString values; leading, trailing and repeated whitespace (a tab too), upper case, non-ASCII letters and
-    // an IA5String email; DC components and a multi-valued RDN; a name .NET encodes (PrintableString throughout).
+    // an IA5String email; DC components and a multi-valued RDN; a name .NET encodes (PrintableString throughout);
+    // characters their string types don't allow, which OpenSSL reads as Latin-1: "AT&T_" in a PrintableString and
+    // bytes above 0x7F in an IA5String.
     [Theory]
     [InlineData("MDsxCzAJBgNVBAYTAlVTMRUwEwYDVQQKDAxFeGFtcGxlIENvcnAxFTATBgNVBAMMDENvcnAgUm9vdCBDQQ==", "cbcd6e89")]
     [InlineData("MFoxHTAbBgNVBAMMFCAgTWl4ZWQgICBDQVNFCU5hbWUgMRcwFQYDVQQKDA7DnG7Dr2NvZGUgw5ZSRzEgMB4GCSqGSIb3DQEJARYRQWRtaW5ARXhhbXBsZS5DT00=", "1118582e")]
     [InlineData("MEoxFDASBgoJkiaJk/IsZAEZFgRDb3JwMRQwEgYKCZImiZPyLGQBGRYEVGVzdDEcMAwGA1UEAwwFTXVsdGkwDAYDVQQLDAVWYWx1ZQ==", "11da7254")]
     [InlineData("MF4xCzAJBgNVBAYTAkRFMREwDwYDVQQKEwhIb21lUG9ydDEcMBoGA1UECxMTRGlyZWN0b3J5ICBTZXJ2aWNlczEeMBwGA1UEAxMVSG9tZVBvcnQgTERBUCBUZXN0IENB", "5c4a7dba")]
+    [InlineData("MCsxFzAVBgNVBAMTDkFUJlRfIFJvb3QgIENBMRAwDgYDVQQKDAdFeGFtcGxl", "27ba6cf2")]
+    [InlineData("MCoxEjAQBgNVBAMWCUNhZukgUtZPVDEUMBIGCgmSJomT8ixkARkWBENvcnA=", "9fd4ce20")]
     public void The_subject_hash_matches_openssl(string subject, string expected) =>
         Assert.Equal(expected, LdapCertificateAuthority.SubjectHash(new X500DistinguishedName(Convert.FromBase64String(subject))));
 
@@ -57,24 +61,24 @@ public sealed class LdapCertificateTests
         using var other = TestCertificates.CreateCa("CN=Other Root");
         var key = Encoding.ASCII.GetBytes(ca.ExportCertificatePem() + "\n" + new string(ECDsa.Create().ExportPkcs8PrivateKeyPem()));
 
-        Assert.Null(authority.TrustDirectory());
-        Assert.NotNull(await authority.SaveAsync(key, Cancel));
-        Assert.NotNull(await authority.SaveAsync("not a certificate"u8.ToArray(), Cancel));
-        Assert.NotNull(await authority.SaveAsync(new byte[70 * 1024], Cancel));
+        Assert.Equal(LdapTrustState.None, authority.GetTrust(withDirectory: true).State);
+        Assert.False((await authority.SaveAsync(key, Cancel)).Saved);
+        Assert.False((await authority.SaveAsync("not a certificate"u8.ToArray(), Cancel)).Saved);
+        Assert.False((await authority.SaveAsync(new byte[70 * 1024], Cancel)).Saved);
         Assert.False(File.Exists(authority.FilePath));
 
-        Assert.Null(await authority.SaveAsync(Encoding.ASCII.GetBytes(ca.ExportCertificatePem() + "\n" + intermediate.ExportCertificatePem()), Cancel));
+        Assert.Equal((true, null), await authority.SaveAsync(Encoding.ASCII.GetBytes(ca.ExportCertificatePem() + "\n" + intermediate.ExportCertificatePem()), Cancel));
         Assert.StartsWith("-----BEGIN CERTIFICATE-----", await File.ReadAllTextAsync(authority.FilePath, Cancel), StringComparison.Ordinal);
         Assert.Equal(Path.Combine(data.Path, "certs", "ldap-ca.pem"), authority.FilePath);
-        var first = authority.TrustDirectory();
+        var first = authority.GetTrust(withDirectory: true).Directory;
         Assert.NotNull(first);
         Assert.Equal(
             new[] { LdapCertificateAuthority.SubjectHash(ca.SubjectName) + ".0", LdapCertificateAuthority.SubjectHash(intermediate.SubjectName) + ".0" }.Order(StringComparer.Ordinal),
             Directory.GetFiles(first).Select(Path.GetFileName).Order(StringComparer.Ordinal));
 
         // A new upload replaces it: a new folder, the old one gone, and nothing else in the trust root.
-        Assert.Null(await authority.SaveAsync(other.RawData, Cancel));
-        var second = authority.TrustDirectory();
+        Assert.Equal((true, null), await authority.SaveAsync(other.RawData, Cancel));
+        var second = authority.GetTrust(withDirectory: true).Directory;
         Assert.NotEqual(first, second);
         Assert.False(Directory.Exists(first));
         Assert.Equal([second], Directory.GetDirectories(Path.GetDirectoryName(second)!));
@@ -82,9 +86,75 @@ public sealed class LdapCertificateTests
 
         authority.Remove();
         Assert.False(authority.IsUploaded);
-        Assert.Null(authority.TrustDirectory());
+        Assert.Equal(LdapTrust.None, authority.GetTrust(withDirectory: true));
     }
 
+    [Fact]
+    public async Task Names_outside_their_string_type_upload_and_get_the_file_names_openssl_expects()
+    {
+        using var data = new TempDirectory();
+        var authority = new LdapCertificateAuthority(Path.Combine(data.Path, "certs"));
+        using var printable = TestCertificates.CreateCa(new X500DistinguishedName(Convert.FromBase64String("MCsxFzAVBgNVBAMTDkFUJlRfIFJvb3QgIENBMRAwDgYDVQQKDAdFeGFtcGxl")));
+        using var highBytes = TestCertificates.CreateCa(new X500DistinguishedName(Convert.FromBase64String("MCoxEjAQBgNVBAMWCUNhZukgUtZPVDEUMBIGCgmSJomT8ixkARkWBENvcnA=")));
+
+        var saved = await authority.SaveAsync(Encoding.ASCII.GetBytes(printable.ExportCertificatePem() + "\n" + highBytes.ExportCertificatePem()), Cancel);
+
+        Assert.Equal((true, null), saved);
+        var trust = authority.GetTrust(withDirectory: true);
+        Assert.Equal(LdapTrustState.Ready, trust.State);
+        Assert.Equal(["27ba6cf2.0", "9fd4ce20.0"], Directory.GetFiles(trust.Directory!).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_certificate_whose_name_cannot_be_hashed_is_refused_at_upload()
+    {
+        using var data = new TempDirectory();
+        var authority = new LdapCertificateAuthority(Path.Combine(data.Path, "certs"));
+        // A self-signed CA whose CN is a UTF8String holding 0xFF, which isn't UTF-8 (OpenSSL can't hash it either). On
+        // Windows it loads and its name is refused; .NET on Linux already refuses to load it.
+        var broken = Convert.FromBase64String(
+            "MIIBKDCBzqADAgECAgkAryArvw0FzDgwCgYIKoZIzj0EAwIwDzENMAsGA1UEAwwEQUL/QzAeFw0yNjAxMDEwMDAwMDBaFw00NjAxMDEwMDAwMDBaMA8xDTALBgNVBAMMBEFC/0MwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQdHdfJZ8RCYLmive2z3zcPv1bhKddpr6DACiSecHF2RKU5ujkwacn0WaqF0YD+UzrQ7uUySzz71ClQifMC8YqYoxMwETAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0kAMEYCIQDYFrYiWu56xRL6CIBOgFDiP7hoc6ozsHQZPWrwLnWchAIhAOChUMMUeTI5QKbFxxi5HEH4ZYzMqMDyhz8eTbxsF/4f");
+
+        var (saved, error) = await authority.SaveAsync(broken, Cancel);
+
+        Assert.False(saved);
+        Assert.NotNull(error);
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Contains("name can't be read", error, StringComparison.Ordinal);
+        }
+
+        Assert.False(File.Exists(authority.FilePath));
+    }
+
+    [Fact]
+    public async Task A_ca_that_is_there_but_cannot_be_read_or_prepared_refuses_tls_instead_of_using_the_system_roots()
+    {
+        using var data = new TempDirectory();
+        var certs = Path.Combine(data.Path, "certs");
+        using var ca = TestCertificates.CreateCa("CN=Corp Root CA");
+        Assert.Equal((true, null), await new LdapCertificateAuthority(certs).SaveAsync(ca.RawData, Cancel));
+        var settings = new LdapSettings { Enabled = true, Hosts = ["ldaps://127.0.0.1:1"] };
+
+        // The trust folder can't be written (here a file is in its way): Linux connections need it.
+        Directory.Delete(Path.Combine(certs, "ldap-ca.d"), recursive: true);
+        await File.WriteAllTextAsync(Path.Combine(certs, "ldap-ca.d"), "in the way", Cancel);
+        var noFolder = new LdapCertificateAuthority(certs);
+        Assert.Equal(LdapTrustState.Error, noFolder.GetTrust(withDirectory: true).State);
+        Assert.Equal(LdapTrustState.Ready, noFolder.GetTrust().State);
+
+        // The CA file can't be read right now (held open by someone else): refused on every platform.
+        await using (new FileStream(Path.Combine(certs, LdapCertificateAuthority.FileName), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var locked = new LdapCertificateAuthority(certs);
+            var trust = locked.GetTrust();
+            var result = await new LdapGateway(locked).BindAsync(settings, "someone", "password", null, Cancel);
+
+            Assert.Equal(LdapTrustState.Error, trust.State);
+            Assert.Equal(LdapBindStatus.Failed, result.Status);
+            Assert.Contains("CA certificate can't be read", result.Error, StringComparison.Ordinal);
+        }
+    }
     [Fact]
     public async Task A_ca_file_that_no_longer_parses_refuses_tls_instead_of_trusting_something_else()
     {
@@ -96,7 +166,7 @@ public sealed class LdapCertificateTests
 
         var result = await new LdapGateway(authority).BindAsync(settings, "someone", "password", null, Cancel);
 
-        Assert.True(authority.IsUnreadable);
+        Assert.Equal(LdapTrustState.Error, authority.GetTrust().State);
         Assert.Equal(LdapBindStatus.Failed, result.Status);
         Assert.Contains("CA certificate can't be read", result.Error, StringComparison.Ordinal);
     }
@@ -150,7 +220,9 @@ public sealed class LdapCertificateTests
 /// <summary>Throwaway CAs and server certificates for TLS tests.</summary>
 internal static class TestCertificates
 {
-    public static X509Certificate2 CreateCa(string subject, X509Certificate2? issuer = null)
+    public static X509Certificate2 CreateCa(string subject, X509Certificate2? issuer = null) => CreateCa(new X500DistinguishedName(subject), issuer);
+
+    public static X509Certificate2 CreateCa(X500DistinguishedName subject, X509Certificate2? issuer = null)
     {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest(subject, key, HashAlgorithmName.SHA256);
