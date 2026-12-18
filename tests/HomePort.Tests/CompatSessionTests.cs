@@ -104,6 +104,10 @@ public sealed class CompatSessionTests : IClassFixture<SigninFixture>
         var cleared = SigninFixture.SetCookies(logout).ToList();
         Assert.Contains(cleared, c => c.StartsWith(name + "=;", StringComparison.Ordinal));
         Assert.Contains(cleared, c => c.StartsWith("jellyfin_credentials=;", StringComparison.Ordinal));
+        // komga_token only goes when the browser has one, as in Organizr.
+        Assert.DoesNotContain(cleared, c => c.StartsWith("komga_token=", StringComparison.Ordinal));
+        using var withKomga = await SendWithCookieAsync(HttpMethod.Get, "/api/v2/logout", "komga_token", "abc");
+        Assert.Contains(SigninFixture.SetCookies(withKomga), c => c.StartsWith("komga_token=;", StringComparison.Ordinal));
         Assert.Contains(cleared, c => c.StartsWith("organizr_user_uuid=", StringComparison.Ordinal) && !c.StartsWith("organizr_user_uuid=;", StringComparison.Ordinal));
         Assert.Equal(HttpStatusCode.Forbidden, afterLogout.StatusCode);
         Assert.Contains("Token was not in approved list", await afterLogout.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
@@ -118,8 +122,8 @@ public sealed class CompatSessionTests : IClassFixture<SigninFixture>
 
         var me = await TokenMeAsync(name, first);
         var sessions = me.GetProperty("tokenList").EnumerateArray().ToList();
-        var otherId = sessions.Single(s => s.GetProperty("token").ValueKind == JsonValueKind.Null).GetProperty("id").GetString()!;
-        using var revoke = await SendWithCookieAsync(HttpMethod.Delete, "/api/v2/token/" + otherId, name, first);
+        var otherId = sessions.Single(s => s.GetProperty("token").ValueKind == JsonValueKind.Null).GetProperty("id").GetInt64();
+        using var revoke = await SendWithCookieAsync(HttpMethod.Delete, "/api/v2/token/" + otherId.ToString(System.Globalization.CultureInfo.InvariantCulture), name, first);
 
         Assert.Equal(2, sessions.Count);
         Assert.Equal(HttpStatusCode.NoContent, revoke.StatusCode);
