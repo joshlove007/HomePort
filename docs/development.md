@@ -54,7 +54,7 @@ Use the narrowest network that contains the proxy (a single address like `172.17
 | `src/HomePort.Integrations` | One folder per third-party app (typed `HttpClient` + settings class). |
 | `src/HomePort.Import` | The Organizr importer. The only code that knows Organizr's storage format. |
 | `tests/HomePort.Tests` | Unit and in-process tests (`HomePortFactory`). Runs in CI. |
-| `tests/HomePort.Parity` | Black-box parity tests against throwaway Organizr containers. Opt-in, see its README. |
+| `tests/HomePort.Parity` | Black-box parity tests against throwaway Organizr containers. Opt-in, see [parity.md](parity.md). |
 
 ## Conventions
 
