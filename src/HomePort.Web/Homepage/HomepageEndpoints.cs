@@ -7,6 +7,13 @@ internal static partial class HomepageEndpoints
 {
     public const string DataPath = "/homepage/data/";
 
+    /// <summary>
+    /// Header homepage.js sends with every data request (value <c>1</c>). A page on another site can't add a custom
+    /// header without a CORS preflight HomePort never allows, so it can't make HomePort call the apps behind the
+    /// widgets with a visitor's cookies.
+    /// </summary>
+    public const string RequestHeader = "X-HomePort-Homepage";
+
     public static void MapHomepageEndpoints(this IEndpointRouteBuilder app)
     {
         app.MapGet(DataPath + "{type}", GetDataAsync);
@@ -18,8 +25,8 @@ internal static partial class HomepageEndpoints
 
     /// <summary>
     /// A card's data as JSON, after the item gate: 409 when the item is off, 401 (guest) or 403 (signed in) when the
-    /// caller's group may not see it, 422 when the widget isn't set up, 502 when the app couldn't be reached. Errors
-    /// are <c>{"error": "..."}</c>.
+    /// caller's group may not see it, 422 when the widget isn't set up, 400 without <see cref="RequestHeader"/>, 502
+    /// when the app couldn't be reached. Errors are <c>{"error": "..."}</c>.
     /// </summary>
     internal static async Task<IResult> GetDataAsync(string type, HttpContext http, HomepageWidgets widgets, ILoggerFactory loggers)
     {
@@ -36,6 +43,11 @@ internal static partial class HomepageEndpoints
             return Error(failure.Status == StatusCodes.Status401Unauthorized && caller.IsSignedIn ? StatusCodes.Status403Forbidden : failure.Status, failure.Message);
         }
 
+        if (!HasRequestHeader(http))
+        {
+            return MissingHeader();
+        }
+
         try
         {
             return Results.Json(await widget.Create().LoadAsync(context!) ?? new { });
@@ -48,6 +60,20 @@ internal static partial class HomepageEndpoints
             return Error(StatusCodes.Status502BadGateway, $"{widget.Title} couldn't be reached.");
         }
     }
+
+    /// <summary>
+    /// For a widget's own data routes (the URL of a separately refreshing <c>data-hp-src</c> region):
+    /// <c>app.MapGet(...).RequireHomepageHeader()</c> answers 400 without <see cref="RequestHeader"/>. Put the
+    /// widget's gate check first in the handler's filters if guests should see the gate's 401 instead.
+    /// </summary>
+    public static TBuilder RequireHomepageHeader<TBuilder>(this TBuilder builder)
+        where TBuilder : IEndpointConventionBuilder =>
+        builder.AddEndpointFilter((context, next) =>
+            HasRequestHeader(context.HttpContext) ? next(context) : ValueTask.FromResult<object?>(MissingHeader()));
+
+    internal static bool HasRequestHeader(HttpContext http) => http.Request.Headers[RequestHeader] == "1";
+
+    private static IResult MissingHeader() => Error(StatusCodes.Status400BadRequest, $"Send the {RequestHeader}: 1 header.");
 
     private static IResult Error(int status, string message) => Results.Json(new { error = message }, statusCode: status);
 

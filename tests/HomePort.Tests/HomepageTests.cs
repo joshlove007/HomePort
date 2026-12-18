@@ -144,18 +144,26 @@ public sealed class HomepageTests
         using var power = await factory.SignedInClientAsync(await factory.AddUserAsync("data-power", GroupLevels.PowerUser));
         var path = new Uri("/homepage/data/welcome", UriKind.Relative);
 
+        // The gate answers first, header or not.
         using (var denied = await guest.GetAsync(path, Cancel))
         {
             Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
         }
 
-        using (var forbidden = await user.GetAsync(path, Cancel))
+        using (var forbidden = await SendDataAsync(user, path))
         {
             Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
             Assert.Equal(HomepageGate.NotApprovedMessage, (await ReadJsonAsync(forbidden)).GetProperty("error").GetString());
         }
 
-        using (var allowed = await power.GetAsync(path, Cancel))
+        // Without homepage.js's header (a request another site's page made), nothing is loaded.
+        using (var noHeader = await power.GetAsync(path, Cancel))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, noHeader.StatusCode);
+            Assert.Contains(HomepageEndpoints.RequestHeader, (await ReadJsonAsync(noHeader)).GetProperty("error").GetString(), StringComparison.Ordinal);
+        }
+
+        using (var allowed = await SendDataAsync(power, path))
         {
             Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
             Assert.Equal("no-store", allowed.Headers.CacheControl?.ToString());
@@ -169,14 +177,21 @@ public sealed class HomepageTests
             db.HomepageItems.Single().Enabled = false;
             await db.SaveChangesAsync();
         });
-        using (var disabled = await power.GetAsync(path, Cancel))
+        using (var disabled = await SendDataAsync(power, path))
         {
             Assert.Equal(HttpStatusCode.Conflict, disabled.StatusCode);
             Assert.Equal("homepageWelcomeEnabled module is not enabled", (await ReadJsonAsync(disabled)).GetProperty("error").GetString());
         }
 
-        using var unknown = await power.GetAsync(new Uri("/homepage/data/nope", UriKind.Relative), Cancel);
+        using var unknown = await SendDataAsync(power, new Uri("/homepage/data/nope", UriKind.Relative));
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    private static async Task<HttpResponseMessage> SendDataAsync(HttpClient client, Uri path)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Add(HomepageEndpoints.RequestHeader, "1");
+        return await client.SendAsync(request, Cancel);
     }
 
     [Fact]

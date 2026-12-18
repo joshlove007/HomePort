@@ -111,6 +111,31 @@ public sealed class HomepageImageTests : IDisposable
         Assert.Null(HomepageImages.KnownImageType("../Primary"));
     }
 
+    [Fact]
+    public async Task Another_sites_pages_only_get_cached_images()
+    {
+        await SetUpAsync(groupId: GroupLevels.Guest);
+        using var guest = _factory.AnonymousClient();
+
+        Assert.Equal(HomepageImages.Placeholder, await GetFromAnotherSiteAsync(guest, ImageUri("cross-site")));
+        Assert.False(TestArtWidget.Calls.ContainsKey("cross-site"));
+
+        var cached = await GetImageAsync(guest, ImageUri("cross-site"));
+        Assert.Equal(1, TestArtWidget.Calls["cross-site"]);
+
+        Assert.Equal(cached, await GetFromAnotherSiteAsync(guest, ImageUri("cross-site", key: "k$force")));
+        Assert.Equal(1, TestArtWidget.Calls["cross-site"]);
+    }
+
+    private static async Task<byte[]> GetFromAnotherSiteAsync(HttpClient client, Uri uri)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.Add("Sec-Fetch-Site", "cross-site");
+        using var response = await client.SendAsync(request, Cancel);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadAsByteArrayAsync(Cancel);
+    }
+
     [Theory]
     [InlineData(1, 100)]
     [InlineData(100, 100)]
