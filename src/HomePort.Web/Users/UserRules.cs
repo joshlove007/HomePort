@@ -23,6 +23,12 @@ internal static class UserRules
     /// <summary>Where an account came from when HomePort created it with a password (see <see cref="User.AuthSource"/>).</summary>
     public const string LocalSource = "local";
 
+    /// <summary>
+    /// Accounts whose password HomePort checks, so an admin can reset it: local ones and imported Organizr ones (their
+    /// bcrypt hash, or none when it was in an unknown format). They keep their <see cref="User.AuthSource"/>.
+    /// </summary>
+    public static bool HasHomePortPassword(User user) => user.AuthSource is LocalSource or HomePort.Import.OrganizrImport.ImportedAuthSource;
+
     private static readonly PasswordHasher<User> Hasher = new();
 
     /// <summary>Checks the fields of a new account (the POST /api/v2/users rules) and builds it in the default group.</summary>

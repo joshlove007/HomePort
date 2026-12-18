@@ -4,12 +4,18 @@ using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
 using HomePort.Web.Components;
 using HomePort.Web.Hosting;
+using HomePort.Web.Import;
 using HomePort.Web.Tabs;
 
 // The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
 if (args is ["--healthcheck", ..])
 {
     return await HealthProbe.RunAsync(args.Length > 1 ? args[1] : "http://127.0.0.1:8080/healthz");
+}
+
+if (await ImportCli.TryRunAsync(args) is { } importExitCode)
+{
+    return importExitCode;
 }
 
 var builder = WebApplication.CreateBuilder(args);

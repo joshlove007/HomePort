@@ -1,0 +1,405 @@
+# Importing from Organizr
+
+HomePort can take over an existing Organizr install: groups, users, categories, tabs, bookmarks, homepage widgets,
+sign-in and SSO settings and their secrets. It reads a copy of Organizr's SQLite database and its `config.php`. The
+PHP file is parsed as data (a small parser for the array literal it contains) and never run; anything other than
+literal values stops the import with the line and column (the message never quotes the file, since any part of it
+could be a secret). Arrays nested deeper than 32 levels are refused the same way.
+
+The importer is `src/HomePort.Import`. It is written only from [docs/spec](spec), mainly
+[data-model.md](spec/data-model.md) and the checklist in [compatibility.md §D](spec/compatibility.md#d-importer-checklist).
+
+## Running it
+
+**In the browser:** *Admin > System > Import from Organizr* (`/admin/import`, Admin group only). Upload the database
+(up to 256 MB) and `config.php` (up to 1 MB), and optionally your own images, tab images and avatars in separate fields (see [Images](#images)). *Check what
+would be imported* runs a dry run and shows the report; tick the confirmation and *Import* to apply it. The uploads
+live in an owner-only folder `<data folder>/import/upload-*` only while the page is open and are deleted after the import (folders left by
+a closed page are removed an hour later).
+
+**On the command line,** against a copy or the live install:
+
+```bash
+dotnet HomePort.Web.dll import --db /path/to/organizr.db --config /path/to/config.php            # dry run
+dotnet HomePort.Web.dll import --db /path/to/organizr.db --config /path/to/config.php --apply    # import
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--apply` | Write the import. Without it nothing is written. |
+| `--include-sessions` | Carry over Organizr's unexpired sessions (see [Sessions](#sessions)). |
+| `--skip-secrets` | Don't import passwords, tokens and API keys; enter them again in HomePort. |
+| `--webroot <dir>` | Organizr's web root, for copying images. By default it's worked out from `config.php`'s location (`<web root>/data/config/` or `api/config/`). |
+
+The command uses the same data folder (`HomePort__DataPath`) and Data Protection keys as the web app, so stop
+HomePort or point both at the same folder. In the container:
+`docker exec -it homeport dotnet HomePort.Web.dll import --db /import/organizr.db --config /import/config.php`.
+
+The database is never read in place: SQLite's online backup API copies it into an owner-only folder under `<data folder>/import/`
+first (safe even while Organizr is running) and the folder is deleted afterwards.
+
+## Dry run and report
+
+Every run, dry or not, does the whole import inside one database transaction. A dry run rolls it back, so its
+report shows exactly what applying would do, conflicts included. Applying commits it in one go (and writes an
+`import.organizr` audit entry). Image files are copied to a staging folder first and moved into place only after the
+commit, so a failed apply leaves the image folders as they were. The report lists:
+
+- counts per kind: read, new, updated, skipped;
+- what maps where (Organizr table or config key to HomePort table, setting or secret);
+- warnings: rows changed or skipped (orphans, name clashes, unknown formats), secrets that wouldn't decrypt, and
+  settings weaker than HomePort's defaults (TLS checks off, LDAP without TLS, very long "remember me", lax lockout,
+  an Entra client secret about to expire);
+- the names (never the values) of the secrets stored, and the config keys kept in the unmapped bag.
+
+Only one import runs at a time (an exclusive lock file, `<data folder>/import/.lock`); a second one, from the wizard
+or the command, stops at once with "Another import is running". An import that would leave no Admin who can sign in (an
+enabled, unlocked account in the Admin group with a password HomePort can check, an SSO link, or LDAP when LDAP sign-in
+is on) is refused (a dry run lists it as a warning). The wizard checks again before every upload and run that
+the caller's session is still active and they're still in the Admin group.
+
+If the import fails for any reason, the transaction rolls back and nothing is written. Unexpected errors are shown
+with a fixed message (the wizard logs the details; the command writes no log output at all, only the
+report or that message).
+
+Running the import again updates rows by their Organizr ids instead of duplicating them, so it can be repeated right
+before the switch.
+
+## Tables
+
+| Organizr | HomePort | Notes |
+| --- | --- | --- |
+| `groups` | `Groups` | `group_id` becomes the id. Exactly one default group is kept (the least privileged if several were flagged). Name clashes get the next free number: `Family (2)`, `Family (3)`, ... (also for categories and tabs). |
+| `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. Each imported user gets a provenance record (an `ExternalLogin` with provider `organizr-import`, issuer = the Organizr install's `uuid`, subject = its Organizr id; not a sign-in method). If the id belongs to a different HomePort account (not imported, or imported from another Organizr install, whatever its name), that account's sessions, SSO links and `users.<id>.*` secrets are removed, whatever the session option, its HomePort-only state (disabled flag, last sign-in) is reset, and the report says so. Re-importing the same person keeps that state. Names are compared like the database does (ASCII letters without case, so `Änne` and `änne` are two people). Usernames and avatar references are HTML-decoded (`O&#039;Connor` becomes `O'Connor`). Admins can reset imported accounts' passwords like local ones; the account stays `import`. |
+| `categories` | `Categories` | `category_id` kept (tabs refer to it); the row id is HomePort's own. Exactly one default category. Names are HTML-decoded. |
+| `tabs` | `Tabs` | `id`, order, group range, type, ping and timeout kept. A missing category becomes 0 (Unsorted). Type 3 becomes new window. Only one start-up tab is kept. |
+| `BOOKMARK-categories`, `BOOKMARK-tabs` | `BookmarkCategories`, `Bookmarks` | Only when `BOOKMARK-enabled` is on. |
+| `tokens` | `Sessions` | Only with the opt-in, see [Sessions](#sessions). |
+| config `homepage*Enabled/Auth`, `homepageOrder*` | `HomepageItems` | See [Homepage widgets](#homepage-widgets). |
+
+Internal tab URLs become HomePort pages: `api/v2/page/homepage` -> `/homepage`, `api/v2/page/settings` -> `/admin`,
+`api/v2/plugins/bookmark/page` -> `/bookmarks`. Any other internal page is imported disabled, with a warning.
+
+### Passwords
+
+Organizr's hashes are PHP bcrypt (`$2y$10$...`, 60 characters). They're stored unchanged in `User.PasswordHash`;
+the hash marks its own format (`OrganizrImport.IsBcryptHash`: `$2a$`, `$2b$`, `$2x$` or `$2y$` and 60 characters,
+which HomePort's own PBKDF2 hashes never are). The sign-in flow verifies such a hash with bcrypt on the user's next
+sign-in and then replaces it with a HomePort hash. A hash in any other format is dropped (the user needs a reset).
+
+Per-user secrets go to the secret store: a TOTP secret (`auth_service` = `google::<secret>`) as
+`users.<id>.totpSecret`, and `plex_token` as `users.<id>.plexToken`.
+
+### Sessions
+
+Off by default: everyone signs in once after the switch ([auth-and-sso.md §9 item 8](spec/auth-and-sso.md)). With
+the opt-in, each unexpired `tokens` row of a user imported in the same run (not a skipped one, not an account that exists only in
+HomePort) becomes a `Sessions` row whose id is `organizr:` followed by the Base64Url SHA-256 of the Organizr token
+(`OrganizrImport.ImportedSessionId`; the prefix marks it as imported, HomePort's own ids never contain `:`), keeping its
+original created/expiry times, IP and user agent. The token itself isn't stored. Every import ends the sessions an
+earlier import carried over for its users that it doesn't carry over itself (gone from Organizr, expired, or sessions
+not opted into this time); HomePort's own sessions are never touched. Whatever accepts an Organizr session cookie
+hashes the presented token, looks the row up, verifies the JWT with `compat.organizrHash`, and must revoke it if the user's group no longer
+matches the token's. Don't opt in if the old server may have been compromised.
+
+### Images
+
+Icon references (`image` columns of tabs, categories, groups, bookmarks and users):
+
+| Organizr | HomePort |
+| --- | --- |
+| `http(s)://...` | unchanged |
+| `url::<url>` | the URL |
+| `fontawesome::<name>`, `materialize::<name>` and other `<set>::<name>` | unchanged |
+| `plugins/images/tabs/<x>.png` (Organizr's bundled tab icons) | `dashboard-icons::<x>` (lowercase, no extension; [homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons)) |
+| `data/userTabs/<file>` (your uploads) | copied to `<data folder>/images/tabs/<name>`, reference `images/tabs/<name>` |
+| `plugins/images/userAvatars/<file>?v=...` (synced avatars) | copied to `<data folder>/images/avatars/<name>`, reference `images/avatars/<name>`, served at `/images/avatars/<name>` to signed-in users |
+| any other relative path (Organizr's bundled images) | left empty, listed in one warning |
+
+Organizr's bundled image files are never copied. A reference with `.`, `..` or empty path segments is never followed
+(left empty with a warning), and files are only taken from `data/userTabs/` and `plugins/images/userAvatars/` themselves
+(no subfolders). Symbolic links (the file, or any folder between it and the web root) are never followed; the file is
+checked again right before it's opened and copied from that same handle (on Linux the kernel confirms which file the
+handle is). Uploads are looked up under the web root (command line) or among the images uploaded in the wizard (tab
+images and avatars kept apart, an upload never replaces another), by file name (case-sensitive,
+as on Organizr's server). Only image file types are copied (png, jpg, jpeg, gif, webp, svg, ico). `<name>` is the file
+name with anything but ASCII letters, digits, `-` and `_` replaced by `-`; names that would clash without regard to
+case get `-2`, `-3`, ... (`App.png` and `app.png` become `App.png` and `app-2.png`). A file already in HomePort's image
+folder is never overwritten: if it holds the same bytes (an earlier import) it's reused, so re-imports keep their
+names; otherwise the image gets the next free name and the report says so. Both image routes send SVGs with a restrictive `Content-Security-Policy`, since an SVG can carry script.
+
+## Settings
+
+Mapped config keys are stored as JSON settings sections (camelCase properties, read with `SettingsStore`). A key
+missing from `config.php` gets Organizr's default (settings.md), so each section holds what Organizr actually ran
+with. The importer only sets the properties below and keeps any other property already in a section. Booleans and
+numbers stored as strings (`'1'`, `'true'`, `'7'`) are normalised.
+#### `ldap`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `enabled` | bool | `authBackend` = `ldap` and `authType` = `both` or `external` | `false` |
+| `mode` | string | `authType` (`internal`, `both`, `external`) | `internal` |
+| `hosts` | string[] | `authBackendHost` | empty |
+| `userPrefix` | string | `authBackendHostPrefix` | empty |
+| `userSuffix` | string | `authBackendHostSuffix` | empty |
+| `bindUsername` | string | `ldapBindUsername` | empty |
+| `useSsl` | bool | `ldapSSL` | `false` |
+| `useStartTls` | bool | `ldapTLS` | `false` |
+| `baseDn` | string | `authBaseDN` | empty |
+| `directoryType` | string | `ldapType`: 1 `activeDirectory`, 2 `openLdap`, 3 `freeIpa` | `activeDirectory` |
+
+#### `oidc`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `enabled` | bool | `oidcEnabled` | `false` |
+| `autoRedirect` | bool | `oidcAutoRedirect` | `false` |
+| `autoRedirectProvider` | string | `oidcAutoRedirectProvider` | empty |
+| `autoRedirectLogoutUrl` | string | `oidcAutoRedirectLogoutUrl` | empty |
+| `autoCreateUsers` | bool | `oidcAutoCreateUsers` | `true` |
+| `linkExistingUsers` | bool | `oidcLinkExistingUsers` | `true` |
+| `defaultGroupId` | int | `oidcDefaultGroupId` | `4` |
+| `groupClaim` | string | `oidcGroupClaimName` | `groups` |
+| `groupMappings` | object | `oidcGroupMappings` | `{}` |
+| `groupMappingMode` | string | `oidcGroupMappingMode` | `first` |
+| `updateGroupsOnLogin` | bool | `oidcUpdateGroupsOnLogin` | `false` |
+
+#### `oidc.entra`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `enabled` | bool | `oidcEntraEnabled` | `false` |
+| `name` | string | `oidcEntraName` | `Microsoft` |
+| `tenantId` | string | `oidcEntraTenantId` | empty |
+| `clientId` | string | `oidcEntraClientId` | empty |
+| `clientSecretExpires` | string | `oidcEntraClientSecretExpires` | empty |
+| `discoveryUrl` | string | `oidcEntraDiscoveryUrl` | empty |
+| `scopes` | string[] | `oidcEntraScopes` | `openid,profile,email,User.Read` |
+| `groupClaim` | string | `oidcEntraGroupClaim` | empty |
+| `groupMappings` | object | `oidcEntraGroupMappings` | empty |
+| `updateGroupsOnLogin` | string | `oidcEntraUpdateGroupsOnLogin` | `global` |
+
+#### `oidc.synology`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `enabled` | bool | `oidcSynologyEnabled` | `false` |
+| `name` | string | `oidcSynologyName` | `Synology` |
+| `clientId` | string | `oidcSynologyClientId` | empty |
+| `discoveryUrl` | string | `oidcSynologyDiscoveryUrl` | empty |
+| `scopes` | string[] | `oidcSynologyScopes` | `openid,email,groups` |
+| `groupClaim` | string | `oidcSynologyGroupClaim` | empty |
+| `groupMappings` | object | `oidcSynologyGroupMappings` | empty |
+| `updateGroupsOnLogin` | string | `oidcSynologyUpdateGroupsOnLogin` | `global` |
+
+#### `signin`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `layout` | string | `oidcLoginLayout` | `classic` |
+| `resetUrl` | string | `loginResetUrl` | empty |
+| `resetText` | string | `loginResetText` | empty |
+| `registerUrl` | string | `loginRegisterUrl` | empty |
+| `registerText` | string | `loginRegisterText` | empty |
+| `newTab` | bool | `loginLinksNewTab` | `true` |
+| `rememberMeDays` | int | `rememberMeDays` | `7` |
+| `rememberMeDefault` | bool | `rememberMe` | `true` |
+| `maxLoginAttempts` | int | `loginAttempts` | `5` |
+| `lockoutMs` | int | `loginLockout` | `60000` |
+| `matchUserAgent` | bool | `matchUserAgents` | `false` |
+| `matchUserIp` | bool | `matchUserIP` | `false` |
+
+#### `sso.jellyfin`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `enabled` | bool | `ssoJellyfin` | `false` |
+| `url` | string | `jellyfinURL` | empty |
+| `publicUrl` | string | `jellyfinSSOURL` | empty |
+| `quickConnectForOidc` | bool | `jellyfinOIDCQuickConnect` | `true` |
+| `disableCertCheck` | bool | `jellyfinDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `jellyfinUseCustomCertificate` | `false` |
+| `pluginRepository` | string | `jellyfinPluginRepository` | (left out when missing) |
+
+#### `sso.seerr`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `enabled` | bool | `ssoOverseerr` | `false` |
+| `url` | string | `overseerrURL` | empty |
+| `authType` | string | `overseerrAuthType` | `auto` |
+| `fallbackUser` | string | `overseerrFallbackUser` | empty |
+| `disableCertCheck` | bool | `overseerrDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `overseerrUseCustomCertificate` | `false` |
+
+#### `sso.plex`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `enabled` | bool | `ssoPlex` | `false` |
+
+#### `homepage.plex`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `plexURL` | empty |
+| `tabUrl` | string | `plexTabURL` | empty |
+| `tabName` | string | `plexTabName` | empty |
+| `disableCertCheck` | bool | `plexDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `plexUseCustomCertificate` | `false` |
+| `streams` | bool | `homepagePlexStreams` | `false` |
+| `streamsGroupId` | int | `homepagePlexStreamsAuth` | `1` |
+| `streamsExclude` | string | `homepagePlexStreamsExclude` | empty |
+| `recent` | bool | `homepagePlexRecent` | `false` |
+| `recentGroupId` | int | `homepagePlexRecentAuth` | `1` |
+| `recentExclude` | string | `homepagePlexRecentExclude` | empty |
+| `playlist` | bool | `homepagePlexPlaylist` | `false` |
+| `playlistGroupId` | int | `homepagePlexPlaylistAuth` | `1` |
+| `searchExclude` | string | `homepagePlexSearchExclude` | empty |
+| `recentlyAddedMethod` | string | `homepagePlexRecentlyAddedMethod` | `legacy` |
+| `streamRefreshMs` | int | `homepageStreamRefresh` | `60000` |
+| `recentRefreshMs` | int | `homepageRecentRefresh` | `60000` |
+| `recentLimit` | int | `homepageRecentLimit` | `50` |
+| `showStreamNames` | bool | `homepageShowStreamNames` | `false` |
+| `showStreamNamesGroupId` | int | `homepageShowStreamNamesAuth` | `1` |
+| `showStreamNamesWithoutIp` | bool | `homepageShowStreamNamesWithoutIp` | `false` |
+| `showStreamNamesWithoutIpGroupId` | int | `homepageShowStreamNamesWithoutIpAuth` | `1` |
+| `useCustomStreamNames` | bool | `homepageUseCustomStreamNames` | `false` |
+| `cacheImageSize` | int | `cacheImageSize` | `2` |
+
+#### `homepage.speedtest`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `speedtestURL` | empty |
+| `header` | string | `speedtestHeader` | `Speedtest` |
+| `headerToggle` | bool | `speedtestHeaderToggle` | `true` |
+| `disableCertCheck` | bool | `speedtestDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `speedtestUseCustomCertificate` | `false` |
+| `refreshMs` | int | `homepageSpeedtestRefresh` | `1800000` |
+
+#### `homepage.unifi`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `unifiURL` | empty |
+| `username` | string | `unifiUsername` | empty |
+| `siteName` | string | `unifiSiteName` | empty |
+| `disableCertCheck` | bool | `unifiDisableCertCheck` | `true` |
+| `useCustomCertificate` | bool | `unifiUseCustomCertificate` | `false` |
+| `refreshMs` | int | `homepageUnifiRefresh` | `600000` |
+
+#### `homepage.qbittorrent`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `qBittorrentURL` | empty |
+| `username` | string | `qBittorrentUsername` | empty |
+| `hideSeeding` | bool | `qBittorrentHideSeeding` | `false` |
+| `hideCompleted` | bool | `qBittorrentHideCompleted` | `false` |
+| `sortOrder` | string | `qBittorrentSortOrder` | `eta` |
+| `reverseSorting` | bool | `qBittorrentReverseSorting` | `false` |
+| `combine` | bool | `qBittorrentCombine` | `false` |
+| `apiVersion` | string | `qBittorrentApiVersion` | `1` |
+| `disableCertCheck` | bool | `qBittorrentDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `qBittorrentUseCustomCertificate` | `false` |
+| `refreshMs` | int | `qBittorrentRefresh` | `60000` |
+| `socksEnabled` | bool | `qBittorrentSocksEnabled` | `false` |
+| `socksGroupId` | int | `qBittorrentSocksAuth` | `999` |
+
+#### `bookmarks`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `pluginEnabled` | bool | `BOOKMARK-enabled` | `false` |
+| `header` | string | `homepageBookmarksHeader` | (left out when missing) |
+| `headerToggle` | bool | `homepageBookmarksHeaderToggle` | (left out when missing) |
+| `refreshMs` | int | `homepageBookmarksRefresh` | `3600000` |
+
+#### `speedtest`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `enabled` | bool | `SPEEDTEST-enabled` | `false` |
+| `menuGroupId` | int | `SPEEDTEST-Auth-include` | `1` |
+
+#### `compat`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `uuid` | string | `uuid` | (left out when missing) |
+| `forwardAuthRedirect` | bool | `traefikAuthEnable` | `false` |
+| `forwardAuthRedirectUrl` | string | `traefikDomainOverride` | empty |
+
+#### `portal`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `title` | string | `title` | (left out when missing) |
+| `unsortedTabs` | string | `unsortedTabs` | `top` |
+| `sandbox` | string | `sandbox` | (Organizr's list, see settings.md) |
+| `iframeAllow` | string | `iframeAllow` | (Organizr's list, see settings.md) |
+| `expandCategoriesByDefault` | bool | `expandCategoriesByDefault` | `false` |
+| `autoCollapseCategories` | bool | `autoCollapseCategories` | `false` |
+| `autoExpandNavBar` | bool | `autoExpandNavBar` | `true` |
+
+`sandbox` and `iframeAllow` stay comma-separated strings, as Organizr stores them.
+
+#### `avatars`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `sync` | bool | `syncUserAvatars` | `true` |
+| `overwrite` | bool | `syncUserAvatarsOverwrite` | `false` |
+| `fromDirectory` | bool | `syncUserAvatarsFromDirectory` | `true` |
+| `cronEnabled` | bool | `avatarSyncCronEnabled` | `false` |
+| `cronSchedule` | string | `avatarSyncCronSchedule` | `30 3 * * *` |
+
+### Homepage widgets
+
+One `HomepageItems` row per widget whose `homepage<X>Enabled` key is in `config.php` or that HomePort already has.
+Organizr leaves out keys that equal their default, so a missing key means the default (off, group 1): importing
+again after a widget was turned off in Organizr turns it off here too. Its settings are in the
+`homepage.<x>` sections above.
+
+| `Type` | `Enabled` from | `RequiredGroupId` from (default 1) | `Order` from (lowest wins; a left-out key counts with its default) |
+| --- | --- | --- | --- |
+| `plex` | `homepagePlexEnabled` | `homepagePlexAuth` | `homepageOrderplexnowplaying` (8), `homepageOrderplexrecent` (9), `homepageOrderplexplaylist` (10) |
+| `speedtest` | `homepageSpeedtestEnabled` | `homepageSpeedtestAuth` | `homepageOrderSpeedtest` (24) |
+| `unifi` | `homepageUnifiEnabled` | `homepageUnifiAuth` | `homepageOrderunifi` (19) |
+| `qbittorrent` | `homepageqBittorrentEnabled` | `homepageqBittorrentAuth` | `homepageOrderqBittorrent` (4) |
+| `bookmarks` | `homepageBookmarksEnabled` | `homepageBookmarksAuth` | `homepageOrderBookmarks` (40) |
+
+## Secrets
+
+Re-protected with HomePort's `SecretStore` (Data Protection) straight away; nothing keeps Organizr's encryption.
+Keys whose name contains `password` are decrypted as [data-model.md §3](spec/data-model.md) describes. One that
+doesn't decrypt was most likely never encrypted (for example a wizard-stored value): it's stored as written and the
+report flags it. The other secrets are stored in clear in `config.php` and taken as they are. A mapped credential that is empty or left
+out of `config.php` removes the stored secret, and so does a TOTP secret or Plex token a user no longer has (unless
+secrets are skipped).
+
+| Secret | From |
+| --- | --- |
+| `ldap.bindPassword` | `ldapBindPassword` |
+| `oidc.entra.clientSecret` | `oidcEntraClientSecret` |
+| `oidc.synology.clientSecret` | `oidcSynologyClientSecret` |
+| `sso.jellyfin.apiKey` | `jellyfinToken` |
+| `sso.seerr.apiKey` | `overseerrToken` |
+| `sso.seerr.fallbackPassword` | `overseerrFallbackPassword` |
+| `homepage.plex.token` | `plexToken` |
+| `homepage.plex.machineId` | `plexID` |
+| `homepage.unifi.password` | `unifiPassword` |
+| `homepage.qbittorrent.password` | `qBittorrentPassword` |
+| `compat.organizrHash` | `organizrHash` (signs and verifies Organizr-compatible session tokens) |
+| `compat.apiKey` | `organizrAPI` (the global API key scripts and the gate may send) |
+| `users.<id>.totpSecret`, `users.<id>.plexToken` | `users.auth_service`, `users.plex_token` |
+| `unmapped.<key>` | any other secret-looking key (name contains password, token, secret, apikey, api_key, webhook or cookie, has the word key, hash, passwd or pwd, or ends with `API`), and any array with such a key anywhere inside it (stored whole, as JSON). Removed again when the key is empty or gone from `config.php` (unless secrets are skipped) |
+
+## Unmapped bag
+
+Every other config key (Later features, `configVersion`, `dbLocation`, other widgets' `homepageOrder*`, ...) is kept
+verbatim in the settings section `unmapped`, nested arrays as JSON objects, so nothing is lost and later features
+can pick their keys up. Secrets never go there; they're stored as `unmapped.<key>` secrets instead, or dropped with
+a warning when secrets are skipped.
