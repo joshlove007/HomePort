@@ -75,7 +75,8 @@
   align-items: center;
 }
 
-.hp-plex-stream-meta > span:empty {
+/* Empty text spans go; the state span is empty by design (its icon is ::before). */
+.hp-plex-stream-meta > span:empty:not(.hp-plex-state) {
   display: none;
 }
 

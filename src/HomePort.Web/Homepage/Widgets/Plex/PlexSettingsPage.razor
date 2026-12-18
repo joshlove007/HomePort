@@ -215,7 +215,7 @@ else
                        ToStringFunc="@(id => _sections.FirstOrDefault(s => s.Id == id)?.Title ?? id)">
                 @foreach (var section in _sections)
                 {
-                    <MudSelectItem T="string" Value="section.Id">@section.Title (@section.Type)</MudSelectItem>
+                    <MudSelectItem T="string" Value="@section.Id">@section.Title (@section.Type)</MudSelectItem>
                 }
             </MudSelect>
         }

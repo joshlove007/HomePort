@@ -435,7 +435,49 @@ public sealed class PlexWidgetTests : IDisposable
     }
 
     private string CacheFile(string img) =>
-        HomepageImages.CachePath(_app.Factory.Services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>(), "plex", new HomepageImageRequest(img, 300, 600, null));
+        HomepageImages.CachePath(_app.Factory.Services.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>(), "plex", new HomepageImageRequest(img, 300, 600, null),
+            $"http://plex.test:32400/\n{FakePlex.MachineId}");
+
+    [Fact]
+    public async Task Artwork_cached_from_another_server_is_never_served()
+    {
+        await _app.SetUpAsync();
+        using var user = await _app.ClientAsync("plex-art-server", GroupLevels.User);
+        const string img = "/library/metadata/42/thumb/9";
+
+        await ImageAsync(user, img);
+        await ImageAsync(user, img);
+        Assert.Equal(1, _app.Fake.CountPath("/photo/:/transcode"));
+        Assert.True(File.Exists(CacheFile(img)));
+
+        await _app.SetUpAsync(settings => settings.Url = "http://other-plex.test:32400");
+        Assert.Equal(FakePlex.Jpeg, await ImageAsync(user, img));
+        Assert.Equal(2, _app.Fake.CountPath("/photo/:/transcode"));
+
+        await using (var scope = _app.Factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(PlexSettings.MachineIdSecret, "another-machine", Cancel);
+        }
+
+        Assert.Equal(FakePlex.Jpeg, await ImageAsync(user, img));
+        Assert.Equal(3, _app.Fake.CountPath("/photo/:/transcode"));
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"MediaContainer\": []}")]
+    [InlineData("[]")]
+    public async Task An_answer_without_a_media_container_is_unreadable_not_empty(string body)
+    {
+        await _app.SetUpAsync();
+        using var user = await _app.ClientAsync("plex-no-container", GroupLevels.User);
+        _app.Fake.RawBody = body;
+
+        Assert.Equal(HttpStatusCode.BadGateway, (await GetAsync(user, "/homepage/data/plex")).Status);
+        Assert.Equal(HttpStatusCode.BadGateway, (await GetAsync(user, PlexEndpoints.RecentPath)).Status);
+        (await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/streams")).AssertError(HttpStatusCode.UnprocessableEntity, "Plex connection error");
+        (await CompatCalls.PostAsync(user, "/api/v2/homepage/plex/metadata", new { key = "42" })).AssertError(HttpStatusCode.UnprocessableEntity, "Plex connection error");
+    }
 
     [Fact]
     public async Task Playlist_artwork_needs_the_playlists_block()

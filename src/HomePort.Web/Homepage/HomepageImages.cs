@@ -69,9 +69,9 @@ internal static partial class HomepageImages
         }
 
         var request = new HomepageImageRequest(query["img"].ToString(), Snap(height), Snap(width), imageType);
-        var path = CachePath(options, widget.Type, request);
-        var now = time.GetUtcNow().UtcDateTime;
         var component = widget.Create();
+        var path = CachePath(options, widget.Type, request, await component.ImageCacheScopeAsync(context!));
+        var now = time.GetUtcNow().UtcDateTime;
         if (IsFromAnotherSite(http))
         {
             // <img> tags can't send a custom header, so this route can't require one like the data route. Instead a
@@ -159,12 +159,18 @@ internal static partial class HomepageImages
 
     /// <summary>
     /// The cache file for a request. The name is a hash of what was asked for (not the client's <c>key</c>), so one
-    /// caller can't replace the artwork another sees, and no request text ever becomes part of a path.
+    /// caller can't replace the artwork another sees, and no request text ever becomes part of a path. A widget's
+    /// <paramref name="scope"/> (see <see cref="HomepageWidgetComponent.ImageCacheScopeAsync"/>) is part of the hash.
     /// </summary>
-    internal static string CachePath(HomePortOptions options, string source, HomepageImageRequest request)
+    internal static string CachePath(HomePortOptions options, string source, HomepageImageRequest request, string? scope = null)
     {
         var identity = string.Join('\n', source, request.Image, request.Height.ToString(CultureInfo.InvariantCulture),
             request.Width.ToString(CultureInfo.InvariantCulture), request.ImageType ?? string.Empty);
+        if (!string.IsNullOrEmpty(scope))
+        {
+            identity += "\n" + scope;
+        }
+
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
         return Path.Combine(CacheFolder(options), $"{source}-{hash}.jpg");
     }

@@ -29,6 +29,9 @@ internal sealed class FakePlex : HttpMessageHandler
     /// <summary>When true, every answer sends its headers and then never sends the body.</summary>
     public bool Stall { get; set; }
 
+    /// <summary>When set, every 200 answer except artwork has this body instead of the content below.</summary>
+    public string? RawBody { get; set; }
+
     /// <summary>When true, every request fails as if the server were down.</summary>
     public bool Unreachable { get; set; }
 
@@ -62,6 +65,11 @@ internal sealed class FakePlex : HttpMessageHandler
         if (token != Token)
         {
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized));
+        }
+
+        if (RawBody is not null && uri.AbsolutePath != "/photo/:/transcode")
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(RawBody, Encoding.UTF8, "application/json") });
         }
 
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();

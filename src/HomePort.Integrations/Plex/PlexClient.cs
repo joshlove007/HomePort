@@ -115,7 +115,8 @@ public sealed partial class PlexClient(HttpClient http)
         {
             var bytes = await ReadBoundedAsync(content, IntegrationHttp.MaxResponseBytes, cancel) ?? throw Unreadable();
             using var document = JsonDocument.Parse(bytes);
-            return read(PlexJson.Object(document.RootElement, "MediaContainer") ?? default);
+            // Every Plex answer is a MediaContainer object; anything else isn't "no data", it's not Plex.
+            return read(PlexJson.Object(document.RootElement, "MediaContainer") ?? throw Unreadable());
         }, cancellationToken);
 
     /// <summary>

@@ -43,6 +43,13 @@ public abstract class HomepageWidgetComponent : ComponentBase
     /// </summary>
     public virtual Task<bool> CanServeCachedImageAsync(HomepageImageRequest request, HomepageWidgetContext context) => Task.FromResult(true);
 
+    /// <summary>
+    /// Which app an image request is for, as far as the image cache goes: the same <c>img</c> from another server is
+    /// another image (Plex paths like <c>/library/metadata/1/thumb</c> repeat across servers). Part of the cache file's
+    /// name, so changing the app's URL or identity never serves the old app's artwork. Null when <c>img</c> alone says.
+    /// </summary>
+    public virtual Task<string?> ImageCacheScopeAsync(HomepageWidgetContext context) => Task.FromResult<string?>(null);
+
     /// <summary>True when this widget overrides <see cref="CanServeCachedImageAsync"/>.</summary>
     internal bool ChecksCachedImages =>
         GetType().GetMethod(nameof(CanServeCachedImageAsync), [typeof(HomepageImageRequest), typeof(HomepageWidgetContext)])?.DeclaringType != typeof(HomepageWidgetComponent);

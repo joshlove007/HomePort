@@ -50,6 +50,14 @@ public sealed partial class PlexWidget
     public override async Task<bool> CanServeCachedImageAsync(HomepageImageRequest request, HomepageWidgetContext context) =>
         await OpenAllowedAsync(request, context) is not null;
 
+    /// <summary>The server (normalized URL and machine id): artwork cached from a previous server is never served for this one.</summary>
+    public override async Task<string?> ImageCacheScopeAsync(HomepageWidgetContext context)
+    {
+        var settings = await context.GetSettingsAsync<PlexSettings>();
+        var machineId = await context.Services.GetRequiredService<SecretStore>().GetAsync(PlexSettings.MachineIdSecret, context.Aborted);
+        return $"{IntegrationServer.Create(settings.Url)?.BaseUri}\n{machineId}";
+    }
+
     /// <summary>The server, when the caller may have this image; null when they may not.</summary>
     private static async Task<PlexSource?> OpenAllowedAsync(HomepageImageRequest request, HomepageWidgetContext context)
     {
