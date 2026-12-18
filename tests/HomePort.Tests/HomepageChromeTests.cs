@@ -102,7 +102,7 @@ public sealed class HomepageChromeTests
         var script = File.ReadAllText(Path.Combine(WebRoot(), "js", "homepage.js"));
         var chrome = script[script.IndexOf("// --- Card chrome", StringComparison.Ordinal)..];
 
-        Assert.DoesNotMatch(@"data\??\.error|\.message\b|response\.text\(|statusText", chrome);
+        Assert.DoesNotMatch(@"data\??\.(error|problem)\b|\.message\b|response\.text\(|statusText", chrome);
         Assert.Contains("problem-text", chrome, StringComparison.Ordinal);
         Assert.Contains("text.textContent = problem.text", chrome, StringComparison.Ordinal);
     }

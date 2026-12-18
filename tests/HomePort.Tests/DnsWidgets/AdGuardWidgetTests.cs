@@ -4,6 +4,7 @@ using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.AdGuard;
 using HomePort.Web.Auth;
+using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.AdGuard;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -227,6 +228,7 @@ public sealed class AdGuardWidgetTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Contains("refused the user name and password", JsonElement.Parse(body).GetProperty("problem").GetString(), StringComparison.Ordinal);
+        Assert.Equal(HomepageCardFailure.Credentials, JsonElement.Parse(body).GetProperty("failure").GetString());
         Assert.Single(_adguard.Requests);
     }
 

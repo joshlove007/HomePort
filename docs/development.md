@@ -424,6 +424,10 @@ How it fits together:
   "Good morning/afternoon/evening, <name>" with today's date from the browser's clock. The grid is columns of at least
   320px, 16px apart, at most 1600px wide; a card body taller than 36rem scrolls. A card with its own `data-hp-src`
   regions inside (Plex, Emby, Jellyfin) shows its body from the start instead of the skeleton, so they load on their own.
+  The card's status, "Updated" time and panel come from every region that carries data: its own answer (unless it's
+  an empty `{}` framing regions, as Emby's and Jellyfin's) and each region inside. All fine is green; all failed shows
+  the panel; some failed is amber "Part of this couldn't refresh", the failed regions saying so in their own line. A
+  200 answer whose body can't be read (or times out while it's read) is a failure too, not empty data.
 - **Data.** `homepage.js` fetches `GET /homepage/data/<type>` when the card is shown and then every refresh interval
   while it's visible. The route runs the same gate (401 guest, 403 signed in but not allowed, 409 off, 422 not set
   up) and returns `LoadAsync`'s result as JSON. It also needs the `X-HomePort-Homepage: 1` header, which homepage.js
@@ -433,6 +437,11 @@ How it fits together:
   envelope, 500 `"Homepage item request failed"`) with only the exception's type logged, never its text. Data is loaded on the server, so API keys never reach the browser:
   never put a secret in it. Anything LoadAsync throws (an app that can't be reached, a response it can't parse)
   gives 502 and the card shows its problem panel; only the exception's type is logged, never its text.
+  When the app answered but the card has nothing to show, return 200 with a `failure` field (`HomepageCardFailure`):
+  `credentials` (the app refused the saved key or password) and `settings` (the settings can't work as they are) are
+  red and not retried, `unavailable` (try again later) is amber and retried. homepage.js words the panel itself; keep a
+  `problem` line for the widget's own markup if you like. A card that shows some data with a note (one of two servers
+  down) has no `failure`.
 - **Markup.** Mark elements with `data-hp-*` and `homepage.js` fills them in from the JSON (text and checked attribute
   values only, never HTML): `data-hp-text="path"`, `data-hp-datetime`, `data-hp-attr="href:url; title:name"`
   (http(s) URLs only, no `on*` or `style`), `data-hp-show`/`data-hp-hide` (truthiness, an empty list is false),

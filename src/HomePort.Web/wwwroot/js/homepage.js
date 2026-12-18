@@ -14,8 +14,8 @@
 //
 // Cards (.hp-widget, drawn by HomepageView) also get the shared chrome: the status dot, "Updated 2m ago", the refresh
 // button, the skeleton until the first load and a problem panel with Retry. The panel says what went wrong in plain
-// words chosen here from the status code; it never shows text from the response, so nothing an app said (or a URL
-// with a token in it) can end up on the page. The page header's greeting uses the browser's own clock.
+// words chosen here from the status code, or from a 200 answer's `failure` field (HomepageCardFailure.cs); it never
+// shows text from the response, so nothing an app said (or a URL with a token in it) can end up on the page. The page header's greeting uses the browser's own clock.
 (() => {
   'use strict';
 
@@ -173,6 +173,18 @@
     }
   }
 
+  // A 200 answer whose "failure" field says the card has nothing to show (HomepageCardFailure.cs).
+  class CardFailure extends Error {
+    constructor(kind) {
+      super(`Card failure ${kind}`);
+      this.kind = kind;
+    }
+  }
+
+  // A 200 answer whose body couldn't be read as JSON.
+  class UnreadableError extends Error {
+  }
+
   const isCard = region => region.classList.contains('hp-widget');
 
   // A chrome element of this card, not one inside a nested card.
@@ -184,9 +196,11 @@
   };
 
   // Plain words for what went wrong. "warn" is temporary (the app is down, the network blipped): amber, and the card
-  // keeps trying. "error" needs someone to act (switched off, not set up, no access): red, and it stops retrying.
+  // keeps trying. "error" needs someone to act (switched off, not set up, no access, a refused password): red, and it
+  // stops retrying.
   const cause = (status, title) => {
     switch (true) {
+      case status === -2: return { severity: 'warn', text: `HomePort got an answer about ${title} it couldn't read.` };
       case status === -1: return { severity: 'warn', text: `${title} is taking too long to answer. It may be busy.` };
       case status === 0: return { severity: 'warn', text: "Can't reach HomePort right now. Check your connection, then try again." };
       case status === 401: return { severity: 'error', text: 'Your session has ended. Sign in again to see this.' };
@@ -199,12 +213,25 @@
     }
   };
 
-  const setStatus = (card, status) => {
+  const failureCause = (kind, title) => {
+    switch (kind) {
+      case 'credentials': return { severity: 'error', text: `${title} didn't accept the sign-in details saved in HomePort.` };
+      case 'settings': return { severity: 'error', text: `${title}'s settings in HomePort need a look.` };
+      case 'unavailable': return { severity: 'warn', text: `${title} isn't ready to answer right now.` };
+      default: return { severity: 'warn', text: `${title} couldn't load.` };
+    }
+  };
+
+  const problemOf = (error, title) =>
+    error instanceof CardFailure ? failureCause(error.kind, title)
+    : cause(error instanceof LoadError ? error.status : error instanceof UnreadableError ? -2 : error?.name === 'AbortError' ? -1 : 0, title);
+
+  const setStatus = (card, status, label = statusLabels[status]) => {
     const dot = part(card, 'status');
     if (dot) {
       dot.dataset.status = status;
-      dot.setAttribute('aria-label', statusLabels[status]);
-      dot.title = statusLabels[status];
+      dot.setAttribute('aria-label', label);
+      dot.title = label;
     }
   };
 
@@ -272,25 +299,55 @@
     }
   };
 
-  const loaded = card => {
-    const first = !card.hasAttribute('data-hp-loaded');
-    card.setAttribute('data-hp-loaded', '');
-    card.dataset.hpState = 'ready';
-    card.dataset.hpUpdatedAt = String(Date.now());
-    setStatus(card, 'ok');
-    showUpdated(card);
-    showProblem(card, null);
-    syncTitle(card);
-    if (first) {
-      // Regions inside the card were hidden behind the skeleton until now.
-      loadStale();
-    }
-  };
+  const isEmpty = data => data === null || data === undefined ||
+    (typeof data === 'object' && !Array.isArray(data) && Object.keys(data).length === 0);
 
-  const failed = (card, problem) => {
-    card.dataset.hpState = 'error';
-    setStatus(card, problem.severity);
-    showProblem(card, problem);
+  // The card's status, "Updated" time and problem panel come from the regions that carry its data: the card's own
+  // answer, and each refreshing region inside it. A card whose own answer is empty only frames its regions (Emby,
+  // Jellyfin), so that answer counts only when it fails. Results are kept per region, so one region's success never
+  // hides another's failure.
+  const cardRegions = card => regions.filter(region => region === card || (card.contains(region) && region.closest('.hp-widget') === card));
+
+  const refreshCard = card => {
+    const results = cardRegions(card).map(region => state.get(region).result).filter(Boolean);
+    if (results.length === 0) {
+      // Only an empty frame so far: still waiting for the regions that carry the data.
+      card.dataset.hpState = 'loading';
+      setStatus(card, 'loading');
+      showProblem(card, null);
+      return;
+    }
+
+    const good = results.filter(result => result.ok);
+    const bad = results.filter(result => !result.ok);
+    const blocking = bad.find(result => result.problem.severity === 'error');
+    if (good.length > 0) {
+      const first = !card.hasAttribute('data-hp-loaded');
+      card.setAttribute('data-hp-loaded', '');
+      card.dataset.hpUpdatedAt = String(Math.max(...good.map(result => result.at)));
+      showUpdated(card);
+      syncTitle(card);
+      if (first) {
+        // Regions inside the card were hidden behind the skeleton until now.
+        loadStale();
+      }
+    }
+
+    if (bad.length === 0) {
+      card.dataset.hpState = 'ready';
+      setStatus(card, 'ok');
+      showProblem(card, null);
+    } else if (good.length === 0) {
+      card.dataset.hpState = 'error';
+      setStatus(card, blocking ? 'error' : 'warn');
+      showProblem(card, (blocking ?? bad[0]).problem);
+    } else {
+      // Some of it worked: the regions that failed say so in their own line, the card's own failure in its panel.
+      const own = state.get(card).result;
+      card.dataset.hpState = 'partial';
+      setStatus(card, blocking ? 'error' : 'warn', 'Part of this couldn\'t refresh');
+      showProblem(card, own && !own.ok ? own.problem : null);
+    }
   };
 
   // --- Loading and refreshing ---------------------------------------------------------------------------------
@@ -299,7 +356,7 @@
   // whatever its interval (even "load once"): after 5 s, then twice as long each time up to 5 minutes, back to its
   // own interval once it works. A card with a problem someone has to fix waits for Retry.
   const maximumRetryDelay = 300000;
-  const state = new Map(regions.map(region => [region, { timer: 0, busy: false, stale: false, blocked: false, failures: 0 }]));
+  const state = new Map(regions.map(region => [region, { timer: 0, busy: false, stale: false, blocked: false, failures: 0, result: null }]));
   const visible = region => !document.hidden && region.getClientRects().length > 0;
 
   const schedule = region => {
@@ -338,35 +395,47 @@
         headers: { Accept: 'application/json', 'X-HomePort-Homepage': '1' },
         signal: controller.signal,
       });
-      const data = await response.json().catch(() => null);
       if (!response.ok) {
+        // Its text is never shown, so it isn't read.
+        response.body?.cancel().catch(() => {});
         throw new LoadError(response.status);
+      }
+
+      // Reading the body can still time out (AbortError) or fail; both reach the catch below as failures.
+      const data = await response.json().catch(error => {
+        throw error?.name === 'AbortError' ? error : new UnreadableError();
+      });
+      if (data && typeof data === 'object' && typeof data.failure === 'string' && data.failure !== '') {
+        throw new CardFailure(data.failure);
       }
 
       entry.blocked = false;
       entry.failures = 0;
+      // An empty answer from a card that only frames its regions carries no data, so it doesn't count either way.
+      entry.result = card && region.hasAttribute('data-hp-regions') && isEmpty(data) ? null : { ok: true, at: Date.now() };
       bind(region, data);
-      if (card) {
-        loaded(region);
-      } else {
+      if (!card) {
         showError(region, null);
       }
 
       region.dispatchEvent(new CustomEvent('hp:data', { bubbles: true, detail: data }));
     } catch (error) {
-      const status = error instanceof LoadError ? error.status : error?.name === 'AbortError' ? -1 : 0;
-      const problem = cause(status, titleOf(region));
+      const problem = problemOf(error, titleOf(region));
       entry.blocked = problem.severity === 'error';
       entry.failures = entry.blocked ? 0 : Math.min(entry.failures + 1, 32);
-      if (card) {
-        failed(region, problem);
-      } else {
+      entry.result = { ok: false, problem };
+      if (!card) {
         showError(region, problem.text);
       }
     } finally {
       clearTimeout(timeout);
       region.removeAttribute('aria-busy');
       entry.busy = false;
+      const owner = region.closest('.hp-widget[data-hp-src]');
+      if (owner && state.has(owner)) {
+        refreshCard(owner);
+      }
+
       schedule(region);
     }
   };

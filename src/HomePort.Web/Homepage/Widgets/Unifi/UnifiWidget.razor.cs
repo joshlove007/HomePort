@@ -18,7 +18,7 @@ public sealed partial class UnifiWidget
         var (settings, password) = await UnifiConnect.LoadSavedAsync(context);
         if (UnifiConnect.MissingSetting(settings, password) is not null)
         {
-            return View(problem: "UniFi isn't set up.");
+            return View(problem: "UniFi isn't set up.", failure: HomepageCardFailure.Settings);
         }
 
         var result = await UnifiConnect.HealthAsync(context.Services, settings, password!, fresh: false, context.Aborted);
@@ -29,7 +29,12 @@ public sealed partial class UnifiWidget
 
         if (result.Outcome != UnifiOutcome.Ok)
         {
-            return View(problem: UnifiConnect.Describe(result.Outcome));
+            return View(problem: UnifiConnect.Describe(result.Outcome), failure: result.Outcome switch
+            {
+                UnifiOutcome.CredentialsRejected => HomepageCardFailure.Credentials,
+                UnifiOutcome.BadUrl => HomepageCardFailure.Settings,
+                _ => HomepageCardFailure.Unavailable,
+            });
         }
 
         var subsystems = UnifiCard.Subsystems(result.Body);
@@ -50,8 +55,9 @@ public sealed partial class UnifiWidget
 
     public override void MapCompat(RouteGroupBuilder api) => api.MapUnifiCompat();
 
-    private static object View(string? site = null, IReadOnlyList<UnifiSubsystem>? subsystems = null, string? problem = null) => new
+    private static object View(string? site = null, IReadOnlyList<UnifiSubsystem>? subsystems = null, string? problem = null, string? failure = null) => new
     {
+        failure,
         site,
         subsystems = subsystems ?? [],
         empty = problem is null && subsystems is { Count: 0 },
