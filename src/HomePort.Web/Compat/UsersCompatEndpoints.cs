@@ -121,7 +121,7 @@ internal static class UsersCompatEndpoints
 
             if (changed.Contains("password"))
             {
-                await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, cancellationToken);
+                await UserRules.RevokeSessionsAfterPasswordChangeAsync(db, caller, user.Id, time.GetUtcNow().UtcDateTime, cancellationToken);
             }
 
             AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));

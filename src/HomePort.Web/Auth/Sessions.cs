@@ -84,9 +84,15 @@ internal static class Sessions
         }
 
         context.ReplacePrincipal(CreatePrincipal(active.UserId, active.Username, active.GroupId, sessionId!));
+        await TouchAsync(db, sessionId!, active, now, context.HttpContext.RequestAborted);
+    }
+
+    /// <summary>Records that the session was just used, at most once a minute so most requests don't write.</summary>
+    internal static async Task TouchAsync(HomePortDb db, string sessionId, ActiveSession active, DateTime now, CancellationToken cancellationToken)
+    {
         if (now - active.LastSeen >= LastSeenPrecision)
         {
-            await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeen, now), context.HttpContext.RequestAborted);
+            await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeen, now), cancellationToken);
         }
     }
 

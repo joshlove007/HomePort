@@ -64,7 +64,7 @@ public sealed class AdminRulesTests
         Assert.Null(await AdminPage.ResolveCallerAsync(db, caller, session.Expires.AddSeconds(1), ct));
         Assert.Null(await AdminPage.ResolveCallerAsync(db, caller with { SessionId = null }, now, ct));
 
-        await UserRules.RevokeSessionsAsync(db, admin.Id, ct);
+        await UserRules.RevokeSessionsAsync(db, admin.Id, DateTime.UtcNow, ct);
         Assert.Null(await AdminPage.ResolveCallerAsync(db, caller, now, ct));
     }
 
@@ -105,7 +105,7 @@ public sealed class AdminRulesTests
             Assert.NotNull(reference);
         }
 
-        await UserRules.RevokeSessionsAsync(db, admin.Id, ct);
+        await UserRules.RevokeSessionsAsync(db, admin.Id, DateTime.UtcNow, ct);
         using (var upload = new MemoryStream(png))
         {
             var (reference, error) = await AdminPage.UploadIconAsync(db, caller, DateTime.UtcNow, options, upload, ct);

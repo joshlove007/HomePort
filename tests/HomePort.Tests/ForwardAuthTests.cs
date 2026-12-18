@@ -632,15 +632,16 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         var signedOut = await AddUserAsync("signedout", GroupLevels.User);
         var locked = await AddUserAsync("locked", GroupLevels.User);
         var demoted = await AddUserAsync("demoted", GroupLevels.User);
+        var ended = await AddUserAsync("ended", GroupLevels.User);
         var cookies = new Dictionary<int, string>();
-        foreach (var user in new[] { revoked, signedOut, locked, demoted })
+        foreach (var user in new[] { revoked, signedOut, locked, demoted, ended })
         {
             cookies[user.Id] = await SessionCookieAsync(user);
             using var warm = await SendAsync("/auth/check?group=4", cookies[user.Id]);
             Assert.Equal(HttpStatusCode.OK, warm.StatusCode);
         }
 
-        await WithScopeAsync(s => HomePort.Web.Users.UserRules.RevokeSessionsAsync(s.GetRequiredService<HomePortDb>(), revoked.Id, Cancel));
+        await WithScopeAsync(s => HomePort.Web.Users.UserRules.RevokeSessionsAsync(s.GetRequiredService<HomePortDb>(), revoked.Id, fixture.Clock.GetUtcNow().UtcDateTime, Cancel));
         using var afterRevoke = await SendAsync("/auth/check?group=4", cookies[revoked.Id]);
         (await SendAsync("/test/signout", cookies[signedOut.Id])).Dispose();
         using var afterSignOut = await SendAsync("/auth/check?group=4", cookies[signedOut.Id]);
@@ -658,11 +659,20 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
             await db.SaveChangesAsync(Cancel);
         });
         using var afterDemotion = await SendAsync("/auth/check?group=4", cookies[demoted.Id]);
+        // The session console ends one session by its handle.
+        await WithScopeAsync(async s =>
+        {
+            var db = s.GetRequiredService<HomePortDb>();
+            var sessionId = await db.Sessions.Where(x => x.UserId == ended.Id).Select(x => x.Id).SingleAsync(Cancel);
+            return await AdminWrite.RunAsync(db, async () => await HomePort.Web.Users.SessionConsole.RevokeAsync(db, ended.Id, HomePort.Web.Users.SessionConsole.Handle(sessionId), Cancel) is null ? AdminError.NotAuthorized : null, Cancel);
+        });
+        using var afterSessionEnded = await SendAsync("/auth/check?group=4", cookies[ended.Id]);
 
         Assert.Equal(HttpStatusCode.Unauthorized, afterRevoke.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, afterSignOut.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, afterLock.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, afterDemotion.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, afterSessionEnded.StatusCode);
     }
 
     [Fact]

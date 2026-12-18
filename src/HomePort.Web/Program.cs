@@ -10,7 +10,9 @@ using HomePort.Web.Hosting;
 using HomePort.Web.Import;
 using HomePort.Web.Plugins.Speedtest;
 using HomePort.Web.Sso;
+using HomePort.Web.Sso.Plex;
 using HomePort.Web.Tabs;
+using HomePort.Web.Users;
 
 // The runtime image has no shell or curl, so Docker's HEALTHCHECK runs the app itself in probe mode.
 if (args is ["--healthcheck", ..])
@@ -37,7 +39,9 @@ builder.AddHomePortAuth(options);
 builder.AddHomePortSignin();
 builder.AddHomePortOidc();
 builder.AddHomePortForwardAuth();
+builder.AddHomePortSessionConsole();
 builder.AddHomePortSso();
+builder.AddHomePortPlexSso();
 builder.AddHomePortUi();
 builder.AddHomepage(options);
 
@@ -49,12 +53,14 @@ app.UseHomePortHosting(options);
 app.UseForwardAuth();
 app.UseAuthentication();
 app.UseHomePortSso();
+app.UsePlexSso();
 app.UseAuthorization();
 app.UseAntiforgery();
 
 app.MapHealthChecks("/healthz");
 app.MapCompatEndpoints();
 app.MapOidcEndpoints();
+app.MapPlexSsoEndpoints();
 app.MapSignOutEndpoints();
 app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();

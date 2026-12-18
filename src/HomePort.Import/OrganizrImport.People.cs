@@ -388,12 +388,14 @@ public sealed partial class OrganizrImport
 
     /// <summary>
     /// Sessions an earlier import carried over for the users of this run that this run doesn't carry over (gone,
-    /// expired or no longer opted into in Organizr's data) are removed. HomePort's own sessions are never touched.
+    /// expired or no longer opted into in Organizr's data) are removed. HomePort's own sessions are never touched, and
+    /// neither are revoked imported ones: their row is what keeps the token signed out if a later import carries it over
+    /// again (an import never un-revokes a session).
     /// </summary>
     private async Task RemoveStaleImportedSessionsAsync(Run run, HashSet<string> carried, CancellationToken cancellationToken)
     {
         var stale = (await db.Sessions
-                .Where(s => s.Id.StartsWith(ImportedSessionPrefix) && run.ImportedUserIds.Contains(s.UserId))
+                .Where(s => s.Id.StartsWith(ImportedSessionPrefix) && !s.Revoked && run.ImportedUserIds.Contains(s.UserId))
                 .Select(s => s.Id)
                 .ToListAsync(cancellationToken))
             .Where(id => !carried.Contains(id))
