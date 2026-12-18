@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
 using HomePort.Web.Components.Admin;
 using Microsoft.EntityFrameworkCore;
@@ -46,10 +47,22 @@ internal static class PasswordChange
     public const string AuditAction = "user.password_change";
     public const string FailedAuditAction = "user.password_change.failed";
 
-    public static PasswordChangeOffer Offer(User user, LdapSettings ldap) =>
-        ldap.Mode == LdapSettings.External || (user.AuthSource == DirectoryIdentity.Provider && ldap.UsedForSignIn) ? PasswordChangeOffer.Directory
+    /// <summary>
+    /// While the directory is used for sign-in, a directory account is one it created (<see cref="User.AuthSource"/>) or
+    /// one linked to it since (<paramref name="directoryLinked"/>: a directory sign-in links a local account without
+    /// changing its source, and later directory sign-ins overwrite its HomePort password).
+    /// </summary>
+    public static PasswordChangeOffer Offer(User user, LdapSettings ldap, bool directoryLinked) =>
+        ldap.Mode == LdapSettings.External || (ldap.UsedForSignIn && (user.AuthSource == DirectoryIdentity.Provider || directoryLinked)) ? PasswordChangeOffer.Directory
         : string.IsNullOrEmpty(user.PasswordHash) ? PasswordChangeOffer.NoPassword
         : PasswordChangeOffer.Available;
+
+    /// <summary><see cref="Offer(User, LdapSettings, bool)"/> with the account's directory link read from the database.</summary>
+    public static async Task<PasswordChangeOffer> OfferAsync(HomePortDb db, User user, LdapSettings ldap, CancellationToken cancellationToken) =>
+        Offer(user, ldap, await IsDirectoryLinkedAsync(db, user.Id, cancellationToken));
+
+    private static Task<bool> IsDirectoryLinkedAsync(HomePortDb db, int userId, CancellationToken cancellationToken) =>
+        db.ExternalLogins.AnyAsync(l => l.UserId == userId && l.Provider == ExternalLoginKinds.Directory, cancellationToken);
 
     /// <summary>
     /// Changes the caller's password. <paramref name="ended"/> is how many other sessions were signed out. Only the
@@ -72,7 +85,7 @@ internal static class PasswordChange
         var caller = CurrentUser.From(http);
         var user = caller.Id is { } id ? await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) : null;
         var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
-        if (user is null || caller.SessionId is null || Offer(user, ldap) != PasswordChangeOffer.Available)
+        if (user is null || caller.SessionId is null || await OfferAsync(db, user, ldap, cancellationToken) != PasswordChangeOffer.Available)
         {
             return (PasswordChangeResult.NotOffered, 0);
         }
@@ -107,6 +120,12 @@ internal static class PasswordChange
         var hash = UserRules.HashPassword(user, next!);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         // Only over the hash and stamp just checked: a reset, block or sign-out-everywhere that committed meanwhile wins.
+        // A directory sign-in that linked the account meanwhile makes it a directory account.
+        if (ldap.UsedForSignIn && await IsDirectoryLinkedAsync(db, user.Id, cancellationToken))
+        {
+            return (PasswordChangeResult.NotOffered, 0);
+        }
+
         var written = await db.Users
             .Where(u => u.Id == user.Id && u.PasswordHash == user.PasswordHash && u.SecurityStamp == user.SecurityStamp && !u.Locked && !u.Disabled)
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, hash), cancellationToken);

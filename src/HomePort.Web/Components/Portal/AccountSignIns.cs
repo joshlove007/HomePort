@@ -16,12 +16,13 @@ internal static class AccountSignIns
         var db = services.GetRequiredService<HomePortDb>();
         var links = await db.ExternalLogins.AsNoTracking().Where(l => l.UserId == user.Id).Select(l => l.Provider).ToListAsync(cancellationToken);
         var methods = new List<AccountSignIn>();
-        if (PasswordChange.Offer(user, ldap) == PasswordChangeOffer.Available)
+        var directoryLinked = links.Contains(ExternalLoginKinds.Directory);
+        if (PasswordChange.Offer(user, ldap, directoryLinked) == PasswordChangeOffer.Available)
         {
             methods.Add(new("Password", MudBlazor.Icons.Material.Outlined.Password));
         }
 
-        if (ldap.UsedForSignIn && (user.AuthSource == DirectoryIdentity.Provider || links.Contains(ExternalLoginKinds.Directory)))
+        if (ldap.UsedForSignIn && (user.AuthSource == DirectoryIdentity.Provider || directoryLinked))
         {
             methods.Add(new("Directory", MudBlazor.Icons.Material.Outlined.Domain));
         }

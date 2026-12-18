@@ -129,6 +129,27 @@ public sealed class AccountPasswordTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task A_local_account_linked_to_the_directory_is_a_directory_account()
+    {
+        await UseAsync(UsedDirectory(LdapSettings.Both), new SigninSettings());
+        // What a directory sign-in to an existing local account leaves: the link, the source unchanged.
+        var user = await _fixture.AddUserAsync("pw-linked-local", OldPassword);
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = "ldap://directory.example.test", Subject = "pw-linked-local", UserId = user.Id, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var page = await PageAsync(user);
+
+        Assert.Equal(UserRules.LocalSource, (await _fixture.ReloadAsync(user.Id)).AuthSource);
+        Assert.DoesNotContain("name=\"CurrentPassword\"", page, StringComparison.Ordinal);
+        Assert.Contains("directory (LDAP or Active Directory) password", page, StringComparison.Ordinal);
+        Assert.Equal(PasswordChangeResult.NotOffered, await ChangeDirectlyAsync(user));
+        Assert.True(LocalPasswords.Verify(await _fixture.ReloadAsync(user.Id), OldPassword, out _));
+    }
+
+    [Fact]
     public async Task Nobody_changes_a_password_while_only_the_directory_is_checked()
     {
         await UseAsync(UsedDirectory(LdapSettings.External), new SigninSettings());
@@ -138,16 +159,18 @@ public sealed class AccountPasswordTests : IClassFixture<SigninFixture>
 
         Assert.DoesNotContain("name=\"CurrentPassword\"", page, StringComparison.Ordinal);
         Assert.Contains("directory (LDAP or Active Directory) password", page, StringComparison.Ordinal);
-        await _fixture.WithScopeAsync<object?>(async services =>
-        {
-            var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services };
-            http.User = Sessions.CreatePrincipal(user.Id, user.Username, user.GroupId, "pw-external-session");
-            var (result, _) = await PasswordChange.ChangeAsync(http, OldPassword, NewPassword, NewPassword, Cancel);
-            Assert.Equal(PasswordChangeResult.NotOffered, result);
-            return null;
-        });
+        Assert.Equal(PasswordChangeResult.NotOffered, await ChangeDirectlyAsync(user));
         Assert.True(LocalPasswords.Verify(await _fixture.ReloadAsync(user.Id), OldPassword, out _));
     }
+
+    // The form isn't on the page for these accounts; this is what a crafted post would reach.
+    private Task<PasswordChangeResult> ChangeDirectlyAsync(User user) =>
+        _fixture.WithScopeAsync(async services =>
+        {
+            var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = services };
+            http.User = Sessions.CreatePrincipal(user.Id, user.Username, user.GroupId, $"{user.Username}-session");
+            return (await PasswordChange.ChangeAsync(http, OldPassword, NewPassword, NewPassword, Cancel)).Result;
+        });
 
     [Fact]
     public async Task The_form_needs_its_antiforgery_token_and_this_site_as_its_origin()

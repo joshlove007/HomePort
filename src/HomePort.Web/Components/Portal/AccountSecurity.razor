@@ -230,7 +230,7 @@
         if (_user is not null)
         {
             var ldap = await Settings.GetAsync<LdapSettings>(LdapSettings.Section, Aborted);
-            _offer = PasswordChange.Offer(_user, ldap);
+            _offer = await PasswordChange.OfferAsync(Db, _user, ldap, Aborted);
             _methods = await AccountSignIns.ListAsync(HttpContext.RequestServices, _user, ldap, Aborted);
             var signin = await PasswordSignIn.GetSettingsAsync(Aborted);
             _resetUrl = SafeLink(signin.ResetUrl);
