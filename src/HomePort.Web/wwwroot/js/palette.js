@@ -185,7 +185,8 @@
   // Ctrl+K, or Cmd+K on Apple systems. There Ctrl+K in a text field deletes to the end of the line, so it only opens
   // the switcher outside text fields.
   const isShortcut = event => {
-    if (event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') {
+    // Chrome sends keydown without a key when an autofill suggestion is picked.
+    if (event.altKey || event.shiftKey || typeof event.key !== 'string' || event.key.toLowerCase() !== 'k') {
       return false;
     }
     if (!apple) {
