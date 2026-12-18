@@ -83,7 +83,8 @@ All of these must be (a) set on the parent domain **and** the portal host, (b) d
    stays stopped. Never copy the main file and its `-wal` separately from a running install (a
    checkpoint between the copies gives an inconsistent snapshot). Open the snapshot read-only.
 3. Import `groups` (keep `group_id`), `users` (keep `id`, bcrypt hash, `group_id`, flags), `categories`
-   (keep `category_id`), `tabs` (keep ids/order/ranges/types), unexpired `tokens`, `BOOKMARK-*`.
+   (keep `category_id`), `tabs` (keep ids/order/ranges/types), `BOOKMARK-*`, and unexpired `tokens`
+   **only if the admin opts in** (auth-and-sso.md §9 item 8).
 4. Decrypt every `enc` secret (data-model.md §3); take `clear` secrets as they are (they are plaintext,
    do not try to decrypt them). Store both classes in HomePort's secret store; report decryption
    failures of `enc` values (likely plaintext that was never encrypted).
@@ -97,8 +98,8 @@ All of these must be (a) set on the parent domain **and** the portal host, (b) d
    (Plex/Jellyfin/Seerr), homepage MVP items + `homepageOrder*`, plugins `BOOKMARK-*`, `SPEEDTEST-*`,
    `rememberMe*`, `sandbox`, `iframeAllow`, `unsortedTabs`, `title`. Preserve all other keys verbatim in
    an "unmapped" bag.
-8. Keep `organizrHash` for verifying imported sessions; keep `organizrAPI` (scripts and the gate may use
-   it); keep `uuid` (cookie name).
+8. Keep `organizrHash` (protected like any secret) for verifying opted-in imported sessions; keep
+   `organizrAPI` (scripts and the gate may use it); keep `uuid` (cookie name).
 9. Normalise booleans/integers stored as strings.
 10. Validate after import: every user's `group_id` exists; every tab's `category_id` exists (else
     Unsorted); exactly one default group and category.

@@ -452,6 +452,16 @@ where listed in settings.md.
 4. Server-side login rate limiting in addition to the client counter.
 5. Require homepage-item permission on the image proxy.
 6. Reject empty `group_id` and non-admin promotion to Admin.
-7. Prefer `(provider, sub)` linking for OIDC.
+7. **OIDC account linking.** Record `(provider, issuer, sub)` (for Entra: tenant id + `oid`) on first
+   link and match only on that afterwards. Linking an existing account by username or email happens
+   only on the *first* SSO sign-in for that account, only when the email/username comes from the
+   configured tenant or issuer, and **never automatically for admin accounts (group <= 1)**: an admin
+   links SSO from their profile after signing in another way, or another admin approves it. A
+   username or email change at the IdP must never move a link to a different HomePort user.
+8. **Imported sessions are not trusted by default.** The importer does not carry over Organizr's
+   `tokens` unless the admin explicitly opts in (and the import report recommends against it when the
+   old host may have been compromised). Opted-in sessions keep their original expiry, are never
+   extended, and are revoked if the user's group changes.
+9. OIDC sign-ins honour the locked flag and disabled accounts like every other sign-in.
 Each divergence must be listed in HomePort's compatibility notes and covered by a parity test that
 expects the *documented* difference.
