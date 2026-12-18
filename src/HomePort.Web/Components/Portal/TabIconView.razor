@@ -1,14 +1,35 @@
-@* A tab or category icon. Images that fail to load are swapped for the generic icon by portal.js. *@
-@if (Icon.Text is { } letters)
+@* A tab, category, group or bookmark icon. Decorative by default (the name next to it labels the link); give it a
+   Label where it stands alone. Images that fail to load are swapped for the generic icon by portal.js. Icon-font
+   glyphs and their font class come from HomePort's own name lists (Icons/IconFonts.cs), and Razor encodes every value,
+   so a stored reference can't add markup or CSS. *@
+@if (Icon.Glyph is { } glyph)
 {
-    <span class="hp-icon hp-icon-text" aria-hidden="true">@letters</span>
+    <span class="@($"hp-icon hp-glyph {glyph.CssClass}{Extra}")" role="@Role" aria-label="@Label" aria-hidden="@Hidden">@glyph.Character</span>
+}
+else if (Icon.Text is { } letters)
+{
+    <span class="@($"hp-icon hp-icon-text{Extra}")" role="@Role" aria-label="@Label" aria-hidden="@Hidden">@letters</span>
 }
 else
 {
-    <img class="hp-icon" src="@Icon.Url" alt="" width="20" height="20" loading="lazy" referrerpolicy="no-referrer" data-fallback="@TabIcon.FallbackUrl" />
+    <img class="@($"hp-icon{Extra}")" src="@Icon.Url" alt="@(Label ?? string.Empty)" width="20" height="20" loading="lazy" referrerpolicy="no-referrer" data-fallback="@TabIcon.FallbackUrl" />
 }
 
 @code {
     [Parameter, EditorRequired]
     public TabIcon Icon { get; set; } = TabIcon.Fallback;
+
+    /// <summary>The accessible name, for an icon shown without its name next to it. Null hides the icon from screen readers.</summary>
+    [Parameter]
+    public string? Label { get; set; }
+
+    /// <summary>Extra CSS classes, for example <c>hp-icon-preview</c>.</summary>
+    [Parameter]
+    public string? Class { get; set; }
+
+    private string Extra => string.IsNullOrWhiteSpace(Class) ? string.Empty : " " + Class.Trim();
+
+    private string? Role => Label is null ? null : "img";
+
+    private string? Hidden => Label is null ? "true" : null;
 }

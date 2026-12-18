@@ -78,11 +78,13 @@ internal static class ArrCards
         var done = item.Size > 0 ? (item.Size - Math.Min(item.SizeLeft, item.Size)) / (double)item.Size : 0;
         var percent = Math.Clamp(Math.Floor(done * 1000) / 10, 0, 100);
         var kind = Kind(item);
+        var state = StateLabel(item);
         return new
         {
             name = item.Title,
             detail = item.Subtitle,
-            state = StateLabel(item),
+            state,
+            alert = Alert(kind, state),
             percent,
             percentText = percent.ToString("0.#", CultureInfo.InvariantCulture) + "%",
             eta = kind == "downloading" ? Eta(item.TimeLeft) : null,
@@ -101,6 +103,17 @@ internal static class ArrCards
         : Is(item.Status, "paused") ? "paused"
         : Is(item.Status, "downloading") ? "downloading"
         : "other";
+
+    /// <summary>
+    /// The tracked download's warning or error in words, so the row doesn't say it by colour alone; null when there's
+    /// none or the state already says it ("Failed", "Warning").
+    /// </summary>
+    internal static string? Alert(string kind, string state) => kind switch
+    {
+        "error" when state != "Failed" => "Error",
+        "warning" when state != "Warning" => "Warning",
+        _ => null,
+    };
 
     internal static string StateLabel(ArrQueueItem item)
     {

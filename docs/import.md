@@ -125,7 +125,7 @@ Icon references (`image` columns of tabs, categories, groups, bookmarks and user
 | --- | --- |
 | `http(s)://...` | unchanged |
 | `url::<url>` | the URL |
-| `fontawesome::<name>`, `materialize::<name>` and other `<set>::<name>` | unchanged |
+| `fontawesome::<name>`, `materialize::<name>` and other `<set>::<name>` | unchanged; shown with HomePort's bundled icon fonts (see [Icon fonts](development.md#icon-fonts)), the generic icon for names they don't have |
 | `plugins/images/tabs/<x>.png` (Organizr's bundled tab icons) | `dashboard-icons::<x>` (lowercase, no extension; [homarr-labs/dashboard-icons](https://github.com/homarr-labs/dashboard-icons)) |
 | `data/userTabs/<file>` (your uploads) | copied to `<data folder>/images/tabs/<name>`, reference `images/tabs/<name>` |
 | `plugins/images/userAvatars/<file>?v=...` (synced avatars) | copied to `<data folder>/images/avatars/<name>`, reference `images/avatars/<name>`, served at `/images/avatars/<name>` to signed-in users |
@@ -446,7 +446,7 @@ The calendar window, shared by every app that feeds a calendar.
 
 | Property | Type | From | Organizr default |
 | --- | --- | --- | --- |
-| `url` | string | `sabnzbdURL` (a comma-separated list is kept as is; the widget uses the first URL and the first API key) | empty |
+| `url` | string | `sabnzbdURL` (a comma-separated list is kept as is; the widget uses the first URL and the first API key, and the settings page shows and saves only the first URL) | empty |
 | `combine` | bool | `sabnzbdCombine` | `false` |
 | `disableCertCheck` | bool | `sabnzbdDisableCertCheck` | `false` |
 | `useCustomCertificate` | bool | `sabnzbdUseCustomCertificate` | `false` |
@@ -497,7 +497,7 @@ The calendar window, shared by every app that feeds a calendar.
 
 | Property | Type | From | Organizr default |
 | --- | --- | --- | --- |
-| `url` | string | `tautulliURL` (Organizr allows a comma separated list; HomePort uses the first URL and the first key) | empty |
+| `url` | string | `tautulliURL` (Organizr allows a comma separated list; HomePort uses the first URL and the first key, and the settings page shows and saves only the first URL) | empty |
 | `disableCertCheck` | bool | `tautulliDisableCertCheck` | `false` |
 | `useCustomCertificate` | bool | `tautulliUseCustomCertificate` | `false` |
 | `refreshMs` | int | `homepageTautulliRefresh` | `60000` |

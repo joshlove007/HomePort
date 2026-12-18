@@ -17,7 +17,7 @@ public abstract class DownloaderWidget : HomepageWidgetComponent
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var (settings, queue) = await DownloaderSource.LoadSavedAsync(context.Services, Downloader, context.Aborted);
+        var (settings, queue) = await DownloaderSource.LoadSavedAsync(context, Downloader);
         return DownloaderView.Build(Downloader, queue, settings, canControl: GroupLevels.Allows(context.CallerGroupId, GroupLevels.CoAdmin));
     }
 

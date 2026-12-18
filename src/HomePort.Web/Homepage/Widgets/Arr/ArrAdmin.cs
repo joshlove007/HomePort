@@ -159,6 +159,11 @@ internal static class ArrAdmin
 
         var settings = new ArrSettings { Url = form.Url!, DisableCertCheck = form.DisableCertCheck, UseCustomCertificate = form.UseCustomCertificate };
         var result = await ArrSource.TestAsync(services, app, settings, token, cancellationToken);
+        if (result.Servers.Count == 0)
+        {
+            return (false, $"Enter the {app.Name} URL first.");
+        }
+
         var failed = result.Servers.Select((outcome, index) => (Outcome: outcome, Number: result.NumberOf(index))).FirstOrDefault(s => s.Outcome != ArrOutcome.Ok);
         if (failed.Number == 0)
         {
