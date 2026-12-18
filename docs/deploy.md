@@ -56,7 +56,7 @@ Edit `.env`:
 
 | Variable | Example | What it does |
 | --- | --- | --- |
-| `HOMEPORT_TAG` | `latest` | Image tag. |
+| `HOMEPORT_TAG` | `latest` | Image tag. For an exact build, use a digest instead, see [Pinning a version](#pinning-a-version). |
 | `HOMEPORT_PUBLIC_URL` | `https://homeport-test.josh-nas.com` while testing, `https://homepage.josh-nas.com` after the switch | Becomes `HomePort__PublicUrl`: the address people use. Sign-in redirects and the single sign-on redirect URI are built from it. Must be an absolute `http(s)` URL or HomePort won't start. |
 | `HOMEPORT_COOKIE_DOMAIN` | empty while testing, `.josh-nas.com` after the switch | Becomes `HomePort__CookieDomain`. Empty means cookies for HomePort's own host only. Set to the parent domain so apps on sibling subdomains (the nginx gate, Jellyfin and Seerr SSO) see the sign-in cookies. See [Cutover](#8-cutover). |
 | `HOMEPORT_SUBNET` | `10.250.80.0/24` | The subnet of the `homeport` Docker network, and `HomePort__TrustedProxyNetworks__0`. See [Trusted proxy network](#4-trusted-proxy-network). |
@@ -412,6 +412,13 @@ container (on a new NAS the `secrets:` entries in the compose file fail without 
 
 ## 11. Upgrades
 
+Before upgrading, note the exact image you're running now, so you can go back to it:
+
+```bash
+sudo docker image inspect --format '{{index .RepoDigests 0}}' "$(sudo docker inspect --format '{{.Image}}' homeport)"
+# joshlove007/homeport@sha256:...
+```
+
 ```bash
 cd /volume1/docker/homeport
 sudo docker compose pull
@@ -424,18 +431,29 @@ schema changes, and logs "Backed up the database to ...". Old copies aren't remo
 you no longer need.
 
 To go back to the previous version after an upgrade that changed the database: stop the container, copy the backup
-over `config/homeport.db` (remove any `homeport.db-wal` and `homeport.db-shm` next to it), set `HOMEPORT_TAG` to the
-previous tag and `sudo docker compose up -d`. An older version can't be expected to work on a newer database.
+over `config/homeport.db` (remove any `homeport.db-wal` and `homeport.db-shm` next to it), set the `image:` line in
+`docker-compose.yml` to the digest you noted (`image: joshlove007/homeport@sha256:...`) and
+`sudo docker compose up -d`. An older version can't be expected to work on a newer database.
 
 ### Pinning a version
 
-Images are published from `main` as `latest` and as `sha-<first 7 characters of the commit>`. To stay on one build,
-set `HOMEPORT_TAG` to its `sha-` tag (listed on Docker Hub), or pin the exact image by digest:
+Images are published from `main` as `latest` and as `sha-<first 7 characters of the commit>`. A `sha-` tag pins the
+**source revision**, not the exact image: the weekly CI rebuild (for base image security updates) can push a new
+image under the same tag. To pin or roll back to an exact build, use the image digest instead of a tag:
 
 ```bash
 sudo docker image inspect --format '{{index .RepoDigests 0}}' joshlove007/homeport:latest
-# joshlove007/homeport@sha256:...  -> use as the image in docker-compose.yml
+# joshlove007/homeport@sha256:...
 ```
+
+and put it in `docker-compose.yml` in place of the tag:
+
+```yaml
+    image: joshlove007/homeport@sha256:...
+```
+
+`HOMEPORT_TAG` is then unused. A digest never changes, so a pinned install gets no security updates until you
+change it; go back to `joshlove007/homeport:${HOMEPORT_TAG:-latest}` to follow `latest` again.
 
 There are no version-number tags yet. `latest` is rebuilt every week for base image security updates, so pull
 regularly.
