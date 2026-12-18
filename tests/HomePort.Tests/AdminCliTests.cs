@@ -204,8 +204,10 @@ public sealed class AdminCliTests : IDisposable
     [InlineData("Jo Ann", "'Jo Ann'")]
     [InlineData("o'brien", @"'o'\''brien'")]
     [InlineData("$(reboot)", "'$(reboot)'")]
-    [InlineData("ro\u001b[2Jot", "'ro?[2Jot'")]
-    public void Printed_commands_quote_user_names_for_the_shell(string username, string quoted) =>
+    // A command with the control characters replaced could name a different account, so there's none.
+    [InlineData("ro\u001b[2Jot", null)]
+    [InlineData("ro?ot", "'ro?ot'")]
+    public void Printed_commands_quote_user_names_for_the_shell(string username, string? quoted) =>
         Assert.Equal(quoted, AdminCommands.Quote(username));
 
     [Fact]
@@ -229,6 +231,31 @@ public sealed class AdminCliTests : IDisposable
         Assert.DoesNotContain("link-ldap", output, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task No_command_is_suggested_for_a_name_with_control_characters()
+    {
+        // Imported names aren't checked like create-admin's; "ro?ot" is another account the command could hit.
+        var odd = await AddUserAsync("ro\u001bot", GroupLevels.Admin);
+        await AddUserAsync("ro?ot", GroupLevels.Admin);
+        await SaveAsync(OidcSettings.Section, new OidcSettings { Enabled = true });
+        await SaveAsync(OidcProviderSettings.SectionFor("keycloak"), new OidcProviderSettings { Enabled = true });
+        await _factory.UpdateAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = "https://idp.example.test", Subject = "sub-odd", UserId = odd.Id, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var (code, output) = await RunAsync(string.Empty, "unlink", "ro\u001bot", "keycloak");
+        var (_, relink) = await RunAsync(string.Empty, "link-oidc", "ro\u001bot", "keycloak", "sub-other", "--issuer", "https://idp.example.test");
+
+        Assert.Equal(1, code);
+        Assert.Contains("That's ro?ot's last way to sign in", output, StringComparison.Ordinal);
+        Assert.Contains(AdminCommands.NameNeedsRenaming, output, StringComparison.Ordinal);
+        Assert.Contains(AdminCommands.NameNeedsRenaming, relink, StringComparison.Ordinal);
+        Assert.DoesNotContain("admin ", output + relink, StringComparison.Ordinal);
+        Assert.DoesNotContain('\u001b', output + relink);
+    }
+
     [Theory]
     [InlineData(GroupLevels.Admin, true, true)]
     [InlineData(GroupLevels.Admin, false, false)]
@@ -240,9 +267,14 @@ public sealed class AdminCliTests : IDisposable
         await SaveAsync(OidcProviderSettings.SectionFor("keycloak"), new OidcProviderSettings { Enabled = true });
 
         var (code, output) = await RunAsync(string.Empty, "link-oidc", "root", "keycloak", "sub-root", "--issuer", "https://idp.example.test");
+        // Linking the same identity again succeeds too, and warns the same way.
+        var (againCode, again) = await RunAsync(string.Empty, "link-oidc", "root", "keycloak", "sub-root", "--issuer", "https://idp.example.test");
 
-        Assert.Equal(0, code);
-        Assert.Equal(warns, output.Contains("Keycloak updates groups at every sign-in, so signing in with it can move root out of the Admin group", StringComparison.Ordinal));
+        const string warning = "Keycloak updates groups at every sign-in, so signing in with it can move root out of the Admin group";
+        Assert.Equal((0, 0), (code, againCode));
+        Assert.Contains("already linked to that Keycloak identity", again, StringComparison.Ordinal);
+        Assert.Equal(warns, output.Contains(warning, StringComparison.Ordinal));
+        Assert.Equal(warns, again.Contains(warning, StringComparison.Ordinal));
     }
 
     [Fact]
