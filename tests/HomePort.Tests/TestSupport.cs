@@ -190,8 +190,9 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
 }
 
 /// <summary>
-/// Collects log entries in memory so tests can assert on them. An entry's message ends with the logged exception, its
-/// message and stack included, so assertions that a secret never reaches the log cover exceptions too.
+/// Collects log entries in memory so tests can assert on them. An entry's message ends with the logged exception: its
+/// <c>ToString()</c> (stack included) and, in case a type overrides that, the type, message and data of it and of every
+/// inner exception, so assertions that a secret never reaches the log cover exceptions too.
 /// </summary>
 public sealed class ListLoggerProvider : ILoggerProvider
 {
@@ -205,6 +206,38 @@ public sealed class ListLoggerProvider : ILoggerProvider
     {
     }
 
+    /// <summary>Everything a logged exception carries that a logger could write out.</summary>
+    internal static string Describe(Exception exception)
+    {
+        var text = new System.Text.StringBuilder().AppendLine(exception.ToString());
+        var pending = new Stack<Exception>([exception]);
+        var seen = new HashSet<Exception>(ReferenceEqualityComparer.Instance);
+        while (pending.TryPop(out var current))
+        {
+            if (!seen.Add(current))
+            {
+                continue;
+            }
+
+            text.Append(CultureInfo.InvariantCulture, $"{current.GetType().FullName}: {current.Message}");
+            foreach (System.Collections.DictionaryEntry item in current.Data)
+            {
+                text.Append(CultureInfo.InvariantCulture, $" [{item.Key}={item.Value}]");
+            }
+
+            text.AppendLine();
+            IEnumerable<Exception> inner = current is AggregateException aggregate ? aggregate.InnerExceptions
+                : current.InnerException is { } one ? [one]
+                : [];
+            foreach (var next in inner.Reverse())
+            {
+                pending.Push(next);
+            }
+        }
+
+        return text.ToString();
+    }
+
     private sealed class ListLogger(ListLoggerProvider owner, string category) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state)
@@ -213,7 +246,7 @@ public sealed class ListLoggerProvider : ILoggerProvider
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            owner._entries.Enqueue((logLevel, category, exception is null ? formatter(state, exception) : $"{formatter(state, exception)}{Environment.NewLine}{exception}"));
+            owner._entries.Enqueue((logLevel, category, exception is null ? formatter(state, exception) : $"{formatter(state, exception)}{Environment.NewLine}{Describe(exception)}"));
     }
 }
 
