@@ -1,0 +1,70 @@
+# Single sign-on into other apps
+
+How HomePort signs people in to the apps behind its tabs. Signing in to HomePort itself (passwords, LDAP, OpenID
+Connect) is in [spec/auth-and-sso.md](spec/auth-and-sso.md) §2 and §6.
+
+## Plex
+
+Admin page: **Admin → Single sign-on → Plex** (`/admin/sso/plex`). Settings section `sso.plex` (`enabled`, imported
+from Organizr's `ssoPlex`). Only Admins can switch it; Co-Admins see it.
+
+### Linking a Plex account
+
+Organizr only had a Plex token when someone signed in *with* Plex, so with LDAP or Entra sign-in its Plex SSO never ran
+([spec README](spec/README.md), open question 1). HomePort instead lets each person link their Plex account once:
+
+1. On their account page (`/account/security`, section "Plex") they choose **Link Plex account**.
+2. HomePort asks plex.tv for a PIN (`POST https://plex.tv/api/v2/pins`, Plex's public PIN sign-in) and sends the browser
+   to Plex's approval page (`https://app.plex.tv/auth#?...`).
+3. They sign in to Plex there and approve "HomePort". Plex sends them back to `/account/plex/callback`, which reads the
+   token from the PIN (`GET https://plex.tv/api/v2/pins/<id>`) and stores it encrypted in the secret store as
+   `users.<id>.plexToken` (the same name the importer uses for Organizr's `plex_token`).
+
+**Unlink Plex account** deletes the stored token and the `mpt` cookie. It doesn't revoke the token at Plex: to do that,
+remove "HomePort" under *Authorized Devices* in the Plex account. Deleting a HomePort user deletes their token too.
+
+Details:
+
+- Plex knows the install by its client identifier, which is the install `uuid` (the one in the compat session cookie
+  name, `organizr_token_<uuid>`), as Organizr did.
+- The PIN's id and code are enough to collect the token once it's approved, so between the two steps they travel only
+  in an encrypted, HttpOnly cookie (`homeport_plex_pin`, path `/account`, 15 minutes), bound to the person and the
+  session that started linking. Another session, or another person, presenting it gets "start again".
+- plex.tv is called with a 10 second timeout, without following redirects, and answers over 64 KB are refused. A token
+  that isn't a short URL-safe string is never stored.
+- Plex returns the browser to `PublicUrl` + `/account/plex/callback` when `HomePort__PublicUrl` is set, otherwise to the
+  address the browser used.
+- Linking is only offered while Plex SSO is on. Someone with a linked token always sees the section, so they can unlink.
+
+### What happens at sign-in
+
+While Plex SSO is on, every sign-in (password, LDAP, OpenID Connect) of someone with a linked token sets the cookie
+`mpt` to their Plex token: script-readable, `path=/`, expiring with the HomePort session. Without `HomePort__CookieDomain`
+it is host-only; with it, it's written on that domain and the host, like Organizr's cookies (spec §4.1). Signing out
+deletes it, as Organizr's logout does.
+
+Every portal page then copies `mpt` into `localStorage.myPlexAccessToken` (`wwwroot/js/plex-sso.js`), the value Plex
+Web reads, and removes that copy again once the cookie is gone. It only removes a value it wrote, so a Plex Web sign-in
+made on its own stays.
+
+### The limitation, honestly
+
+A browser keeps `localStorage` per origin (scheme, host and port). Plex Web reads `myPlexAccessToken` from **its own**
+origin's storage, and has no hook that reads a cookie or a parent-domain value. So this only signs Plex Web in when Plex
+is served under HomePort's own origin, for example `https://homepage.example.com/plex/web/` through a reverse proxy
+path. Plex on its own host name (`https://plex.example.com`), `app.plex.tv` and the Plex apps still ask people to sign
+in. Sharing the cookie with `CookieDomain` doesn't change that; it only helps if you run your own bridge script on
+Plex's origin that reads `mpt`.
+
+The token is a full credential for the person's Plex account. While Plex SSO is on it is readable by scripts on
+HomePort's pages, and with `CookieDomain` it is also sent to every app under that domain. Turn it on only if you serve
+Plex under HomePort's origin and trust the apps on the shared domain.
+
+### Differences from Organizr
+
+| Organizr | HomePort | Why |
+| --- | --- | --- |
+| `mpt` only after a Plex sign-in (Plex backend or Plex OAuth). | `mpt` after any sign-in, from the token the person linked. | The design decision "each user links their Plex account once". LDAP and OIDC sign-ins never produce a Plex token. |
+| `mpt` lasts `rememberMeDays`. | `mpt` expires with the HomePort session. | The token shouldn't outlive the sign-in it belongs to. |
+| `mpt` always on the parent domain and the host. | Host-only unless `HomePort__CookieDomain` is set. | Same rule as every cookie HomePort shares (spec §9 item 10). |
+| `users.plex_token` updated at each Plex sign-in. | Changed only by linking, unlinking or an import. | There is no Plex sign-in to read it from. |
