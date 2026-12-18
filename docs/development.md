@@ -253,6 +253,11 @@ the Homepage admin page (`<DataPath>/certs/custom-ca.pem`), host name not checke
 client, so an unverified connection is never reused for a verified one. Exception messages can contain URLs with
 tokens in them: log the exception type, never its message.
 
+For a body of unknown size, `CappedResponse.SendAsync(http, request, maxBytes, ct)` reads at most `maxBytes` within the
+client's timeout (the body included) and gives no body for anything too big, undecodable or cut off. A widget whose
+data every viewer asks for can share one reading with `UpstreamCache<T>` (a singleton per widget, see
+`Homepage/UpstreamCache.cs`): one fetch at a time, with its own timeout, cached for a few seconds, failures too.
+
 ### Homepage widgets
 
 A widget is one folder, `src/HomePort.Web/Homepage/Widgets/<Name>/`, and nothing outside it changes. Its
@@ -273,7 +278,7 @@ A widget is one folder, `src/HomePort.Web/Homepage/Widgets/<Name>/`, and nothing
 ```
 
 The attribute is the registration; widgets are found at startup. Its `Type` is the widget's id (`HomepageItem.Type`,
-lower case, the importer's names: `plex`, `speedtest`, `unifi`, `qbittorrent`, `bookmarks`). Optional properties:
+lower case, the importer's names: `plex`, `speedtest`, `unifi`, `qbittorrent`, `tautulli`, `bookmarks`). Optional properties:
 `Order` (position until an admin orders the homepage), `RefreshSeconds` (default interval, 0 = load once),
 `SettingsSection` (default `homepage.<type>`), `RefreshSetting` (the property in that section holding the interval in
 ms, default `refreshMs`), `EnabledKey` (Organizr's key named in "module is not enabled", for example

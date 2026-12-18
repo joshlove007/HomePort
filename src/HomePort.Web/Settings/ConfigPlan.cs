@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Import;
+using HomePort.Integrations.Netdata;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using Microsoft.EntityFrameworkCore;
@@ -129,7 +130,7 @@ internal sealed class ConfigPlan
     private static JsonNode? Normalise(SettingRule rule, JsonNode? value)
     {
         var setting = SettingsMap.ToSetting(rule, ConfigUpdate.Raw(value), out var valid);
-        if (!valid || (setting is JsonObject mappings && !GroupMappings(mappings)))
+        if (!valid || (rule.Property == "groupMappings" && setting is JsonObject mappings && !GroupMappings(mappings)))
         {
             return null;
         }
@@ -294,6 +295,13 @@ internal sealed class ConfigPlan
         {
             if (!IsCurrent(rule, Section(rule.Section), value))
             {
+                // Netdata's custom charts become queries, so a changed value must be charts HomePort can query. Checked
+                // only when it changes, so an imported value HomePort doesn't understand can still be saved back.
+                if (rule.Key == "netdataCustom" && !NetdataMetrics.AllValid(value as JsonObject))
+                {
+                    return AdminError.Invalid(rule.Key);
+                }
+
                 Change(rule.Section)[rule.Property] = value;
                 Changed.Add(rule.Key);
             }

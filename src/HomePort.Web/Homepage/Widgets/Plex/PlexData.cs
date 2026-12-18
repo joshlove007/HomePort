@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.Plex;
+using HomePort.Web.Homepage.Widgets.Tautulli;
 
 namespace HomePort.Web.Homepage.Widgets.Plex;
 
@@ -76,6 +77,18 @@ internal sealed record PlexSource(PlexSettings Settings, PlexClient Client, stri
 
     public PlexView ViewFor(int callerGroupId, TimeProvider time) =>
         new(Settings, MachineId, PlexAccess.ShowUser(Settings, callerGroupId), PlexAccess.ShowAddress(Settings, callerGroupId), time.GetUtcNow().ToUnixTimeSeconds());
+
+    /// <summary>
+    /// <see cref="ViewFor"/> with Tautulli's friendly names for now playing's users, when <paramref name="withNames"/>, the
+    /// caller may see names at all and <see cref="PlexSettings.UseCustomStreamNames"/> is on.
+    /// </summary>
+    public async Task<PlexView> ViewForAsync(IServiceProvider services, int callerGroupId, bool withNames, CancellationToken cancellationToken)
+    {
+        var view = ViewFor(callerGroupId, services.GetRequiredService<TimeProvider>());
+        return withNames && view.ShowUser && Settings.UseCustomStreamNames
+            ? view with { Names = await TautulliNames.ForPlexAsync(services, cancellationToken) }
+            : view;
+    }
 
     /// <summary>Now playing, without sessions from excluded libraries or from no library at all.</summary>
     public async Task<IReadOnlyList<PlexItem>> StreamsAsync(PlexView view, CancellationToken cancellationToken)
