@@ -121,6 +121,46 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
   (`Users/Sessions/`). Session ids never reach the browser: pages name a session by `SessionConsole.Handle(id)` and
   only match it against the owner's own sessions.
 
+### Identity attributes
+
+An account has four identity attributes: the **display name** (`User.DisplayName`, shown wherever a person is named;
+`User.NameToShow` falls back to `Username`), the **short user name** (`User.Username`: what forward auth, the
+Organizr-compatible routes and cookies, the directory link and SSO into other apps match on), the **principal name**
+(`User.PrincipalName`, unique) and **email addresses** (`User.Email`, the primary one, plus `User.OtherEmails`, one
+per line, lower case). Code lives in `Users/Identity/`; the mapping is edited on *Admin > Sign-in & SSO > User
+attributes* (`Components/Admin/UserAttributesPage.razor`).
+
+- **Where they come from.** The `attributes` property of the `ldap` section and of each `oidc.<provider>` section
+  (`IdentityMapping`) names the LDAP attributes or claims per field; empty uses the source's default (AD:
+  `displayName`, `sAMAccountName`, `userPrincipalName`, `mail`, `otherMailbox`; OIDC: `name`, the preset's login claim
+  or `preferred_username`, `upn` then `preferred_username`, `email`, none). Several names are tried in order;
+  multi-valued attributes all count, and from `proxyAddresses` only `smtp:` entries do. Names that could hold
+  secrets (passwords, LAPS, keys, tokens, hashes) are refused. Entra can also read `otherMails` from Graph's `/me`
+  (only `User.Read`, which its default scopes ask for).
+- **Managed fields.** A field is managed when the account is linked to a source that is on (the directory under its
+  current servers and base DN, a usable OIDC provider) and that source's mapping reads the field; the directory wins
+  over OIDC providers, which go in sign-in button order. Managed fields are read-only for everyone: `UserRules`
+  (`CheckUsernameAsync`, `CheckEmailAsync`, `CheckEmailChangeAsync` for clearing) and `UserIdentityEdits` refuse
+  changes with a 409 naming the source; sending the stored value back is fine. `UserIdentity.ManagedFieldsAsync`
+  tells a page which fields to show read-only and their source's label ("Active Directory", "Microsoft Entra",
+  "Synology", ...). Unmanaged fields stay editable and sync never touches them.
+- **Sync** (`IdentitySync`) runs after every directory sign-in (with the entry the sign-in read), after every OIDC
+  sign-in (with its claims) and in the scheduled directory refresh (`DirectoryAttributeRefresh`, run with the
+  directory photo refresh). It only writes the fields that source manages, only through the link that sign-in used,
+  in its own scope and write transaction; failures never affect the sign-in. A value the source no longer has clears
+  the field; an entry that couldn't be read changes nothing. It never renames an account (`Username`), and never takes
+  a principal name or address another account has as user name, principal name or address: the old value stays and a
+  warning and a `user.attributes-collision` audit entry say so. Changes are audited as `user.attributes`. OIDC
+  providers only fill the principal name and addresses when they vouch for their names (Entra members of the
+  configured tenant, presets with a login claim, generic providers with "trust usernames"), and the standard `email`
+  claim only when the provider vouches for that address.
+- **Sign-in names.** The password sign-in finds the account by user name, else by principal name, primary or other
+  address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
+  same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
+  directory link and the lockout counter (`id:<user id>`) are the same whatever was typed. Account creation, edits
+  and new SSO accounts refuse a user name or address that is another account's user name, principal name or address
+  (`UserIdentity.TakenByAsync`).
+
 ### Sign-in hooks
 
 Sign-in methods and the things that happen around a sign-in (OIDC buttons, SSO cookies for Jellyfin/Seerr/Plex,

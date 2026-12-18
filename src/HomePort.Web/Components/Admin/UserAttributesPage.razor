@@ -1,0 +1,437 @@
+@page "/admin/user-attributes"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("User attributes", Icon = Icons.Material.Filled.Badge, Group = "Sign-in & SSO", Order = 35)]
+@inherits AdminPage
+@using System.Text.Json
+@using HomePort.Web.Admin
+@using HomePort.Web.Auth.Oidc
+@using HomePort.Web.Users.Identity
+@inject IdentityPreviews Previews
+@inject DirectoryAttributeRefresh AttributeRefresh
+
+<PageTitle>User attributes · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">User attributes</MudText>
+<MudText Class="mb-4">
+    Which directory attributes and single sign-on claims give each person their display name, user name, principal name
+    and email addresses. They're read at every sign-in (and for the directory, in the scheduled refresh on
+    <MudLink Href="/admin/avatars">Profile pictures</MudLink>). For people linked to a source, the fields it fills are
+    read-only in HomePort and a value the source no longer has is cleared; switch a field off to keep it editable in
+    HomePort. Leave a box empty for the default shown in grey. HomePort never renames an account, and never takes a
+    principal name or address another account already has (the audit log says so).
+</MudText>
+
+@if (_cards is null)
+{
+    <MudProgressLinear Indeterminate="true" />
+}
+else if (_cards.Count == 0)
+{
+    <MudAlert Severity="Severity.Info">
+        Nothing to map yet: set up the directory on <MudLink Href="/admin/signin">Sign-in</MudLink> or a provider on
+        <MudLink Href="/admin/oidc">Single sign-on</MudLink> first.
+    </MudAlert>
+}
+else
+{
+    <MudStack Spacing="4">
+        @foreach (var card in _cards)
+        {
+            <MudCard Outlined="true" @key="card.Key">
+                <MudCardHeader>
+                    <CardHeaderContent>
+                        <MudText Typo="Typo.h6" HtmlTag="h2">@card.Title</MudText>
+                        @if (!card.InUse)
+                        {
+                            <MudText Typo="Typo.body2">Switched off, so it fills nothing and manages no fields right now.</MudText>
+                        }
+                    </CardHeaderContent>
+                </MudCardHeader>
+                <MudCardContent>
+                    @foreach (var field in Enum.GetValues<IdentityField>())
+                    {
+                        <div class="d-flex align-center flex-wrap gap-4 mb-2">
+                            <div style="min-width:16rem">
+                                <MudSwitch T="bool" Value="card.Syncs[field]" ValueChanged="@(on => card.Syncs[field] = on)" Color="Color.Primary"
+                                           Label="@UserIdentity.Describe(field)" />
+                            </div>
+                            <div style="flex:1;min-width:16rem">
+                                <MudTextField T="string" Value="card.Text[field]" ValueChanged="@(text => card.Text[field] = text)"
+                                              Label="@(card.IsDirectory ? "Attributes" : "Claims")" Placeholder="@card.Defaults.Describe(field)"
+                                              HelperText="@Help(card, field)" Disabled="!card.Syncs[field]" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                            </div>
+                        </div>
+                    }
+                    @if (card.Defaults.CanUseGraph)
+                    {
+                        <MudSwitch T="bool" @bind-Value="card.Graph" Color="Color.Primary" Disabled="!card.Syncs[IdentityField.OtherEmails]"
+                                   Label="Also read otherMails from Microsoft Graph (needs only User.Read, which the default scopes ask for)" />
+                    }
+                </MudCardContent>
+                <MudCardActions>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="@(() => SaveAsync(card))" Disabled="_busy">Save</MudButton>
+                    @if (card.IsDirectory)
+                    {
+                        <MudButton Variant="Variant.Outlined" Class="ml-2" OnClick="RefreshAsync" Disabled="_busy">Refresh linked accounts now</MudButton>
+                    }
+                </MudCardActions>
+                <MudDivider />
+                <MudCardContent>
+                    <MudText Typo="Typo.subtitle1" HtmlTag="h3">Preview</MudText>
+                    @if (card.IsDirectory)
+                    {
+                        <MudText Typo="Typo.body2" Class="mb-2">
+                            Looks one person up with the lookup account and shows what the mapping above (saved or not) gives. Only
+                            these fields are shown, nothing is saved, and every lookup is in the audit log.
+                        </MudText>
+                        <div class="d-flex align-center gap-2">
+                            <MudTextField T="string" @bind-Value="card.PreviewName" Label="Short user name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:20rem" />
+                            <MudButton Variant="Variant.Outlined" OnClick="@(() => PreviewDirectoryAsync(card))" Disabled="@(_busy || string.IsNullOrWhiteSpace(card.PreviewName))">Preview</MudButton>
+                        </div>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body2" Class="mb-2">
+                            Uses the claims from your own latest sign-in with @card.Title (HomePort keeps them in memory for a day,
+                            for admins only). At sign-in, principal names and addresses are only taken when the provider vouches
+                            for them@(card.Defaults.CanUseGraph ? ", and Graph's otherMails aren't part of the preview" : string.Empty).
+                        </MudText>
+                        <MudButton Variant="Variant.Outlined" OnClick="@(() => PreviewClaims(card))" Disabled="_busy">Preview with my last sign-in</MudButton>
+                    }
+                    @if (card.PreviewMessage is { } message)
+                    {
+                        <MudAlert Severity="card.PreviewSeverity" Class="mt-3">@message</MudAlert>
+                    }
+                    @if (card.Preview is { } rows)
+                    {
+                        <MudSimpleTable Dense="true" Class="mt-3">
+                            <thead><tr><th>Field</th><th>Read from</th><th>Value</th></tr></thead>
+                            <tbody>
+                                @foreach (var row in rows)
+                                {
+                                    <tr><td>@row.Field</td><td>@row.From</td><td>@row.Value</td></tr>
+                                }
+                            </tbody>
+                        </MudSimpleTable>
+                    }
+                    @if (card.ClaimNames is { Count: > 0 } names)
+                    {
+                        <MudText Typo="Typo.body2" Class="mt-2">Claims in that sign-in: @string.Join(", ", names)</MudText>
+                    }
+                </MudCardContent>
+            </MudCard>
+        }
+    </MudStack>
+}
+
+@code {
+    private List<Card>? _cards;
+    private bool _busy;
+
+    private static readonly AdminError OnlyAdmins = new(StatusCodes.Status403Forbidden, "Only admins can change user attributes.");
+
+    private protected override async Task LoadAsync()
+    {
+        _cards = await ReadAsync(async db =>
+        {
+            var store = new SettingsStore(db, Time);
+            var cards = new List<Card>();
+            var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section);
+            if (ldap.IsConfigured)
+            {
+                cards.Add(Card.From(DirectoryIdentity.Provider, $"{ldap.Label} (LDAP)", ldap.Enabled, ldap.Attributes, ldap.AttributeDefaults));
+            }
+
+            var oidc = await OidcConfig.LoadAsync(store, CancellationToken.None);
+            foreach (var preset in OidcPresets.All)
+            {
+                var provider = oidc.GetProvider(preset.Id);
+                if (provider.Enabled || !string.IsNullOrWhiteSpace(provider.ClientId))
+                {
+                    cards.Add(Card.From(preset.Id, IdentitySources.Label(preset, provider), oidc.IsUsable(preset.Id), provider.Attributes, IdentitySources.Defaults(preset)));
+                }
+            }
+
+            return cards;
+        });
+    }
+
+    private static string Help(Card card, IdentityField field) => field switch
+    {
+        IdentityField.Username => "Shown read-only; HomePort never renames an account" + (card.IsDirectory ? string.Empty : ". Names new accounts"),
+        IdentityField.OtherEmails => card.IsDirectory
+            ? "All values of each attribute count; from proxyAddresses only the smtp: entries"
+            : "All values of each claim count",
+        _ => "Several names: the first with a value wins",
+    };
+
+    private async Task SaveAsync(Card card)
+    {
+        var mapping = card.ToMapping();
+        if (mapping.Normalize(card.IsDirectory) is { } problem)
+        {
+            Snackbar.Add(problem, Severity.Error);
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync(async (services, caller) =>
+            {
+                if (caller.GroupId != GroupLevels.Admin)
+                {
+                    return OnlyAdmins;
+                }
+
+                var store = services.GetRequiredService<SettingsStore>();
+                IdentityMapping before;
+                if (card.IsDirectory)
+                {
+                    var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section);
+                    before = ldap.Attributes;
+                    ldap.Attributes = mapping;
+                    await store.SaveAsync(LdapSettings.Section, ldap);
+                }
+                else
+                {
+                    var section = OidcProviderSettings.SectionFor(card.Key);
+                    var provider = await store.GetAsync<OidcProviderSettings>(section);
+                    before = provider.Attributes;
+                    mapping.GraphOtherMails &= card.Defaults.CanUseGraph;
+                    provider.Attributes = mapping;
+                    await store.SaveAsync(section, provider);
+                }
+
+                var db = services.GetRequiredService<HomePortDb>();
+                AdminAudit.Add(db, caller, Time, "signin.attributes", $"{card.Title}: {Describe(before, mapping)}");
+                await db.SaveChangesAsync();
+                return null;
+            }, "Saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    // Names what changed, never a value read from anyone's entry.
+    private static string Describe(IdentityMapping before, IdentityMapping after)
+    {
+        var changed = Enum.GetValues<IdentityField>()
+            .Where(field => before.Configured(field) != after.Configured(field) || before.Syncs(field) != after.Syncs(field))
+            .Select(field => $"{UserIdentity.Describe(field).ToLowerInvariant()} {(after.Syncs(field) ? Shown(after.Configured(field)) : "off")}")
+            .ToList();
+        if (before.GraphOtherMails != after.GraphOtherMails)
+        {
+            changed.Add($"Graph otherMails {(after.GraphOtherMails ? "on" : "off")}");
+        }
+
+        return changed.Count == 0 ? "no change" : string.Join("; ", changed);
+    }
+
+    private static string Shown(string configured) => configured.Length == 0 ? "(default)" : configured;
+
+    private async Task RefreshAsync()
+    {
+        _busy = true;
+        try
+        {
+            if (!await IsAdminNowAsync())
+            {
+                Snackbar.Add(OnlyAdmins.Message, Severity.Error);
+                return;
+            }
+
+            var updated = await AttributeRefresh.RefreshAsync(CancellationToken.None);
+            Snackbar.Add($"Linked accounts checked; {updated} updated.", Severity.Success);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task PreviewDirectoryAsync(Card card)
+    {
+        var mapping = card.ToMapping();
+        card.Preview = null;
+        if (mapping.Normalize(directory: true) is { } problem)
+        {
+            card.Show(problem, Severity.Error);
+            return;
+        }
+
+        var name = (card.PreviewName ?? string.Empty).Trim();
+        if (name.Length is 0 or > 256 || name.Any(char.IsControl))
+        {
+            card.Show("Type a short user name.", Severity.Warning);
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            if (!Previews.TryLookup(Caller.Id ?? 0))
+            {
+                card.Show($"That's {IdentityPreviews.MaxLookups} lookups in a few minutes; try again shortly.", Severity.Warning);
+                return;
+            }
+
+            // Recorded (and the caller checked) before the directory is asked, outside any write lock.
+            var error = await RunAsCallerAsync(Scopes, Caller, Time, async (services, caller) =>
+            {
+                if (caller.GroupId != GroupLevels.Admin)
+                {
+                    return OnlyAdmins;
+                }
+
+                var db = services.GetRequiredService<HomePortDb>();
+                AdminAudit.Add(db, caller, Time, "signin.attributes-preview", $"{card.Title}: looked up '{(name.Length > 100 ? name[..100] : name)}'");
+                await db.SaveChangesAsync();
+                return null;
+            });
+            if (error is not null)
+            {
+                card.Show(error.Message, Severity.Error);
+                return;
+            }
+
+            await using var scope = Scopes.CreateAsyncScope();
+            var ldap = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section);
+            if (!ldap.IsConfigured || string.IsNullOrWhiteSpace(ldap.BaseDn))
+            {
+                card.Show("Set the servers and the base DN on the Sign-in page first.", Severity.Warning);
+                return;
+            }
+
+            ldap.Attributes = mapping;
+            var result = await scope.ServiceProvider.GetRequiredService<LdapDirectory>().LookUpAsync(ldap, name, includePhoto: false, CancellationToken.None);
+            if (result.Status != LdapBindStatus.Ok)
+            {
+                card.Show($"The lookup account couldn't search the directory ({result.Status}). Check it on the Sign-in page.", Severity.Error);
+                return;
+            }
+
+            if (result.Person is not { } person || IdentityValues.FromDirectory(person, mapping, ldap.AttributeDefaults) is not { } values)
+            {
+                card.Show("No single entry matched that name (none, more than one, or the lookup account may not read it).", Severity.Info);
+                return;
+            }
+
+            card.PreviewMessage = null;
+            card.Preview = Rows(mapping, ldap.AttributeDefaults, values);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void PreviewClaims(Card card)
+    {
+        var mapping = card.ToMapping();
+        card.Preview = null;
+        card.ClaimNames = null;
+        if (mapping.Normalize(directory: false) is { } problem)
+        {
+            card.Show(problem, Severity.Error);
+            return;
+        }
+
+        if (Caller.Id is not { } id || Previews.LastClaims(id, card.Key) is not { } last)
+        {
+            card.Show($"HomePort has no recent sign-in of yours with {card.Title}. Sign out, sign in with it once, and come back.", Severity.Info);
+            return;
+        }
+
+        mapping.GraphOtherMails = false;
+        var email = IdentityValues.ClaimStrings(last.Claims, "email").FirstOrDefault();
+        var values = IdentityValues.FromClaims(last.Claims, mapping, card.Defaults, identifiersVouched: true, trustedEmail: email);
+        card.PreviewMessage = null;
+        card.Preview = Rows(mapping, card.Defaults, values);
+        card.ClaimNames = [.. last.Claims.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal)];
+    }
+
+    private static List<PreviewRow> Rows(IdentityMapping mapping, IdentityDefaults defaults, IdentityValues values) =>
+    [
+        Row(IdentityField.DisplayName, mapping, defaults, values.DisplayName?.Value, values.DisplayName is not null),
+        Row(IdentityField.Username, mapping, defaults, values.Username?.Value, values.Username is not null),
+        Row(IdentityField.PrincipalName, mapping, defaults, values.PrincipalName?.Value, values.PrincipalName is not null),
+        Row(IdentityField.Email, mapping, defaults, values.Email?.Value, values.Email is not null),
+        Row(IdentityField.OtherEmails, mapping, defaults, values.OtherEmails is { Count: > 0 } others ? string.Join(", ", others) : null, values.OtherEmails is not null),
+    ];
+
+    private static PreviewRow Row(IdentityField field, IdentityMapping mapping, IdentityDefaults defaults, string? value, bool read)
+    {
+        var names = mapping.Names(field, defaults);
+        return new PreviewRow(
+            UserIdentity.Describe(field),
+            names is null ? "off" : string.Join(", ", names),
+            names is null ? "not read" : !read ? "left as it is (not a usable value)" : value ?? "(none: clears the field)");
+    }
+
+    private async Task<bool> IsAdminNowAsync()
+    {
+        var now = Time.GetUtcNow().UtcDateTime;
+        return await ReadAsync(db => ResolveCallerAsync(db, Caller, now, CancellationToken.None)) is { GroupId: GroupLevels.Admin };
+    }
+
+    private sealed record PreviewRow(string Field, string From, string Value);
+
+    private sealed class Card
+    {
+        public required string Key { get; init; }
+
+        public required string Title { get; init; }
+
+        public required bool InUse { get; init; }
+
+        public required IdentityDefaults Defaults { get; init; }
+
+        public bool IsDirectory => Defaults.IsDirectory;
+
+        public Dictionary<IdentityField, string> Text { get; } = [];
+
+        public Dictionary<IdentityField, bool> Syncs { get; } = [];
+
+        public bool Graph { get; set; }
+
+        public string? PreviewName { get; set; }
+
+        public List<PreviewRow>? Preview { get; set; }
+
+        public string? PreviewMessage { get; set; }
+
+        public Severity PreviewSeverity { get; set; }
+
+        public IReadOnlyList<string>? ClaimNames { get; set; }
+
+        public static Card From(string key, string title, bool inUse, IdentityMapping mapping, IdentityDefaults defaults)
+        {
+            var card = new Card { Key = key, Title = title, InUse = inUse, Defaults = defaults, Graph = mapping.GraphOtherMails };
+            foreach (var field in Enum.GetValues<IdentityField>())
+            {
+                card.Text[field] = mapping.Configured(field);
+                card.Syncs[field] = mapping.Syncs(field);
+            }
+
+            return card;
+        }
+
+        public IdentityMapping ToMapping()
+        {
+            var mapping = new IdentityMapping { GraphOtherMails = Graph && Defaults.CanUseGraph };
+            foreach (var field in Enum.GetValues<IdentityField>())
+            {
+                mapping.Configure(field, Text[field]);
+                mapping.SetSyncs(field, Syncs[field]);
+            }
+
+            return mapping;
+        }
+
+        public void Show(string message, Severity severity) => (PreviewMessage, PreviewSeverity) = (message, severity);
+    }
+}
