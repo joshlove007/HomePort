@@ -102,7 +102,8 @@ internal sealed class FakeIdp : HttpMessageHandler
 
         return url.AbsolutePath switch
         {
-            "/.well-known/openid-configuration" => Json(new Dictionary<string, string>
+            // Any path ending like this, so providers whose issuer has a path (Entra's tenant, Authentik's application) work too.
+            var path when path.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal) => Json(new Dictionary<string, string>
             {
                 ["issuer"] = TokenIssuer,
                 ["authorization_endpoint"] = Issuer + "/authorize",

@@ -16,6 +16,7 @@ internal static class OidcAdminActions
     public const string NotAllowed = "Your session has ended or you may no longer change these settings. Reload the page.";
     public const string AdminOnly = "Only Admins can change this.";
     public const string NotSsoLink = "That isn't a single sign-on link, so it can't be removed here.";
+    public const string LastSignInMethod = "That's your last way to sign in. Set a password or link another sign-in first.";
     public const string GlobalAdminOnly = "Only Admins can change who can sign in, which group people get and how groups are mapped.";
     public const string AdminGroupsAdminOnly = "Only Admins can map people to the Admin or Co-Admin group.";
 
@@ -96,16 +97,23 @@ internal static class OidcAdminActions
             return (string?)null;
         });
 
-    /// <summary>Removes a single sign-on link. Anyone may remove their own; only Admins someone else's. Directory and import records stay.</summary>
-    public static Task<string?> RemoveLinkAsync(IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken) =>
-        InScopeAsync(scopes, async (db, services) =>
+    /// <summary>
+    /// Removes a single sign-on link. Anyone may remove their own, but not their last way to sign in; only Admins
+    /// someone else's. Directory and import records stay. The account's username and email stop counting for automatic
+    /// linking. The providers' discovery documents are read (or taken from the cache) before the write transaction, so
+    /// the last-way check knows which other links work.
+    /// </summary>
+    public static async Task<string?> RemoveLinkAsync(IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken)
+    {
+        await SignInMethods.LoadDiscoveryAsync(scopes, cancellationToken);
+        return await InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
         {
             if (await CurrentGroupAsync(db, caller, Now(services), cancellationToken) is not { } group)
             {
                 return NotAllowed;
             }
 
-            var link = await db.ExternalLogins.FirstOrDefaultAsync(l => l.Id == linkId, cancellationToken);
+            var link = await db.ExternalLogins.Include(l => l.User).FirstOrDefaultAsync(l => l.Id == linkId, cancellationToken);
             if (link is null)
             {
                 return null;
@@ -121,10 +129,21 @@ internal static class OidcAdminActions
                 return AdminOnly;
             }
 
+            if (link.UserId == caller.Id &&
+                !await SignInMethods.HasAnyAsync(services, link.User!, [link.Id], cancellationToken))
+            {
+                return LastSignInMethod;
+            }
+
             db.ExternalLogins.Remove(link);
+            // Removing a link is explicit: the next sign-in with the provider mustn't link the account again by its
+            // name or email, so those are no longer trusted for that (only an explicit link brings it back).
+            link.User!.IdentifiersTrusted = false;
+            link.User.RotateSecurityStamp();
             await db.SaveChangesAsync(cancellationToken);
             return null;
-        });
+        }, cancellationToken));
+    }
 
     private static async Task<bool> IsAdminAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>
         await CurrentGroupAsync(db, caller, now, cancellationToken) == GroupLevels.Admin;
