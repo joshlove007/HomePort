@@ -72,8 +72,9 @@ the settings API, and to `dbPassword` written by the wizard. List in settings.md
 * Cipher: **AES-256-CBC**, PKCS#7 padding.
 * Key: the bytes of `organizrHash` used directly as the 32-byte key: shorter -> right-padded with
   `0x00` bytes to 32; longer -> truncated to 32.
-* IV (16 bytes): derived from `organizrHash` as text: if it is >= 16 chars, its first 16 chars;
-  otherwise `organizrHash` followed by the first (16 − length) characters of the fixed string
+* IV (16 bytes), computed on **bytes** (the UTF-8 bytes of `organizrHash`, not characters, which
+  matters for non-ASCII values): if it is >= 16 bytes, its first 16 bytes; otherwise its bytes followed
+  by the first (16 − byte length) bytes of the fixed ASCII string
   `0123456789abcdefghijklmnopqrstuvwxyz!@#$%^&*`.
 * Stored value: standard **Base64** of the ciphertext (no IV prefix, no MAC).
 * Decrypt = reverse. A value that fails to decrypt (bad Base64/padding) is treated as "not encrypted";

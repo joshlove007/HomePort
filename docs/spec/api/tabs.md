@@ -28,7 +28,10 @@ need the form key or API key (FK).
 | `timeout_ms` | int | Milliseconds for `timeout`. |
 | `preload` | 0/1 | Load the tab's content at start-up. |
 
-### Visibility rule (used for menus, `/launch`, and forward-auth by tab name)
+### Visibility rule (used for menus and `/launch`)
+
+Forward auth by tab name does **not** use this rule: it only takes the tab's `group_id` as the
+threshold (see api/auth.md).
 
 A tab is visible to a caller with group id *g* when `enabled = 1` and
 `group_id_max <= g <= group_id`. If *g* <= 1, every enabled tab with `add_to_admin = 1` is added

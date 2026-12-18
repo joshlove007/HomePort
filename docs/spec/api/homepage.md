@@ -92,7 +92,9 @@ Items added within the last 300 s get the placeholder image (Plex art not ready 
 ## GET /api/v2/homepage/image
 
 * **Auth:** none in Organizr (open image proxy). HomePort SHOULD require the caller to pass the
-  gate of the item matching `source` (deliberate hardening).
+  gate of the item matching `source` (deliberate hardening). HomePort's image cache is **not** served
+  as public static files: cached artwork is only returned through this gated route, and `imageURL` /
+  `nowPlayingImageURL` always point at the route (never at a `data/cache/...` path).
 * **Query:** `source` (`plex`, `emby`, `jellyfin`), `img` (Plex: image path such as
   `/library/metadata/1/thumb/123`; Emby/Jellyfin: item id), `height`, `width`, `key` (cache name; a
   `$...` suffix forces refresh), `type` (Emby/Jellyfin image type, e.g. `Primary`, `Backdrop`).

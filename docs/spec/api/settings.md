@@ -11,6 +11,10 @@ All routes here require level **1** (Admin/Co-Admin or API key). None of them is
   (base64 text), API tokens/keys (`organizrAPI`, `plexToken`, OIDC client secrets, ...) in clear.
 * HomePort: SHOULD mask every secret-classified key (see settings.md "Secret" column) with the same
   `***Secure***` marker. This is a deliberate divergence; document it for API users.
+* HomePort write rule that goes with the masking: on `PUT /api/v2/config`, a secret-classified key
+  whose value is exactly `***Secure***` means **leave the stored value unchanged** (so a client that
+  reads the config and saves it back never overwrites a working credential). To clear a secret, send
+  an empty string `""`.
 
 ## GET /api/v2/config/{item}
 

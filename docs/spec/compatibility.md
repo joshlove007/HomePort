@@ -78,12 +78,15 @@ All of these must be (a) set on the parent domain **and** the portal host, (b) d
 
 1. Locate `config.php` (`data/config/` first, then `api/config/`), parse it **without executing PHP**
    (data-model.md §2). Abort if `organizrHash` or `uuid` missing.
-2. Read `dbLocation` + `dbName`; open the SQLite file read-only (copy it first; it may be in WAL mode –
-   copy `-wal`/`-shm` too or checkpoint a copy).
+2. Read `dbLocation` + `dbName`; take a **consistent** snapshot of the SQLite file: either use SQLite's
+   online backup API against the live file, or stop Organizr, checkpoint, and copy the database while it
+   stays stopped. Never copy the main file and its `-wal` separately from a running install (a
+   checkpoint between the copies gives an inconsistent snapshot). Open the snapshot read-only.
 3. Import `groups` (keep `group_id`), `users` (keep `id`, bcrypt hash, `group_id`, flags), `categories`
    (keep `category_id`), `tabs` (keep ids/order/ranges/types), unexpired `tokens`, `BOOKMARK-*`.
-4. Decrypt every `enc` secret (data-model.md §3) and every `clear` secret; store them in HomePort's
-   secret store; report decryption failures (likely plaintext values).
+4. Decrypt every `enc` secret (data-model.md §3); take `clear` secrets as they are (they are plaintext,
+   do not try to decrypt them). Store both classes in HomePort's secret store; report decryption
+   failures of `enc` values (likely plaintext that was never encrypted).
 5. Copy files: `data/userTabs/*`, `plugins/images/userAvatars/*`; rewrite references to HomePort paths.
    Map bundled icon paths (`plugins/images/tabs/*.png`) to HomePort's own icon set (do not copy
    upstream assets); keep `fontawesome::`/`materialize::` style references if HomePort supports the
