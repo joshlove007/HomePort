@@ -17,8 +17,9 @@ internal static class CompatAccess
         GroupOf(context.HttpContext) <= maxLevel ? next(context) : ValueTask.FromResult<object?>(OrganizrResponse.NotAuthorized());
 
     /// <summary>
-    /// The caller's level. Today that's the HomePort session (or guest); the API key (level 0) and the
-    /// Organizr-compatible session cookie are resolved here once they exist (docs/spec/api/index.md, "Identity and authorization").
+    /// The caller's level (docs/spec/api/index.md, "Identity and authorization"): 0 with the API key, else the session's
+    /// group (HomePort or Organizr-compatible cookie, see <see cref="CompatAuthenticationHandler"/>), else guest.
     /// </summary>
-    internal static int GroupOf(HttpContext context) => CurrentUser.From(context).GroupId;
+    internal static int GroupOf(HttpContext context) =>
+        CompatSession.IsApiKey(context) ? Data.GroupLevels.Admin : CurrentUser.From(context).GroupId;
 }

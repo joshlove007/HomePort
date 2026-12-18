@@ -36,6 +36,16 @@ public sealed class User
 
     public DateTime? LastLogin { get; set; }
 
+    /// <summary>
+    /// SHA-256 hashes (hex, space separated) of the unused two-factor recovery codes. The TOTP secret itself is the
+    /// secret <c>users.&lt;id&gt;.totpSecret</c> in <see cref="SecretStore"/>.
+    /// </summary>
+    [MaxLength(1000)]
+    public string? TotpRecoveryCodes { get; set; }
+
+    /// <summary>The last TOTP time step accepted, so a code can't be used twice.</summary>
+    public long? TotpLastStep { get; set; }
+
     /// <summary>Where the account came from: <c>local</c>, <c>ldap</c>, <c>oidc</c> or <c>import</c>.</summary>
     [MaxLength(50)]
     public string AuthSource { get; set; } = "local";

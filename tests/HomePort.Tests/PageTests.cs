@@ -51,13 +51,14 @@ public sealed partial class PageTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
-    public async Task Sign_in_page_is_a_placeholder()
+    public async Task Sign_in_page_shows_the_password_form()
     {
         using var client = _factory.AnonymousClient();
 
         var html = await client.GetStringAsync(new Uri("/signin", UriKind.Relative), TestContext.Current.CancellationToken);
 
-        Assert.Contains("Sign-in arrives in the next step", html, StringComparison.Ordinal);
+        Assert.Contains("name=\"Password\"", html, StringComparison.Ordinal);
+        Assert.Contains("__RequestVerificationToken", html, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1,0 +1,108 @@
+using HomePort.Web.Hosting;
+
+namespace HomePort.Web.Auth;
+
+/// <summary>
+/// Cookies other software reads (the compat session token, SSO cookies). Each is written twice, on the parent domain
+/// and on the request's host, as docs/spec/auth-and-sso.md §4.1 describes, so apps on sibling subdomains see it.
+/// <see cref="HomePortOptions.CookieDomain"/>, when set, replaces the derived parent domain.
+/// </summary>
+internal static class CompatCookies
+{
+    private static readonly HashSet<string> DynamicDnsSuffixes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ddns.net", "ddnsking.com", "3utilities.com", "bounceme.net", "freedynamicdns.net", "freedynamicdns.org", "gotdns.ch",
+        "hopto.org", "myddns.me", "myds.me", "myftp.biz", "myftp.org", "myvnc.com", "noip.com", "onthewifi.com",
+        "redirectme.net", "serveblog.net", "servecounterstrike.com", "serveftp.com", "servegame.com", "servehalflife.com",
+        "servehttp.com", "serveirc.com", "serveminecraft.net", "servemp3.com", "servepics.com", "servequake.com", "sytes.net",
+        "viewdns.net", "webhop.me", "zapto.org",
+    };
+
+    /// <summary>Sets <paramref name="name"/> on the parent domain and the host. HttpOnly unless <paramref name="scriptReadable"/>.</summary>
+    public static void Append(HttpContext http, string name, string value, DateTimeOffset expires, bool scriptReadable = false)
+    {
+        foreach (var domain in Domains(http))
+        {
+            http.Response.Cookies.Append(name, value, Options(http, domain, expires, scriptReadable));
+        }
+    }
+
+    /// <summary>Deletes <paramref name="name"/> from the parent domain and the host.</summary>
+    public static void Delete(HttpContext http, string name)
+    {
+        var past = DateTimeOffset.UnixEpoch;
+        foreach (var domain in Domains(http))
+        {
+            http.Response.Cookies.Append(name, string.Empty, Options(http, domain, past, scriptReadable: false));
+        }
+    }
+
+    /// <summary>The parent domain from docs/spec/auth-and-sso.md §4.1 (with a leading dot), or null when there is none (IP address, single label).</summary>
+    public static string? DeriveParentDomain(string host)
+    {
+        host = host.Trim().TrimEnd('.').ToLowerInvariant();
+        if (host.Length == 0 || host.Contains(':', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var labels = host.Split('.');
+        var dots = labels.Length - 1;
+        switch (dots)
+        {
+            case 0:
+                return null;
+            case 1:
+                return "." + host;
+            case 2:
+                if (labels[0] == "www")
+                {
+                    return "." + labels[1] + "." + labels[2];
+                }
+
+                return labels[1] == "co" || DynamicDnsSuffixes.Contains(labels[1] + "." + labels[2])
+                    ? "." + host
+                    : "." + labels[1] + "." + labels[2];
+            default:
+                if (char.IsAsciiDigit(host[0]))
+                {
+                    return null;
+                }
+
+                // Organizr keeps at most three labels after the first, or four when labels 3-4 are a dynamic DNS name.
+                return DynamicDnsSuffixes.Contains(labels[2] + "." + labels[3])
+                    ? "." + string.Join('.', labels[..4])
+                    : "." + string.Join('.', labels[1..4]);
+        }
+    }
+
+    /// <summary>The domains to write to: parent domain and host, or a single host-only cookie when there's no parent domain.</summary>
+    internal static IReadOnlyList<string?> Domains(HttpContext http)
+    {
+        var host = http.Request.Host.Host;
+        var configured = http.RequestServices.GetRequiredService<HomePortOptions>().CookieDomain;
+        var parent = string.IsNullOrWhiteSpace(configured) ? DeriveParentDomain(host) : configured.Trim();
+        if (parent is null)
+        {
+            return [null];
+        }
+
+        return string.Equals(parent.TrimStart('.'), host, StringComparison.OrdinalIgnoreCase) ? [parent] : [parent, host];
+    }
+
+    private static CookieOptions Options(HttpContext http, string? domain, DateTimeOffset expires, bool scriptReadable)
+    {
+        var https = http.Request.IsHttps;
+        return new CookieOptions
+        {
+            Domain = domain,
+            Path = "/",
+            Expires = expires,
+            // Cross-site (SameSite=None) only works over https; over http Lax still reaches sibling subdomains.
+            SameSite = https ? SameSiteMode.None : SameSiteMode.Lax,
+            Secure = https,
+            // HomePort's own deliberate hardening: HttpOnly over http too.
+            HttpOnly = !scriptReadable,
+        };
+    }
+}

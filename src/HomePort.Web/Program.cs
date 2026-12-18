@@ -16,6 +16,7 @@ var builder = WebApplication.CreateBuilder(args);
 var options = builder.AddHomePortHosting();
 builder.AddHomePortData(options.ResolvedDataPath);
 builder.AddHomePortAuth(options);
+builder.AddHomePortSignin();
 builder.AddHomePortUi();
 
 var app = builder.Build();

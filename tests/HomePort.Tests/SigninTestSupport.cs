@@ -1,0 +1,148 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests;
+
+/// <summary>Stands in for the directory: accepts the bind names and passwords in <see cref="Accounts"/>.</summary>
+internal sealed class FakeLdapGateway : LdapGateway
+{
+    public Dictionary<string, string> Accounts { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public Dictionary<string, LdapPerson> People { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>When set, every bind answers with this (for example <see cref="LdapBindStatus.Unreachable"/>).</summary>
+    public LdapBindStatus? Outage { get; set; }
+
+    public List<(string Name, LdapLookup? Lookup)> Binds { get; } = [];
+
+    public override Task<LdapBindResult> BindAsync(LdapSettings settings, string name, string password, LdapLookup? lookup, CancellationToken cancellationToken)
+    {
+        lock (Binds)
+        {
+            Binds.Add((name, lookup));
+        }
+
+        if (Outage is { } status)
+        {
+            return Task.FromResult(new LdapBindResult(status, "synthetic directory error"));
+        }
+
+        if (name.Length > 0 && (!Accounts.TryGetValue(name, out var expected) || expected != password))
+        {
+            return Task.FromResult(new LdapBindResult(LdapBindStatus.InvalidCredentials, "Invalid Credentials"));
+        }
+
+        var person = lookup?.LoginName is { } login && People.TryGetValue(login, out var found) ? found : null;
+        return Task.FromResult(new LdapBindResult(LdapBindStatus.Ok, null, person));
+    }
+}
+
+/// <summary>A HomePort instance whose directory is <see cref="FakeLdapGateway"/>, shared by one test class.</summary>
+public sealed partial class SigninFixture : IDisposable
+{
+    public SigninFixture()
+    {
+        Factory = new HomePortFactory { ConfigureServices = services => services.AddSingleton<LdapGateway>(Ldap) };
+    }
+
+    public HomePortFactory Factory { get; }
+
+    internal FakeLdapGateway Ldap { get; } = new();
+
+    private static int _nextIp;
+
+    /// <summary>A client address no other test uses, so per-IP lockouts don't leak between tests.</summary>
+    public static string NewIp()
+    {
+        var n = Interlocked.Increment(ref _nextIp);
+        return $"10.20.{n / 250}.{(n % 250) + 1}";
+    }
+
+    public async Task<User> AddUserAsync(string username, string? password, int groupId = GroupLevels.User, string? email = null, Action<User>? change = null)
+    {
+        User user = null!;
+        await Factory.UpdateAsync(async db =>
+        {
+            user = new User { Username = username, Email = email, GroupId = groupId, Created = DateTime.UtcNow };
+            if (password is not null)
+            {
+                user.PasswordHash = LocalPasswords.Hash(user, password);
+            }
+
+            change?.Invoke(user);
+            db.Users.Add(user);
+            await db.SaveChangesAsync();
+        });
+        return user;
+    }
+
+    public async Task SaveAsync<T>(string section, T value)
+        where T : class
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(section, value);
+    }
+
+    public async Task<T> WithScopeAsync<T>(Func<IServiceProvider, Task<T>> work)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        return await work(scope.ServiceProvider);
+    }
+
+    public async Task<User> ReloadAsync(int userId) =>
+        await WithScopeAsync(services => services.GetRequiredService<HomePortDb>().Users.FindAsync(userId).AsTask()) ?? throw new InvalidOperationException();
+
+    /// <summary>POST /api/v2/login with a form body, from <paramref name="ip"/>.</summary>
+    public static async Task<HttpResponseMessage> CompatLoginAsync(HttpClient client, string ip, params (string Key, string Value)[] fields)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/login", UriKind.Relative))
+        {
+            Content = new FormUrlEncodedContent(fields.Select(f => new KeyValuePair<string, string>(f.Key, f.Value))),
+        };
+        request.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+        return await client.SendAsync(request, TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>Loads the sign-in page and posts <paramref name="fields"/> as form <paramref name="handler"/>, the way a browser would.</summary>
+    public static async Task<HttpResponseMessage> PostSignInPageAsync(HttpClient client, string ip, string query, string handler, params (string Key, string Value)[] fields)
+    {
+        var url = new Uri("/signin" + query, UriKind.Relative);
+        using var get = new HttpRequestMessage(HttpMethod.Get, url);
+        get.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+        using var page = await client.SendAsync(get, TestContext.Current.CancellationToken);
+        var html = await page.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        return await PostFormAsync(client, ip, url, html, handler, fields);
+    }
+
+    public static async Task<HttpResponseMessage> PostFormAsync(HttpClient client, string ip, Uri url, string html, string handler, params (string Key, string Value)[] fields)
+    {
+        var token = AntiforgeryToken().Match(html).Groups[1].Value;
+        using var post = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new FormUrlEncodedContent(
+                [new("_handler", handler), new("__RequestVerificationToken", WebUtility.HtmlDecode(token)), .. fields.Select(f => new KeyValuePair<string, string>(f.Key, f.Value))]),
+        };
+        post.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+        return await client.SendAsync(post, TestContext.Current.CancellationToken);
+    }
+
+    public static IEnumerable<string> SetCookies(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("Set-Cookie", out var values) ? values : [];
+
+    /// <summary>The value of the first Set-Cookie for a cookie whose name starts with <paramref name="prefix"/>.</summary>
+    public static (string Name, string Value)? FindCookie(HttpResponseMessage response, string prefix) =>
+        SetCookies(response)
+            .Select(header => header.Split(';')[0].Split('=', 2))
+            .Where(pair => pair[0].StartsWith(prefix, StringComparison.Ordinal) && pair[1].Length > 0)
+            .Select(pair => (pair[0], pair[1]))
+            .Cast<(string, string)?>()
+            .FirstOrDefault();
+
+    public void Dispose() => Factory.Dispose();
+
+    [GeneratedRegex("name=\"__RequestVerificationToken\" value=\"([^\"]+)\"")]
+    private static partial Regex AntiforgeryToken();
+}

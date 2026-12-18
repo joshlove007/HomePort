@@ -1,0 +1,213 @@
+@page "/account/security"
+@attribute [RequireGroup(GroupLevels.AnySignedIn)]
+@using Microsoft.AspNetCore.DataProtection
+@using QRCoder
+@inject HomePortDb Db
+@inject SecretStore Secrets
+@inject PasswordSignIn PasswordSignIn
+@inject TimeProvider Time
+@inject IDataProtectionProvider DataProtection
+
+<PageTitle>Sign-in security · HomePort</PageTitle>
+<HeadContent>
+    <link rel="stylesheet" href="@Assets["signin.css"]" />
+</HeadContent>
+
+<section class="hp-card hp-narrow hp-account">
+    <h1>Sign-in security</h1>
+
+    @if (_message is not null)
+    {
+        <p role="status">@_message</p>
+    }
+
+    @if (_error is not null)
+    {
+        <p class="hp-signin-error" role="alert">@_error</p>
+    }
+
+    <h2>Two-factor sign-in</h2>
+    @if (_recoveryCodes is not null)
+    {
+        <p>Two-factor sign-in is on. Keep these recovery codes somewhere safe. Each works once if you lose your phone, and they won't be shown again.</p>
+        <ul class="hp-account-codes">
+            @foreach (var recoveryCode in _recoveryCodes)
+            {
+                <li>@recoveryCode</li>
+            }
+        </ul>
+    }
+    else if (_hasTwoFactor)
+    {
+        <p>Two-factor sign-in is on. You'll be asked for a code from your authenticator app after your password.</p>
+        <form method="post" @formname="totp-disable" @onsubmit="DisableAsync" class="hp-signin-form">
+            <AntiforgeryToken />
+            <label for="totp-disable-code">To turn it off, enter a current code or a recovery code</label>
+            <input id="totp-disable-code" name="DisableCode" inputmode="numeric" autocomplete="one-time-code" required />
+            <button type="submit" class="hp-button">Turn off two-factor sign-in</button>
+        </form>
+    }
+    else if (_enrollSecret is not null)
+    {
+        <p>Scan this with an authenticator app (Microsoft Authenticator, Google Authenticator, 1Password, ...), then enter the code it shows.</p>
+        <img class="hp-account-qr" src="@QrCode(_enrollUri!)" alt="QR code for your authenticator app" width="200" height="200" />
+        <p class="hp-muted">Can't scan it? Enter this key instead: <span class="hp-account-key">@_enrollSecret</span></p>
+        <form method="post" @formname="totp-confirm" @onsubmit="ConfirmAsync" class="hp-signin-form">
+            <AntiforgeryToken />
+            <input type="hidden" name="EnrollToken" value="@_enrollToken" />
+            <label for="totp-confirm-code">Code from the app</label>
+            <input id="totp-confirm-code" name="ConfirmCode" inputmode="numeric" autocomplete="one-time-code" required autofocus />
+            <button type="submit" class="hp-button">Turn on two-factor sign-in</button>
+        </form>
+    }
+    else
+    {
+        <p>Add a code from your phone to password sign-ins, so a stolen password isn't enough.</p>
+        <form method="post" @formname="totp-start" @onsubmit="Start" class="hp-signin-form">
+            <AntiforgeryToken />
+            <button type="submit" class="hp-button">Set up two-factor sign-in</button>
+        </form>
+    }
+
+    <h2>Sign out</h2>
+    <form method="post" action="/signout" class="hp-signin-form" data-enhance="false">
+        <AntiforgeryToken />
+        <button type="submit" class="hp-button">Sign out</button>
+    </form>
+</section>
+
+@code {
+    private static readonly TimeSpan EnrollLifetime = TimeSpan.FromMinutes(15);
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "totp-confirm")]
+    private string? EnrollToken { get; set; }
+
+    [SupplyParameterFromForm(FormName = "totp-confirm")]
+    private string? ConfirmCode { get; set; }
+
+    [SupplyParameterFromForm(FormName = "totp-disable")]
+    private string? DisableCode { get; set; }
+
+    private User? _user;
+    private bool _hasTwoFactor;
+    private string? _enrollSecret;
+    private string? _enrollUri;
+    private string? _enrollToken;
+    private IReadOnlyList<string>? _recoveryCodes;
+    private string? _message;
+    private string? _error;
+
+    private CancellationToken Aborted => HttpContext.RequestAborted;
+
+    // The secret being set up travels in the form, encrypted, bound to this user and short-lived.
+    private ITimeLimitedDataProtector EnrollProtector =>
+        DataProtection.CreateProtector("HomePort.Totp.Enroll").ToTimeLimitedDataProtector();
+
+    protected override async Task OnInitializedAsync()
+    {
+        var id = CurrentUser.From(HttpContext).Id;
+        _user = id is null ? null : await Db.Users.FindAsync([id.Value], Aborted);
+        _hasTwoFactor = _user is not null && await PasswordSignIn.HasTwoFactorAsync(_user, Aborted);
+
+        // Blazor only runs a form's handler if that form is on the page, so keep showing the set-up form while it's posted.
+        if (_user is not null && !_hasTwoFactor && ReadEnrollToken() is { } secret)
+        {
+            ShowEnrollment(secret);
+        }
+    }
+
+    private void Start()
+    {
+        if (_user is null)
+        {
+            return;
+        }
+
+        ShowEnrollment(Totp.NewSecret());
+    }
+
+    private async Task ConfirmAsync()
+    {
+        if (_user is null || ReadEnrollToken() is not { } secret)
+        {
+            _error = "That took too long. Please start again.";
+            return;
+        }
+
+        if (Totp.Match(secret, ConfirmCode, Time.GetUtcNow(), null) is not { } step)
+        {
+            _error = "That code didn't work. Check the time on your phone and try the next code.";
+            ShowEnrollment(secret);
+            return;
+        }
+
+        var codes = Totp.NewRecoveryCodes();
+        await Secrets.SetAsync(PasswordSignIn.TotpSecretName(_user.Id), secret, Aborted);
+        _user.TotpRecoveryCodes = Totp.HashRecoveryCodes(codes);
+        _user.TotpLastStep = step;
+        Db.AuditLog.Add(new AuditEntry { Time = Time.GetUtcNow().UtcDateTime, UserId = _user.Id, Username = _user.Username, Action = "user.2fa.on" });
+        await Db.SaveChangesAsync(Aborted);
+        _recoveryCodes = codes;
+        _hasTwoFactor = true;
+    }
+
+    private async Task DisableAsync()
+    {
+        if (_user is null || !_hasTwoFactor)
+        {
+            return;
+        }
+
+        var settings = await PasswordSignIn.GetSettingsAsync(Aborted);
+        var status = await PasswordSignIn.CheckTwoFactorAsync(HttpContext, settings, _user, DisableCode, Aborted);
+        if (status != SignInStatus.Success)
+        {
+            _error = status == SignInStatus.LockedOut ? "Too many attempts. Please wait a minute and try again." : "That code didn't work.";
+            return;
+        }
+
+        await Secrets.RemoveAsync(PasswordSignIn.TotpSecretName(_user.Id), Aborted);
+        _user.TotpRecoveryCodes = null;
+        _user.TotpLastStep = null;
+        Db.AuditLog.Add(new AuditEntry { Time = Time.GetUtcNow().UtcDateTime, UserId = _user.Id, Username = _user.Username, Action = "user.2fa.off" });
+        await Db.SaveChangesAsync(Aborted);
+        _hasTwoFactor = false;
+        _message = "Two-factor sign-in is off.";
+    }
+
+    private void ShowEnrollment(string secret)
+    {
+        _enrollSecret = secret;
+        _enrollUri = Totp.OtpAuthUri("HomePort", _user!.Username, secret);
+        _enrollToken = EnrollProtector.Protect($"{_user.Id}:{secret}", EnrollLifetime);
+    }
+
+    private string? ReadEnrollToken()
+    {
+        if (string.IsNullOrEmpty(EnrollToken))
+        {
+            return null;
+        }
+
+        try
+        {
+            var parts = EnrollProtector.Unprotect(EnrollToken).Split(':', 2);
+            return parts.Length == 2 && parts[0] == _user!.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) ? parts[1] : null;
+        }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            return null;
+        }
+    }
+
+    private static string QrCode(string text)
+    {
+        using var generator = new QRCodeGenerator();
+        using var data = generator.CreateQrCode(text, QRCodeGenerator.ECCLevel.M);
+        var png = new PngByteQRCode(data).GetGraphic(6);
+        return "data:image/png;base64," + Convert.ToBase64String(png);
+    }
+}

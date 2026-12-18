@@ -1,0 +1,141 @@
+using System.Text;
+using HomePort.Web.Auth;
+
+namespace HomePort.Tests;
+
+public sealed class SigninUnitTests
+{
+    // RFC 6238 appendix B, SHA-1, last six digits.
+    [Theory]
+    [InlineData(59, "287082")]
+    [InlineData(1111111109, "081804")]
+    [InlineData(1234567890, "005924")]
+    [InlineData(2000000000, "279037")]
+    public void Totp_matches_the_rfc_test_vectors(long unixSeconds, string expected)
+    {
+        var secret = Totp.ToBase32(Encoding.ASCII.GetBytes("12345678901234567890"));
+
+        Assert.Equal("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", secret);
+        Assert.Equal(expected, Totp.Code(secret, Totp.StepAt(DateTimeOffset.FromUnixTimeSeconds(unixSeconds))));
+    }
+
+    [Fact]
+    public void Totp_accepts_one_step_either_side_and_never_an_older_step()
+    {
+        var secret = Totp.NewSecret();
+        var now = DateTimeOffset.UtcNow;
+        var step = Totp.StepAt(now);
+
+        Assert.Equal(step - 1, Totp.Match(secret, Totp.Code(secret, step - 1), now, null));
+        Assert.Equal(step + 1, Totp.Match(secret, Totp.Code(secret, step + 1), now, null));
+        Assert.Null(Totp.Match(secret, Totp.Code(secret, step - 2), now, null));
+        Assert.Null(Totp.Match(secret, Totp.Code(secret, step), now, step));
+        Assert.Null(Totp.Match(secret, "12345", now, null));
+    }
+
+    [Fact]
+    public void Recovery_codes_work_once()
+    {
+        var codes = Totp.NewRecoveryCodes();
+        var stored = Totp.HashRecoveryCodes(codes);
+
+        var remaining = Totp.UseRecoveryCode(stored, codes[3].ToUpperInvariant());
+
+        Assert.Equal(10, codes.Distinct().Count());
+        Assert.DoesNotContain(codes[3], stored, StringComparison.Ordinal);
+        Assert.NotNull(remaining);
+        Assert.Equal(9, remaining.Split(' ').Length);
+        Assert.Null(Totp.UseRecoveryCode(remaining, codes[3]));
+        Assert.Null(Totp.UseRecoveryCode(stored, "not-a-code!"));
+    }
+
+    [Theory]
+    [InlineData("homepage.example.com", ".example.com")]
+    [InlineData("example.com", ".example.com")]
+    [InlineData("www.example.com", ".example.com")]
+    [InlineData("example.co.uk", ".example.co.uk")]
+    [InlineData("home.myds.me", ".home.myds.me")]
+    [InlineData("portal.home.example.com", ".home.example.com")]
+    [InlineData("a.b.c.d.e", ".b.c.d")]
+    [InlineData("a.b.myds.me", ".a.b.myds.me")]
+    [InlineData("localhost", null)]
+    [InlineData("10.0.0.5", null)]
+    [InlineData("[::1]", null)]
+    public void The_parent_cookie_domain_follows_the_spec(string host, string? expected) =>
+        Assert.Equal(expected, CompatCookies.DeriveParentDomain(host));
+
+    [Theory]
+    [InlineData("/admin", true)]
+    [InlineData("/", true)]
+    [InlineData("//evil.example", false)]
+    [InlineData("/\\evil.example", false)]
+    [InlineData("https://homeport.example", false)]
+    [InlineData("admin", false)]
+    public void Local_return_paths_are_single_slash_paths(string value, bool expected) =>
+        Assert.Equal(expected, ReturnUrls.IsLocalPath(value));
+
+    [Theory]
+    [InlineData("sonarr.example.com", "sonarr.example.com", true)]
+    [InlineData("Sonarr.Example.com", "sonarr.example.com", true)]
+    [InlineData("sonarr.example.com", "*.example.com", true)]
+    [InlineData("sonarr.example.com", ".example.com", true)]
+    [InlineData("example.com", "*.example.com", false)]
+    [InlineData("evilexample.com", "*.example.com", false)]
+    [InlineData("sonarr.example.com.evil.test", "*.example.com", false)]
+    public void Return_host_patterns_match_hosts_and_subdomains(string host, string pattern, bool expected) =>
+        Assert.Equal(expected, ReturnUrls.HostMatches(host, pattern));
+
+    [Fact]
+    public void Ldap_lookups_escape_the_login_name_and_drop_the_domain()
+    {
+        Assert.Equal("(|(sAMAccountName=alice)(userPrincipalName=alice)(mail=alice)(uid=alice))", LdapFilter.ForLoginName("CORP\\alice"));
+        Assert.Equal(@"a\2a\28b\29\5c", LdapFilter.Escape("a*(b)\\"));
+    }
+
+    [Fact]
+    public void Ldap_hosts_use_the_first_hosts_port_and_scheme()
+    {
+        var (hosts, port, ssl) = new LdapSettings { Hosts = ["ldaps://dc1.corp.test:1636", "dc2.corp.test"] }.Endpoints();
+        var (_, plainPort, plainSsl) = new LdapSettings { Hosts = ["dc1.corp.test, dc2.corp.test"] }.Endpoints();
+        var (_, sslPort, _) = new LdapSettings { Hosts = ["dc1.corp.test"], UseSsl = true }.Endpoints();
+
+        Assert.Equal(["dc1.corp.test", "dc2.corp.test"], hosts);
+        Assert.Equal(1636, port);
+        Assert.True(ssl);
+        Assert.Equal(389, plainPort);
+        Assert.False(plainSsl);
+        Assert.Equal(636, sslPort);
+    }
+
+    [Fact]
+    public void Compat_tokens_must_be_signed_current_and_untampered()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var claims = new CompatTokenClaims(7, "alice", "alice@example.test", null, "User", 4, "session-1", now, now.AddDays(1));
+        var token = CompatToken.Create(claims, "install-key");
+        var parts = token.Split('.');
+        var promoted = CompatToken.Create(claims with { GroupId = 0 }, "install-key").Split('.')[1];
+
+        Assert.Equal(claims with { IssuedAt = DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds()), Expires = DateTimeOffset.FromUnixTimeSeconds(now.AddDays(1).ToUnixTimeSeconds()) }, CompatToken.Read(token, "install-key", now));
+        Assert.Null(CompatToken.Read(token, "other-key", now));
+        Assert.Null(CompatToken.Read(token, "install-key", now.AddDays(2)));
+        Assert.Null(CompatToken.Read(parts[0] + "." + promoted + "." + parts[2], "install-key", now));
+        Assert.Null(CompatToken.Read(token[..^2], "install-key", now));
+        Assert.Null(CompatToken.Read("not a token", "install-key", now));
+    }
+
+    [Fact]
+    public void Imported_bcrypt_hashes_verify_and_ask_for_a_rehash()
+    {
+        var user = new HomePort.Data.User { Username = "imported" };
+        user.PasswordHash = "$2y$" + BCrypt.Net.BCrypt.HashPassword("Imported-pass-9", 4)[4..];
+
+        Assert.True(LocalPasswords.Verify(user, "Imported-pass-9", out var rehash));
+        Assert.True(rehash);
+        Assert.False(LocalPasswords.Verify(user, "wrong", out _));
+
+        user.PasswordHash = LocalPasswords.Hash(user, "Fresh-pass-1");
+        Assert.True(LocalPasswords.Verify(user, "Fresh-pass-1", out rehash));
+        Assert.False(rehash);
+    }
+}
