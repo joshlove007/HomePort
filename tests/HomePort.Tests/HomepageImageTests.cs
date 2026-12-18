@@ -153,12 +153,20 @@ public sealed class HomepageImageTests : IDisposable
     public async Task A_cancelled_cache_write_leaves_no_temporary_file()
     {
         using var temp = new TempDirectory();
-        using var cancelled = new CancellationTokenSource();
-        await cancelled.CancelAsync();
+        string? started = null;
+
+        // The request is cancelled halfway through writing the temporary file.
+        async Task WriteHalfThenCancel(string file, byte[] bytes, CancellationToken cancellationToken)
+        {
+            started = file;
+            await File.WriteAllBytesAsync(file, bytes[..(bytes.Length / 2)], cancellationToken);
+            throw new OperationCanceledException();
+        }
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            HomepageImages.WriteCacheAsync(Path.Combine(temp.Path, "art.jpg"), TestArtWidget.Jpeg, DateTime.UtcNow, 1024 * 1024, cancelled.Token));
+            HomepageImages.WriteCacheAsync(Path.Combine(temp.Path, "art.jpg"), TestArtWidget.Jpeg, DateTime.UtcNow, 1024 * 1024, Cancel, WriteHalfThenCancel));
 
+        Assert.EndsWith(".tmp", started, StringComparison.Ordinal);
         Assert.Empty(Directory.GetFiles(temp.Path));
     }
 

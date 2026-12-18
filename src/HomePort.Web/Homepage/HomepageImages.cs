@@ -173,7 +173,10 @@ internal static partial class HomepageImages
     /// Stores an image in the cache (atomically, through a temporary file) and keeps the folder within its cap. An
     /// image bigger than the whole cap isn't stored at all; the caller still serves it.
     /// </summary>
-    internal static async Task WriteCacheAsync(string path, byte[] bytes, DateTime now, long maxCacheBytes, CancellationToken cancellationToken)
+    /// <remarks><paramref name="writeFile"/> replaces the file write in tests (default <see cref="File.WriteAllBytesAsync(string, byte[], CancellationToken)"/>).</remarks>
+    internal static async Task WriteCacheAsync(
+        string path, byte[] bytes, DateTime now, long maxCacheBytes, CancellationToken cancellationToken,
+        Func<string, byte[], CancellationToken, Task>? writeFile = null)
     {
         if (bytes.Length > maxCacheBytes)
         {
@@ -184,7 +187,7 @@ internal static partial class HomepageImages
         var temporary = new FileInfo($"{path}.{Guid.NewGuid():N}{TemporarySuffix}");
         try
         {
-            await File.WriteAllBytesAsync(temporary.FullName, bytes, cancellationToken);
+            await (writeFile ?? File.WriteAllBytesAsync)(temporary.FullName, bytes, cancellationToken);
             File.Move(temporary.FullName, path, overwrite: true);
         }
         catch (IOException)
