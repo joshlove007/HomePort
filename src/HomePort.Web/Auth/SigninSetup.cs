@@ -3,7 +3,8 @@ using Microsoft.AspNetCore.Authentication;
 namespace HomePort.Web.Auth;
 
 /// <summary>
-/// Password sign-in, two-factor codes, LDAP, the sign-in page's settings and the Organizr-compatible session
+/// Password sign-in, two-factor codes, LDAP, the sign-in page's settings and background photo
+/// (<see cref="SigninBackground"/>), and the Organizr-compatible session
 /// (cookie, API key). The page is <c>Components/Portal/SignIn.razor</c>; compat routes are in <c>Compat/</c>.
 /// Sign-out is <c>POST /signout</c> (Auth/SignOutEndpoints.cs); the compat cookie is cleared by a signing-out hook.
 /// </summary>
@@ -21,6 +22,7 @@ internal static class SigninSetup
         services.AddScoped<LdapDirectory>();
         services.AddScoped<PasswordSignIn>();
         services.AddScoped<CompatKeys>();
+        services.AddScoped<SigninBackground>();
 
         // Requests are authenticated by the HomePort cookie or, failing that, the compat cookie; everything else
         // (challenge, sign-in, sign-out) stays with the HomePort cookie scheme.

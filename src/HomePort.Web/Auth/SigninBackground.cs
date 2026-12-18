@@ -1,0 +1,138 @@
+using System.Security.Cryptography;
+using HomePort.Data;
+using HomePort.Web.Hosting;
+using HomePort.Web.Icons;
+using HomePort.Web.Users.Avatars;
+
+namespace HomePort.Web.Auth;
+
+/// <summary>The sign-in page's background photo (settings section <c>signin.background</c>).</summary>
+internal sealed class SigninBackgroundSettings
+{
+    public const string Section = "signin.background";
+
+    public const int MinDim = 20;
+    public const int MaxDim = 80;
+    public const int DefaultDim = 45;
+
+    /// <summary>The photo's file name in <c>&lt;DataPath&gt;/images/signin</c> (its content hash and extension), or null for the default background.</summary>
+    public string? File { get; set; }
+
+    /// <summary>How much the dark overlay over the photo dims it, in percent.</summary>
+    public int Dim { get; set; } = DefaultDim;
+
+    public int EffectiveDim => Math.Clamp(Dim, MinDim, MaxDim);
+}
+
+/// <summary>
+/// Stores the sign-in background an admin uploads (JPEG, PNG or WebP, at most <see cref="MaxBytes"/>, checked from the
+/// bytes) under a name made of its content hash, so its URL changes whenever the photo does and the file can be cached
+/// for good. Served to everyone by <see cref="SigninBackgroundEndpoints"/>, since the sign-in page shows it.
+/// </summary>
+internal sealed class SigninBackground(HomePortOptions options, SettingsStore settings)
+{
+    public const int MaxBytes = 8 * 1024 * 1024;
+
+    public const string UrlPrefix = "/signin/background/";
+
+    public string Folder => Path.Combine(options.ResolvedDataPath, "images", "signin");
+
+    /// <summary>Why <paramref name="bytes"/> can't be a sign-in background, or null when it can; with its extension.</summary>
+    public static (string? Extension, string? Error) Check(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length == 0)
+        {
+            return (null, "That file is empty.");
+        }
+
+        if (bytes.Length > MaxBytes)
+        {
+            return (null, TooBig);
+        }
+
+        var extension = IconFiles.Sniff(bytes);
+        if (extension is not (".jpg" or ".png" or ".webp"))
+        {
+            return (null, WrongType);
+        }
+
+        return ImageCheck.IsWellFormed(bytes, extension) ? (extension, null) : (null, NotAnImage);
+    }
+
+    public const string NotAnImage = "That file isn't a complete JPEG, PNG or WebP image.";
+
+    public const string TooBig = "Choose an image of at most 8 MB.";
+
+    public const string WrongType = "Choose a JPEG, PNG or WebP image.";
+
+    public Task<SigninBackgroundSettings> GetSettingsAsync(CancellationToken cancellationToken) =>
+        settings.GetAsync<SigninBackgroundSettings>(SigninBackgroundSettings.Section, cancellationToken);
+
+    /// <summary>Where the current photo is served, or null when there is none (or its file has gone).</summary>
+    public string? UrlFor(SigninBackgroundSettings current) =>
+        current.File is { } file && IsFileName(file) && System.IO.File.Exists(Path.Combine(Folder, file)) ? UrlPrefix + file : null;
+
+    /// <summary>Stores <paramref name="bytes"/> as the background and removes the previous photo. Returns an error message, or null when saved.</summary>
+    public async Task<string?> SaveAsync(byte[] bytes, CancellationToken cancellationToken)
+    {
+        var (extension, error) = Check(bytes);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        var name = Convert.ToHexStringLower(SHA256.HashData(bytes))[..20] + extension;
+        Directory.CreateDirectory(Folder);
+        await System.IO.File.WriteAllBytesAsync(Path.Combine(Folder, name), bytes, cancellationToken);
+
+        var current = await GetSettingsAsync(cancellationToken);
+        var previous = current.File;
+        current.File = name;
+        await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
+        if (previous != name)
+        {
+            Delete(previous);
+        }
+
+        return null;
+    }
+
+    /// <summary>Goes back to the default background.</summary>
+    public async Task RemoveAsync(CancellationToken cancellationToken)
+    {
+        var current = await GetSettingsAsync(cancellationToken);
+        var previous = current.File;
+        current.File = null;
+        await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
+        Delete(previous);
+    }
+
+    public async Task SaveDimAsync(int dim, CancellationToken cancellationToken)
+    {
+        var current = await GetSettingsAsync(cancellationToken);
+        current.Dim = Math.Clamp(dim, SigninBackgroundSettings.MinDim, SigninBackgroundSettings.MaxDim);
+        await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
+    }
+
+    /// <summary>Only names this class writes: hex, then one of the allowed extensions. Nothing else in the data folder is reachable.</summary>
+    public static bool IsFileName(string file) =>
+        Path.GetExtension(file) is ".jpg" or ".png" or ".webp" &&
+        Path.GetFileNameWithoutExtension(file) is { Length: 20 } stem && stem.All(char.IsAsciiHexDigitLower);
+
+    private void Delete(string? file)
+    {
+        if (file is null || !IsFileName(file))
+        {
+            return;
+        }
+
+        try
+        {
+            System.IO.File.Delete(Path.Combine(Folder, file));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // A file being served right now (Windows) stays behind; nothing refers to it any more.
+        }
+    }
+}
