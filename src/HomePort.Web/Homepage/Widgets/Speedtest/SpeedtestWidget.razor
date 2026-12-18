@@ -1,0 +1,66 @@
+@attribute [HomepageWidget(WidgetType, "Speedtest", Order = 24, RefreshSeconds = SpeedtestSettings.DefaultRefreshMs / 1000,
+    EnabledKey = "homepageSpeedtestEnabled", SettingsPage = SettingsPath,
+    Description = "The latest download, upload and ping from Speedtest-Tracker, with a small chart of recent tests.")]
+@inherits HomepageWidgetComponent
+@using HomePort.Integrations.Speedtest
+@inject SettingsStore Settings
+
+@* Filled from LoadAsync's JSON by homepage.js; the chart's lines are polyline points computed on the server. *@
+<style>
+    .hp-widget-speedtest .hp-speedtest-now { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin: .25rem 0 .75rem; }
+    .hp-widget-speedtest .hp-speedtest-value { display: flex; flex-direction: column; padding: .5rem .6rem; border: 1px solid var(--hp-border); border-radius: calc(var(--hp-radius) - 4px); }
+    .hp-widget-speedtest .hp-speedtest-label { color: var(--hp-muted); font-size: .8rem; }
+    .hp-widget-speedtest .hp-speedtest-value strong { font-family: var(--hp-heading-font); font-size: 1.5rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+    .hp-widget-speedtest .hp-speedtest-unit { color: var(--hp-muted); font-size: .75rem; }
+    .hp-widget-speedtest .hp-speedtest-chart { margin: 0 0 .5rem; }
+    .hp-widget-speedtest .hp-speedtest-chart svg { display: block; width: 100%; height: 4.5rem; border-bottom: 1px solid var(--hp-border); }
+    .hp-widget-speedtest .hp-speedtest-chart polyline { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+    .hp-widget-speedtest .hp-speedtest-down { stroke: var(--hp-blue); color: var(--hp-blue); }
+    .hp-widget-speedtest .hp-speedtest-up { stroke: var(--hp-teal); color: var(--hp-teal); }
+    .hp-widget-speedtest figcaption { display: flex; flex-wrap: wrap; gap: .25rem .75rem; margin-top: .35rem; font-size: .8rem; color: var(--hp-muted); }
+    .hp-widget-speedtest figcaption .hp-speedtest-down::before, .hp-widget-speedtest figcaption .hp-speedtest-up::before { content: ""; display: inline-block; width: .75rem; height: .2rem; margin-right: .3rem; vertical-align: middle; border-radius: 1px; background: currentColor; }
+    .hp-widget-speedtest table { width: 100%; border-collapse: collapse; font-size: .85rem; font-variant-numeric: tabular-nums; }
+    .hp-widget-speedtest th, .hp-widget-speedtest td { padding: .2rem .25rem; text-align: right; border-bottom: 1px solid var(--hp-border); }
+    .hp-widget-speedtest th:first-child { text-align: left; font-weight: 500; color: var(--hp-muted); }
+    .hp-widget-speedtest thead th { font-weight: 600; color: var(--hp-muted); }
+    @@media (max-width: 380px) { .hp-widget-speedtest .hp-speedtest-value strong { font-size: 1.2rem; } }
+</style>
+
+<h2 class="hp-widget-title" data-hp-text="title" data-hp-show="showTitle" hidden="@(!_showTitle)">@_title</h2>
+<div class="hp-speedtest-now">
+    <p class="hp-speedtest-value"><span class="hp-speedtest-label">Download</span><strong data-hp-text="download">–</strong><span class="hp-speedtest-unit">Mbit/s</span></p>
+    <p class="hp-speedtest-value"><span class="hp-speedtest-label">Upload</span><strong data-hp-text="upload">–</strong><span class="hp-speedtest-unit">Mbit/s</span></p>
+    <p class="hp-speedtest-value"><span class="hp-speedtest-label">Ping</span><strong data-hp-text="ping">–</strong><span class="hp-speedtest-unit">ms</span></p>
+</div>
+<p class="hp-widget-error" data-hp-show="failed" hidden>The latest test failed.</p>
+<figure class="hp-speedtest-chart" data-hp-show="chart.show" hidden>
+    <svg viewBox="0 0 @SpeedtestView.ChartWidth @SpeedtestView.ChartHeight" preserveAspectRatio="none" role="img" aria-label="Download and upload in recent tests">
+        <polyline class="hp-speedtest-down" data-hp-attr="points:chart.download" />
+        <polyline class="hp-speedtest-up" data-hp-attr="points:chart.upload" />
+    </svg>
+    <figcaption>
+        <span class="hp-speedtest-down">Download</span>
+        <span class="hp-speedtest-up">Upload</span>
+        <span>Last <span data-hp-text="chart.tests"></span> tests, peak <span data-hp-text="chart.peak"></span> Mbit/s</span>
+    </figcaption>
+</figure>
+<table data-hp-show="stats" hidden>
+    <thead><tr><th scope="col"><span class="hp-visually-hidden">Statistic</span></th><th scope="col">Down</th><th scope="col">Up</th><th scope="col">Ping</th></tr></thead>
+    <tbody data-hp-list="stats">
+        <template><tr><th scope="row" data-hp-text="label"></th><td data-hp-text="download"></td><td data-hp-text="upload"></td><td data-hp-text="ping"></td></tr></template>
+    </tbody>
+</table>
+<p class="hp-muted" data-hp-show="testedAt" hidden>Tested <time data-hp-datetime="testedAt" data-hp-attr="datetime:testedAt"></time></p>
+
+@code {
+    private string _title = "Speedtest";
+    private bool _showTitle = true;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // The title is right from the first paint; the data fills in the rest.
+        var settings = await Settings.GetAsync<SpeedtestSettings>(SettingsSection);
+        _title = settings.Header;
+        _showTitle = settings.HeaderToggle && !string.IsNullOrWhiteSpace(settings.Header);
+    }
+}
