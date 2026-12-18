@@ -189,9 +189,8 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
 
         public Factory() => Host = new HomePortFactory
         {
-            TestServices = services => services
-                .AddHttpClient<FrameCheck>(client => client.Timeout = TimeSpan.FromMilliseconds(500))
-                .ConfigurePrimaryHttpMessageHandler(() => App),
+            // The stand-in app answers every check (disposing it after each one does nothing).
+            TestServices = services => services.AddSingleton(new FrameCheckSettings(TimeSpan.FromMilliseconds(500), _ => App)),
         };
 
         public void Dispose() => Host.Dispose();
@@ -522,8 +521,8 @@ public sealed class FrameCheckTlsTests : IClassFixture<FrameCheckTlsTests.Factor
     {
         public HomePortFactory Host { get; } = new()
         {
-            TestServices = services => services.AddHttpClient<FrameCheck>()
-                .ConfigurePrimaryHttpMessageHandler(() => FrameCheck.CreateHandler(_ => true)),
+            TestServices = services => services.AddSingleton(
+                new FrameCheckSettings(FrameCheck.Timeout, certificateRefused => FrameCheck.CreateHandler(_ => true, certificateRefused))),
         };
 
         public void Dispose() => Host.Dispose();
