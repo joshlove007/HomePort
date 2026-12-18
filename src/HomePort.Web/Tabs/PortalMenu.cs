@@ -178,12 +178,13 @@ internal sealed class PortalMenu
     }
 
     // Internal pages are recognised by their Organizr URL (api/v2/page/homepage, api/v2/page/settings,
-    // api/v2/plugins/bookmark/page), older forms included. Type 3 and unknown types open in a new window.
+    // api/v2/plugins/bookmark/page), older forms included, or by the HomePort pages the importer maps them to
+    // (/homepage, /admin, /bookmarks). Type 3 and unknown types open in a new window.
     internal static TabKind KindOf(TabType type, string? url) => type switch
     {
         TabType.Iframe => TabKind.Iframe,
         TabType.Internal when Contains(url, "homepage") => TabKind.Homepage,
-        TabType.Internal when Contains(url, "settings") => TabKind.AdminSettings,
+        TabType.Internal when Contains(url, "settings") || IsAdminPath(url) => TabKind.AdminSettings,
         TabType.Internal when Contains(url, "bookmark") => TabKind.Bookmarks,
         TabType.Internal => TabKind.OtherInternal,
         _ => TabKind.NewWindow,
@@ -191,9 +192,22 @@ internal sealed class PortalMenu
 
     private static bool Contains(string? url, string value) => url?.Contains(value, StringComparison.OrdinalIgnoreCase) == true;
 
-    private static string? AvatarUrl(string? image)
+    private static bool IsAdminPath(string? url) =>
+        url?.Trim() is { } path && (path.Equals("/admin", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/admin/", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The avatar's URL: an absolute or site-relative URL as stored, or an imported file (<c>images/avatars/&lt;file&gt;</c> or <c>images/tabs/&lt;file&gt;</c>).</summary>
+    internal static string? AvatarUrl(string? image)
     {
         image = image?.Trim();
+        // Imported files: avatars, and avatars that pointed at an uploaded tab image.
+        foreach (var (stored, route) in new[] { ("images/avatars/", TabIcons.AvatarPath), ("images/tabs/", TabIcons.UploadPath) })
+        {
+            if (image is not null && image.StartsWith(stored, StringComparison.Ordinal) && TabIcons.IsUploadFileName(image[stored.Length..]))
+            {
+                return route + image[stored.Length..];
+            }
+        }
+
         return image is not null &&
                (image.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
                 image.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||

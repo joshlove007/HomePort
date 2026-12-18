@@ -1,0 +1,51 @@
+@page "/signin/continue"
+@inject PasswordSignIn PasswordSignIn
+@inject NavigationManager Navigation
+
+@* After a sign-in form post the browser lands here first. A form post may only redirect to HomePort itself
+   (Content-Security-Policy form-action 'self'), so returning to another protected host takes a fresh navigation. *@
+<PageTitle>Signed in · HomePort</PageTitle>
+
+@if (_target is not null)
+{
+    <HeadContent>
+        <meta http-equiv="refresh" content="@($"0;url={_target}")" />
+    </HeadContent>
+
+    <section class="hp-card hp-narrow">
+        <h1>Signed in</h1>
+        <p><a href="@_target">Continue to @_host</a></p>
+    </section>
+}
+
+@code {
+    public const string Path = "/signin/continue";
+
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = AuthSetup.ReturnUrlParameter)]
+    private string? ReturnUrl { get; set; }
+
+    private string? _target;
+    private string? _host;
+
+    /// <summary>Where a sign-in form post redirects: straight to a local path, through this page for another host.</summary>
+    public static string AfterPost(string returnTo) =>
+        ReturnUrls.IsLocalPath(returnTo) ? returnTo : $"{Path}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(returnTo)}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Checked again here: this page is reachable by anyone with any rd.
+        var settings = await PasswordSignIn.GetSettingsAsync(HttpContext.RequestAborted);
+        var target = await ReturnUrls.ResolveAsync(HttpContext, ReturnUrl, settings, HttpContext.RequestAborted);
+        if (ReturnUrls.IsLocalPath(target))
+        {
+            Navigation.NavigateTo(target);
+            return;
+        }
+
+        _target = target;
+        _host = new Uri(target).Host;
+    }
+}

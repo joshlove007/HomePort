@@ -32,7 +32,7 @@ edited in the UI and stored in the database.
 | `DataPath` | `/config` in the image, else `App_Data` under the content root | Database, `keys/` (mode 700) and `backups/`. |
 | `TrustedProxyNetworks__0..n` | loopback only (`127.0.0.0/8`, `::1`) | Only these may set `X-Forwarded-For/-Proto/-Host`. |
 | `PublicUrl` | empty | Absolute URL people use, for links HomePort builds for others. |
-| `CookieDomain` | empty (host-only) | Set `.example.com` to share the session with sibling subdomains. |
+| `CookieDomain` | empty (host-only) | Set `.example.com` to share the session, and the Organizr-compatible `organizr_token_<uuid>` cookie the nginx gate reads, with sibling subdomains. Never derived automatically; the sign-in settings page suggests a value. |
 | `FrameAncestors__0..n` | empty (HomePort only) | Origins allowed to frame HomePort. |
 | `ImageCacheMaxMegabytes` | `500` | Total size of the homepage artwork cache in `<DataPath>/cache/images`; least recently used images go first. |
 
@@ -91,6 +91,9 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
 - Sessions are rows in `Sessions`; the cookie only names one. Every request re-checks the row and reads the user's
   current group, so revoking a session or changing a group applies at once. Sign-in flows call
   `Sessions.StartAsync(...)`; sign-out calls `Sessions.EndAsync(...)`.
+- Code that changes a user's password, locks or disables the account, or changes two-factor sign-in calls
+  `user.RotateSecurityStamp()` (`UserRules.RevokeSessionsAsync` does it for "sign out everywhere"). A pending
+  two-factor challenge is void once the stamp changed.
 
 ### Sign-in hooks
 
@@ -116,6 +119,11 @@ await http.RequestServices.GetRequiredService<SignInHooks>()
 `Sessions.EndAsync` runs the signing-out hooks before it revokes the session. Hooks run in registration order; one
 that throws is logged and skipped. `SignInEvent.Password` is only there for SSO into apps that need it: never store
 or log it, and keep secrets out of exception messages.
+
+Every request is authenticated by the HomePort cookie or, failing that, the Organizr-compatible
+`organizr_token_<uuid>` cookie (`Auth/CompatAuthenticationHandler.cs`), so `CurrentUser.From` works the same for
+both. A feature that protects other hosts (a gate) lists them with `builder.SignInReturnHosts().Add(...)` so the
+sign-in page may send people back there (`?rd=`); any other host is refused.
 
 ### UI
 

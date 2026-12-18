@@ -1,0 +1,179 @@
+using System.Data;
+using HomePort.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Auth.Oidc;
+
+/// <summary>
+/// The single sign-on admin pages' changes, checked on the server. Which providers HomePort trusts, who may sign in and
+/// which group they get decide who becomes what in HomePort, so only Admins may change them. Co-Admins can view the
+/// settings and choose the sign-in page's auto-redirect. An admin page stays open as long as its connection, so every
+/// change first re-reads the caller from the database: their session must still be active (not revoked or expired,
+/// the account not locked or disabled) and their current group high enough.
+/// </summary>
+internal static class OidcAdminActions
+{
+    public const string NotAllowed = "Your session has ended or you may no longer change these settings. Reload the page.";
+    public const string AdminOnly = "Only Admins can change this.";
+    public const string NotSsoLink = "That isn't a single sign-on link, so it can't be removed here.";
+    public const string GlobalAdminOnly = "Only Admins can change who can sign in, which group people get and how groups are mapped.";
+    public const string AdminGroupsAdminOnly = "Only Admins can map people to the Admin or Co-Admin group.";
+
+    /// <summary>The caller's group as it is now, or null when their session is no longer active.</summary>
+    internal static async Task<int?> CurrentGroupAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>
+        caller.SessionId is { } sessionId && await Sessions.FindActiveAsync(db, sessionId, now, cancellationToken) is { } session && session.UserId == caller.Id
+            ? session.GroupId
+            : null;
+
+    public static Task<bool> IsAdminAsync(IServiceScopeFactory scopes, CurrentUser caller, CancellationToken cancellationToken) =>
+        InScopeAsync(scopes, (db, services) => IsAdminAsync(db, caller, Now(services), cancellationToken));
+
+    /// <summary>
+    /// Saves the global settings, or returns why not. Co-Admins may only change the auto-redirect choice, which is copied
+    /// onto the settings as stored right now; the caller check, that read and the save are one write transaction.
+    /// </summary>
+    public static Task<string?> SaveGlobalAsync(IServiceScopeFactory scopes, CurrentUser caller, OidcSettings submitted, CancellationToken cancellationToken) =>
+        InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
+        {
+            var group = await CurrentGroupAsync(db, caller, Now(services), cancellationToken);
+            if (group is not { } current || !GroupLevels.Allows(current, GroupLevels.CoAdmin))
+            {
+                return NotAllowed;
+            }
+
+            var store = services.GetRequiredService<SettingsStore>();
+            if (current == GroupLevels.Admin)
+            {
+                await store.SaveAsync(OidcSettings.Section, submitted, cancellationToken);
+                return null;
+            }
+
+            var stored = await store.GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken);
+            if (GrantsAdminGroups(submitted) && !SameTargets(stored, submitted))
+            {
+                return AdminGroupsAdminOnly;
+            }
+
+            if (PrivilegeChanged(stored, submitted))
+            {
+                return GlobalAdminOnly;
+            }
+
+            stored.AutoRedirect = submitted.AutoRedirect;
+            stored.AutoRedirectProvider = submitted.AutoRedirectProvider;
+            await store.SaveAsync(OidcSettings.Section, stored, cancellationToken);
+            return null;
+        }, cancellationToken));
+
+    /// <summary>
+    /// Saves a provider's settings and client secret (as <see cref="SecretStore.ApplyAsync"/> takes it), Admins only. Both
+    /// in one transaction, so the client id and its secret never get out of step.
+    /// </summary>
+    public static Task<string?> SaveProviderAsync(
+        IServiceScopeFactory scopes, CurrentUser caller, string providerId, OidcProviderSettings submitted, string? secret, CancellationToken cancellationToken) =>
+        InScopeAsync(scopes, (db, services) => InWriteLockAsync(db, async () =>
+        {
+            if (!await IsAdminAsync(db, caller, Now(services), cancellationToken))
+            {
+                return AdminOnly;
+            }
+
+            await services.GetRequiredService<SettingsStore>().SaveAsync(OidcProviderSettings.SectionFor(providerId), submitted, cancellationToken);
+            await services.GetRequiredService<SecretStore>().ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
+            return null;
+        }, cancellationToken));
+
+    /// <summary>Makes a new Entra certificate (the old one stops working once Entra only knows the new one), Admins only.</summary>
+    public static Task<string?> CreateEntraCertificateAsync(IServiceScopeFactory scopes, CurrentUser caller, CancellationToken cancellationToken) =>
+        InScopeAsync(scopes, async (db, services) =>
+        {
+            if (!await IsAdminAsync(db, caller, Now(services), cancellationToken))
+            {
+                return AdminOnly;
+            }
+
+            services.GetRequiredService<EntraCertificate>().Create();
+            return (string?)null;
+        });
+
+    /// <summary>Removes a single sign-on link. Anyone may remove their own; only Admins someone else's. Directory and import records stay.</summary>
+    public static Task<string?> RemoveLinkAsync(IServiceScopeFactory scopes, CurrentUser caller, int linkId, CancellationToken cancellationToken) =>
+        InScopeAsync(scopes, async (db, services) =>
+        {
+            if (await CurrentGroupAsync(db, caller, Now(services), cancellationToken) is not { } group)
+            {
+                return NotAllowed;
+            }
+
+            var link = await db.ExternalLogins.FirstOrDefaultAsync(l => l.Id == linkId, cancellationToken);
+            if (link is null)
+            {
+                return null;
+            }
+
+            if (!ExternalLoginKinds.IsSso(link.Provider))
+            {
+                return NotSsoLink;
+            }
+
+            if (link.UserId != caller.Id && group != GroupLevels.Admin)
+            {
+                return AdminOnly;
+            }
+
+            db.ExternalLogins.Remove(link);
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        });
+
+    private static async Task<bool> IsAdminAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>
+        await CurrentGroupAsync(db, caller, now, cancellationToken) == GroupLevels.Admin;
+
+    // Each change gets its own scope: an admin page lives as long as its connection, and a long-lived context would
+    // keep stale tracked rows. The settings and secret stores in the scope share its HomePortDb, so one transaction
+    // covers all of them.
+    private static async Task<T> InScopeAsync<T>(IServiceScopeFactory scopes, Func<HomePortDb, IServiceProvider, Task<T>> work)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        return await work(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider);
+    }
+
+    // Serializable makes SQLite start with BEGIN IMMEDIATE (the same pattern as AdminWrite): the write lock is taken
+    // before the caller and the stored settings are read, so nobody else's save can land between the check and this one.
+    private static async Task<string?> InWriteLockAsync(HomePortDb db, Func<Task<string?>> change, CancellationToken cancellationToken)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+        var error = await change();
+        if (error is null)
+        {
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        return error;
+    }
+
+    private static DateTime Now(IServiceProvider services) => services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+    private static bool GrantsAdminGroups(OidcSettings settings) =>
+        (settings.DefaultGroupId is { } group && GroupLevels.Allows(group, GroupLevels.CoAdmin)) ||
+        (settings.GroupMappings ?? []).Values.Any(id => GroupLevels.Allows(id, GroupLevels.CoAdmin));
+
+    private static bool SameTargets(OidcSettings stored, OidcSettings submitted) =>
+        stored.DefaultGroupId == submitted.DefaultGroupId && SameMappings(stored.GroupMappings, submitted.GroupMappings);
+
+    private static bool PrivilegeChanged(OidcSettings stored, OidcSettings submitted) =>
+        stored.Enabled != submitted.Enabled ||
+        stored.AutoCreateUsers != submitted.AutoCreateUsers ||
+        stored.LinkExistingUsers != submitted.LinkExistingUsers ||
+        stored.DefaultGroupId != submitted.DefaultGroupId ||
+        stored.GroupClaim != submitted.GroupClaim ||
+        stored.GroupMappingMode != submitted.GroupMappingMode ||
+        stored.UpdateGroupsOnLogin != submitted.UpdateGroupsOnLogin ||
+        !SameMappings(stored.GroupMappings, submitted.GroupMappings);
+
+    private static bool SameMappings(Dictionary<string, int>? a, Dictionary<string, int>? b)
+    {
+        a ??= [];
+        b ??= [];
+        return a.Count == b.Count && a.All(pair => b.TryGetValue(pair.Key, out var id) && id == pair.Value);
+    }
+}

@@ -24,7 +24,7 @@ internal static class TabsCompatEndpoints
     internal static async Task<IResult> ListAsync(HttpContext http, HomePortDb db)
     {
         var cancellationToken = http.RequestAborted;
-        var caller = CurrentUser.From(http);
+        var caller = CompatCaller.From(http);
         var user = caller.Id is { } userId ? await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, cancellationToken) : null;
         var groupName = await db.Groups.Where(g => g.Id == caller.GroupId).Select(g => g.Name).FirstOrDefaultAsync(cancellationToken);
         var variables = TabUrlContext.For(http, user, groupName);
@@ -47,7 +47,7 @@ internal static class TabsCompatEndpoints
             return OrganizrResponse.Error("id not found", StatusCodes.Status404NotFound);
         }
 
-        return CurrentUser.From(http).Meets(tab.GroupId) ? OrganizrResponse.Success(CompatRows.Tab(tab)) : OrganizrResponse.NotAuthorized();
+        return CompatCaller.From(http).Meets(tab.GroupId) ? OrganizrResponse.Success(CompatRows.Tab(tab)) : OrganizrResponse.NotAuthorized();
     }
 
     private static async Task<IResult> CreateAsync(HttpContext http, HomePortDb db, TimeProvider time)
@@ -85,7 +85,7 @@ internal static class TabsCompatEndpoints
             await TabRules.ClearOtherDefaultsAsync(db, tab, cancellationToken);
             db.Tabs.Add(tab);
             await db.SaveChangesAsync(cancellationToken);
-            AdminAudit.Add(db, CurrentUser.From(http), time, "tab.create", AdminAudit.Describe("Tab", tab.Id, tab.Name));
+            AdminAudit.Add(db, CompatCaller.From(http), time, "tab.create", AdminAudit.Describe("Tab", tab.Id, tab.Name));
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
@@ -131,7 +131,7 @@ internal static class TabsCompatEndpoints
             }
 
             await TabRules.ClearOtherDefaultsAsync(db, tab, cancellationToken);
-            AdminAudit.Add(db, CurrentUser.From(http), time, "tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, changed));
+            AdminAudit.Add(db, CompatCaller.From(http), time, "tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, changed));
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
@@ -148,7 +148,7 @@ internal static class TabsCompatEndpoints
         }
 
         // The valid elements before a malformed one still apply (the spec), together with their audit entry.
-        await ApplyOrderAsync(db, order.Items, CurrentUser.From(http), time, cancellationToken);
+        await ApplyOrderAsync(db, order.Items, CompatCaller.From(http), time, cancellationToken);
         return order.Malformed
             ? OrganizrResponse.Error("data is malformed", StatusCodes.Status422UnprocessableEntity)
             : OrganizrResponse.Success(message: "Tab Order updated");
@@ -177,7 +177,7 @@ internal static class TabsCompatEndpoints
         }
 
         db.Tabs.Remove(tab);
-        AdminAudit.Add(db, CurrentUser.From(http), time, "tab.delete", AdminAudit.Describe("Tab", tab.Id, tab.Name));
+        AdminAudit.Add(db, CompatCaller.From(http), time, "tab.delete", AdminAudit.Describe("Tab", tab.Id, tab.Name));
         await db.SaveChangesAsync(cancellationToken);
         return OrganizrResponse.Success(message: "Tab deleted", statusCode: StatusCodes.Status204NoContent);
     }

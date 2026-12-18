@@ -16,7 +16,7 @@ you allow.
 
 HomePort is **Organizr-compatible**: it can import an existing Organizr install (tabs, users, groups, categories and
 homepage settings) and answers the Organizr endpoints that reverse proxies and plugins rely on, so you can switch
-without reconfiguring everything else. It's written from scratch in C# with a new UI, and it's a sibling of
+without reconfiguring everything else ([how the import works](docs/import.md)). It's written from scratch in C# with a new UI, and it's a sibling of
 [SHIP](https://github.com/joshlove007/SHIP) (Self-Hosted Identity Portal), which it can use as its identity provider.
 
 > **Status:** early development. Nothing works yet beyond a placeholder page. Don't point it at production.

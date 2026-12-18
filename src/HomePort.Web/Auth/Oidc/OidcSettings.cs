@@ -1,0 +1,163 @@
+using System.Globalization;
+using System.Text.Json.Serialization;
+using HomePort.Data;
+
+namespace HomePort.Web.Auth.Oidc;
+
+/// <summary>
+/// Global OIDC settings, section <c>oidc</c> (docs/spec/auth-and-sso.md §6.1). Section and property names are the ones
+/// the Organizr importer writes (docs/import.md), so an imported install works as it is. Client secrets are not in here:
+/// they live in <see cref="SecretStore"/> as <c>oidc.&lt;provider&gt;.clientSecret</c>.
+/// </summary>
+internal sealed class OidcSettings
+{
+    public const string Section = "oidc";
+
+    public const string ModeFirst = "first";
+    public const string ModeHighest = "highest_privilege";
+    public const string ModeLowest = "lowest_privilege";
+
+    /// <summary>Master switch: no provider works while this is off.</summary>
+    public bool Enabled { get; set; }
+
+    public bool AutoRedirect { get; set; }
+
+    public string AutoRedirectProvider { get; set; } = string.Empty;
+
+    /// <summary>Kept from Organizr, which stores it but never uses it.</summary>
+    public string AutoRedirectLogoutUrl { get; set; } = string.Empty;
+
+    public bool AutoCreateUsers { get; set; } = true;
+
+    /// <summary>Link a first SSO sign-in to an existing user with the same email (never for admins).</summary>
+    public bool LinkExistingUsers { get; set; } = true;
+
+    /// <summary>Group for users no mapping matched; null means the group flagged default.</summary>
+    public int? DefaultGroupId { get; set; } = GroupLevels.User;
+
+    /// <summary>The claim that lists someone's groups, unless a provider overrides it.</summary>
+    public string GroupClaim { get; set; } = "groups";
+
+    /// <summary>Identity provider group (name or id) to HomePort group id. Keys compare case-insensitively.</summary>
+    public Dictionary<string, int>? GroupMappings { get; set; } = [];
+
+    /// <summary><see cref="ModeFirst"/>, <see cref="ModeHighest"/> or <see cref="ModeLowest"/>.</summary>
+    public string GroupMappingMode { get; set; } = ModeFirst;
+
+    public bool UpdateGroupsOnLogin { get; set; }
+}
+
+/// <summary>One provider's settings, section <c>oidc.&lt;provider&gt;</c> (<c>oidc.entra</c>, <c>oidc.synology</c>, ...).</summary>
+internal sealed class OidcProviderSettings
+{
+    public const string UpdateGlobal = "global";
+    public const string UpdateOn = "on";
+    public const string UpdateOff = "off";
+
+    public const string AuthSecret = "secret";
+    public const string AuthCertificate = "certificate";
+
+    public bool Enabled { get; set; }
+
+    /// <summary>Shown on the sign-in button. Empty uses the preset's name.</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Entra only: tenant id or primary domain, used to build the discovery URL when <see cref="DiscoveryUrl"/> is empty.</summary>
+    public string TenantId { get; set; } = string.Empty;
+
+    public string ClientId { get; set; } = string.Empty;
+
+    /// <summary>When the client secret expires, <c>YYYY-MM-DD</c> or empty, as Organizr stores it. Admins are warned 30 days before.</summary>
+    public string ClientSecretExpires { get; set; } = string.Empty;
+
+    public string DiscoveryUrl { get; set; } = string.Empty;
+
+    /// <summary>Empty uses the preset's scopes.</summary>
+    public List<string> Scopes { get; set; } = [];
+
+    /// <summary>Overrides the global group claim when set.</summary>
+    public string GroupClaim { get; set; } = string.Empty;
+
+    /// <summary>When empty, the global mappings apply.</summary>
+    public Dictionary<string, int>? GroupMappings { get; set; } = [];
+
+    /// <summary><see cref="UpdateGlobal"/>, <see cref="UpdateOn"/> or <see cref="UpdateOff"/>.</summary>
+    public string UpdateGroupsOnLogin { get; set; } = UpdateGlobal;
+
+    /// <summary>
+    /// HomePort's own, for generic providers only: trust their <c>preferred_username</c>/<c>username</c> to link existing
+    /// accounts by name, and their email when they don't say whether it's verified. Off unless an admin turns it on.
+    /// </summary>
+    public bool TrustUsernames { get; set; }
+
+    /// <summary>HomePort's own: how it proves itself at the token endpoint, <see cref="AuthSecret"/> or, for Entra, <see cref="AuthCertificate"/>.</summary>
+    public string ClientAuth { get; set; } = AuthSecret;
+
+    /// <summary>HomePort's own: a <c>file:/run/secrets/...</c> reference to read the client secret from instead of storing it.</summary>
+    public string ClientSecretFile { get; set; } = string.Empty;
+
+    [JsonIgnore]
+    public bool UsesCertificate => ClientAuth == AuthCertificate;
+
+    [JsonIgnore]
+    public DateOnly? ClientSecretExpiryDate =>
+        DateOnly.TryParseExact(ClientSecretExpires.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date) ? date : null;
+
+    public static string SectionFor(string providerId) => $"{OidcSettings.Section}.{providerId}";
+
+    public static string SecretName(string providerId) => $"{SectionFor(providerId)}.clientSecret";
+
+    public bool ShouldUpdateGroups(OidcSettings global) => UpdateGroupsOnLogin switch
+    {
+        UpdateOn => true,
+        UpdateOff => false,
+        _ => global.UpdateGroupsOnLogin,
+    };
+}
+
+/// <summary>The parts of the sign-in page's section <c>signin</c> OIDC reads. The sign-in page owns and saves that section.</summary>
+internal sealed class OidcSignInPageSettings
+{
+    public const string Section = "signin";
+
+    public const string LayoutClassic = "classic";
+    public const string LayoutSsoFirst = "sso_first";
+    public const string LayoutSsoOnly = "sso_only";
+
+    /// <summary><see cref="LayoutClassic"/>, <see cref="LayoutSsoFirst"/> or <see cref="LayoutSsoOnly"/>.</summary>
+    public string Layout { get; set; } = LayoutClassic;
+
+    /// <summary>How long an SSO session lasts.</summary>
+    public int RememberMeDays { get; set; } = 7;
+
+    [JsonIgnore]
+    public TimeSpan SessionLifetime => TimeSpan.FromDays(Math.Clamp(RememberMeDays, 1, 365));
+}
+
+/// <summary>The global OIDC settings and every known provider's, read together.</summary>
+internal sealed record OidcConfig(OidcSettings Global, IReadOnlyDictionary<string, OidcProviderSettings> Providers)
+{
+    public static async Task<OidcConfig> LoadAsync(SettingsStore store, CancellationToken cancellationToken)
+    {
+        var global = await store.GetAsync<OidcSettings>(OidcSettings.Section, cancellationToken);
+        var providers = new Dictionary<string, OidcProviderSettings>();
+        foreach (var preset in OidcPresets.All)
+        {
+            providers[preset.Id] = await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(preset.Id), cancellationToken);
+        }
+
+        return new OidcConfig(global, providers);
+    }
+
+    public OidcProviderSettings GetProvider(string providerId) =>
+        Providers.TryGetValue(providerId, out var provider) ? provider : new OidcProviderSettings();
+
+    /// <summary>Providers people can sign in with right now, in button order.</summary>
+    public IEnumerable<(OidcPreset Preset, OidcProviderSettings Settings)> UsableProviders() =>
+        Global.Enabled
+            ? OidcPresets.All.Select(preset => (preset, GetProvider(preset.Id))).Where(p => p.Item2.Enabled)
+            : [];
+
+    public bool IsUsable(string providerId) =>
+        Global.Enabled && OidcPresets.Find(providerId) is not null && GetProvider(providerId.ToLowerInvariant()).Enabled;
+}

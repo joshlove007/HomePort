@@ -1,0 +1,302 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using HomePort.Data;
+using HomePort.Web.Hosting;
+using Microsoft.AspNetCore.WebUtilities;
+
+namespace HomePort.Web.Auth.Oidc;
+
+/// <summary>
+/// The authorization code flow with PKCE (docs/spec/auth-and-sso.md §6.2): <see cref="StartAsync"/> sends the browser
+/// to the identity provider, <see cref="CompleteAsync"/> handles its redirect back. <see cref="OidcPending"/> carries
+/// the state in between.
+/// </summary>
+internal static partial class OidcFlow
+{
+    public static string AuthorizePath(string providerId) => $"{OidcPending.CookiePath}/{providerId}/authorize";
+
+    public static string CallbackPath(string providerId) => $"{OidcPending.CookiePath}/{providerId}/callback";
+
+    /// <summary>HomePort's base URL ending in <c>/</c>: the configured public URL, else the one this request came in on.</summary>
+    public static string BaseUrl(HttpContext http)
+    {
+        var publicUrl = http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl;
+        return !string.IsNullOrWhiteSpace(publicUrl)
+            ? publicUrl.Trim().TrimEnd('/') + "/"
+            : $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/";
+    }
+
+    /// <summary>The redirect URI to register at the identity provider: <c>&lt;base&gt;api/v2/oidc/&lt;provider&gt;/callback</c>.</summary>
+    public static string RedirectUri(string baseUrl, string providerId) => baseUrl.TrimEnd('/') + CallbackPath(providerId);
+
+    /// <summary>True for a path on this site (<c>/tabs</c>), false for anything that could send the browser elsewhere.</summary>
+    public static bool IsLocalPath(string? url) =>
+        !string.IsNullOrEmpty(url) && url[0] == '/' && (url.Length == 1 || (url[1] != '/' && url[1] != '\\')) && !url.Any(char.IsControl);
+
+    /// <summary>
+    /// Starts a sign-in (or, with <paramref name="linkUserId"/>, linking an identity to a signed-in user) and returns the
+    /// identity provider URL to send the browser to. Throws when the provider's discovery document can't be read.
+    /// </summary>
+    public static async Task<string> StartAsync(HttpContext http, OidcPreset preset, OidcProviderSettings provider, string? returnUrl, int? linkUserId)
+    {
+        var discoveryUrl = preset.DiscoveryUrlFor(provider) ?? throw new InvalidOperationException("No discovery URL configured.");
+        if (string.IsNullOrWhiteSpace(provider.ClientId))
+        {
+            throw new InvalidOperationException("No client id configured.");
+        }
+
+        var oidc = http.RequestServices.GetRequiredService<OidcHttp>();
+        var discovery = await oidc.GetDiscoveryAsync(discoveryUrl, fresh: false, http.RequestAborted);
+        if (discovery.MissingField() is { } missing)
+        {
+            throw new InvalidOperationException($"Discovery document missing: {missing}");
+        }
+
+        var pending = OidcPending.Create(preset.Id, Now(http), IsLocalPath(returnUrl) ? returnUrl : null, linkUserId);
+        pending.Save(http);
+
+        return QueryHelpers.AddQueryString(discovery.AuthorizationEndpoint!, new Dictionary<string, string?>
+        {
+            ["response_type"] = "code",
+            ["client_id"] = provider.ClientId.Trim(),
+            ["redirect_uri"] = RedirectUri(BaseUrl(http), preset.Id),
+            ["scope"] = string.Join(' ', preset.ScopesFor(provider)),
+            ["state"] = pending.State,
+            ["nonce"] = pending.Nonce,
+            ["code_challenge"] = pending.CodeChallenge,
+            ["code_challenge_method"] = "S256",
+        });
+    }
+
+    /// <summary>The callback: checks everything, signs the user in and redirects home, or shows a readable error page.</summary>
+    public static async Task<IResult> CompleteAsync(HttpContext http, string providerId)
+    {
+        try
+        {
+            return await CompleteOrThrowAsync(http, providerId);
+        }
+        catch (OidcSignInException exception)
+        {
+            LogSignInFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcFlow)), providerId, exception.Message);
+            return OidcErrors.Page(http, exception.Message);
+        }
+    }
+
+    private static async Task<IResult> CompleteOrThrowAsync(HttpContext http, string providerId)
+    {
+        var services = http.RequestServices;
+        var cancellationToken = http.RequestAborted;
+        var query = http.Request.Query;
+        // Single use: whatever happens next, this attempt's state is gone.
+        var pending = OidcPending.Take(http);
+        string code = query["code"].ToString(), state = query["state"].ToString();
+        var stateMatches = pending?.Matches(providerId, state) == true;
+        // An expired cookie is refused on its own, so only fresh ones need recording as used.
+        var expired = stateMatches && pending!.IsExpired(Now(http));
+        var use = stateMatches && !expired ? pending!.TryConsume(http) : StateUse.AlreadyUsed;
+        var firstUse = use == StateUse.Consumed;
+
+        if (!string.IsNullOrEmpty(query["error"]))
+        {
+            // Only show the provider's own words for a sign-in this browser started, so a crafted link can't put
+            // arbitrary text on HomePort's page.
+            throw new OidcSignInException(firstUse
+                ? OidcErrors.ForAuthorizeError(query["error"].ToString(), query["error_description"])
+                : OidcErrors.ForAuthorizeError(query["error"].ToString(), null));
+        }
+
+        if (code.Length == 0 || state.Length == 0)
+        {
+            throw new OidcSignInException(OidcErrors.MissingCodeOrState);
+        }
+
+        if (pending is null)
+        {
+            throw new OidcSignInException(OidcErrors.StateUsed);
+        }
+
+        if (!stateMatches)
+        {
+            throw new OidcSignInException(OidcErrors.StateInvalid);
+        }
+
+        if (expired)
+        {
+            throw new OidcSignInException(OidcErrors.StateExpired);
+        }
+
+        if (use == StateUse.Full)
+        {
+            throw new OidcSignInException(OidcErrors.TooManySignIns);
+        }
+
+        if (!firstUse)
+        {
+            throw new OidcSignInException(OidcErrors.StateUsed);
+        }
+
+        var store = services.GetRequiredService<SettingsStore>();
+        var config = await OidcConfig.LoadAsync(store, cancellationToken);
+        var settings = config.Global;
+        if (!config.IsUsable(providerId))
+        {
+            throw new OidcSignInException($"Provider not enabled: {providerId}");
+        }
+
+        var preset = OidcPresets.Find(providerId)!;
+        var provider = config.GetProvider(providerId);
+        var name = preset.NameFor(provider);
+        var oidc = services.GetRequiredService<OidcHttp>();
+        OidcDiscovery discovery;
+        try
+        {
+            discovery = await oidc.GetDiscoveryAsync(preset.DiscoveryUrlFor(provider) ?? string.Empty, fresh: false, cancellationToken);
+        }
+        catch (OidcConfigurationException exception)
+        {
+            throw new OidcSignInException(exception.Message);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            throw new OidcSignInException($"{name}'s discovery document couldn't be read. Try again in a moment.");
+        }
+
+        if (discovery.MissingField() is { } missing)
+        {
+            throw new OidcSignInException($"Discovery document missing: {missing}");
+        }
+
+        var clientId = provider.ClientId.Trim();
+        var form = new Dictionary<string, string>
+        {
+            ["grant_type"] = "authorization_code",
+            ["code"] = code,
+            ["redirect_uri"] = RedirectUri(BaseUrl(http), providerId),
+            ["client_id"] = clientId,
+            ["code_verifier"] = pending.Verifier,
+        };
+        await AddClientAuthenticationAsync(http, preset, provider, discovery, form);
+
+        var tokens = await oidc.ExchangeCodeAsync(discovery.TokenEndpoint!, form, preset.IsEntra && provider.UsesCertificate, cancellationToken);
+        var idClaims = await IdTokenValidator.ValidateAsync(oidc, discovery, clientId, tokens.IdToken, pending.Nonce, cancellationToken);
+        var claims = idClaims;
+        // Entra's userinfo lacks groups and preferred_username, so Entra uses the ID token alone.
+        if (!preset.IsEntra && !string.IsNullOrEmpty(discovery.UserinfoEndpoint) && !string.IsNullOrEmpty(tokens.AccessToken) &&
+            await oidc.GetUserInfoAsync(discovery.UserinfoEndpoint, tokens.AccessToken, cancellationToken) is { } userInfo)
+        {
+            claims = Merge(idClaims, userInfo);
+        }
+
+        var groupClaim = preset.GroupClaimFor(provider, settings);
+        var identity = OidcIdentity.From(claims, groupClaim, preset, provider);
+        var groups = identity.Groups;
+        if (preset.IsEntra && OidcIdentity.HasGroupOverage(claims, groupClaim))
+        {
+            groups = (string.IsNullOrEmpty(tokens.AccessToken) ? null : await oidc.GetEntraGroupsAsync(tokens.AccessToken, cancellationToken))
+                ?? throw new OidcSignInException(
+                    "Your group memberships couldn't be read in full from Microsoft Graph, so HomePort can't tell which group you belong in. Try again in a moment; if it keeps happening, an admin should check that the app registration has GroupMember.Read.All.");
+        }
+
+        var mapped = GroupMapper.Map(groups, provider.GroupMappings is { Count: > 0 } own ? own : settings.GroupMappings ?? [], settings.GroupMappingMode);
+        var db = services.GetRequiredService<HomePortDb>();
+        var now = Now(http).UtcDateTime;
+
+        if (pending.LinkUserId is { } linkUserId)
+        {
+            if (CurrentUser.From(http).Id != linkUserId)
+            {
+                throw new OidcSignInException("Your HomePort session ended before the link was finished. Sign in and try again.");
+            }
+
+            await OidcAccounts.LinkToAsync(db, providerId, name, identity, linkUserId, now, cancellationToken);
+            await AuditAsync(db, now, linkUserId, CurrentUser.From(http).Username, "oidc.link", $"Linked {providerId}", cancellationToken);
+            return Results.Redirect(pending.ReturnUrl ?? "/admin/oidc");
+        }
+
+        var user = await OidcAccounts.FindOrCreateAsync(
+            db, settings, providerId, name, identity, mapped, provider.ShouldUpdateGroups(settings), now, services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken);
+        await AuditAsync(db, now, user.Id, user.Username, "signin.oidc", $"Signed in with {providerId}", cancellationToken);
+
+        var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);
+        await Sessions.StartAsync(http, user, signInPage.SessionLifetime);
+        http.Response.Cookies.Delete(OidcSetup.NoRedirectCookie, new CookieOptions { Path = "/" });
+        var providerTokens = new Dictionary<string, string>();
+        if (preset.IsEntra && !string.IsNullOrEmpty(tokens.AccessToken))
+        {
+            providerTokens["graph"] = tokens.AccessToken;
+        }
+
+        if (!string.IsNullOrEmpty(identity.Picture))
+        {
+            providerTokens["picture"] = identity.Picture;
+        }
+
+        await services.GetRequiredService<SignInHooks>().RunSignedInAsync(new SignInEvent(http, user, $"oidc:{providerId}", null, providerTokens), cancellationToken);
+        return Results.Redirect(pending.ReturnUrl ?? BaseUrl(http));
+    }
+
+    /// <summary>Entra with a certificate signs a client assertion; otherwise the secret goes in the form (<c>client_secret_post</c>) if there is one.</summary>
+    private static async Task AddClientAuthenticationAsync(HttpContext http, OidcPreset preset, OidcProviderSettings provider, OidcDiscovery discovery, Dictionary<string, string> form)
+    {
+        if (preset.IsEntra && provider.UsesCertificate)
+        {
+            var certificates = http.RequestServices.GetRequiredService<EntraCertificate>();
+            var certificate = certificates.Current ?? throw new OidcSignInException(
+                "HomePort's Entra ID certificate hasn't been created yet. Create it in the single sign-on settings and upload it to the app registration.");
+            form["client_assertion_type"] = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+            form["client_assertion"] = certificates.CreateClientAssertion(certificate, form["client_id"], discovery.TokenEndpoint!);
+            return;
+        }
+
+        var secrets = http.RequestServices.GetRequiredService<SecretStore>();
+        var fileReference = string.IsNullOrWhiteSpace(provider.ClientSecretFile) ? null : provider.ClientSecretFile.Trim();
+        if (await secrets.ResolveAsync(OidcProviderSettings.SecretName(preset.Id), fileReference, http.RequestAborted) is { Length: > 0 } secret)
+        {
+            form["client_secret"] = secret;
+        }
+    }
+
+    /// <summary>Userinfo wins (§6.2 step 3), except for the claims that say who issued the token to whom.</summary>
+    private static JsonElement Merge(JsonElement idToken, JsonElement userInfo)
+    {
+        if (OidcHttp.StringOf(userInfo, "sub") != OidcHttp.StringOf(idToken, "sub"))
+        {
+            // OpenID Connect Core 5.3.2: a userinfo answer for someone else must not be used.
+            return idToken;
+        }
+
+        var merged = JsonNode.Parse(idToken.GetRawText())!.AsObject();
+        // An email_verified vouches for the email next to it. The ID token's doesn't carry over to a different address
+        // from userinfo, and userinfo's only counts when userinfo sends the address it verifies.
+        var userInfoEmail = OidcHttp.StringOf(userInfo, "email");
+        if (userInfoEmail is not null && userInfoEmail != OidcHttp.StringOf(idToken, "email"))
+        {
+            merged.Remove("email_verified");
+        }
+
+        string[] protectedClaims = ["iss", "aud", "sub", "oid", "tid", "nonce", "exp", "iat", "nbf", "azp"];
+        foreach (var property in userInfo.EnumerateObject().Where(p => !protectedClaims.Contains(p.Name, StringComparer.Ordinal)))
+        {
+            if (property.Name == "email_verified" && userInfoEmail is null)
+            {
+                continue;
+            }
+
+            merged[property.Name] = JsonNode.Parse(property.Value.GetRawText());
+        }
+
+        using var document = JsonDocument.Parse(merged.ToJsonString());
+        return document.RootElement.Clone();
+    }
+
+    private static async Task AuditAsync(HomePortDb db, DateTime now, int? userId, string? username, string action, string detail, CancellationToken cancellationToken)
+    {
+        db.AuditLog.Add(new AuditEntry { Time = now, UserId = userId, Username = username, Action = action, Detail = detail });
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private static DateTimeOffset Now(HttpContext http) => http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
+
+    [LoggerMessage(EventId = 410, Level = LogLevel.Warning, Message = "OIDC sign-in with {Provider} failed: {Reason}")]
+    private static partial void LogSignInFailed(ILogger logger, string provider, string reason);
+}
