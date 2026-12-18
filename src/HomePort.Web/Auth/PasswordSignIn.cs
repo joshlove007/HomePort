@@ -14,6 +14,9 @@ internal enum SignInStatus
 /// <summary>The outcome of a password check. <see cref="Created"/> is true for a directory account HomePort just created.</summary>
 internal sealed record PasswordCheck(SignInStatus Status, User? User = null, string? Method = null, bool Created = false)
 {
+    /// <summary>The account's security stamp when the password was checked; the sign-in only completes while it still holds.</summary>
+    public string? Stamp { get; init; }
+
     public static PasswordCheck Failed { get; } = new(SignInStatus.Failed);
 
     public static PasswordCheck LockedOut { get; } = new(SignInStatus.LockedOut);
@@ -234,26 +237,23 @@ internal sealed partial class PasswordSignIn(
     /// <summary>
     /// Starts the session (remembered for <see cref="SigninSettings.RememberMeDays"/>, otherwise one day; new directory
     /// accounts are always remembered) and runs the signed-in hooks with the password, for SSO into other apps.
-    /// With <paramref name="requiredStamp"/> (after a two-factor step), the new session is revoked again and false
-    /// returned when the account's security stamp changed in the meantime.
+    /// The account's security stamp must still be the one the password (<see cref="PasswordCheck.Stamp"/>) or the
+    /// two-factor challenge (<paramref name="requiredStamp"/>) was checked under: it is read again once the session
+    /// exists, and on a mismatch (a password reset, sign-out-everywhere, block or 2FA change committed meanwhile) that
+    /// session is revoked at once and false returned.
     /// </summary>
     public async Task<bool> CompleteAsync(
         HttpContext http, SigninSettings settings, PasswordCheck check, string password, bool remember, CancellationToken cancellationToken, string? requiredStamp = null)
     {
         var user = check.User ?? throw new InvalidOperationException("Only a successful check can complete a sign-in.");
         var method = check.Method ?? LocalMethod;
-        user.LastLogin = time.GetUtcNow().UtcDateTime;
-        Audit(user, "signin.ok", $"method={method} ip={ClientIp(http)}");
-        await db.SaveChangesAsync(cancellationToken);
-        throttle.RecordSuccess(SignInThrottle.AccountKey(user.Id), SignInThrottle.AccountKey(user.Username));
-
         var lifetime = remember || check.Created ? settings.RememberedLifetime : TimeSpan.FromDays(1);
         var session = await Sessions.StartAsync(http, user, lifetime);
 
-        // A password reset or "sign out everywhere" may have committed after the code was checked: re-read the stamp now
-        // that the session exists, so whatever revoked sessions then can't have missed this one.
-        if (requiredStamp is not null &&
-            await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != requiredStamp)
+        // A password reset or "sign out everywhere" may have committed after the password or code was checked: re-read
+        // the stamp now that the session exists, so whatever revoked sessions then can't have missed this one.
+        var expectedStamp = requiredStamp ?? check.Stamp ?? user.SecurityStamp;
+        if (await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != expectedStamp)
         {
             await db.Sessions.Where(s => s.Id == session.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
             await http.SignOutAsync(AuthSetup.Scheme);
@@ -262,6 +262,10 @@ internal sealed partial class PasswordSignIn(
             return false;
         }
 
+        user.LastLogin = time.GetUtcNow().UtcDateTime;
+        Audit(user, "signin.ok", $"method={method} ip={ClientIp(http)}");
+        await db.SaveChangesAsync(cancellationToken);
+        throttle.RecordSuccess(SignInThrottle.AccountKey(user.Id), SignInThrottle.AccountKey(user.Username));
         await hooks.RunSignedInAsync(new SignInEvent(http, user, method, password, new Dictionary<string, string>()), cancellationToken);
         LogSignedIn(logger, user.Id, method);
         return true;
@@ -534,7 +538,7 @@ internal sealed partial class PasswordSignIn(
     private async Task<PasswordCheck> AcceptAsync(PasswordCheck check, CancellationToken cancellationToken)
     {
         await db.SaveChangesAsync(cancellationToken);
-        return check;
+        return check with { Stamp = check.User?.SecurityStamp };
     }
 
     private async Task<PasswordCheck> FailAsync(string? ip, string account, User? user, SigninSettings settings, CancellationToken cancellationToken)
@@ -580,6 +584,6 @@ internal sealed partial class PasswordSignIn(
     [LoggerMessage(EventId = 407, Level = LogLevel.Warning, Message = "Couldn't save the directory link for user {UserId}; the directory sign-in was refused")]
     private static partial void LogDirectoryLinkFailed(ILogger logger, Exception exception, int? userId);
 
-    [LoggerMessage(EventId = 406, Level = LogLevel.Warning, Message = "User {UserId}'s security stamp changed during a two-factor sign-in (password reset or sign out everywhere); the new session was revoked")]
+    [LoggerMessage(EventId = 406, Level = LogLevel.Warning, Message = "User {UserId}'s security stamp changed during sign-in (password reset, sign out everywhere, block or 2FA change); the new session was revoked")]
     private static partial void LogStampChangedDuringSignIn(ILogger logger, int userId);
 }

@@ -784,6 +784,38 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
+    public async Task Re_importing_the_same_person_voids_their_pending_two_factor_challenge_but_keeps_their_sessions()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        var hash = "$2y$" + BCrypt.Net.BCrypt.HashPassword("Alice-pass-1", 4)[4..];
+        organizr.Execute($"UPDATE users SET password = '{hash}' WHERE id = 2");
+        await RunAsync(factory, organizr, apply: true);
+        // Keep this test away from a real directory; the fixture's alice signs in with her password and her TOTP secret.
+        await factory.UpdateAsync(async db =>
+        {
+            await db.Settings.Where(s => s.Name == "ldap").ExecuteDeleteAsync(Cancel);
+            db.Sessions.Add(new Session { Id = "alice-kept", UserId = 2, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        using var client = factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        using var step1 = await SigninFixture.PostSignInPageAsync(client, ip, string.Empty, "signin", ("Username", "alice"), ("Password", "Alice-pass-1"));
+        var html = await step1.Content.ReadAsStringAsync(Cancel);
+        var pendingKey = System.Text.RegularExpressions.Regex.Match(html, "name=\"PendingKey\" value=\"([^\"]+)\"").Groups[1].Value;
+
+        await RunAsync(factory, organizr, apply: true);
+        var code = HomePort.Web.Auth.Totp.Code("FAKETOTPSECRET", HomePort.Web.Auth.Totp.StepAt(DateTimeOffset.UtcNow));
+        using var step2 = await SigninFixture.PostFormAsync(client, ip, new Uri("/signin", UriKind.Relative), html, "signin-2fa", ("PendingKey", pendingKey), ("Code", code));
+
+        Assert.NotEmpty(pendingKey);
+        Assert.Contains("That took too long. Please sign in again.", await step2.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Null(SigninFixture.FindCookie(step2, HomePort.Web.Auth.AuthSetup.CookieName));
+        await factory.UpdateAsync(async db => Assert.True(await db.Sessions.AnyAsync(s => s.Id == "alice-kept" && !s.Revoked, Cancel)));
+    }
+
+    [Fact]
     public async Task Replacing_an_account_voids_the_old_owners_pending_two_factor_challenge()
     {
         using var factory = new HomePortFactory();

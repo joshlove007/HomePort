@@ -187,7 +187,13 @@
             return;
         }
 
-        await PasswordSignIn.CompleteAsync(HttpContext, _settings, check, password, remember, Aborted);
+        // False when the account's password or sessions were reset while signing in.
+        if (!await PasswordSignIn.CompleteAsync(HttpContext, _settings, check, password, remember, Aborted))
+        {
+            _error = Failure(SignInStatus.Failed);
+            return;
+        }
+
         Navigation.NavigateTo(SignInContinue.AfterPost(_returnTo));
     }
 

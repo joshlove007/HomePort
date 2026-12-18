@@ -177,6 +177,9 @@ public sealed partial class OrganizrImport
             else
             {
                 samePerson = fromThisInstall.Contains(userId);
+                // Re-importing rewrites the account (password hash, name, email), so whatever was pending for it (a
+                // two-factor challenge) ends; the same person's sessions are kept on purpose.
+                user.RotateSecurityStamp();
                 if (!samePerson)
                 {
                     // Someone else's row (a HomePort account, or one imported from another Organizr install): whatever
@@ -184,8 +187,7 @@ public sealed partial class OrganizrImport
                     replaced.Add((userId, user.Username, username));
                     user.Disabled = false;
                     user.LastLogin = null;
-                    // Anything the old owner had pending (a two-factor challenge) ends, and their 2FA state goes too.
-                    user.RotateSecurityStamp();
+                    // The old owner's 2FA state goes too (the stamp was rotated above).
                     user.TotpRecoveryCodes = null;
                     user.TotpLastStep = null;
                 }

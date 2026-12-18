@@ -888,6 +888,27 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task A_reset_during_a_failed_bind_refuses_the_old_local_password()
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        var user = await _fixture.AddUserAsync("stale-local", "Old-pass-1");
+        // The directory doesn't know this password; while it answers, an admin resets the account's password.
+        _fixture.Ldap.DuringBind = () => _fixture.Factory.UpdateAsync(async db =>
+        {
+            var row = await db.Users.SingleAsync(u => u.Id == user.Id, Cancel);
+            row.PasswordHash = LocalPasswords.Hash(row, "Reset-pass-1");
+            row.RotateSecurityStamp();
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        using var response = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "stale-local"), ("password", "Old-pass-1"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.False(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.AnyAsync(x => x.UserId == user.Id && !x.Revoked, Cancel)));
+        Assert.Null(SigninFixture.FindCookie(response, CompatKeys.CookiePrefix));
+    }
+
+    [Fact]
     public async Task A_promotion_during_the_directory_bind_applies_the_admin_rules()
     {
         await UseLdapAsync(LdapSettings.Both);
