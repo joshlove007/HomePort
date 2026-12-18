@@ -282,13 +282,20 @@
 
             var portal = new Uri(Navigation.BaseUri);
             var url = TabUrls.Substitute(Tab.Url, new TabUrlContext(portal.Authority, current.Username ?? string.Empty, string.Empty, string.Empty, current.GroupId, string.Empty));
-            _frame = await scope.ServiceProvider.GetRequiredService<FrameCheck>().CheckAsync(url, portal, CancellationToken.None);
+            if (await FrameCheckGate.RunAsync(scope.ServiceProvider, current, url, portal, CancellationToken.None) is not { } result)
+            {
+                _frame = new FrameCheckResult(FrameVerdict.Unknown, FrameCheckGate.LimitMessage);
+                return;
+            }
+
+            _frame = result;
             _checkedUrl = Tab.Url;
 
             // A saved tab's address: the portal can warn on its pane straight away (a new or changed one waits for Save).
             if (!IsNew && Tab.Url == _savedUrl)
             {
-                await TabFrameHints.RecordAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Tab.Id, Tab.Url, _frame.Verdict, CancellationToken.None);
+                await TabFrameHints.RecordAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<SettingsStore>(),
+                    Tab.Id, Tab.Url, _frame.Verdict, CancellationToken.None);
             }
         }
         finally
@@ -306,7 +313,8 @@
         }
 
         await using var scope = Scopes.CreateAsyncScope();
-        await TabFrameHints.RecordAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Tab.Id, Tab.Url, _frame.Verdict, CancellationToken.None);
+        await TabFrameHints.RecordAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<SettingsStore>(),
+            Tab.Id, Tab.Url, _frame.Verdict, CancellationToken.None);
     }
 
     private async Task SaveAsync()

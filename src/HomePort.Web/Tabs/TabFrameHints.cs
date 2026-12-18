@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using HomePort.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Tabs;
 
@@ -28,7 +29,7 @@ public sealed class TabFrameHints
     /// Remembers a check of <paramref name="url"/> (the tab's saved address): blocked sets the hint, allowed clears it,
     /// and a check that couldn't tell leaves whatever was known.
     /// </summary>
-    internal static async Task RecordAsync(SettingsStore settings, int tabId, string? url, FrameVerdict verdict, CancellationToken cancellationToken)
+    internal static async Task RecordAsync(HomePortDb db, SettingsStore settings, int tabId, string? url, FrameVerdict verdict, CancellationToken cancellationToken)
     {
         if (verdict == FrameVerdict.Unknown)
         {
@@ -38,34 +39,37 @@ public sealed class TabFrameHints
         var hints = await LoadAsync(settings, cancellationToken);
         var changed = verdict == FrameVerdict.Blocked
             ? !hints.Blocked.TryGetValue(tabId, out var old) || old != Hash(url)
-            : hints.Blocked.ContainsKey(tabId);
-        if (!changed)
-        {
-            return;
-        }
-
+            : hints.Blocked.Remove(tabId);
         if (verdict == FrameVerdict.Blocked)
         {
             hints.Blocked[tabId] = Hash(url);
         }
-        else
-        {
-            hints.Blocked.Remove(tabId);
-        }
 
-        await settings.SaveAsync(Section, hints, cancellationToken);
+        await SaveAsync(db, settings, hints, changed, cancellationToken);
     }
 
     /// <summary>Drops a deleted tab's hint.</summary>
-    internal static async Task ForgetAsync(SettingsStore settings, int tabId, CancellationToken cancellationToken)
+    internal static async Task ForgetAsync(HomePortDb db, SettingsStore settings, int tabId, CancellationToken cancellationToken)
     {
         var hints = await LoadAsync(settings, cancellationToken);
-        if (hints.Blocked.Remove(tabId))
+        await SaveAsync(db, settings, hints, hints.Blocked.Remove(tabId), cancellationToken);
+    }
+
+    /// <summary>Saves, leaving out tabs that no longer exist, so a hint can't outlive its tab whichever way it was deleted.</summary>
+    private static async Task SaveAsync(HomePortDb db, SettingsStore settings, TabFrameHints hints, bool changed, CancellationToken cancellationToken)
+    {
+        var ids = hints.Blocked.Keys.ToList();
+        var existing = await db.Tabs.Where(t => ids.Contains(t.Id)).Select(t => t.Id).ToListAsync(cancellationToken);
+        foreach (var gone in ids.Except(existing))
+        {
+            changed |= hints.Blocked.Remove(gone);
+        }
+
+        if (changed)
         {
             await settings.SaveAsync(Section, hints, cancellationToken);
         }
     }
-
     internal static string Hash(string? url) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(url?.Trim() ?? string.Empty)))[..16];
 }

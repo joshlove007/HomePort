@@ -139,7 +139,7 @@ public sealed class FrameCheckEndpointTests : IClassFixture<HomePortFactory>
         var result = await CheckAsync(client, string.Format(System.Globalization.CultureInfo.InvariantCulture, template, port));
 
         Assert.Equal("unknown", result.GetProperty("verdict").GetString());
-        Assert.Contains("local address", result.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(FrameCheck.CouldNotTell.Message, result.GetProperty("message").GetString());
         Assert.False(listener.Pending());
     }
 
@@ -151,7 +151,7 @@ public sealed class FrameCheckEndpointTests : IClassFixture<HomePortFactory>
         var result = await CheckAsync(client, "http://169.254.169.254/latest/meta-data/");
 
         Assert.Equal("unknown", result.GetProperty("verdict").GetString());
-        Assert.Contains("local address", result.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(FrameCheck.CouldNotTell.Message, result.GetProperty("message").GetString());
     }
 
     internal static async Task<JsonElement> CheckAsync(HttpClient client, string url, int? tabId = null)
@@ -222,7 +222,8 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
         var result = await FrameCheckEndpointTests.CheckAsync(client, "https://app.example.test/");
 
         Assert.Equal("unknown", result.GetProperty("verdict").GetString());
-        Assert.Contains("elsewhere.example.test", result.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(FrameCheck.CouldNotTell.Message, result.GetProperty("message").GetString());
+        Assert.DoesNotContain("elsewhere", result.GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.All(_factory.App.Requests, r => Assert.Equal("app.example.test", r.RequestUri!.Host));
     }
 
@@ -278,7 +279,7 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
         var result = await FrameCheckEndpointTests.CheckAsync(client, "https://slow.example.test/");
 
         Assert.Equal("unknown", result.GetProperty("verdict").GetString());
-        Assert.Contains("didn't answer", result.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.Equal(FrameCheck.CouldNotTell.Message, result.GetProperty("message").GetString());
         Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(10));
     }
 
@@ -331,5 +332,179 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
     {
         await using var scope = _factory.Host.Services.CreateAsyncScope();
         return (await TabFrameHints.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Ct)).IsBlocked(tab);
+    }
+
+    private static Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> RedirectTo(string location) => (request, _) =>
+    {
+        if (request.RequestUri!.AbsolutePath != "/")
+        {
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }
+
+        var response = new HttpResponseMessage(HttpStatusCode.Found);
+        response.Headers.Location = new Uri(location);
+        return Task.FromResult(response);
+    };
+
+    private async Task<HttpClient> HttpsCoAdminAsync()
+    {
+        var client = _factory.Host.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+        var user = await _factory.Host.AddUserAsync("https-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.CoAdmin);
+        using var signin = await client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Ct);
+        return client;
+    }
+
+    [Fact]
+    public async Task A_same_host_redirect_from_https_to_http_is_mixed_content_and_keeps_the_hint()
+    {
+        var tab = new Tab { Name = "Downgrades", Url = "https://downgrade.example.test/", Image = "dashboard-icons::plex", Enabled = true };
+        await _factory.Host.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+        });
+        _factory.App.Respond = RedirectTo("http://downgrade.example.test/web/");
+        using var client = await HttpsCoAdminAsync();
+
+        var result = await FrameCheckEndpointTests.CheckAsync(client, tab.Url, tab.Id);
+
+        Assert.Equal("blocked", result.GetProperty("verdict").GetString());
+        Assert.Equal(FrameCheck.MixedContent.Message, result.GetProperty("message").GetString());
+        Assert.Single(_factory.App.Requests);
+        Assert.True(await HintAsync(tab));
+    }
+
+    [Fact]
+    public async Task A_redirect_to_another_scheme_is_not_followed()
+    {
+        _factory.App.Respond = RedirectTo("https://upgrade.example.test/web/");
+        using var client = await CoAdminAsync();
+
+        var result = await FrameCheckEndpointTests.CheckAsync(client, "http://upgrade.example.test/");
+
+        Assert.Equal("unknown", result.GetProperty("verdict").GetString());
+        Assert.Single(_factory.App.Requests);
+    }
+
+    [Fact]
+    public async Task A_refused_connection_reads_like_every_other_failure()
+    {
+        _factory.App.Respond = (_, _) => throw new HttpRequestException(HttpRequestError.ConnectionError, "synthetic refusal");
+        using var client = await CoAdminAsync();
+
+        var result = await FrameCheckEndpointTests.CheckAsync(client, "https://refused.example.test:8443/");
+
+        Assert.Equal("unknown", result.GetProperty("verdict").GetString());
+        Assert.Equal(FrameCheck.CouldNotTell.Message, result.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task Each_person_gets_a_few_checks_a_minute()
+    {
+        using var client = await CoAdminAsync();
+        for (var i = 0; i < FrameCheckGate.ChecksPerMinute; i++)
+        {
+            await FrameCheckEndpointTests.CheckAsync(client, $"https://limit.example.test/{i}");
+        }
+
+        using var limited = await client.PostAsJsonAsync(new Uri(TabsEndpoints.FrameCheckPath, UriKind.Relative), new { url = "https://limit.example.test/again" }, Ct);
+        using var other = await CoAdminAsync();
+        await FrameCheckEndpointTests.CheckAsync(other, "https://limit.example.test/other");
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        Assert.Equal(FrameCheckGate.ChecksPerMinute + 1, _factory.App.Requests.Count);
+    }
+
+    [Fact]
+    public async Task Every_check_is_audited_with_host_port_and_verdict_only()
+    {
+        var user = await _factory.Host.AddUserAsync("audited-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.CoAdmin);
+        using var client = await _factory.Host.SignedInClientAsync(user);
+
+        await FrameCheckEndpointTests.CheckAsync(client, "https://audited.example.test:8443/secret-path?token=abc");
+
+        await using var scope = _factory.Host.Services.CreateAsyncScope();
+        var entry = Assert.Single(scope.ServiceProvider.GetRequiredService<HomePortDb>().AuditLog.Where(e => e.Action == "tab.framecheck" && e.UserId == user.Id));
+        Assert.Equal("Frame check of audited.example.test:8443: allowed", entry.Detail);
+    }
+}
+
+public sealed class FrameCheckGateTests
+{
+    private sealed class ManualTime : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public void The_limit_is_per_person_and_frees_up_after_a_minute()
+    {
+        var time = new ManualTime();
+        var gate = new FrameCheckGate(time);
+
+        Assert.All(Enumerable.Range(0, FrameCheckGate.ChecksPerMinute), _ => Assert.True(gate.TryStart(1)));
+        Assert.False(gate.TryStart(1));
+        Assert.True(gate.TryStart(2));
+        time.Now += TimeSpan.FromSeconds(61);
+        Assert.True(gate.TryStart(1));
+    }
+}
+
+/// <summary>Hints go when their tab goes, however it was deleted.</summary>
+public sealed class TabFrameHintCleanupTests : IClassFixture<HomePortFactory>
+{
+    private readonly HomePortFactory _factory;
+
+    public TabFrameHintCleanupTests(HomePortFactory factory) => _factory = factory;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private async Task<Tab> AddBlockedTabAsync(string name)
+    {
+        var tab = new Tab { Name = name, Url = $"https://{name}.example.test/", Image = "dashboard-icons::plex", Enabled = true };
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+            await TabFrameHints.RecordAsync(db, new SettingsStore(db, TimeProvider.System), tab.Id, tab.Url, FrameVerdict.Blocked, Ct);
+        });
+        return tab;
+    }
+
+    private async Task<TabFrameHints> HintsAsync()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        return await TabFrameHints.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Ct);
+    }
+
+    [Fact]
+    public async Task Deleting_a_tab_through_the_compat_api_forgets_its_hint()
+    {
+        var tab = await AddBlockedTabAsync("compatdeleted");
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("hint-co", GroupLevels.CoAdmin));
+
+        using var response = await client.DeleteAsync(new Uri($"/api/v2/tabs/{tab.Id}", UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.DoesNotContain(tab.Id, (await HintsAsync()).Blocked.Keys);
+    }
+
+    [Fact]
+    public async Task Saving_hints_drops_tabs_that_no_longer_exist()
+    {
+        var gone = await AddBlockedTabAsync("silentlygone");
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Remove(await db.Tabs.FindAsync([gone.Id], Ct) ?? throw new InvalidOperationException());
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var kept = await AddBlockedTabAsync("stillhere");
+
+        var hints = await HintsAsync();
+        Assert.DoesNotContain(gone.Id, hints.Blocked.Keys);
+        Assert.True(hints.IsBlocked(kept));
     }
 }

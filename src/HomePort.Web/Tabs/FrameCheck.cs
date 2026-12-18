@@ -27,9 +27,10 @@ public sealed record FrameCheckResult(FrameVerdict Verdict, string Message)
 /// "Can this app be shown inside HomePort?" for the tab editor: one GET of the app's address, headers only, and a look
 /// at <c>X-Frame-Options</c> and <c>Content-Security-Policy: frame-ancestors</c> against HomePort's own origin. It runs
 /// for co-admins only and is kept narrow on purpose: no cookies or credentials, no proxy, a few seconds in all, at most
-/// <see cref="MaxRedirects"/> redirects and only on the same host, and the connection itself refuses loopback,
+/// <see cref="MaxRedirects"/> redirects and only on the same host and scheme, and the connection itself refuses loopback,
 /// link-local and cloud metadata addresses (<see cref="ConnectAsync"/> checks the address actually dialled, so DNS
-/// can't sneak past it). Private LAN addresses are allowed: that's where most people's apps are.
+/// can't sneak past it). Private LAN addresses are allowed: that's where most people's apps are. Every way of getting
+/// no answer reads the same (<see cref="CouldNotTell"/>), and <see cref="FrameCheckGate"/> limits and audits the checks.
 /// </summary>
 internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> logger)
 {
@@ -67,8 +68,7 @@ internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> lo
         var host = uri.IdnHost;
         if (portal.Scheme == Uri.UriSchemeHttps && uri.Scheme == Uri.UriSchemeHttp)
         {
-            return new(FrameVerdict.Blocked,
-                $"HomePort is on https, and browsers don't show an http:// page inside an https:// one. Use {host}'s https address, or open it in a new window.");
+            return MixedContent;
         }
 
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -82,10 +82,19 @@ internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> lo
                 if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
                 {
                     var next = location.IsAbsoluteUri ? location : new Uri(uri, location);
-                    if (!IsCheckableUrl(next.AbsoluteUri, out var checkedNext) || !string.Equals(checkedNext.IdnHost, host, StringComparison.OrdinalIgnoreCase))
+
+                    // The browser would follow an https->http redirect inside an https portal and then refuse it.
+                    if (portal.Scheme == Uri.UriSchemeHttps && next.Scheme == Uri.UriSchemeHttp)
                     {
-                        return new(FrameVerdict.Unknown,
-                            $"{host} sends browsers on to another address ({(next.IsAbsoluteUri ? next.IdnHost : "unknown")}), which HomePort didn't contact. Check that address instead.");
+                        return MixedContent;
+                    }
+
+                    // Only the same host and scheme: anything else isn't followed, and its address isn't repeated back.
+                    if (!IsCheckableUrl(next.AbsoluteUri, out var checkedNext) ||
+                        checkedNext.Scheme != uri.Scheme ||
+                        !string.Equals(checkedNext.IdnHost, host, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return CouldNotTell;
                     }
 
                     uri = checkedNext;
@@ -95,26 +104,32 @@ internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> lo
                 return Evaluate(response, uri, portal);
             }
 
-            return new(FrameVerdict.Unknown, $"{host} redirected more than {MaxRedirects} times, so HomePort stopped asking.");
+            return CouldNotTell;
         }
+        // Timeouts, refusals, resets and addresses HomePort won't contact all read the same, so the check can't be used
+        // to map which addresses and ports answer on the network.
         catch (Exception exception) when (IsBlockedAddress(exception))
         {
-            return new(FrameVerdict.Unknown,
-                $"{host} is on a local address HomePort doesn't contact for this check (loopback, link-local or cloud metadata).");
+            return CouldNotTell;
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            var seconds = http.Timeout.TotalSeconds;
-            return new(FrameVerdict.Unknown,
-                $"{host} didn't answer within {seconds.ToString("0.#", CultureInfo.InvariantCulture)} second{(seconds == 1 ? string.Empty : "s")}.");
+            return CouldNotTell;
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException)
         {
             // The URL can carry a token, so only the host and the error's type are logged.
             LogUnreachable(logger, host, exception.GetType().Name);
-            return new(FrameVerdict.Unknown, $"HomePort couldn't reach {host}. Check the address, or that HomePort's server can reach it.");
+            return CouldNotTell;
         }
     }
+
+    /// <summary>Every check that got no usable answer gives this, whatever the reason.</summary>
+    internal static FrameCheckResult CouldNotTell { get; } = new(FrameVerdict.Unknown,
+        "HomePort couldn't tell whether this app can be shown inside it: no usable answer came back. Check the address; if the tab stays blank, open it in a new window.");
+
+    internal static FrameCheckResult MixedContent { get; } = new(FrameVerdict.Blocked,
+        "HomePort is on https, and browsers don't show an http:// page inside an https:// one. Use the app's https address, or open it in a new window.");
 
     /// <summary>What the answer's headers say about being framed by <paramref name="portal"/>.</summary>
     internal static FrameCheckResult Evaluate(HttpResponseMessage response, Uri app, Uri portal)

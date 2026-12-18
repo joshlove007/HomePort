@@ -349,7 +349,7 @@ else
                 db.Tabs.Remove(existing);
                 AdminAudit.Add(db, caller, Time, "tab.delete", AdminAudit.Describe("Tab", existing.Id, existing.Name));
                 await db.SaveChangesAsync();
-                await TabFrameHints.ForgetAsync(services.GetRequiredService<SettingsStore>(), existing.Id, CancellationToken.None);
+                await TabFrameHints.ForgetAsync(db, services.GetRequiredService<SettingsStore>(), existing.Id, CancellationToken.None);
             }
 
             return null;

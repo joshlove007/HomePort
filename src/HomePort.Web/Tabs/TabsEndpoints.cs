@@ -28,16 +28,20 @@ internal static class TabsEndpoints
 
         // A JSON body only: another site's page can't send one without a CORS preflight, which HomePort never allows.
         // With a tabId whose saved address is the one checked, the result is kept for the portal (TabFrameHints).
-        app.MapPost(FrameCheckPath, async (FrameCheckRequest body, HttpContext http, FrameCheck check, HomePortDb db, SettingsStore settings) =>
+        app.MapPost(FrameCheckPath, async (FrameCheckRequest body, HttpContext http, HomePortDb db, SettingsStore settings) =>
             {
                 var url = TabUrls.Substitute(body.Url, TabUrlContext.For(http, null, null));
                 var portal = new Uri($"{http.Request.Scheme}://{http.Request.Host}");
-                var result = await check.CheckAsync(url, portal, http.RequestAborted);
+                if (await FrameCheckGate.RunAsync(http.RequestServices, CurrentUser.From(http), url, portal, http.RequestAborted) is not { } result)
+                {
+                    return Results.Json(new { message = FrameCheckGate.LimitMessage }, statusCode: StatusCodes.Status429TooManyRequests);
+                }
+
                 if (body.TabId is { } tabId &&
                     await db.Tabs.AsNoTracking().Where(t => t.Id == tabId).Select(t => t.Url).FirstOrDefaultAsync(http.RequestAborted) is { } saved &&
                     saved.Trim() == body.Url?.Trim())
                 {
-                    await TabFrameHints.RecordAsync(settings, tabId, saved, result.Verdict, http.RequestAborted);
+                    await TabFrameHints.RecordAsync(db, settings, tabId, saved, result.Verdict, http.RequestAborted);
                 }
 
                 return Results.Ok(new { verdict = result.Verdict.ToString().ToLowerInvariant(), message = result.Message, suggestNewWindow = result.SuggestNewWindow });
