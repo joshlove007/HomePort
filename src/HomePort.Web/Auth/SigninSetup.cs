@@ -12,6 +12,8 @@ internal static class SigninSetup
     public static void AddHomePortSignin(this WebApplicationBuilder builder)
     {
         var services = builder.Services;
+        services.AddSingleton(provider => new LdapCertificateAuthority(
+            Path.Combine(provider.GetRequiredService<Hosting.HomePortOptions>().ResolvedDataPath, "certs")));
         services.AddSingleton<LdapGateway>();
         services.AddSingleton<SignInThrottle>();
         services.AddSingleton<TwoFactorPending>();

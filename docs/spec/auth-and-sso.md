@@ -67,7 +67,7 @@ Config: `authBackendHost` (comma list of `ldap://host[:port]` or `ldaps://host[:
 hosts), `authBaseDN`, `authBackendHostPrefix`, `authBackendHostSuffix`, `ldapBindUsername`,
 `ldapBindPassword` (encrypted), `ldapType` (`1` Active Directory, `2` OpenLDAP, `3` FreeIPA – selects
 attribute schema), `ldapSSL` (LDAPS), `ldapTLS` (StartTLS). Protocol v3, 5 s timeout, referrals not
-followed, server certificate **not** verified.
+followed, server certificate **not** verified (HomePort verifies it, §9 item 13).
 
 Login algorithm:
 1. Connect and bind with the bind account (anonymous bind if none configured).
@@ -502,5 +502,11 @@ where listed in settings.md.
     `connect.sid` on Seerr's host, which HomePort can't see or delete. Signing out of HomePort (or its session ending)
     therefore only ends Seerr access where the forward-auth gate protects Seerr's host; elsewhere Seerr stays signed in
     until its own session expires, so set Seerr's session lifetime short. HomePort doesn't work around this.
+13. **The directory's TLS certificate is verified.** With LDAPS or StartTLS, HomePort checks the server's certificate
+    (Organizr doesn't, §2.2): it must chain to a trusted CA and name the server HomePort connects to. For a directory
+    whose certificate comes from a private CA (usual for Active Directory), an Admin uploads that CA on the sign-in
+    settings page (`<DataPath>/certs/ldap-ca.pem`); the directory's certificate must then chain to it and only to it.
+    The "check the server certificate" switch can only turn the check off where the platform's LDAP library allows a
+    certificate callback (Windows); on Linux, the container image included, the check always happens.
 Each divergence must be listed in HomePort's compatibility notes and covered by a parity test that
 expects the *documented* difference.
