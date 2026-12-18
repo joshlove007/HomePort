@@ -12,7 +12,7 @@ There are two endpoints:
 | `/api/v2/auth/N` | An existing Organizr gate, unchanged | `200` allowed, `401` anything else |
 
 Both accept any HTTP method, need no request body, never set a cookie and contact no other service (DNS only for
-host names an admin allowed in allow and deny lists). The built-in gate (HomePort proxying the apps itself) comes later.
+host names an admin allowed in allow and deny lists). To have HomePort proxy the apps itself instead, see the [built-in gate](gate.md).
 
 ## Before you start
 
