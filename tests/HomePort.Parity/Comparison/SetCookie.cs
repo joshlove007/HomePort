@@ -2,7 +2,10 @@ using System.Globalization;
 
 namespace HomePort.Parity;
 
-/// <summary>One <c>Set-Cookie</c> header, parsed loosely: Organizr writes <c>expires</c> as <c>Wdy, DD-Mon-YYYY HH:MM:SS GMT</c>.</summary>
+/// <summary>
+/// One <c>Set-Cookie</c> header, parsed loosely: Organizr writes <c>expires</c> as <c>Wdy, DD-Mon-YYYY HH:MM:SS GMT</c>.
+/// <see cref="Path"/> is the path the browser stores, so a cookie without one gets the request's default path.
+/// </summary>
 public sealed record SetCookie(
     string Name,
     string Value,
@@ -22,12 +25,13 @@ public sealed record SetCookie(
         "dddd, dd-MMM-yy HH:mm:ss 'GMT'",
     ];
 
-    public static SetCookie Parse(string header)
+    /// <param name="requestPath">The path of the request that got this header, for the default cookie path.</param>
+    public static SetCookie Parse(string header, string requestPath)
     {
         var parts = header.Split(';', StringSplitOptions.TrimEntries);
         var (name, value) = SplitPair(parts[0]);
         string? domain = null, sameSite = null;
-        var path = "/";
+        var path = DefaultPath(requestPath);
         DateTimeOffset? expires = null;
         int? maxAge = null;
         bool httpOnly = false, secure = false;
@@ -41,7 +45,8 @@ public sealed record SetCookie(
                     domain = attribute.Length == 0 ? null : attribute.ToLowerInvariant();
                     break;
                 case "PATH":
-                    path = attribute.Length == 0 ? "/" : attribute;
+                    // RFC 6265 §5.2.4: an empty value, or one not starting with "/", means the default path.
+                    path = attribute.StartsWith('/') ? attribute : DefaultPath(requestPath);
                     break;
                 case "EXPIRES":
                     expires = DateTimeOffset.TryParseExact(attribute, DateFormats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date) ? date : null;
@@ -71,6 +76,14 @@ public sealed record SetCookie(
 
     /// <summary>How long it lives from <paramref name="now"/>; null for a browser-session cookie.</summary>
     public TimeSpan? Lifetime(DateTimeOffset now) => MaxAge is { } seconds ? TimeSpan.FromSeconds(seconds) : Expires - now;
+
+    /// <summary>RFC 6265 §5.1.4: the request path up to (not including) its last "/", or "/" (<c>/api/v2/login</c> -> <c>/api/v2</c>).</summary>
+    public static string DefaultPath(string requestPath)
+    {
+        var path = requestPath.Split('?')[0];
+        var lastSlash = path.LastIndexOf('/');
+        return !path.StartsWith('/') || lastSlash <= 0 ? "/" : path[..lastSlash];
+    }
 
     private static (string Key, string Value) SplitPair(string text)
     {

@@ -36,6 +36,7 @@ public sealed record ResponseSnapshot
         }
 
         var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        var requestPath = response.RequestMessage?.RequestUri is { IsAbsoluteUri: true } uri ? uri.AbsolutePath : "/" + response.RequestMessage?.RequestUri?.OriginalString.TrimStart('/');
         return new ResponseSnapshot
         {
             Target = target,
@@ -43,7 +44,7 @@ public sealed record ResponseSnapshot
             Status = (int)response.StatusCode,
             MediaType = body.Length == 0 ? null : response.Content.Headers.ContentType?.MediaType?.ToLowerInvariant(),
             Headers = headers,
-            Cookies = response.Headers.TryGetValues("Set-Cookie", out var cookies) ? [.. cookies.Select(SetCookie.Parse)] : [],
+            Cookies = response.Headers.TryGetValues("Set-Cookie", out var cookies) ? [.. cookies.Select(c => SetCookie.Parse(c, requestPath))] : [],
             Body = body,
             Json = TryParse(body),
             Date = response.Headers.Date ?? DateTimeOffset.UtcNow,

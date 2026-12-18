@@ -93,7 +93,8 @@ Groups 0-4 and 999 plus `Family` (5). Categories `Unsorted` (0) and `Streaming` 
   (`§9.2` only lets the *baseline* have those fields).
 - **Headers** a case lists in `SameHeaders` (for example `X-Organizr-User`), by value.
 - **Cookies**: names, and for each name the distinct variants: set or deleted, domain (the request's own host counts as
-  "request host"), path, `HttpOnly`, `Secure`, `SameSite` (where a divergence allows a stricter cookie, only `Lax` or
+  "request host"), path (a cookie without one gets the browser's default, the request path's directory, so after
+  `/api/v2/login` it is `/api/v2`, not `/`), `HttpOnly` (not for deletions), `Secure`, `SameSite` (where a divergence allows a stricter cookie, only `Lax` or
   `Strict` count as stricter than none, never `None`), and lifetime to within five minutes. Organizr sends each
   cookie twice (parent domain and host); when both are the same only one variant counts.
 
@@ -112,7 +113,7 @@ comparison:
 
 | Id | Spec | What it allows |
 | --- | --- | --- |
-| `no-exceptions` | api/index.md, Response envelope | HomePort never sends `response.exceptions`. |
+| `no-exceptions` | api/index.md, Response envelope | The baseline may send `response.exceptions`; HomePort sending it is always a failure (it leaks file paths). |
 | `no-php-session` | api/auth.md, OIDC | The `PHPSESSID` cookie isn't compared. |
 | `no-user-uuid-cookie` | compatibility.md §A.10, §C | The `organizr_user_uuid` cookie isn't compared. |
 | `own-session-cookie` | design.md, Authentication and sessions | HomePort's `homeport_session` and antiforgery cookies aren't compared. |

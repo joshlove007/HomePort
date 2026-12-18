@@ -22,6 +22,12 @@ public static class ParityComparer
         // Never allowed, whatever the baseline sends and whatever divergence applies (auth-and-sso.md §9.2).
         FindSecrets(homePort.Json, "$", differences);
 
+        // Organizr's PHP error dump carries file paths and stack details; only the baseline may send it (api/index.md).
+        if (homePort.Node("response.exceptions") is not null)
+        {
+            differences.Add("$.response.exceptions: HomePort must never send this member (api/index.md, Response envelope)");
+        }
+
         if (divergences.Any(d => d.HomePortStatuses.Contains(homePort.Status)))
         {
             // A documented answer of HomePort's own (even when the baseline happens to use the same status): its body
@@ -252,7 +258,8 @@ public static class ParityComparer
         baseline.Deleted == homePort.Deleted
         && baseline.Domain == homePort.Domain
         && baseline.Path == homePort.Path
-        && (baseline.HttpOnly == homePort.HttpOnly || (allowStricter && homePort.HttpOnly))
+        // Deleting removes the cookie whatever its flags, so HttpOnly only matters on cookies being set.
+        && (baseline.Deleted || baseline.HttpOnly == homePort.HttpOnly || (allowStricter && homePort.HttpOnly))
         && (baseline.Secure == homePort.Secure || (allowStricter && homePort.Secure))
         && (baseline.SameSite == homePort.SameSite || (allowStricter && baseline.SameSite is null && homePort.SameSite is "lax" or "strict"))
         && (baseline.Deleted || SameLifetime(baseline.LifetimeMinutes, homePort.LifetimeMinutes));

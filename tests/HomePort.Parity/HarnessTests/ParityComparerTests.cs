@@ -197,9 +197,49 @@ public sealed class ParityComparerTests
     }
 
     [Fact]
+    public void Homeport_exceptions_member_fails_even_where_the_baseline_may_send_one()
+    {
+        var plain = """{"response":{"result":"success","message":null,"data":null}}""";
+        var withExceptions = """{"response":{"result":"success","message":null,"data":null,"exceptions":{"errors":[{"file":"/app/x.cs"}]}}}""";
+        var csrf = new ParityRules { Divergences = [KnownDivergences.CsrfInsteadOfFormKey] };
+
+        Assert.Empty(ParityComparer.Compare(Snapshot(200, withExceptions), Snapshot(200, plain), ParityRules.Default));
+        Assert.Equal(
+            ["$.response.exceptions: HomePort must never send this member (api/index.md, Response envelope)"],
+            ParityComparer.Compare(Snapshot(200, plain), Snapshot(200, withExceptions), ParityRules.Default));
+        Assert.Contains(
+            "$.response.exceptions: HomePort must never send this member (api/index.md, Response envelope)",
+            ParityComparer.Compare(Snapshot(401, plain), Snapshot(403, withExceptions), csrf));
+    }
+
+    [Fact]
+    public void Deletions_ignore_httponly_but_not_path_or_domain()
+    {
+        var baseline = Snapshot(200, null, "mpt=deleted; expires=Fri, 18-Dec-2026 04:29:01 GMT; path=/; HttpOnly");
+
+        Assert.Empty(ParityComparer.Compare(baseline, Snapshot(200, null, "mpt=; max-age=0; path=/"), ParityRules.Default));
+        Assert.NotEmpty(ParityComparer.Compare(baseline, Snapshot(200, null, "mpt=; max-age=0; path=/api"), ParityRules.Default));
+        Assert.NotEmpty(ParityComparer.Compare(baseline, Snapshot(200, null, "mpt=; max-age=0; path=/; domain=.example.test"), ParityRules.Default));
+    }
+
+    [Fact]
+    public void Missing_cookie_path_is_the_request_directory_not_root()
+    {
+        Assert.Equal("/api/v2", SetCookie.Parse("a=1", "/api/v2/login").Path);
+        Assert.Equal("/api/v2", SetCookie.Parse("a=1; Path=", "/api/v2/login?x=1").Path);
+        Assert.Equal("/api/v2", SetCookie.Parse("a=1; Path=relative", "/api/v2/login").Path);
+        Assert.Equal("/", SetCookie.Parse("a=1; Path=/", "/api/v2/login").Path);
+        Assert.Equal("/", SetCookie.Parse("a=1", "/login").Path);
+        Assert.Equal("/", SetCookie.Parse("a=1", "/").Path);
+
+        // The snapshots' requests go to /api/v2/test: a cookie without a path is narrower than one with Path=/.
+        Assert.NotEmpty(ParityComparer.Compare(Snapshot(200, null, "a=1; path=/"), Snapshot(200, null, "a=1"), ParityRules.Default));
+    }
+
+    [Fact]
     public void Set_cookie_reads_organizr_dates_and_attributes()
     {
-        var cookie = SetCookie.Parse("organizr_token_u=a.b.c; expires=Sat, 19-Dec-2026 05:29:01 GMT; Domain=.Example.co.uk; path=/; Secure; HttpOnly; SameSite=None");
+        var cookie = SetCookie.Parse("organizr_token_u=a.b.c; expires=Sat, 19-Dec-2026 05:29:01 GMT; Domain=.Example.co.uk; path=/; Secure; HttpOnly; SameSite=None", "/api/v2/login");
 
         Assert.Equal(new SetCookie("organizr_token_u", "a.b.c", ".example.co.uk", "/", Now.AddDays(1), null, HttpOnly: true, Secure: true, "none"), cookie);
         Assert.False(cookie.IsDeletion(Now));
@@ -233,7 +273,7 @@ public sealed class ParityComparerTests
         Status = status,
         MediaType = json is null ? null : "application/json",
         Headers = new Dictionary<string, string>(),
-        Cookies = [.. cookies.Select(SetCookie.Parse)],
+        Cookies = [.. cookies.Select(c => SetCookie.Parse(c, "/api/v2/test"))],
         Body = json ?? "",
         Json = json is null ? null : JsonNode.Parse(json),
         Date = Now,
