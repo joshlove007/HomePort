@@ -53,6 +53,13 @@ public sealed record SeerrQuickConnect(
 
 public sealed record SeerrStatus([property: JsonPropertyName("version")] string? Version);
 
+/// <summary>What Seerr's public settings say about its setup: the media server it uses and whether setup is finished.</summary>
+public sealed record SeerrPublicSettings(int? MediaServerType, bool Initialized)
+{
+    /// <summary>Set up with Plex, so its Plex sign-in finds existing people (before setup it would make the first one its admin).</summary>
+    public bool UsesPlex => Initialized && MediaServerType == SeerrClient.PlexServer;
+}
+
 /// <summary>
 /// The parts of Seerr's API (<c>/api/v1</c>, from Seerr's public OpenAPI description) HomePort uses to sign people in
 /// and to test the connection. Sign-in answers carry the session in a <c>connect.sid</c> cookie, which is returned as a
@@ -64,7 +71,8 @@ public sealed class SeerrClient(HttpClient http)
     public const string App = "Seerr";
     public const string SessionCookie = "connect.sid";
 
-    /// <summary>Seerr's <c>mediaServerType</c> for Jellyfin and Emby.</summary>
+    /// <summary>Seerr's <c>mediaServerType</c> for Plex, Jellyfin and Emby.</summary>
+    public const int PlexServer = 1;
     public const int JellyfinServer = 2;
     public const int EmbyServer = 3;
 
@@ -74,15 +82,24 @@ public sealed class SeerrClient(HttpClient http)
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    /// <summary>Seerr's <c>mediaServerType</c> from its public settings (1 Plex, 2 Jellyfin, 3 Emby), or null when it doesn't say.</summary>
-    public async Task<int?> GetMediaServerTypeAsync(SeerrCaller caller, CancellationToken cancellationToken)
+    /// <summary>
+    /// Seerr's public settings: <c>mediaServerType</c> (1 Plex, 2 Jellyfin, 3 Emby; null when it doesn't say) and
+    /// <c>initialized</c> (false unless it says true).
+    /// </summary>
+    public async Task<SeerrPublicSettings> GetPublicSettingsAsync(SeerrCaller caller, CancellationToken cancellationToken)
     {
         using var response = await SendAsync(caller, HttpMethod.Get, "settings/public", null, cancellationToken);
         var settings = await ReadAsync<JsonElement>(response, "GET /api/v1/settings/public", cancellationToken);
-        return settings.ValueKind == JsonValueKind.Object &&
-               settings.TryGetProperty("mediaServerType", out var type) && type.ValueKind == JsonValueKind.Number && type.TryGetInt32(out var value)
-            ? value
+        if (settings.ValueKind != JsonValueKind.Object)
+        {
+            return new SeerrPublicSettings(null, false);
+        }
+
+        int? type = settings.TryGetProperty("mediaServerType", out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number)
+            ? number
             : null;
+        var initialized = settings.TryGetProperty("initialized", out var flag) && flag.ValueKind == JsonValueKind.True;
+        return new SeerrPublicSettings(type, initialized);
     }
 
     public Task<SeerrSession> SignInLocalAsync(SeerrCaller caller, string email, string password, CancellationToken cancellationToken) =>
@@ -90,6 +107,13 @@ public sealed class SeerrClient(HttpClient http)
 
     public Task<SeerrSession> SignInJellyfinAsync(SeerrCaller caller, string username, string password, CancellationToken cancellationToken) =>
         SignInAsync(caller, "auth/jellyfin", new { username, password }, cancellationToken);
+
+    /// <summary>
+    /// Seerr's Plex sign-in with the person's own Plex token, which Seerr checks with plex.tv. Only call it for a Seerr
+    /// that <see cref="SeerrPublicSettings.UsesPlex"/>: one that isn't set up yet makes whoever signs in this way its admin.
+    /// </summary>
+    public Task<SeerrSession> SignInPlexAsync(SeerrCaller caller, string authToken, CancellationToken cancellationToken) =>
+        SignInAsync(caller, "auth/plex", new { authToken }, cancellationToken);
 
     /// <summary>Asks Seerr to start Quick Connect at its Jellyfin server (Seerr 3.4 and later; older versions answer 404).</summary>
     public async Task<SeerrQuickConnect> InitiateQuickConnectAsync(SeerrCaller caller, CancellationToken cancellationToken)

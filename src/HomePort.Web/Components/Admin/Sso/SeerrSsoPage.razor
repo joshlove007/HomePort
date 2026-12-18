@@ -14,7 +14,8 @@
 <MudText Class="mud-text-secondary mb-4">
     Signs people in to Seerr (or Overseerr) when they sign in to HomePort and shares Seerr's session cookie
     (<code>connect.sid</code>) with Seerr's subdomain. People who use single sign-on are signed in with Quick Connect
-    when Seerr uses Jellyfin; that needs the Jellyfin URL and API key on the Jellyfin page.
+    when Seerr uses Jellyfin; that needs the Jellyfin URL and API key on the Jellyfin page. When Seerr uses Plex, people
+    who linked their Plex account on their account page are signed in with it, however they signed in to HomePort.
 </MudText>
 <MudAlert Severity="Severity.Info" Class="mb-4">
     Signing out of HomePort ends Seerr access only where the forward-auth gate protects Seerr's address. Once someone
@@ -57,7 +58,7 @@ else
                 <MudSelect T="string" @bind-Value="_settings.AuthType" Label="Sign people in with" Class="mt-4">
                     <MudSelectItem Value="@SeerrSsoSettings.AuthAuto">Whatever Seerr uses (ask Seerr)</MudSelectItem>
                     <MudSelectItem Value="@SeerrSsoSettings.AuthJellyfin">Their Jellyfin name and password</MudSelectItem>
-                    <MudSelectItem Value="@SeerrSsoSettings.AuthLocal">Their email address and password (Seerr's local accounts)</MudSelectItem>
+                    <MudSelectItem Value="@SeerrSsoSettings.AuthLocal">Their email address and password (Seerr's local accounts), or their linked Plex account when Seerr uses Plex</MudSelectItem>
                 </MudSelect>
                 <MudTextField @bind-Value="_settings.FallbackUser" Label="Fallback account" Placeholder="requests@example.com" Class="mt-4"
                               HelperText="Optional. A Seerr local account (email) for people whose own sign-in fails. Everyone who falls back shares it." />
