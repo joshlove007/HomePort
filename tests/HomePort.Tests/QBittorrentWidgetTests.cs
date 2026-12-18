@@ -432,6 +432,30 @@ public sealed class QBittorrentWidgetTests : IDisposable
         Assert.Equal(2, writes);
     }
 
+    [Fact]
+    public async Task The_login_pause_starts_when_the_refusal_arrives()
+    {
+        var clock = new ManualClock(DateTimeOffset.UnixEpoch);
+        // A slow login: the refusal comes 20 seconds after it was sent.
+        _qbt.DuringLogin = () =>
+        {
+            clock.Advance(TimeSpan.FromSeconds(20));
+            return Task.CompletedTask;
+        };
+        using var sessions = new QBittorrentSessions(clock);
+        using var http = new HttpClient(_qbt, disposeHandler: false) { BaseAddress = new Uri(FakeQBittorrent.BaseUrl + "/") };
+        var client = new QBittorrentClient(http);
+
+        Assert.Equal(QBittorrentOutcome.NoSession, (await sessions.LoadQueueAsync(client, Settings(), "wrong-synthetic-password", Cancel)).Outcome);
+        clock.Advance(QBittorrentSessions.RefusedLoginPause - TimeSpan.FromSeconds(1));
+        Assert.Equal(QBittorrentOutcome.NoSession, (await sessions.LoadQueueAsync(client, Settings(), "wrong-synthetic-password", Cancel)).Outcome);
+        Assert.Equal(1, _qbt.Logins);
+
+        clock.Advance(TimeSpan.FromSeconds(2));
+        await sessions.LoadQueueAsync(client, Settings(), "wrong-synthetic-password", Cancel);
+        Assert.Equal(2, _qbt.Logins);
+    }
+
     private async Task SaveConnectionAsync(string url, string password, int commandTimeoutSeconds = 30)
     {
         await using var scope = _factory.Services.CreateAsyncScope();
