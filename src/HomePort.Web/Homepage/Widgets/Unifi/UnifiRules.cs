@@ -4,6 +4,8 @@ using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.UniFi;
 using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Components.Admin;
 
 namespace HomePort.Web.Homepage.Widgets.Unifi;
 
@@ -24,35 +26,94 @@ internal static class UnifiRules
     public const string PasswordAgainMessage =
         "Enter the password again: with these changes it would be sent to another address or with a weaker certificate check.";
 
+    public const string OnlyAdminsTest = "Only admins can test the connection.";
+
     /// <summary>
-    /// Saves the form: the settings in <c>homepage.unifi</c> (other keys in the section, such as the refresh interval,
-    /// stay as they are) and the password as a secret. A stored password is only kept for the same controller URL
-    /// and at least the same certificate check; otherwise whoever changes them must type it, so changing settings can
-    /// never send the stored password somewhere new.
+    /// Saves the form in one transaction as the caller is now (<see cref="AdminPage.ResolveCallerAsync"/>), with an audit
+    /// entry: the settings in <c>homepage.unifi</c> (other keys in the section, such as the refresh interval, stay as
+    /// they are) and the password as a secret. Admins save everything; co-admins only the site, so where the password
+    /// goes and the password itself stay as stored. A stored password is only kept for the same controller URL and at
+    /// least the same certificate check; otherwise whoever changes them must type it, so changing settings can never
+    /// send the stored password somewhere new.
     /// </summary>
-    public static async Task<AdminError?> SaveAsync(SettingsStore settings, SecretStore secrets, UnifiForm form, CancellationToken cancellationToken)
+    public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser opener, UnifiForm form, CancellationToken cancellationToken)
     {
-        if (Validate(form) is { } invalid)
+        var db = services.GetRequiredService<HomePortDb>();
+        var time = services.GetRequiredService<TimeProvider>();
+        var settings = services.GetRequiredService<SettingsStore>();
+        var secrets = services.GetRequiredService<SecretStore>();
+        return await AdminWrite.RunAsync(db, async () =>
         {
-            return invalid;
+            if (await AdminPage.ResolveCallerAsync(db, opener, time.GetUtcNow().UtcDateTime, cancellationToken) is not { } caller)
+            {
+                return AdminError.NotAuthorized;
+            }
+
+            var isAdmin = caller.GroupId == GroupLevels.Admin;
+            if (Validate(form, connection: isAdmin) is { } invalid)
+            {
+                return invalid;
+            }
+
+            var stored = await settings.GetAsync<UnifiSettings>(UnifiSettings.Section, cancellationToken);
+            var passwordChanged = isAdmin && !KeepsStoredPassword(form);
+            if (isAdmin && !passwordChanged && NeedsPasswordAgain(stored, form) &&
+                await secrets.ExistsAsync(UnifiSettings.PasswordSecret, cancellationToken))
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, PasswordAgainMessage);
+            }
+
+            var section = await settings.GetAsync<Dictionary<string, JsonNode?>>(UnifiSettings.Section, cancellationToken);
+            if (isAdmin)
+            {
+                section["url"] = (form.Url ?? string.Empty).Trim();
+                section["username"] = (form.Username ?? string.Empty).Trim();
+                section["disableCertCheck"] = form.DisableCertCheck;
+                section["useCustomCertificate"] = form.UseCustomCertificate;
+            }
+
+            section["siteName"] = (form.SiteName ?? string.Empty).Trim();
+            await settings.SaveAsync(UnifiSettings.Section, section, cancellationToken);
+            if (passwordChanged)
+            {
+                await secrets.ApplyAsync(UnifiSettings.PasswordSecret, form.Password, cancellationToken);
+            }
+
+            AdminAudit.Add(db, caller, time, "homepage.unifi", passwordChanged ? "UniFi settings and password saved" : "UniFi settings saved");
+            await db.SaveChangesAsync(cancellationToken);
+            return null;
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// The settings and password a call to the controller from the settings page runs with, for the caller as they are
+    /// now. Testing the connection is admin only, with the form as typed (<see cref="ForTestAsync"/>). Finding sites is
+    /// also open to co-admins, but only with the saved settings and password (read as one snapshot), like Plex's library list.
+    /// </summary>
+    public static async Task<(UnifiSettings? Settings, string? Password, AdminError? Error)> ForPageAsync(
+        IServiceProvider services, CurrentUser opener, UnifiForm form, bool findSites, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var caller = await AdminPage.ResolveCallerAsync(db, opener, services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime, cancellationToken);
+        if (caller is null)
+        {
+            return (null, null, AdminError.NotAuthorized);
         }
 
-        var stored = await settings.GetAsync<UnifiSettings>(UnifiSettings.Section, cancellationToken);
-        if (KeepsStoredPassword(form) && NeedsPasswordAgain(stored, form) &&
-            await secrets.ExistsAsync(UnifiSettings.PasswordSecret, cancellationToken))
+        if (caller.GroupId == GroupLevels.Admin)
         {
-            return new AdminError(StatusCodes.Status422UnprocessableEntity, PasswordAgainMessage);
+            return await ForTestAsync(db, services.GetRequiredService<SettingsStore>(), services.GetRequiredService<SecretStore>(), form, cancellationToken);
         }
 
-        var section = await settings.GetAsync<Dictionary<string, JsonNode?>>(UnifiSettings.Section, cancellationToken);
-        section["url"] = (form.Url ?? string.Empty).Trim();
-        section["username"] = (form.Username ?? string.Empty).Trim();
-        section["siteName"] = (form.SiteName ?? string.Empty).Trim();
-        section["disableCertCheck"] = form.DisableCertCheck;
-        section["useCustomCertificate"] = form.UseCustomCertificate;
-        await settings.SaveAsync(UnifiSettings.Section, section, cancellationToken);
-        await secrets.ApplyAsync(UnifiSettings.PasswordSecret, form.Password, cancellationToken);
-        return null;
+        if (!findSites)
+        {
+            return (null, null, new AdminError(StatusCodes.Status403Forbidden, OnlyAdminsTest));
+        }
+
+        var (saved, password) = await UnifiConnect.LoadSavedAsync(services, cancellationToken);
+        return UnifiConnect.MissingSetting(saved, password) is null
+            ? (saved, password, null)
+            : (null, null, new AdminError(StatusCodes.Status422UnprocessableEntity, "An admin has to set up the controller first."));
     }
 
     /// <summary>
@@ -108,7 +169,7 @@ internal static class UnifiRules
     }
 
     /// <summary>Null and <c>***Secure***</c> both leave the stored password as it is (<see cref="SecretStore.ApplyAsync"/>).</summary>
-    public static bool KeepsStoredPassword(UnifiForm form) => form.Password is null || form.Password == SecretStore.Masked;
+    public static bool KeepsStoredPassword(UnifiForm form) => SecretStore.KeepsStored(form.Password);
 
     /// <summary>True when the stored password would go to a different URL or with a weaker certificate check.</summary>
     public static bool NeedsPasswordAgain(UnifiSettings stored, UnifiForm form) =>
@@ -131,14 +192,15 @@ internal static class UnifiRules
             .Take(MaxSites)];
     }
 
-    private static AdminError? Validate(UnifiForm form)
+    /// <summary>The form's values; the connection (URL, user name, password) only when <paramref name="connection"/>, as only admins change it.</summary>
+    private static AdminError? Validate(UnifiForm form, bool connection = true)
     {
-        if ((form.Url?.Length ?? 0) > MaxUrlLength || (form.Username?.Length ?? 0) > MaxUsernameLength || (form.Password?.Length ?? 0) > MaxPasswordLength)
+        if (connection && ((form.Url?.Length ?? 0) > MaxUrlLength || (form.Username?.Length ?? 0) > MaxUsernameLength || (form.Password?.Length ?? 0) > MaxPasswordLength))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "The URL, user name or password is too long.");
         }
 
-        if (!string.IsNullOrWhiteSpace(form.Url) && !IntegrationServer.TryNormalize(form.Url, out _))
+        if (connection && !string.IsNullOrWhiteSpace(form.Url) && !IntegrationServer.TryNormalize(form.Url, out _))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "Enter the controller's http(s) URL, for example https://192.168.1.1.");
         }
