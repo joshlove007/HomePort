@@ -144,11 +144,12 @@ The Organizr forward-auth endpoint as docs/spec/api/auth.md describes it, so an 
   client address. Host-name entries match nothing unless an admin turns on *Look up host names in allow and deny lists*
   (Admin > Settings > Forward auth, setting `gate.resolveListHostNames`, off by default). Then they are looked up (A
   records) and the answer is kept for 5 minutes (10 seconds for a name DNS says doesn't exist; timeouts and errors aren't
-  kept), for at most 1,000 names, with at most 4 lookups running at a time across all requests. When HomePort can't tell
-  (lookups busy, timed out or failed, the cache full of live names, which are never pushed out, or a name not reached yet)
-  a deny list treats the name as listed and an allow list as not listed, so a failing lookup denies rather than lets
-  anyone through. Each request looks up at most 4 names that aren't cached yet, so a longer list is filled in over the
-  next few requests.
+  kept), for at most 1,000 names. After that the old answer is still used while one lookup refreshes it in the
+  background, until it is twice that age. Requests asking about the same name at once share one lookup, and at most 4
+  lookups run at a time across all requests. When HomePort can't tell (a name it has no usable answer for and can't look
+  up now: lookups busy, timed out or failed, or the cache full of current names, which are never pushed out) a deny list
+  treats the name as listed and an allow list as not listed, so a failing lookup denies rather than lets anyone through.
+  Each request looks up at most 4 names it has never seen, so a longer new list is filled in over the next few requests.
 - "Traefik mode" (Admin > Settings > Forward auth, imported from Organizr's `traefikAuthEnable`, or a request header
   `X-Forwarded-Server: traefik`): a denial is an empty `401` with `Location: <portal>?return=<original URL>`.
 

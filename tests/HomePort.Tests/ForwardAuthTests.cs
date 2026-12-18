@@ -429,6 +429,72 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         }
     }
 
+    [Fact]
+    public async Task A_burst_on_an_expired_deny_entry_uses_one_lookup_and_nobody_is_refused()
+    {
+        var name = $"slow-burst-{Guid.NewGuid():N}.example.test";
+        fixture.Lookups.Answers[name] = "10.99.99.99";
+        (string, string)[] client = [("X-Forwarded-For", ClientIp)];
+        await SaveGateAsync(resolveListHostNames: true);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            using var warm = await SendAsync($"/api/v2/auth/999/deny/{name}", headers: client);
+            fixture.Clock.Advance(HostNameLookups.Lifetime + TimeSpan.FromSeconds(1));
+            fixture.Lookups.Hold = hold;
+
+            // The refresh stays in flight for the whole burst.
+            var burst = await Task.WhenAll(Enumerable.Range(0, 20).Select(async _ =>
+            {
+                using var response = await SendAsync($"/api/v2/auth/999/deny/{name}", headers: client);
+                return response.StatusCode;
+            }));
+
+            Assert.Equal(HttpStatusCode.OK, warm.StatusCode);
+            Assert.All(burst, status => Assert.Equal(HttpStatusCode.OK, status));
+            Assert.Equal(2, fixture.Lookups.Calls.Count(n => n == name));
+        }
+        finally
+        {
+            hold.TrySetResult();
+            fixture.Lookups.Hold = null;
+            await SaveGateAsync(resolveListHostNames: false);
+        }
+    }
+
+    [Fact]
+    public async Task A_long_list_answers_correctly_on_the_first_request_after_an_idle_gap()
+    {
+        var others = Enumerable.Range(0, 11).Select(i => $"idle{i}-{Guid.NewGuid():N}.example.test").ToList();
+        var clientName = $"idle-client-{Guid.NewGuid():N}.example.test";
+        others.ForEach(name => fixture.Lookups.Answers[name] = "10.99.99.99");
+        fixture.Lookups.Answers[clientName] = ClientIp;
+        var deny = $"/api/v2/auth/999/deny/{string.Join(',', others[..6])}";
+        var allow = $"/api/v2/auth/0/allow/{string.Join(',', [.. others[6..], clientName])}";
+        (string, string)[] client = [("X-Forwarded-For", ClientIp)];
+        await SaveGateAsync(resolveListHostNames: true);
+        try
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                (await SendAsync(deny, headers: client)).Dispose();
+                (await SendAsync(allow, headers: client)).Dispose();
+            }
+
+            fixture.Clock.Advance(HostNameLookups.Lifetime + TimeSpan.FromMinutes(2));
+            using var deniedAfterGap = await SendAsync(deny, headers: client);
+            using var allowedAfterGap = await SendAsync(allow, headers: client);
+
+            Assert.Equal(HttpStatusCode.OK, deniedAfterGap.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, allowedAfterGap.StatusCode);
+            Assert.Equal("User is whitelisted", (await EnvelopeAsync(allowedAfterGap)).GetProperty("message").GetString());
+        }
+        finally
+        {
+            await SaveGateAsync(resolveListHostNames: false);
+        }
+    }
+
     private async Task SaveGateAsync(bool resolveListHostNames) =>
         await WithScopeAsync(async s =>
         {
@@ -737,6 +803,32 @@ public sealed class ForwardAuthUnitTests
         Assert.Equal(1, callsBeforeExpiry);
         Assert.Equal(HostNameMatch.Match, afterExpiry);
         Assert.Equal(2, lookups.Calls.Count(n => n == "nas.example.test"));
+    }
+
+    [Fact]
+    public async Task Concurrent_questions_about_one_name_share_one_lookup_and_stale_answers_have_a_limit()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var lookups = new FakeHostNameLookups(clock) { Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
+        lookups.Answers["slow.example.test"] = "10.0.0.5";
+
+        var waiting = Enumerable.Range(0, 20).Select(_ => lookups.MatchAsync("slow.example.test", "10.0.0.5", true, cancel)).ToList();
+        lookups.Hold.SetResult();
+        var answers = await Task.WhenAll(waiting);
+        clock.Advance(HostNameLookups.Lifetime + TimeSpan.FromSeconds(1));
+        lookups.TimingOut["slow.example.test"] = true;
+        var stale = await lookups.MatchAsync("slow.example.test", "10.0.0.5", false, cancel);
+        clock.Advance(HostNameLookups.Lifetime);
+        var tooStale = await lookups.MatchAsync("slow.example.test", "10.0.0.5", false, cancel);
+
+        Assert.All(answers, answer => Assert.Equal(HostNameMatch.Match, answer.Match));
+        Assert.Single(answers, answer => answer.LookedUp);
+        Assert.Equal(HostNameMatch.Match, stale.Match);
+        Assert.False(stale.LookedUp);
+        Assert.Equal(HostNameMatch.Unknown, tooStale.Match);
+        // The first lookup and the background refresh (which timed out, so the old answer stayed until it was too stale).
+        Assert.Equal(2, lookups.Calls.Count(n => n == "slow.example.test"));
     }
 
     [Fact]
