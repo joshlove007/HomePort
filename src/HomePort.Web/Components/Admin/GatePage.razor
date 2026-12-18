@@ -56,7 +56,7 @@
             }
         </MudStack>
 
-        @foreach (var warning in _apps.Select(app => GateAdmin.CrossSiteWarning(app.Host, app.HostOnlyCookie, Config.PortalHost, _framedTabs)).OfType<string>())
+        @foreach (var warning in _apps.SelectMany(app => new[] { GateAdmin.PortWarning(app.Host, app.HostOnlyCookie), GateAdmin.CrossSiteWarning(app.Host, app.HostOnlyCookie, Config.PortalHost, _framedTabs) }).OfType<string>())
         {
             <MudAlert Severity="Severity.Warning" Dense="true">@warning</MudAlert>
         }
@@ -134,7 +134,7 @@
                     }
                     <MudSwitch T="bool" @bind-Value="_form.PreserveHost" Label="Send the public host name to the app" />
                     <MudSwitch T="bool" @bind-Value="_form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
-                    @if (GateAdmin.CrossSiteWarning(_form.Host, _form.HostOnlyCookie, Config.PortalHost, _framedTabs) is { } formWarning)
+                    @foreach (var formWarning in new[] { GateAdmin.PortWarning(_form.Host, _form.HostOnlyCookie), GateAdmin.CrossSiteWarning(_form.Host, _form.HostOnlyCookie, Config.PortalHost, _framedTabs) }.OfType<string>())
                     {
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2">@formWarning</MudAlert>
                     }

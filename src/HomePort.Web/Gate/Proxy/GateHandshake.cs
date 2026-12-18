@@ -36,7 +36,6 @@ internal static class GateHandshake
 
     private const string CodePurpose = "HomePort.Gate.HandshakeCode";
     private const string CookiePurpose = "HomePort.Gate.HostCookie";
-    private const string OriginPurpose = "HomePort.Gate.ReturnOrigin";
 
     /// <summary>
     /// Where the gate sends a browser without a host cookie: HomePort's handshake, with a fresh state that is also set
@@ -47,12 +46,7 @@ internal static class GateHandshake
         var state = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
         http.Response.Cookies.Append(CookieName(http, StateCookie), state, Options(http, maxAge: StateLifetime));
 
-        // Where the code comes back to, decided here (the gate's own request) and sealed with the app and this state, so
-        // a link someone else built can't point it at another port of the same host.
-        var expires = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow() + StateLifetime;
-        var origin = Protector(http, OriginPurpose).Protect(string.Join('|', route.Id.ToString(CultureInfo.InvariantCulture), state,
-            ReturnOrigin(http), expires.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
-        var url = $"{SignInLinks.PortalBase(http)}{PortalPath}?app={route.Id.ToString(CultureInfo.InvariantCulture)}&state={state}&origin={Uri.EscapeDataString(origin)}";
+        var url = $"{SignInLinks.PortalBase(http)}{PortalPath}?app={route.Id.ToString(CultureInfo.InvariantCulture)}&state={state}";
         return returnUrl is null ? url : $"{url}&rd={Uri.EscapeDataString(returnUrl)}";
     }
 
@@ -95,7 +89,9 @@ internal static class GateHandshake
 
         var code = Protector(http, CodePurpose).Protect(string.Join('|', nonce, route.Id.ToString(CultureInfo.InvariantCulture), state,
             expires.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
-        var origin = CallbackOrigin(http, route, state, query["origin"].ToString(), portal);
+        // Always the app's host on HomePort's scheme and that scheme's default port: no port from a link or a Host header
+        // can send the code to another service on the same host (cookies aren't port-scoped). rd only supplies the path.
+        var origin = $"{portal.Scheme}://{route.Host}";
         var path = CallbackPath(route, query["rd"].ToString());
         return Results.Redirect($"{origin}{GateMiddleware.HandshakePath}?code={Uri.EscapeDataString(code)}&rd={Uri.EscapeDataString(path)}");
     }
@@ -164,41 +160,6 @@ internal static class GateHandshake
 
         return await ForwardAuthCaller.FromSessionIdAsync(http, sessionId, DateTimeOffset.FromUnixTimeSeconds(expiresAt), cancellationToken)
                ?? ForwardAuthIdentity.Guest;
-    }
-
-    /// <summary>
-    /// The app's origin as the browser opened it, from the gate's own request: its host and port, https whenever that
-    /// request or HomePort is https (the port is dropped if the scheme had to be raised).
-    /// </summary>
-    private static string ReturnOrigin(HttpContext http)
-    {
-        var request = http.Request;
-        var portalHttps = SignInLinks.PortalBase(http).StartsWith("https://", StringComparison.OrdinalIgnoreCase);
-        var scheme = request.IsHttps || portalHttps ? Uri.UriSchemeHttps : Uri.UriSchemeHttp;
-        var port = request.Host.Port is { } value && scheme == request.Scheme ? ":" + value.ToString(CultureInfo.InvariantCulture) : string.Empty;
-        return $"{scheme}://{GateSettings.NormalizeHostName(request.Host.Host)}{port}";
-    }
-
-    /// <summary>
-    /// Where the code goes back to: only the origin the gate sealed in <see cref="StartUrl"/> for this app and this state,
-    /// still fresh, on the app's host and not downgraded from HomePort's https. Anything else (a link built by hand, a
-    /// value for another app or state) gives the app's host on HomePort's scheme and default port.
-    /// </summary>
-    internal static string CallbackOrigin(HttpContext http, GateRoute route, string state, string? sealedOrigin, Uri portal)
-    {
-        var fallback = $"{portal.Scheme}://{route.Host}";
-        var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
-        if (Unprotect(http, OriginPurpose, sealedOrigin)?.Split('|') is not [var app, var sealedState, var origin, var exp] ||
-            app != route.Id.ToString(CultureInfo.InvariantCulture) || sealedState != state ||
-            !long.TryParse(exp, NumberStyles.None, CultureInfo.InvariantCulture, out var expiresAt) || DateTimeOffset.FromUnixTimeSeconds(expiresAt) <= now ||
-            !Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") ||
-            (portal.Scheme == Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttps) ||
-            GateSettings.NormalizeHostName(uri.IdnHost) != route.Host || uri.PathAndQuery != "/")
-        {
-            return fallback;
-        }
-
-        return uri.GetLeftPart(UriPartial.Authority);
     }
 
     /// <summary>The path and query of <paramref name="returnUrl"/> when it is on the app's own host, else <c>/</c>. Never its origin.</summary>

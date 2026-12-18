@@ -97,11 +97,8 @@ app's own cookie goes through a short handshake:
 1. The gate redirects to `<PublicUrl>/gate/handshake?app=<id>&state=..&rd=<page>` and sets a short-lived state cookie on
    the app's host.
 2. HomePort (signing the person in first if needed) issues a code that is good once, for 60 seconds, for this app,
-   this session and that state, and redirects to `/.homeport/handshake?code=..&rd=<path>` on the app's origin as the
-   browser opened it (its host and port; https whenever that page or HomePort is https, never downgraded). The gate
-   seals that origin with the app and the state when it starts the handshake; a link built by hand can change the path
-   it returns to, never the port, and without a valid sealed origin the code goes to the app's host on HomePort's scheme
-   and default port.
+   this session and that state, and redirects to `/.homeport/handshake?code=..&rd=<path>` on the app's host,
+   always on HomePort's scheme and that scheme's default port (443 for https; 80 only when HomePort itself is http).
 3. The gate redeems the code (only one request can), checks the state cookie, sets the host cookie (`HttpOnly`,
    `Secure`, `SameSite=Lax`, this host only, at most 8 hours and never past the session) and returns to the page.
 
@@ -110,6 +107,11 @@ When HomePort's public URL is https, both cookies are named `__Host-homeport_gat
 subdomain can't plant one, and a cookie under the plain name is ignored. The gate reads its cookies by their exact name
 (case-sensitive, so a planted `__HOST-homeport_gate` doesn't count), and treats two cookies whose names differ only in
 case as no cookie at all. Only an http public URL uses the plain names.
+
+**Host-only cookie apps must be reachable on the default port.** The code always goes back to
+`https://<app host>/` (no port), whatever port the browser used or a link names, so no other service on the same host
+can receive it (cookies aren't port-scoped). Behind the reverse proxy, the usual setup, that is already the case;
+Admin > Gate warns if such an app's host names a port.
 
 **Apps on another site open in their own window.** The handshake cookies are `SameSite=Lax`, which browsers don't send
 inside a frame whose page is on another site. So a host-only cookie app on another registrable domain than HomePort

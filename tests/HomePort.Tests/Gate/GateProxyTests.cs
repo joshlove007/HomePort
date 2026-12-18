@@ -445,50 +445,23 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     }
 
     [Fact]
-    public async Task The_handshake_returns_to_the_apps_own_port()
+    public async Task The_handshake_always_returns_to_the_default_port()
     {
         var session = await SessionCookieAsync(await AddUserAsync("port", GroupLevels.User));
 
+        // Neither the port the browser used nor one a hand-built link names decides where the code goes.
         using var start = await SendAsync("iso.example.com:8443", "/calendar?week=2", html: true);
         using var issued = await SendRawAsync(start.Headers.Location!.PathAndQuery, session);
-        var callback = issued.Headers.Location!;
+        var forged = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(start.Headers.Location!.Query)
+            .ToDictionary(pair => pair.Key, pair => (string?)pair.Value.ToString());
+        forged["rd"] = "https://iso.example.com:9999/x";
+        using var forgedIssued = await SendRawAsync(Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(GateHandshake.PortalPath, forged), session);
 
-        Assert.Equal($"https://iso.example.com:8443{GateMiddleware.HandshakePath}", callback.GetLeftPart(UriPartial.Path));
-        Assert.Equal("/calendar?week=2", Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(callback.Query)["rd"].ToString());
+        Assert.Equal($"https://iso.example.com{GateMiddleware.HandshakePath}", issued.Headers.Location!.GetLeftPart(UriPartial.Path));
+        Assert.Equal("/calendar?week=2", Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(issued.Headers.Location.Query)["rd"].ToString());
+        Assert.Equal($"https://iso.example.com{GateMiddleware.HandshakePath}", forgedIssued.Headers.Location!.GetLeftPart(UriPartial.Path));
+        Assert.Equal("/x", Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(forgedIssued.Headers.Location.Query)["rd"].ToString());
     }
-
-    [Fact]
-    public async Task Only_the_gate_decides_which_port_the_code_goes_back_to()
-    {
-        var session = await SessionCookieAsync(await AddUserAsync("forged", GroupLevels.User));
-        using var plain = await SendAsync("iso.example.com", "/x", html: true);
-        using var onPort = await SendAsync("iso.example.com:8443", "/x", html: true);
-        using var otherApp = await SendAsync("iso2.example.com:8443", "/x", html: true);
-        var plainLink = Query(plain.Headers.Location!);
-        var portLink = Query(onPort.Headers.Location!);
-        var otherLink = Query(otherApp.Headers.Location!);
-
-        async Task<string> OriginAsync(Dictionary<string, string?> link)
-        {
-            using var issued = await SendRawAsync(Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(GateHandshake.PortalPath, link), session);
-            return issued.Headers.Location!.GetLeftPart(UriPartial.Authority);
-        }
-
-        // A hand-built rd naming another port changes nothing; only the path is taken from it.
-        Assert.Equal("https://iso.example.com", await OriginAsync(new(plainLink) { ["rd"] = "https://iso.example.com:9999/x" }));
-        Assert.Equal("https://iso.example.com:8443", await OriginAsync(portLink));
-        // The sealed origin only counts with its own app and state, and while it is fresh.
-        Assert.Equal("https://iso.example.com", await OriginAsync(new(portLink) { ["origin"] = null }));
-        Assert.Equal("https://iso.example.com", await OriginAsync(new(portLink) { ["origin"] = "https://iso.example.com:9999" }));
-        Assert.Equal("https://iso.example.com", await OriginAsync(new(plainLink) { ["origin"] = portLink["origin"] }));
-        Assert.Equal("https://iso.example.com", await OriginAsync(new(otherLink) { ["app"] = portLink["app"] }));
-        fixture.Clock.Advance(TimeSpan.FromMinutes(6));
-        Assert.Equal("https://iso.example.com", await OriginAsync(portLink));
-    }
-
-    private static Dictionary<string, string?> Query(Uri url) =>
-        Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(url.Query).ToDictionary(pair => pair.Key, pair => (string?)pair.Value.ToString());
-
     [Fact]
     public async Task Handshake_codes_are_single_use_short_lived_and_bound_to_the_app_and_the_browser()
     {

@@ -460,6 +460,14 @@ public sealed class GateRulesTests
     }
 
     [Fact]
+    public void Host_only_cookie_apps_with_a_port_in_the_host_get_a_warning()
+    {
+        Assert.Contains("default port only", GateAdmin.PortWarning("media.example.com:8443", hostOnlyCookie: true), StringComparison.Ordinal);
+        Assert.Null(GateAdmin.PortWarning("media.example.com", hostOnlyCookie: true));
+        Assert.Null(GateAdmin.PortWarning("media.example.com:8443", hostOnlyCookie: false));
+    }
+
+    [Fact]
     public void Lan_addresses_count_but_never_a_trusted_proxys_own()
     {
         IReadOnlyList<IPNetwork> lan = [IPNetwork.Parse("192.168.0.0/24"), IPNetwork.Parse("172.17.0.0/16")];

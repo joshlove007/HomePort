@@ -264,5 +264,14 @@ internal static class GateAdmin
         return framed.Count == 0 ? warning : $"{warning} Iframe tab(s) showing it: {string.Join(", ", framed)}. Make them new-window tabs.";
     }
 
+    /// <summary>
+    /// A warning when a host-only cookie app's host names a port: its handshake always returns to the default port of
+    /// HomePort's scheme (443 for https), so the app has to be reachable there. Null when nothing is wrong.
+    /// </summary>
+    public static string? PortWarning(string? host, bool hostOnlyCookie) =>
+        hostOnlyCookie && host?.Trim().Contains(':', StringComparison.Ordinal) == true
+            ? $"{host.Trim()} names a port, but host-only cookie apps are reached on the default port only (443 for https). Leave the port out and serve the app there through your reverse proxy."
+            : null;
+
     private static AdminError Invalid(string message) => new(StatusCodes.Status422UnprocessableEntity, message);
 }
