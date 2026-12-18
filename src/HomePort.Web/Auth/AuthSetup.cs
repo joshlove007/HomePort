@@ -55,10 +55,19 @@ internal static class AuthSetup
                 };
             });
 
+        builder.Services.AddSingleton(new SignInHooks());
         builder.Services.AddAuthorization();
         builder.Services.AddSingleton<IAuthorizationPolicyProvider, GroupPolicyProvider>();
         builder.Services.AddSingleton<IAuthorizationHandler, GroupRequirementHandler>();
         builder.Services.AddScoped<AuthenticationStateProvider, SessionRevalidation>();
         builder.Services.AddCascadingAuthenticationState();
     }
+
+    /// <summary>
+    /// The shared <see cref="Auth.SignInHooks"/>, for a feature's <c>Add&lt;Feature&gt;</c> to register its buttons and hooks:
+    /// <c>builder.SignInHooks().OnSignedIn(...)</c>. Call after <see cref="AddHomePortAuth"/>.
+    /// </summary>
+    public static SignInHooks SignInHooks(this WebApplicationBuilder builder) =>
+        builder.Services.LastOrDefault(service => service.ServiceType == typeof(SignInHooks))?.ImplementationInstance as SignInHooks
+        ?? throw new InvalidOperationException("Call AddHomePortAuth before registering sign-in hooks.");
 }

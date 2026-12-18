@@ -12,7 +12,7 @@ public static partial class DatabaseSetup
     public const string DatabaseFileName = "homeport.db";
     public const string BackupFolderName = "backups";
 
-    /// <summary>Adds <see cref="HomePortDb"/> (SQLite in <paramref name="dataPath"/>) and <see cref="SecretStore"/>.</summary>
+    /// <summary>Adds <see cref="HomePortDb"/> (SQLite in <paramref name="dataPath"/>), <see cref="SecretStore"/> and <see cref="SettingsStore"/>.</summary>
     public static void AddHomePortData(this IHostApplicationBuilder builder, string dataPath)
     {
         Directory.CreateDirectory(dataPath);
@@ -24,6 +24,7 @@ public static partial class DatabaseSetup
 
         builder.Services.AddDbContext<HomePortDb>(options => options.UseSqlite(connectionString));
         builder.Services.AddScoped<SecretStore>();
+        builder.Services.AddScoped<SettingsStore>();
         builder.Services.AddSingleton(TimeProvider.System);
     }
 

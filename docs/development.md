@@ -91,10 +91,47 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
   current group, so revoking a session or changing a group applies at once. Sign-in flows call
   `Sessions.StartAsync(...)`; sign-out calls `Sessions.EndAsync(...)`.
 
+### Sign-in hooks
+
+Sign-in methods and the things that happen around a sign-in (OIDC buttons, SSO cookies for Jellyfin/Seerr/Plex,
+avatar sync, the compat cookie) are separate features, so they meet in `Auth/SignInHooks.cs` instead of in each
+other's files. Register from your own `<Feature>Setup`, never by editing another feature:
+
+```csharp
+var hooks = builder.SignInHooks();   // after AddHomePortAuth
+hooks.AddButtons((http, ct) => Task.FromResult<IEnumerable<SignInButton>>([new("entra", "Sign in with Microsoft", "/signin/entra", 10)]));
+hooks.OnSignedIn((e, ct) => e.Method == "ldap" ? SetJellyfinCookieAsync(e, ct) : Task.CompletedTask);
+hooks.OnSigningOut((http, user, ct) => ClearJellyfinCookieAsync(http, ct));
+```
+
+A sign-in flow, once it has checked the credentials:
+
+```csharp
+await Sessions.StartAsync(http, user, lifetime);
+await http.RequestServices.GetRequiredService<SignInHooks>()
+    .RunSignedInAsync(new SignInEvent(http, user, "ldap", password, new Dictionary<string, string>()), ct);
+```
+
+`Sessions.EndAsync` runs the signing-out hooks before it revokes the session. Hooks run in registration order; one
+that throws is logged and skipped. `SignInEvent.Password` is only there for SSO into apps that need it: never store
+or log it, and keep secrets out of exception messages.
+
 ### UI
 
 - Everyday pages (`Components/Portal/`) are static server-rendered HTML in `PortalLayout`. No live connection.
 - Admin pages (`Components/Admin/`) use MudBlazor in `AdminLayout` and declare `@rendermode InteractiveServer`.
+- **Add an admin page = add the attribute, never edit AdminLayout.** The admin menu is built from the pages
+  themselves:
+
+  ```razor
+  @page "/admin/tabs"
+  @rendermode InteractiveServer
+  @attribute [RequireGroup(GroupLevels.CoAdmin)]
+  @attribute [AdminNav("Tabs", Icon = Icons.Material.Filled.Tab, Group = "Portal", Order = 10)]
+  ```
+
+  Links without a `Group` come first; groups sort by their lowest `Order`, links inside by `Order` then title. Pages
+  whose route has parameters aren't listed, and links the caller's group can't open are hidden.
 - Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor.
 
 ### Organizr-compatible routes
@@ -106,6 +143,19 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
 - Answer through `OrganizrResponse` (the envelope from docs/spec/api/index.md) and guard with
   `.RequireCompatGroup(level)`, which answers Organizr's 401 "Not Authorized" envelope.
 - Implement only from `docs/spec/`. If the spec doesn't say, ask for it to be extended; don't go looking.
+
+### Settings
+
+Each feature owns a plain settings class (for example `LdapSettings`) and stores it as one JSON section through
+`SettingsStore` (System.Text.Json, web defaults, so property names are camelCase and unknown properties are ignored):
+
+```csharp
+var ldap = await settings.GetAsync<LdapSettings>("ldap", ct);   // new LdapSettings() if never saved
+await settings.SaveAsync("ldap", ldap, ct);
+```
+
+Give properties sensible defaults; a missing section returns `new T()`. **Secrets never go in settings classes**; see
+the naming rule under [Secrets](#secrets).
 
 ### Integrations
 
@@ -132,7 +182,12 @@ it applies pending migrations.
 - Never commit secrets, tokens, real user data or anything from a real Organizr install, not even in tests.
 - Integration keys and tokens go through `SecretStore` (Data Protection, purpose `HomePort.Secrets`). A setting can
   instead hold `file:/run/secrets/<name>`; `SecretStore.ResolveAsync` then reads that file and nothing is stored.
-- Secret fields are write-only in the UI and API: they can be replaced, never read back.
+- Name a feature's secrets `<section>.<name>` after its settings section, for example `ldap.bindPassword` or
+  `plex.token`.
+- Secret fields are write-only in the UI and API: they can be replaced, never read back. Show `***Secure***`
+  (`SecretStore.Masked`) when a value is stored. When a form or API call sends `***Secure***` back, keep the stored
+  value; an empty string clears it; anything else replaces it. `SecretStore.ApplyAsync(name, submitted)` does exactly
+  that.
 - Never log a secret value, never put one in an exception message, an audit entry, an export or a diagnostics page.
 - The Data Protection keys in `<DataPath>/keys` are what make the stored secrets readable. Back them up with the
   database; without them every stored secret has to be entered again.

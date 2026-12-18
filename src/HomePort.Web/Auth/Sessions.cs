@@ -17,7 +17,10 @@ internal static class Sessions
 {
     private static readonly TimeSpan LastSeenPrecision = TimeSpan.FromMinutes(1);
 
-    /// <summary>Records a new session for <paramref name="user"/> and issues the cookie. The sign-in flows call this after checking credentials.</summary>
+    /// <summary>
+    /// Records a new session for <paramref name="user"/> and issues the cookie. Sign-in flows call this after checking
+    /// credentials, then <see cref="SignInHooks.RunSignedInAsync"/>.
+    /// </summary>
     public static async Task<Session> StartAsync(HttpContext context, User user, TimeSpan lifetime)
     {
         var db = context.RequestServices.GetRequiredService<HomePortDb>();
@@ -43,12 +46,16 @@ internal static class Sessions
         return session;
     }
 
-    /// <summary>Revokes the caller's session and clears the cookie.</summary>
+    /// <summary>Runs the signing-out hooks (<see cref="SignInHooks"/>), then revokes the caller's session and clears the cookie.</summary>
     public static async Task EndAsync(HttpContext context)
     {
-        if (CurrentUser.From(context).SessionId is { } sessionId)
+        var caller = CurrentUser.From(context);
+        var db = context.RequestServices.GetRequiredService<HomePortDb>();
+        var user = caller.Id is { } id ? await db.Users.FindAsync([id], context.RequestAborted) : null;
+        await context.RequestServices.GetRequiredService<SignInHooks>().RunSigningOutAsync(context, user, context.RequestAborted);
+
+        if (caller.SessionId is { } sessionId)
         {
-            var db = context.RequestServices.GetRequiredService<HomePortDb>();
             await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), context.RequestAborted);
         }
 

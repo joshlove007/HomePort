@@ -27,6 +27,25 @@ public sealed class SecretStoreTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Submitted_values_follow_the_masked_rule()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
+        var cancel = TestContext.Current.CancellationToken;
+        await secrets.SetAsync("ldap.bindPassword", "kept", cancel);
+
+        await secrets.ApplyAsync("ldap.bindPassword", SecretStore.Masked, cancel);
+        await secrets.ApplyAsync("ldap.bindPassword", null, cancel);
+        Assert.Equal("kept", await secrets.GetAsync("ldap.bindPassword", cancel));
+
+        await secrets.ApplyAsync("ldap.bindPassword", "replaced", cancel);
+        Assert.Equal("replaced", await secrets.GetAsync("ldap.bindPassword", cancel));
+
+        await secrets.ApplyAsync("ldap.bindPassword", "", cancel);
+        Assert.Null(await secrets.GetAsync("ldap.bindPassword", cancel));
+    }
+
+    [Fact]
     public async Task Set_remove_set_works_in_one_scope()
     {
         await using var scope = _factory.Services.CreateAsyncScope();

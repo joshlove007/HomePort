@@ -1,0 +1,68 @@
+using System.Reflection;
+using HomePort.Web.Auth;
+using Microsoft.AspNetCore.Components;
+
+namespace HomePort.Web.Components.Admin;
+
+/// <summary>
+/// Puts an admin page in the admin menu: <c>@attribute [AdminNav("Tabs", Icon = Icons.Material.Filled.Tab, Group = "Portal", Order = 10)]</c>.
+/// Add a page by adding this attribute; never edit AdminLayout's menu by hand.
+/// </summary>
+[AttributeUsage(AttributeTargets.Class, AllowMultiple = false)]
+internal sealed class AdminNavAttribute(string title) : Attribute
+{
+    public string Title { get; } = title;
+
+    /// <summary>A MudBlazor icon, for example <c>Icons.Material.Filled.People</c>.</summary>
+    public string? Icon { get; set; }
+
+    /// <summary>Menu group the link sits in; null puts it at the top level.</summary>
+    public string? Group { get; set; }
+
+    /// <summary>Lower comes first, within its group. A group sorts by its lowest item.</summary>
+    public int Order { get; set; } = 100;
+}
+
+internal sealed record AdminNavItem(string Title, string? Icon, string? Group, int Order, string Href, int MaxLevel);
+
+/// <summary>Finds the admin menu entries by looking for <see cref="AdminNavAttribute"/> on routable components.</summary>
+internal static class AdminNav
+{
+    /// <summary>Every entry in HomePort.Web, found once.</summary>
+    public static IReadOnlyList<AdminNavItem> Items { get; } = Discover(typeof(AdminNav).Assembly);
+
+    internal static IReadOnlyList<AdminNavItem> Discover(Assembly assembly) =>
+        [.. assembly.GetTypes()
+            .Where(type => typeof(IComponent).IsAssignableFrom(type) && !type.IsAbstract)
+            .Select(type => (Type: type, Nav: type.GetCustomAttribute<AdminNavAttribute>(), Route: FirstPlainRoute(type)))
+            .Where(page => page.Nav is not null && page.Route is not null)
+            .Select(page => new AdminNavItem(
+                page.Nav!.Title,
+                page.Nav.Icon,
+                page.Nav.Group,
+                page.Nav.Order,
+                page.Route!,
+                // Pages say who may open them; the menu hides what the caller can't open anyway.
+                page.Type.GetCustomAttribute<RequireGroupAttribute>()?.MaxLevel ?? Data.GroupLevels.AnySignedIn))
+            .OrderBy(item => item.Order)
+            .ThenBy(item => item.Title, StringComparer.OrdinalIgnoreCase)];
+
+    /// <summary>Top-level links first, then each group (ordered by its lowest item), as (group or null, items).</summary>
+    public static IEnumerable<(string? Group, IReadOnlyList<AdminNavItem> Items)> Arrange(IEnumerable<AdminNavItem> items)
+    {
+        var grouped = items.GroupBy(item => item.Group).ToList();
+        foreach (var top in grouped.Where(g => g.Key is null))
+        {
+            yield return (null, [.. top]);
+        }
+
+        foreach (var group in grouped.Where(g => g.Key is not null).OrderBy(g => g.Min(item => item.Order)).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            yield return (group.Key, [.. group]);
+        }
+    }
+
+    // A menu can only link to a route without parameters.
+    private static string? FirstPlainRoute(Type type) =>
+        type.GetCustomAttributes<RouteAttribute>().Select(route => route.Template).FirstOrDefault(template => !template.Contains('{', StringComparison.Ordinal));
+}

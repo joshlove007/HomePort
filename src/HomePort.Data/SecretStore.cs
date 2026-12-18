@@ -15,6 +15,12 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
     /// <summary>Prefix of a setting value that points at a file (for example a Docker secret) instead of a stored secret.</summary>
     public const string FileReferencePrefix = "file:";
 
+    /// <summary>
+    /// What the UI and API show instead of a stored secret. Sent back unchanged, it means "keep the stored value"
+    /// (docs/spec/api/settings.md), so reading settings and saving them again never wipes a working credential.
+    /// </summary>
+    public const string Masked = "***Secure***";
+
     private readonly IDataProtector _protector = protection.CreateProtector("HomePort.Secrets");
 
     public async Task SetAsync(string name, string plaintext, CancellationToken cancellationToken = default)
@@ -68,6 +74,27 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
         {
             db.Secrets.Remove(secret);
             await db.SaveChangesAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Applies a value submitted from a form or the API: null or <see cref="Masked"/> leaves the secret as it is, an
+    /// empty string removes it, anything else replaces it.
+    /// </summary>
+    public async Task ApplyAsync(string name, string? submitted, CancellationToken cancellationToken = default)
+    {
+        if (submitted is null || submitted == Masked)
+        {
+            return;
+        }
+
+        if (submitted.Length == 0)
+        {
+            await RemoveAsync(name, cancellationToken);
+        }
+        else
+        {
+            await SetAsync(name, submitted, cancellationToken);
         }
     }
 

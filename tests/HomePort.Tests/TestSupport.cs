@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -35,7 +36,7 @@ public sealed class TempDirectory : IDisposable
 
 /// <summary>
 /// HomePort in memory with its own data folder. Adds a test-only <c>/test/signin?user=&lt;id&gt;</c> endpoint so tests can
-/// get a real session cookie without the (not yet built) sign-in flows.
+/// get a real session cookie without the (not yet built) sign-in flows, and <c>/test/signout</c> to end it.
 /// </summary>
 public sealed class HomePortFactory : WebApplicationFactory<Program>
 {
@@ -112,6 +113,18 @@ public sealed class HomePortFactory : WebApplicationFactory<Program>
                 if (context.Request.Headers.TryGetValue(RemoteAddressHeader, out var remote))
                 {
                     context.Connection.RemoteIpAddress = IPAddress.Parse(remote.ToString());
+                }
+
+                if (context.Request.Path == "/test/signout")
+                {
+                    // This runs before the app's authentication middleware, so read the cookie here.
+                    if ((await context.AuthenticateAsync()).Principal is { } principal)
+                    {
+                        context.User = principal;
+                    }
+
+                    await Sessions.EndAsync(context);
+                    return;
                 }
 
                 if (context.Request.Path != "/test/signin")
