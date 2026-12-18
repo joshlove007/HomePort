@@ -151,6 +151,37 @@ public sealed class SessionTests : IClassFixture<HomePortFactory>
         client.GetAsync(new Uri("/admin", UriKind.Relative), TestContext.Current.CancellationToken);
 
     [Fact]
+    public async Task Touches_noted_before_the_service_is_disposed_are_written_by_its_final_flush()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var factory = new HomePortFactory();
+        var user = await factory.AddUserAsync("touch-shutdown", GroupLevels.User);
+        var now = DateTime.UtcNow;
+        var stale = now.AddMinutes(-10);
+        string[] ids = ["shutdown-a", "shutdown-b"];
+        await factory.UpdateAsync(async db =>
+        {
+            db.Sessions.AddRange(ids.Select(id => new Session { Id = id, UserId = user.Id, Created = stale, LastSeen = stale, Expires = now.AddDays(1) }));
+            await db.SaveChangesAsync(ct);
+        });
+        // The hosted instance, running its loop.
+        var touches = factory.Services.GetRequiredService<SessionTouches>();
+        foreach (var id in ids)
+        {
+            touches.Touch(id, stale, now);
+        }
+
+        // Disposed while the worker may still be running (a host that gave up waiting for it): the worker then stops
+        // and its final flush must still be able to write.
+        touches.Dispose();
+        await touches.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(30), ct);
+
+        var seen = await factory.QueryAsync(db => db.Sessions.Where(s => ids.Contains(s.Id)).Select(s => s.LastSeen).ToListAsync(ct));
+        Assert.Equal(ids.Length, seen.Count);
+        Assert.All(seen, lastSeen => Assert.True(lastSeen > stale.AddMinutes(5)));
+    }
+
+    [Fact]
     public async Task A_flush_cancelled_mid_batch_leaves_the_rest_for_the_next_flush()
     {
         var ct = TestContext.Current.CancellationToken;

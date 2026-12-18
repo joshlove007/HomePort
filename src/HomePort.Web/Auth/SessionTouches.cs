@@ -24,6 +24,9 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
     public const int MaxPending = 10_000;
 
     private readonly ConcurrentDictionary<string, DateTime> _pending = new(StringComparer.Ordinal);
+
+    // Never disposed: the worker's final flush can still run after the host disposed this service, and a semaphore that
+    // never hands out its wait handle holds nothing the garbage collector can't take care of.
     private readonly SemaphoreSlim _flushing = new(1, 1);
     private long _written;
 
@@ -60,12 +63,6 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
         {
             _flushing.Release();
         }
-    }
-
-    public override void Dispose()
-    {
-        _flushing.Dispose();
-        base.Dispose();
     }
 
     private async Task<int> FlushPendingAsync(CancellationToken cancellationToken)
