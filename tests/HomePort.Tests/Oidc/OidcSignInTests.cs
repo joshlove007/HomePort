@@ -393,6 +393,21 @@ public sealed class OidcSignInTests : IDisposable
     }
 
     [Fact]
+    public async Task A_public_client_never_sends_the_stored_secret()
+    {
+        // A secret left over from when the client was confidential stays stored but isn't sent.
+        await _test.ConfigureAsync(provider: p => p.ClientAuth = OidcProviderSettings.AuthNone);
+        _test.Idp.PublicClient = true;
+        using var client = _test.Client();
+
+        using var response = await _test.SignInAsync(client);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("http://localhost/", response.Headers.Location!.ToString());
+        Assert.False(_test.Idp.LastTokenForm.ContainsKey("client_secret"));
+    }
+
+    [Fact]
     public async Task Group_mappings_and_update_on_login_apply_to_linked_users()
     {
         await _test.ConfigureAsync(provider: p =>

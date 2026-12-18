@@ -176,6 +176,10 @@ Check from a browser: `https://homeport-test.josh-nas.com/healthz` says `Healthy
 - **Entra without a client secret.** The Entra provider page can make a certificate instead (kept in `/config/keys`,
   valid two years); upload the public `.cer` to the app registration under *Certificates & secrets*. Then there's no
   client secret to store at all.
+- **Public clients.** A provider whose client is registered as public (PKCE only, no secret) is set to *Nothing: a
+  public client* under *HomePort proves itself with*. HomePort then never sends a client secret to it. Any other
+  provider is treated as a confidential client: while its secret (stored or in its file) can't be read, its links
+  don't count as a way in when someone removes another sign-in method.
 
 ## 7. Import from Organizr
 

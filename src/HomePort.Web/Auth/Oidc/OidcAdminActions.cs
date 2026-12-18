@@ -19,6 +19,7 @@ internal static class OidcAdminActions
     public const string LastSignInMethod = "That's your last way to sign in. Set a password or link another sign-in first.";
     public const string GlobalAdminOnly = "Only Admins can change who can sign in, which group people get and how groups are mapped.";
     public const string AdminGroupsAdminOnly = "Only Admins can map people to the Admin or Co-Admin group.";
+    public const string UnknownClientAuth = "Choose how HomePort proves itself to the provider: a client secret, nothing (a public client) or, for Entra ID, a certificate.";
 
     /// <summary>The caller's group as it is now, or null when their session is no longer active.</summary>
     internal static async Task<int?> CurrentGroupAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>
@@ -77,6 +78,11 @@ internal static class OidcAdminActions
             if (!await IsAdminAsync(db, caller, Now(services), cancellationToken))
             {
                 return AdminOnly;
+            }
+
+            if (!KnownClientAuth(providerId, submitted.ClientAuth))
+            {
+                return UnknownClientAuth;
             }
 
             await services.GetRequiredService<SettingsStore>().SaveAsync(OidcProviderSettings.SectionFor(providerId), submitted, cancellationToken);
@@ -172,6 +178,10 @@ internal static class OidcAdminActions
     }
 
     private static DateTime Now(IServiceProvider services) => services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+
+    private static bool KnownClientAuth(string providerId, string? clientAuth) =>
+        clientAuth is OidcProviderSettings.AuthSecret or OidcProviderSettings.AuthNone ||
+        (clientAuth == OidcProviderSettings.AuthCertificate && OidcPresets.Find(providerId)?.IsEntra == true);
     private static bool GrantsAdminGroups(OidcSettings settings) =>
         (settings.DefaultGroupId is { } group && GroupLevels.Allows(group, GroupLevels.CoAdmin)) ||
         (settings.GroupMappings ?? []).Values.Any(id => GroupLevels.Allows(id, GroupLevels.CoAdmin));

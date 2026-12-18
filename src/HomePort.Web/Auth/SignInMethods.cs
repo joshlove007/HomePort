@@ -116,9 +116,9 @@ internal static class SignInMethods
     /// <summary>
     /// Whether sign-in would accept <paramref name="link"/> now: its provider is switched on, has the client id and
     /// discovery URL the flow needs (<see cref="OidcFlow.StartAsync"/>) and the credential the token exchange sends (for
-    /// Entra with a certificate, a certificate HomePort can read; for a confidential client, its client secret, stored or
-    /// in its file, readable; a public client has neither), and the discovery document sign-in has cached (what it checks
-    /// the tokens' issuer against, and so what links are matched on) is complete and names the link's issuer. Without a
+    /// Entra with a certificate, a certificate HomePort can read; in public-client mode, nothing; otherwise its client
+    /// secret, stored or in its file, readable), and the discovery document sign-in has cached (what it checks the
+    /// tokens' issuer against, and so what links are matched on) is complete and names the link's issuer. Without a
     /// cached document the issuer isn't known, so the link doesn't count.
     /// </summary>
     private static async Task<bool> SsoLinkWorksAsync(
@@ -146,10 +146,14 @@ internal static class SignInMethods
             return certificates?.Current is not null;
         }
 
-        // As OidcFlow sends it: the file named in the settings, else the stored secret, else nothing (a public client).
-        var secretName = OidcProviderSettings.SecretName(preset.Id);
+        // A public client proves itself with PKCE alone. Anything else is a confidential client, which the provider only
+        // lets in with its secret: the file named in the settings, else the stored one, readable now.
+        if (provider.IsPublicClient)
+        {
+            return true;
+        }
+
         var fileReference = string.IsNullOrWhiteSpace(provider.ClientSecretFile) ? null : provider.ClientSecretFile.Trim();
-        var confidential = fileReference is not null || await secrets.ExistsAsync(secretName, cancellationToken);
-        return !confidential || await secrets.ResolveAsync(secretName, fileReference, cancellationToken) is { Length: > 0 };
+        return await secrets.ResolveAsync(OidcProviderSettings.SecretName(preset.Id), fileReference, cancellationToken) is { Length: > 0 };
     }
 }

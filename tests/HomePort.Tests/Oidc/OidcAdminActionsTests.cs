@@ -122,6 +122,7 @@ public sealed class OidcAdminActionsTests : IDisposable
     [InlineData("discovery not read yet", true)]
     [InlineData("discovery unreachable", false)]
     [InlineData("public client", true)]
+    [InlineData("confidential, no secret", false)]
     [InlineData("secret undecryptable", false)]
     [InlineData("secret file missing", false)]
     [InlineData("secret from a file", true)]
@@ -147,8 +148,10 @@ public sealed class OidcAdminActionsTests : IDisposable
                 "secret from a file" or "secret file unreadable" => "file:" + secretFile,
                 _ => string.Empty,
             };
+            // Only an explicit public client counts without a secret; without one, a confidential client can't get in.
+            p.ClientAuth = state == "public client" ? OidcProviderSettings.AuthNone : OidcProviderSettings.AuthSecret;
         });
-        if (state is "public client" or "secret file missing" or "secret from a file" or "secret file unreadable")
+        if (state is "public client" or "confidential, no secret" or "secret file missing" or "secret from a file" or "secret file unreadable")
         {
             // Only the file (or nothing at all, for a client that proves itself with PKCE alone).
             await _test.WithDbAsync(db => db.Secrets.Where(s => s.Name == "oidc.authentik.clientSecret").ExecuteDeleteAsync(Ct));
@@ -402,6 +405,31 @@ public sealed class OidcAdminActionsTests : IDisposable
         _test.Saves.Before = null;
 
         Assert.Equal((FakeIdp.ClientId, FakeIdp.ClientSecret), await ProviderAsync());
+    }
+
+    [Fact]
+    public async Task Only_admins_switch_a_provider_to_public_client_mode_and_only_to_known_modes()
+    {
+        await _test.ConfigureAsync();
+        var coAdmin = await CallerAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin));
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        OidcProviderSettings Mode(string clientAuth) =>
+            new() { Enabled = true, ClientId = FakeIdp.ClientId, DiscoveryUrl = FakeIdp.DiscoveryUrl, ClientAuth = clientAuth };
+
+        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(_test.Scopes, coAdmin, "keycloak", Mode(OidcProviderSettings.AuthNone), SecretStore.Masked, Ct));
+        // Only Entra signs with HomePort's certificate.
+        Assert.Equal(OidcAdminActions.UnknownClientAuth, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode(OidcProviderSettings.AuthCertificate), SecretStore.Masked, Ct));
+        Assert.Equal(OidcAdminActions.UnknownClientAuth, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode("NONE"), SecretStore.Masked, Ct));
+        Assert.Equal(OidcProviderSettings.AuthSecret, (await StoredProviderAsync()).ClientAuth);
+
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode(OidcProviderSettings.AuthNone), SecretStore.Masked, Ct));
+        Assert.True((await StoredProviderAsync()).IsPublicClient);
+    }
+
+    private async Task<OidcProviderSettings> StoredProviderAsync()
+    {
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>("oidc.keycloak", Ct);
     }
 
     [Fact]
