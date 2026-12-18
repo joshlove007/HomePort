@@ -42,6 +42,14 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
         }
 
         var picture = signIn.ProviderTokens.GetValueOrDefault("picture");
+        var db = services.GetRequiredService<HomePortDb>();
+        // Nothing to fetch for a picture that would be kept anyway (ApplyAsync checks again before writing).
+        if (!settings.Overwrite && !await IsReplaceableAsync(db, signIn.User.Id, picture, cancellationToken))
+        {
+            LogSynced(logger, signIn.User.Id, signIn.Method, AvatarOutcome.Kept);
+            return;
+        }
+
         byte[]? photo;
         using (var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
         {
@@ -59,14 +67,15 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
 
         if (photo is not null)
         {
-            var outcome = await ApplyAsync(services.GetRequiredService<HomePortDb>(), signIn.User.Id, photo, picture, settings.Overwrite, cancellationToken);
+            var outcome = await ApplyAsync(db, signIn.User.Id, photo, picture, settings.Overwrite, cancellationToken);
             LogSynced(logger, signIn.User.Id, signIn.Method, outcome);
         }
     }
 
     /// <summary>
     /// Re-reads every enabled user's directory photo with the lookup account. Returns how many pictures changed; 0 when
-    /// sync is off or there's no directory.
+    /// sync is off or there's no directory. Stops at the first bind the directory refuses or can't answer, so a stale
+    /// lookup password costs one failed bind, not one per user (which could lock the account).
     /// </summary>
     public async Task<int> RefreshDirectoryPhotosAsync(CancellationToken cancellationToken)
     {
@@ -91,8 +100,19 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
         var updated = 0;
         foreach (var user in users)
         {
-            if (await DirectoryPhotoAsync(directory, user.Username, user.Email, cancellationToken) is { } photo &&
-                await ApplyAsync(db, user.Id, photo, null, settings.Overwrite, cancellationToken) == AvatarOutcome.Updated)
+            if (!settings.Overwrite && !await IsReplaceableAsync(db, user.Id, null, cancellationToken))
+            {
+                continue;
+            }
+
+            var (photo, bindStatus) = await DirectoryPhotoAsync(directory, user.Username, user.Email, cancellationToken);
+            if (bindStatus is LdapBindStatus.InvalidCredentials or LdapBindStatus.Unreachable)
+            {
+                LogRefreshStopped(logger, bindStatus);
+                return updated;
+            }
+
+            if (photo is not null && await ApplyAsync(db, user.Id, photo, null, settings.Overwrite, cancellationToken) == AvatarOutcome.Updated)
             {
                 updated++;
             }
@@ -120,13 +140,9 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
             return AvatarOutcome.Unchanged;
         }
 
-        if (!overwrite)
+        if (!overwrite && !await IsReplaceableImageAsync(db, current, providerPicture, cancellationToken))
         {
-            var groupImages = await db.Groups.AsNoTracking().Select(g => g.Image).ToListAsync(cancellationToken);
-            if (!AvatarRules.IsReplaceable(current, providerPicture, groupImages, files.LocalFileExists))
-            {
-                return AvatarOutcome.Kept;
-            }
+            return AvatarOutcome.Kept;
         }
 
         var reference = await files.SaveAsync(photo, upload: false, cancellationToken);
@@ -148,6 +164,19 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
         return AvatarOutcome.Updated;
     }
 
+    /// <summary>Whether the user's current picture may be replaced without overwriting (false when there's no such user).</summary>
+    private async Task<bool> IsReplaceableAsync(HomePortDb db, int userId, string? providerPicture, CancellationToken cancellationToken)
+    {
+        var row = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(u => new { u.Image }).FirstOrDefaultAsync(cancellationToken);
+        return row is not null && await IsReplaceableImageAsync(db, row.Image, providerPicture, cancellationToken);
+    }
+
+    private async Task<bool> IsReplaceableImageAsync(HomePortDb db, string? current, string? providerPicture, CancellationToken cancellationToken)
+    {
+        var groupImages = await db.Groups.AsNoTracking().Select(g => g.Image).ToListAsync(cancellationToken);
+        return AvatarRules.IsReplaceable(current, providerPicture, groupImages, files.LocalFileExists);
+    }
+
     private static async Task<byte[]?> FetchAsync(IServiceProvider services, SignInEvent signIn, AvatarSettings settings, string? picture, CancellationToken cancellationToken)
     {
         var directory = services.GetRequiredService<LdapDirectory>();
@@ -160,7 +189,7 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
                 return own.Photo is not null && AvatarFiles.Sniff(own.Photo) is not null ? own.Photo : null;
             }
 
-            return await DirectoryPhotoAsync(directory, signIn.User.Username, signIn.User.Email, cancellationToken);
+            return (await DirectoryPhotoAsync(directory, signIn.User.Username, signIn.User.Email, cancellationToken)).Photo;
         }
 
         if (!signIn.Method.StartsWith(OidcMethodPrefix, StringComparison.Ordinal))
@@ -183,23 +212,28 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
 
         if (photo is null && settings.FromDirectory)
         {
-            photo = await DirectoryPhotoAsync(directory, signIn.User.Username, signIn.User.Email, cancellationToken);
+            photo = (await DirectoryPhotoAsync(directory, signIn.User.Username, signIn.User.Email, cancellationToken)).Photo;
         }
 
         return photo;
     }
 
-    /// <summary>The directory photo found by user name, else by email. Null when there's none or it isn't a usable image.</summary>
-    private static async Task<byte[]?> DirectoryPhotoAsync(LdapDirectory directory, string username, string? email, CancellationToken cancellationToken)
+    /// <summary>
+    /// The directory photo found by user name, else by email (null when there's none or it isn't a usable image), and
+    /// how the lookup account's bind went. The email isn't tried after a refused or unanswered bind.
+    /// </summary>
+    private static async Task<(byte[]? Photo, LdapBindStatus Status)> DirectoryPhotoAsync(LdapDirectory directory, string username, string? email, CancellationToken cancellationToken)
     {
-        var photo = await directory.GetPhotoAsync(username, cancellationToken);
-        if (photo is null && !string.IsNullOrWhiteSpace(email) && !email.EndsWith("@placeholder.eml", StringComparison.OrdinalIgnoreCase) &&
+        var result = await directory.GetPhotoAsync(username, cancellationToken);
+        if (result.Status == LdapBindStatus.Ok && result.Person?.Photo is null &&
+            !string.IsNullOrWhiteSpace(email) && !email.EndsWith("@placeholder.eml", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(email, username, StringComparison.OrdinalIgnoreCase))
         {
-            photo = await directory.GetPhotoAsync(email, cancellationToken);
+            result = await directory.GetPhotoAsync(email, cancellationToken);
         }
 
-        return photo is not null && AvatarFiles.Sniff(photo) is not null ? photo : null;
+        var photo = result.Person?.Photo;
+        return (photo is not null && AvatarFiles.Sniff(photo) is not null ? photo : null, result.Status);
     }
 
     /// <summary>The host of the provider's discovery URL: a picture there may be on a private address (an identity provider on the LAN).</summary>
@@ -217,6 +251,9 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
 
     [LoggerMessage(EventId = 711, Level = LogLevel.Warning, Message = "Profile picture for user {UserId} took too long to fetch; skipped")]
     private static partial void LogTimedOut(ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 713, Level = LogLevel.Warning, Message = "Directory photo refresh stopped: the lookup account's bind failed ({Status}). Check the lookup account on the sign-in settings page")]
+    private static partial void LogRefreshStopped(ILogger logger, LdapBindStatus status);
 
     [LoggerMessage(EventId = 712, Level = LogLevel.Information, Message = "Directory photo refresh: {Users} users checked, {Updated} pictures updated")]
     private static partial void LogRefreshed(ILogger logger, int users, int updated);

@@ -169,6 +169,22 @@ public sealed class CronExpressionTests
     }
 
     [Fact]
+    public void After_a_run_longer_than_the_interval_the_next_run_is_the_first_occurrence_after_it_ended()
+    {
+        var plan = new AvatarRefreshPlan();
+        var settings = new AvatarSettings { CronEnabled = true, CronSchedule = "* * * * *" };
+        var start = At(2026, 12, 18, 10, 0);
+
+        Assert.Equal(TimeSpan.FromSeconds(30), plan.Poll(settings, start.AddSeconds(-30), Utc));
+        Assert.Null(plan.Poll(settings, start.AddSeconds(1), Utc));
+        // The run took 90 seconds: 10:01 passed meanwhile and isn't made up; the next run is 10:02.
+        plan.Completed(start.AddSeconds(91), Utc);
+
+        Assert.Equal(TimeSpan.FromSeconds(29), plan.Poll(settings, start.AddSeconds(91), Utc));
+        Assert.Null(plan.Poll(settings, At(2026, 12, 18, 10, 2).AddSeconds(1), Utc));
+    }
+
+    [Fact]
     public void Turning_the_refresh_off_or_changing_the_schedule_forgets_the_pending_run()
     {
         var plan = new AvatarRefreshPlan();

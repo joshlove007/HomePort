@@ -357,6 +357,51 @@ public sealed class AvatarSyncTests : IClassFixture<AvatarFixture>, IAsyncLifeti
     }
 
     [Fact]
+    public async Task A_refused_lookup_account_stops_the_refresh_after_one_bind()
+    {
+        await _fixture.AddUserAsync("stale.one", email: "stale.one@corp.test");
+        await _fixture.AddUserAsync("stale.two", email: "stale.two@corp.test");
+        await _fixture.WithScopeAsync(async s =>
+        {
+            await s.GetRequiredService<SecretStore>().SetAsync(LdapSettings.BindPasswordSecret, "Stale-pass-0");
+            return true;
+        });
+        int LookupBinds() => _fixture.Ldap.Binds.Count(b => b.Name == AvatarFixture.LookupAccount);
+        var before = LookupBinds();
+
+        Assert.Equal(0, await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel)));
+        Assert.Equal(before + 1, LookupBinds());
+
+        Assert.Equal(0, await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel)));
+        Assert.Equal(before + 2, LookupBinds());
+        Assert.DoesNotContain(_fixture.Factory.Logs.Entries, e => e.Message.Contains("Stale-pass-0", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_uploaded_picture_is_not_fetched_for_unless_overwriting_is_on()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_fixture.Factory.DataPath, "images", "avatars")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(folder, "upload-kept.png"), AvatarFixture.Png, Cancel);
+        var user = await _fixture.AddUserAsync("upload.kept", image: "images/avatars/upload-kept.png?v=0a0b0c0d");
+        _fixture.Ldap.People["upload.kept"] = new LdapPerson(null, null, AvatarFixture.Jpeg);
+        _fixture.Http.Respond = _ => AvatarHttpTests.Image(AvatarFixture.Jpeg);
+
+        await _fixture.SignedInAsync(user, "oidc:entra", new() { ["graph"] = "synthetic-access-token" });
+        await _fixture.SignedInAsync(user, PasswordSignIn.LdapMethod);
+        await _fixture.WithScopeAsync(s => s.GetRequiredService<AvatarSync>().RefreshDirectoryPhotosAsync(Cancel));
+
+        Assert.Empty(_fixture.Http.Requests);
+        Assert.DoesNotContain(_fixture.Ldap.Binds, b => b.Lookup?.LoginName == "upload.kept");
+        Assert.Equal("images/avatars/upload-kept.png?v=0a0b0c0d", await _fixture.ImageOfAsync(user.Id));
+
+        await _fixture.SaveAsync(AvatarSettings.Section, new AvatarSettings { Overwrite = true });
+        await _fixture.SignedInAsync(user, "oidc:entra", new() { ["graph"] = "synthetic-access-token" });
+
+        Assert.Single(_fixture.Http.Requests);
+        Assert.True(AvatarFiles.IsSynced(await _fixture.ImageOfAsync(user.Id)));
+    }
+
+    [Fact]
     public async Task The_scheduled_refresh_does_nothing_without_a_directory()
     {
         await _fixture.SaveAsync(LdapSettings.Section, new LdapSettings());

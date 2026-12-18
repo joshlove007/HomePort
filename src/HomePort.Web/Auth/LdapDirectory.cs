@@ -43,14 +43,16 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SettingsStore s
     /// <summary>
     /// The person's directory photo (<c>thumbnailPhoto</c> or <c>jpegPhoto</c>), read with the bind account (anonymously
     /// when none is set, which Active Directory refuses by default). Null when there's no photo, no such person, or no
-    /// LDAP backend. A directory sign-in reads the photo as the person instead, see <see cref="DirectoryPhoto"/>.
+    /// LDAP backend (<see cref="LdapBindResult.Person"/>); <see cref="LdapBindResult.Status"/> tells a refused or
+    /// unanswered bind apart, so callers can stop instead of retrying a bad lookup password. A directory sign-in reads the
+    /// photo as the person instead, see <see cref="DirectoryPhoto"/>.
     /// </summary>
-    public async Task<byte[]?> GetPhotoAsync(string username, CancellationToken cancellationToken)
+    public async Task<LdapBindResult> GetPhotoAsync(string username, CancellationToken cancellationToken)
     {
         var ldap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         if (!ldap.Enabled || !ldap.IsConfigured || string.IsNullOrWhiteSpace(ldap.BaseDn) || string.IsNullOrWhiteSpace(username))
         {
-            return null;
+            return new LdapBindResult(LdapBindStatus.Failed, "No LDAP backend for photos");
         }
 
         var bindPassword = await secrets.GetAsync(LdapSettings.BindPasswordSecret, cancellationToken) ?? string.Empty;
@@ -60,7 +62,7 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SettingsStore s
             LogDirectoryError(logger, result.Status, result.Error);
         }
 
-        return result.Person?.Photo;
+        return result;
     }
 
     /// <summary>Binds with the bind account (anonymously when there is none), for the connection test. <paramref name="bindPassword"/> overrides the stored one.</summary>

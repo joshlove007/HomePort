@@ -25,7 +25,14 @@ internal sealed partial class AvatarRefreshService(IServiceScopeFactory scopes, 
                     continue;
                 }
 
-                await sync.RefreshDirectoryPhotosAsync(stoppingToken);
+                try
+                {
+                    await sync.RefreshDirectoryPhotosAsync(stoppingToken);
+                }
+                finally
+                {
+                    plan.Completed(time.GetUtcNow(), time.LocalTimeZone);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
