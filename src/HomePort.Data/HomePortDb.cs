@@ -85,7 +85,13 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
             login.HasIndex(l => new { l.UserId, l.Provider }).IsUnique();
         });
 
-        modelBuilder.Entity<AuditEntry>().HasIndex(a => a.Time);
+        modelBuilder.Entity<AuditEntry>(audit =>
+        {
+            audit.HasIndex(a => a.Time);
+            // The audit page filters by user or action, newest first.
+            audit.HasIndex(a => new { a.UserId, a.Time });
+            audit.HasIndex(a => new { a.Action, a.Time });
+        });
     }
 
     /// <summary>The groups every install starts with, at Organizr's levels.</summary>

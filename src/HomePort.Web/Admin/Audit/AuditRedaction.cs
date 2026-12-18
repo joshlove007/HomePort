@@ -1,0 +1,50 @@
+using System.Text.RegularExpressions;
+
+namespace HomePort.Web.Admin.Audit;
+
+/// <summary>
+/// Masks anything in an audit value that looks like a secret before it's shown or exported. Writers must not store
+/// secrets in the first place (docs/development.md); this is the second line of defence, so it errs on masking.
+/// </summary>
+internal static partial class AuditRedaction
+{
+    public const string Mask = "***";
+
+    public static string Redact(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+
+        text = UrlCredentials().Replace(text, "://" + Mask + "@");
+        text = NamedValue().Replace(text, match => match.Groups["name"].Value + match.Groups["separator"].Value + Mask);
+        text = Bearer().Replace(text, match => match.Groups["scheme"].Value + " " + Mask);
+        text = Jwt().Replace(text, Mask);
+        return OpaqueToken().Replace(text, Mask);
+    }
+
+    public static bool LooksSecret(string? text) => !string.IsNullOrEmpty(text) && Redact(text) != text;
+
+    // https://user:password@host
+    [GeneratedRegex(@"://[^/\s:@]+:[^/\s@]+@", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex UrlCredentials();
+
+    // password=..., token: ..., apikey="..."
+    [GeneratedRegex(
+        """(?<name>\b(?:pass(?:word|wd)?|pwd|secret|client[_-]?secret|(?:access[_-]?|refresh[_-]?|id[_-]?)?token|api[_-]?key|key|auth(?:orization)?|cookie|credentials?)\b)(?<separator>\s*[:=]\s*)(?<value>"[^"]*"|'[^']*'|[^\s,;&]+)""",
+        RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex NamedValue();
+
+    [GeneratedRegex(@"\b(?<scheme>bearer)\s+[A-Za-z0-9._~+/=-]{8,}", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex Bearer();
+
+    [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex Jwt();
+
+    // A run of 24+ token characters with both letters and digits: API keys, hex or base64 tokens, GUIDs.
+    [GeneratedRegex(
+        @"(?<![A-Za-z0-9+/_=-])(?=[A-Za-z0-9+/_=-]*[0-9])(?=[A-Za-z0-9+/_=-]*[A-Za-z])[A-Za-z0-9+/_=-]{24,}",
+        RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex OpaqueToken();
+}

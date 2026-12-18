@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Admin.Audit;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
@@ -27,6 +28,7 @@ builder.AddHomePortAuth(options);
 builder.AddHomePortSignin();
 builder.AddHomePortOidc();
 builder.AddHomePortUi();
+builder.AddHomePortAudit();
 
 var app = builder.Build();
 
@@ -43,6 +45,7 @@ app.MapOidcEndpoints();
 app.MapSignOutEndpoints();
 app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();
+app.MapAuditEndpoints();
 app.MapHomePortUi();
 
 await app.RunAsync();
