@@ -1,0 +1,9 @@
+@attribute [HomepageWidget("lidarr", "Lidarr", Order = 14, RefreshSeconds = 60, EnabledKey = "homepageLidarrEnabled",
+    RefreshSetting = "calendarRefreshMs", SettingsPage = "/admin/homepage/lidarr", Description = "Upcoming album releases from Lidarr's calendar.")]
+@inherits ArrCalendarWidget
+
+<ArrCalendarMarkup App="App" />
+
+@code {
+    public override ArrApp App => ArrApp.Lidarr;
+}

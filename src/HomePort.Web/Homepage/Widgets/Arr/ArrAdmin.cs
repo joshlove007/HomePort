@@ -1,0 +1,177 @@
+using System.Text.Json.Nodes;
+using HomePort.Data;
+using HomePort.Integrations;
+using HomePort.Integrations.Arr;
+using HomePort.Web.Admin;
+
+namespace HomePort.Web.Homepage.Widgets.Arr;
+
+/// <summary>
+/// What an *arr settings page submits. <see cref="Url"/> and <see cref="Token"/> may list several servers, comma
+/// separated, in the same order; <see cref="Token"/> is <c>***Secure***</c> when left as it was. The window is shared by
+/// every app's calendar.
+/// </summary>
+internal sealed record ArrForm(
+    string? Url, string? Token, bool DisableCertCheck, bool UseCustomCertificate, bool Unmonitored,
+    bool CinemaRelease, bool DigitalRelease, bool PhysicalRelease, int PastDays, int FutureDays);
+
+/// <summary>
+/// The *arr settings pages' rules, testable without a browser. A stored API key is only ever sent to the servers it
+/// was saved for, with at least as strict a certificate check: changing the URLs or weakening the check needs the key
+/// typed again, so nobody can point HomePort somewhere else and collect it.
+/// </summary>
+internal static class ArrAdmin
+{
+    public const int MaxUrlLength = 2000;
+    public const int MaxTokenLength = 2000;
+
+    public const string ReenterToken = "Enter the API key again when you change the URL or weaken the certificate check.";
+
+    public static ArrForm FormOf(ArrSettings settings, CalendarWindowSettings window, bool hasToken) => new(
+        settings.Url, hasToken ? SecretStore.Masked : string.Empty, settings.DisableCertCheck, settings.UseCustomCertificate, settings.Unmonitored,
+        settings.CinemaRelease, settings.DigitalRelease, settings.PhysicalRelease, window.PastDays, window.FutureDays);
+
+    /// <summary>
+    /// Saves the app's section (other properties in it, such as the refresh intervals, stay as they are), the shared
+    /// calendar window and the API key (as <see cref="SecretStore.ApplyAsync"/> takes it).
+    /// </summary>
+    public static async Task<AdminError?> SaveAsync(ArrApp app, SettingsStore settings, SecretStore secrets, ArrForm form, CancellationToken cancellationToken)
+    {
+        if (Validate(app, form) is { } invalid)
+        {
+            return invalid;
+        }
+
+        var saved = await settings.GetAsync<ArrSettings>(app.Section, cancellationToken);
+        if (KeepsToken(form.Token) && !string.IsNullOrWhiteSpace(form.Url) && !MayKeepToken(saved, form) &&
+            await secrets.ExistsAsync(app.TokenSecret, cancellationToken))
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterToken);
+        }
+
+        var section = await settings.GetAsync<Dictionary<string, JsonNode?>>(app.Section, cancellationToken);
+        section["url"] = string.Join(',', ArrSettings.SplitList(form.Url));
+        section["disableCertCheck"] = form.DisableCertCheck;
+        section["useCustomCertificate"] = form.UseCustomCertificate;
+        if (app.HasUnmonitored)
+        {
+            section["unmonitored"] = form.Unmonitored;
+        }
+
+        if (app.HasReleaseTypes)
+        {
+            section["cinemaRelease"] = form.CinemaRelease;
+            section["digitalRelease"] = form.DigitalRelease;
+            section["physicalRelease"] = form.PhysicalRelease;
+        }
+
+        await settings.SaveAsync(app.Section, section, cancellationToken);
+
+        var window = await settings.GetAsync<Dictionary<string, JsonNode?>>(CalendarWindowSettings.Section, cancellationToken);
+        window["pastDays"] = form.PastDays;
+        window["futureDays"] = form.FutureDays;
+        await settings.SaveAsync(CalendarWindowSettings.Section, window, cancellationToken);
+
+        await secrets.ApplyAsync(app.TokenSecret, KeepsToken(form.Token) ? form.Token : string.Join(',', ArrSettings.SplitList(form.Token)), cancellationToken);
+        return null;
+    }
+
+    /// <summary>
+    /// Tries <paramref name="form"/> (saved or not) against every server it lists. The API key is the one typed, or the
+    /// stored one while the connection is still the saved one. Returns a message for people, never an exception's text.
+    /// </summary>
+    public static async Task<(bool Ok, string Message)> TestAsync(IServiceProvider services, ArrApp app, ArrForm form, CancellationToken cancellationToken)
+    {
+        if (Validate(app, form) is { } invalid)
+        {
+            return (false, invalid.Message);
+        }
+
+        if (ArrSettings.SplitList(form.Url).Count == 0)
+        {
+            return (false, $"Enter the {app.Name} URL first.");
+        }
+
+        var token = form.Token;
+        if (KeepsToken(token))
+        {
+            // The connection the key was saved for and the key itself from one snapshot, so a save in between can't make
+            // this send a new key to the old address.
+            var secrets = services.GetRequiredService<SecretStore>();
+            var (saved, stored) = await SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
+            (
+                await services.GetRequiredService<SettingsStore>().GetAsync<ArrSettings>(app.Section, cancellationToken),
+                await secrets.GetAsync(app.TokenSecret, cancellationToken)
+            ), cancellationToken);
+            if (stored is not null && !MayKeepToken(saved, form))
+            {
+                return (false, ReenterToken);
+            }
+
+            token = stored;
+        }
+
+        if (ArrSettings.SplitList(token).Count == 0)
+        {
+            return (false, "Enter the API key.");
+        }
+
+        var settings = new ArrSettings { Url = form.Url!, DisableCertCheck = form.DisableCertCheck, UseCustomCertificate = form.UseCustomCertificate };
+        var result = await ArrSource.TestAsync(services, app, settings, token, cancellationToken);
+        var failed = result.Servers.Select((outcome, index) => (Outcome: outcome, Number: index + 1)).FirstOrDefault(s => s.Outcome != ArrOutcome.Ok);
+        if (failed.Number == 0)
+        {
+            return (true, result.Servers.Count == 1 ? $"Connected to {app.Name}." : $"Connected to all {result.Servers.Count} {app.Name} servers.");
+        }
+
+        var which = result.Servers.Count == 1 ? app.Name : $"{app.Name} server {failed.Number}";
+        return (false, failed.Outcome switch
+        {
+            ArrOutcome.Rejected => $"{which} didn't accept the API key.",
+            ArrOutcome.BadAnswer => $"{which} answered, but not as {app.Name}'s API does. Check the URL (include any URL base).",
+            _ => $"{which} couldn't be reached. Check the URL and the certificate options.",
+        });
+    }
+
+    internal static AdminError? Validate(ArrApp app, ArrForm form)
+    {
+        var urls = ArrSettings.SplitList(form.Url);
+        if ((form.Url?.Length ?? 0) > MaxUrlLength || urls.Any(url => !IntegrationServer.TryNormalize(url, out _)))
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Each {app.Name} URL must be an http or https address.");
+        }
+
+        if (urls.Count > ArrSource.MaxServers)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, $"List at most {ArrSource.MaxServers} {app.Name} servers.");
+        }
+
+        if (!KeepsToken(form.Token))
+        {
+            var tokens = ArrSettings.SplitList(form.Token);
+            if ((form.Token?.Length ?? 0) > MaxTokenLength || tokens.Any(token => !ArrClient.IsUsableKey(token)))
+            {
+                return AdminError.Invalid("API key");
+            }
+
+            if (tokens.Count > 0 && tokens.Count != urls.Count)
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, "Give one API key per URL, in the same order, separated by commas.");
+            }
+        }
+
+        return form.PastDays is < 0 or > CalendarWindowSettings.MaxDays || form.FutureDays is < 0 or > CalendarWindowSettings.MaxDays
+            ? new AdminError(StatusCodes.Status422UnprocessableEntity, $"The calendar covers 0 to {CalendarWindowSettings.MaxDays} days either way.")
+            : null;
+    }
+
+    internal static bool KeepsToken(string? token) => token is null || token == SecretStore.Masked;
+
+    /// <summary>The same servers (normalized URLs, in order) and a certificate check at least as strict: where the stored key may go.</summary>
+    internal static bool MayKeepToken(ArrSettings saved, ArrForm next) =>
+        Addresses(saved.Url).SequenceEqual(Addresses(next.Url), StringComparer.Ordinal) &&
+        !CertificateCheck.Weakens((saved.DisableCertCheck, saved.UseCustomCertificate), (next.DisableCertCheck, next.UseCustomCertificate));
+
+    private static IEnumerable<string> Addresses(string? urls) =>
+        ArrSettings.SplitList(urls).Select(url => IntegrationServer.TryNormalize(url, out var uri) ? uri.AbsoluteUri : url);
+}

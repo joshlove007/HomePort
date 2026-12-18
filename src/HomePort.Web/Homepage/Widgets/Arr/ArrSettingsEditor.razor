@@ -1,0 +1,169 @@
+@inherits AdminPage
+@using HomePort.Integrations
+@using HomePort.Integrations.Arr
+@using HomePort.Web.Admin
+@using Microsoft.AspNetCore.DataProtection
+@inject IServiceScopeFactory ScopeFactory
+@inject IDataProtectionProvider Protection
+@inject ILogger<SecretStore> SecretLog
+
+@* The settings form of one *arr app, shared by the Sonarr, Radarr and Lidarr pages. *@
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">@App.Name</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    Upcoming @App.Items from @(App.Name)'s calendar and its download queue, as two homepage cards. HomePort calls @App.Name
+    from the server, so the API key (@App.Name: Settings, General, Security) never reaches anyone's browser. Switch the
+    cards on and choose who sees them under <MudLink Href="/admin/homepage">Homepage widgets</MudLink>.
+</MudText>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudCard Outlined="true" Class="mb-4">
+        <MudCardContent>
+            <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+            <MudTextField T="string" @bind-Value="_url" Label="URL" Placeholder="@Placeholder" Class="mt-2" MaxLength="ArrAdmin.MaxUrlLength"
+                          HelperText="The address HomePort's server uses, with any URL base. Several servers: separate the URLs with commas." />
+            <MudTextField T="string" @bind-Value="_token" Label="API key" InputType="InputType.Password" Class="mt-4" MaxLength="ArrAdmin.MaxTokenLength"
+                          HelperText="Write-only. Leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check. Several servers: one key per URL, in the same order." autocomplete="new-password" />
+            <MudSwitch T="bool" @bind-Value="_disableCertCheck" Color="Color.Warning" Class="mt-4" Label="Don't check the HTTPS certificate" />
+            <MudSwitch T="bool" @bind-Value="_useCustomCertificate" Color="Color.Primary" Label="Check the HTTPS certificate against the custom CA uploaded under Homepage widgets" />
+
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Calendar</MudText>
+            @if (App.HasUnmonitored)
+            {
+                <MudSwitch T="bool" @bind-Value="_unmonitored" Color="Color.Primary" Class="mt-2" Label="@($"Include unmonitored {App.Items}")" />
+            }
+            @if (App.HasReleaseTypes)
+            {
+                <MudSwitch T="bool" @bind-Value="_physicalRelease" Color="Color.Primary" Label="Physical releases" />
+                <MudSwitch T="bool" @bind-Value="_digitalRelease" Color="Color.Primary" Label="Digital releases" />
+                <MudSwitch T="bool" @bind-Value="_cinemaRelease" Color="Color.Primary" Label="Cinema releases" />
+            }
+            <MudGrid Class="mt-2">
+                <MudItem xs="12" sm="6">
+                    <MudNumericField T="int" @bind-Value="_pastDays" Label="Days back" Min="0" Max="CalendarWindowSettings.MaxDays" HideSpinButtons="true"
+                                     HelperText="Shared by every calendar app" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudNumericField T="int" @bind-Value="_futureDays" Label="Days ahead" Min="0" Max="CalendarWindowSettings.MaxDays" HideSpinButtons="true"
+                                     HelperText="The upcoming card shows today to this many days ahead" />
+                </MudItem>
+            </MudGrid>
+        </MudCardContent>
+        <MudCardActions Class="gap-2 px-4 pb-4">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
+        </MudCardActions>
+    </MudCard>
+
+    @if (_test is { } test)
+    {
+        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
+    }
+}
+
+@code {
+    [Parameter]
+    [EditorRequired]
+    public ArrApp App { get; set; } = default!;
+
+    private ArrForm? _form;
+    private string? _url;
+    private string? _token;
+    private bool _disableCertCheck;
+    private bool _useCustomCertificate;
+    private bool _unmonitored;
+    private bool _cinemaRelease;
+    private bool _digitalRelease;
+    private bool _physicalRelease;
+    private int _pastDays;
+    private int _futureDays;
+    private (bool Ok, string Message)? _test;
+    private bool _busy;
+
+    private string Placeholder => App.Kind switch
+    {
+        ArrKind.Sonarr => "http://sonarr.lan:8989",
+        ArrKind.Radarr => "http://radarr.lan:7878",
+        _ => "http://lidarr.lan:8686",
+    };
+
+    private protected override async Task LoadAsync()
+    {
+        _form = await ReadAsync(async db =>
+        {
+            var store = new SettingsStore(db, Time);
+            return ArrAdmin.FormOf(
+                await store.GetAsync<ArrSettings>(App.Section),
+                await store.GetAsync<CalendarWindowSettings>(CalendarWindowSettings.Section),
+                await Secrets(db).ExistsAsync(App.TokenSecret));
+        });
+        (_url, _token, _disableCertCheck, _useCustomCertificate, _unmonitored) = (_form.Url, _form.Token, _form.DisableCertCheck, _form.UseCustomCertificate, _form.Unmonitored);
+        (_cinemaRelease, _digitalRelease, _physicalRelease, _pastDays, _futureDays) = (_form.CinemaRelease, _form.DigitalRelease, _form.PhysicalRelease, _form.PastDays, _form.FutureDays);
+    }
+
+    private ArrForm Form() => new(_url, _token, _disableCertCheck, _useCustomCertificate, _unmonitored, _cinemaRelease, _digitalRelease, _physicalRelease, _pastDays, _futureDays);
+
+    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, SecretLog);
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            var form = Form();
+            await ChangeAsync(async (db, caller) =>
+            {
+                if (await ArrAdmin.SaveAsync(App, new SettingsStore(db, Time), Secrets(db), form, CancellationToken.None) is { } error)
+                {
+                    return error;
+                }
+
+                var detail = ArrAdmin.KeepsToken(form.Token) ? $"{App.Name} settings" : $"{App.Name} settings and API key";
+                AdminAudit.Add(db, caller, Time, "homepage.update", detail);
+                await db.SaveChangesAsync();
+                return null;
+            }, $"{App.Name} settings saved");
+        }
+        catch (Exception)
+        {
+            // An exception here would end the page's connection; nothing about it is shown.
+            Snackbar.Add("The settings couldn't be saved. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        _test = null;
+        try
+        {
+            // A fresh scope per test; the caller is checked again first, as for every change.
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            if (await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is null)
+            {
+                _test = (false, AdminError.NotAuthorized.Message);
+                return;
+            }
+
+            _test = await ArrAdmin.TestAsync(scope.ServiceProvider, App, Form(), CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // Never the exception's text: it can name the URL.
+            _test = (false, $"Something went wrong while talking to {App.Name}. Check the URL and try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

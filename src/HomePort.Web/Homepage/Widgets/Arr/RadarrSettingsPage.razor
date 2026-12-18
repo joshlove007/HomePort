@@ -1,0 +1,9 @@
+@page "/admin/homepage/radarr"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Radarr", Group = "Homepage", Order = 51)]
+
+<PageTitle>Radarr · Homepage · Admin · HomePort</PageTitle>
+
+<ArrSettingsEditor App="ArrApp.Radarr" />
