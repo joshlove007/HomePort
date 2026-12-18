@@ -48,7 +48,7 @@ internal static class TautulliCompat
             return failure.ToCompatResult();
         }
 
-        var (settings, apiKey) = await TautulliConnection.ReadSavedAsync(http.RequestServices, http.RequestAborted);
+        var (settings, apiKey) = await TautulliConnection.ReadSavedAsync(context!);
         if (TautulliConnection.From(settings, apiKey) is not { } connection)
         {
             return NotSupplied(settings, apiKey);

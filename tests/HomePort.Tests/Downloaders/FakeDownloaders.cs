@@ -33,15 +33,27 @@ internal abstract class FakeDownloader : HttpMessageHandler
 
     public Func<HttpRequestMessage, bool>? DelayWhen { get; set; }
 
+    /// <summary>
+    /// When set, the answers <see cref="DelayWhen"/> picks wait until it completes, ignoring cancellation: an app that
+    /// never answers on a connection that never notices, so the attempt waiting for it outlives every caller.
+    /// </summary>
+    public TaskCompletionSource? Hold { get; set; }
+
     /// <summary>Requests received, counted when they arrive (before any delay).</summary>
     public int Calls => Volatile.Read(ref _calls);
 
     protected async Task ThrowIfDownAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _calls);
-        if (Delay > TimeSpan.Zero && (DelayWhen?.Invoke(request) ?? true))
+        var picked = DelayWhen?.Invoke(request) ?? true;
+        if (Delay > TimeSpan.Zero && picked)
         {
             await Task.Delay(Delay, cancellationToken);
+        }
+
+        if (Hold is { } hold && picked)
+        {
+            await hold.Task;
         }
 
         if (Down)
@@ -238,6 +250,9 @@ internal sealed class FakeTransmission : FakeDownloader
 
     public string RpcPath { get; set; } = "/transmission/rpc";
 
+    /// <summary>The password Transmission takes; set another to change it in the app behind HomePort's back.</summary>
+    public string AcceptedPassword { get; set; } = Password;
+
     /// <summary>Starts a new session, as Transmission does after a restart.</summary>
     public void RotateSession() => _session++;
 
@@ -250,7 +265,7 @@ internal sealed class FakeTransmission : FakeDownloader
             return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
 
-        if (!BasicAuth(request, Username, Password))
+        if (!BasicAuth(request, Username, AcceptedPassword))
         {
             return new HttpResponseMessage(HttpStatusCode.Unauthorized);
         }
