@@ -1,0 +1,266 @@
+using System.Net;
+using System.Text;
+using HomePort.Data;
+using HomePort.Web.Admin.Audit;
+using HomePort.Web.Auth;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Tests;
+
+public sealed class AuditTests
+{
+    private static readonly DateTime Now = new(2026, 12, 18, 12, 0, 0, DateTimeKind.Utc);
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Theory]
+    [InlineData("plain", "plain")]
+    [InlineData(null, "")]
+    [InlineData("=1+1", "'=1+1")]
+    [InlineData("+cmd", "'+cmd")]
+    [InlineData("-2", "'-2")]
+    [InlineData("@SUM(A1)", "'@SUM(A1)")]
+    [InlineData("\t=x", "'\t=x")]
+    [InlineData("a,b", "\"a,b\"")]
+    [InlineData("say \"hi\"", "\"say \"\"hi\"\"\"")]
+    [InlineData("=HYPERLINK(\"x\",\"y\")", "\"'=HYPERLINK(\"\"x\"\",\"\"y\"\")\"")]
+    [InlineData("two\nlines", "\"two\nlines\"")]
+    public void Csv_cells_are_quoted_and_never_start_a_formula(string? value, string expected) =>
+        Assert.Equal(expected, AuditCsv.Cell(value));
+
+    [Theory]
+    [InlineData("password=Hunter2-very-secret")]
+    [InlineData("apiKey: \"abc def\"")]
+    [InlineData("token=x1")]
+    [InlineData("Authorization: Bearer abcdefgh12345678")]
+    [InlineData("https://admin:pa55word@nas.example.test/")]
+    [InlineData("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl")]
+    [InlineData("key 0123456789abcdef0123456789abcdef")]
+    [InlineData("3f2b8c1e-7d4a-4e5f-9a6b-1c2d3e4f5a6b")]
+    public void Secret_looking_values_are_masked(string value)
+    {
+        Assert.True(AuditRedaction.LooksSecret(value));
+        Assert.Contains(AuditRedaction.Mask, AuditRedaction.Redact(value), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("User 5 'bob': email, password")]
+    [InlineData("method=password ip=10.20.0.1")]
+    [InlineData("Signed in with entra")]
+    [InlineData("12 tab(s)")]
+    [InlineData("the stored TOTP secret can't be decrypted; an admin must reset two-factor sign-in")]
+    public void Ordinary_details_are_left_alone(string value) => Assert.Equal(value, AuditRedaction.Redact(value));
+
+    [Fact]
+    public void Csv_rows_mask_secrets_and_name_the_result()
+    {
+        var row = AuditCsv.Row(new AuditEntry { Time = Now, UserId = 7, Username = "=bob", Action = "signin.failed", Detail = "token=abc123, ip=10.0.0.1" });
+
+        Assert.Equal("2026-12-18T12:00:00Z,7,'=bob,signin.failed,failure,\"token=***, ip=10.0.0.1\"", row);
+    }
+
+    [Fact]
+    public async Task Filters_by_time_user_action_and_result()
+    {
+        using var factory = new HomePortFactory();
+        var bob = await factory.AddUserAsync("bob", GroupLevels.User);
+        await SeedAsync(factory,
+            Entry(-40, bob.Id, "bob", "signin.ok"),
+            Entry(-3, bob.Id, "bob", "signin.failed"),
+            Entry(-2, null, "bob", "user.create"),
+            Entry(-2, null, null, "signin.failed"),
+            Entry(-1, 99, "gone", "tab.update"),
+            Entry(0, bob.Id, "bob", "signin.directory-refused"));
+
+        Assert.Equal(6, await CountAsync(factory, AuditFilter.None));
+        Assert.Equal(4, await CountAsync(factory, AuditFilter.Create(Day(-3), Day(-1), null, null, AuditResult.Any)));
+        Assert.Equal(4, await CountAsync(factory, AuditFilter.Create(null, null, "BOB", null, AuditResult.Any)));
+        Assert.Equal(1, await CountAsync(factory, AuditFilter.Create(null, null, "gone", null, AuditResult.Any)));
+        Assert.Equal(4, await CountAsync(factory, AuditFilter.Create(null, null, null, " signin. ", AuditResult.Any)));
+        Assert.Equal(0, await CountAsync(factory, AuditFilter.Create(null, null, null, "signin.z", AuditResult.Any)));
+        Assert.Equal(3, await CountAsync(factory, AuditFilter.Create(null, null, null, null, AuditResult.Failure)));
+        Assert.Equal(3, await CountAsync(factory, AuditFilter.Create(null, null, null, null, AuditResult.Success)));
+        Assert.Equal(2, await CountAsync(factory, AuditFilter.Create(Day(-5), null, "bob", "signin.", AuditResult.Failure)));
+    }
+
+    [Fact]
+    public void The_filter_round_trips_through_the_query_string()
+    {
+        var filter = AuditFilter.Create(new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 18), "bob & co", "signin.", AuditResult.Failure);
+
+        var query = filter.ToQueryString();
+
+        Assert.Equal("?from=2026-12-01&to=2026-12-18&user=bob%20%26%20co&action=signin.&result=failure", query);
+        Assert.Equal(filter, AuditFilter.FromQuery(new QueryCollection(QueryHelpers.ParseQuery(query))));
+        Assert.Equal(AuditFilter.None, AuditFilter.FromQuery(new QueryCollection(QueryHelpers.ParseQuery("?from=yesterday&result=7&user=%20"))));
+    }
+
+    [Fact]
+    public async Task Pages_hold_fifty_entries_newest_first()
+    {
+        using var factory = new HomePortFactory();
+        await SeedAsync(factory, [.. Enumerable.Range(0, 120).Select(i => Entry(-i / 24.0, null, null, $"test.{i:D3}"))]);
+
+        var (first, total) = await PageAsync(factory, AuditFilter.None, 1);
+        var (last, _) = await PageAsync(factory, AuditFilter.None, 3);
+        var (beyond, _) = await PageAsync(factory, AuditFilter.None, 4);
+
+        Assert.Equal(120, total);
+        Assert.Equal(50, first.Count);
+        Assert.Equal("test.000", first[0].Action);
+        Assert.Equal("test.049", first[^1].Action);
+        Assert.Equal(20, last.Count);
+        Assert.Equal("test.119", last[^1].Action);
+        Assert.Empty(beyond);
+    }
+
+    [Fact]
+    public async Task Pruning_deletes_in_batches_what_is_older_than_the_retention_period()
+    {
+        using var factory = new HomePortFactory();
+        await SaveRetentionAsync(factory, 30);
+        await SeedAsync(factory, [.. Enumerable.Range(0, AuditRetention.BatchSize * 2 + 500).Select(_ => Entry(-31, null, null, "test.old")), Entry(-29, null, null, "test.recent")]);
+
+        var deleted = await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now), Cancel));
+
+        Assert.Equal(AuditRetention.BatchSize * 2 + 500, deleted);
+        var left = await factory.QueryAsync(db => db.AuditLog.OrderBy(a => a.Id).ToListAsync(Cancel));
+        Assert.Equal(["test.recent", "audit.prune"], left.Select(a => a.Action));
+        Assert.Equal("2500 entry(ies) older than 30 day(s)", left[1].Detail);
+
+        // The 29-day-old entry goes once it passes 30 days.
+        Assert.Equal(0, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now.AddHours(12)), Cancel)));
+        Assert.Equal(1, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now.AddDays(2)), Cancel)));
+    }
+
+    [Fact]
+    public async Task Pruning_keeps_365_days_by_default_and_everything_at_zero()
+    {
+        using var factory = new HomePortFactory();
+        await SeedAsync(factory, Entry(-366, null, null, "test.year"), Entry(-364, null, null, "test.kept"));
+
+        Assert.Equal(1, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now), Cancel)));
+
+        await SaveRetentionAsync(factory, 0);
+        Assert.Equal(0, await factory.QueryAsync(db => AuditRetention.PruneAsync(db, new FixedClock(Now.AddYears(5)), Cancel)));
+    }
+
+    [Fact]
+    public async Task Only_admins_change_the_retention_period()
+    {
+        using var factory = new HomePortFactory();
+        var admin = new CurrentUser(1, "root", GroupLevels.Admin, "s1");
+        var coAdmin = new CurrentUser(2, "deputy", GroupLevels.CoAdmin, "s2");
+
+        var refused = await factory.QueryAsync(db => AuditRetention.SetDaysAsync(db, coAdmin, 1, TimeProvider.System, Cancel));
+        var outOfRange = await factory.QueryAsync(db => AuditRetention.SetDaysAsync(db, admin, -1, TimeProvider.System, Cancel));
+        Assert.Equal(StatusCodes.Status403Forbidden, refused?.Status);
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, outOfRange?.Status);
+        Assert.Equal(365, await RetentionAsync(factory));
+
+        Assert.Null(await factory.QueryAsync(db => AuditRetention.SetDaysAsync(db, admin, 90, TimeProvider.System, Cancel)));
+        Assert.Equal(90, await RetentionAsync(factory));
+        var entry = Assert.Single(await factory.AuditAsync("audit.retention"));
+        Assert.Equal(("root", "365 to 90 day(s)"), (entry.Username, entry.Detail));
+    }
+
+    [Fact]
+    public async Task The_page_is_for_co_admins_and_only_admins_see_the_export()
+    {
+        using var factory = new HomePortFactory();
+        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync("page-admin", GroupLevels.Admin));
+        using var coAdmin = await factory.SignedInClientAsync(await factory.AddUserAsync("page-co", GroupLevels.CoAdmin));
+        using var user = await factory.SignedInClientAsync(await factory.AddUserAsync("page-user", GroupLevels.User));
+        await SeedAsync(factory, Entry(0, null, null, "test.visible"));
+
+        var adminHtml = await admin.GetStringAsync(new Uri("/admin/audit", UriKind.Relative), Cancel);
+        var coAdminHtml = await coAdmin.GetStringAsync(new Uri("/admin/audit", UriKind.Relative), Cancel);
+        using var denied = await user.GetAsync(new Uri("/admin/audit", UriKind.Relative), Cancel);
+
+        Assert.Contains("test.visible", adminHtml, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/audit/export\"", adminHtml, StringComparison.Ordinal);
+        Assert.Contains("test.visible", coAdminHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Export CSV", coAdminHtml, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Contains("/admin/audit", HomePort.Web.Components.Admin.AdminNav.Items.Select(i => i.Href));
+    }
+
+    [Fact]
+    public async Task Admins_export_the_filtered_log_as_safe_csv()
+    {
+        using var factory = new HomePortFactory();
+        var adminUser = await factory.AddUserAsync("csv-admin", GroupLevels.Admin);
+        using var admin = await factory.SignedInClientAsync(adminUser);
+        await SeedAsync(factory,
+            Entry(-1, null, "=cmd", "signin.failed", "password=Pw-0123456789abcdef0123, ip=10.0.0.9"),
+            Entry(-1, null, null, "tab.update", "Tab 1 'x'"));
+
+        using var response = await admin.GetAsync(new Uri("/admin/audit/export?action=signin.&result=failure", UriKind.Relative), Cancel);
+        var bytes = await response.Content.ReadAsByteArrayAsync(Cancel);
+        var csv = Encoding.UTF8.GetString(bytes.AsSpan(3));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/csv; charset=utf-8", response.Content.Headers.ContentType?.ToString());
+        Assert.StartsWith("attachment;", response.Content.Headers.ContentDisposition?.ToString(), StringComparison.Ordinal);
+        Assert.Equal(Encoding.UTF8.Preamble.ToArray(), bytes[..3]);
+        var lines = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(AuditCsv.Header, lines[0]);
+        Assert.Equal(",,'=cmd,signin.failed,failure,\"password=***, ip=10.0.0.9\"", lines[1][lines[1].IndexOf(',', StringComparison.Ordinal)..]);
+        Assert.Equal(2, lines.Length);
+        Assert.DoesNotContain("0123456789abcdef", csv, StringComparison.Ordinal);
+        var export = Assert.Single(await factory.AuditAsync("audit.export"));
+        Assert.Equal((adminUser.Id, "?action=signin.&result=failure"), (export.UserId, export.Detail));
+    }
+
+    [Fact]
+    public async Task Only_admins_can_export_and_only_from_homeport_itself()
+    {
+        using var factory = new HomePortFactory();
+        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync("x-admin", GroupLevels.Admin));
+        using var coAdmin = await factory.SignedInClientAsync(await factory.AddUserAsync("x-co", GroupLevels.CoAdmin));
+        using var anonymous = factory.AnonymousClient();
+        var path = new Uri("/admin/audit/export", UriKind.Relative);
+
+        using var coAdminResponse = await coAdmin.GetAsync(path, Cancel);
+        using var anonymousResponse = await anonymous.GetAsync(path, Cancel);
+        using var crossSite = new HttpRequestMessage(HttpMethod.Get, path);
+        crossSite.Headers.Add("Sec-Fetch-Site", "cross-site");
+        using var crossSiteResponse = await admin.SendAsync(crossSite, Cancel);
+
+        Assert.Equal(HttpStatusCode.Forbidden, coAdminResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.Found, anonymousResponse.StatusCode);
+        Assert.Contains("/signin", anonymousResponse.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, crossSiteResponse.StatusCode);
+        Assert.Empty(await factory.AuditAsync("audit.export"));
+    }
+
+    private static AuditEntry Entry(double days, int? userId, string? username, string action, string? detail = null) =>
+        new() { Time = Now.AddDays(days), UserId = userId, Username = username, Action = action, Detail = detail };
+
+    private static DateOnly Day(int days) => DateOnly.FromDateTime(Now.AddDays(days));
+
+    private static Task SeedAsync(HomePortFactory factory, params AuditEntry[] entries) => factory.UpdateAsync(async db =>
+    {
+        db.AuditLog.AddRange(entries);
+        await db.SaveChangesAsync(Cancel);
+    });
+
+    private static Task<int> CountAsync(HomePortFactory factory, AuditFilter filter) =>
+        factory.QueryAsync(async db => (await filter.PageAsync(db, 1, Cancel)).Total);
+
+    private static Task<(List<AuditEntry> Rows, int Total)> PageAsync(HomePortFactory factory, AuditFilter filter, int page) =>
+        factory.QueryAsync(db => filter.PageAsync(db, page, Cancel));
+
+    private static Task SaveRetentionAsync(HomePortFactory factory, int days) =>
+        factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(AuditSettings.Section, new AuditSettings { RetentionDays = days }, Cancel));
+
+    private static Task<int> RetentionAsync(HomePortFactory factory) =>
+        factory.QueryAsync(async db => (await new SettingsStore(db, TimeProvider.System).GetAsync<AuditSettings>(AuditSettings.Section, Cancel)).RetentionDays);
+
+    private sealed class FixedClock(DateTime now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(now);
+    }
+}
