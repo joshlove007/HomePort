@@ -17,6 +17,7 @@
     <PackageReference Include="MudBlazor" />
     <PackageReference Include="QRCoder" />
     <PackageReference Include="System.DirectoryServices.Protocols" />
+    <PackageReference Include="Yarp.ReverseProxy" />
   </ItemGroup>
 
   <ItemGroup>

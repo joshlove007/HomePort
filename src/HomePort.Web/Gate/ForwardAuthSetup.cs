@@ -7,7 +7,7 @@ namespace HomePort.Web.Gate;
 
 /// <summary>
 /// Forward auth for reverse proxies (<see cref="ForwardAuthEndpoints"/>) and the hosts it protects
-/// (<see cref="GateSettings"/>), which the sign-in page may return people to. The built-in gate comes later.
+/// (<see cref="GateSettings"/>), which the sign-in page may return people to. The built-in gate that proxies apps itself is in <c>Gate/Proxy</c>.
 /// </summary>
 internal static class ForwardAuthSetup
 {

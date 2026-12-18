@@ -1,0 +1,159 @@
+using HomePort.Web.Auth;
+using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
+using Yarp.ReverseProxy.Transforms;
+using Yarp.ReverseProxy.Transforms.Builder;
+
+namespace HomePort.Web.Gate.Proxy;
+
+/// <summary>
+/// What the gate changes on the way to and from an app, for every gate route: drops HomePort's own credential cookies and any
+/// identity headers the browser sent, names the allowed user in <c>Remote-User</c>, <c>Remote-Email</c> and
+/// <c>Remote-Groups</c> (encoded like forward auth), passes the real client address, and keeps gated responses out of
+/// shared caches. <c>X-Forwarded-For/-Proto/-Host</c> come from YARP's own transform (set, never appended).
+/// </summary>
+internal sealed class GateTransforms : ITransformProvider
+{
+    // Headers apps behind proxies commonly trust for identity; whatever the browser sent is dropped.
+    private static readonly string[] IdentityHeaderPrefixes = ["Remote-", "X-Remote-", "X-HomePort-", "X-Organizr-", "X-Auth-Request-"];
+
+    private static readonly HashSet<string> DroppedHeaders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "X-Forwarded-User", "X-Forwarded-Email", "X-Forwarded-Groups", "X-Forwarded-Preferred-Username", "X-WebAuth-User",
+        // Only HomePort decides who the client is; UseForwardedHeaders leaves the originals in X-Original-*.
+        "Forwarded", "X-Real-IP", "X-Original-For", "X-Original-Proto", "X-Original-Host",
+    };
+
+    public void ValidateRoute(TransformRouteValidationContext context)
+    {
+    }
+
+    public void ValidateCluster(TransformClusterValidationContext context)
+    {
+    }
+
+    public void Apply(TransformBuilderContext context)
+    {
+        if (context.Route.Metadata?.ContainsKey(GateConfig.AppIdMetadata) != true)
+        {
+            return;
+        }
+
+        context.AddRequestTransform(TransformRequestAsync);
+        context.AddResponseTransform(TransformResponseAsync);
+    }
+
+    /// <summary>
+    /// A request header the app never gets: an identity header (above), or any name with an underscore. CGI and WSGI turn
+    /// both <c>Remote-User</c> and <c>Remote_User</c> into <c>HTTP_REMOTE_USER</c>, so underscores would sneak a spoofed
+    /// identity past the hyphen names (nginx drops them by default for the same reason).
+    /// </summary>
+    internal static bool IsDropped(string name) =>
+        name.Contains('_', StringComparison.Ordinal) ||
+        DroppedHeaders.Contains(name) ||
+        IdentityHeaderPrefixes.Any(prefix => name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+
+    private static ValueTask TransformRequestAsync(RequestTransformContext context)
+    {
+        var http = context.HttpContext;
+        var headers = context.ProxyRequest.Headers;
+        foreach (var name in http.Request.Headers.Keys)
+        {
+            if (IsDropped(name))
+            {
+                headers.Remove(name);
+            }
+        }
+
+        if (http.Connection.RemoteIpAddress is { } client)
+        {
+            headers.TryAddWithoutValidation("X-Real-IP", (client.IsIPv4MappedToIPv6 ? client.MapToIPv4() : client).ToString());
+        }
+
+        headers.Remove(HeaderNames.Cookie);
+        var route = GateMiddleware.Route(http);
+        var antiforgery = http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name;
+        if (KeptCookies(http.Request.Headers.Cookie, route?.PassPortalCookies == true, antiforgery) is { Length: > 0 } cookies)
+        {
+            headers.TryAddWithoutValidation(HeaderNames.Cookie, cookies);
+        }
+
+        if (GateMiddleware.Identity(http) is { } identity)
+        {
+            headers.TryAddWithoutValidation("Remote-User", ForwardAuthEndpoints.HeaderValue(identity.Username));
+            headers.TryAddWithoutValidation("Remote-Email", ForwardAuthEndpoints.HeaderValue(identity.Email));
+            headers.TryAddWithoutValidation("Remote-Groups", ForwardAuthEndpoints.HeaderValue(identity.GroupName));
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    private static ValueTask TransformResponseAsync(ResponseTransformContext context)
+    {
+        var response = context.HttpContext.Response;
+        if (context.ProxyResponse is not null && GateMiddleware.IsPrivate(context.HttpContext) &&
+            !response.Headers.CacheControl.ToString().Contains("no-store", StringComparison.OrdinalIgnoreCase))
+        {
+            response.Headers.CacheControl = "private, no-cache";
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
+    private static readonly HashSet<string> CredentialCookies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        AuthSetup.CookieName,
+        GateHandshake.HostCookie,
+        GateHandshake.StateCookie,
+        GateHandshake.SecurePrefix + GateHandshake.HostCookie,
+        GateHandshake.SecurePrefix + GateHandshake.StateCookie,
+    };
+
+    /// <summary>
+    /// The request's cookies without HomePort's own credentials: the session cookie, the Organizr-compatible token
+    /// (unless <paramref name="passCompatCookie"/>, for Organizr-era apps that read it), the gate's handshake and host
+    /// cookies, and the antiforgery cookie (<paramref name="antiforgeryCookie"/>). Everything else passes, including the
+    /// SSO cookies HomePort sets for the apps (<c>connect.sid</c>, <c>jellyfin_credentials</c>, <c>mpt</c>). HomePort's
+    /// names, and their <c>C1</c>, <c>C2</c>, ... chunks (<see cref="ChunkBase"/>), are compared ignoring case, as <c>Request.Cookies</c> (which authenticates the caller) reads them, so a
+    /// <c>HOMEPORT_SESSION</c> that signs someone in is never handed to the app.
+    /// </summary>
+    internal static string KeptCookies(IEnumerable<string?> cookieHeaders, bool passCompatCookie, string? antiforgeryCookie)
+    {
+        var kept = new List<string>();
+        foreach (var header in cookieHeaders)
+        {
+            foreach (var pair in (header ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var name = pair.Split('=', 2)[0].Trim();
+                var baseName = ChunkBase(name);
+                if (CredentialCookies.Contains(baseName) ||
+                    (antiforgeryCookie is not null && baseName.Equals(antiforgeryCookie, StringComparison.OrdinalIgnoreCase)) ||
+                    (!passCompatCookie && name.StartsWith(CompatKeys.CookiePrefix, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
+                kept.Add(pair);
+            }
+        }
+
+        return string.Join("; ", kept);
+    }
+
+    /// <summary>
+    /// The cookie a chunk belongs to: ASP.NET's chunking cookie manager splits a large ticket into <c>nameC1</c>,
+    /// <c>nameC2</c>, ... (and reads them back ignoring case), so <c>homeport_sessionC2</c> is part of the session.
+    /// Any other name is returned as it is.
+    /// </summary>
+    internal static string ChunkBase(string name)
+    {
+        var digits = name.Length;
+        while (digits > 0 && char.IsAsciiDigit(name[digits - 1]))
+        {
+            digits--;
+        }
+
+        return digits < name.Length && digits > 1 && name[digits - 1] is 'C' or 'c' ? name[..(digits - 1)] : name;
+    }
+}
