@@ -15,7 +15,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218100459_AddSpeedtestResults";
+    public override string LastMigrationId => "20261218112251_AddAuditIndexes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -50,6 +50,10 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.HasIndex("Time");
+
+                b.HasIndex("Action", "Time");
+
+                b.HasIndex("UserId", "Time");
 
                 b.ToTable("AuditLog");
             });
