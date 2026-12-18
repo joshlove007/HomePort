@@ -1,0 +1,216 @@
+@page "/admin/homepage/unifi"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("UniFi", Icon = Icons.Material.Filled.Router, Group = "Homepage", Order = 40)]
+@inherits AdminPage
+@using HomePort.Integrations.UniFi
+@using HomePort.Web.Admin
+@using Microsoft.AspNetCore.DataProtection
+@inject IServiceScopeFactory ScopeFactory
+@inject IDataProtectionProvider Protection
+@inject ILogger<SecretStore> SecretLog
+
+<PageTitle>UniFi · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">UniFi</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    Shows the health of a UniFi network on the homepage: WAN, internet, WiFi, LAN and VPN status, clients and throughput.
+    Use a local account on the controller (on a UniFi OS console, a local admin without two-factor sign-in). Switch the
+    card on and choose who sees it on the <MudLink Href="/admin/homepage">Widgets</MudLink> page.
+</MudText>
+
+@if (!_loaded)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudCard Outlined="true">
+        <MudCardContent>
+            <MudGrid>
+                <MudItem xs="12" md="6">
+                    <MudTextField T="string" Label="Controller URL" @bind-Value="_url" MaxLength="UnifiRules.MaxUrlLength"
+                                  HelperText="For example https://unifi.example.com:8443, or https://192.168.1.1 for a UniFi OS console" />
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudTextField T="string" Label="User name" @bind-Value="_username" MaxLength="UnifiRules.MaxUsernameLength"
+                                  HelperText="A local account; user names are case-sensitive" autocomplete="off" />
+                </MudItem>
+                <MudItem xs="12" md="6">
+                    <MudTextField T="string" Label="Password" @bind-Value="_password" InputType="InputType.Password" MaxLength="UnifiRules.MaxPasswordLength"
+                                  HelperText="@(_hasPassword ? "Stored. Leave it to keep it, clear it to remove it." : "Not stored yet.")" autocomplete="new-password" />
+                </MudItem>
+                <MudItem xs="12" md="6" Class="d-flex align-start gap-2">
+                    @if (_sites.Count > 0)
+                    {
+                        <MudSelect T="string" Label="Site" @bind-Value="_site" Class="flex-grow-1" HelperText="Classic controllers only">
+                            @foreach (var site in _sites)
+                            {
+                                <MudSelectItem T="string" Value="site.Name">@(site.Description.Length > 0 ? $"{site.Description} ({site.Name})" : site.Name)</MudSelectItem>
+                            }
+                        </MudSelect>
+                    }
+                    else
+                    {
+                        <MudTextField T="string" Label="Site" @bind-Value="_site" Placeholder="default" Class="flex-grow-1"
+                                      HelperText="Classic controllers only: the site's short name. UniFi OS consoles use default." />
+                    }
+                    <MudButton Variant="Variant.Text" OnClick="FindSitesAsync" Disabled="_busy" Class="mt-3">Find sites</MudButton>
+                </MudItem>
+                <MudItem xs="12">
+                    <MudSwitch T="bool" @bind-Value="_disableCertCheck" Color="Color.Warning" Label="Skip the certificate check" />
+                    <MudSwitch T="bool" @bind-Value="_useCustomCertificate" Color="Color.Primary" Label="Check the certificate against the uploaded CA" />
+                    @if (_disableCertCheck && IsHttps)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+                            The certificate check is off (UniFi's default, because controllers ship with a self-signed certificate).
+                            Anyone who can get between HomePort and the controller could read the password. Turn it off once the
+                            controller has a trusted certificate, or upload your CA on the <MudLink Href="/admin/homepage">Widgets</MudLink>
+                            page and check against it.
+                        </MudAlert>
+                    }
+                    @if (IsPlainHttp)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">This URL uses plain http, so the password crosses the network unencrypted.</MudAlert>
+                    }
+                </MudItem>
+            </MudGrid>
+        </MudCardContent>
+        <MudCardActions Class="gap-2 px-4 pb-4">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
+        </MudCardActions>
+    </MudCard>
+
+    @if (_result is not null)
+    {
+        <MudAlert Severity="_resultOk ? Severity.Success : Severity.Error" Class="mt-4" role="status">@_result</MudAlert>
+    }
+}
+
+@code {
+    private bool _loaded;
+    private bool _busy;
+    private string? _url;
+    private string? _username;
+    private string? _password;
+    private string? _site;
+    private bool _disableCertCheck;
+    private bool _useCustomCertificate;
+    private bool _hasPassword;
+    private IReadOnlyList<UnifiSite> _sites = [];
+    private string? _result;
+    private bool _resultOk;
+
+    private bool IsHttps => _url?.Trim().StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true;
+
+    private bool IsPlainHttp => !string.IsNullOrWhiteSpace(_url) && !IsHttps;
+
+    private protected override async Task LoadAsync()
+    {
+        var (settings, hasPassword) = await ReadAsync(async db =>
+            (await new SettingsStore(db, Time).GetAsync<UnifiSettings>(UnifiSettings.Section),
+             await Secrets(db).ExistsAsync(UnifiSettings.PasswordSecret)));
+        (_url, _username, _site) = (settings.Url, settings.Username, settings.SiteName);
+        (_disableCertCheck, _useCustomCertificate) = (settings.DisableCertCheck, settings.UseCustomCertificate);
+        _hasPassword = hasPassword;
+        _password = hasPassword ? SecretStore.Masked : string.Empty;
+        _loaded = true;
+    }
+
+    private UnifiForm Form() => new(_url, _username, _password, _site, _disableCertCheck, _useCustomCertificate);
+
+    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, SecretLog);
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            var form = Form();
+            await ChangeAsync(async (db, caller) =>
+            {
+                if (await UnifiRules.SaveAsync(new SettingsStore(db, Time), Secrets(db), form, CancellationToken.None) is { } error)
+                {
+                    return error;
+                }
+
+                AdminAudit.Add(db, caller, Time, "homepage.unifi", "UniFi settings saved");
+                await db.SaveChangesAsync();
+                return null;
+            }, "UniFi settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task TestAsync() => WithFormAsync(async (services, settings, password) =>
+    {
+        var result = await UnifiConnect.HealthAsync(services, settings, password, fresh: true, CancellationToken.None);
+        if (result.Outcome != UnifiOutcome.Ok)
+        {
+            Show(false, UnifiConnect.Describe(result.Outcome));
+            return;
+        }
+
+        var count = UnifiCard.Subsystems(result.Body).Count;
+        var kind = result.UnifiOs == true ? "a UniFi OS console (site default)" : $"a classic controller (site {settings.Site})";
+        Show(true, $"Connected to {kind}: {count} subsystem(s) reported.");
+    });
+
+    private Task FindSitesAsync() => WithFormAsync(async (services, settings, password) =>
+    {
+        var result = await UnifiConnect.SitesAsync(services, settings, password, CancellationToken.None);
+        if (result.Outcome != UnifiOutcome.Ok)
+        {
+            Show(result.Outcome == UnifiOutcome.NotOnUnifiOs, UnifiConnect.Describe(result.Outcome));
+            return;
+        }
+
+        _sites = UnifiRules.Sites(result.Body);
+        if (_sites.Count > 0 && !_sites.Any(site => site.Name == settings.Site))
+        {
+            _site = _sites[0].Name;
+        }
+
+        Show(_sites.Count > 0, _sites.Count > 0 ? $"Found {_sites.Count} site(s). Pick one and save." : "The controller didn't list any sites.");
+    });
+
+    /// <summary>
+    /// Runs a call to the controller with what's in the form, after the same live check of the caller every change
+    /// gets. The stored password is only used under the rules in <see cref="UnifiRules.ForTestAsync"/>.
+    /// </summary>
+    private async Task WithFormAsync(Func<IServiceProvider, UnifiSettings, string, Task> call)
+    {
+        _busy = true;
+        _result = null;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            if (await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is null)
+            {
+                Show(false, AdminError.NotAuthorized.Message);
+                return;
+            }
+
+            var (settings, password, error) = await UnifiRules.ForTestAsync(new SettingsStore(db, Time), Secrets(db), Form(), CancellationToken.None);
+            if (error is not null)
+            {
+                Show(false, error.Message);
+                return;
+            }
+
+            await call(scope.ServiceProvider, settings!, password!);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void Show(bool ok, string message) => (_resultOk, _result) = (ok, message);
+}
