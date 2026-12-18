@@ -204,6 +204,28 @@ await settings.SaveAsync("ldap", ldap, ct);
 Give properties sensible defaults; a missing section returns `new T()`. **Secrets never go in settings classes**; see
 the naming rule under [Secrets](#secrets).
 
+### Audit log
+
+Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and transaction) as the change itself:
+
+- Changes made by a signed-in caller or the API key: `AdminAudit.Add(db, caller, time, action, detail)`
+  (`Admin/AdminAudit.cs`). It stamps the time and caller and caps the detail at 2000 characters. Other writers (sign-in,
+  the importer, background jobs) add an `AuditEntry` with the same fields; `UserId` and `Username` are null for
+  anonymous or system actions.
+- `Action` is a short lower-case dotted key, `<area>.<verb>`: `signin.ok`, `user.update`, `tab.reorder`, `oidc.link`,
+  `import.organizr`, `audit.export`. The area is the prefix the audit page filters on, so reuse an existing one.
+- Entries have no result column. An action that records a refusal or a failure **ends in** `failed`, `refused`,
+  `denied`, `rejected`, `collision`, `unreadable`, `error` or `blocked` (`signin.failed`, `signin.directory-refused`);
+  anything else counts as a success (`Admin/Audit/AuditOutcomes.cs`).
+- `Detail` names what changed (`User 5 'bob': email, password`), never a value that could be a secret: no passwords,
+  tokens, keys, cookies or URLs with credentials. Don't name an account from what someone typed at sign-in either (a
+  mistyped user name is sometimes a password). The audit page and its CSV export also mask values that look like
+  secrets, but that is only a safety net.
+
+The audit log is at `/admin/audit` (Admin and Co-Admin; only admins export CSV or change retention). The `audit`
+settings section holds `retentionDays` (default 365, 0 keeps everything); a background job deletes older entries daily
+in small batches and leaves an `audit.prune` entry.
+
 ### Integrations
 
 One folder per app in `HomePort.Integrations`, written from that app's public API docs. Register the client from the
@@ -282,7 +304,7 @@ How it fits together:
   (extra HomePort routes), `MapCompat` (its Organizr routes on the `/api/v2` group, such as
   `homepage/speedtest/data`, guarded with `HomepageGate.CheckCompatAsync(http, "speedtest")`, which returns the gate's
   failure as Organizr's envelope via `failure.ToCompatResult()`; pass `HomepageGateRule`s for sub-blocks with their
-  own switch and group) and `LoadImageAsync` (artwork for the image proxy, below). Hooks run on a fresh instance,
+  own switch and group), `LoadImageAsync`, `CanServeCachedImageAsync` and `ImageCacheScopeAsync` (artwork for the image proxy, below). Hooks run on a fresh instance,
   outside rendering, so use `context.Services` rather than `[Inject]` in them. `context.GetSettingsAsync<T>()` reads
   the widget's settings section.
 - **Settings page.** Add `Widgets/<Name>/<Name>SettingsPage.razor` with `@layout AdminLayout`,
@@ -296,7 +318,16 @@ How it fits together:
   Results are cached in `<DataPath>/cache/images` for 7 days under a hash of the request (a `$` in `key` forces a
   refresh), within a total size cap (`ImageCacheMaxMegabytes`), and only served through this route. A request another site's page made (`Sec-Fetch-Site: cross-site` or `same-site`) only gets cached copies, never an upstream call. Only JPEG, PNG, GIF and WebP bytes are passed on; anything else, or no image, gives the
   placeholder JPEG. A widget's `LoadImageAsync` must only ask its own app for the image (for Plex, an `img` that is a
-  path on the server), never fetch a URL from the query.
+  path on the server), never fetch a URL from the query. When the app is down (null or an exception), an expired
+  cached copy is served instead. When the caller may not have the image (it belongs to something the widget hides),
+  `LoadImageAsync` throws `HomepageImageRefusedException`: that's final, the placeholder is served, never a cached copy,
+  and the cached file is deleted. A widget whose rules depend on more than the gate (Plex's library exclusions and
+  hidden playlists) also overrides `CanServeCachedImageAsync`, which the route calls before serving any cached copy,
+  fresh or expired: false deletes the copy and serves the placeholder, an exception only serves the placeholder. Such
+  a widget gets the placeholder for requests from another site, since checking might mean asking its app. When the
+  same `img` means different images on different servers (Plex paths repeat across servers), override
+  `ImageCacheScopeAsync` to return the server's identity (Plex: its URL and machine id); it's part of the cache file's
+  hash, so after the app moves or is replaced, the old server's artwork is never served.
 
 `Homepage/Widgets/Welcome/WelcomeWidget.razor` is the working example, and the widget the homepage tests use.
 
