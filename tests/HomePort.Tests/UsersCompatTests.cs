@@ -1,0 +1,216 @@
+using System.Net;
+using System.Text.Json;
+using HomePort.Data;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using static HomePort.Tests.CompatCalls;
+
+namespace HomePort.Tests;
+
+public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
+{
+    private readonly HomePortFactory _factory;
+
+    public UsersCompatTests(HomePortFactory factory) => _factory = factory;
+
+    private async Task<(User User, HttpClient Client)> SignInAsync(int groupId, string prefix = "u")
+    {
+        var user = await _factory.AddUserAsync(Unique(prefix), groupId);
+        return (user, await _factory.SignedInClientAsync(user));
+    }
+
+    [Fact]
+    public async Task List_and_get_never_return_secrets()
+    {
+        var (_, client) = await SignInAsync(GroupLevels.CoAdmin);
+        using var disposeFirst = client;
+        var other = await _factory.AddUserAsync(Unique("o<b>"), GroupLevels.User);
+        await _factory.UpdateAsync(async db =>
+        {
+            var row = await db.Users.FindAsync(other.Id);
+            row!.PasswordHash = "secret-hash";
+            await db.SaveChangesAsync();
+        });
+
+        var list = await GetAsync(client, "/api/v2/users");
+        var withGroups = await GetAsync(client, "/api/v2/users?includeGroups");
+        var one = await GetAsync(client, $"/api/v2/users/{other.Id}");
+        var missing = await GetAsync(client, "/api/v2/users/999999");
+
+        list.AssertSuccess(null);
+        Assert.False(list.Data.TryGetProperty("groups", out _));
+        Assert.True(withGroups.Data.TryGetProperty("groups", out _));
+        Assert.Equal(
+            ["id", "username", "email", "group", "group_id", "locked", "image", "register_date", "auth_service"],
+            one.Data.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(other.Username.Replace("<", "&lt;", StringComparison.Ordinal).Replace(">", "&gt;", StringComparison.Ordinal), one.Data.GetProperty("username").GetString());
+        Assert.Equal("User", one.Data.GetProperty("group").GetString());
+        Assert.DoesNotContain("secret-hash", list.Data.GetRawText(), StringComparison.Ordinal);
+        missing.AssertSuccess(null);
+        Assert.Equal(JsonValueKind.Null, missing.Data.ValueKind);
+    }
+
+    [Fact]
+    public async Task Create_checks_fields_and_makes_a_local_user_in_the_default_group()
+    {
+        var (_, client) = await SignInAsync(GroupLevels.CoAdmin);
+        using var disposeFirst = client;
+        var name = Unique("new");
+        var email = $"{name}@example.test";
+
+        (await PostAsync(client, "/api/v2/users", new { password = "pw", email })).AssertError(HttpStatusCode.Conflict, "Username was not supplied");
+        (await PostAsync(client, "/api/v2/users", new { username = name, email })).AssertError(HttpStatusCode.Conflict, "Password was not supplied");
+        (await PostAsync(client, "/api/v2/users", new { username = name, password = "pw" })).AssertError(HttpStatusCode.Conflict, "Email was set not supplied");
+        var invalid = await PostAsync(client, "/api/v2/users", new { username = name, password = "pw", email = "not-an-email" });
+        invalid.AssertError(HttpStatusCode.Conflict, "Email is not a valid email");
+        Assert.Equal("not-an-email", invalid.Data.GetProperty("email").GetString());
+        (await PostAsync(client, "/api/v2/users", new { username = new string('x', 51), password = "pw", email })).AssertError(HttpStatusCode.Conflict, "String is over limit of: 50");
+
+        (await PostAsync(client, "/api/v2/users", new { username = name, password = "a-good-password", email })).AssertSuccess("User created");
+        (await PostAsync(client, "/api/v2/users", new { username = email.ToUpperInvariant(), password = "pw", email = "other@example.test" }))
+            .AssertError(HttpStatusCode.Conflict, $"Username: {email.ToUpperInvariant()} or Email: other@example.test is already taken");
+
+        var user = await _factory.QueryAsync(db => db.Users.SingleAsync(u => u.Username == name));
+        Assert.Equal((GroupLevels.User, "local", email), (user.GroupId, user.AuthSource, user.Email));
+        Assert.StartsWith("https://www.gravatar.com/avatar/", user.Image, StringComparison.Ordinal);
+        Assert.Equal(PasswordVerificationResult.Success, new PasswordHasher<User>().VerifyHashedPassword(user, user.PasswordHash!, "a-good-password"));
+    }
+
+    [Fact]
+    public async Task Empty_group_id_is_refused()
+    {
+        var (_, client) = await SignInAsync(GroupLevels.Admin);
+        using var disposeFirst = client;
+        var target = await _factory.AddUserAsync(Unique("t"), GroupLevels.User);
+
+        (await PutAsync(client, $"/api/v2/users/{target.Id}", new { group_id = "" })).AssertError(HttpStatusCode.UnprocessableEntity, "group_id is invalid");
+
+        Assert.Equal(GroupLevels.User, await GroupOfAsync(target.Id));
+    }
+
+    [Fact]
+    public async Task Only_admins_make_admins()
+    {
+        var (_, coAdmin) = await SignInAsync(GroupLevels.CoAdmin);
+        var (_, admin) = await SignInAsync(GroupLevels.Admin);
+        using var disposeFirst = coAdmin;
+        using var disposeSecond = admin;
+        var target = await _factory.AddUserAsync(Unique("t"), GroupLevels.User);
+
+        (await PutAsync(coAdmin, $"/api/v2/users/{target.Id}", new { group_id = 0 })).AssertError(HttpStatusCode.Unauthorized, "Only admins can make others admins");
+        (await PutAsync(coAdmin, $"/api/v2/users/{target.Id}", new { group_id = 3 })).AssertSuccess("User info updated");
+        (await PutAsync(coAdmin, $"/api/v2/users/{target.Id}", new { group_id = 77 })).AssertError(HttpStatusCode.NotFound, "group_id does not exist");
+        Assert.Equal(GroupLevels.PowerUser, await GroupOfAsync(target.Id));
+
+        (await PutAsync(admin, $"/api/v2/users/{target.Id}", new { group_id = 0 })).AssertSuccess("User info updated");
+        Assert.Equal(GroupLevels.Admin, await GroupOfAsync(target.Id));
+        (await PutAsync(coAdmin, $"/api/v2/users/{target.Id}", new { email = "x@example.test" })).AssertError(HttpStatusCode.Unauthorized, "Cannot update admin unless you are admin");
+    }
+
+    [Fact]
+    public async Task Nobody_changes_their_own_group()
+    {
+        var (user, userClient) = await SignInAsync(GroupLevels.User);
+        var (coAdmin, coAdminClient) = await SignInAsync(GroupLevels.CoAdmin);
+        var (admin, adminClient) = await SignInAsync(GroupLevels.Admin);
+        using var disposeFirst = userClient;
+        using var disposeSecond = coAdminClient;
+        using var disposeThird = adminClient;
+
+        (await PutAsync(userClient, $"/api/v2/users/{user.Id}", new { group_id = 2 })).AssertError(HttpStatusCode.Unauthorized, "Cannot change your own group_id");
+        (await PutAsync(userClient, $"/api/v2/users/{coAdmin.Id}", new { email = "x@example.test" })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        (await PutAsync(coAdminClient, $"/api/v2/users/{coAdmin.Id}", new { group_id = 0 })).AssertError(HttpStatusCode.Unauthorized, "Only admins can make others admins");
+        (await PutAsync(coAdminClient, $"/api/v2/users/{coAdmin.Id}", new { group_id = 4 })).AssertError(HttpStatusCode.Unauthorized, "Cannot change your own group_id");
+        // An admin editing themself stays an admin, as in Organizr.
+        (await PutAsync(adminClient, $"/api/v2/users/{admin.Id}", new { group_id = 4 })).AssertSuccess("User info updated");
+
+        Assert.Equal(GroupLevels.User, await GroupOfAsync(user.Id));
+        Assert.Equal(GroupLevels.CoAdmin, await GroupOfAsync(coAdmin.Id));
+        Assert.Equal(GroupLevels.Admin, await GroupOfAsync(admin.Id));
+    }
+
+    [Fact]
+    public async Task Update_field_rules()
+    {
+        var (user, client) = await SignInAsync(GroupLevels.User);
+        using var disposeFirst = client;
+        var other = await _factory.AddUserAsync(Unique("other"), GroupLevels.User);
+
+        (await PutAsync(client, "/api/v2/users/999999", new { email = "x@example.test" })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        (await PutAsync(client, $"/api/v2/users/{user.Id}", new { username = "" })).AssertError(HttpStatusCode.Conflict, "Username was set but empty");
+        (await PutAsync(client, $"/api/v2/users/{user.Id}", new { username = other.Username })).AssertError(HttpStatusCode.Conflict, $"Username: {other.Username} is already taken");
+        (await PutAsync(client, $"/api/v2/users/{user.Id}", new { email = "bad" })).AssertError(HttpStatusCode.Conflict, "Email is not a valid email");
+        (await PutAsync(client, $"/api/v2/users/{user.Id}", new { password = "" })).AssertError(HttpStatusCode.Conflict, "Password was set but empty");
+        (await PutAsync(client, $"/api/v2/users/{user.Id}", new { register_date = "2020-01-01" })).AssertError(HttpStatusCode.Conflict, "Cannot update register date");
+        (await PutAsync(client, $"/api/v2/users/{user.Id}", new { email = $"{user.Username}@example.test", password = "new-password" })).AssertSuccess("User info updated");
+
+        var audit = Assert.Single(await _factory.AuditAsync("user.update"), a => a.UserId == user.Id);
+        Assert.Equal($"User {user.Id} '{user.Username}': email, password", audit.Detail);
+        Assert.DoesNotContain("new-password", audit.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Admin_404s_for_unknown_users()
+    {
+        var (_, client) = await SignInAsync(GroupLevels.CoAdmin);
+        using var disposeFirst = client;
+
+        (await PutAsync(client, "/api/v2/users/999999", new { email = "x@example.test" })).AssertError(HttpStatusCode.NotFound, "User was not found");
+        (await DeleteAsync(client, "/api/v2/users/999999")).AssertError(HttpStatusCode.NotFound, "id not found");
+    }
+
+    [Fact]
+    public async Task Delete_guards_and_removes_sessions()
+    {
+        var (coAdmin, coAdminClient) = await SignInAsync(GroupLevels.CoAdmin);
+        using var disposeFirst = coAdminClient;
+        var admin = await _factory.AddUserAsync(Unique("adm"), GroupLevels.Admin);
+        var (target, targetClient) = await SignInAsync(GroupLevels.User);
+        using var disposeSecond = targetClient;
+
+        (await DeleteAsync(coAdminClient, $"/api/v2/users/{coAdmin.Id}")).AssertError(HttpStatusCode.Conflict, "Cannot delete your own user");
+        (await DeleteAsync(coAdminClient, $"/api/v2/users/{admin.Id}")).AssertError(HttpStatusCode.Unauthorized, "Cannot delete admin unless you are admin");
+        (await DeleteAsync(coAdminClient, $"/api/v2/users/{target.Id}")).AssertSuccess(null, HttpStatusCode.NoContent);
+
+        Assert.False(await _factory.QueryAsync(db => db.Sessions.AnyAsync(s => s.UserId == target.Id)));
+        (await PutAsync(targetClient, $"/api/v2/users/{target.Id}", new { image = "x" })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+    }
+
+    [Fact]
+    public async Task Groups_crud_follows_the_contract()
+    {
+        var (_, client) = await SignInAsync(GroupLevels.CoAdmin);
+        using var disposeFirst = client;
+        var name = Unique("Family");
+
+        (await PostAsync(client, "/api/v2/groups", new { image = "i" })).AssertError(HttpStatusCode.UnprocessableEntity, "Group name was not supplied");
+        (await PostAsync(client, "/api/v2/groups", new { group = name })).AssertError(HttpStatusCode.UnprocessableEntity, "Group image was not supplied");
+        (await PostAsync(client, "/api/v2/groups", new { group = "admin", image = "i" })).AssertError(HttpStatusCode.Conflict, "Group name: admin is already taken");
+        var expectedId = await _factory.QueryAsync(db => db.Groups.Where(g => g.Id != 999).MaxAsync(g => g.Id)) + 1;
+        (await PostAsync(client, "/api/v2/groups", new { group = name, image = "i", group_id = 3, @default = true })).AssertSuccess("Group added");
+
+        var group = await GetAsync(client, $"/api/v2/groups/{expectedId}");
+        Assert.Equal(name, group.Data.GetProperty("group").GetString());
+        Assert.Equal(1, group.Data.GetProperty("default").GetInt32());
+        Assert.Single(await _factory.QueryAsync(db => db.Groups.Where(g => g.IsDefault).ToListAsync()));
+        Assert.Equal(JsonValueKind.Null, (await GetAsync(client, "/api/v2/groups/555")).Data.ValueKind);
+        Assert.True((await GetAsync(client, "/api/v2/groups?includeUsers")).Data.TryGetProperty("users", out _));
+
+        (await PutAsync(client, "/api/v2/groups/555", new { group = "x" })).AssertError(HttpStatusCode.NotFound, "No category info found");
+        (await PutAsync(client, $"/api/v2/groups/{expectedId}", new { group_id = 9 })).AssertError(HttpStatusCode.Conflict, "Cannot change group_id");
+        (await PutAsync(client, "/api/v2/groups/999", new { @default = 1 })).AssertError(HttpStatusCode.Conflict, "Setting Guest as default group is not allowed");
+        (await PutAsync(client, "/api/v2/groups/4", new { @default = 1 })).AssertSuccess("Group info updated");
+        (await PutAsync(client, "/api/v2/groups/2", new { group = "Family plus" })).AssertSuccess("Group info updated");
+
+        await _factory.AddUserAsync(Unique("member"), expectedId);
+        (await DeleteAsync(client, $"/api/v2/groups/{expectedId}")).AssertError(HttpStatusCode.Conflict, "Cannot delete group as group still has users assigned to it");
+        (await DeleteAsync(client, "/api/v2/groups/0")).AssertError(HttpStatusCode.Conflict, "Cannot delete group: Admin as it is not allowed");
+        (await DeleteAsync(client, "/api/v2/groups/2")).AssertError(HttpStatusCode.Conflict, "Cannot delete group: Family plus as it is not allowed");
+        (await DeleteAsync(client, "/api/v2/groups/555")).AssertError(HttpStatusCode.NotFound, "id not found");
+
+        await _factory.UpdateAsync(db => db.Users.Where(u => u.GroupId == expectedId).ExecuteDeleteAsync());
+        (await DeleteAsync(client, $"/api/v2/groups/{expectedId}")).AssertSuccess(null, HttpStatusCode.NoContent);
+    }
+
+    private Task<int> GroupOfAsync(int userId) => _factory.QueryAsync(db => db.Users.Where(u => u.Id == userId).Select(u => u.GroupId).SingleAsync());
+}
