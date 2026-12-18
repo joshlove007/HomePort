@@ -45,7 +45,8 @@ public sealed class CompatSessionTests : IClassFixture<SigninFixture>
         Assert.Equal("claims@example.test", claims.GetProperty("email").GetString());
         Assert.Equal("User", claims.GetProperty("group").GetString());
         Assert.Equal(GroupLevels.User, claims.GetProperty("groupID").GetInt32());
-        Assert.Equal(86400, claims.GetProperty("exp").GetInt64() - claims.GetProperty("iat").GetInt64());
+        // exp is the session's expiry, set a moment before the token was issued, so whole seconds can round down by one.
+        Assert.InRange(claims.GetProperty("exp").GetInt64() - claims.GetProperty("iat").GetInt64(), 86398, 86400);
         var sessionId = claims.GetProperty("sid").GetString();
         Assert.True(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.AnyAsync(x => x.Id == sessionId && x.UserId == user.Id, Cancel)));
     }
