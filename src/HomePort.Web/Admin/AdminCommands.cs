@@ -42,6 +42,13 @@ internal static class AdminCommands
     /// <summary>Runs <paramref name="command"/>, prints what happened and returns the exit code (0 done, 1 refused).</summary>
     public static async Task<int> RunAsync(Command command, IServiceProvider services, TextReader input, TextWriter output)
     {
+        // Whether a single sign-on link still gets someone in depends on the provider's discovery document, which only
+        // the web app has cached; read it the way sign-in does first (this is a separate process).
+        if (command.Name is "list-admins" or "unlink")
+        {
+            await LoadDiscoveryAsync(services);
+        }
+
         if (command.Name == "list-admins")
         {
             await ListAdminsAsync(services, output);
@@ -118,7 +125,7 @@ internal static class AdminCommands
             var usable = 0;
             foreach (var admin in admins)
             {
-                var canSignIn = !admin.Disabled && !admin.Locked && await SignInMethods.HasAnyAsync(db, settings, admin, [], CancellationToken.None);
+                var canSignIn = !admin.Disabled && !admin.Locked && await SignInMethods.HasAnyAsync(scope, admin, [], CancellationToken.None);
                 usable += canSignIn && admin.GroupId == GroupLevels.Admin ? 1 : 0;
                 var own = links.Where(l => l.UserId == admin.Id && l.Provider != HomePort.Import.OrganizrImport.ImportProvenanceProvider).Select(l => l.Provider).Order(StringComparer.Ordinal).ToList();
                 var flags = string.Concat(admin.Disabled ? ", disabled" : string.Empty, admin.Locked ? ", locked" : string.Empty);
@@ -195,6 +202,31 @@ internal static class AdminCommands
     }
 
     /// <summary>
+    /// Reads every usable provider's discovery document into the cache, as sign-in would, so <see cref="SignInMethods"/>
+    /// can tell which links work. A provider that can't be read just isn't counted.
+    /// </summary>
+    private static async Task LoadDiscoveryAsync(IServiceProvider services)
+    {
+        var config = await InScopeAsync(services, (scope, _) => OidcConfig.LoadAsync(scope.GetRequiredService<SettingsStore>(), CancellationToken.None));
+        foreach (var (preset, provider) in config.UsableProviders())
+        {
+            if (string.IsNullOrWhiteSpace(provider.ClientId) || preset.DiscoveryUrlFor(provider) is not { } discoveryUrl)
+            {
+                continue;
+            }
+
+            try
+            {
+                await services.GetRequiredService<OidcHttp>().GetDiscoveryAsync(discoveryUrl, fresh: false, CancellationToken.None);
+            }
+            catch (Exception exception) when (exception is OidcConfigurationException or HttpRequestException or JsonException or TaskCanceledException or NotSupportedException)
+            {
+                // Sign-in couldn't use this provider either; its links don't count.
+            }
+        }
+    }
+
+    /// <summary>
     /// Checks the provider and subject, then gets the issuer to store: <c>--issuer</c> as given, else the <c>issuer</c> of
     /// the provider's discovery document, fetched the way sign-in fetches it (HTTPS only, http just for this machine).
     /// Sign-in matches links on the tokens' <c>iss</c>, which the provider says equals that value exactly, so nothing is
@@ -207,9 +239,10 @@ internal static class AdminCommands
             return (null, $"There's no provider '{command.Provider}'. Use one of: {string.Join(", ", OidcPresets.All.Select(p => p.Id))}.");
         }
 
-        if (command.Subject!.Trim().Length is 0 or > 200)
+        // Stored exactly as given: sign-in matches the provider's sub (or Entra's oid) without trimming anything.
+        if (string.IsNullOrWhiteSpace(command.Subject) || command.Subject.Length > 200)
         {
-            return (null, "The subject must be 1 to 200 characters.");
+            return (null, "The subject must be 1 to 200 characters and not only spaces.");
         }
 
         if (command.Issuer is not null)
@@ -250,7 +283,7 @@ internal static class AdminCommands
     private static async Task<Outcome> LinkOidcAsync(IServiceProvider scope, HomePortDb db, User user, Command command, string issuer)
     {
         var preset = OidcPresets.Find(command.Provider)!;
-        var subject = command.Subject!.Trim();
+        var subject = command.Subject!;
         var config = await OidcConfig.LoadAsync(scope.GetRequiredService<SettingsStore>(), CancellationToken.None);
         var name = preset.NameFor(config.GetProvider(preset.Id));
 

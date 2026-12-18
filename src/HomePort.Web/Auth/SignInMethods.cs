@@ -1,26 +1,33 @@
 using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace HomePort.Web.Auth;
 
 /// <summary>
 /// Whether an account still has a way to sign in, by the rules sign-in itself applies, so nobody removes their own last
-/// one by accident. Counted: a single sign-on link to a provider people can use right now; a directory link in the
-/// configured directory under the account's own user name (Admins and Co-Admins only as directory accounts, auth-and-sso.md
-/// §9 item 11); a local password, unless the directory is the only thing checked (<c>external</c>).
+/// one by accident. Counted: a single sign-on link sign-in would accept right now (see <see cref="SsoLinkWorks"/>); a
+/// directory link in the configured directory under the account's own user name (Admins and Co-Admins only as directory
+/// accounts, auth-and-sso.md §9 item 11); a local password, unless the directory is the only thing checked (<c>external</c>).
 /// </summary>
 internal static class SignInMethods
 {
-    /// <summary>True when <paramref name="user"/> could still sign in without the links in <paramref name="withoutLinkIds"/>.</summary>
-    public static async Task<bool> HasAnyAsync(HomePortDb db, SettingsStore settings, User user, IReadOnlyCollection<int> withoutLinkIds, CancellationToken cancellationToken)
+    /// <summary>
+    /// True when <paramref name="user"/> could still sign in without the links in <paramref name="withoutLinkIds"/>. Uses
+    /// the database, settings and discovery cache of <paramref name="services"/> (one scope); never goes to the network.
+    /// </summary>
+    public static async Task<bool> HasAnyAsync(IServiceProvider services, User user, IReadOnlyCollection<int> withoutLinkIds, CancellationToken cancellationToken)
     {
+        var db = services.GetRequiredService<HomePortDb>();
+        var settings = services.GetRequiredService<SettingsStore>();
         var links = await db.ExternalLogins.AsNoTracking()
             .Where(l => l.UserId == user.Id && !withoutLinkIds.Contains(l.Id))
             .ToListAsync(cancellationToken);
 
         var oidc = await OidcConfig.LoadAsync(settings, cancellationToken);
-        if (links.Any(l => ExternalLoginKinds.IsSso(l.Provider) && oidc.IsUsable(l.Provider)))
+        var cache = services.GetService<IMemoryCache>();
+        if (links.Any(l => ExternalLoginKinds.IsSso(l.Provider) && SsoLinkWorks(oidc, cache, l)))
         {
             return true;
         }
@@ -33,5 +40,27 @@ internal static class SignInMethods
                            links.Any(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && l.Subject == subject);
         var viaPassword = !string.IsNullOrEmpty(user.PasswordHash) && ldap.Mode != LdapSettings.External;
         return viaDirectory || viaPassword;
+    }
+
+    /// <summary>
+    /// Whether sign-in would accept <paramref name="link"/> now: its provider is switched on, has the client id and
+    /// discovery URL the flow needs (<see cref="OidcFlow.StartAsync"/>), and the discovery document sign-in has cached
+    /// (what it checks the tokens' issuer against, and so what links are matched on) is complete and names the link's
+    /// issuer. Without a cached document the issuer isn't known, so the link doesn't count.
+    /// </summary>
+    private static bool SsoLinkWorks(OidcConfig oidc, IMemoryCache? cache, ExternalLogin link)
+    {
+        if (!oidc.IsUsable(link.Provider) || OidcPresets.Find(link.Provider) is not { } preset)
+        {
+            return false;
+        }
+
+        var provider = oidc.GetProvider(preset.Id);
+        return !string.IsNullOrWhiteSpace(provider.ClientId) &&
+               preset.DiscoveryUrlFor(provider) is { } discoveryUrl &&
+               cache is not null &&
+               OidcHttp.CachedDiscovery(cache, discoveryUrl) is { } discovery &&
+               discovery.MissingField() is null &&
+               discovery.Issuer == link.Issuer;
     }
 }

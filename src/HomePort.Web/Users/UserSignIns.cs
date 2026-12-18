@@ -87,8 +87,7 @@ internal static class UserSignIns
         var links = (await db.ExternalLogins.Where(l => l.UserId == userId).ToListAsync(cancellationToken))
             .Where(l => provider is null ? ExternalLoginKinds.IsSso(l.Provider) : l.Provider == provider)
             .ToList();
-        var settings = services.GetRequiredService<SettingsStore>();
-        var canStillSignIn = await SignInMethods.HasAnyAsync(db, settings, user, [.. links.Select(l => l.Id)], cancellationToken);
+        var canStillSignIn = await SignInMethods.HasAnyAsync(services, user, [.. links.Select(l => l.Id)], cancellationToken);
         if (links.Count > 0 && caller.Id == userId && !canStillSignIn)
         {
             return (null, new AdminError(StatusCodes.Status409Conflict, OidcAdminActions.LastSignInMethod));

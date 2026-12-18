@@ -82,6 +82,12 @@ public sealed class OidcAdminActionsTests : IDisposable
     public async Task Removing_your_own_last_way_to_sign_in_is_refused()
     {
         await _test.ConfigureAsync();
+        await using (var scope = _test.App.Services.CreateAsyncScope())
+        {
+            // Keycloak's discovery document as sign-in has it cached.
+            await scope.ServiceProvider.GetRequiredService<OidcHttp>().GetDiscoveryAsync(FakeIdp.DiscoveryUrl, fresh: false, Ct);
+        }
+
         var alice = await _test.AddUserAsync("alice", GroupLevels.User);
         var caller = await CallerAsync(alice);
         var (keycloak, synology) = await _test.WithDbAsync(async db =>
@@ -112,6 +118,43 @@ public sealed class OidcAdminActionsTests : IDisposable
             return link.Id;
         });
         Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin)), bobsLink, Ct));
+    }
+
+    [Theory]
+    [InlineData("works", true)]
+    [InlineData("stale issuer", false)]
+    [InlineData("no client id", false)]
+    [InlineData("no discovery url", false)]
+    [InlineData("discovery not read yet", false)]
+    public async Task Another_link_counts_only_while_sign_in_would_accept_it(string state, bool counts)
+    {
+        await _test.ConfigureAsync("keycloak");
+        await _test.ConfigureAsync("authentik", provider: p =>
+        {
+            p.ClientId = state == "no client id" ? string.Empty : p.ClientId;
+            p.DiscoveryUrl = state == "no discovery url" ? string.Empty : p.DiscoveryUrl;
+        });
+        if (state != "discovery not read yet")
+        {
+            // What a sign-in through the provider leaves behind; checking a link never fetches it.
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<OidcHttp>().GetDiscoveryAsync(FakeIdp.DiscoveryUrl, fresh: false, Ct);
+        }
+
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User);
+        var keycloak = await _test.WithDbAsync(async db =>
+        {
+            var link = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow };
+            // Linked while the provider had another issuer (it moved, or the settings point at another tenant now).
+            var other = new ExternalLogin { Provider = "authentik", Issuer = state == "stale issuer" ? "https://old-idp.test" : FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow };
+            db.ExternalLogins.AddRange(link, other);
+            await db.SaveChangesAsync(Ct);
+            return link.Id;
+        });
+
+        var refused = await OidcAdminActions.RemoveLinkAsync(_test.Scopes, await CallerAsync(alice), keycloak, Ct);
+
+        Assert.Equal(counts ? null : OidcAdminActions.LastSignInMethod, refused);
     }
 
     [Fact]

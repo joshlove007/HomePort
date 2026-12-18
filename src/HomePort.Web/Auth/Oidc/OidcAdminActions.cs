@@ -126,7 +126,7 @@ internal static class OidcAdminActions
             }
 
             if (link.UserId == caller.Id &&
-                !await SignInMethods.HasAnyAsync(db, services.GetRequiredService<SettingsStore>(), link.User!, [link.Id], cancellationToken))
+                !await SignInMethods.HasAnyAsync(services, link.User!, [link.Id], cancellationToken))
             {
                 return LastSignInMethod;
             }

@@ -73,6 +73,38 @@ public sealed class AdminCliOidcTests : IDisposable
     }
 
     [Fact]
+    public async Task Unlink_and_list_admins_count_a_link_sign_in_would_accept()
+    {
+        await _test.ConfigureAsync("keycloak");
+        await _test.ConfigureAsync("authentik");
+        var root = await _test.AddUserAsync("root", GroupLevels.Admin);
+        await _test.WithDbAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "k-root", UserId = root.Id, Linked = DateTime.UtcNow });
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "authentik", Issuer = FakeIdp.Issuer, Subject = "a-root", UserId = root.Id, Linked = DateTime.UtcNow });
+            return await db.SaveChangesAsync(Ct);
+        });
+
+        // Nothing has signed in yet, so the command reads the discovery documents itself.
+        Assert.Contains("can sign in yes", (await RunAsync("list-admins")).Output, StringComparison.Ordinal);
+        Assert.Equal(0, (await RunAsync("unlink", "root", "keycloak")).Code);
+        Assert.Equal(1, (await RunAsync("unlink", "root", "authentik")).Code);
+    }
+
+    [Fact]
+    public async Task The_subject_is_stored_exactly_as_given()
+    {
+        await _test.ConfigureAsync("keycloak");
+        var root = await _test.AddUserAsync("root", GroupLevels.Admin);
+
+        Assert.Equal(1, (await RunAsync("link-oidc", "root", "keycloak", "   ")).Code);
+        Assert.Equal(0, (await RunAsync("link-oidc", "root", "keycloak", " alice ")).Code);
+
+        var link = await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(Ct));
+        Assert.Equal((" alice ", root.Id), (link.Subject, link.UserId));
+    }
+
+    [Fact]
     public async Task Identities_linked_elsewhere_second_links_and_unknown_providers_are_refused()
     {
         await _test.ConfigureAsync("keycloak");

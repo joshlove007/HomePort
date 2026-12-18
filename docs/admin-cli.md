@@ -64,7 +64,9 @@ Admins (not Co-Admins) also get these buttons on *Admin > People > Users*:
 - **Remove single sign-on links**, for accounts that have any.
 
 Each one checks again on the server that you're still a signed-in Admin. Nobody can remove their own last way to sign
-in, here or on the single sign-on pages: set a password or link another sign-in first.
+in, here or on the single sign-on pages: set a password or link another sign-in first. A single sign-on link only
+counts as a way in while sign-in would accept it: its provider is switched on with a client id and discovery URL, and
+the provider's discovery document (as sign-in last read it) names the issuer the link was made with.
 
 ## Cutover: signing in as an imported admin
 
