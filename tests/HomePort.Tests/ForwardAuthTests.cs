@@ -408,6 +408,29 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
     }
 
     [Fact]
+    public async Task A_listed_name_of_the_longest_length_still_counts_with_a_trailing_dot()
+    {
+        // 253 characters, the longest a host name can be; with the trailing dot the request's entry is 254.
+        var name = $"long-{Guid.NewGuid():N}.{new string('a', 63)}.{new string('b', 63)}.{new string('c', 63)}.{new string('d', 10)}.example.test";
+        Assert.Equal(253, name.Length);
+        fixture.Lookups.Answers[name] = ClientIp;
+        (string, string)[] client = [("X-Forwarded-For", ClientIp)];
+        await SaveGateAsync(name);
+        try
+        {
+            using var denied = await SendAsync($"/api/v2/auth/999/deny/{name.ToUpperInvariant()}.", headers: client);
+
+            Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+            Assert.Equal("User is blacklisted", (await EnvelopeAsync(denied)).GetProperty("message").GetString());
+            Assert.True(ClientLists.IsHostName(name + "."));
+        }
+        finally
+        {
+            await SaveGateAsync();
+        }
+    }
+
+    [Fact]
     public async Task A_listed_name_whose_lookup_fails_denies_on_a_deny_list_and_never_allows()
     {
         var name = NewHostName("timeout");
