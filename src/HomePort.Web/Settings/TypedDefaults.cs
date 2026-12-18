@@ -1,7 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using HomePort.Integrations.HealthChecks;
+using HomePort.Integrations.Netdata;
 using HomePort.Integrations.QBittorrent;
 using HomePort.Integrations.UniFi;
+using HomePort.Integrations.UptimeKuma;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Homepage.Widgets.Speedtest;
@@ -53,6 +56,14 @@ internal static class TypedDefaults
         foreach (var preset in OidcPresets.All)
         {
             sections[OidcProviderSettings.SectionFor(preset.Id)] = Typed(new OidcProviderSettings());
+        }
+
+        sections[UptimeKumaSettings.Section] = Typed(new UptimeKumaSettings());
+        sections[HealthChecksSettings.Section] = Typed(new HealthChecksSettings());
+        sections[NetdataSettings.Section] = Typed(new NetdataSettings());
+        for (var slot = 1; slot <= NetdataChartSettings.Slots; slot++)
+        {
+            sections[NetdataChartSettings.SectionFor(slot)] = Typed(new NetdataChartSettings());
         }
 
         return sections;

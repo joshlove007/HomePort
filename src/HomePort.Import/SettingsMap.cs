@@ -173,6 +173,8 @@ public static partial class SettingsMap
         new("homepage.qbittorrent", "socksEnabled", "qBittorrentSocksEnabled", Flag, false),
         new("homepage.qbittorrent", "socksGroupId", "qBittorrentSocksAuth", Number, 999),
 
+        .. MonitorSettings(),
+
         new("bookmarks", "pluginEnabled", "BOOKMARK-enabled", Flag, false),
         new("bookmarks", "header", "homepageBookmarksHeader", Text, null),
         new("bookmarks", "headerToggle", "homepageBookmarksHeaderToggle", Flag, null),
@@ -212,6 +214,7 @@ public static partial class SettingsMap
         new("homepage.plex.machineId", "plexID"),
         new("homepage.unifi.password", "unifiPassword"),
         new("homepage.qbittorrent.password", "qBittorrentPassword"),
+        .. MonitorSecrets(),
         new("compat.organizrHash", "organizrHash"),
         new("compat.apiKey", "organizrAPI"),
     ];
@@ -224,5 +227,6 @@ public static partial class SettingsMap
         new("unifi", "homepageUnifiEnabled", "homepageUnifiAuth", new OrderKey("homepageOrderunifi", 19)),
         new("qbittorrent", "homepageqBittorrentEnabled", "homepageqBittorrentAuth", new OrderKey("homepageOrderqBittorrent", 4)),
         new("bookmarks", "homepageBookmarksEnabled", "homepageBookmarksAuth", new OrderKey("homepageOrderBookmarks", 40)),
+        .. MonitorWidgets(),
     ];
 }
