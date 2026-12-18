@@ -53,11 +53,12 @@ internal static partial class HomepageEndpoints
             return MissingHeader();
         }
 
+        var upstream = UpstreamReads.Watch(http);
         try
         {
             var data = await widget.Create().LoadAsync(context!) ?? new { };
             // A card whose regions load separately, or that skipped its read, says nothing about its app.
-            if (UpstreamReads.Happened(http))
+            if (upstream.Seen)
             {
                 http.RequestServices.GetService<WidgetHealth>()?.Succeeded(widget.Type);
             }
@@ -106,12 +107,13 @@ internal static partial class HomepageEndpoints
         {
             var http = context.HttpContext;
             var health = IsDataLoad(http.Request.Method, http.GetEndpoint()) ? http.RequestServices.GetService<WidgetHealth>() : null;
+            var upstream = health is null ? null : UpstreamReads.Watch(http);
             try
             {
                 var result = await next(context);
                 switch ((result as IStatusCodeHttpResult)?.StatusCode)
                 {
-                    case null or < 400 when UpstreamReads.Happened(http):
+                    case null or < 400 when upstream?.Seen == true:
                         health?.Succeeded(type);
                         break;
                     case >= 500:

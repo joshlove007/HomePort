@@ -137,6 +137,53 @@ public sealed class AdminOverviewTests : IDisposable
     }
 
     [Fact]
+    public async Task Parallel_answers_in_one_watched_load_set_its_flag_without_touching_the_request_items()
+    {
+        var http = new DefaultHttpContext();
+        var accessor = new HttpContextAccessor { HttpContext = http };
+        var flag = UpstreamReads.Watch(http);
+        var itemsBefore = http.Items.ToList();
+        using var client = new HttpClient(new UpstreamReads.Mark(accessor) { InnerHandler = new SlowAnswers() });
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 200).Select(i => client.GetAsync(new Uri($"http://app.example.test/{i}"), Ct)));
+
+        Assert.All(responses, response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
+        Assert.True(flag.Seen);
+        Assert.Equal(itemsBefore, http.Items.ToList());
+        foreach (var response in responses)
+        {
+            response.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Other_requests_are_left_alone()
+    {
+        var http = new DefaultHttpContext();
+        using var client = new HttpClient(new UpstreamReads.Mark(new HttpContextAccessor { HttpContext = http }) { InnerHandler = new SlowAnswers() });
+
+        using var response = await client.GetAsync(new Uri("http://idp.example.test/.well-known/openid-configuration"), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Empty(http.Items);
+    }
+
+    [Fact]
+    public async Task A_widget_that_fans_out_counts_one_good_load()
+    {
+        var admin = await _factory.AddUserAsync("overview-fan-out", GroupLevels.Admin);
+        await EnableFlakyAsync();
+        using var client = await _factory.SignedInClientAsync(admin);
+        FlakyWidget.Down = false;
+
+        (await CompatCalls.GetAsync(client, FlakyWidget.QueuePath)).AssertSuccess(null);
+
+        var loads = _factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId];
+        Assert.NotNull(loads.LastSuccess);
+        Assert.False(loads.Failing);
+    }
+
+    [Fact]
     public void The_latest_outcome_wins_even_in_the_same_instant()
     {
         var health = new WidgetHealth(new ManualClock(DateTimeOffset.UtcNow));
@@ -323,14 +370,31 @@ public sealed class AdminOverviewTests : IDisposable
             api.MapPost("/test/test-flaky", IResult () => throw new HttpRequestException("down")).WithWidgetErrors(TypeId);
         }
 
-        // Asks "the app" (the test's outbound handler) like a real widget, then fails while Down.
+        // Asks "the app" (the test's outbound handler) like a real widget, many calls at once as Plex and the media
+        // servers do, then fails while Down.
         private static async Task<IResult> ReadAsync(IHttpClientFactory clients)
         {
-            using var response = await clients.CreateClient(TypeId).GetAsync(new Uri("http://flaky.example.test/queue"));
+            var client = clients.CreateClient(TypeId);
+            var responses = await Task.WhenAll(Enumerable.Range(0, 20).Select(i => client.GetAsync(new Uri($"http://flaky.example.test/queue/{i}"))));
+            foreach (var response in responses)
+            {
+                response.Dispose();
+            }
+
             return Down ? throw new HttpRequestException("down") : HomePort.Web.Compat.OrganizrResponse.Success(new { queue = 0 });
         }
 
         public static HomepageWidgets Catalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(FlakyWidget)]);
+    }
+
+    /// <summary>Answers 200 after a short, varying wait, so answers to parallel requests arrive together.</summary>
+    private sealed class SlowAnswers : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Random.Shared.Next(0, 3), cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
     }
 
     /// <summary>Records and refuses every outbound request.</summary>
