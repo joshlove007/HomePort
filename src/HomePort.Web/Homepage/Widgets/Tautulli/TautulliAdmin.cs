@@ -139,7 +139,7 @@ internal static partial class TautulliAdmin
         }
     }
 
-    internal static bool KeepsKey(string? apiKey) => apiKey is null || apiKey == SecretStore.Masked;
+    internal static bool KeepsKey(string? apiKey) => SecretStore.KeepsStored(apiKey);
 
     /// <summary>Same normalized address and a certificate check at least as strict: where the stored key may go.</summary>
     internal static bool MayKeepKey(TautulliSettings saved, TautulliSettings next) =>

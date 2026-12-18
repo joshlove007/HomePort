@@ -30,7 +30,7 @@ internal static class UptimeKumaCompat
             return CompatFormKey.NotAuthorized(http.Request);
         }
 
-        var (settings, reading) = await UptimeKumaFeed.LoadSavedAsync(context!.Services, http.RequestAborted);
+        var (settings, reading) = await UptimeKumaFeed.LoadSavedAsync(context!);
         return reading.Outcome switch
         {
             UpstreamOutcome.Ok => OrganizrResponse.Success(UptimeKumaCard.Compat(reading, settings)),

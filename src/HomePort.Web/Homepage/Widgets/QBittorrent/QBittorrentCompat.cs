@@ -45,7 +45,7 @@ internal static partial class QBittorrentCompat
 
         try
         {
-            var (settings, queue) = await QBittorrentSource.LoadSavedAsync(context!.Services, http.RequestAborted);
+            var (settings, queue) = await QBittorrentSource.LoadSavedAsync(context!);
             return queue.Outcome switch
             {
                 QBittorrentOutcome.Ok => OrganizrResponse.Success(new Dictionary<string, object?>

@@ -504,6 +504,22 @@ public sealed class GateRulesTests
         Assert.Equal("lan", GateRules.ParseNetworks(["lan"]).Invalid);
     }
 
+    [Fact]
+    public void Lan_networks_written_in_ipv4_mapped_form_match_ipv4_clients_in_either_form()
+    {
+        var (lan, invalid) = GateRules.ParseNetworks(["::ffff:192.168.0.0/120", "::FFFF:10.0.0.5"]);
+
+        Assert.Null(invalid);
+        Assert.True(GateRules.IsLan(IPAddress.Parse("192.168.0.10"), lan, Trusted));
+        Assert.True(GateRules.IsLan(IPAddress.Parse("::ffff:192.168.0.10"), lan, Trusted));
+        Assert.True(GateRules.IsLan(IPAddress.Parse("10.0.0.5"), lan, Trusted));
+        Assert.True(GateRules.IsLan(IPAddress.Parse("::ffff:10.0.0.5"), lan, Trusted));
+        Assert.False(GateRules.IsLan(IPAddress.Parse("10.0.0.6"), lan, Trusted));
+        Assert.False(GateRules.IsLan(IPAddress.Parse("192.168.1.10"), lan, Trusted));
+        // All of IPv4 in mapped form is still everyone.
+        Assert.Equal("::ffff:0.0.0.0/96", GateRules.ParseNetworks(["::ffff:0.0.0.0/96"]).Invalid);
+    }
+
     [Theory]
     [InlineData("http://127.0.0.1/", true)]
     [InlineData("http://127.1.2.3/", true)]

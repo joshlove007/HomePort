@@ -197,7 +197,7 @@ internal static class DownloaderAdmin
         }
     }
 
-    internal static bool KeepsSecret(string? secret) => secret is null || secret == SecretStore.Masked;
+    internal static bool KeepsSecret(string? secret) => SecretStore.KeepsStored(secret);
 
     /// <summary>Same address and a certificate check at least as strict: where the stored credential may go.</summary>
     internal static bool MayKeepSecret(DownloaderSettings saved, DownloaderSettings next) =>

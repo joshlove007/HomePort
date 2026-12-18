@@ -27,6 +27,13 @@ internal static partial class HealthChecksFeed
             await services.GetRequiredService<SecretStore>().GetAsync(HealthChecksSettings.ApiKeySecret, cancellationToken)
         ), cancellationToken);
 
+    /// <summary>
+    /// The request's snapshot of the saved settings and API key(s) (<see cref="HomepageWidgetContext.SnapshotAsync"/>):
+    /// what the gate checked is what the card and the compat route load with.
+    /// </summary>
+    public static Task<(HealthChecksSettings Settings, string? ApiKeys)> ReadSavedAsync(HomepageWidgetContext context) =>
+        context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
+
     /// <summary>Organizr's not_empty check: the URL(s), then one API key per URL. Null when it's set up.</summary>
     public static string? MissingSetting(HealthChecksSettings settings, string? apiKeys) =>
         settings.Servers() is null ? "healthChecksURL"
@@ -43,9 +50,10 @@ internal static partial class HealthChecksFeed
     }
 
     /// <summary>The checks for the saved settings, from the shared cache or one fetch for everyone.</summary>
-    public static async Task<(HealthChecksSettings Settings, HealthChecksReading Reading)> LoadSavedAsync(IServiceProvider services, CancellationToken cancellationToken)
+    public static async Task<(HealthChecksSettings Settings, HealthChecksReading Reading)> LoadSavedAsync(HomepageWidgetContext context)
     {
-        var (settings, apiKeys) = await ReadSavedAsync(services, cancellationToken);
+        var (services, cancellationToken) = (context.Services, context.Aborted);
+        var (settings, apiKeys) = await ReadSavedAsync(context);
         // The gate checked these already; a change in between counts as not reachable.
         if (Instances(settings, apiKeys) is not { } instances)
         {

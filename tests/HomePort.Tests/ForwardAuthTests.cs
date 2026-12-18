@@ -1095,7 +1095,7 @@ public sealed class ForwardAuthSharedStampTests
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task A_revocation_another_process_publishes_applies_to_forward_auth_within_a_second()
+    public async Task A_revocation_another_process_publishes_applies_to_the_next_forward_auth_decision()
     {
         using var fixture = new ForwardAuthFixture();
         var factory = fixture.Factory;
@@ -1128,14 +1128,32 @@ public sealed class ForwardAuthSharedStampTests
         // move), then publish a new shared stamp.
         await factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
         await factory.UpdateAsync(db => AccessGeneration.WriteSharedAsync(db, DateTime.UtcNow, Cancel));
-        var withinASecond = await CheckAsync();
-        fixture.Clock.Advance(ForwardAuthCache.SharedGenerationLifetime);
-        var after = await CheckAsync();
+        // No clock moves: the very next decision sees it.
+        var next = await CheckAsync();
 
         Assert.Equal(generation, AccessGeneration.Current);
         Assert.Equal(HttpStatusCode.OK, warm);
-        Assert.Equal(HttpStatusCode.OK, withinASecond);
-        Assert.Equal(HttpStatusCode.Unauthorized, after);
+        Assert.Equal(HttpStatusCode.Unauthorized, next);
+    }
+
+    [Fact]
+    public async Task The_database_version_moves_only_when_another_connection_commits()
+    {
+        using var fixture = new ForwardAuthFixture();
+        var versions = fixture.Factory.Services.GetRequiredService<DatabaseVersion>();
+        long Read()
+        {
+            using var scope = fixture.Factory.Services.CreateScope();
+            return versions.Read(scope.ServiceProvider.GetRequiredService<HomePortDb>());
+        }
+
+        var first = Read();
+        var again = Read();
+        await fixture.Factory.UpdateAsync(db => AccessGeneration.WriteSharedAsync(db, DateTime.UtcNow, Cancel));
+        var afterWrite = Read();
+
+        Assert.Equal(first, again);
+        Assert.NotEqual(again, afterWrite);
     }
 }
 
@@ -1274,7 +1292,7 @@ public sealed class ForwardAuthUnitTests
     private static readonly ForwardAuthGeneration Seven = new(7, string.Empty);
 
     [Fact]
-    public async Task The_shared_stamp_is_read_at_most_every_second_and_a_new_one_drops_what_was_cached()
+    public async Task The_shared_stamp_is_read_again_only_after_the_database_changed_and_a_new_one_drops_what_was_cached()
     {
         var clock = new ManualClock(DateTimeOffset.UtcNow);
         var cache = new ForwardAuthCache(clock);
@@ -1287,17 +1305,76 @@ public sealed class ForwardAuthUnitTests
             return Task.FromResult<string?>(stamp);
         }
 
-        var before = await cache.GenerationAsync(ReadAsync);
+        var before = await cache.GenerationAsync(1, ReadAsync);
         cache.Add("a", identity, before, DateTimeOffset.MaxValue);
-        // The admin command revoked something and published a new stamp.
+        // Past the old once-a-second refresh: time alone never makes it read again.
+        clock.Advance(TimeSpan.FromSeconds(3));
+        var unchanged = await cache.GenerationAsync(1, ReadAsync);
+        // The admin command revoked something and published a new stamp, so the database version moved.
         stamp = "second";
-        var withinASecond = await cache.GenerationAsync(ReadAsync);
-        clock.Advance(ForwardAuthCache.SharedGenerationLifetime);
-        var after = await cache.GenerationAsync(ReadAsync);
+        var after = await cache.GenerationAsync(2, ReadAsync);
 
-        Assert.Equal("first", withinASecond.Shared);
+        Assert.Equal("first", unchanged.Shared);
         Assert.Equal("second", after.Shared);
         Assert.Equal(2, reads);
         Assert.False(cache.TryGet("a", after, out _));
+    }
+
+    [Fact]
+    public async Task A_burst_of_decisions_shares_one_read_of_the_shared_stamp_and_a_failed_read_isnt_kept()
+    {
+        var cache = new ForwardAuthCache(new ManualClock(DateTimeOffset.UtcNow));
+        var hold = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        Task<string?> ReadAsync()
+        {
+            Interlocked.Increment(ref reads);
+            return hold.Task;
+        }
+
+        var burst = Enumerable.Range(0, 50).Select(_ => cache.GenerationAsync(7, ReadAsync)).ToList();
+        hold.SetResult("stamp");
+        var generations = await Task.WhenAll(burst);
+
+        Assert.Equal(1, reads);
+        Assert.All(generations, generation => Assert.Equal("stamp", generation.Shared));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => cache.GenerationAsync(8, () => throw new InvalidOperationException("database busy")));
+        Assert.Equal("again", (await cache.GenerationAsync(8, () => Task.FromResult<string?>("again"))).Shared);
+    }
+
+    [Fact]
+    public async Task A_stamp_published_while_a_request_waited_for_the_lock_is_used_without_another_read()
+    {
+        var cache = new ForwardAuthCache(new ManualClock(DateTimeOffset.UtcNow));
+        await cache.GenerationAsync(7, () => Task.FromResult<string?>("stamp"));
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var sharedField = typeof(ForwardAuthCache).GetField("_shared", flags)!;
+        var gate = (Lock)typeof(ForwardAuthCache).GetField("_sharedLock", flags)!.GetValue(cache)!;
+        var published = sharedField.GetValue(cache);
+        var reads = 0;
+
+        // The request misses the fast path, then waits for the lock while another read publishes the stamp and finishes.
+        sharedField.SetValue(cache, null);
+        Task<ForwardAuthGeneration> waiting;
+        gate.Enter();
+        try
+        {
+            waiting = Task.Run(() => cache.GenerationAsync(7, () =>
+            {
+                Interlocked.Increment(ref reads);
+                return Task.FromResult<string?>("redundant");
+            }), TestContext.Current.CancellationToken);
+            // The lock is thread-bound, so wait here without awaiting.
+            Thread.Sleep(200);
+            sharedField.SetValue(cache, published);
+        }
+        finally
+        {
+            gate.Exit();
+        }
+
+        Assert.Equal("stamp", (await waiting).Shared);
+        Assert.Equal(0, reads);
     }
 }

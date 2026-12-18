@@ -18,6 +18,13 @@ internal static class AdGuardSource
             await services.GetRequiredService<SecretStore>().GetAsync(AdGuardSettings.PasswordSecret, cancellationToken)
         ), cancellationToken);
 
+    /// <summary>
+    /// The request's snapshot of the saved settings and password (<see cref="HomepageWidgetContext.SnapshotAsync"/>): what
+    /// the gate checked is what the card and the compat route ask AdGuard Home with.
+    /// </summary>
+    public static Task<(AdGuardSettings Settings, string? Password)> ReadSavedAsync(HomepageWidgetContext context) =>
+        context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
+
     /// <summary>Organizr's not_empty check for the item.</summary>
     public static string? MissingSetting(AdGuardSettings settings) => string.IsNullOrWhiteSpace(settings.Url) ? "adguardURL" : null;
 

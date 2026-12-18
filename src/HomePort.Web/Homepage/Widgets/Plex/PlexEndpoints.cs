@@ -24,36 +24,36 @@ internal static partial class PlexEndpoints
 
     public static void MapHomePort(IEndpointRouteBuilder app)
     {
-        app.MapGet(RecentPath, (HttpContext http, SettingsStore settings) => HomePortAsync(http, settings, PlexBlock.Recent))
+        app.MapGet(RecentPath, (Delegate)((HttpContext http) => HomePortAsync(http, PlexBlock.Recent)))
             .WithWidgetErrors(PlexWidget.Type).RequireHomepageHeader();
-        app.MapGet(PlaylistsPath, (HttpContext http, SettingsStore settings) => HomePortAsync(http, settings, PlexBlock.Playlists))
+        app.MapGet(PlaylistsPath, (Delegate)((HttpContext http) => HomePortAsync(http, PlexBlock.Playlists)))
             .WithWidgetErrors(PlexWidget.Type).RequireHomepageHeader();
     }
 
     public static void MapCompat(RouteGroupBuilder api)
     {
-        api.MapGet("/homepage/plex/streams", (HttpContext http, SettingsStore settings) => CompatListAsync(http, settings, PlexBlock.Streams)).WithWidgetErrors(PlexWidget.Type);
-        api.MapGet("/homepage/plex/recent", (HttpContext http, SettingsStore settings) => CompatListAsync(http, settings, PlexBlock.Recent)).WithWidgetErrors(PlexWidget.Type);
-        api.MapGet("/homepage/plex/playlists", CompatPlaylistsAsync).WithWidgetErrors(PlexWidget.Type);
-        api.MapPost("/homepage/plex/metadata", CompatMetadataAsync).WithWidgetErrors(PlexWidget.Type).RequireCompatFormKey();
+        api.MapGet("/homepage/plex/streams", (Delegate)((HttpContext http) => CompatListAsync(http, PlexBlock.Streams))).WithWidgetErrors(PlexWidget.Type);
+        api.MapGet("/homepage/plex/recent", (Delegate)((HttpContext http) => CompatListAsync(http, PlexBlock.Recent))).WithWidgetErrors(PlexWidget.Type);
+        api.MapGet("/homepage/plex/playlists", (Delegate)CompatPlaylistsAsync).WithWidgetErrors(PlexWidget.Type);
+        api.MapPost("/homepage/plex/metadata", (Delegate)CompatMetadataAsync).WithWidgetErrors(PlexWidget.Type).RequireCompatFormKey();
     }
 
     /// <summary>The card's data (<c>/homepage/data/plex</c>): now playing, when the caller may see it.</summary>
     public static async Task<object> CardAsync(HomepageWidgetContext context)
     {
-        var settings = await context.GetSettingsAsync<PlexSettings>();
-        if (!PlexAccess.Allows(settings, PlexBlock.Streams, context.CallerGroupId) || !CompatFormKey.IsSameOrigin(context.Http.Request))
+        var saved = await PlexSource.ReadSavedAsync(context);
+        if (!PlexAccess.Allows(saved.Settings, PlexBlock.Streams, context.CallerGroupId) || !CompatFormKey.IsSameOrigin(context.Http.Request))
         {
             return new { streams = false, items = Array.Empty<PlexItem>(), showNames = false };
         }
 
-        var source = await PlexSource.OpenAsync(context.Services, settings, context.Aborted);
+        var source = PlexSource.Open(context.Services, saved);
         var view = await source.ViewForAsync(context.Services, context.CallerGroupId, withNames: true, context.Aborted);
         return new { streams = true, items = await source.StreamsAsync(view, context.Aborted), showNames = view.ShowUser };
     }
 
     /// <summary>A block's data as JSON for the card, with the data route's statuses (401/403/409/422/502).</summary>
-    internal static async Task<IResult> HomePortAsync(HttpContext http, SettingsStore store, PlexBlock block)
+    internal static async Task<IResult> HomePortAsync(HttpContext http, PlexBlock block)
     {
         http.Response.Headers.CacheControl = "no-store";
         if (!CompatFormKey.IsSameOrigin(http.Request))
@@ -62,8 +62,7 @@ internal static partial class PlexEndpoints
         }
 
         var caller = CurrentUser.From(http);
-        var settings = await ReadSettingsAsync(store, http);
-        var (context, failure) = await HomepageGate.CheckAsync(http, Widget(http), caller.GroupId, [PlexAccess.Rule(settings, block)]);
+        var (context, failure) = await HomepageGate.CheckAsync(http, Widget(http), caller.GroupId, Rules(block));
         if (failure is not null)
         {
             return Error(failure.Status == StatusCodes.Status401Unauthorized && caller.IsSignedIn ? StatusCodes.Status403Forbidden : failure.Status, failure.Message);
@@ -71,7 +70,7 @@ internal static partial class PlexEndpoints
 
         try
         {
-            var source = await PlexSource.OpenAsync(http.RequestServices, settings, http.RequestAborted);
+            var source = PlexSource.Open(http.RequestServices, await PlexSource.ReadSavedAsync(context!));
             var view = source.ViewFor(context!.CallerGroupId, http.RequestServices.GetRequiredService<TimeProvider>());
             if (block == PlexBlock.Recent)
             {
@@ -99,10 +98,9 @@ internal static partial class PlexEndpoints
     /// <c>GET /api/v2/homepage/plex/streams</c> and <c>/recent</c>: <c>{"content": [PlexItem...], "plexID", "showNames",
     /// "group"}</c>. Plex answering non-2xx gives 401 with <c>data: []</c>; not reaching it, 422.
     /// </summary>
-    internal static async Task<IResult> CompatListAsync(HttpContext http, SettingsStore store, PlexBlock block)
+    internal static async Task<IResult> CompatListAsync(HttpContext http, PlexBlock block)
     {
-        var settings = await ReadSettingsAsync(store, http);
-        var (source, view, failure) = await OpenCompatAsync(http, settings, [PlexAccess.Rule(settings, block)], withNames: block == PlexBlock.Streams);
+        var (source, view, failure) = await OpenCompatAsync(http, Rules(block), withNames: block == PlexBlock.Streams);
         if (failure is not null)
         {
             return failure;
@@ -125,10 +123,9 @@ internal static partial class PlexEndpoints
     /// <c>GET /api/v2/homepage/plex/playlists</c>: <c>content</c> is an object keyed by each title without its non-word
     /// characters, holding <c>title</c> and the items under <c>"0"</c>, <c>"1"</c>... Any Plex failure is a 500.
     /// </summary>
-    internal static async Task<IResult> CompatPlaylistsAsync(HttpContext http, SettingsStore store)
+    internal static async Task<IResult> CompatPlaylistsAsync(HttpContext http)
     {
-        var settings = await ReadSettingsAsync(store, http);
-        var (source, view, failure) = await OpenCompatAsync(http, settings, [PlexAccess.Rule(settings, PlexBlock.Playlists)]);
+        var (source, view, failure) = await OpenCompatAsync(http, Rules(PlexBlock.Playlists));
         if (failure is not null)
         {
             return failure;
@@ -168,16 +165,15 @@ internal static partial class PlexEndpoints
     /// item gate, the caller must be allowed at least one block (else 401), and items from libraries excluded from now
     /// playing or recently added come back as an empty list, so the route can't list what the card hides.
     /// </summary>
-    internal static async Task<IResult> CompatMetadataAsync(HttpContext http, SettingsStore store)
+    internal static async Task<IResult> CompatMetadataAsync(HttpContext http)
     {
-        var settings = await ReadSettingsAsync(store, http);
-        var (source, view, failure) = await OpenCompatAsync(http, settings, []);
+        var (source, view, failure) = await OpenCompatAsync(http, Rules());
         if (failure is not null)
         {
             return failure;
         }
 
-        if (!PlexAccess.AllowsAny(settings, CompatCaller.From(http).GroupId))
+        if (!PlexAccess.AllowsAny(source!.Settings, CompatCaller.From(http).GroupId))
         {
             return OrganizrResponse.Error(HomepageGate.NotApprovedMessage, StatusCodes.Status401Unauthorized);
         }
@@ -204,9 +200,19 @@ internal static partial class PlexEndpoints
         }
     }
 
-    /// <summary>The cross-site check and the gate for a compat route, then the server to call.</summary>
+    /// <summary>
+    /// The gate rules of <paramref name="blocks"/>, from the request's snapshot (<see cref="PlexSource.ReadSavedAsync(HomepageWidgetContext)"/>),
+    /// so the blocks are checked against the same settings the route then loads with.
+    /// </summary>
+    private static Func<HomepageWidgetContext, Task<IReadOnlyList<HomepageGateRule>>> Rules(params PlexBlock[] blocks) => async context =>
+    {
+        var settings = (await PlexSource.ReadSavedAsync(context)).Settings;
+        return [.. blocks.Select(block => PlexAccess.Rule(settings, block))];
+    };
+
+    /// <summary>The cross-site check and the gate for a compat route, then the server to call (from the request's snapshot).</summary>
     private static async Task<(PlexSource? Source, PlexView? View, IResult? Failure)> OpenCompatAsync(
-        HttpContext http, PlexSettings settings, HomepageGateRule[] rules, bool withNames = false)
+        HttpContext http, Func<HomepageWidgetContext, Task<IReadOnlyList<HomepageGateRule>>> rules, bool withNames = false)
     {
         http.Response.Headers.CacheControl = "no-store";
         if (HttpMethods.IsGet(http.Request.Method) && !CompatFormKey.IsSameOrigin(http.Request))
@@ -222,7 +228,7 @@ internal static partial class PlexEndpoints
 
         try
         {
-            var source = await PlexSource.OpenAsync(http.RequestServices, settings, http.RequestAborted);
+            var source = PlexSource.Open(http.RequestServices, await PlexSource.ReadSavedAsync(context!));
             return (source, await source.ViewForAsync(http.RequestServices, context!.CallerGroupId, withNames, http.RequestAborted), null);
         }
         catch (HttpRequestException exception)
@@ -252,8 +258,6 @@ internal static partial class PlexEndpoints
     internal static bool IsUpstreamFailure(Exception exception, HttpContext http) =>
         exception is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested;
 
-    private static Task<PlexSettings> ReadSettingsAsync(SettingsStore store, HttpContext http) =>
-        store.GetAsync<PlexSettings>(PlexSettings.Section, http.RequestAborted);
 
     private static HomepageWidgetInfo Widget(HttpContext http) =>
         http.RequestServices.GetRequiredService<HomepageWidgets>().Find(PlexWidget.Type)!;
