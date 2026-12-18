@@ -64,7 +64,7 @@ public sealed class QBittorrentWidgetTests : IDisposable
 
     private static async Task<(HttpStatusCode Status, string Body)> GetAsync(HttpClient client, string path)
     {
-        using var response = await client.GetAsync(new Uri(path, UriKind.Relative), Cancel);
+        using var response = await client.GetHomepageDataAsync(new Uri(path, UriKind.Relative), Cancel);
         return (response.StatusCode, await response.Content.ReadAsStringAsync(Cancel));
     }
 

@@ -71,6 +71,14 @@ internal static partial class HomepageImages
         var request = new HomepageImageRequest(query["img"].ToString(), Snap(height), Snap(width), imageType);
         var path = CachePath(options, widget.Type, request);
         var now = time.GetUtcNow().UtcDateTime;
+        if (IsFromAnotherSite(http))
+        {
+            // <img> tags can't send a custom header, so this route can't require one like the data route. Instead a
+            // request another site's page triggers (with the visitor's cookie) only gets what's already cached: it
+            // never makes HomePort call the app, and can't force a refresh.
+            return await ReadCachedAsync(path, http.RequestAborted) is { } cachedOnly ? ImageResult(http, cachedOnly) : PlaceholderResult();
+        }
+
         // Organizr's clients add "$<random>" to the key to ask for a fresh copy.
         var forceRefresh = query["key"].ToString().Contains('$', StringComparison.Ordinal);
         if (!forceRefresh && IsFresh(path, now) && await ReadCachedAsync(path, http.RequestAborted) is { } cached)
@@ -84,7 +92,7 @@ internal static partial class HomepageImages
         {
             loaded = await widget.Create().LoadImageAsync(request, context!);
         }
-        catch (Exception exception) when ((exception is HttpRequestException or TaskCanceledException or IOException) && !http.RequestAborted.IsCancellationRequested)
+        catch (Exception exception) when (HomepageEndpoints.IsWidgetFailure(exception, http))
         {
             // The exception text can carry the upstream URL (and with it a token), so only its type is logged.
             LogUpstreamFailed(loggers.CreateLogger(typeof(HomepageImages)), widget.Type, exception.GetType().Name);
@@ -111,6 +119,13 @@ internal static partial class HomepageImages
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(identity)));
         return Path.Combine(CacheFolder(options), $"{source}-{hash}.jpg");
     }
+
+    /// <summary>
+    /// True when the browser says a page on another site (or a sibling subdomain) made the request. Browsers set
+    /// <c>Sec-Fetch-Site</c> themselves; requests without it (scripts, older browsers) are treated as first-party.
+    /// </summary>
+    internal static bool IsFromAnotherSite(HttpContext http) =>
+        http.Request.Headers["Sec-Fetch-Site"].ToString() is "cross-site" or "same-site";
 
     internal static string CacheFolder(HomePortOptions options) => Path.Combine(options.ResolvedDataPath, "cache", "images");
 
