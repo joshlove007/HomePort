@@ -1,105 +1,689 @@
-/* The account hub (Components/Portal/Account.razor) and the sessions page (AccountSessions.razor). */
-.hp-account-links {
-  list-style: none;
+/* The account area (Components/Portal/Account*.razor, framed by AccountShell.razor): a section menu beside one column
+   of cards, at most 720px wide; on narrow screens the menu becomes a row of tabs above the cards. Colours are app.css's
+   tokens; the status colours (--hp-ok, --hp-warn and their -bg) fall back to values that pass WCAG AA on their own. */
+.hp-account-page {
+  container-type: inline-size;
+  margin: 0 auto;
+  max-width: calc(720px + 216px + 32px);
+}
+
+.hp-account-layout {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 720px);
+  gap: 32px;
+  align-items: start;
+}
+
+/* --- Section menu ---------------------------------------------------------------------------------------------- */
+.hp-account-nav {
+  position: sticky;
+  top: 0;
+}
+
+.hp-account-nav-title {
+  margin: 8px 12px 8px;
+  color: var(--hp-muted);
+  font-size: .8125rem;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.hp-account-nav ul {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
   padding: 0;
-  margin: 1rem 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: .8rem;
+  list-style: none;
 }
 
-.hp-account-links li {
+.hp-account-nav a {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 0 16px 0 12px;
+  border-radius: 999px;
+  color: var(--hp-text);
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
 }
 
-.hp-account-links a {
+.hp-account-nav a svg {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  color: var(--hp-muted);
+}
+
+.hp-account-nav a:hover {
+  background: var(--hp-hover);
+}
+
+.hp-account-nav a[aria-current="page"] {
+  background: var(--hp-selected-bg);
+  color: var(--hp-selected-text);
   font-weight: 600;
 }
 
-.hp-account-wide {
-  max-width: 640px;
+.hp-account-nav a[aria-current="page"] svg {
+  color: currentColor;
 }
 
-.hp-sessions {
-  list-style: none;
-  padding: 0;
-  margin: 1rem 0;
+/* --- Page column ------------------------------------------------------------------------------------------------ */
+.hp-account-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
 }
 
-.hp-sessions li {
+.hp-account-heading h1,
+.hp-profile h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -.01em;
+}
+
+.hp-account-heading p {
+  margin: 4px 0 0;
+}
+
+.hp-account-card {
+  margin: 0;
+  padding: 20px;
+  border: 1px solid var(--hp-border);
+  border-radius: 12px;
+  background: var(--hp-surface);
+  line-height: 1.5;
+}
+
+.hp-account-card > * {
+  margin-block: 0;
+}
+
+.hp-account-card > * + * {
+  margin-top: 12px;
+}
+
+.hp-account-card h2 {
+  margin: 0;
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.hp-account-card-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: .6rem;
-  padding: .8rem 0;
-  border-top: 1px solid var(--hp-border);
+  gap: 8px 12px;
 }
 
-.hp-session-meta {
-  font-size: .9rem;
+.hp-account-small {
+  font-size: .8125rem;
 }
 
-.hp-session-badge {
-  display: inline-block;
-  margin-left: .4rem;
-  padding: .05rem .5rem;
-  border: 1px solid var(--hp-border);
-  border-radius: 999px;
-  font-size: .8rem;
+.hp-account-link {
+  color: var(--hp-selected-text);
   font-weight: 600;
 }
 
-.hp-button-quiet {
-  padding: .4rem .9rem;
+/* --- Pills and chips -------------------------------------------------------------------------------------------- */
+.hp-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--hp-hover);
+  color: var(--hp-muted);
+  font-size: .8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hp-pill-on {
+  background: var(--hp-ok-bg, #dcfce7);
+  color: var(--hp-ok, #166534);
+}
+
+.hp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px 0 8px;
+  border: 1px solid var(--hp-border);
+  border-radius: 999px;
+  font-size: .875rem;
+  font-weight: 500;
+}
+
+.hp-chip svg {
+  width: 18px;
+  height: 18px;
+  color: var(--hp-muted);
+}
+
+.hp-chip-group {
+  border-color: transparent;
+  background: var(--hp-selected-bg);
+  color: var(--hp-selected-text);
+}
+
+.hp-chip-group svg {
+  color: currentColor;
+}
+
+/* --- Profile ---------------------------------------------------------------------------------------------------- */
+.hp-profile {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.hp-profile-avatar,
+.hp-picture-preview {
+  position: relative;
+  flex-shrink: 0;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+.hp-profile-avatar img,
+.hp-picture-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hp-profile-letter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  background: var(--hp-gradient);
+  color: #fff;
+  font-size: 2.5rem;
+  font-weight: 700;
+}
+
+/* Hidden until the image is replaced by a chosen picture (js/dropzone.js unhides it). */
+.hp-picture-preview img:not([hidden]) + .hp-profile-letter {
+  display: none;
+}
+
+.hp-profile-change {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 0 6px;
+  background: rgba(15, 23, 42, .72);
+  color: #fff;
+  font-size: .75rem;
+  font-weight: 600;
+  opacity: 0;
+  transition: opacity 150ms cubic-bezier(.2, 0, 0, 1);
+}
+
+.hp-profile-change svg {
+  width: 16px;
+  height: 16px;
+}
+
+.hp-profile-avatar:hover .hp-profile-change,
+.hp-profile-avatar:focus-visible .hp-profile-change {
+  opacity: 1;
+}
+
+.hp-profile-text {
+  min-width: 0;
+}
+
+.hp-profile-text h1 {
+  overflow-wrap: anywhere;
+}
+
+.hp-profile-text p {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.hp-account-details {
+  display: grid;
+  margin: 12px 0 0;
+}
+
+.hp-account-details > div {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--hp-border);
+}
+
+.hp-account-details > div:first-child {
+  border-top: 0;
+}
+
+.hp-account-details dt {
+  color: var(--hp-muted);
+  font-size: .875rem;
+}
+
+.hp-account-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* --- Forms and buttons ------------------------------------------------------------------------------------------ */
+.hp-account-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 400px;
+}
+
+.hp-account-form label {
+  margin-top: 6px;
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.hp-account-form label:first-of-type {
+  margin-top: 0;
+}
+
+.hp-account-form input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]) {
+  height: 40px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--hp-border);
+  border-radius: 8px;
+  background: var(--hp-bg);
+  color: var(--hp-text);
+  font: inherit;
+}
+
+.hp-account-form input:not([type="file"]):hover {
+  border-color: var(--hp-muted);
+}
+
+.hp-account-form input:not([type="file"]):focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 0;
+  border-color: transparent;
+}
+
+.hp-account-form p {
+  margin: 0;
+}
+
+.hp-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.hp-account-form > .hp-account-actions:only-of-type {
+  margin-top: 0;
+}
+
+/* Outlined by default; one filled (gradient) action per card at most. */
+.hp-account-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  box-sizing: border-box;
   border: 1px solid var(--hp-border);
   border-radius: 8px;
   background: transparent;
   color: var(--hp-text);
   font: inherit;
+  font-weight: 600;
+  text-decoration: none;
   cursor: pointer;
 }
 
-.hp-button-quiet:hover {
-  background: var(--hp-bg);
+.hp-account-button:hover {
+  background: var(--hp-hover);
 }
 
-/* The navigation choice on the account hub. */
-.hp-account-navigation {
+.hp-account-primary {
+  border-color: transparent;
+  background: var(--hp-action-gradient);
+  color: #fff;
+}
+
+.hp-account-primary:hover {
+  background: var(--hp-action-gradient);
+  filter: brightness(.92);
+}
+
+.hp-account-quiet {
+  min-height: 36px;
+  padding: 0 12px;
+}
+
+.hp-account-page :is(a, button, summary, input):focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 2px;
+}
+
+/* --- Messages --------------------------------------------------------------------------------------------------- */
+.hp-account-note {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .75rem;
-  margin-top: 1.5rem;
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--hp-border);
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--hp-info-bg, #dbeafe);
+  color: var(--hp-info, #1e3a8a);
 }
 
-.hp-account-navigation fieldset {
-  flex-basis: 100%;
+.hp-account-note svg {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+}
+
+.hp-account-note-ok {
+  background: var(--hp-ok-bg, #dcfce7);
+  color: var(--hp-ok, #166534);
+}
+
+.hp-account-note-warn {
+  background: var(--hp-warn-bg, #fef3c7);
+  color: var(--hp-warn, #78350f);
+}
+
+.hp-account-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--hp-ok, #15803d);
+  font-weight: 600;
+}
+
+.hp-account-saved svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* --- Preferences ------------------------------------------------------------------------------------------------ */
+.hp-account-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  padding: 4px;
+  gap: 4px;
+  border: 1px solid var(--hp-border);
+  border-radius: 999px;
+}
+
+.hp-account-segmented button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 16px 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--hp-text);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.hp-account-segmented button svg {
+  width: 18px;
+  height: 18px;
+}
+
+.hp-account-segmented button:hover {
+  background: var(--hp-hover);
+}
+
+.hp-account-segmented button[aria-pressed="true"] {
+  background: var(--hp-selected-bg);
+  color: var(--hp-selected-text);
+  font-weight: 600;
+}
+
+.hp-account-choices {
   margin: 0;
   padding: 0;
   border: 0;
 }
 
-.hp-account-navigation legend {
+.hp-account-choices legend {
   padding: 0;
-  font-weight: 600;
 }
 
-.hp-account-navigation p {
-  margin: .25rem 0 .6rem;
-  font-size: .9rem;
+.hp-account-choices p {
+  margin: 4px 0 8px;
 }
 
-.hp-account-navigation label {
+.hp-account-choices label {
   display: flex;
   align-items: center;
-  gap: .5rem;
-  padding: .3rem 0;
+  gap: 10px;
+  min-height: 36px;
 }
 
-.hp-account-navigation input {
+.hp-account-choices input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
   accent-color: var(--hp-blue);
+}
+
+/* --- Two-factor ------------------------------------------------------------------------------------------------- */
+.hp-account-qr {
+  display: block;
+  width: 200px;
+  height: 200px;
+  padding: 8px;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.hp-account-key,
+.hp-account-codes {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  word-break: break-all;
+}
+
+.hp-account-codes {
+  columns: 2;
+  padding-left: 1.2rem;
+}
+
+/* --- Sessions --------------------------------------------------------------------------------------------------- */
+.hp-sessions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hp-session {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 16px 0;
+  border-top: 1px solid var(--hp-border);
+}
+
+.hp-sessions .hp-session:first-child {
+  border-top: 0;
+  padding-top: 4px;
+}
+
+.hp-session-icon {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--hp-hover);
+  color: var(--hp-muted);
+}
+
+.hp-session-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.hp-session-text p {
+  margin: 0;
+}
+
+.hp-session-device {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.hp-session-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  margin-top: 2px;
+  font-size: .875rem;
+}
+
+.hp-session-meta time,
+.hp-account-details time {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+
+.hp-session-more {
+  margin-top: 4px;
+  font-size: .875rem;
+}
+
+.hp-session-more summary {
+  width: fit-content;
+  color: var(--hp-selected-text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hp-session-more .hp-account-details {
+  margin-top: 4px;
+}
+
+.hp-session-more .hp-account-details > div {
+  grid-template-columns: 96px minmax(0, 1fr);
+  padding: 6px 0;
+}
+
+/* --- Profile picture -------------------------------------------------------------------------------------------- */
+.hp-picture {
+  display: flex;
+  align-items: flex-start;
+  gap: 24px;
+}
+
+.hp-picture-form {
+  flex: 1;
+  max-width: none;
+}
+
+/* --- Narrow: tabs across the top, cards full width --------------------------------------------------------------- */
+@container (max-width: 760px) {
+  .hp-account-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .hp-account-nav {
+    position: static;
+    margin: 0 -4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .hp-account-nav-title {
+    display: none;
+  }
+
+  .hp-account-nav ul {
+    flex-direction: row;
+    gap: 4px;
+    padding: 4px;
+    width: max-content;
+  }
+
+  .hp-account-nav a {
+    gap: 8px;
+    padding: 0 14px 0 10px;
+  }
+}
+
+@container (max-width: 520px) {
+  .hp-profile,
+  .hp-picture {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+  }
+
+  .hp-picture-form {
+    width: 100%;
+  }
+
+  .hp-account-card {
+    padding: 16px;
+  }
+
+  .hp-account-details > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .hp-account-form {
+    max-width: none;
+  }
+
+  /* Touch screens have no hover: keep "Change" on the avatar visible. */
+  .hp-profile-change {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hp-profile-change {
+    transition: none;
+  }
 }

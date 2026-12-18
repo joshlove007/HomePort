@@ -1,81 +1,113 @@
 @page "/account/sessions"
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
-@attribute [AccountLink("Sessions", "Where you're signed in, and signing out other devices", Order = 20)]
+@attribute [AccountLink("Sessions", "Where you're signed in, and signing out other devices", Order = 20, Icon = Icons.Material.Outlined.Devices)]
 @using HomePort.Web.Admin
+@using HomePort.Web.Components.Layout
 @using HomePort.Web.Users
 @inject HomePortDb Db
 @inject TimeProvider Time
 
 <PageTitle>Sessions · HomePort</PageTitle>
-<HeadContent>
-    <link rel="stylesheet" href="@Assets["signin.css"]" />
-    <link rel="stylesheet" href="@Assets["account.css"]" />
-</HeadContent>
 
-<section class="hp-card hp-narrow hp-account hp-account-wide">
-    <p><a href="/account">Your account</a></p>
-    <h1>Sessions</h1>
-    <p class="hp-muted">Where you're signed in now. Networks are shortened (the last part of the address is left out) and times are UTC.</p>
-
+<AccountShell Section="/account/sessions" Title="Sessions" Description="The devices and browsers signed in to your account.">
     @if (_message is not null)
     {
-        <p role="status">@_message</p>
+        <p class="hp-account-note hp-account-note-ok" role="status">@HomePortHeader.Svg(Icons.Material.Outlined.CheckCircle) <span>@_message</span></p>
     }
 
     @if (_error is not null)
     {
-        <p class="hp-signin-error" role="alert">@_error</p>
+        <p class="hp-account-note hp-account-note-warn" role="alert">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_error</span></p>
     }
 
-    @* One form, one button per session: the button's value names the session (an opaque handle, never its id). The
-       current session's button signs out through /signout instead, so the cookies and sign-out hooks are handled there. *@
-    <form method="post" @formname="session-revoke" @onsubmit="RevokeAsync" data-enhance="false">
-        <AntiforgeryToken />
-        <ul class="hp-sessions">
-            @foreach (var session in _sessions)
-            {
-                <li>
-                    <div>
-                        <strong>@session.Device</strong>
+    <section class="hp-account-card" aria-labelledby="sessions-heading">
+        <div class="hp-account-card-head">
+            <h2 id="sessions-heading">@(_sessions.Count == 1 ? "1 session" : $"{_sessions.Count} sessions")</h2>
+            @* Always offered: it also ends sessions that ran out but could come back with a later Organizr re-import. *@
+            <form method="post" @formname="session-others" @onsubmit="RevokeOthersAsync" data-enhance="false">
+                <AntiforgeryToken />
+                <button type="submit" class="hp-account-button">Sign out other sessions</button>
+            </form>
+        </div>
+
+        @* One form, one button per session: the button's value names the session (an opaque handle, never its id). The
+           current session's button signs out through /signout instead, so the cookies and sign-out hooks are handled there. *@
+        <form method="post" @formname="session-revoke" @onsubmit="RevokeAsync" data-enhance="false">
+            <AntiforgeryToken />
+            <ul class="hp-sessions">
+                @foreach (var session in _sessions)
+                {
+                    <li class="hp-session">
+                        <span class="hp-session-icon" aria-hidden="true">@HomePortHeader.Svg(KindIcon(session.Kind))</span>
+                        <div class="hp-session-text">
+                            <p class="hp-session-device">
+                                <strong>@session.Device</strong>
+                                @if (session.Current)
+                                {
+                                    <span class="hp-pill hp-pill-on">This device</span>
+                                }
+                                @if (session.Imported)
+                                {
+                                    <span class="hp-pill">Imported from Organizr</span>
+                                }
+                            </p>
+                            <p class="hp-muted hp-session-meta">
+                                @if (session.Current || Now - session.LastSeen < ActiveNow)
+                                {
+                                    <span>Active now</span>
+                                }
+                                else
+                                {
+                                    <span>Last active @AccountTime.Element(session.LastSeen, Now)</span>
+                                }
+                                <span aria-hidden="true">·</span>
+                                @* The approximate network is under Details; here only home or away. *@
+                                <span>@(session.Place == session.Network ? "Another network" : session.Place)</span>
+                            </p>
+                            <details class="hp-session-more">
+                                <summary>Details</summary>
+                                <dl class="hp-account-details">
+                                    <div>
+                                        <dt>Signed in</dt>
+                                        <dd>@AccountTime.Element(session.Created, Now)@(session.Method is { } method ? $" with {method}" : null)</dd>
+                                    </div>
+                                    @if (session.Place == session.Network)
+                                    {
+                                        <div>
+                                            <dt>Network</dt>
+                                            <dd>@session.Network <span class="hp-muted">(approximate: the last part of the address is left out)</span></dd>
+                                        </div>
+                                    }
+                                    <div>
+                                        <dt>Ends</dt>
+                                        <dd>@AccountTime.Element(session.Expires, Now, session.Expires.ToString("d MMM yyyy, HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture))</dd>
+                                    </div>
+                                </dl>
+                            </details>
+                        </div>
                         @if (session.Current)
                         {
-                            <span class="hp-session-badge">This device</span>
+                            <button type="submit" formaction="@SignOutEndpoints.SignOutPath" class="hp-account-button hp-account-quiet" aria-label="Sign out on this device">Sign out</button>
                         }
-                        @if (session.Imported)
+                        else
                         {
-                            <span class="hp-session-badge">Imported from Organizr</span>
+                            <button type="submit" name="Revoke" value="@session.Handle" class="hp-account-button hp-account-quiet" aria-label="@($"Sign out {session.Device}")">Sign out</button>
                         }
-                        <div class="hp-muted hp-session-meta">
-                            Network @session.Network
-                            · Signed in @When(session.Created)@(session.Method is { } method ? $" with {method}" : null)
-                            · Last seen @When(session.LastSeen)
-                        </div>
-                    </div>
-                    @if (session.Current)
-                    {
-                        <button type="submit" formaction="@SignOutEndpoints.SignOutPath" class="hp-button-quiet">Sign out</button>
-                    }
-                    else
-                    {
-                        <button type="submit" name="Revoke" value="@session.Handle" class="hp-button-quiet">Sign out this session</button>
-                    }
-                </li>
-            }
-        </ul>
-    </form>
+                    </li>
+                }
+            </ul>
+        </form>
 
-    @if (_sessions.Count >= SessionConsole.MaxListed)
-    {
-        <p class="hp-muted">Showing your @SessionConsole.MaxListed most recently used sessions. Signing out all other sessions ends the rest too.</p>
-    }
-
-    <form method="post" @formname="session-others" @onsubmit="RevokeOthersAsync" data-enhance="false">
-        <AntiforgeryToken />
-        <button type="submit" class="hp-button">Sign out all other sessions</button>
-    </form>
-</section>
+        @if (_sessions.Count >= SessionConsole.MaxListed)
+        {
+            <p class="hp-muted hp-account-small">Showing your @SessionConsole.MaxListed most recently used sessions. Signing out other sessions ends the rest too.</p>
+        }
+    </section>
+</AccountShell>
 
 @code {
+    private static readonly TimeSpan ActiveNow = TimeSpan.FromMinutes(5);
+
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
 
@@ -94,8 +126,11 @@
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
+    // This device first, then the most recently used.
     private async Task LoadAsync() =>
-        _sessions = Caller.Id is { } id ? await SessionConsole.ListAsync(Db, id, Caller.SessionId, Now, Aborted) : [];
+        _sessions = Caller.Id is { } id
+            ? [.. (await SessionConsole.ListAsync(Db, id, Caller.SessionId, Now, Aborted)).OrderByDescending(s => s.Current)]
+            : [];
 
     private async Task RevokeAsync()
     {
@@ -129,5 +164,11 @@
         _message = error is null ? success : null;
     }
 
-    private static string When(DateTime time) => time.ToString("yyyy-MM-dd HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture);
+    private static string KindIcon(string kind) => kind switch
+    {
+        "phone" => Icons.Material.Outlined.Smartphone,
+        "tablet" => Icons.Material.Outlined.TabletMac,
+        "computer" => Icons.Material.Outlined.Computer,
+        _ => Icons.Material.Outlined.Devices,
+    };
 }
