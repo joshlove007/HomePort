@@ -1,0 +1,29 @@
+@* Warns admins about single sign-on credentials that expire within 30 days (docs/spec/auth-and-sso.md §6.3). *@
+@inject SettingsStore Settings
+@inject EntraCertificate Certificates
+@inject TimeProvider Time
+
+@foreach (var warning in _due)
+{
+    <MudAlert Severity="@(warning.DaysLeft < 0 ? Severity.Error : Severity.Warning)" Class="mb-4">
+        @if (warning.DaysLeft < 0)
+        {
+            <text>The @warning.What for @warning.Name expired on @warning.Expires.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture). Sign-in with @warning.Name fails until it is replaced.</text>
+        }
+        else
+        {
+            <text>The @warning.What for @warning.Name expires on @warning.Expires.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) (in @warning.DaysLeft days).</text>
+        }
+        <MudLink Href="@($"/admin/oidc/{warning.ProviderId}")">Renew it</MudLink>
+    </MudAlert>
+}
+
+@code {
+    private IReadOnlyList<OidcExpiryWarning> _due = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var settings = await OidcConfig.LoadAsync(Settings, CancellationToken.None);
+        _due = OidcExpiry.Due(settings, Certificates.Current, Time.GetUtcNow().UtcDateTime);
+    }
+}
