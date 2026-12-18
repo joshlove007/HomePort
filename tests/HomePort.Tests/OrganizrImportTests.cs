@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Import;
+using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -284,6 +285,7 @@ public sealed class OrganizrImportTests
             db.Users.Add(new User { Id = 1, Username = "local-admin", GroupId = GroupLevels.User, Created = DateTime.UtcNow, Disabled = true, LastLogin = DateTime.UtcNow });
             db.Sessions.Add(new Session { Id = "old-session", UserId = 1, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
             db.ExternalLogins.Add(new ExternalLogin { Provider = "entra", Issuer = "https://issuer.example.test", Subject = "old-person", UserId = 1, Linked = DateTime.UtcNow });
+            db.SpeedtestResults.Add(new SpeedtestResult { UserId = 1, Username = "local-admin", Time = DateTime.UtcNow, DownloadMbps = 1 });
             await db.SaveChangesAsync(Cancel);
         });
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -306,13 +308,51 @@ public sealed class OrganizrImportTests
             Assert.Empty(await db.Sessions.Where(s => s.UserId == 1).ToListAsync(Cancel));
             Assert.Empty(await db.ExternalLogins.Where(l => l.Provider == "entra").ToListAsync(Cancel));
             Assert.Empty(await db.Secrets.Where(s => s.Name.StartsWith("users.1.")).ToListAsync(Cancel));
+            // The old owner's speed test results stay, detached from the account.
+            Assert.Null((await db.SpeedtestResults.SingleAsync(r => r.Username == "local-admin", Cancel)).UserId);
+            db.SpeedtestResults.Add(new SpeedtestResult { UserId = 1, Username = "admin", Time = DateTime.UtcNow, DownloadMbps = 2 });
+            await db.SaveChangesAsync(Cancel);
         });
         Assert.Contains(report.Warnings, w => w.Message.StartsWith("HomePort account 'local-admin' (id 1) is replaced by Organizr's user 'admin'; its 1 session(s), 1 SSO link(s) and 1 stored secret(s) were removed", StringComparison.Ordinal));
 
-        // The same import again is the same people: nothing to revoke.
+        // The same import again is the same people: nothing to revoke, and their speed test results stay theirs.
         var again = await RunAsync(factory, organizr, apply: true);
         Assert.DoesNotContain(again.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
-        await factory.UpdateAsync(async db => Assert.True((await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled));
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.True((await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled);
+            Assert.Equal(1, (await db.SpeedtestResults.SingleAsync(r => r.Username == "admin", Cancel)).UserId);
+        });
+    }
+
+    [Fact]
+    public async Task An_imported_account_doesnt_inherit_speed_test_results_of_a_deleted_one()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            var old = new User { Id = 2, Username = "old-alice", GroupId = GroupLevels.User, Created = DateTime.UtcNow };
+            db.Users.Add(old);
+            db.SpeedtestResults.Add(new SpeedtestResult { UserId = 2, Username = "old-alice", Time = DateTime.UtcNow, DownloadMbps = 1 });
+            await db.SaveChangesAsync(Cancel);
+
+            await UserRules.DeleteAsync(db, old, Cancel);
+
+            Assert.Null((await db.SpeedtestResults.AsNoTracking().SingleAsync(r => r.Username == "old-alice", Cancel)).UserId);
+            // What a deletion from before HomePort detached results left behind.
+            db.SpeedtestResults.Add(new SpeedtestResult { UserId = 2, Username = "older-alice", Time = DateTime.UtcNow, DownloadMbps = 2 });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.Equal("alice", (await db.Users.SingleAsync(u => u.Id == 2, Cancel)).Username);
+            Assert.False(await db.SpeedtestResults.AnyAsync(r => r.UserId == 2, Cancel));
+            Assert.Equal(2, await db.SpeedtestResults.CountAsync(Cancel));
+        });
     }
 
     [Fact]
@@ -905,6 +945,47 @@ public sealed class OrganizrImportTests
         });
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Re_importing_recognises_a_renamed_account_by_its_provenance(bool renamedInHomePort)
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await factory.UpdateAsync(async db =>
+        {
+            var carol = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
+            carol.Disabled = true;
+            if (renamedInHomePort)
+            {
+                carol.Username = "caroline";
+            }
+
+            db.Sessions.Add(new Session { Id = "carol-session", UserId = 3, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
+            await db.SaveChangesAsync(Cancel);
+        });
+        if (!renamedInHomePort)
+        {
+            organizr.Execute("UPDATE users SET username = 'caroline' WHERE id = 3");
+        }
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Warnings, w => w.Message.StartsWith("Skipped user", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db =>
+        {
+            var carol = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
+            Assert.Equal(renamedInHomePort ? "carol" : "caroline", carol.Username);
+            Assert.True(carol.Disabled);
+            Assert.True(await db.Sessions.AnyAsync(s => s.Id == "carol-session" && !s.Revoked, Cancel));
+            // One directory link, under the name Organizr has now.
+            var link = await db.ExternalLogins.SingleAsync(l => l.UserId == 3 && l.Provider == DirectoryIdentity.Provider, Cancel);
+            Assert.Equal(carol.Username, link.Subject);
+        });
+    }
+
     [Fact]
     public async Task Re_importing_keeps_one_directory_link_per_user_and_leaves_names_someone_else_holds()
     {
@@ -965,6 +1046,21 @@ public sealed class OrganizrImportTests
         Assert.Contains(report.Warnings, w => w.Message.StartsWith("1 session(s) carried over by an earlier import were ended", StringComparison.Ordinal));
         await factory.UpdateAsync(async db => Assert.Equal(["native-session"], await db.Sessions.Select(s => s.Id).ToListAsync(Cancel)));
         Assert.StartsWith(OrganizrImport.ImportedSessionPrefix, OrganizrImport.ImportedSessionId(OrganizrFixture.ImportedToken), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_revoked_imported_session_stays_revoked_through_later_imports()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        var id = OrganizrImport.ImportedSessionId(OrganizrFixture.ImportedToken);
+        await RunAsync(factory, organizr, apply: true, new ImportOptions { IncludeSessions = true });
+        await factory.UpdateAsync(db => db.Sessions.Where(s => s.Id == id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
+
+        await RunAsync(factory, organizr, apply: true);
+        await RunAsync(factory, organizr, apply: true, new ImportOptions { IncludeSessions = true });
+
+        await factory.UpdateAsync(async db => Assert.True((await db.Sessions.SingleAsync(s => s.Id == id, Cancel)).Revoked));
     }
 
     [Fact]

@@ -173,6 +173,8 @@ public sealed partial class OrganizrImport
                 db.Users.Add(user);
                 users[userId] = user;
                 count.Created++;
+                // Results left by an account deleted before HomePort detached them on delete aren't this person's.
+                await db.SpeedtestResults.Where(r => r.UserId == userId).ExecuteUpdateAsync(s => s.SetProperty(r => r.UserId, (int?)null), cancellationToken);
             }
             else
             {
@@ -300,6 +302,8 @@ public sealed partial class OrganizrImport
         var sessions = await db.Sessions.Where(s => s.UserId == id).ExecuteDeleteAsync(cancellationToken);
         var links = await db.ExternalLogins.Where(l => l.UserId == id).ExecuteDeleteAsync(cancellationToken);
         var secretCount = await db.Secrets.Where(s => s.Name.StartsWith(secretPrefix)).ExecuteDeleteAsync(cancellationToken);
+        // Speed test history stays (admins see it) but no longer belongs to the account's new owner.
+        await db.SpeedtestResults.Where(r => r.UserId == id).ExecuteUpdateAsync(s => s.SetProperty(r => r.UserId, (int?)null), cancellationToken);
         run.Report.Warn($"HomePort account '{oldName}' (id {id}) is replaced by Organizr's user '{newName}'; its {sessions} session(s), {links} SSO link(s) and {secretCount} stored secret(s) were removed.");
     }
 
@@ -383,12 +387,14 @@ public sealed partial class OrganizrImport
 
     /// <summary>
     /// Sessions an earlier import carried over for the users of this run that this run doesn't carry over (gone,
-    /// expired or no longer opted into in Organizr's data) are removed. HomePort's own sessions are never touched.
+    /// expired or no longer opted into in Organizr's data) are removed. HomePort's own sessions are never touched, and
+    /// neither are revoked imported ones: their row is what keeps the token signed out if a later import carries it over
+    /// again (an import never un-revokes a session).
     /// </summary>
     private async Task RemoveStaleImportedSessionsAsync(Run run, HashSet<string> carried, CancellationToken cancellationToken)
     {
         var stale = (await db.Sessions
-                .Where(s => s.Id.StartsWith(ImportedSessionPrefix) && run.ImportedUserIds.Contains(s.UserId))
+                .Where(s => s.Id.StartsWith(ImportedSessionPrefix) && !s.Revoked && run.ImportedUserIds.Contains(s.UserId))
                 .Select(s => s.Id)
                 .ToListAsync(cancellationToken))
             .Where(id => !carried.Contains(id))

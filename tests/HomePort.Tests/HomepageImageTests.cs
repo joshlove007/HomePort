@@ -76,6 +76,18 @@ public sealed class HomepageImageTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, direct.StatusCode);
     }
 
+    [Fact]
+    public async Task The_image_proxy_keeps_its_own_cache_header_under_the_compat_no_store_default()
+    {
+        await SetUpAsync(groupId: GroupLevels.Guest);
+        using var guest = _factory.AnonymousClient();
+
+        using var response = await guest.GetAsync(ImageUri("own-header"), Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl is { Private: true, NoCache: true, NoStore: false }, response.Headers.CacheControl?.ToString());
+    }
+
     [Theory]
     [InlineData("source=nope&img=a&height=10&width=10")]
     [InlineData("source=test-art&img=a&height=10")]
@@ -109,6 +121,38 @@ public sealed class HomepageImageTests : IDisposable
         Assert.Equal((byte[])[.. TestArtWidget.Jpeg, 100], await GetImageAsync(guest, new Uri("/api/v2/homepage/image?source=test-art&img=typed&height=10&width=10&type=backdrop", UriKind.Relative)));
         Assert.Equal("Backdrop", HomepageImages.KnownImageType("backdrop"));
         Assert.Null(HomepageImages.KnownImageType("../Primary"));
+    }
+
+    [Theory]
+    [InlineData("cross-site")]
+    [InlineData("same-site")]
+    public async Task Another_sites_pages_only_get_cached_images(string fetchSite)
+    {
+        await SetUpAsync(groupId: GroupLevels.Guest);
+        using var guest = _factory.AnonymousClient();
+        var img = $"from-{fetchSite}";
+
+        Assert.Equal(HomepageImages.Placeholder, await GetFromAnotherSiteAsync(guest, ImageUri(img), fetchSite));
+        Assert.False(TestArtWidget.Calls.ContainsKey(img));
+
+        var cached = await GetImageAsync(guest, ImageUri(img));
+        Assert.Equal(1, TestArtWidget.Calls[img]);
+
+        Assert.Equal(cached, await GetFromAnotherSiteAsync(guest, ImageUri(img, key: "k$force"), fetchSite));
+        Assert.Equal(1, TestArtWidget.Calls[img]);
+
+        // The page's own requests still refresh.
+        await GetImageAsync(guest, ImageUri(img, key: "k$force"));
+        Assert.Equal(2, TestArtWidget.Calls[img]);
+    }
+
+    private static async Task<byte[]> GetFromAnotherSiteAsync(HttpClient client, Uri uri, string fetchSite)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.Add("Sec-Fetch-Site", fetchSite);
+        using var response = await client.SendAsync(request, Cancel);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadAsByteArrayAsync(Cancel);
     }
 
     [Theory]

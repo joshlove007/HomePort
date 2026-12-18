@@ -1,0 +1,497 @@
+@page "/admin/plugins/bookmarks"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Bookmarks", Icon = Icons.Material.Filled.Bookmarks, Group = "Plugins", Order = 70)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Bookmarks · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Bookmarks</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    Links grouped in categories, shown on a Bookmarks tab and as a homepage widget. Someone sees a bookmark when it's
+    enabled and their group is allowed. Drag a row by its handle to change the order or move it to another category.
+</MudText>
+
+@if (_loadFailed)
+{
+    <MudAlert Severity="Severity.Error">The bookmarks couldn't be loaded. Reload the page to try again.</MudAlert>
+    return;
+}
+
+@if (_bookmarks is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    return;
+}
+
+<MudPaper Outlined="true" Class="pa-4 mb-6">
+    <MudStack Spacing="2">
+        <MudSwitch T="bool" @bind-Value="_pluginEnabled" Label="Bookmarks are on" Color="Color.Primary" />
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Wrap="Wrap.Wrap">
+            <MudTextField T="string" @bind-Value="_header" Label="Widget title" Placeholder="@BookmarksSettings.DefaultHeader" MaxLength="BookmarkRules.HeaderLimit"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 20rem" />
+            <MudSwitch T="bool" @bind-Value="_showTitle" Label="Show the title on the widget" Color="Color.Primary" />
+        </MudStack>
+        <div>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveSettingsAsync">Save</MudButton>
+        </div>
+        @if (_tabs.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true">
+                There's no Bookmarks tab yet.
+                <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" OnClick="CreateTabAsync">Create the Bookmarks tab</MudButton>
+            </MudAlert>
+        }
+        else
+        {
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                Shown on the @(_tabs.Count == 1 ? "tab" : "tabs") @string.Join(", ", _tabs.Select(t => t.Name)) (edit who sees @(_tabs.Count == 1 ? "it" : "them") under
+                <MudLink Href="/admin/tabs">Tabs</MudLink>) and on the homepage when the widget is on (<MudLink Href="/admin/homepage">Homepage widgets</MudLink>).
+            </MudText>
+        }
+    </MudStack>
+</MudPaper>
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+    <MudText Typo="Typo.h6" HtmlTag="h2">Categories</MudText>
+    <MudSpacer />
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="() => OpenCategoryAsync(null)">Add category</MudButton>
+</MudStack>
+@if (_categories.Count == 0)
+{
+    <MudAlert Severity="Severity.Info" Class="mb-6">No categories yet. Add one: bookmarks are only shown inside a category.</MudAlert>
+}
+else
+{
+    <MudDropContainer T="BookmarkCategory" @ref="_categoryContainer" Items="_categories" ItemsSelector="@((_, _) => true)" ItemDropped="OnCategoryDroppedAsync" Class="d-flex flex-column mb-6">
+        <ChildContent>
+            <MudDropZone T="BookmarkCategory" Identifier="categories" AllowReorder="true" Class="d-flex flex-column gap-2" />
+        </ChildContent>
+        <ItemRenderer>
+            <MudPaper Outlined="true" Class="d-flex align-center gap-3 pa-2" aria-label="@context.Name">
+                <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" />
+                <MudText Typo="Typo.subtitle2" Class="flex-grow-1">
+                    @context.Name
+                    @if (context.IsDefault)
+                    {
+                        <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined" Class="ml-2">Default</MudChip>
+                    }
+                </MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">@Count(context) bookmark(s)</MudText>
+                @if (!context.IsDefault)
+                {
+                    <MudTooltip Text="Make default for new bookmarks">
+                        <MudIconButton Icon="@Icons.Material.Outlined.StarOutline" aria-label="@($"Make {context.Name} the default")" OnClick="() => SaveCategoryAsync(context.Id, context.Name, true)" />
+                    </MudTooltip>
+                }
+                <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Name}")" OnClick="() => OpenCategoryAsync(context)" />
+                <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Name}")" OnClick="() => DeleteCategoryAsync(context)" />
+            </MudPaper>
+        </ItemRenderer>
+    </MudDropContainer>
+}
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+    <MudText Typo="Typo.h6" HtmlTag="h2">Bookmarks</MudText>
+    <MudSpacer />
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddBookmarkAsync">Add bookmark</MudButton>
+</MudStack>
+@if (_bookmarks.Count == 0)
+{
+    <MudAlert Severity="Severity.Info">No bookmarks yet.</MudAlert>
+}
+else
+{
+    <MudDropContainer T="Bookmark" @ref="_bookmarkContainer" Items="_bookmarks" ItemsSelector="@((bookmark, zone) => ZoneOf(bookmark) == zone)"
+                      ItemDropped="OnBookmarkDroppedAsync" Class="d-flex flex-column gap-4">
+        <ChildContent>
+            @foreach (var category in _categories)
+            {
+                <div>
+                    <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mb-1">@category.Name</MudText>
+                    <MudDropZone T="Bookmark" Identifier="@Zone(category.CategoryId)" AllowReorder="true" Class="d-flex flex-column gap-2 pa-1"
+                                 Style="min-height: 3rem; border: 1px dashed var(--mud-palette-lines-default); border-radius: 8px" />
+                </div>
+            }
+            @if (_bookmarks.Any(b => ZoneOf(b) == OrphanZone))
+            {
+                <div>
+                    <MudText Typo="Typo.subtitle1" HtmlTag="h3">No category</MudText>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Not shown to anyone until you drag them into a category.</MudText>
+                    <MudDropZone T="Bookmark" Identifier="@OrphanZone" CanDrop="@(_ => false)" Class="d-flex flex-column gap-2 pa-1" />
+                </div>
+            }
+        </ChildContent>
+        <ItemRenderer>
+            <MudPaper Outlined="true" Class="d-flex align-center flex-wrap gap-3 pa-2" aria-label="@context.Name">
+                <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" />
+                <div style="width: 11rem">
+                    <BookmarkPreview Bookmark="context" />
+                </div>
+                <MudText Typo="Typo.caption" Class="mud-text-secondary flex-grow-1" Style="overflow-wrap: anywhere; min-width: 8rem">@context.Url</MudText>
+                <MudText Typo="Typo.body2" Style="width: 10rem" Class="d-none d-md-block">@GroupLabel(context.GroupId, GroupName(context.GroupId))</MudText>
+                <MudTooltip Text="@(context.Enabled ? "Enabled" : "Disabled")">
+                    <MudSwitch T="bool" Value="context.Enabled" ValueChanged="enabled => SetEnabledAsync(context, enabled)" Color="Color.Primary"
+                               aria-label="@($"Enable {context.Name}")" />
+                </MudTooltip>
+                <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Name}")" OnClick="() => EditBookmarkAsync(context)" />
+                <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Name}")" OnClick="() => DeleteBookmarkAsync(context)" />
+            </MudPaper>
+        </ItemRenderer>
+    </MudDropContainer>
+}
+
+@code {
+    public const string Route = "/admin/plugins/bookmarks";
+
+    private const string OrphanZone = "none";
+
+    private MudDropContainer<BookmarkCategory>? _categoryContainer;
+    private MudDropContainer<Bookmark>? _bookmarkContainer;
+    private List<BookmarkCategory> _categories = [];
+    private List<Bookmark>? _bookmarks;
+    private List<Group> _groups = [];
+    private List<Tab> _tabs = [];
+    private bool _pluginEnabled;
+    private string? _header;
+    private bool _showTitle = true;
+    private bool _loadFailed;
+
+    /// <summary>
+    /// <see cref="AdminPage.ChangeAsync"/>, but a failure (a database error, a change racing another) is shown as a
+    /// message instead of ending the page's connection. The change's transaction isn't committed when it throws.
+    /// </summary>
+    private async Task<AdminError?> TryChangeAsync(Func<HomePortDb, CurrentUser, Task<AdminError?>> change, string success)
+    {
+        try
+        {
+            return await ChangeAsync(change, success);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            Snackbar.Add("That didn't work. Reload the page and try again.", Severity.Error);
+            return new AdminError(StatusCodes.Status500InternalServerError, "Not saved");
+        }
+    }
+
+    /// <summary>Reads something for a dialog; null (after a message) when the database couldn't be read.</summary>
+    private async Task<T?> TryReadAsync<T>(Func<HomePortDb, Task<T>> read)
+        where T : class?
+    {
+        try
+        {
+            return await ReadAsync(read);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            Snackbar.Add("That couldn't be loaded. Reload the page and try again.", Severity.Error);
+            return null;
+        }
+    }
+
+    private protected override async Task LoadAsync()
+    {
+        try
+        {
+            await ReadPageAsync();
+            _loadFailed = false;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _loadFailed = true;
+        }
+    }
+
+    private async Task ReadPageAsync()
+    {
+        BookmarksSettings settings;
+        (_categories, _bookmarks, _groups, _tabs, settings) = await ReadAsync(async db => (
+            await db.BookmarkCategories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(),
+            await db.Bookmarks.AsNoTracking().OrderBy(b => b.Order).ThenBy(b => b.Id).ToListAsync(),
+            await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
+            await BookmarkRules.FindTabsAsync(db, CancellationToken.None),
+            await BookmarksSettings.ReadAsync(new SettingsStore(db, Time), CancellationToken.None)));
+        (_pluginEnabled, _header, _showTitle) = (settings.PluginEnabled, settings.Header, settings.ShowTitle);
+        _categoryContainer?.Refresh();
+        _bookmarkContainer?.Refresh();
+    }
+
+    /// <summary>How the admin pages describe a "visible up to" group.</summary>
+    internal static string GroupLabel(int groupId, string name) => groupId switch
+    {
+        GroupLevels.Admin => name,
+        GroupLevels.Guest => "Everyone, also guests",
+        _ => $"{name} and above",
+    };
+
+    private string GroupName(int groupId) => _groups.FirstOrDefault(g => g.Id == groupId)?.Name ?? $"Group {groupId}";
+
+    private static string Zone(int categoryId) => categoryId.ToString(CultureInfo.InvariantCulture);
+
+    private string ZoneOf(Bookmark bookmark) =>
+        _categories.Any(c => c.CategoryId == bookmark.CategoryId) ? Zone(bookmark.CategoryId) : OrphanZone;
+
+    private int Count(BookmarkCategory category) => _bookmarks?.Count(b => b.CategoryId == category.CategoryId) ?? 0;
+
+    // ---- Settings and the tab --------------------------------------------------------------------------------
+
+    private Task SaveSettingsAsync() => TryChangeAsync(async (db, caller) =>
+    {
+        if (await BookmarkRules.SaveSettingsAsync(new SettingsStore(db, Time), _pluginEnabled, _header, _showTitle, CancellationToken.None) is { } error)
+        {
+            return error;
+        }
+
+        AdminAudit.Add(db, caller, Time, "bookmarks.settings", $"Bookmarks plugin: enabled {_pluginEnabled}");
+        await db.SaveChangesAsync();
+        return null;
+    }, "Bookmark settings saved");
+
+    private Task CreateTabAsync() => TryChangeAsync(async (db, caller) =>
+    {
+        var (tabs, created, error) = await BookmarkRules.EnsureTabAsync(db, CancellationToken.None);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        if (created)
+        {
+            AdminAudit.Add(db, caller, Time, "tab.create", AdminAudit.Describe("Tab", tabs[0].Id, tabs[0].Name));
+            await db.SaveChangesAsync();
+        }
+
+        return null;
+    }, "Bookmarks tab created");
+
+    // ---- Categories ------------------------------------------------------------------------------------------
+
+    private async Task OpenCategoryAsync(BookmarkCategory? category)
+    {
+        var parameters = new DialogParameters<BookmarkCategoryDialog>
+        {
+            { d => d.Name, category?.Name ?? string.Empty },
+            { d => d.IsDefault, category?.IsDefault ?? _categories.Count == 0 },
+            { d => d.IsNew, category is null },
+            { d => d.LockDefault, category?.IsDefault ?? false },
+            { d => d.Save, async (name, isDefault) => await SaveCategoryAsync(category?.Id, name, isDefault) is null },
+        };
+        await Dialogs.ShowAsync<BookmarkCategoryDialog>(category is null ? "Add category" : "Edit category", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+    }
+
+    private Task<AdminError?> SaveCategoryAsync(int? id, string name, bool isDefault) => TryChangeAsync(async (db, caller) =>
+    {
+        var category = id is { } rowId ? await db.BookmarkCategories.FindAsync(rowId) : await BookmarkRules.NewCategoryAsync(db, CancellationToken.None);
+        if (category is null)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "No category info found");
+        }
+
+        if (await BookmarkRules.CheckCategoryNameAsync(db, name, category.Id, CancellationToken.None) is { } error)
+        {
+            return error;
+        }
+
+        category.Name = name;
+        category.IsDefault = isDefault;
+        if (id is null)
+        {
+            db.BookmarkCategories.Add(category);
+        }
+
+        await BookmarkRules.KeepOneDefaultAsync(db, category, CancellationToken.None);
+        AdminAudit.Add(db, caller, Time, id is null ? "bookmark-category.create" : "bookmark-category.update", AdminAudit.Describe("Bookmark category", category.Id, category.Name));
+        await db.SaveChangesAsync();
+        return null;
+    }, id is null ? $"Added {name}" : $"Saved {name}");
+
+    private async Task DeleteCategoryAsync(BookmarkCategory category)
+    {
+        var count = Count(category);
+        var message = count == 0
+            ? $"Delete {category.Name}?"
+            : $"Delete {category.Name}? Its {count} bookmark(s) stay, but aren't shown until you move them to another category.";
+        if (!await ConfirmAsync("Delete category", message))
+        {
+            return;
+        }
+
+        await TryChangeAsync(async (db, caller) =>
+        {
+            var existing = await db.BookmarkCategories.FindAsync(category.Id);
+            if (existing is not null)
+            {
+                db.BookmarkCategories.Remove(existing);
+                await BookmarkRules.KeepOneDefaultAsync(db, null, CancellationToken.None);
+                AdminAudit.Add(db, caller, Time, "bookmark-category.delete", AdminAudit.Describe("Bookmark category", existing.Id, existing.Name));
+                await db.SaveChangesAsync();
+            }
+
+            return null;
+        }, $"Deleted {category.Name}");
+    }
+
+    private async Task OnCategoryDroppedAsync(MudItemDropInfo<BookmarkCategory> drop)
+    {
+        if (drop.Item is null)
+        {
+            return;
+        }
+
+        _categories.Remove(drop.Item);
+        _categories.Insert(Math.Clamp(drop.IndexInZone, 0, _categories.Count), drop.Item);
+        var order = _categories.Select(c => c.Id).ToList();
+        await TryChangeAsync(async (db, caller) =>
+        {
+            await BookmarkRules.ReorderCategoriesAsync(db, order, CancellationToken.None);
+            AdminAudit.Add(db, caller, Time, "bookmark-category.reorder", $"{order.Count} bookmark category(ies)");
+            await db.SaveChangesAsync();
+            return null;
+        }, "Order saved");
+    }
+
+    // ---- Bookmarks -------------------------------------------------------------------------------------------
+
+    private async Task AddBookmarkAsync()
+    {
+        if (await TryReadAsync(db => BookmarkRules.NewAsync(db, CancellationToken.None)) is not { } bookmark)
+        {
+            return;
+        }
+
+        bookmark.Enabled = true;
+        bookmark.BackgroundColor = BookmarkColors.FallbackBackground;
+        bookmark.TextColor = BookmarkColors.FallbackText;
+        await OpenBookmarkAsync(bookmark, isNew: true);
+    }
+
+    private async Task EditBookmarkAsync(Bookmark bookmark)
+    {
+        // A fresh copy, so cancelling the dialog leaves the list as it was.
+        var copy = await TryReadAsync(db => db.Bookmarks.AsNoTracking().FirstOrDefaultAsync(b => b.Id == bookmark.Id));
+        if (copy is null)
+        {
+            await LoadAsync();
+            return;
+        }
+
+        await OpenBookmarkAsync(copy, isNew: false);
+    }
+
+    private async Task OpenBookmarkAsync(Bookmark bookmark, bool isNew)
+    {
+        var parameters = new DialogParameters<BookmarkDialog>
+        {
+            { d => d.Bookmark, bookmark },
+            { d => d.IsNew, isNew },
+            { d => d.Categories, _categories },
+            { d => d.Groups, _groups },
+            { d => d.Save, async () => await SaveBookmarkAsync(bookmark, isNew) is null },
+        };
+        await Dialogs.ShowAsync<BookmarkDialog>(isNew ? "Add bookmark" : "Edit bookmark", parameters, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+    }
+
+    private Task<AdminError?> SaveBookmarkAsync(Bookmark bookmark, bool isNew) => TryChangeAsync(async (db, caller) =>
+    {
+        bookmark.Name = bookmark.Name?.Trim() ?? string.Empty;
+        bookmark.Url = bookmark.Url?.Trim() ?? string.Empty;
+        bookmark.Image = bookmark.Image?.Trim();
+        bookmark.BackgroundColor = bookmark.BackgroundColor?.Trim();
+        bookmark.TextColor = bookmark.TextColor?.Trim();
+        if (await BookmarkRules.ValidateAsync(db, bookmark, CancellationToken.None) is { } error)
+        {
+            return error;
+        }
+
+        if (!await db.Groups.AnyAsync(g => g.Id == bookmark.GroupId))
+        {
+            return AdminError.Invalid("Group");
+        }
+
+        IEnumerable<string>? changed = null;
+        if (isNew)
+        {
+            db.Bookmarks.Add(bookmark);
+        }
+        else
+        {
+            var existing = await db.Bookmarks.FindAsync(bookmark.Id);
+            if (existing is null)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
+            }
+
+            var entry = db.Entry(existing);
+            entry.CurrentValues.SetValues(bookmark);
+            changed = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name).ToList();
+        }
+
+        await db.SaveChangesAsync();
+        AdminAudit.Add(db, caller, Time, isNew ? "bookmark.create" : "bookmark.update", AdminAudit.Describe("Bookmark", bookmark.Id, bookmark.Name, changed));
+        await db.SaveChangesAsync();
+        return null;
+    }, isNew ? $"Added {bookmark.Name}" : $"Saved {bookmark.Name}");
+
+    private Task SetEnabledAsync(Bookmark bookmark, bool enabled) => TryChangeAsync(async (db, caller) =>
+    {
+        var existing = await db.Bookmarks.FindAsync(bookmark.Id);
+        if (existing is null)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
+        }
+
+        existing.Enabled = enabled;
+        AdminAudit.Add(db, caller, Time, "bookmark.update", AdminAudit.Describe("Bookmark", existing.Id, existing.Name, ["Enabled"]));
+        await db.SaveChangesAsync();
+        return null;
+    }, enabled ? $"{bookmark.Name} is enabled" : $"{bookmark.Name} is hidden");
+
+    private async Task DeleteBookmarkAsync(Bookmark bookmark)
+    {
+        if (!await ConfirmAsync("Delete bookmark", $"Delete {bookmark.Name}? This can't be undone."))
+        {
+            return;
+        }
+
+        await TryChangeAsync(async (db, caller) =>
+        {
+            var existing = await db.Bookmarks.FindAsync(bookmark.Id);
+            if (existing is not null)
+            {
+                db.Bookmarks.Remove(existing);
+                AdminAudit.Add(db, caller, Time, "bookmark.delete", AdminAudit.Describe("Bookmark", existing.Id, existing.Name));
+                await db.SaveChangesAsync();
+            }
+
+            return null;
+        }, $"Deleted {bookmark.Name}");
+    }
+
+    private async Task OnBookmarkDroppedAsync(MudItemDropInfo<Bookmark> drop)
+    {
+        if (_bookmarks is null || drop.Item is null || drop.DropzoneIdentifier == OrphanZone ||
+            !int.TryParse(drop.DropzoneIdentifier, NumberStyles.Integer, CultureInfo.InvariantCulture, out var categoryId))
+        {
+            return;
+        }
+
+        // The category's bookmarks as they are now, with the dropped one at its new place.
+        var inZone = _bookmarks.Where(b => b.CategoryId == categoryId && b.Id != drop.Item.Id).Select(b => b.Id).ToList();
+        inZone.Insert(Math.Clamp(drop.IndexInZone, 0, inZone.Count), drop.Item.Id);
+        var bookmarkId = drop.Item.Id;
+        await TryChangeAsync(async (db, caller) =>
+        {
+            if (await BookmarkRules.MoveAsync(db, bookmarkId, categoryId, inZone, CancellationToken.None) is { } error)
+            {
+                return error;
+            }
+
+            AdminAudit.Add(db, caller, Time, "bookmark.reorder", $"{inZone.Count} bookmark(s) in bookmark category {categoryId}");
+            await db.SaveChangesAsync();
+            return null;
+        }, "Order saved");
+    }
+}

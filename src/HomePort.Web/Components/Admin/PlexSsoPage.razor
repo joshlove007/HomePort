@@ -1,0 +1,90 @@
+@page "/admin/sso/plex"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Plex", Icon = Icons.Material.Filled.Movie, Group = "Single sign-on", Order = 30)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.Sso.Plex
+
+<PageTitle>Plex single sign-on · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-4">Plex single sign-on</MudText>
+
+@if (_settings is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudStack Spacing="4">
+        @if (!_isAdmin)
+        {
+            <MudAlert Severity="Severity.Info">Only Admins can turn Plex single sign-on on or off.</MudAlert>
+        }
+
+        <MudCard Outlined="true">
+            <MudCardContent>
+                <MudSwitch T="bool" @bind-Value="_enabled" Color="Color.Primary" Disabled="@(!_isAdmin)"
+                           Label="Sign people in to Plex Web with the Plex account they linked" />
+                <MudText Class="mt-3">
+                    People link their Plex account once, on their account page, through Plex's own sign-in. HomePort keeps
+                    each person's Plex token encrypted. When they sign in to HomePort, it sets the <code>mpt</code> cookie,
+                    and the portal page copies it into the browser storage Plex Web reads.
+                </MudText>
+                <MudText Class="mt-2 mud-text-secondary">@_linked account(s) have Plex linked.</MudText>
+            </MudCardContent>
+            @if (_isAdmin)
+            {
+                <MudCardActions>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+                </MudCardActions>
+            }
+        </MudCard>
+
+        <MudAlert Severity="Severity.Warning">
+            This only signs Plex Web in when Plex is served under HomePort's own address (for example
+            <code>https://homepage.example.com/plex/web/</code> through your reverse proxy). Browsers keep that storage per
+            site, so Plex on its own host name (<code>plex.example.com</code>) or app.plex.tv still asks people to sign in.
+            The Plex token is readable by scripts on HomePort's pages@(_sharedDomain is null ? "" : $" and is sent to every app under {_sharedDomain}").
+        </MudAlert>
+    </MudStack>
+}
+
+@code {
+    [Inject]
+    private HomePort.Web.Hosting.HomePortOptions Options { get; set; } = default!;
+
+    private PlexSsoSettings? _settings;
+    private bool _enabled;
+    private bool _isAdmin;
+    private bool _busy;
+    private int _linked;
+    private string? _sharedDomain;
+
+    private protected override async Task LoadAsync()
+    {
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
+        _sharedDomain = string.IsNullOrWhiteSpace(Options.CookieDomain) ? null : Options.CookieDomain.Trim();
+        (_settings, _linked) = await ReadAsync(async db => (
+            await new SettingsStore(db, Time).GetAsync<PlexSsoSettings>(PlexSsoSettings.Section),
+            await PlexSsoAdmin.LinkedCountAsync(db, CancellationToken.None)));
+        _enabled = _settings.Enabled;
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            var enabled = _enabled;
+            if (await ChangeAsync((db, caller) => PlexSsoAdmin.SaveAsync(db, caller, enabled, Time, CancellationToken.None), "Saved") is not null)
+            {
+                await LoadAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

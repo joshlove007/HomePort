@@ -1,0 +1,106 @@
+@* Add or edit a bookmark. The colours are typed as #RRGGBB or picked; the preview uses the same gradient as the page. *@
+<MudDialog>
+    <DialogContent>
+        <MudGrid Spacing="2">
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="Bookmark.Name" Label="Name" Required="true" MaxLength="BookmarkRules.NameLimit" Variant="Variant.Outlined" AutoFocus="true" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudTextField @bind-Value="Bookmark.Url" Label="Address" Required="true" MaxLength="BookmarkRules.UrlLimit" Variant="Variant.Outlined"
+                              Placeholder="https://" HelperText="An http or https address; it opens in a new browser tab" InputType="InputType.Url" />
+            </MudItem>
+            <MudItem xs="12">
+                <IconPicker @bind-Value="Bookmark.Image" Required="true" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudSelect T="int" @bind-Value="Bookmark.CategoryId" Label="Category" Variant="Variant.Outlined">
+                    @if (!Categories.Any(c => c.CategoryId == Bookmark.CategoryId))
+                    {
+                        <MudSelectItem Value="Bookmark.CategoryId">No category (not shown)</MudSelectItem>
+                    }
+                    @foreach (var category in Categories)
+                    {
+                        <MudSelectItem Value="category.CategoryId">@category.Name</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudSelect T="int" @bind-Value="Bookmark.GroupId" Label="Who sees it" Variant="Variant.Outlined">
+                    @foreach (var group in Groups)
+                    {
+                        <MudSelectItem Value="group.Id">@BookmarksAdminPage.GroupLabel(group.Id, group.Name)</MudSelectItem>
+                    }
+                </MudSelect>
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudTextField @bind-Value="Bookmark.BackgroundColor" Label="Background colour" Required="true" MaxLength="7" Variant="Variant.Outlined"
+                                  Placeholder="#0d9488" Immediate="true" />
+                    <input type="color" style="width: 3rem; height: 2.5rem; flex-shrink: 0; padding: 0; border: 0; background: none; cursor: pointer" aria-label="Pick the background colour" value="@Picker(Bookmark.BackgroundColor, BookmarkColors.FallbackBackground)"
+                           @onchange="e => Bookmark.BackgroundColor = e.Value?.ToString()" />
+                </MudStack>
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                    <MudTextField @bind-Value="Bookmark.TextColor" Label="Text colour" Required="true" MaxLength="7" Variant="Variant.Outlined"
+                                  Placeholder="#ffffff" Immediate="true" />
+                    <input type="color" style="width: 3rem; height: 2.5rem; flex-shrink: 0; padding: 0; border: 0; background: none; cursor: pointer" aria-label="Pick the text colour" value="@Picker(Bookmark.TextColor, BookmarkColors.FallbackText)"
+                           @onchange="e => Bookmark.TextColor = e.Value?.ToString()" />
+                </MudStack>
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudSwitch T="bool" @bind-Value="Bookmark.Enabled" Label="Enabled" Color="Color.Primary" />
+            </MudItem>
+            <MudItem xs="12" sm="6">
+                <BookmarkPreview Bookmark="Bookmark" />
+            </MudItem>
+        </MudGrid>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_saving" OnClick="SaveAsync">@(IsNew ? "Add" : "Save")</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public Bookmark Bookmark { get; set; } = default!;
+
+    [Parameter]
+    public bool IsNew { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<BookmarkCategory> Categories { get; set; } = [];
+
+    [Parameter]
+    public IReadOnlyList<Group> Groups { get; set; } = [];
+
+    /// <summary>Validates and stores <see cref="Bookmark"/>; true when it worked. The dialog stays open otherwise.</summary>
+    [Parameter, EditorRequired]
+    public Func<Task<bool>> Save { get; set; } = default!;
+
+    private bool _saving;
+
+    // The browser's picker only understands #rrggbb; Base is the colour itself in that form.
+    private static string Picker(string? value, string fallback) =>
+        BookmarkColors.IsHexColor(value) ? BookmarkColors.From(value, value).Base : fallback;
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        try
+        {
+            if (await Save())
+            {
+                Dialog.Close(DialogResult.Ok(true));
+            }
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

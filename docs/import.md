@@ -38,6 +38,9 @@ HomePort or point both at the same folder. In the container:
 The database is never read in place: SQLite's online backup API copies it into an owner-only folder under `<data folder>/import/`
 first (safe even while Organizr is running) and the folder is deleted afterwards.
 
+To check that the imported admins can sign in, and fix it if not (set a password, link the directory or single
+sign-on, reset two-factor sign-in), use the [admin command](admin-cli.md#cutover-signing-in-as-an-imported-admin).
+
 ## Dry run and report
 
 Every run, dry or not, does the whole import inside one database transaction. A dry run rolls it back, so its
@@ -415,3 +418,36 @@ Every other config key (Later features, `configVersion`, `dbLocation`, other wid
 verbatim in the settings section `unmapped`, nested arrays as JSON objects, so nothing is lost and later features
 can pick their keys up. Secrets never go there; they're stored as `unmapped.<key>` secrets instead, or dropped with
 a warning when secrets are skipped.
+
+## The config API
+
+HomePort has no `config.php`, but scripts that call Organizr's `/api/v2/config` routes keep working: they read and
+write through the same mapping as the importer (`SettingsMap`), in reverse. See [spec/api/settings.md](spec/api/settings.md).
+
+- `GET /api/v2/config` returns every key above (a mapped setting nobody saved reads as what HomePort runs with: its
+  settings class's default where the section has one, for example `oidcLoginLayout` = `sso_first`, else Organizr's), the homepage
+  widget keys, the unmapped bag, the secrets and Organizr's defaults for the keys `/api/v2/launch` reports. `authBackend`
+  reads `ldap` while the `ldap` section is enabled, and `ldapType` comes from `directoryType`.
+  `/config/{item}` and `/config/search/{term}` read the same.
+- **Every secret reads `***Secure***`** when one is stored and empty when not. Organizr returns its ciphertext and
+  API tokens in clear; HomePort never sends a secret back (a deliberate divergence).
+- `PUT /api/v2/config` writes each key where the tables above say. `***Secure***` leaves a secret as it is and `""`
+  clears it, so a script can read the config and save it back; a key sent back at the value it reads (or a secret sent again as stored) isn't written at all, so a
+  read-then-save changes nothing. A number HomePort keeps unset reads empty and is unset again by sending `""`:
+  `oidcDefaultGroupId` empty means "the group flagged default". Password keys go to the secret store as sent; they are
+  never encrypted Organizr's way. Any other key goes to the unmapped bag, or to the secret store as `unmapped.<key>`
+  (the whole value, as JSON when it's an object) when its name looks like a secret, when anything inside its value
+  does, or when it's kept there already; it's never in both. A bag value with a secret-looking property inside reads
+  `***Secure***` too. Values are normalised as Organizr does (`null` is `""`, `"true"`/`"false"` are booleans,
+  `dbLocation`/`logLocation` get forward slashes and a trailing `/`).
+- Where HomePort is stricter than Organizr: a value that isn't what the setting holds (a flag, a whole number, group
+  mappings to group ids) is refused with 422 and nothing is saved; `organizrHash` and `uuid` can't be changed (sending
+  them back unchanged is fine); `organizrAPI` must be 20 letters and digits or empty; a client secret expiry such as
+  `oidcEntraClientSecretExpires` is stored as `YYYY-MM-DD`. A browser may only send the PUT from HomePort's own
+  pages. Admins and the API key may write every key; Co-Admins only the portal's look (`title`, `unsortedTabs`,
+  `sandbox`, ...), bookmarks and speedtest settings, the homepage widget keys, the sign-in page's wording and the SSO
+  auto-redirect. Every change is in the audit log as `config.update`, with key names only.
+- Josh's NAS rotation script works as it did: `PUT /api/v2/config` with the API key and
+  `{"oidcEntraClientSecret": "...", "oidcEntraClientSecretExpires": "YYYY-MM-DD"}` replaces the secret
+  `oidc.entra.clientSecret` and the expiry the admin warnings read. A client secret file set on the provider still wins
+  over the stored secret.

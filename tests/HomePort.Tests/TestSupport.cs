@@ -211,3 +211,14 @@ public sealed class ListLoggerProvider : ILoggerProvider
             owner._entries.Enqueue((logLevel, category, formatter(state, exception)));
     }
 }
+
+/// <summary>Calls a homepage data route as homepage.js does, with the header those routes require.</summary>
+internal static class HomepageCalls
+{
+    public static async Task<HttpResponseMessage> GetHomepageDataAsync(this HttpClient client, Uri path, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Add(HomePort.Web.Homepage.HomepageEndpoints.RequestHeader, "1");
+        return await client.SendAsync(request, cancellationToken);
+    }
+}
