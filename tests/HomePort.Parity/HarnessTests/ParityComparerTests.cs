@@ -1,0 +1,133 @@
+using System.Text.Json.Nodes;
+
+namespace HomePort.Parity;
+
+/// <summary>The comparison logic itself; these run everywhere, without Docker.</summary>
+public sealed class ParityComparerTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 18, 5, 29, 1, TimeSpan.Zero);
+
+    [Fact]
+    public void Same_envelope_and_shape_with_different_volatile_values_passes()
+    {
+        var baseline = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"uid":"a1b2c","groupID":4,"tabs":[{"id":1,"enabled":"1"}]}}}""");
+        var homePort = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"uid":"zz9zz","groupID":"4","tabs":[{"id":7,"enabled":true}]}}}""");
+
+        Assert.Empty(ParityComparer.Compare(baseline, homePort, ParityRules.Default));
+    }
+
+    [Fact]
+    public void Status_message_and_missing_or_extra_fields_are_reported()
+    {
+        var baseline = Snapshot(401, """{"response":{"result":"error","message":"Not Authorized","data":{"user":"Guest"}}}""");
+        var homePort = Snapshot(403, """{"response":{"result":"error","message":"Forbidden","data":{"name":"Guest"}}}""");
+
+        var differences = ParityComparer.Compare(baseline, homePort, ParityRules.Default);
+
+        Assert.Contains("status: 401 vs 403", differences);
+        Assert.Contains("response.message: 'Not Authorized' vs 'Forbidden'", differences);
+        Assert.Contains("$.response.data.user: missing in HomePort", differences);
+        Assert.Contains("$.response.data.name: only in HomePort", differences);
+    }
+
+    [Fact]
+    public void Kinds_must_match_and_values_only_where_asked()
+    {
+        var baseline = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"action":"launch","list":[]}}}""");
+        var homePort = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"action":"wizard","list":{}}}}""");
+
+        var differences = ParityComparer.Compare(baseline, homePort, new() { SameValues = ["response.data.action"] });
+
+        Assert.Equal(["$.response.data.list: array vs object", "response.data.action: \"launch\" vs \"wizard\""], differences);
+    }
+
+    [Fact]
+    public void Divergence_allows_omitted_secret_fields_and_a_documented_status()
+    {
+        var baseline = Snapshot(200, """{"response":{"result":"success","message":null,"data":[{"username":"alice","password":"$2y$10$x"}]}}""");
+        var homePort = Snapshot(200, """{"response":{"result":"success","message":null,"data":[{"username":"alice"}]}}""");
+        var refused = Snapshot(403, """{"response":{"result":"error","message":"Antiforgery","data":null}}""");
+
+        Assert.NotEmpty(ParityComparer.Compare(baseline, homePort, ParityRules.Default));
+        Assert.Empty(ParityComparer.Compare(baseline, homePort, new() { Divergences = [KnownDivergences.NoSecretsInApi] }));
+        Assert.Empty(ParityComparer.Compare(Snapshot(401, refused.Body), refused, new() { Divergences = [KnownDivergences.CsrfInsteadOfFormKey] }));
+    }
+
+    [Fact]
+    public void Organizr_cookie_pair_matches_one_hardened_cookie_only_with_the_divergence()
+    {
+        var baseline = Snapshot(200, null,
+            "organizr_token_u=a.b.c; expires=Sat, 19-Dec-2026 05:29:01 GMT; path=/",
+            "organizr_token_u=a.b.c; expires=Sat, 19-Dec-2026 05:29:01 GMT; path=/",
+            "organizr_user_uuid=1234; expires=Fri, 25-Dec-2026 05:29:00 GMT; path=/",
+            "PHPSESSID=abc; path=/; HttpOnly; SameSite=Lax");
+        var homePort = Snapshot(200, null,
+            "organizr_token_u=x.y.z; expires=Sat, 19 Dec 2026 05:30:00 GMT; path=/; httponly",
+            "homeport_session=chunk; path=/; samesite=lax; httponly");
+
+        Assert.Equal(
+            ["cookie organizr_token_u: baseline sent (domain=none, path=/, httponly=False, secure=False, samesite=none, lifetime=1440 min), HomePort didn't",
+             "cookie organizr_token_u: HomePort sent (domain=none, path=/, httponly=True, secure=False, samesite=none, lifetime=1441 min), baseline didn't"],
+            ParityComparer.Compare(baseline, homePort, ParityRules.Default));
+        Assert.Empty(ParityComparer.Compare(baseline, homePort, new() { Divergences = [KnownDivergences.HardenedSessionCookie] }));
+    }
+
+    [Fact]
+    public void Cookie_lifetime_and_deletion_are_compared()
+    {
+        var baseline = Snapshot(200, null,
+            "organizr_token_u=a; expires=Fri, 25-Dec-2026 05:29:01 GMT; path=/",
+            "mpt=deleted; expires=Fri, 18-Dec-2026 04:29:01 GMT; path=/");
+        var homePort = Snapshot(200, null,
+            "organizr_token_u=a; max-age=86400; path=/",
+            "mpt=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/");
+
+        Assert.Equal(
+            ["cookie organizr_token_u: baseline sent (domain=none, path=/, httponly=False, secure=False, samesite=none, lifetime=10080 min), HomePort didn't",
+             "cookie organizr_token_u: HomePort sent (domain=none, path=/, httponly=False, secure=False, samesite=none, lifetime=1440 min), baseline didn't"],
+            ParityComparer.Compare(baseline, homePort, ParityRules.Default));
+    }
+
+    [Fact]
+    public void Set_cookie_reads_organizr_dates_and_attributes()
+    {
+        var cookie = SetCookie.Parse("organizr_token_u=a.b.c; expires=Sat, 19-Dec-2026 05:29:01 GMT; Domain=.Example.co.uk; path=/; Secure; HttpOnly; SameSite=None");
+
+        Assert.Equal(new SetCookie("organizr_token_u", "a.b.c", ".example.co.uk", "/", Now.AddDays(1), null, HttpOnly: true, Secure: true, "none"), cookie);
+        Assert.False(cookie.IsDeletion(Now));
+        Assert.True(cookie.IsDeletion(Now.AddDays(2)));
+    }
+
+    [Fact]
+    public void Config_php_puts_config_version_first_and_escapes_strings()
+    {
+        var install = new FakeInstall();
+
+        var config = OrganizrInstallFiles.ConfigPhp(install, "2.1.5000");
+
+        var lines = config.Split('\n');
+        Assert.Equal(["<?php", "return [", "\t'configVersion' => '2.1.5000',", "\t'dbLocation' => '/config/www/organizr/db/',"], lines[..4]);
+        Assert.Contains($"\t'uuid' => '{install.Uuid}',", lines);
+        Assert.Equal(@"'it\'s a \\ test'", OrganizrInstallFiles.PhpString(@"it's a \ test"));
+    }
+
+    [Fact]
+    public void Docker_port_output_gives_the_host_port()
+    {
+        Assert.Equal(55001, OrganizrContainer.ParsePort("127.0.0.1:55001\n"));
+        Assert.Equal(55002, OrganizrContainer.ParsePort("127.0.0.1:55002\n[::1]:55002"));
+    }
+
+    private static ResponseSnapshot Snapshot(int status, string? json, params string[] cookies) => new()
+    {
+        Target = "test",
+        RequestHost = "127.0.0.1:8080",
+        Status = status,
+        MediaType = json is null ? null : "application/json",
+        Headers = new Dictionary<string, string>(),
+        Cookies = [.. cookies.Select(SetCookie.Parse)],
+        Body = json ?? "",
+        Json = json is null ? null : JsonNode.Parse(json),
+        Date = Now,
+    };
+}
