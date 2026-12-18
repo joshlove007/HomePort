@@ -26,7 +26,16 @@ public sealed record HeaderModel
     /// <summary>The 9-dot button and its tiles; no button when empty.</summary>
     public IReadOnlyList<LauncherGroup> Launcher { get; init; } = [];
 
-    /// <summary>The narrow-screen button that slides the sidebar in (element id <c>hp-sidebar</c>).</summary>
+    /// <summary>
+    /// Show the 9-dot launcher: the portal's launcher navigation style only (the sidebar style has the sidebar instead,
+    /// never both), and never on the admin pages.
+    /// </summary>
+    public bool ShowLauncher { get; init; }
+
+    /// <summary>
+    /// The menu (hamburger) button for the sidebar (element id <c>hp-sidebar</c>): it hides and shows the sidebar on wide
+    /// screens and slides it in on narrow ones.
+    /// </summary>
     public bool ShowMenuButton { get; init; }
 
     /// <summary>The open tab's name, shown next to the logo on narrow screens (portal.js keeps it current).</summary>
@@ -68,6 +77,7 @@ public sealed record HeaderModel
             ShowAdmin = menu.Caller.Meets(GroupLevels.CoAdmin),
             ShowSpeedtest = !failed && menu.Caller.IsSignedIn && await SpeedtestAccess.CheckAsync(http) == SpeedtestAccessResult.Allowed,
             Launcher = menu.LauncherGroups,
+            ShowLauncher = !menu.UsesSidebar,
             ShowMenuButton = menu.UsesSidebar && menu.Tabs.Count > 0,
             Title = current is { OpensInPortal: true } ? current.Name : null,
             ShowTabActions = onShell && menu.PortalTabs.Any(tab => tab.Kind == TabKind.Iframe),

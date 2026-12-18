@@ -16,7 +16,8 @@
   let active = null;
   let opener = null;
 
-  if (/Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform || '')) {
+  const apple = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform || '');
+  if (apple) {
     document.querySelectorAll('[data-hp-palette-key]').forEach(key => {
       key.textContent = '\u2318K';
     });
@@ -181,8 +182,20 @@
   const typing = element => element instanceof HTMLElement &&
     (element.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName));
 
+  // Ctrl+K, or Cmd+K on Apple systems. There Ctrl+K in a text field deletes to the end of the line, so it only opens
+  // the switcher outside text fields.
+  const isShortcut = event => {
+    if (event.altKey || event.shiftKey || event.key.toLowerCase() !== 'k') {
+      return false;
+    }
+    if (!apple) {
+      return event.ctrlKey && !event.metaKey;
+    }
+    return event.metaKey ? !event.ctrlKey : event.ctrlKey && !typing(event.target);
+  };
+
   document.addEventListener('keydown', event => {
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k') {
+    if (isShortcut(event)) {
       event.preventDefault();
       if (isOpen()) {
         close(true);

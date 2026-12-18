@@ -291,8 +291,11 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         try
         {
             var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+            var sidebar = html[html.IndexOf("id=\"hp-sidebar\"", StringComparison.Ordinal)..];
 
-            Assert.True(html.IndexOf("Bottom Sorted", StringComparison.Ordinal) < html.IndexOf("data-hp-tab=\"Bottom Loose\"", StringComparison.Ordinal));
+            Assert.True(sidebar.IndexOf("Bottom Sorted", StringComparison.Ordinal) < sidebar.IndexOf("data-hp-tab=\"Bottom Loose\"", StringComparison.Ordinal));
+            // The quick switcher lists them in the same order.
+            Assert.True(html.IndexOf("data-hp-name=\"Bottom Sorted\"", StringComparison.Ordinal) < html.IndexOf("data-hp-name=\"Bottom Loose\"", StringComparison.Ordinal));
         }
         finally
         {

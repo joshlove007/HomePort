@@ -1,4 +1,4 @@
-// HomePort portal: mobile menu, icon fallbacks and the tab shell. Plain JavaScript, no build step.
+// HomePort portal: the sidebar and its menu button, icon fallbacks and the tab shell. Plain JavaScript, no build step.
 // The shell keeps one iframe per opened tab and only hides it when another tab is shown, so apps aren't reloaded.
 (() => {
   'use strict';
@@ -8,25 +8,49 @@
     return;
   }
 
-  // --- Mobile menu --------------------------------------------------------------------------------------------
-  // On narrow screens the sidebar slides over the content. While closed it's inert, so keyboard and screen reader
-  // users don't tab through links they can't see. The breakpoint matches app.css. The header (js/header.js) does
-  // the launcher, the account menu and light/dark.
+  // --- Sidebar and its menu button ----------------------------------------------------------------------------
+  // Wide screens: the menu button hides and shows the sidebar, remembered per account in local storage (the same hash
+  // of the user id as the categories below; js/portal-start.js applies it before the first paint). Narrow screens:
+  // the sidebar slides over the content. While out of sight it's inert, so keyboard and screen reader users don't tab
+  // through links they can't see. The breakpoint matches app.css. The header (js/header.js) does the launcher, the
+  // account menu and light/dark.
+  const root = document.documentElement;
   const menuButton = document.querySelector('.hp-menu-button');
   const sidebar = document.getElementById('hp-sidebar');
   const narrow = window.matchMedia('(max-width: 700px)');
+  const hiddenKey = sidebar?.dataset.hpStore ? `homeport.sidebar.${sidebar.dataset.hpStore}` : null;
   const syncSidebar = () => {
     if (sidebar) {
-      sidebar.inert = narrow.matches && !portal.classList.contains('hp-menu-open');
+      const shown = narrow.matches ? portal.classList.contains('hp-menu-open') : !root.classList.contains('hp-sidebar-hidden');
+      sidebar.inert = !shown;
+      menuButton?.setAttribute('aria-expanded', String(shown));
     }
   };
   const setMenuOpen = open => {
     portal.classList.toggle('hp-menu-open', open);
-    menuButton?.setAttribute('aria-expanded', String(open));
+    syncSidebar();
+  };
+  const setSidebarHidden = hidden => {
+    root.classList.toggle('hp-sidebar-hidden', hidden);
+    try {
+      if (hidden) {
+        localStorage.setItem(hiddenKey, 'hidden');
+      } else {
+        localStorage.removeItem(hiddenKey);
+      }
+    } catch {
+      // Storage off: it just isn't remembered.
+    }
     syncSidebar();
   };
   document.querySelectorAll('[data-hp-menu-toggle]').forEach(toggle => {
-    toggle.addEventListener('click', () => setMenuOpen(!portal.classList.contains('hp-menu-open')));
+    toggle.addEventListener('click', () => {
+      if (narrow.matches) {
+        setMenuOpen(!portal.classList.contains('hp-menu-open'));
+      } else if (hiddenKey) {
+        setSidebarHidden(!root.classList.contains('hp-sidebar-hidden'));
+      }
+    });
   });
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') {

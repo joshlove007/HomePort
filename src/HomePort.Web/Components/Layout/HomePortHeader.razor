@@ -12,7 +12,7 @@
             @Svg(Icons.Material.Filled.Menu)
         </button>
     }
-    @if (Model.Launcher.Count > 0)
+    @if (Model.ShowLauncher && Model.Launcher.Count > 0)
     {
         <div class="hp-launcher-anchor">
             <button type="button" class="hp-icon-button" data-hp-launcher-toggle aria-controls="hp-launcher" aria-expanded="false" aria-haspopup="dialog" aria-label="Apps" title="Apps">

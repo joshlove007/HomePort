@@ -7,9 +7,11 @@
    between portal pages is a normal page load and portal.js always starts fresh. *@
 @* Blocking and before the portal markup: the Plex token must be in place before any tab iframe starts loading. *@
 <script src="@Assets["js/plex-sso.js"]" data-plex-sso="@_plexSso"></script>
-@* Also before the markup: notes tab iframes that finish loading before portal.js runs at the end of the page. *@
-<script src="@Assets["js/frame-watch.js"]"></script>
-<div class="hp-portal" data-theme="@(_header.Theme == HeaderTheme.System ? null : _header.Theme)" data-nav="@_menu.Navigation" data-enhance-nav="false">
+@* Also before the markup: keeps a hidden sidebar hidden from the first paint, and notes tab iframes that finish loading
+   before portal.js runs at the end of the page. *@
+<script src="@Assets["js/portal-start.js"]" data-hp-store="@_storeKey"></script>
+<div class="hp-portal" data-theme="@(_header.Theme == HeaderTheme.System ? null : _header.Theme)" data-nav="@_menu.Navigation"
+     data-icon-tiles="@(_menu.Settings.SubtleIconTiles ? "subtle" : null)" data-enhance-nav="false">
     <HomePortHeader Model="_header" />
     @if (_switcher.Count > 0)
     {

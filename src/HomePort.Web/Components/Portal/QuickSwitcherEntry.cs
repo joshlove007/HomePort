@@ -13,13 +13,13 @@ public sealed record QuickSwitcherEntry(string Name, string? Detail, string Href
 
 internal static class QuickSwitcherEntries
 {
-    /// <summary>The caller's tabs in menu order, then the admin pages their group can open.</summary>
+    /// <summary>The caller's tabs in menu order (as the sidebar and launcher list them), then the admin pages their group can open.</summary>
     public static IReadOnlyList<QuickSwitcherEntry> For(PortalMenu menu)
     {
         var categoryOf = menu.Categories
             .SelectMany(category => category.Tabs.Select(tab => (tab, category.Name)))
             .ToDictionary(pair => pair.tab, pair => pair.Name);
-        List<QuickSwitcherEntry> entries = [.. menu.Tabs.Select(tab => ForTab(tab, categoryOf.GetValueOrDefault(tab)))];
+        List<QuickSwitcherEntry> entries = [.. menu.LauncherGroups.SelectMany(group => group.Tabs).Select(tab => ForTab(tab, categoryOf.GetValueOrDefault(tab)))];
         if (menu.Caller.Meets(GroupLevels.CoAdmin))
         {
             entries.AddRange(AdminNav.Arrange(AdminNav.Items.Where(item => menu.Caller.Meets(item.MaxLevel)))
