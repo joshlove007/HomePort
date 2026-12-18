@@ -47,20 +47,21 @@ internal sealed record TautulliConnection(TautulliSettings Settings, Integration
     }
 
     /// <summary>
-    /// The saved connection for a route that passed the gate: the item and the saved settings and key are read as one
-    /// snapshot and the gate is checked again on it (<see cref="HomepageGateSnapshot"/>), so Tautulli is only ever asked
-    /// with settings the caller passed the gate with, and the blocks shown are the ones those settings allow.
+    /// The request's snapshot of the saved settings and key (<see cref="HomepageWidgetContext.SnapshotAsync"/>): read
+    /// inside the gate by the widget's <c>MissingSettingAsync</c>, so what the gate checked is what Tautulli is asked with
+    /// and what decides which blocks are shown.
     /// </summary>
-    public static async Task<(TautulliConnection? Connection, HomepageGateFailure? Failure)> OpenGatedAsync(HomepageWidgetContext context)
+    public static Task<(TautulliSettings Settings, string? ApiKey)> ReadSavedAsync(HomepageWidgetContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var services = context.Services;
-        var (saved, failure) = await HomepageGateSnapshot.ReadAsync(context, async () =>
-        (
-            Settings: await services.GetRequiredService<SettingsStore>().GetAsync<TautulliSettings>(TautulliSettings.Section, context.Aborted),
-            ApiKey: await services.GetRequiredService<SecretStore>().GetAsync(TautulliSettings.ApiKeySecret, context.Aborted)
-        ), s => TautulliWidget.MissingSetting(s.Settings, s.ApiKey));
-        return failure is null ? (From(saved.Settings, saved.ApiKey), null) : (null, failure);
+        return context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
+    }
+
+    /// <summary>The connection from the request's snapshot, or null when it isn't set up.</summary>
+    public static async Task<TautulliConnection?> OpenSavedAsync(HomepageWidgetContext context)
+    {
+        var (settings, apiKey) = await ReadSavedAsync(context);
+        return From(settings, apiKey);
     }
 
     public TautulliClient Client(IServiceProvider services) =>

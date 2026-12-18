@@ -15,19 +15,14 @@ public abstract class ArrCalendarWidget : HomepageWidgetComponent
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
-        var (saved, failure) = await ArrSource.ReadGatedAsync(context, App);
-        if (failure is not null)
-        {
-            throw HomepageGateSnapshot.Changed();
-        }
-
+        var saved = await ArrSource.ReadSavedAsync(context, App);
         var (window, result) = await ArrSource.CalendarAsync(context.Services, App, saved, context.Aborted);
         return ArrCards.Calendar(App, window, result);
     }
 
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context)
     {
-        var saved = await ArrSource.ReadSavedAsync(context.Services, App, context.Aborted);
+        var saved = await ArrSource.ReadSavedAsync(context, App);
         return ArrSource.MissingSetting(App, saved.Settings, saved.Token);
     }
 
@@ -51,15 +46,13 @@ public abstract class ArrQueueWidget : HomepageWidgetComponent
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
-        var (saved, failure) = await ArrSource.ReadGatedAsync(context, App);
-        return failure is null
-            ? ArrCards.Queue(App, await ArrSource.QueueAsync(context.Services, App, saved, context.Aborted))
-            : throw HomepageGateSnapshot.Changed();
+        var saved = await ArrSource.ReadSavedAsync(context, App);
+        return ArrCards.Queue(App, await ArrSource.QueueAsync(context.Services, App, saved, context.Aborted));
     }
 
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context)
     {
-        var saved = await ArrSource.ReadSavedAsync(context.Services, App, context.Aborted);
+        var saved = await ArrSource.ReadSavedAsync(context, App);
         return ArrSource.MissingSetting(App, saved.Settings, saved.Token);
     }
 

@@ -48,16 +48,16 @@ internal static class TautulliCompat
             return failure.ToCompatResult();
         }
 
-        var (connection, changed) = await TautulliConnection.OpenGatedAsync(context!);
-        if (connection is null)
+        var (settings, apiKey) = await TautulliConnection.ReadSavedAsync(context!);
+        if (TautulliConnection.From(settings, apiKey) is not { } connection)
         {
-            return changed!.ToCompatResult();
+            return NotSupplied(settings, apiKey);
         }
 
         var stats = await http.RequestServices.GetRequiredService<TautulliFeed>().GetStatsAsync(http.RequestServices, connection, http.RequestAborted);
         return stats.Outcome switch
         {
-            TautulliOutcome.Ok => OrganizrResponse.Success(Data(stats, connection.Settings, context!.CallerGroupId)),
+            TautulliOutcome.Ok => OrganizrResponse.Success(Data(stats, settings, context!.CallerGroupId)),
             TautulliOutcome.BadAnswer => OrganizrResponse.Error(ResponseError, StatusCodes.Status409Conflict),
             _ => OrganizrResponse.Error(ConnectionError, StatusCodes.Status500InternalServerError),
         };

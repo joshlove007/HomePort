@@ -44,11 +44,8 @@ internal static class ArrCompat
             return CompatFormKey.NotAuthorized(http.Request);
         }
 
-        var (saved, changed) = await ArrSource.ReadGatedAsync(context!, app);
-        if (changed is not null)
-        {
-            return changed.ToCompatResult();
-        }
+
+        var saved = await ArrSource.ReadSavedAsync(context!, app);
 
         var (_, result) = await ArrSource.CalendarAsync(http.RequestServices, app, saved, http.RequestAborted);
         return result.AnyOk ? OrganizrResponse.Success(result.Items) : Failed(app, result.Failure);
@@ -68,11 +65,8 @@ internal static class ArrCompat
             return CompatFormKey.NotAuthorized(http.Request);
         }
 
-        var (saved, changed) = await ArrSource.ReadGatedAsync(context!, app);
-        if (changed is not null)
-        {
-            return changed.ToCompatResult();
-        }
+
+        var saved = await ArrSource.ReadSavedAsync(context!, app);
 
         var result = await ArrSource.QueueAsync(http.RequestServices, app, saved, http.RequestAborted);
         return result.AnyOk

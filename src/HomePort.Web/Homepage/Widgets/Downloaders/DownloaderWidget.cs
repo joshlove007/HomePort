@@ -17,13 +17,8 @@ public abstract class DownloaderWidget : HomepageWidgetComponent
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        var (settings, queue, failure) = await DownloaderSource.LoadGatedAsync(context, Downloader);
-        if (failure is not null)
-        {
-            throw HomepageGateSnapshot.Changed();
-        }
-
-        return DownloaderView.Build(Downloader, queue!, settings, canControl: GroupLevels.Allows(context.CallerGroupId, GroupLevels.CoAdmin));
+        var (settings, queue) = await DownloaderSource.LoadSavedAsync(context, Downloader);
+        return DownloaderView.Build(Downloader, queue, settings, canControl: GroupLevels.Allows(context.CallerGroupId, GroupLevels.CoAdmin));
     }
 
     public override Task<string?> MissingSettingAsync(HomepageWidgetContext context) => DownloaderSource.MissingSettingAsync(Downloader, context);

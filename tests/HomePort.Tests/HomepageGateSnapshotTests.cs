@@ -15,8 +15,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace HomePort.Tests;
 
 /// <summary>
-/// A card's data is loaded with the settings it was authorized with: a request that passed the gate before an admin's
-/// save never loads with the settings that save wrote.
+/// A card's data is loaded with the settings it was authorized with (<see cref="HomepageWidgetContext.SnapshotAsync"/>): a
+/// request that passed the gate before an admin's save never loads with the settings that save wrote.
 /// </summary>
 public sealed class HomepageGateSnapshotTests : IDisposable
 {
@@ -56,7 +56,7 @@ public sealed class HomepageGateSnapshotTests : IDisposable
 
     [Theory]
     [MemberData(nameof(Widgets))]
-    public async Task A_load_racing_a_save_is_checked_again_and_never_uses_the_new_settings(string type, bool disable)
+    public async Task A_load_racing_a_save_uses_the_settings_the_gate_checked(string type, bool disable)
     {
         var widget = _factory.Services.GetRequiredService<HomepageWidgets>().Find(type)!;
         var (secretName, settings) = Settings(type, "http://old.test");
@@ -69,10 +69,10 @@ public sealed class HomepageGateSnapshotTests : IDisposable
         });
         await using var scope = _factory.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(secretName, "synthetic-secret", Cancel);
-        // The gate passed with the old item and settings...
-        var context = new HomepageWidgetContext(new DefaultHttpContext { RequestServices = scope.ServiceProvider }, item, widget.SettingsSection, GroupLevels.User);
+        var (context, failure) = await HomepageGate.CheckAsync(new DefaultHttpContext { RequestServices = scope.ServiceProvider }, widget, GroupLevels.User);
+        Assert.Null(failure);
 
-        // ...then an admin's save switches the item off (or raises its group) and points it elsewhere.
+        // An admin's save switches the item off (or raises its group) and points it elsewhere after the gate passed...
         await _factory.UpdateAsync(async db =>
         {
             var stored = await db.HomepageItems.FindAsync([item.Id], Cancel);
@@ -81,8 +81,18 @@ public sealed class HomepageGateSnapshotTests : IDisposable
             await db.SaveChangesAsync(Cancel);
         });
 
-        await Assert.ThrowsAsync<HttpRequestException>(() => widget.Create().LoadAsync(context));
-        Assert.Empty(_upstream.Hosts);
+        // ...and the request still loads with what the gate authorized, never with the new settings.
+        try
+        {
+            await widget.Create().LoadAsync(context!);
+        }
+        catch (HttpRequestException)
+        {
+            // The recorder answers 503, which most cards report as an app that couldn't be read.
+        }
+
+        Assert.Contains("old.test", _upstream.Hosts);
+        Assert.DoesNotContain("new.test", _upstream.Hosts);
     }
 
     private static (string Secret, object Settings) Settings(string type, string url) => type switch

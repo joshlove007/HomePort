@@ -12,13 +12,8 @@ public sealed partial class TautulliWidget
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
-        // The gate checked the item and settings a moment ago; a change in between counts as not set up (a 502 for the card).
-        var (connection, _) = await TautulliConnection.OpenGatedAsync(context);
-        if (connection is null)
-        {
-            throw HomepageGateSnapshot.Changed();
-        }
-
+        // The gate checked this same snapshot, so it is set up.
+        var connection = await TautulliConnection.OpenSavedAsync(context) ?? throw new HttpRequestException("Tautulli isn't set up.");
         var stats = await context.Services.GetRequiredService<TautulliFeed>().GetStatsAsync(context.Services, connection, context.Aborted);
         return stats.Outcome == TautulliOutcome.Ok
             ? TautulliCard.Build(stats, connection.Settings, context.CallerGroupId)
@@ -28,7 +23,7 @@ public sealed partial class TautulliWidget
     /// <summary>Organizr's not_empty check: <c>tautulliURL</c>, then <c>tautulliApikey</c>.</summary>
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context)
     {
-        var (settings, apiKey) = await TautulliConnection.ReadSavedAsync(context.Services, context.Aborted);
+        var (settings, apiKey) = await TautulliConnection.ReadSavedAsync(context);
         return MissingSetting(settings, apiKey);
     }
 
@@ -74,7 +69,7 @@ public sealed partial class TautulliWidget
 
     /// <summary>Tautulli's address: artwork cached through another Tautulli (and so maybe another Plex) is never served.</summary>
     public override async Task<string?> ImageCacheScopeAsync(HomepageWidgetContext context) =>
-        (await context.GetSettingsAsync<TautulliSettings>()).Server()?.BaseUri.AbsoluteUri;
+        (await TautulliConnection.ReadSavedAsync(context)).Settings.Server()?.BaseUri.AbsoluteUri;
 
     /// <summary>Whether <paramref name="request"/>'s image belongs to a row the caller's card or compat data contains; null when Tautulli couldn't be asked.</summary>
     private static async Task<(TautulliConnection? Connection, bool? Allowed)> AllowsAsync(HomepageImageRequest request, HomepageWidgetContext context)
@@ -84,7 +79,7 @@ public sealed partial class TautulliWidget
             return (null, false);
         }
 
-        if (await TautulliConnection.OpenGatedAsync(context) is not ({ } connection, _))
+        if (await TautulliConnection.OpenSavedAsync(context) is not { } connection)
         {
             return (null, false);
         }
