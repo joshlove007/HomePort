@@ -29,6 +29,10 @@ internal static class PlexAccess
     public static bool AllowsAny(PlexSettings settings, int callerGroupId) =>
         Enum.GetValues<PlexBlock>().Any(block => Allows(settings, block, callerGroupId));
 
+    /// <summary>Library section ids excluded from now playing or recently added; their items are hidden everywhere else too.</summary>
+    public static IReadOnlySet<string> ExcludedSections(PlexSettings settings) =>
+        PlexSettings.SectionIds(settings.StreamsExclude).Union(PlexSettings.SectionIds(settings.RecentExclude)).ToHashSet(StringComparer.Ordinal);
+
     /// <summary>User names and avatars: either "show names" setting, each with its own group.</summary>
     public static bool ShowUser(PlexSettings settings, int callerGroupId) =>
         ShowAddress(settings, callerGroupId) ||
@@ -103,11 +107,7 @@ internal sealed record PlexSource(PlexSettings Settings, PlexClient Client, stri
     /// <summary>Video playlists without "private" in the title, each with its first items.</summary>
     public async Task<IReadOnlyList<(string Title, IReadOnlyList<PlexItem> Items)>> PlaylistsAsync(PlexView view, CancellationToken cancellationToken)
     {
-        var playlists = (await Client.GetPlaylistsAsync(Token, cancellationToken))
-            .Where(playlist => playlist.PlaylistType is null or "video" && playlist.Key is not null &&
-                               !(playlist.Title ?? string.Empty).Contains("private", StringComparison.OrdinalIgnoreCase))
-            .Take(MaxPlaylists)
-            .ToList();
+        var playlists = Visible(await Client.GetPlaylistsAsync(Token, cancellationToken));
         var result = new List<(string, IReadOnlyList<PlexItem>)>();
         foreach (var playlist in playlists)
         {
@@ -118,6 +118,17 @@ internal sealed record PlexSource(PlexSettings Settings, PlexClient Client, stri
         return result;
     }
 
+    /// <summary>The rating keys of the playlists the card shows (see <see cref="PlaylistsAsync"/>).</summary>
+    public async Task<IReadOnlySet<string>> VisiblePlaylistIdsAsync(CancellationToken cancellationToken) =>
+        Visible(await Client.GetPlaylistsAsync(Token, cancellationToken)).Select(playlist => playlist.RatingKey).OfType<string>().ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>Video playlists without "private" in the title, at most <see cref="MaxPlaylists"/>.</summary>
+    private static List<PlexMetadata> Visible(IEnumerable<PlexMetadata> playlists) =>
+        [.. playlists
+            .Where(playlist => playlist.PlaylistType is null or "video" && playlist.Key is not null &&
+                               !(playlist.Title ?? string.Empty).Contains("private", StringComparison.OrdinalIgnoreCase))
+            .Take(MaxPlaylists)];
+
     /// <summary>One item's details; empty when Plex doesn't know it or it's in a library excluded from now playing or recently added.</summary>
     public async Task<IReadOnlyList<PlexItem>> MetadataAsync(string ratingKey, PlexView view, CancellationToken cancellationToken)
     {
@@ -126,7 +137,6 @@ internal sealed record PlexSource(PlexSettings Settings, PlexClient Client, stri
             return [];
         }
 
-        var excluded = PlexSettings.SectionIds(Settings.StreamsExclude).Union(PlexSettings.SectionIds(Settings.RecentExclude));
-        return item.LibrarySectionId is { } section && excluded.Contains(section, StringComparer.Ordinal) ? [] : [PlexItems.From(item, view)];
+        return item.LibrarySectionId is { } section && PlexAccess.ExcludedSections(Settings).Contains(section) ? [] : [PlexItems.From(item, view)];
     }
 }

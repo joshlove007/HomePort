@@ -24,7 +24,11 @@ public sealed partial class PlexWidget
             : null;
     }
 
-    public override void AddServices(WebApplicationBuilder builder) => builder.Services.AddIntegrationClient(PlexSource.ClientName);
+    public override void AddServices(WebApplicationBuilder builder)
+    {
+        builder.Services.AddIntegrationClient(PlexSource.ClientName);
+        builder.Services.AddSingleton<PlexImageAccess>();
+    }
 
     public override void MapEndpoints(IEndpointRouteBuilder app) => PlexEndpoints.MapHomePort(app);
 
@@ -32,7 +36,8 @@ public sealed partial class PlexWidget
 
     /// <summary>
     /// Artwork from the configured server only: <c>img</c> must be one of Plex's own artwork paths, and the caller must
-    /// be allowed at least one of the card's blocks. The token is added here, on the server.
+    /// be allowed at least one of the card's blocks, and the item or playlist it belongs to must be one the card would
+    /// show (see <see cref="PlexImageAccess"/>). The token is added here, on the server.
     /// </summary>
     public override async Task<byte[]?> LoadImageAsync(HomepageImageRequest request, HomepageWidgetContext context)
     {
@@ -43,6 +48,11 @@ public sealed partial class PlexWidget
         }
 
         var source = await PlexSource.OpenAsync(context.Services, settings, 0, context.Aborted);
+        if (!await context.Services.GetRequiredService<PlexImageAccess>().AllowsAsync(source, request.Image, context.CallerGroupId, context.Aborted))
+        {
+            return null;
+        }
+
         return await source.Client.GetPhotoAsync(source.Token, request.Image, request.Width, request.Height, context.Aborted);
     }
 }

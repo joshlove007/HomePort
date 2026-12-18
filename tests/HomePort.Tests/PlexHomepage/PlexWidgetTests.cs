@@ -343,9 +343,39 @@ public sealed class PlexWidgetTests : IDisposable
         Assert.NotEqual(FakePlex.Jpeg, outside);
         Assert.NotEqual(FakePlex.Jpeg, traversal);
         Assert.NotEqual(FakePlex.Jpeg, query);
-        var photo = Assert.Single(_app.Fake.Requests);
+        var photo = Assert.Single(_app.Fake.Requests, request => request.PathAndQuery.StartsWith("/photo/", StringComparison.Ordinal));
         Assert.StartsWith("/photo/:/transcode?width=600&height=300&minSize=1&upscale=1&url=%2Flibrary%2Fmetadata%2F200%2Fart%2F7", photo.PathAndQuery, StringComparison.Ordinal);
         Assert.Equal(FakePlex.Token, photo.Token);
+    }
+
+    [Fact]
+    public async Task Artwork_of_excluded_libraries_and_hidden_playlists_is_refused()
+    {
+        await _app.SetUpAsync();
+        using var user = await _app.ClientAsync("plex-art-hidden", GroupLevels.User);
+
+        Assert.Equal(FakePlex.Jpeg, await ImageAsync(user, "/library/metadata/42/thumb/9"));
+        // The same item at another size: the library lookup is cached.
+        Assert.Equal(FakePlex.Jpeg, await ImageAsync(user, "/library/metadata/42/thumb/9", width: 1200));
+        Assert.NotEqual(FakePlex.Jpeg, await ImageAsync(user, "/library/metadata/44/thumb/1"));
+        Assert.NotEqual(FakePlex.Jpeg, await ImageAsync(user, "/library/metadata/45/art/1"));
+        Assert.NotEqual(FakePlex.Jpeg, await ImageAsync(user, "/library/metadata/999/thumb/1"));
+        Assert.Equal(FakePlex.Jpeg, await ImageAsync(user, "/playlists/10/composite/1"));
+        Assert.NotEqual(FakePlex.Jpeg, await ImageAsync(user, "/playlists/11/composite/1"));
+        Assert.NotEqual(FakePlex.Jpeg, await ImageAsync(user, "/playlists/12/composite/1"));
+
+        Assert.Equal(1, _app.Fake.CountPath("/library/metadata/42"));
+        Assert.Equal(3, _app.Fake.CountPath("/photo/:/transcode"));
+    }
+
+    [Fact]
+    public async Task Playlist_artwork_needs_the_playlists_block()
+    {
+        await _app.SetUpAsync(settings => settings.PlaylistGroupId = GroupLevels.CoAdmin);
+        using var user = await _app.ClientAsync("plex-art-no-playlists", GroupLevels.User);
+
+        Assert.NotEqual(FakePlex.Jpeg, await ImageAsync(user, "/playlists/10/composite/1"));
+        Assert.Empty(_app.Fake.Requests);
     }
 
     [Fact]
@@ -387,10 +417,10 @@ public sealed class PlexWidgetTests : IDisposable
         Assert.Empty(_app.Fake.Requests);
     }
 
-    private static async Task<byte[]> ImageAsync(HttpClient client, string img)
+    private static async Task<byte[]> ImageAsync(HttpClient client, string img, int width = 600)
     {
         using var response = await client.GetAsync(
-            new Uri($"/api/v2/homepage/image?source=plex&img={Uri.EscapeDataString(img)}&height=300&width=600&key=k", UriKind.Relative), Cancel);
+            new Uri($"/api/v2/homepage/image?source=plex&img={Uri.EscapeDataString(img)}&height=300&width={width}&key=k", UriKind.Relative), Cancel);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return await response.Content.ReadAsByteArrayAsync(Cancel);
     }

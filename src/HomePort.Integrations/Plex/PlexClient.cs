@@ -95,6 +95,15 @@ public sealed partial class PlexClient(HttpClient http)
     /// </summary>
     public static bool IsImagePath(string? path) => path is not null && ImagePath().IsMatch(path);
 
+    /// <summary>
+    /// Whose artwork an <see cref="IsImagePath"/> path is: the item's rating key (<c>/library/metadata/&lt;id&gt;/...</c>)
+    /// or the playlist's (<c>/playlists/&lt;id&gt;/composite...</c>); both null for anything else.
+    /// </summary>
+    public static (string? ItemId, string? PlaylistId) ImageOwner(string? path) =>
+        path is not null && ImagePath().Match(path) is { Success: true } match
+            ? (match.Groups["item"].Success ? match.Groups["item"].Value : null, match.Groups["playlist"].Success ? match.Groups["playlist"].Value : null)
+            : (null, null);
+
     public static bool IsRatingKey(string? key) => key is not null && RatingKey().IsMatch(key);
 
     private Task<IReadOnlyList<PlexMetadata>> GetMetadataListAsync(string uri, string token, CancellationToken cancellationToken) =>
@@ -186,7 +195,7 @@ public sealed partial class PlexClient(HttpClient http)
     // No URL and no inner exception: callers log the type only.
     private static HttpRequestException Unreadable() => new("Plex sent an answer that couldn't be read.");
 
-    [GeneratedRegex(@"^/(library/metadata/[0-9]{1,12}/(thumb|art|banner|clearLogo)(/[0-9]{1,12})?|playlists/[0-9]{1,12}/composite(/[0-9]{1,12})?)\z")]
+    [GeneratedRegex(@"^/(library/metadata/(?<item>[0-9]{1,12})/(thumb|art|banner|clearLogo)(/[0-9]{1,12})?|playlists/(?<playlist>[0-9]{1,12})/composite(/[0-9]{1,12})?)\z")]
     private static partial Regex ImagePath();
 
     [GeneratedRegex(@"^/playlists/[0-9]{1,12}/items\z")]

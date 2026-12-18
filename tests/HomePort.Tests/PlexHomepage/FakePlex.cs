@@ -122,6 +122,7 @@ internal sealed class FakePlex : HttpMessageHandler
                     },
                 },
             }),
+            "/library/metadata/200" => Json(new { MediaContainer = new { Metadata = new object[] { new { ratingKey = "200", type = "show", title = "Example Show", librarySectionID = 2 } } } }),
             "/library/metadata/43" => Json(new { MediaContainer = new { size = 0 } }),
             "/library/metadata/44" => Json(new { MediaContainer = new { Metadata = new object[] { new { ratingKey = "44", type = "movie", title = "Excluded Home Video", librarySectionID = 9 } } } }),
             "/library/metadata/45" => Json(new { MediaContainer = new { Metadata = new object[] { new { ratingKey = "45", type = "movie", title = "Excluded Recent", librarySectionID = "7" } } } }),
