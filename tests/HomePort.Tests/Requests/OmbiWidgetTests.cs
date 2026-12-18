@@ -352,6 +352,9 @@ public sealed class OmbiWidgetTests : IDisposable
             Assert.Equal((true, "Connected. Ombi has 2 movie request(s)."), await OmbiAdmin.TestAsync(services, coAdminCaller, Settings(s => s.Url = "http://evil.test"), SecretStore.Masked, Cancel));
 
             Assert.Equal(OmbiAdmin.ReenterKey, (await OmbiAdmin.SaveAsync(services, adminCaller, Settings(s => s.Url = "http://moved.test"), SecretStore.Masked, Cancel))?.Message);
+            // A padded mask is still the mask, not a new key.
+            Assert.Equal(OmbiAdmin.ReenterKey, (await OmbiAdmin.SaveAsync(services, adminCaller, Settings(s => s.Url = "http://moved.test"), " ***Secure*** ", Cancel))?.Message);
+            Assert.Equal(OmbiAdmin.ReenterKey, (await OmbiAdmin.TestAsync(services, adminCaller, Settings(s => s.DisableCertCheck = true), "\t***Secure***\n", Cancel)).Message);
             Assert.Equal(OmbiAdmin.ReenterKey, (await OmbiAdmin.SaveAsync(services, adminCaller, Settings(s => s.DisableCertCheck = true), null, Cancel))?.Message);
             Assert.Equal(OmbiAdmin.ReenterKey, (await OmbiAdmin.TestAsync(services, adminCaller, Settings(s => s.Url = "http://moved.test"), SecretStore.Masked, Cancel)).Message);
             Assert.NotNull(await OmbiAdmin.SaveAsync(services, adminCaller, Settings(s => s.Url = "ftp://ombi.test"), "new-synthetic", Cancel));

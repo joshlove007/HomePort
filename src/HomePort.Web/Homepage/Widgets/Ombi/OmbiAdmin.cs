@@ -21,6 +21,8 @@ internal static class OmbiAdmin
     /// <summary>Saves <paramref name="form"/>; <paramref name="apiKey"/> as <see cref="SecretStore.ApplyAsync"/> takes it (masked or null keeps it).</summary>
     public static async Task<AdminError?> SaveAsync(IServiceProvider services, CurrentUser opener, OmbiSettings form, string? apiKey, CancellationToken cancellationToken)
     {
+        // Trimmed once, so the mask check and what's stored see the same value (" ***Secure*** " is the mask too).
+        apiKey = apiKey?.Trim();
         var db = services.GetRequiredService<HomePortDb>();
         var time = services.GetRequiredService<TimeProvider>();
         var store = services.GetRequiredService<SettingsStore>();
@@ -57,7 +59,7 @@ internal static class OmbiAdmin
             var keyChanged = isAdmin && !KeepsKey(apiKey);
             if (keyChanged)
             {
-                await secrets.ApplyAsync(OmbiSettings.ApiKeySecret, apiKey!.Trim(), cancellationToken);
+                await secrets.ApplyAsync(OmbiSettings.ApiKeySecret, apiKey, cancellationToken);
             }
 
             AdminAudit.Add(db, caller, time, "homepage.update", keyChanged ? "Ombi settings and API key" : "Ombi settings");
@@ -73,6 +75,7 @@ internal static class OmbiAdmin
     public static async Task<(bool Ok, string Message)> TestAsync(
         IServiceProvider services, CurrentUser opener, OmbiSettings form, string? typedKey, CancellationToken cancellationToken)
     {
+        typedKey = typedKey?.Trim();
         var db = services.GetRequiredService<HomePortDb>();
         if (await AdminPage.ResolveCallerAsync(db, opener, services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime, cancellationToken) is not { } caller)
         {
@@ -82,7 +85,7 @@ internal static class OmbiAdmin
         // The saved connection and key from one snapshot, so a save in between can't pair a new key with the old address.
         var (saved, stored) = await OmbiSource.ReadSavedAsync(services, cancellationToken);
         var settings = caller.GroupId == GroupLevels.Admin ? Merge(saved, form, isAdmin: true) : saved;
-        var apiKey = caller.GroupId == GroupLevels.Admin && !KeepsKey(typedKey) ? typedKey!.Trim() : stored;
+        var apiKey = caller.GroupId == GroupLevels.Admin && !KeepsKey(typedKey) ? typedKey : stored;
         if (KeepsKey(typedKey) && !MayKeepKey(saved, settings) && stored is not null)
         {
             return (false, ReenterKey);
