@@ -67,7 +67,8 @@ internal static class RequestCard
         {
             title,
             notice,
-            canRequest = GroupLevels.Allows(caller.GroupId, options.RequestGroupId),
+            // Someone HomePort can't match to an account in the app can't request, so they don't get the search box.
+            canRequest = GroupLevels.Allows(caller.GroupId, options.RequestGroupId) && (caller.IsManager || caller.Username is not null || caller.Email is not null),
             canManage = caller.IsManager,
             empty = visible.Count == 0,
             more = hidden > 0 ? $"and {hidden} more" : null,
