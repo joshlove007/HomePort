@@ -105,8 +105,13 @@ internal static class HomepageRules
         return null;
     }
 
-    /// <summary>Stores an uploaded CA certificate (PEM or DER, at most 64 KB, no private key) as PEM.</summary>
-    public static async Task<AdminError?> SaveCustomCaAsync(HomePortOptions options, byte[] upload, CancellationToken cancellationToken)
+    /// <summary>
+    /// Stores an uploaded CA certificate (PEM or DER, at most 64 KB, no private key) as PEM. It's written to a
+    /// temporary file next to the CA and then moved over it, so the CA file is never read half-written and a failed
+    /// write leaves the previous one in place. <paramref name="writeFile"/> replaces the write in tests.
+    /// </summary>
+    public static async Task<AdminError?> SaveCustomCaAsync(
+        HomePortOptions options, byte[] upload, CancellationToken cancellationToken, Func<string, string, CancellationToken, Task>? writeFile = null)
     {
         if (CustomCertificateAuthority.Parse(upload) is not { } certificates)
         {
@@ -115,7 +120,17 @@ internal static class HomepageRules
 
         var path = HomepageSetup.CustomCaPath(options);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, CustomCertificateAuthority.ToPem(certificates), cancellationToken);
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await (writeFile ?? File.WriteAllTextAsync)(temporary, CustomCertificateAuthority.ToPem(certificates), cancellationToken);
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+
         return null;
     }
 

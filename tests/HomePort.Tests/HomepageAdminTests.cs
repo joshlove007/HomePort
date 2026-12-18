@@ -112,4 +112,36 @@ public sealed class HomepageAdminTests : IDisposable
         HomepageRules.RemoveCustomCa(options);
         Assert.False(File.Exists(HomepageSetup.CustomCaPath(options)));
     }
+
+    [Fact]
+    public async Task A_failed_ca_upload_keeps_the_previous_ca_and_leaves_no_temporary_file()
+    {
+        var options = _factory.Services.GetRequiredService<HomePortOptions>();
+        var path = HomepageSetup.CustomCaPath(options);
+        using var oldKey = ECDsa.Create();
+        using var oldCa = new CertificateRequest("CN=Old CA", oldKey, HashAlgorithmName.SHA256).CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        using var newKey = ECDsa.Create();
+        using var newCa = new CertificateRequest("CN=New CA", newKey, HashAlgorithmName.SHA256).CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        Assert.Null(await HomepageRules.SaveCustomCaAsync(options, oldCa.Export(X509ContentType.Cert), Cancel));
+        var before = await File.ReadAllTextAsync(path, Cancel);
+        string? written = null;
+
+        // The disk fills up halfway through writing the new CA.
+        async Task WriteHalfThenFail(string file, string text, CancellationToken cancellationToken)
+        {
+            written = file;
+            await File.WriteAllTextAsync(file, text[..(text.Length / 2)], cancellationToken);
+            throw new IOException("Disk full");
+        }
+
+        await Assert.ThrowsAsync<IOException>(() => HomepageRules.SaveCustomCaAsync(options, newCa.Export(X509ContentType.Cert), Cancel, WriteHalfThenFail));
+
+        Assert.NotEqual(path, written);
+        Assert.Equal(Path.GetDirectoryName(path), Path.GetDirectoryName(written));
+        Assert.Equal(before, await File.ReadAllTextAsync(path, Cancel));
+        Assert.Equal([path], Directory.GetFiles(Path.GetDirectoryName(path)!));
+
+        Assert.Null(await HomepageRules.SaveCustomCaAsync(options, newCa.Export(X509ContentType.Cert), Cancel));
+        Assert.Equal(newCa.ExportCertificatePem() + "\n", await File.ReadAllTextAsync(path, Cancel));
+    }
 }

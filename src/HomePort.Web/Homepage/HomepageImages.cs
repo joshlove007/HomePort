@@ -131,8 +131,9 @@ internal static partial class HomepageImages
 
     private static IResult ImageResult(HttpContext http, byte[] bytes)
     {
-        // Gated content: browsers may keep it briefly, shared caches never.
-        http.Response.Headers.CacheControl = "private, max-age=3600";
+        // Gated content: shared caches never keep it, and the browser asks again each time, so access that was
+        // taken away (a group change, a sign-out) applies to artwork at once.
+        http.Response.Headers.CacheControl = "private, no-cache";
         return Results.Bytes(bytes, ContentTypeOf(bytes) ?? JpegContentType);
     }
 

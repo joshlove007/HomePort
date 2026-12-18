@@ -46,7 +46,8 @@
 
   const safeUrl = value => {
     try {
-      const url = new URL(String(value).trim(), location.href);
+      // Relative to the page's <base href="/">, so links work the same on /tab/<name> deep links.
+      const url = new URL(String(value).trim(), document.baseURI);
       return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
     } catch {
       return null;

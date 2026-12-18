@@ -211,7 +211,7 @@ public sealed class HomepageImageTests : IDisposable
         using var response = await client.GetAsync(uri, Cancel);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("image/jpeg", response.Content.Headers.ContentType?.MediaType);
-        Assert.True(response.Headers.CacheControl is { Private: true, MaxAge.TotalSeconds: 3600 });
+        Assert.True(response.Headers.CacheControl is { Private: true, NoCache: true, MaxAge: null });
         return await response.Content.ReadAsByteArrayAsync(Cancel);
     }
 }
