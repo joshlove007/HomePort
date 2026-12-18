@@ -57,6 +57,7 @@ internal sealed class OidcProviderSettings
     public const string AuthSecret = "secret";
     public const string AuthCertificate = "certificate";
     public const string AuthNone = "none";
+    public const string AuthNotChosen = "";
 
     public bool Enabled { get; set; }
 
@@ -94,9 +95,11 @@ internal sealed class OidcProviderSettings
     /// <summary>
     /// HomePort's own: how it proves itself at the token endpoint, <see cref="AuthSecret"/> (a confidential client),
     /// <see cref="AuthNone"/> (a public client that proves itself with PKCE alone and never sends a secret) or, for
-    /// Entra, <see cref="AuthCertificate"/>. Only an Admin chooses it, on the provider's page.
+    /// Entra, <see cref="AuthCertificate"/>. Only an Admin chooses it, on the provider's page. Empty until then (an
+    /// imported provider, say): sign-in sends the client secret if there is one, so a provider with no secret stored and
+    /// no secret file works as a public client, and the last-way-to-sign-in check counts it as one.
     /// </summary>
-    public string ClientAuth { get; set; } = AuthSecret;
+    public string ClientAuth { get; set; } = AuthNotChosen;
 
     /// <summary>HomePort's own: a <c>file:/run/secrets/...</c> reference to read the client secret from instead of storing it.</summary>
     public string ClientSecretFile { get; set; } = string.Empty;
@@ -106,6 +109,9 @@ internal sealed class OidcProviderSettings
 
     [JsonIgnore]
     public bool IsPublicClient => ClientAuth == AuthNone;
+
+    [JsonIgnore]
+    public bool ClientAuthChosen => !string.IsNullOrEmpty(ClientAuth);
 
     [JsonIgnore]
     public DateOnly? ClientSecretExpiryDate =>

@@ -69,7 +69,8 @@ Each one checks again on the server that you're still a signed-in Admin. Nobody 
 in, here or on the single sign-on pages: set a password or link another sign-in first. A single sign-on link only
 counts as a way in while sign-in would accept it: its provider is switched on with a client id and discovery URL, the
 credential it signs in with is readable (for Entra ID with a certificate, the certificate; for a client with a secret,
-the stored secret or its file; a provider set to *public client* on its page needs neither), and the provider's discovery document, which HomePort
+the stored secret or its file; a provider set to *public client* on its page needs neither, and so does one whose
+mode no Admin has chosen yet while it has no secret stored and no secret file), and the provider's discovery document, which HomePort
 reads (or takes from sign-in's cache) just before the check, names the issuer the link was made with. A secret file is
 also read just before the check (never while the database is locked for the change) and only counts if the provider
 still names that same file. A provider whose
