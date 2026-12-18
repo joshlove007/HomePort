@@ -155,7 +155,7 @@ public sealed class SpeedtestWidgetTests : IDisposable
         const string compat = "/api/v2/homepage/speedtest/data";
 
         // Plugin off: not set up, for everyone.
-        using (var off = await aliceClient.GetAsync(card, Cancel))
+        using (var off = await aliceClient.GetHomepageDataAsync(card, Cancel))
         {
             Assert.Equal(HttpStatusCode.UnprocessableEntity, off.StatusCode);
         }
@@ -187,14 +187,14 @@ public sealed class SpeedtestWidgetTests : IDisposable
         Assert.StartsWith("No results yet", empty.GetProperty("note").GetString(), StringComparison.Ordinal);
 
         // The plugin needs a signed-in caller within its group; the compat route stays the tracker's only.
-        using (var anonymous = await guest.GetAsync(card, Cancel))
+        using (var anonymous = await guest.GetHomepageDataAsync(card, Cancel))
         {
             Assert.Equal(HttpStatusCode.UnprocessableEntity, anonymous.StatusCode);
         }
 
         (await CompatCalls.GetAsync(aliceClient, compat)).AssertError(HttpStatusCode.UnprocessableEntity, "speedtestURL was not supplied");
         await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync("speedtest", new { enabled = true, menuGroupId = GroupLevels.PowerUser }, Cancel));
-        using (var outside = await aliceClient.GetAsync(card, Cancel))
+        using (var outside = await aliceClient.GetHomepageDataAsync(card, Cancel))
         {
             Assert.Equal(HttpStatusCode.UnprocessableEntity, outside.StatusCode);
         }
@@ -251,12 +251,12 @@ public sealed class SpeedtestWidgetTests : IDisposable
         var path = new Uri("/homepage/data/speedtest", UriKind.Relative);
         _tracker.Respond = _ => Json("<html>sign in</html>", "text/html");
 
-        using (var forbidden = await user.GetAsync(path, Cancel))
+        using (var forbidden = await user.GetHomepageDataAsync(path, Cancel))
         {
             Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
         }
 
-        using var failed = await power.GetAsync(path, Cancel);
+        using var failed = await power.GetHomepageDataAsync(path, Cancel);
         Assert.Equal(HttpStatusCode.BadGateway, failed.StatusCode);
         Assert.Equal("Speedtest couldn't be reached.", JsonElement.Parse(await failed.Content.ReadAsStringAsync(Cancel)).GetProperty("error").GetString());
     }
@@ -390,7 +390,7 @@ public sealed class SpeedtestWidgetTests : IDisposable
         guest.Timeout = TimeSpan.FromSeconds(15);
 
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        using (var card = await guest.GetAsync(new Uri("/homepage/data/speedtest", UriKind.Relative), Cancel))
+        using (var card = await guest.GetHomepageDataAsync(new Uri("/homepage/data/speedtest", UriKind.Relative), Cancel))
         {
             Assert.Equal(HttpStatusCode.BadGateway, card.StatusCode);
         }
@@ -438,7 +438,7 @@ public sealed class SpeedtestWidgetTests : IDisposable
         });
         using var guest = factory.AnonymousClient();
 
-        using (var card = await guest.GetAsync(new Uri("/homepage/data/speedtest", UriKind.Relative), Cancel))
+        using (var card = await guest.GetHomepageDataAsync(new Uri("/homepage/data/speedtest", UriKind.Relative), Cancel))
         {
             Assert.Equal(HttpStatusCode.BadGateway, card.StatusCode);
         }
@@ -481,7 +481,7 @@ public sealed class SpeedtestWidgetTests : IDisposable
 
     private static async Task<JsonElement> CardAsync(HttpClient client)
     {
-        using var response = await client.GetAsync(new Uri("/homepage/data/speedtest", UriKind.Relative), Cancel);
+        using var response = await client.GetHomepageDataAsync(new Uri("/homepage/data/speedtest", UriKind.Relative), Cancel);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         return JsonElement.Parse(await response.Content.ReadAsStringAsync(Cancel));
     }

@@ -72,7 +72,7 @@ public partial class SpeedtestWidget
         builder.Services.AddSingleton<SpeedtestFeed>();
     }
 
-    public override void MapCompat(RouteGroupBuilder api) => api.MapGet("/homepage/speedtest/data", (Delegate)GetCompatDataAsync);
+    public override void MapCompat(RouteGroupBuilder api) => api.MapGet("/homepage/speedtest/data", (Delegate)GetCompatDataAsync).WithWidgetErrors(WidgetType);
 
     /// <summary>
     /// <c>GET /api/v2/homepage/speedtest/data</c>: the item gate, then the tracker's latest result in Organizr's shape.

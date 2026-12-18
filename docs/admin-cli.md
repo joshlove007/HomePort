@@ -1,7 +1,7 @@
 # The admin command
 
-For getting into HomePort when the web pages can't help: the first sign-in after importing from Organizr, a lost
-phone, a single sign-on link that points at the wrong account. It runs inside the container, against the same data
+For getting into HomePort when the web pages can't help: the first Admin of a fresh install, the first sign-in
+after importing from Organizr, a lost phone, a single sign-on link that points at the wrong account. It runs inside the container, against the same data
 folder and keys as the web app, and needs no account: having the server is the proof.
 
 ```bash
@@ -17,6 +17,7 @@ read from the database on every request, so the web app sees the change at once.
 | Command | What it does |
 | --- | --- |
 | `list-admins` | Lists the Admin and Co-Admin accounts: where each came from, whether it has a password, two-factor sign-in and which links, and whether it can sign in right now by the current sign-in settings. Says so when no Admin can sign in. |
+| `create-admin <user> [--email <email>]` | Creates a local account in the Admin group, with a password read from standard input like `set-password`. For a fresh install with nothing to import; it also works when Admins exist (to get back in), and then says so. Refused when the user name or email is already used by another account, as a user name or an email. Prints what to do next. |
 | `set-password <user>` | Sets the account's HomePort password, read from standard input (never from the command line). At least 8 characters. Ends all of the account's sessions. Works for any account, imported, directory and single sign-on ones included; the account keeps its origin. |
 | `reset-2fa <user>` | Turns off two-factor sign-in (the TOTP secret and recovery codes go). The person signs in with their password alone and can set it up again. |
 | `link-ldap <user>` | Makes the account a directory account linked to the configured LDAP directory under its own user name, exactly as the importer does. Sign-in only lets the directory into an Admin or Co-Admin account that has this link. Refused when another account already holds that name in the directory. |
@@ -27,12 +28,12 @@ read from the database on every request, so the web app sees the change at once.
 what it says, 1 when it was refused or failed (the reason is printed, nothing is changed), 2 for a usage error.
 
 Every command, refused ones too, leaves an entry in the audit log under the name `command line`: `user.password-reset`,
-`user.2fa.reset`, `user.directory-link`, `user.sso-link`, `user.links-removed`, `admin-cli.list-admins` or
+`user.create`, `user.2fa.reset`, `user.directory-link`, `user.sso-link`, `user.links-removed`, `admin-cli.list-admins` or
 `admin-cli.refused`. Passwords never appear in the audit log, the output or any log.
 
 ### Typing the password
 
-Interactively (`docker exec -it`), `set-password` asks twice and doesn't echo. From a script, pipe it in on standard
+Interactively (`docker exec -it`), `set-password` and `create-admin` ask twice and don't echo. From a script, pipe it in on standard
 input (`-i`, not `-t`); only the first line is read:
 
 ```bash
@@ -65,16 +66,42 @@ Admins (not Co-Admins) also get these buttons on *Admin > People > Users*:
 
 Each one checks again on the server that you're still a signed-in Admin. Nobody can remove their own last way to sign
 in, here or on the single sign-on pages: set a password or link another sign-in first. A single sign-on link only
-counts as a way in while sign-in would accept it: its provider is switched on with a client id and discovery URL (and,
-for Entra ID with a certificate, a certificate HomePort can read), and the provider's discovery document, which HomePort
+counts as a way in while sign-in would accept it: its provider is switched on with a client id and discovery URL, the
+credential it signs in with is readable (for Entra ID with a certificate, the certificate; for a client with a secret,
+the stored secret or its file; a public client needs neither), and the provider's discovery document, which HomePort
 reads (or takes from sign-in's cache) just before the check, names the issuer the link was made with. A provider whose
-document can't be read doesn't count.
+document can't be read doesn't count. A password or directory link only counts while the account's two-factor
+sign-in, if it's on, can be completed: its secret is readable or a recovery code is left.
 
 Removing a single sign-on link, anywhere (this button, the single sign-on pages, `admin unlink`), also stops trusting
 the account's username and email for automatic linking. Otherwise the person's next sign-in with that provider would
 simply link the account again by its name or email. Only an explicit link brings that sign-in back: the person links it
 from their profile after signing in another way, or you run `admin link-oidc`. A full Admin changing their username or
 email on the Users page makes them trusted again.
+
+## A fresh install
+
+With nothing to import, create the first Admin from the server, then sign in with it:
+
+```bash
+docker exec -it homeport dotnet HomePort.Web.dll admin create-admin alice --email alice@example.com
+```
+
+Sign in at `/signin?local=1` (the password form, even when single sign-on redirects automatically), then turn on
+two-factor sign-in for it at `/account/security`, and set up the directory or single sign-on at `/admin/signin` and
+`/admin/oidc`. The user name and email can't contain line breaks or other control characters.
+
+If sign-in is set to the directory only (`external`), HomePort never checks local passwords, so the new password can't
+be used; the command says so. Give the account a way in with `admin link-ldap <user>` (then sign in with its directory
+password) or `admin link-oidc <user> <provider> <subject>`, or have an Admin who can sign in switch the mode to `both`.
+
+**Moving from Organizr?** Don't create Admins first: the import keeps Organizr's user ids, so it replaces any HomePort
+account with the same id (its password, two-factor sign-in, sessions and links go). Import first and follow the
+[cutover steps](#cutover-signing-in-as-an-imported-admin) below and in [import.md](import.md).
+
+**Locked out?** Run it again with another name when no Admin can sign in; the output names the Admins that already
+exist. Once you're back in, check that one of them can sign in, then sign in as that Admin and delete or disable the
+temporary account on the Users page (nobody can delete or disable the account they're signed in with).
 
 ## Cutover: signing in as an imported admin
 

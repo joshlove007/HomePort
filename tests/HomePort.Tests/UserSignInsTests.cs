@@ -106,6 +106,26 @@ public sealed class UserSignInsTests : IDisposable
     }
 
     [Fact]
+    public async Task Removing_every_sso_link_needs_no_discovery_to_see_the_password_left()
+    {
+        await SetUpDirectoryAndSsoAsync();
+        var bob = await AddUserAsync("bob", GroupLevels.User);
+        await GiveTwoFactorAndSsoAsync(bob);
+        await _factory.UpdateAsync(db => db.Users.Where(u => u.Id == bob.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, LocalPasswords.Hash(bob, "Bob-pass-word-1")), Ct));
+        var admin = await CallerAsync(await AddUserAsync("root", GroupLevels.Admin));
+
+        // As the Users page runs it: no provider's discovery document has been read.
+        UserSignIns.Removal? removal = null;
+        Assert.Null(await AdminPage.RunAsCallerAsync(Scopes, admin, TimeProvider.System, async (services, current) =>
+        {
+            (removal, var error) = await UserSignIns.RemoveLinksAsync(services, current, bob.Id, null, Ct);
+            return error;
+        }));
+
+        Assert.Equal(new UserSignIns.Removal(1, CanStillSignIn: true), removal);
+    }
+
+    [Fact]
     public async Task Linking_to_the_directory_leaves_a_name_another_account_holds_alone()
     {
         await SetUpDirectoryAndSsoAsync();

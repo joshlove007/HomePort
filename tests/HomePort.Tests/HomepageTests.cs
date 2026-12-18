@@ -144,18 +144,26 @@ public sealed class HomepageTests
         using var power = await factory.SignedInClientAsync(await factory.AddUserAsync("data-power", GroupLevels.PowerUser));
         var path = new Uri("/homepage/data/welcome", UriKind.Relative);
 
+        // The gate answers first, header or not.
         using (var denied = await guest.GetAsync(path, Cancel))
         {
             Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
         }
 
-        using (var forbidden = await user.GetAsync(path, Cancel))
+        using (var forbidden = await user.GetHomepageDataAsync(path, Cancel))
         {
             Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
             Assert.Equal(HomepageGate.NotApprovedMessage, (await ReadJsonAsync(forbidden)).GetProperty("error").GetString());
         }
 
-        using (var allowed = await power.GetAsync(path, Cancel))
+        // Without homepage.js's header (a request another site's page made), nothing is loaded.
+        using (var noHeader = await power.GetAsync(path, Cancel))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, noHeader.StatusCode);
+            Assert.Contains(HomepageEndpoints.RequestHeader, (await ReadJsonAsync(noHeader)).GetProperty("error").GetString(), StringComparison.Ordinal);
+        }
+
+        using (var allowed = await power.GetHomepageDataAsync(path, Cancel))
         {
             Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
             Assert.Equal("no-store", allowed.Headers.CacheControl?.ToString());
@@ -169,15 +177,72 @@ public sealed class HomepageTests
             db.HomepageItems.Single().Enabled = false;
             await db.SaveChangesAsync();
         });
-        using (var disabled = await power.GetAsync(path, Cancel))
+        using (var disabled = await power.GetHomepageDataAsync(path, Cancel))
         {
             Assert.Equal(HttpStatusCode.Conflict, disabled.StatusCode);
             Assert.Equal("homepageWelcomeEnabled module is not enabled", (await ReadJsonAsync(disabled)).GetProperty("error").GetString());
         }
 
-        using var unknown = await power.GetAsync(new Uri("/homepage/data/nope", UriKind.Relative), Cancel);
+        using var unknown = await power.GetHomepageDataAsync(new Uri("/homepage/data/nope", UriKind.Relative), Cancel);
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
     }
+
+    [Fact]
+    public async Task Whatever_a_widget_throws_is_answered_as_an_unreachable_app_and_logged_without_its_text()
+    {
+        using var factory = new HomePortFactory { TestServices = services => services.AddSingleton(TestBrokenWidget.Catalog()) };
+        await factory.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "test-broken", Enabled = true, RequiredGroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync();
+        });
+        using var guest = factory.AnonymousClient();
+
+        using (var data = await guest.GetHomepageDataAsync(new Uri("/homepage/data/test-broken", UriKind.Relative), Cancel))
+        {
+            Assert.Equal(HttpStatusCode.BadGateway, data.StatusCode);
+            Assert.Equal("Test broken couldn't be reached.", (await ReadJsonAsync(data)).GetProperty("error").GetString());
+        }
+
+        using (var image = await guest.GetAsync(new Uri("/api/v2/homepage/image?source=test-broken&img=a&height=10&width=10", UriKind.Relative), Cancel))
+        {
+            Assert.Equal(HttpStatusCode.OK, image.StatusCode);
+            Assert.Equal(HomepageImages.Placeholder, await image.Content.ReadAsByteArrayAsync(Cancel));
+        }
+
+        // The widget's own routes, with .WithWidgetErrors(...).
+        (await CompatCalls.GetAsync(guest, TestBrokenWidget.CompatPath)).AssertError(HttpStatusCode.InternalServerError, HomepageEndpoints.CompatFailureMessage);
+        using (var native = await guest.GetAsync(new Uri(TestBrokenWidget.NativePath, UriKind.Relative), Cancel))
+        {
+            Assert.Equal(HttpStatusCode.BadGateway, native.StatusCode);
+            Assert.Equal("Test broken couldn't be reached.", (await ReadJsonAsync(native)).GetProperty("error").GetString());
+        }
+
+        var warnings = factory.Logs.Entries.Where(e => e.Message.Contains("test-broken", StringComparison.Ordinal)).Select(e => e.Message).ToList();
+        Assert.Equal(2, warnings.Count(m => m.Contains(nameof(ArgumentException), StringComparison.Ordinal)));
+        Assert.Contains(warnings, m => m.Contains(nameof(InvalidDataException), StringComparison.Ordinal));
+        Assert.Contains(warnings, m => m.Contains(nameof(OverflowException), StringComparison.Ordinal));
+        Assert.DoesNotContain(factory.Logs.Entries, e => e.Message.Contains("synthetic-secret", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_widgets_own_data_route_can_require_the_homepage_header()
+    {
+        using var factory = new HomePortFactory { TestServices = services => services.AddSingleton(TestRegionWidget.Catalog()) };
+        using var guest = factory.AnonymousClient();
+        var path = new Uri(TestRegionWidget.RegionPath, UriKind.Relative);
+
+        using (var noHeader = await guest.GetAsync(path, Cancel))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, noHeader.StatusCode);
+            Assert.Contains(HomepageEndpoints.RequestHeader, (await ReadJsonAsync(noHeader)).GetProperty("error").GetString(), StringComparison.Ordinal);
+        }
+
+        using var withHeader = await guest.GetHomepageDataAsync(path, Cancel);
+        Assert.Equal(HttpStatusCode.OK, withHeader.StatusCode);
+        Assert.True((await ReadJsonAsync(withHeader)).GetProperty("playing").GetBoolean());
+    }
+
 
     [Fact]
     public async Task A_widget_that_is_not_set_up_is_hidden_and_answers_422()
