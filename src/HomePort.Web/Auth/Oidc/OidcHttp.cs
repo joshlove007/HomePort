@@ -169,50 +169,64 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
 
     /// <summary>
     /// The ids and display names of every group the signed-in Entra user belongs to, directly or not, read from Graph
-    /// with their access token (needs <c>GroupMember.Read.All</c>). Empty when Graph refuses or can't be reached.
+    /// with their access token (needs <c>GroupMember.Read.All</c>). Null unless every page was read: a partial list
+    /// could map someone to the wrong group, so a refusal, an unreadable page, a link away from Graph or running into
+    /// the page limit all count as failure.
     /// </summary>
-    public async Task<IReadOnlyList<string>> GetEntraGroupsAsync(string accessToken, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<string>?> GetEntraGroupsAsync(string accessToken, CancellationToken cancellationToken)
     {
         var groups = new List<string>();
-        string? next = GraphBase + "v1.0/me/transitiveMemberOf/microsoft.graph.group?$select=id,displayName&$top=999";
+        // Casting to microsoft.graph.group is an advanced query: Graph wants $count=true and ConsistencyLevel: eventual.
+        string? next = GraphBase + "v1.0/me/transitiveMemberOf/microsoft.graph.group?$count=true&$select=id,displayName&$top=999";
         try
         {
             for (var page = 0; page < MaxGraphPages && next is not null; page++)
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, next);
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+                request.Headers.Add("ConsistencyLevel", "eventual");
                 using var response = await http.SendAsync(request, cancellationToken);
                 if (!response.IsSuccessStatusCode)
                 {
                     LogGraphFailed(logger, (int)response.StatusCode);
-                    break;
+                    return null;
                 }
 
-                if (await ReadJsonAsync(response, cancellationToken) is not { ValueKind: JsonValueKind.Object } json)
+                if (await ReadJsonAsync(response, cancellationToken) is not { ValueKind: JsonValueKind.Object } json ||
+                    !json.TryGetProperty("value", out var values) || values.ValueKind != JsonValueKind.Array)
                 {
-                    break;
+                    LogGraphIncomplete(logger, "an unreadable page");
+                    return null;
                 }
 
-                if (json.TryGetProperty("value", out var values) && values.ValueKind == JsonValueKind.Array)
+                foreach (var group in values.EnumerateArray())
                 {
-                    foreach (var group in values.EnumerateArray())
-                    {
-                        groups.AddRange(new[] { StringOf(group, "id"), StringOf(group, "displayName") }.OfType<string>().Where(v => v.Length > 0));
-                    }
+                    groups.AddRange(new[] { StringOf(group, "id"), StringOf(group, "displayName") }.OfType<string>().Where(v => v.Length > 0));
                 }
 
+                next = StringOf(json, "@odata.nextLink");
                 // The token only ever goes back to Graph itself.
-                next = StringOf(json, "@odata.nextLink") is { } link && link.StartsWith(GraphBase, StringComparison.Ordinal) ? link : null;
+                if (next is not null && !next.StartsWith(GraphBase, StringComparison.Ordinal))
+                {
+                    LogGraphIncomplete(logger, "a next page outside Microsoft Graph");
+                    return null;
+                }
             }
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             LogUnreachable(logger, exception, "Microsoft Graph");
+            return null;
+        }
+
+        if (next is not null)
+        {
+            LogGraphIncomplete(logger, $"more than {MaxGraphPages} pages");
+            return null;
         }
 
         return groups;
     }
-
     // Discovery already refuses these; this keeps a token from ever going to a plain http address.
     private static void RequireSecure(string url, string field)
     {
@@ -256,6 +270,9 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
 
     [LoggerMessage(EventId = 401, Level = LogLevel.Warning, Message = "OIDC: the userinfo endpoint answered {Status}; using the ID token's claims only")]
     private static partial void LogUserInfoFailed(ILogger logger, int status);
+
+    [LoggerMessage(EventId = 403, Level = LogLevel.Warning, Message = "OIDC: group membership from Microsoft Graph is incomplete ({Reason}); not signing in on a partial list")]
+    private static partial void LogGraphIncomplete(ILogger logger, string reason);
 
     [LoggerMessage(EventId = 402, Level = LogLevel.Warning, Message = "OIDC: Microsoft Graph answered {Status} when reading group membership (does the app have GroupMember.Read.All?)")]
     private static partial void LogGraphFailed(ILogger logger, int status);

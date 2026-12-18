@@ -158,6 +158,11 @@ internal static class UsersCompatEndpoints
             changed.Add("email");
         }
 
+        if (changed.Contains("username") || changed.Contains("email"))
+        {
+            UserRules.NoteIdentifierChange(caller, user);
+        }
+
         // An admin editing themself stays an admin (Organizr does the same).
         if (body.Has("group_id") && !(caller.Id == user.Id && caller.GroupId == GroupLevels.Admin))
         {

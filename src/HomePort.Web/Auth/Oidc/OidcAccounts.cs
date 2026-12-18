@@ -8,22 +8,26 @@ namespace HomePort.Web.Auth.Oidc;
 /// Finds, links or creates the HomePort user for an SSO identity. Follows docs/spec/auth-and-sso.md §6.2 step 7 with
 /// the hardening from §9 items 7 and 9: once linked, only <c>(provider, issuer, subject)</c> counts, so a renamed
 /// username or email at the identity provider never moves the link. Linking by username or email happens only on an
-/// account's first SSO link of any provider, never for admins, and only for accounts HomePort itself vouches for
-/// (<see cref="AutoLinkableSources"/>): an account that already uses single sign-on, or that another provider created
-/// with whatever email it claimed, gains further links only through an explicit link by its signed-in owner. Locked and
-/// disabled accounts are refused.
+/// account's first SSO link of any provider, never for admins, and only for accounts whose username and email come from
+/// a source HomePort trusts (<see cref="AutoLinkableSources"/>). Local accounts (people can edit their own name and
+/// email without proof), accounts another provider created and accounts that already use single sign-on gain further
+/// links only through an explicit link by their signed-in owner. Locked and disabled accounts are refused, and an
+/// update-on-login mapping never demotes the last active Admin.
 /// </summary>
-internal static class OidcAccounts
+internal static partial class OidcAccounts
 {
-    /// <summary>Where an account must come from (<see cref="User.AuthSource"/>) for a first SSO sign-in to link to it automatically.</summary>
-    private static readonly string[] AutoLinkableSources = ["local", "ldap", "import"];
+    /// <summary>
+    /// Where an account's identifiers must come from (<see cref="User.AuthSource"/>) for a first SSO sign-in to link to
+    /// it automatically: the directory or an import. Editing your own username or email makes an account <c>local</c>.
+    /// </summary>
+    private static readonly string[] AutoLinkableSources = ["ldap", "import"];
 
     /// <summary>The provider name directory (LDAP) sign-in uses for its links; those aren't single sign-on links.</summary>
     private const string DirectoryProvider = "ldap";
 
     public static Task<User> FindOrCreateAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, CancellationToken cancellationToken) =>
-        InWriteLockAsync(db, () => FindOrCreateLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, now, cancellationToken), cancellationToken);
+        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, ILogger logger, CancellationToken cancellationToken) =>
+        InWriteLockAsync(db, () => FindOrCreateLockedAsync(db, settings, providerId, providerName, identity, mappedGroup, updateGroups, now, logger, cancellationToken), cancellationToken);
 
     /// <summary>Links an identity to a user who is already signed in (how admins turn on SSO for themselves).</summary>
     public static Task LinkToAsync(HomePortDb db, string providerId, string providerName, OidcIdentity identity, int userId, DateTime now, CancellationToken cancellationToken) =>
@@ -44,7 +48,7 @@ internal static class OidcAccounts
     }
 
     private static async Task<User> FindOrCreateLockedAsync(
-        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, CancellationToken cancellationToken)
+        HomePortDb db, OidcSettings settings, string providerId, string providerName, OidcIdentity identity, int? mappedGroup, bool updateGroups, DateTime now, ILogger logger, CancellationToken cancellationToken)
     {
         var link = await db.ExternalLogins.Include(l => l.User)
             .FirstOrDefaultAsync(l => l.Provider == providerId && l.Issuer == identity.Issuer && l.Subject == identity.Subject, cancellationToken);
@@ -57,7 +61,7 @@ internal static class OidcAccounts
             CheckCanSignIn(user);
             if (updateGroups && mappedGroup is { } group)
             {
-                user.GroupId = await ExistingGroupAsync(db, group, settings, cancellationToken);
+                await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerName, now, logger, cancellationToken);
             }
         }
         else if (await FindLinkCandidateAsync(db, settings, identity, cancellationToken) is { } candidate)
@@ -71,7 +75,7 @@ internal static class OidcAccounts
             if (!AutoLinkableSources.Contains(candidate.AuthSource, StringComparer.OrdinalIgnoreCase))
             {
                 throw new OidcSignInException(
-                    $"The matching HomePort account was created by single sign-on with another provider, so it isn't linked to {providerName} automatically. Sign in to it the usual way and link {providerName} from the single sign-on settings.");
+                    $"The matching HomePort account's username and email didn't come from the directory or an import, so it isn't linked to {providerName} automatically. Sign in to it the usual way and link {providerName} from your profile.");
             }
 
             // Only an account's first single sign-on link is made automatically; after that the owner links explicitly.
@@ -87,7 +91,7 @@ internal static class OidcAccounts
             CheckCanSignIn(user);
             if (updateGroups && mappedGroup is { } group)
             {
-                user.GroupId = await ExistingGroupAsync(db, group, settings, cancellationToken);
+                await ApplyMappedGroupAsync(db, user, await ExistingGroupAsync(db, group, settings, cancellationToken), providerName, now, logger, cancellationToken);
             }
 
             db.ExternalLogins.Add(NewLink(providerId, identity, user, now));
@@ -197,6 +201,33 @@ internal static class OidcAccounts
 
         return await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
     }
+
+    /// <summary>
+    /// Moves the user to the mapped group, unless that would leave no active Admin: then they keep Admin, sign in as
+    /// usual, and the audit log and the log say how to fix the mapping. Runs inside the write lock, so the count holds.
+    /// </summary>
+    private static async Task ApplyMappedGroupAsync(HomePortDb db, User user, int group, string providerName, DateTime now, ILogger logger, CancellationToken cancellationToken)
+    {
+        if (user.GroupId == GroupLevels.Admin && group != GroupLevels.Admin &&
+            !await db.Users.AnyAsync(u => u.Id != user.Id && u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked, cancellationToken))
+        {
+            LogKeptLastAdmin(logger, user.Username, providerName, group);
+            db.AuditLog.Add(new AuditEntry
+            {
+                Time = now,
+                UserId = user.Id,
+                Username = user.Username,
+                Action = "oidc.lastAdminKept",
+                Detail = $"{providerName}'s group mapping says group {group}, but this is the last active Admin, so they stay Admin. Make another account Admin or map their {providerName} group to 0.",
+            });
+            return;
+        }
+
+        user.GroupId = group;
+    }
+
+    [LoggerMessage(EventId = 412, Level = LogLevel.Warning, Message = "OIDC: {Username} stays Admin although the {Provider} group mapping says group {Group}: they are the last active Admin. Make another account Admin or map their group to 0.")]
+    private static partial void LogKeptLastAdmin(ILogger logger, string username, string provider, int group);
 
     private static void CheckCanSignIn(User user)
     {

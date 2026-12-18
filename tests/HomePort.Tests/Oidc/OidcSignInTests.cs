@@ -178,17 +178,86 @@ public sealed class OidcSignInTests : IDisposable
         };
         _test.Idp.GraphGroups.Add(("11111111-0000-0000-0000-000000000001", "Everyone"));
         _test.Idp.GraphGroups.Add(("22222222-0000-0000-0000-000000000002", "HomePort Power Users"));
+        _test.Idp.GraphPageSize = 1;
         using var client = _test.Client();
 
         using var response = await _test.SignInAsync(client, "entra");
 
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        Assert.True(_test.Idp.GraphCalled);
+        // Both pages, each as an advanced query: the group cast with $count=true and ConsistencyLevel: eventual.
+        Assert.Equal(2, _test.Idp.GraphRequests.Count);
+        Assert.All(_test.Idp.GraphRequests, request =>
+        {
+            Assert.Equal("/v1.0/me/transitiveMemberOf/microsoft.graph.group", request.Url.AbsolutePath);
+            Assert.Contains("$count=true", request.Url.Query, StringComparison.Ordinal);
+            Assert.Equal("eventual", request.ConsistencyLevel);
+        });
         var user = await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Username == "dana@example.test", Ct));
         Assert.Equal(GroupLevels.PowerUser, user.GroupId);
         Assert.Equal("dana@example.test", user.Email);
         Assert.Equal("00000000-0000-0000-0000-0000000000a1", (await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(Ct))).Subject);
         Assert.Equal(FakeIdp.AccessToken, Assert.Single(_test.SignIns).ProviderTokens["graph"]);
+    }
+
+    [Theory]
+    [InlineData("failing page")]
+    [InlineData("malformed page")]
+    [InlineData("page limit")]
+    public async Task Entra_refuses_to_sign_in_on_partial_group_membership(string problem)
+    {
+        await _test.ConfigureAsync("entra", global: s => s.GroupMappings = new() { ["Group 1"] = GroupLevels.PowerUser });
+        _test.Idp.Claims = new() { ["sub"] = "s", ["oid"] = "o-dana", ["preferred_username"] = "dana@example.test", ["_claim_names"] = new Dictionary<string, string> { ["groups"] = "src1" } };
+        _test.Idp.GraphPageSize = 1;
+        for (var i = 0; i < (problem == "page limit" ? 11 : 3); i++)
+        {
+            _test.Idp.GraphGroups.Add(($"id-{i}", $"Group {i}"));
+        }
+
+        _test.Idp.GraphFailingPage = problem == "failing page" ? 1 : null;
+        _test.Idp.GraphMalformedPage = problem == "malformed page" ? 2 : null;
+
+        var html = await FailedSignInAsync("entra");
+
+        Assert.Contains("couldn&#x27;t be read in full from Microsoft Graph", html, StringComparison.Ordinal);
+        Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task Update_on_login_never_demotes_the_last_active_admin()
+    {
+        await _test.ConfigureAsync(provider: p =>
+        {
+            p.GroupMappings = new() { ["staff"] = GroupLevels.User };
+            p.UpdateGroupsOnLogin = OidcProviderSettings.UpdateOn;
+        });
+        var admin = await _test.AddUserAsync("alice", GroupLevels.Admin);
+        await _test.AddUserAsync("disabled-admin", GroupLevels.Admin, change: u => u.Disabled = true);
+        await _test.WithDbAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "sub-alice", UserId = admin.Id, Linked = DateTime.UtcNow });
+            return await db.SaveChangesAsync(Ct);
+        });
+        _test.Idp.Claims["groups"] = new[] { "staff" };
+        using var client = _test.Client();
+
+        using (var kept = await _test.SignInAsync(client))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, kept.StatusCode);
+        }
+
+        Assert.Equal(GroupLevels.Admin, (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == admin.Id, Ct))).GroupId);
+        var audit = await _test.WithDbAsync(db => db.AuditLog.SingleAsync(a => a.Action == "oidc.lastAdminKept", Ct));
+        Assert.Contains("last active Admin", audit.Detail, StringComparison.Ordinal);
+        Assert.Contains(_test.Logs.Entries, e => e.Message.Contains("last active Admin", StringComparison.Ordinal));
+
+        // With another active Admin the mapping applies.
+        await _test.AddUserAsync("bob", GroupLevels.Admin);
+        using (var demoted = await _test.SignInAsync(client))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, demoted.StatusCode);
+        }
+
+        Assert.Equal(GroupLevels.User, (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == admin.Id, Ct))).GroupId);
     }
 
     [Fact]

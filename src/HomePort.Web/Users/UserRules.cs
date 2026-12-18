@@ -224,6 +224,19 @@ internal static class UserRules
     /// <summary>ASP.NET Core Identity's PBKDF2 format, what HomePort's own sign-in verifies.</summary>
     public static string HashPassword(User user, string password) => Hasher.HashPassword(user, password);
 
+    /// <summary>
+    /// People change their own username and email without proving them, so once they do, the account counts as
+    /// <see cref="LocalSource"/> and single sign-on no longer links to it automatically (docs/spec/auth-and-sso.md §9
+    /// item 7). An admin editing someone else leaves the source alone.
+    /// </summary>
+    public static void NoteIdentifierChange(CurrentUser caller, User user)
+    {
+        if (caller.Id == user.Id)
+        {
+            user.AuthSource = LocalSource;
+        }
+    }
+
     public static bool IsValidEmail(string email) =>
         MailAddress.TryCreate(email, out var address) && address.Address == email && address.Host.Length > 0;
 

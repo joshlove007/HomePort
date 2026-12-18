@@ -4,6 +4,7 @@ using HomePort.Web.Auth.Oidc;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace HomePort.Tests.Oidc;
 
@@ -153,7 +154,7 @@ public sealed class OidcTrustTests : IDisposable
             p.DiscoveryUrl = FakeIdp.DiscoveryUrl + "?tenant";
         });
         _test.Idp.Claims = new() { ["sub"] = "s", ["oid"] = "o-victim", ["tid"] = Tenant, ["preferred_username"] = "victim@example.test" };
-        Assert.Contains("created by single sign-on with another provider", await FailedAsync("entra"), StringComparison.Ordinal);
+        Assert.Contains("didn&#x27;t come from the directory or an import", await FailedAsync("entra"), StringComparison.Ordinal);
         Assert.Equal(1, await _test.WithDbAsync(db => db.ExternalLogins.CountAsync(l => l.UserId == planted.Id, Ct)));
     }
 
@@ -173,6 +174,56 @@ public sealed class OidcTrustTests : IDisposable
         _test.Idp.Claims = new() { ["sub"] = "google-victim", ["email"] = "victim@example.test", ["email_verified"] = true };
         using var google = await SignInAsync("google");
         Assert.Equal(victim.Id, _test.SignIns[^1].User.Id);
+    }
+
+    [Fact]
+    public async Task Only_accounts_from_the_directory_or_an_import_link_automatically()
+    {
+        await _test.ConfigureAsync();
+        var planted = await _test.AddUserAsync("planted", GroupLevels.User, "victim@example.test", u => u.AuthSource = "local");
+        var eve = await _test.AddUserAsync("eve", GroupLevels.User, change: u => u.AuthSource = "local");
+        var directory = await _test.AddUserAsync("dir", GroupLevels.User, change: u => u.AuthSource = "ldap");
+
+        // A local account that typed in the victim's address isn't where the victim's verified sign-in lands.
+        _test.Idp.Claims = new() { ["sub"] = "sub-victim", ["preferred_username"] = "victim", ["email"] = "victim@example.test", ["email_verified"] = true };
+        using (var victim = await SignInAsync())
+        {
+            Assert.NotEqual(planted.Id, _test.SignIns[^1].User.Id);
+        }
+
+        _test.Idp.Claims = new() { ["sub"] = "sub-eve", ["preferred_username"] = "eve" };
+        Assert.Contains("didn&#x27;t come from the directory or an import", await FailedAsync("keycloak"), StringComparison.Ordinal);
+
+        _test.Idp.Claims = new() { ["sub"] = "sub-dir", ["preferred_username"] = "dir" };
+        using var linked = await SignInAsync();
+        Assert.Equal(directory.Id, _test.SignIns[^1].User.Id);
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(l => l.UserId == planted.Id || l.UserId == eve.Id, Ct)));
+    }
+
+    [Fact]
+    public async Task Editing_your_own_username_or_email_ends_automatic_linking()
+    {
+        await _test.ConfigureAsync();
+        var self = await _test.AddUserAsync("imp", GroupLevels.User, "imp@example.test");
+        var other = await _test.AddUserAsync("other", GroupLevels.User, "other@example.test");
+        using (var selfClient = await _test.SignedInClientAsync(self))
+        {
+            (await CompatCalls.PutAsync(selfClient, $"/api/v2/users/{self.Id}", new { email = "imp2@example.test" })).AssertSuccess("User info updated");
+        }
+
+        using (var adminClient = await _test.SignedInClientAsync(await _test.AddUserAsync("root", GroupLevels.Admin)))
+        {
+            (await CompatCalls.PutAsync(adminClient, $"/api/v2/users/{other.Id}", new { email = "other2@example.test" })).AssertSuccess("User info updated");
+        }
+
+        Assert.Equal("local", (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == self.Id, Ct))).AuthSource);
+        Assert.Equal("import", (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == other.Id, Ct))).AuthSource);
+
+        _test.Idp.Claims = new() { ["sub"] = "sub-imp", ["preferred_username"] = "imp" };
+        Assert.Contains("didn&#x27;t come from the directory or an import", await FailedAsync("keycloak"), StringComparison.Ordinal);
+        _test.Idp.Claims = new() { ["sub"] = "sub-other", ["preferred_username"] = "other" };
+        using var linked = await SignInAsync();
+        Assert.Equal(other.Id, _test.SignIns[^1].User.Id);
     }
 
     [Fact]
@@ -304,7 +355,7 @@ public sealed class OidcTrustTests : IDisposable
             competitor = await Assert.ThrowsAsync<SqliteException>(() => insert.ExecuteNonQueryAsync(Ct));
         }))
         {
-            var user = await OidcAccounts.FindOrCreateAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, DateTime.UtcNow, Ct);
+            var user = await OidcAccounts.FindOrCreateAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, DateTime.UtcNow, NullLogger.Instance, Ct);
             Assert.Equal(carol.Id, user.Id);
         }
 
@@ -325,7 +376,7 @@ public sealed class OidcTrustTests : IDisposable
         await using (var db = DbWithInterceptor(context => InsertCompetingLinkAsync(context, carol.Id)))
         {
             var error = await Assert.ThrowsAsync<OidcSignInException>(() =>
-                OidcAccounts.FindOrCreateAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, DateTime.UtcNow, Ct));
+                OidcAccounts.FindOrCreateAsync(db, new OidcSettings(), "keycloak", "Keycloak", identity, null, false, DateTime.UtcNow, NullLogger.Instance, Ct));
             Assert.Contains("already linked to a different Keycloak identity", error.Message, StringComparison.Ordinal);
         }
 

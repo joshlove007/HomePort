@@ -176,9 +176,11 @@ internal static partial class OidcFlow
         var groupClaim = preset.GroupClaimFor(provider, settings);
         var identity = OidcIdentity.From(claims, groupClaim, preset, provider);
         var groups = identity.Groups;
-        if (preset.IsEntra && !string.IsNullOrEmpty(tokens.AccessToken) && OidcIdentity.HasGroupOverage(claims, groupClaim))
+        if (preset.IsEntra && OidcIdentity.HasGroupOverage(claims, groupClaim))
         {
-            groups = await oidc.GetEntraGroupsAsync(tokens.AccessToken, cancellationToken);
+            groups = (string.IsNullOrEmpty(tokens.AccessToken) ? null : await oidc.GetEntraGroupsAsync(tokens.AccessToken, cancellationToken))
+                ?? throw new OidcSignInException(
+                    "Your group memberships couldn't be read in full from Microsoft Graph, so HomePort can't tell which group you belong in. Try again in a moment; if it keeps happening, an admin should check that the app registration has GroupMember.Read.All.");
         }
 
         var mapped = GroupMapper.Map(groups, provider.GroupMappings is { Count: > 0 } own ? own : settings.GroupMappings ?? [], settings.GroupMappingMode);
@@ -197,7 +199,8 @@ internal static partial class OidcFlow
             return Results.Redirect(pending.ReturnUrl ?? "/admin/oidc");
         }
 
-        var user = await OidcAccounts.FindOrCreateAsync(db, settings, providerId, name, identity, mapped, provider.ShouldUpdateGroups(settings), now, cancellationToken);
+        var user = await OidcAccounts.FindOrCreateAsync(
+            db, settings, providerId, name, identity, mapped, provider.ShouldUpdateGroups(settings), now, services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken);
         await AuditAsync(db, now, user.Id, user.Username, "signin.oidc", $"Signed in with {providerId}", cancellationToken);
 
         var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);

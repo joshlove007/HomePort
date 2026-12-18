@@ -35,6 +35,18 @@ internal sealed class FakeIdp : HttpMessageHandler
     /// <summary>Graph's answer to transitiveMemberOf, as (id, displayName).</summary>
     public List<(string Id, string Name)> GraphGroups { get; } = [];
 
+    /// <summary>Groups per Graph page; more groups than this come with an <c>@odata.nextLink</c>.</summary>
+    public int GraphPageSize { get; set; } = 100;
+
+    /// <summary>The 0-based Graph page that answers 503 instead.</summary>
+    public int? GraphFailingPage { get; set; }
+
+    /// <summary>The 0-based Graph page that answers something that isn't a group list.</summary>
+    public int? GraphMalformedPage { get; set; }
+
+    /// <summary>Every Graph request, with its <c>ConsistencyLevel</c> header.</summary>
+    public List<(Uri Url, string? ConsistencyLevel)> GraphRequests { get; } = [];
+
     /// <summary>A string, or an array for a token issued to several audiences.</summary>
     public object Audience { get; set; } = ClientId;
 
@@ -85,7 +97,7 @@ internal sealed class FakeIdp : HttpMessageHandler
         {
             GraphCalled = true;
             Assert.Equal(AccessToken, request.Headers.Authorization?.Parameter);
-            return Json(new { value = GraphGroups.Select(g => new { id = g.Id, displayName = g.Name }) });
+            return GraphPage(request);
         }
 
         return url.AbsolutePath switch
@@ -103,6 +115,28 @@ internal sealed class FakeIdp : HttpMessageHandler
             "/userinfo" when UserInfo is not null => Json(UserInfo),
             _ => new HttpResponseMessage(HttpStatusCode.NotFound),
         };
+    }
+
+    private HttpResponseMessage GraphPage(HttpRequestMessage request)
+    {
+        var url = request.RequestUri!;
+        GraphRequests.Add((url, request.Headers.TryGetValues("ConsistencyLevel", out var level) ? level.Single() : null));
+        var page = int.Parse(QueryHelpers.ParseQuery(url.Query).GetValueOrDefault("$skiptoken", "0").ToString(), System.Globalization.CultureInfo.InvariantCulture);
+        if (page == GraphFailingPage)
+        {
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        }
+
+        if (page == GraphMalformedPage)
+        {
+            return Json(new { error = "not a group list" });
+        }
+
+        var groups = GraphGroups.Skip(page * GraphPageSize).Take(GraphPageSize).Select(g => new { id = g.Id, displayName = g.Name });
+        var next = (page + 1) * GraphPageSize < GraphGroups.Count
+            ? $"https://graph.microsoft.com/v1.0/me/transitiveMemberOf/microsoft.graph.group?$count=true&$skiptoken={page + 1}"
+            : null;
+        return Json(new Dictionary<string, object?> { ["value"] = groups, ["@odata.nextLink"] = next });
     }
 
     private HttpResponseMessage Token(string body)
