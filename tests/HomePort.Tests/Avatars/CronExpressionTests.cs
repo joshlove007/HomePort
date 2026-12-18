@@ -142,17 +142,40 @@ public sealed class CronExpressionTests
     public void A_time_skipped_by_daylight_saving_moves_to_the_next_day()
     {
         // Clocks jump from 02:00 to 03:00 on the last Sunday of March (2027-03-28).
+        var zone = DaylightSavingZone();
+        Assert.True(CronExpression.TryParse("30 2 * * *", out var cron));
+
+        // 02:30 local doesn't exist on the 28th; the next run is 02:30 summer time (01:30 UTC) on the 29th.
+        Assert.Equal(At(2027, 3, 29, 1, 30), cron.Next(At(2027, 3, 27, 3, 0), zone));
+    }
+
+    [Fact]
+    public void A_time_repeated_by_daylight_saving_runs_once_in_each_pass()
+    {
+        // Clocks go back from 03:00 summer time to 02:00 on the last Sunday of October (2027-10-31): 02:00 to 03:00 local
+        // happens twice, first at 01:00 to 02:00 UTC, then at 02:00 to 03:00 UTC.
+        var zone = DaylightSavingZone();
+        Assert.True(CronExpression.TryParse("30 2 * * *", out var daily));
+        Assert.True(CronExpression.TryParse("*/15 * * * *", out var quarterly));
+
+        Assert.Equal(At(2027, 10, 31, 1, 30), daily.Next(At(2027, 10, 30, 23, 0), zone));
+        Assert.Equal(At(2027, 10, 31, 2, 30), daily.Next(At(2027, 10, 31, 1, 30), zone));
+        Assert.Equal(At(2027, 11, 1, 2, 30), daily.Next(At(2027, 10, 31, 2, 30), zone));
+
+        // No gap of an hour while the clock repeats: 02:45 summer time is followed by 02:00 standard time.
+        Assert.Equal(At(2027, 10, 31, 2, 0), quarterly.Next(At(2027, 10, 31, 1, 45), zone));
+        Assert.Equal(At(2027, 10, 31, 1, 0), quarterly.Next(At(2027, 10, 31, 0, 50), zone));
+    }
+
+    private static TimeZoneInfo DaylightSavingZone()
+    {
         var rule = TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(
             DateTime.MinValue.Date,
             DateTime.MaxValue.Date,
             TimeSpan.FromHours(1),
             TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 2, 0, 0, DateTimeKind.Unspecified), 3, 5, DayOfWeek.Sunday),
             TimeZoneInfo.TransitionTime.CreateFloatingDateRule(new DateTime(1, 1, 1, 3, 0, 0, DateTimeKind.Unspecified), 10, 5, DayOfWeek.Sunday));
-        var zone = TimeZoneInfo.CreateCustomTimeZone("Test DST", TimeSpan.Zero, "Test DST", "Test", "Test summer", [rule]);
-        Assert.True(CronExpression.TryParse("30 2 * * *", out var cron));
-
-        // 02:30 local doesn't exist on the 28th; the next run is 02:30 summer time (01:30 UTC) on the 29th.
-        Assert.Equal(At(2027, 3, 29, 1, 30), cron.Next(At(2027, 3, 27, 3, 0), zone));
+        return TimeZoneInfo.CreateCustomTimeZone("Test DST", TimeSpan.Zero, "Test DST", "Test", "Test summer", [rule]);
     }
 
     [Fact]
