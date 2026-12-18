@@ -1,0 +1,101 @@
+using HomePort.Data;
+using HomePort.Import;
+using HomePort.Web.Hosting;
+
+namespace HomePort.Web.Import;
+
+/// <summary>
+/// The <c>import</c> command: <c>dotnet HomePort.Web.dll import --db organizr.db --config config.php [--apply]
+/// [--include-sessions] [--skip-secrets] [--webroot &lt;dir&gt;]</c>. A dry run unless <c>--apply</c> is given. Uses the same data
+/// folder and keys as the web app (<c>HomePort__DataPath</c>), so imported secrets are readable by it.
+/// </summary>
+internal static class ImportCli
+{
+    public const string Usage = """
+        Usage: dotnet HomePort.Web.dll import --db <organizr.db> --config <config.php> [options]
+
+          --apply              Write the import (default: dry run, nothing is written)
+          --include-sessions   Keep Organizr's unexpired sessions (not recommended after a compromise)
+          --skip-secrets       Don't import passwords, tokens and API keys; enter them again in HomePort
+          --webroot <dir>      Organizr's web root, to copy uploaded tab images and avatars
+
+        HomePort's data folder comes from HomePort__DataPath, as for the web app.
+        """;
+
+    /// <returns>The process exit code, or null when <paramref name="args"/> isn't the import command.</returns>
+    public static async Task<int?> TryRunAsync(string[] args, TextWriter? output = null)
+    {
+        if (args is not ["import", ..])
+        {
+            return null;
+        }
+
+        output ??= Console.Out;
+        if (Parse(args[1..]) is not { } command)
+        {
+            await output.WriteLineAsync(Usage);
+            return 2;
+        }
+
+        var builder = WebApplication.CreateBuilder();
+        builder.Logging.SetMinimumLevel(LogLevel.Warning);
+        var options = builder.AddHomePortHosting();
+        builder.AddHomePortData(options.ResolvedDataPath);
+        await using var app = builder.Build();
+        await app.MigrateHomePortDataAsync();
+
+        await using var scope = app.Services.CreateAsyncScope();
+        var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider);
+        try
+        {
+            var report = command.Apply
+                ? await importer.ApplyAsync(command.Database, command.Config, options.ResolvedDataPath, command.Options)
+                : await importer.DryRunAsync(command.Database, command.Config, options.ResolvedDataPath, command.Options);
+            await output.WriteLineAsync(report.ToText());
+            return 0;
+        }
+        catch (ImportException exception)
+        {
+            await output.WriteLineAsync("Import failed: " + exception.Message);
+            return 1;
+        }
+    }
+
+    internal sealed record Command(string Database, string Config, bool Apply, ImportOptions Options);
+
+    internal static Command? Parse(string[] args)
+    {
+        string? database = null, config = null, webRoot = null;
+        bool apply = false, sessions = false, skipSecrets = false;
+        for (var i = 0; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--db" when i + 1 < args.Length:
+                    database = args[++i];
+                    break;
+                case "--config" when i + 1 < args.Length:
+                    config = args[++i];
+                    break;
+                case "--webroot" when i + 1 < args.Length:
+                    webRoot = args[++i];
+                    break;
+                case "--apply":
+                    apply = true;
+                    break;
+                case "--include-sessions":
+                    sessions = true;
+                    break;
+                case "--skip-secrets":
+                    skipSecrets = true;
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        return database is null || config is null
+            ? null
+            : new Command(database, config, apply, new ImportOptions { IncludeSessions = sessions, SkipSecrets = skipSecrets, WebRoot = webRoot, ActorUsername = "command line" });
+    }
+}
