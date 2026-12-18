@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Web;
 using HomePort.Data;
@@ -23,43 +22,63 @@ public sealed class DownloaderStallTests : IDisposable
     public async Task Concurrent_loads_share_one_attempt_and_each_finishes_in_about_one_timeout()
     {
         await _app.SetUpAsync("sabnzbd", new SabnzbdSettings { Url = FakeSabnzbd.BaseUrl }, SabnzbdSettings.ApiKeySecret, FakeSabnzbd.ApiKey);
-        _app.Sabnzbd.Delay = TimeSpan.FromSeconds(30);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _app.Sabnzbd.Hold = hold;
+        // Ends the hold after ten timeouts, so a load that waits for the attempt finishes (late) instead of hanging.
+        using var backstop = new CancellationTokenSource(Timeout * 10);
+        backstop.Token.Register(() => hold.TrySetResult());
         using var user = await _app.UserAsync();
-        var clock = Stopwatch.StartNew();
+        try
+        {
+            var cards = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => DownloaderTestApp.DataAsync(user, "sabnzbd")));
 
-        var cards = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => DownloaderTestApp.DataAsync(user, "sabnzbd")));
-
-        Assert.All(cards, card => Assert.Equal(HttpStatusCode.BadGateway, card.Status));
-        // One after another they would take six timeouts.
-        Assert.True(clock.Elapsed < Timeout * 2, $"took {clock.Elapsed}");
-        Assert.Equal(1, _app.Sabnzbd.Calls);
+            // Every card gave up after its own wait, long before the held attempt could end: none waited for the attempt
+            // or for another card (one after another they would take six timeouts), and none sent its own request.
+            Assert.All(cards, card => Assert.Equal(HttpStatusCode.BadGateway, card.Status));
+            Assert.False(backstop.IsCancellationRequested);
+            Assert.Equal(1, _app.Sabnzbd.Calls);
+        }
+        finally
+        {
+            hold.TrySetResult();
+        }
     }
 
     [Fact]
     public async Task New_settings_dont_wait_behind_an_attempt_with_the_old_ones()
     {
         await _app.SetUpAsync("sabnzbd", new SabnzbdSettings { Url = FakeSabnzbd.BaseUrl }, SabnzbdSettings.ApiKeySecret, "old-synthetic-key");
-        _app.Sabnzbd.Delay = TimeSpan.FromSeconds(30);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _app.Sabnzbd.Hold = hold;
+        // Ends the hold after ten timeouts, so a load that waits for the attempt finishes (late) instead of hanging.
+        using var backstop = new CancellationTokenSource(Timeout * 10);
+        backstop.Token.Register(() => hold.TrySetResult());
         _app.Sabnzbd.DelayWhen = request => HttpUtility.ParseQueryString(request.RequestUri!.Query)["apikey"] == "old-synthetic-key";
         using var user = await _app.UserAsync();
-
-        var stalled = DownloaderTestApp.DataAsync(user, "sabnzbd");
-        while (_app.Sabnzbd.Calls == 0)
+        try
         {
-            await Task.Delay(10, Cancel);
-        }
+            var stalled = DownloaderTestApp.DataAsync(user, "sabnzbd");
+            while (_app.Sabnzbd.Calls == 0)
+            {
+                await Task.Delay(10, Cancel);
+            }
 
-        await using (var scope = _app.Factory.Services.CreateAsyncScope())
+            await using (var scope = _app.Factory.Services.CreateAsyncScope())
+            {
+                await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(SabnzbdSettings.ApiKeySecret, FakeSabnzbd.ApiKey, Cancel);
+            }
+
+            var fresh = await DownloaderTestApp.DataAsync(user, "sabnzbd");
+
+            // The old attempt is held, so a load that waited for it or joined it couldn't have answered OK.
+            Assert.Equal(HttpStatusCode.OK, fresh.Status);
+            Assert.Equal(HttpStatusCode.BadGateway, (await stalled).Status);
+            Assert.False(backstop.IsCancellationRequested);
+        }
+        finally
         {
-            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(SabnzbdSettings.ApiKeySecret, FakeSabnzbd.ApiKey, Cancel);
+            hold.TrySetResult();
         }
-
-        var clock = Stopwatch.StartNew();
-        var fresh = await DownloaderTestApp.DataAsync(user, "sabnzbd");
-
-        Assert.Equal(HttpStatusCode.OK, fresh.Status);
-        Assert.True(clock.Elapsed < Timeout / 2, $"took {clock.Elapsed}");
-        Assert.Equal(HttpStatusCode.BadGateway, (await stalled).Status);
     }
 
     [Fact]

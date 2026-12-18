@@ -104,7 +104,7 @@ else
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
         _isAdmin = await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is { GroupId: GroupLevels.Admin };
-        _form = await App.ReadSettings(services.GetRequiredService<SettingsStore>(), CancellationToken.None);
+        _form = DownloaderAdmin.FormOf(await App.ReadSettings(services.GetRequiredService<SettingsStore>(), CancellationToken.None));
         _username = DownloaderAdmin.Username(_form);
         _secret = await services.GetRequiredService<SecretStore>().ExistsAsync(App.SecretName) ? SecretStore.Masked : string.Empty;
         _refreshSeconds = _form.RefreshMs / 1000;

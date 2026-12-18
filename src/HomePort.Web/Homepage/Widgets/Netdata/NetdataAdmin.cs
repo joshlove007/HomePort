@@ -77,7 +77,7 @@ internal static class NetdataAdmin
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(IntegrationHttp.DefaultTimeout + TimeSpan.FromSeconds(5));
             var reading = await NetdataFeed.FetchAsync(services.GetRequiredService<IntegrationClients>(), server, metrics, null, timeout.Token);
-            var withData = reading.Series.Count(series => series is { Count: > 0 });
+            var withData = reading.Series.Count(series => series?.Any(value => value is not null) == true);
             return reading.Outcome switch
             {
                 UpstreamOutcome.Ok when metrics.TrueForAll(metric => metric is null) => (false, "No enabled chart names data HomePort knows. Pick the data for each chart."),
@@ -109,13 +109,15 @@ internal static class NetdataAdmin
 
     /// <summary>
     /// <paramref name="submitted"/>, with the stored URL, certificate options and custom charts unless the caller is an
-    /// admin. An admin's custom charts must be a JSON object whose every entry is a chart HomePort can query.
+    /// admin. An admin's custom charts must be a JSON object whose every entry is a chart HomePort can query, unless
+    /// they're the stored ones as the page showed them (<see cref="CustomText"/>): as in the config API, an imported
+    /// value HomePort doesn't understand is kept as it is, so the rest of the page can still be saved.
     /// </summary>
     internal static (NetdataSettings? Settings, AdminError? Error) Effective(NetdataSettings submitted, string? customJson, NetdataSettings stored, CurrentUser caller)
     {
         var admin = caller.GroupId == GroupLevels.Admin;
         var custom = stored.Custom;
-        if (admin)
+        if (admin && !Unchanged(customJson, stored.Custom))
         {
             if (ParseCustom(customJson) is not { } parsed)
             {
@@ -134,6 +136,13 @@ internal static class NetdataAdmin
             RefreshMs = submitted.RefreshMs,
             Custom = custom,
         }, null);
+    }
+
+    /// <summary>Whether <paramref name="customJson"/> is <paramref name="stored"/> as the page shows it (browsers may change the line breaks).</summary>
+    private static bool Unchanged(string? customJson, JsonObject stored)
+    {
+        static string Plain(string text) => text.ReplaceLineEndings("\n").Trim();
+        return customJson is not null && Plain(customJson) == Plain(CustomText(stored));
     }
 
     /// <summary>The custom charts' JSON (empty is none), or null when it isn't an object of valid charts.</summary>

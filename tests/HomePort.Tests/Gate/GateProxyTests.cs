@@ -203,6 +203,20 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     }
 
     [Fact]
+    public async Task A_guests_open_path_answer_varies_on_the_cookie_and_fetch_site_besides_what_the_app_varies_on()
+    {
+        using var open = await SendAsync("paths.example.com", "/public");
+        using var alreadyCookie = await SendAsync("paths.example.com", "/public?vary=cookie");
+        using var everything = await SendAsync("paths.example.com", "/public?vary=*");
+
+        Assert.True(open.Headers.CacheControl?.Public);
+        Assert.Equal(["Accept-Encoding", "Cookie", "Sec-Fetch-Site"], open.Headers.Vary);
+        // The organizr cookie doesn't count cross-site, so an app that already varies on the cookie still needs the fetch site.
+        Assert.Equal(["cookie", "Sec-Fetch-Site"], alreadyCookie.Headers.Vary);
+        Assert.Equal(["*"], everything.Headers.Vary);
+    }
+
+    [Fact]
     public async Task A_reload_between_the_policy_check_and_forwarding_fails_closed()
     {
         var config = Factory.Services.GetRequiredService<GateConfig>();

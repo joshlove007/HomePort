@@ -4,8 +4,11 @@ using System.Text.Json;
 
 namespace HomePort.Integrations.Netdata;
 
-/// <summary>What Netdata answered for one chart: the status, and the values (newest first) when it was a readable 2xx array.</summary>
-public sealed record NetdataAnswer(HttpStatusCode Status, IReadOnlyList<double>? Values);
+/// <summary>
+/// What Netdata answered for one chart: the status, and the values (newest first, null where a point has no data) when
+/// it was a readable 2xx array.
+/// </summary>
+public sealed record NetdataAnswer(HttpStatusCode Status, IReadOnlyList<double?>? Values);
 
 /// <summary>
 /// Netdata's REST API v1 data query, from its public documentation: <c>GET api/v1/data?chart=..&amp;dimensions=..&amp;after=-N
@@ -52,8 +55,12 @@ public sealed class NetdataClient(HttpClient http)
             $"&after=-{WindowSeconds}&before=0&points={Points}&group=average&format=array&options={Uri.EscapeDataString(options)}");
     }
 
-    /// <summary>The numbers in a JSON array (nulls and anything else skipped), at most 1000; null when it isn't an array.</summary>
-    internal static List<double>? Parse(byte[] body)
+    /// <summary>
+    /// The points of a JSON array, at most 1000, each a number or null (Netdata's null for a point without data, and
+    /// anything else that isn't a finite number). Points are kept in place, so the first is always the newest. Null when
+    /// it isn't an array.
+    /// </summary>
+    internal static List<double?>? Parse(byte[] body)
     {
         try
         {
@@ -65,9 +72,7 @@ public sealed class NetdataClient(HttpClient http)
 
             return [.. document.RootElement.EnumerateArray()
                 .Take(1000)
-                .Where(item => item.ValueKind == JsonValueKind.Number)
-                .Select(item => item.TryGetDouble(out var value) ? value : double.NaN)
-                .Where(double.IsFinite)];
+                .Select(item => item.ValueKind == JsonValueKind.Number && item.TryGetDouble(out var value) && double.IsFinite(value) ? value : (double?)null)];
         }
         catch (JsonException)
         {

@@ -117,7 +117,8 @@ internal static class SignInMethods
     /// Whether sign-in would accept <paramref name="link"/> now: its provider is switched on, has the client id and
     /// discovery URL the flow needs (<see cref="OidcFlow.StartAsync"/>) and the credential the token exchange sends (for
     /// Entra with a certificate, a certificate HomePort can read; in public-client mode, nothing; otherwise its client
-    /// secret, stored or in its file, readable), and the discovery document sign-in has cached (what it checks the
+    /// secret, stored or in its file, readable; while no mode was chosen, nothing either when there's no secret at all),
+    /// and the discovery document sign-in has cached (what it checks the
     /// tokens' issuer against, and so what links are matched on) is complete and names the link's issuer. Without a
     /// cached document the issuer isn't known, so the link doesn't count.
     /// </summary>
@@ -153,10 +154,19 @@ internal static class SignInMethods
             return true;
         }
 
+        var secretName = OidcProviderSettings.SecretName(preset.Id);
+        var fileReference = SecretFileReference(provider);
+        // Not chosen yet: sign-in then sends a secret only if there is one, so with no secret stored and no file it
+        // signs in as a public client would.
+        if (!provider.ClientAuthChosen && fileReference is null && !await secrets.ExistsAsync(secretName, cancellationToken))
+        {
+            return true;
+        }
+
         // The file as read before the transaction, and only while the settings still name that same file.
-        return SecretFileReference(provider) is { } reference
+        return fileReference is { } reference
             ? files.IsReadable(preset.Id, reference)
-            : await secrets.GetAsync(OidcProviderSettings.SecretName(preset.Id), cancellationToken) is { Length: > 0 };
+            : await secrets.GetAsync(secretName, cancellationToken) is { Length: > 0 };
     }
 
     /// <summary>The <c>file:</c> reference sign-in reads the client secret from (<see cref="SecretStore.ResolveAsync"/>), or null.</summary>

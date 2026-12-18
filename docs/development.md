@@ -113,8 +113,10 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
   `ExecuteUpdate`/`ExecuteDelete` (revoking sessions, for example) calls `db.AccessChanged()` afterwards.
   `AccessGeneration` only lives in one process, so the `admin` and `import` commands, which run beside the web app,
   call `AccessGeneration.PublishAsync` when they're done: if they changed access, it writes a new random stamp to the
-  `accessGeneration` settings row, which forward auth reads at most once a second and treats as part of the
-  generation. A command's revocation therefore reaches forward auth within a second.
+  `accessGeneration` settings row, which forward auth treats as part of the generation. Forward auth reads
+  `PRAGMA data_version` on a connection of its own (`Gate/DatabaseVersion`) on every check and reads the row again
+  (one read shared by every check waiting) only when that moved. A command's revocation therefore reaches forward auth
+  on its next check.
 - People see and end their own sessions at `/account/sessions`; admins and co-admins see anyone's from the users page
   (`Users/Sessions/`). Session ids never reach the browser: pages name a session by `SessionConsole.Handle(id)` and
   only match it against the owner's own sessions.
@@ -184,7 +186,9 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 - The tab shell is `Components/Portal/Home.razor` (`/`, `/tab/{name}` and `/#<name>`) in `PortalLayout`; the rules
   behind it (visibility, URL variables, icon references) live in `Tabs/`. `wwwroot/js/portal.js` switches panes
   without reloading iframes and stores the light/dark choice in the `homeport_theme` cookie. Tab icons are image URLs,
-  uploads in `<DataPath>/images/tabs` (served at `/images/tabs/<file>`) or dashboard-icons names such as `plex`.
+  uploads in `<DataPath>/images/tabs` (served at `/images/tabs/<file>`), dashboard-icons names such as `plex`, or
+  icon-font references (below). Show an icon with `<TabIconView Icon="TabIcons.Resolve(reference)" />`, not its
+  `Url`: icon-font icons only have the generic image as their `Url`.
 - Profile pictures (`Users/Avatars/`) are files in `<DataPath>/images/avatars`, served at `/images/avatars/<file>` to
   signed-in users; `users.Image` reads `images/avatars/<file>?v=<version>`. A signed-in hook copies them from the
   directory, Microsoft Graph or the OIDC `picture` claim (HTTPS only, 5 MiB, sniffed, no loopback/link-local, private
@@ -192,6 +196,32 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   `upload-`, which is how sync tells them apart); admins set the rules on `/admin/avatars`. While sync is on, an
   account SSO creates starts without a picture rather than with the bare `picture` URL, so a later sign-in with a
   changed URL still retries; with sync off it keeps the URL.
+
+### Icon fonts
+
+Organizr data names icons as `<set>::<name>` (docs/spec/api/tabs.md "Icon references"). HomePort bundles these fonts
+in `wwwroot/fonts/icons`, unmodified, with their licenses in `THIRD-PARTY-NOTICES.txt` (copied next to the app on
+publish):
+
+| Set | Font | License | Name examples |
+| --- | --- | --- | --- |
+| `fontawesome` | Font Awesome Free 7 (solid, regular, brands) | fonts SIL OFL 1.1, icons CC BY 4.0, code MIT | `cog`, `fa fa-cog`, `fas fa-users`, `far fa-bell`, `fab fa-github`, `fa-envelope-o` |
+| `materialize` | Material Design Icons 7 (Pictogrammers) | Apache-2.0 | `speedometer`, `mdi mdi-account-key` |
+| `simpleline` | Simple Line Icons 2 | MIT | `login`, `icon-login` |
+| `themify` | Themify Icons | SIL OFL 1.1 (code MIT) | `home`, `ti-home` |
+| `weathericon` | Weather Icons 2 | SIL OFL 1.1 (code MIT) | `day-sunny`, `wi wi-day-sunny` |
+
+- `Icons/IconFonts.cs` resolves a reference to a glyph: case doesn't matter, class-style names and modifiers
+  (`fa-fw`, `mdi-24px`) are fine, and Font Awesome 4/5 names and renamed Material Design icons find today's icon (`cog`
+  is `gear`, `home` is `house`, `envelope-o` the regular envelope). A name a set doesn't have shows the generic icon.
+- `TabIconView` renders the glyph as text in a `<span>` with the set's class from `wwwroot/css/icon-fonts.css`, so it
+  takes the text colour (light and dark alike) and sits in the same 20px box as image icons. The glyph and class come
+  from HomePort's own name lists, never from the stored name, so imported data can't add markup or CSS. A browser
+  downloads a font (20 to 400 KB) the first time a page shows one of its icons.
+- The name lists are `Icons/Fonts/<set>.txt` (embedded in the app). `Icons/Fonts/update-icon-fonts.py` downloads the
+  pinned releases (checked by SHA-256) and regenerates the fonts and the lists; bump the versions and hashes there and
+  the notices in `THIRD-PARTY-NOTICES.txt` together.
+- The admin icon picker searches the lists (`IconFonts.Search`) next to dashboard-icons names and uploads.
 
 ### Organizr-compatible routes
 

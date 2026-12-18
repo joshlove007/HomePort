@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Integrations.Emby;
 using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.MediaServer;
 using Microsoft.Extensions.DependencyInjection;
@@ -343,7 +344,13 @@ public sealed class MediaServerWidgetTests
         Assert.Equal(0, metadata.Data.GetProperty("content").GetArrayLength());
         Assert.Equal(HomepageImages.Placeholder, image);
         Assert.Equal(FakeMediaServer.Jpeg, shown);
-        Assert.DoesNotContain(app.Fake.Requests, request => request.PathAndQuery.Contains("Ids=", StringComparison.OrdinalIgnoreCase));
+        // Only queries rooted in a library the account can open list items by id: an unrooted one would skip its library scope.
+        Assert.All(app.Fake.Requests.Where(request => request.PathAndQuery.Contains("Ids=", StringComparison.OrdinalIgnoreCase)), request =>
+        {
+            Assert.Contains("Recursive=true", request.PathAndQuery, StringComparison.Ordinal);
+            Assert.DoesNotContain($"ParentId={FakeMediaServer.HomeVideosLibraryId}", request.PathAndQuery, StringComparison.Ordinal);
+            Assert.Matches("ParentId=[0-9a-f]{32}&", request.PathAndQuery);
+        });
         // Jellyfin is asked on /UserViews first; 10.8 and Emby answer on /Users/<id>/Views.
         Assert.Equal(type == "jellyfin" ? 1 : 0, app.Fake.Count("/UserViews"));
         Assert.Equal(type == "jellyfin" && !legacy ? 0 : 1, app.Fake.Count($"/Users/{FakeMediaServer.KidId}/Views"));
@@ -376,6 +383,98 @@ public sealed class MediaServerWidgetTests
         // Asked each time (the error isn't kept), while the episode's answer is.
         Assert.Equal(4, app.Fake.Count(hiddenAncestors));
         Assert.Equal(1, app.Fake.Count($"/Items/{FakeMediaServer.EpisodeId}/Ancestors"));
+    }
+
+    [Theory]
+    [InlineData("jellyfin", false)]
+    [InlineData("jellyfin", true)]
+    [InlineData("emby", false)]
+    public async Task Libraries_the_account_sees_only_through_grouped_views_are_shown(string type, bool legacy)
+    {
+        using var app = new MediaTestApp(type);
+        await app.SetUpAsync();
+        using var user = await app.ClientAsync("grouped", GroupLevels.User);
+        app.Fake.LegacyOnly = legacy;
+        // Kid's films and shows come as made-up grouped views; the items' ancestors still name the libraries.
+        app.Fake.Grouped = true;
+
+        var streams = await CompatCalls.GetAsync(user, $"/api/v2/homepage/{type}/streams");
+        var metadata = await CompatCalls.PostAsync(user, $"/api/v2/homepage/{type}/metadata", new { key = FakeMediaServer.NewMovieId });
+        var hidden = await CompatCalls.PostAsync(user, $"/api/v2/homepage/{type}/metadata", new { key = FakeMediaServer.HiddenMovieId });
+
+        Assert.Equal([FakeMediaServer.EpisodeId], streams.Data.GetProperty("content").EnumerateArray().Select(item => item.GetProperty("ratingKey").GetString()));
+        Assert.Equal("Brand New Film", Assert.Single(metadata.Data.GetProperty("content").EnumerateArray()).GetProperty("title").GetString());
+        Assert.Equal(FakeMediaServer.Jpeg, await ImageAsync(user, type, FakeMediaServer.SeriesId));
+        Assert.Equal(0, hidden.Data.GetProperty("content").GetArrayLength());
+        Assert.Equal(HomepageImages.Placeholder, await ImageAsync(user, type, FakeMediaServer.HiddenMovieId));
+    }
+
+    [Theory]
+    [InlineData("jellyfin", false)]
+    [InlineData("jellyfin", true)]
+    [InlineData("emby", false)]
+    public async Task Items_the_account_cant_see_for_their_rating_stay_hidden_though_their_library_is_allowed(string type, bool legacy)
+    {
+        using var app = new MediaTestApp(type);
+        await app.SetUpAsync();
+        using var user = await app.ClientAsync("rated", GroupLevels.User);
+        app.Fake.LegacyOnly = legacy;
+        app.Fake.PlaysRated = true;
+
+        var (status, body) = await GetAsync(user, $"/homepage/{type}/streams");
+        var rated = await CompatCalls.PostAsync(user, $"/api/v2/homepage/{type}/metadata", new { key = FakeMediaServer.RatedMovieId });
+        var shown = await CompatCalls.PostAsync(user, $"/api/v2/homepage/{type}/metadata", new { key = FakeMediaServer.NewMovieId });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal([FakeMediaServer.EpisodeId], JsonElement.Parse(body).GetProperty("items").EnumerateArray().Select(item => item.GetProperty("ratingKey").GetString()));
+        Assert.DoesNotContain("Rated Film", body, StringComparison.Ordinal);
+        Assert.Equal(0, rated.Data.GetProperty("content").GetArrayLength());
+        Assert.Equal(HomepageImages.Placeholder, await ImageAsync(user, type, FakeMediaServer.RatedMovieId));
+        Assert.Single(shown.Data.GetProperty("content").EnumerateArray());
+        Assert.Equal(FakeMediaServer.Jpeg, await ImageAsync(user, type, FakeMediaServer.NewMovieId));
+        Assert.Equal(0, app.Fake.Count($"/Items/{FakeMediaServer.RatedMovieId}/Images/Primary"));
+        // One query per library the playing items are in (shows, films; home videos isn't allowed), then answers are kept.
+        var rooted = app.Fake.Requests.Select(request => request.PathAndQuery).Where(path => path.Contains("Ids=", StringComparison.Ordinal))
+            .Select(path => path[path.IndexOf("ParentId=", StringComparison.Ordinal)..]).Distinct().Count();
+        Assert.Equal(legacy || type == "emby" ? 3 : 2, rooted);
+    }
+
+    [Theory]
+    [MemberData(nameof(Apps))]
+    public async Task Recently_added_keeps_the_servers_order_when_episodes_come_grouped_as_their_show(string type)
+    {
+        using var app = new MediaTestApp(type);
+        await app.SetUpAsync();
+        using var user = await app.ClientAsync("grouped-latest", GroupLevels.User);
+        // The show has the newest episode but was itself added long ago; the other show's episode is newer than the show.
+        app.Fake.GroupedLatest = true;
+
+        var compat = await CompatCalls.GetAsync(user, $"/api/v2/homepage/{type}/recent");
+        var (_, body) = await GetAsync(user, $"/homepage/{type}/recent");
+
+        compat.AssertSuccess(null);
+        Assert.Equal([FakeMediaServer.NewMovieId, FakeMediaServer.SeriesId, FakeMediaServer.OtherEpisodeId, FakeMediaServer.AlbumId, FakeMediaServer.OlderMovieId],
+            compat.Data.GetProperty("content").EnumerateArray().Select(item => item.GetProperty("ratingKey").GetString()));
+        Assert.Equal([FakeMediaServer.SeriesId, FakeMediaServer.OtherEpisodeId],
+            JsonElement.Parse(body).GetProperty("tv").EnumerateArray().Select(item => item.GetProperty("ratingKey").GetString()));
+    }
+
+    [Fact]
+    public async Task A_data_route_is_allowed_and_served_from_one_settings_snapshot()
+    {
+        var hook = new SaveAfterSectionRead();
+        using var app = new MediaTestApp("emby", services => services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(hook)));
+        await app.SetUpAsync();
+        using var user = await app.ClientAsync("snapshot", GroupLevels.User);
+        // An admin saves another key right after the request read the widget's settings.
+        hook.Arm(EmbySettings.Section, () => app.SetKeyAsync("synthetic-moved-key"));
+
+        var (status, body) = await GetAsync(user, "/homepage/emby/streams");
+        await hook.Saved!;
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Single(JsonElement.Parse(body).GetProperty("items").EnumerateArray());
+        Assert.All(app.Fake.Requests, request => Assert.Equal(FakeMediaServer.ApiKey, request.Key));
     }
 
     [Theory]

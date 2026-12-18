@@ -135,7 +135,7 @@ internal static class OmbiSource
             RequestState.Approved => "Approved",
             _ => "Pending approval",
         };
-        var requestedBy = request.RequestedBy is { } user ? (alias ? user.Alias ?? user.UserName : user.UserName) : null;
+        var requestedBy = request.RequestedBy?.DisplayName(alias);
         return new RequestRow(request.Id, request.Type, request.Title, request.Year, state, request.Available, status, requestedBy, request.Requested, false, mine);
     }
 

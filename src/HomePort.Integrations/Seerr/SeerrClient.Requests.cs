@@ -228,9 +228,7 @@ public sealed partial class SeerrClient
         var email = Text(node, "email", 320);
 
         // Seerr falls back to the email for an account without a username: never show anything that looks like one.
-        var displayName = new[] { Text(node, "displayName", 200) }.Concat(names)
-            .FirstOrDefault(name => name is not null && !name.Contains('@', StringComparison.Ordinal) && !string.Equals(name, email, StringComparison.OrdinalIgnoreCase))
-            ?? UnnamedUser;
+        var displayName = DisplayNames.Safe(UnnamedUser, email, [Text(node, "displayName", 200), .. names]);
         return new SeerrUser(id, email, displayName, Int(node, "userType") ?? 0, names);
     }
 

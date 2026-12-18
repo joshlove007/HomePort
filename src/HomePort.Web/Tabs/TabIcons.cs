@@ -1,7 +1,12 @@
+using HomePort.Web.Icons;
+
 namespace HomePort.Web.Tabs;
 
-/// <summary>What to show for an icon reference: an image URL, or (for <c>alphanumeric::</c>) a few letters.</summary>
-public sealed record TabIcon(string? Url, string? Text = null)
+/// <summary>
+/// What to show for an icon reference: an image URL, (for <c>alphanumeric::</c>) a few letters, or a glyph of a
+/// bundled icon font. A glyph icon's <see cref="Url"/> is the generic icon, for places that can only show images.
+/// </summary>
+public sealed record TabIcon(string? Url, string? Text = null, IconGlyph? Glyph = null)
 {
     /// <summary>HomePort's own generic icon, used when a reference can't be shown.</summary>
     public const string FallbackUrl = "/icons/tab.svg";
@@ -11,8 +16,9 @@ public sealed record TabIcon(string? Url, string? Text = null)
 
 /// <summary>
 /// Turns an icon reference (tabs, categories; format in docs/spec/api/tabs.md "Icon references") into something
-/// HomePort can show. HomePort ships no icon fonts, so <c>fontawesome::</c>, <c>materialize::</c> and the like get
-/// the generic icon. App logos come from homarr-labs/dashboard-icons (Apache-2.0).
+/// HomePort can show. Icon-font references (<c>fontawesome::cog</c>, <c>materialize::home</c>, ...) become glyphs of
+/// the bundled fonts (<see cref="IconFonts"/>); names they don't know get the generic icon. App logos come from
+/// homarr-labs/dashboard-icons (Apache-2.0).
 /// </summary>
 internal static class TabIcons
 {
@@ -45,12 +51,13 @@ internal static class TabIcons
         if (separator > 0)
         {
             var name = reference[(separator + 2)..].Trim();
-            return reference[..separator].ToLowerInvariant() switch
+            var set = reference[..separator].ToLowerInvariant();
+            return set switch
             {
                 "url" => FromUrl(name),
                 "alphanumeric" when name.Length > 0 => new TabIcon(null, name.Length > 3 ? name[..3] : name),
                 "dashboard-icons" or "dashboard" => DashboardIcon(name),
-                _ => TabIcon.Fallback,
+                _ => IconFonts.Resolve(set, name) is { } glyph ? new TabIcon(TabIcon.FallbackUrl, null, glyph) : TabIcon.Fallback,
             };
         }
 

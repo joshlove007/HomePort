@@ -111,7 +111,11 @@ internal static class GateRules
         (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)) &&
         request.Headers.Accept.ToString().Contains("text/html", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Parses CIDRs (or single addresses); also returns the first entry that isn't one, or a note about the limit.</summary>
+    /// <summary>
+    /// Parses CIDRs (or single addresses); also returns the first entry that isn't one, or a note about the limit. IPv4
+    /// written in IPv6 form (<c>::ffff:192.168.0.0/120</c>) becomes the plain IPv4 network, which is what
+    /// <see cref="IsLan"/> compares client addresses in.
+    /// </summary>
     public static (List<IPNetwork> Networks, string? Invalid) ParseNetworks(IEnumerable<string> entries)
     {
         var networks = new List<IPNetwork>();
@@ -119,6 +123,7 @@ internal static class GateRules
         {
             if (IPNetwork.TryParse(raw, out var network))
             {
+                network = Plain(network);
                 // Everyone isn't a LAN.
                 if (network.PrefixLength == 0)
                 {
@@ -129,7 +134,7 @@ internal static class GateRules
             }
             else if (IPAddress.TryParse(raw, out var address))
             {
-                networks.Add(new IPNetwork(address, address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 32 : 128));
+                networks.Add(Plain(new IPNetwork(address, address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 32 : 128)));
             }
             else
             {
@@ -139,6 +144,12 @@ internal static class GateRules
 
         return networks.Count > MaxNetworks ? (networks, $"more than {MaxNetworks} networks") : (networks, null);
     }
+
+    // A network inside ::ffff:0:0/96 (its base address can only be mapped when the prefix covers those 96 bits).
+    private static IPNetwork Plain(IPNetwork network) =>
+        network.BaseAddress.IsIPv4MappedToIPv6 && network.PrefixLength >= 96
+            ? new IPNetwork(network.BaseAddress.MapToIPv4(), network.PrefixLength - 96)
+            : network;
 
     /// <summary>Splits an admin's list on commas, spaces and line breaks.</summary>
     public static List<string> SplitList(string? text) =>

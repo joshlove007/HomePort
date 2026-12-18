@@ -7,9 +7,10 @@ namespace HomePort.Web.Homepage.Widgets.MediaServer;
 /// Which library account the homepage shows (see <see cref="MediaServerWidgetSettings.LibraryUser"/>) and which items
 /// that account can see. Now playing, item details and artwork only show items it can see, so a caller allowed one
 /// block can't step through ids to items from libraries the account hasn't got. An item counts as visible only when one
-/// of its ancestors (as the account sees them) is one of the libraries the account can open; anything else, unknown
-/// included, counts as hidden. Answers are kept briefly per server and account in a size-limited cache; failures aren't
-/// kept.
+/// of its ancestors (as the account sees them) is one of the libraries the account can open (grouped ones included) and
+/// a query as the account rooted in that library finds it, which applies the account's parental rating and blocked
+/// tags; anything else, unknown included, counts as hidden. Answers are kept briefly per server and account in a
+/// size-limited cache; failures aren't kept.
 /// </summary>
 internal sealed class MediaLibraryAccess : IDisposable
 {
@@ -72,23 +73,61 @@ internal sealed class MediaLibraryAccess : IDisposable
             }
         }
 
-        if (unknown.Count > 0)
+        if (unknown.Count == 0)
         {
-            var libraries = await LibrariesAsync(source, userId, cancellationToken);
-            foreach (var chunk in unknown.Chunk(Parallel))
+            return visible;
+        }
+
+        // Which allowed library each item is in, by its ancestors.
+        var libraries = await LibrariesAsync(source, userId, cancellationToken);
+        var inLibrary = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var chunk in unknown.Chunk(Parallel))
+        {
+            var answers = await Task.WhenAll(chunk.Select(async id =>
+                (Id: id, Ancestors: await source.Client.GetAncestorIdsAsync(source.Auth, userId, id, cancellationToken))));
+            foreach (var (id, ancestors) in answers)
             {
-                var answers = await Task.WhenAll(chunk.Select(async id =>
-                    (Id: id, Ancestors: await source.Client.GetAncestorIdsAsync(source.Auth, userId, id, cancellationToken))));
-                foreach (var (id, ancestors) in answers)
+                // An error for one item (Jellyfin 10.8 answers 500 for one the user can't open) hides that item only,
+                // and isn't kept, so it's asked again next time.
+                if (ancestors is null)
                 {
-                    // An error for one item (Jellyfin 10.8 answers 500 for one the user can't open) hides that item only,
-                    // and isn't kept, so it's asked again next time.
-                    var shown = ancestors?.Any(ancestor => libraries.Contains(MediaServerClient.SameItem(ancestor))) == true;
-                    if (ancestors is not null)
+                    continue;
+                }
+
+                if (ancestors.Select(MediaServerClient.SameItem).FirstOrDefault(libraries.Contains) is { } library)
+                {
+                    if (!inLibrary.TryGetValue(library, out var ids))
                     {
-                        Keep(prefix + id, shown);
+                        inLibrary[library] = ids = [];
                     }
 
+                    ids.Add(id);
+                }
+                else
+                {
+                    Keep(prefix + id, false);
+                }
+            }
+        }
+
+        // Then whether the account finds each one in that library, which applies its parental rating and blocked tags:
+        // one query per library, at most as many as there are items.
+        foreach (var chunk in inLibrary.Chunk(Parallel))
+        {
+            var answers = await Task.WhenAll(chunk.Select(async entry =>
+                (Ids: entry.Value, Found: await source.Client.GetItemsInLibraryAsync(source.Auth, userId, entry.Key, entry.Value, cancellationToken))));
+            foreach (var (ids, found) in answers)
+            {
+                // An error hides these items without keeping the answer, as above.
+                if (found is null)
+                {
+                    continue;
+                }
+
+                foreach (var id in ids)
+                {
+                    var shown = found.Contains(MediaServerClient.SameItem(id));
+                    Keep(prefix + id, shown);
                     if (shown)
                     {
                         visible.Add(id);
@@ -100,7 +139,10 @@ internal sealed class MediaLibraryAccess : IDisposable
         return visible;
     }
 
-    /// <summary>The libraries the account can open.</summary>
+    /// <summary>
+    /// The libraries the account can open, as the library ids an item's ancestors name: its views, plus the libraries
+    /// Jellyfin can show grouped into one view (whose view id is made up). Failing either fails the check.
+    /// </summary>
     private async Task<IReadOnlySet<string>> LibrariesAsync(MediaSource source, string userId, CancellationToken cancellationToken)
     {
         var key = $"views\n{source.App.Type}\n{source.Connection.ServerKey}\n{userId}";
@@ -109,7 +151,9 @@ internal sealed class MediaLibraryAccess : IDisposable
             return cached;
         }
 
-        var libraries = await source.Client.GetViewIdsAsync(source.Auth, userId, cancellationToken);
+        var views = await source.Client.GetViewIdsAsync(source.Auth, userId, cancellationToken);
+        var grouped = await source.Client.GetGroupableLibraryIdsAsync(source.Auth, userId, cancellationToken);
+        IReadOnlySet<string> libraries = views.Union(grouped).ToHashSet(StringComparer.Ordinal);
         Keep(key, libraries);
         return libraries;
     }

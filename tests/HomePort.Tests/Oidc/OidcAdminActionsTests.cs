@@ -123,6 +123,9 @@ public sealed class OidcAdminActionsTests : IDisposable
     [InlineData("discovery unreachable", false)]
     [InlineData("public client", true)]
     [InlineData("confidential, no secret", false)]
+    [InlineData("not chosen, no secret", true)]
+    [InlineData("not chosen, secret undecryptable", false)]
+    [InlineData("not chosen, secret file missing", false)]
     [InlineData("secret undecryptable", false)]
     [InlineData("secret file missing", false)]
     [InlineData("secret from a file", true)]
@@ -144,19 +147,25 @@ public sealed class OidcAdminActionsTests : IDisposable
             };
             p.ClientSecretFile = state switch
             {
-                "secret file missing" => "file:" + secretFile + "-gone",
+                "secret file missing" or "not chosen, secret file missing" => "file:" + secretFile + "-gone",
                 "secret from a file" or "secret file unreadable" => "file:" + secretFile,
                 _ => string.Empty,
             };
-            // Only an explicit public client counts without a secret; without one, a confidential client can't get in.
-            p.ClientAuth = state == "public client" ? OidcProviderSettings.AuthNone : OidcProviderSettings.AuthSecret;
+            // An explicit public client counts without a secret, and so does one whose mode no Admin chose yet while it
+            // has no secret at all (sign-in then sends none); a confidential client can't get in without one.
+            p.ClientAuth = state switch
+            {
+                "public client" => OidcProviderSettings.AuthNone,
+                _ when state.StartsWith("not chosen", StringComparison.Ordinal) => OidcProviderSettings.AuthNotChosen,
+                _ => OidcProviderSettings.AuthSecret,
+            };
         });
-        if (state is "public client" or "confidential, no secret" or "secret file missing" or "secret from a file" or "secret file unreadable")
+        if (state is "public client" or "confidential, no secret" or "not chosen, no secret" or "secret file missing" or "not chosen, secret file missing" or "secret from a file" or "secret file unreadable")
         {
             // Only the file (or nothing at all, for a client that proves itself with PKCE alone).
             await _test.WithDbAsync(db => db.Secrets.Where(s => s.Name == "oidc.authentik.clientSecret").ExecuteDeleteAsync(Ct));
         }
-        else if (state == "secret undecryptable")
+        else if (state is "secret undecryptable" or "not chosen, secret undecryptable")
         {
             // As after the Data Protection keys were replaced.
             await _test.WithDbAsync(db => db.Secrets.Where(s => s.Name == "oidc.authentik.clientSecret").ExecuteUpdateAsync(s => s.SetProperty(x => x.ProtectedValue, "not-protected-by-these-keys"), Ct));

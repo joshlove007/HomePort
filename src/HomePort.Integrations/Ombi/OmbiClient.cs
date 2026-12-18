@@ -5,7 +5,17 @@ using static HomePort.Integrations.UntrustedJson;
 namespace HomePort.Integrations.Ombi;
 
 /// <summary>An Ombi account: what a HomePort user is matched by and what Ombi names them.</summary>
-public sealed record OmbiUser(string UserName, string? Alias, string? Email);
+public sealed record OmbiUser(string UserName, string? Alias, string? Email)
+{
+    /// <summary>What an account is called when every name it has looks like an email address.</summary>
+    public const string Unnamed = "Ombi user";
+
+    /// <summary>
+    /// The name to show (its alias first when <paramref name="alias"/>), never one that looks like an email address.
+    /// Only for showing: <see cref="UserName"/> is what accounts are matched and requests are made by.
+    /// </summary>
+    public string DisplayName(bool alias) => alias ? DisplayNames.Safe(Unnamed, Email, Alias, UserName) : DisplayNames.Safe(Unnamed, Email, UserName);
+}
 
 /// <summary>
 /// One request: a movie request, or one person's request for a series (Ombi calls those child requests, and

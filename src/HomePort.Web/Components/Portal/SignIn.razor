@@ -288,7 +288,11 @@
                 break;
             default:
                 _pendingKey = PendingKey;
-                _error = "That code didn't work. Try the next one your app shows.";
+                // A stored secret that can't be used (keys replaced, an odd import) only takes recovery codes; say so
+                // rather than send the person through every code their app shows.
+                _error = await PasswordSignIn.CanCheckTotpCodesAsync(user, Aborted)
+                    ? "That code didn't work. Try the next one your app shows."
+                    : "Codes from your authenticator app can't be checked for this account. Enter one of your recovery codes, or ask an Admin to reset two-factor sign-in.";
                 break;
         }
     }
