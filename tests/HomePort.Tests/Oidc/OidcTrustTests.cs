@@ -195,6 +195,20 @@ public sealed class OidcTrustTests : IDisposable
     }
 
     [Fact]
+    public async Task Userinfo_email_verified_without_an_email_does_not_verify_the_id_tokens()
+    {
+        await _test.ConfigureAsync();
+        var local = await _test.AddUserAsync("alice.local", GroupLevels.User, "alice@example.test");
+        _test.Idp.Claims = new() { ["sub"] = "sub-1", ["preferred_username"] = "alice2", ["email"] = "alice@example.test", ["email_verified"] = false };
+        _test.Idp.UserInfo = new() { ["sub"] = "sub-1", ["email_verified"] = true };
+
+        using var response = await SignInAsync();
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.NotEqual(local.Id, _test.SignIns[^1].User.Id);
+    }
+
+    [Fact]
     public async Task Email_verified_never_vouches_for_an_email_shaped_username()
     {
         await _test.ConfigureAsync();

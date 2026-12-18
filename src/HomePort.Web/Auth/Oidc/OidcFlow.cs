@@ -249,9 +249,10 @@ internal static partial class OidcFlow
         }
 
         var merged = JsonNode.Parse(idToken.GetRawText())!.AsObject();
-        // The ID token's email_verified vouches for the ID token's email; a different address from userinfo only counts
-        // as verified if userinfo says so itself.
-        if (OidcHttp.StringOf(userInfo, "email") is { } userInfoEmail && userInfoEmail != OidcHttp.StringOf(idToken, "email"))
+        // An email_verified vouches for the email next to it. The ID token's doesn't carry over to a different address
+        // from userinfo, and userinfo's only counts when userinfo sends the address it verifies.
+        var userInfoEmail = OidcHttp.StringOf(userInfo, "email");
+        if (userInfoEmail is not null && userInfoEmail != OidcHttp.StringOf(idToken, "email"))
         {
             merged.Remove("email_verified");
         }
@@ -259,6 +260,11 @@ internal static partial class OidcFlow
         string[] protectedClaims = ["iss", "aud", "sub", "oid", "tid", "nonce", "exp", "iat", "nbf", "azp"];
         foreach (var property in userInfo.EnumerateObject().Where(p => !protectedClaims.Contains(p.Name, StringComparer.Ordinal)))
         {
+            if (property.Name == "email_verified" && userInfoEmail is null)
+            {
+                continue;
+            }
+
             merged[property.Name] = JsonNode.Parse(property.Value.GetRawText());
         }
 

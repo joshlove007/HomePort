@@ -6,6 +6,7 @@
 @inject HomePortDb Db
 @inject ISnackbar Snackbar
 @inject NavigationManager Navigation
+@inject TimeProvider Time
 
 <PageTitle>Single sign-on · HomePort</PageTitle>
 
@@ -122,14 +123,14 @@ else
     private string? _mappings;
     private List<Group> _groups = [];
     private List<ExternalLogin> _myLinks = [];
-    private int? _userId;
+    private CurrentUser _caller = CurrentUser.Guest;
     private bool _isAdmin;
     private bool _busy;
 
     protected override async Task OnInitializedAsync()
     {
-        _userId = CurrentUser.From((await AuthenticationState).User).Id;
-        _isAdmin = await OidcAdminActions.IsAdminAsync(Db, _userId, CancellationToken.None);
+        _caller = CurrentUser.From((await AuthenticationState).User);
+        _isAdmin = await OidcAdminActions.IsAdminAsync(Db, _caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
         await LoadAsync();
         _groups = await Db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
     }
@@ -139,7 +140,7 @@ else
         _config = await OidcConfig.LoadAsync(Settings, CancellationToken.None);
         _settings = _config.Global;
         _mappings = GroupMapper.Format(_settings.GroupMappings ?? []);
-        _myLinks = await Db.ExternalLogins.AsNoTracking().Where(l => l.UserId == _userId).OrderBy(l => l.Provider).ToListAsync();
+        _myLinks = await Db.ExternalLogins.AsNoTracking().Where(l => l.UserId == _caller.Id).OrderBy(l => l.Provider).ToListAsync();
     }
 
     private async Task SaveAsync()
@@ -155,7 +156,7 @@ else
         {
             _settings!.GroupClaim = string.IsNullOrWhiteSpace(_settings.GroupClaim) ? "groups" : _settings.GroupClaim.Trim();
             _settings.GroupMappings = mappings;
-            if (await OidcAdminActions.SaveGlobalAsync(Db, Settings, _userId, _settings, CancellationToken.None) is { } refused)
+            if (await OidcAdminActions.SaveGlobalAsync(Db, Settings, _caller, Time.GetUtcNow().UtcDateTime, _settings, CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
             }
@@ -164,7 +165,7 @@ else
                 Snackbar.Add("Saved", Severity.Success);
             }
 
-            _isAdmin = await OidcAdminActions.IsAdminAsync(Db, _userId, CancellationToken.None);
+            _isAdmin = await OidcAdminActions.IsAdminAsync(Db, _caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None);
             await LoadAsync();
         }
         finally
@@ -181,7 +182,7 @@ else
         _busy = true;
         try
         {
-            if (await OidcAdminActions.RemoveLinkAsync(Db, _userId, link.Id, CancellationToken.None) is { } refused)
+            if (await OidcAdminActions.RemoveLinkAsync(Db, _caller, Time.GetUtcNow().UtcDateTime, link.Id, CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
             }

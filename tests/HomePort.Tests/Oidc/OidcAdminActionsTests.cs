@@ -1,5 +1,6 @@
 using System.Net;
 using HomePort.Data;
+using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -19,8 +20,8 @@ public sealed class OidcAdminActionsTests : IDisposable
     public async Task Co_admins_change_only_the_auto_redirect_of_the_global_settings()
     {
         await _test.ConfigureAsync();
-        var coAdmin = await _test.AddUserAsync("co", GroupLevels.CoAdmin);
-        var admin = await _test.AddUserAsync("root", GroupLevels.Admin);
+        var coAdmin = await CallerAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin));
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
 
         Assert.Equal(OidcAdminActions.GlobalAdminOnly, await SaveGlobalAsync(coAdmin, s => s.DefaultGroupId = GroupLevels.PowerUser));
         Assert.Equal(OidcAdminActions.GlobalAdminOnly, await SaveGlobalAsync(coAdmin, s => s.AutoCreateUsers = false));
@@ -37,7 +38,7 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.Equal(GroupLevels.Admin, (await GlobalAsync()).GroupMappings!["Owners"]);
 
         // The check reads the database at the time of the change: a demoted admin's open page can't save any more.
-        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == admin.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.CoAdmin), Ct));
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == admin.Id!.Value).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.CoAdmin), Ct));
         Assert.Equal(OidcAdminActions.GlobalAdminOnly, await SaveGlobalAsync(admin, s => s.Enabled = false));
     }
 
@@ -45,13 +46,13 @@ public sealed class OidcAdminActionsTests : IDisposable
     public async Task Only_admins_change_providers_certificates_and_other_peoples_links()
     {
         await _test.ConfigureAsync();
-        var coAdmin = await _test.AddUserAsync("co", GroupLevels.CoAdmin);
-        var admin = await _test.AddUserAsync("root", GroupLevels.Admin);
+        var coAdmin = await CallerAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin));
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
         var someone = await _test.AddUserAsync("someone", GroupLevels.User);
         var links = await _test.WithDbAsync(async db =>
         {
             var theirs = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "theirs", UserId = someone.Id, Linked = DateTime.UtcNow };
-            var own = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "own", UserId = coAdmin.Id, Linked = DateTime.UtcNow };
+            var own = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "own", UserId = coAdmin.Id!.Value, Linked = DateTime.UtcNow };
             db.ExternalLogins.AddRange(theirs, own);
             await db.SaveChangesAsync(Ct);
             return (Theirs: theirs.Id, Own: own.Id);
@@ -64,19 +65,19 @@ public sealed class OidcAdminActionsTests : IDisposable
         var secrets = services.GetRequiredService<SecretStore>();
         var evil = new OidcProviderSettings { Enabled = true, ClientId = "evil", DiscoveryUrl = "https://evil.example/.well-known/openid-configuration" };
 
-        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(db, store, secrets, coAdmin.Id, "keycloak", evil, "evil-secret", Ct));
+        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(db, store, secrets, coAdmin, DateTime.UtcNow, "keycloak", evil, "evil-secret", Ct));
         Assert.Equal(FakeIdp.ClientId, (await store.GetAsync<OidcProviderSettings>("oidc.keycloak", Ct)).ClientId);
         Assert.Equal(FakeIdp.ClientSecret, await secrets.GetAsync("oidc.keycloak.clientSecret", Ct));
 
-        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.CreateEntraCertificateAsync(db, services.GetRequiredService<EntraCertificate>(), coAdmin.Id, Ct));
+        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.CreateEntraCertificateAsync(db, services.GetRequiredService<EntraCertificate>(), coAdmin, DateTime.UtcNow, Ct));
         Assert.Null(services.GetRequiredService<EntraCertificate>().Current);
 
-        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.RemoveLinkAsync(db, coAdmin.Id, links.Theirs, Ct));
-        Assert.Null(await OidcAdminActions.RemoveLinkAsync(db, coAdmin.Id, links.Own, Ct));
+        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.RemoveLinkAsync(db, coAdmin, DateTime.UtcNow, links.Theirs, Ct));
+        Assert.Null(await OidcAdminActions.RemoveLinkAsync(db, coAdmin, DateTime.UtcNow, links.Own, Ct));
 
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(db, store, secrets, admin.Id, "keycloak", evil, "new-secret", Ct));
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(db, store, secrets, admin, DateTime.UtcNow, "keycloak", evil, "new-secret", Ct));
         Assert.Equal("evil", (await store.GetAsync<OidcProviderSettings>("oidc.keycloak", Ct)).ClientId);
-        Assert.Null(await OidcAdminActions.RemoveLinkAsync(db, admin.Id, links.Theirs, Ct));
+        Assert.Null(await OidcAdminActions.RemoveLinkAsync(db, admin, DateTime.UtcNow, links.Theirs, Ct));
         Assert.False(await db.ExternalLogins.AnyAsync(Ct));
     }
 
@@ -108,13 +109,55 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
     }
 
-    private async Task<string?> SaveGlobalAsync(User caller, Action<OidcSettings> change)
+    [Fact]
+    public async Task An_open_page_of_someone_demoted_locked_or_signed_out_saves_nothing()
+    {
+        await _test.ConfigureAsync();
+        var demoted = await CallerAsync(await _test.AddUserAsync("demoted", GroupLevels.CoAdmin));
+        var locked = await CallerAsync(await _test.AddUserAsync("locked", GroupLevels.CoAdmin));
+        var signedOut = await CallerAsync(await _test.AddUserAsync("signed-out", GroupLevels.Admin));
+        await _test.WithDbAsync(async db =>
+        {
+            await db.Users.Where(u => u.Id == demoted.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.User), Ct);
+            await db.Users.Where(u => u.Id == locked.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.Locked, true), Ct);
+            return await db.Sessions.Where(s => s.Id == signedOut.SessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Ct);
+        });
+
+        // Even the auto-redirect, the one thing a Co-Admin may change.
+        foreach (var caller in new[] { demoted, locked, signedOut })
+        {
+            Assert.Equal(OidcAdminActions.NotAllowed, await SaveGlobalAsync(caller, s => (s.AutoRedirect, s.AutoRedirectProvider) = (true, "keycloak")));
+        }
+
+        Assert.False((await GlobalAsync()).AutoRedirect);
+        await using var scope = _test.App.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
+        Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(db, store, secrets, signedOut, DateTime.UtcNow, "keycloak", new OidcProviderSettings(), "x", Ct));
+        Assert.Equal(FakeIdp.ClientId, (await store.GetAsync<OidcProviderSettings>("oidc.keycloak", Ct)).ClientId);
+    }
+
+    /// <summary>The user as an open admin page knows them, with a real session.</summary>
+    private async Task<CurrentUser> CallerAsync(User user)
+    {
+        var sessionId = Guid.NewGuid().ToString("N");
+        await _test.WithDbAsync(async db =>
+        {
+            var now = DateTime.UtcNow;
+            db.Sessions.Add(new Session { Id = sessionId, UserId = user.Id, Created = now, LastSeen = now, Expires = now.AddHours(1) });
+            return await db.SaveChangesAsync(Ct);
+        });
+        return new CurrentUser(user.Id, user.Username, user.GroupId, sessionId);
+    }
+
+    private async Task<string?> SaveGlobalAsync(CurrentUser caller, Action<OidcSettings> change)
     {
         await using var scope = _test.App.Services.CreateAsyncScope();
         var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
         var submitted = await store.GetAsync<OidcSettings>(OidcSettings.Section, Ct);
         change(submitted);
-        return await OidcAdminActions.SaveGlobalAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), store, caller.Id, submitted, Ct);
+        return await OidcAdminActions.SaveGlobalAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), store, caller, DateTime.UtcNow, submitted, Ct);
     }
 
     private async Task<OidcSettings> GlobalAsync()
