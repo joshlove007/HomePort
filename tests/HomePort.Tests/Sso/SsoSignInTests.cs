@@ -1,0 +1,290 @@
+using System.Net;
+using HomePort.Data;
+using HomePort.Tests.Oidc;
+using HomePort.Web.Auth;
+using HomePort.Web.Sso;
+using HomePort.Web.Sso.Jellyfin;
+using HomePort.Web.Sso.Seerr;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Sso;
+
+public sealed class SsoSignInTests : IClassFixture<SsoFixture>
+{
+    private const string CredentialsJsonForAlice =
+        """{"Servers":[{"ManualAddress":"https://jellyfin.example.test","Id":"server-1","UserId":"u-alice","AccessToken":"token-1"}]}""";
+
+    private readonly SsoFixture _app;
+
+    public SsoSignInTests(SsoFixture app) => _app = app;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private async Task EnableBothAsync(Action<SeerrSsoSettings>? seerr = null)
+    {
+        await _app.SaveAsync(new JellyfinSsoSettings { Enabled = true, Url = SsoFixture.JellyfinUrl, PublicUrl = SsoFixture.JellyfinPublicUrl });
+        var settings = new SeerrSsoSettings { Enabled = true, Url = SsoFixture.SeerrUrl };
+        seerr?.Invoke(settings);
+        await _app.SaveAsync(settings);
+    }
+
+    private static List<string> CookiesNamed(IEnumerable<string> setCookies, string name) =>
+        [.. setCookies.Where(c => c.StartsWith(name + "=", StringComparison.Ordinal))];
+
+    private static string ValueOf(string setCookie) => setCookie.Split(';')[0].Split('=', 2)[1];
+
+    private static async Task<HttpResponseMessage> PasswordSignInAsync(HttpClient browser, string username, string password, string? ip = null) =>
+        await SigninFixture.CompatLoginAsync(browser, ip ?? SigninFixture.NewIp(), ("username", username), ("password", password));
+
+    [Fact]
+    public async Task A_password_sign_in_hands_jellyfin_and_seerr_sessions_to_the_shared_cookie_domain()
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync();
+        await _app.AddUserAsync("alice", "alice-password", email: "alice@example.test");
+        using var browser = _app.Browser();
+        var ip = SigninFixture.NewIp();
+
+        using var response = await PasswordSignInAsync(browser, "alice", "alice-password", ip);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var setCookies = SigninFixture.SetCookies(response).ToList();
+        var credentials = CookiesNamed(setCookies, JellyfinSso.CredentialsCookie);
+        Assert.Equal(2, credentials.Count);
+        Assert.Contains(credentials, c => c.Contains("domain=.example.test;", StringComparison.Ordinal));
+        Assert.Contains(credentials, c => c.Contains("domain=portal.example.test;", StringComparison.Ordinal));
+        Assert.All(credentials, c =>
+        {
+            Assert.Contains("path=/", c, StringComparison.Ordinal);
+            Assert.Contains("secure", c, StringComparison.Ordinal);
+            Assert.Contains("samesite=none", c, StringComparison.Ordinal);
+            Assert.DoesNotContain("httponly", c, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(CredentialsJsonForAlice, Uri.UnescapeDataString(ValueOf(c)));
+        });
+
+        var authenticate = _app.Jellyfin.Single("POST /Users/AuthenticateByName");
+        Assert.Matches("""^MediaBrowser Client="HomePort", Device="HomePort", DeviceId="HomePort_[0-9a-f]{16}", Version="1.0"$""", authenticate.Header("Authorization"));
+        Assert.Equal(ip, authenticate.Header("X-Forwarded-For"));
+        Assert.False(_app.Jellyfin.Called("POST /QuickConnect/Initiate"));
+
+        // Seerr uses Jellyfin (mediaServerType 2), so it gets the Jellyfin name and password.
+        Assert.Contains("\"username\":\"alice\"", _app.Seerr.Single("POST /api/v1/auth/jellyfin").Body, StringComparison.Ordinal);
+        var sessions = CookiesNamed(setCookies, SeerrSso.SessionCookie);
+        Assert.Equal(2, sessions.Count);
+        Assert.All(sessions, c =>
+        {
+            Assert.Equal("s:alice-session.sig/part", Uri.UnescapeDataString(ValueOf(c)));
+            Assert.DoesNotContain("httponly", c, StringComparison.OrdinalIgnoreCase);
+        });
+        Assert.Contains(sessions, c => c.Contains("domain=.example.test;", StringComparison.Ordinal));
+        Assert.DoesNotContain(_app.Factory.Logs.Entries, e => e.Message.Contains("alice-password", StringComparison.Ordinal) || e.Message.Contains("token-1", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_single_sign_on_user_gets_jellyfin_and_seerr_through_quick_connect_for_their_trusted_name()
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync();
+        // Not the HomePort username: only the name the identity provider vouches for picks the Jellyfin account.
+        var user = new User { Id = 4242, Username = "someone-renamed", Email = "renamed@example.test" };
+
+        var setCookies = await _app.WithScopeAsync(async services =>
+        {
+            var http = SsoFixture.HttpContextFor(services);
+            var tokens = new Dictionary<string, string> { [JellyfinAccounts.TrustedUsernameKey] = "bob@example.test" };
+            await SsoSignIn.SignedInAsync(new SignInEvent(http, user, "oidc:entra", null, tokens), Ct);
+            return http.Response.Headers.SetCookie.Select(c => c!).ToList();
+        });
+
+        var initiate = _app.Jellyfin.Single("POST /QuickConnect/Initiate");
+        Assert.DoesNotContain("Token=", initiate.Header("Authorization"), StringComparison.Ordinal);
+        Assert.Equal("10.9.8.7", initiate.Header("X-Forwarded-For"));
+        var approvals = _app.Jellyfin.Requests.Where(r => r.Route == "POST /QuickConnect/Authorize").ToList();
+        Assert.Equal(["?code=123456&userId=u-bob", "?code=654321&userId=u-bob"], approvals.Select(a => a.Url.Query));
+        Assert.All(approvals, a => Assert.Contains($"Token=\"{SsoFixture.ApiKey}\"", a.Header("Authorization"), StringComparison.Ordinal));
+        Assert.Contains("jellyfin-qc-secret", _app.Jellyfin.Single("POST /Users/AuthenticateWithQuickConnect").Body, StringComparison.Ordinal);
+        Assert.False(_app.Jellyfin.Called("POST /Users/AuthenticateByName"));
+
+        var credentials = CookiesNamed(setCookies, JellyfinSso.CredentialsCookie);
+        Assert.Equal(2, credentials.Count);
+        Assert.Equal(
+            """{"Servers":[{"ManualAddress":"https://jellyfin.example.test","Id":"server-1","UserId":"u-bob","AccessToken":"token-qc"}]}""",
+            Uri.UnescapeDataString(ValueOf(credentials[0])));
+        Assert.Equal("s:qc-session.sig", Uri.UnescapeDataString(ValueOf(CookiesNamed(setCookies, SeerrSso.SessionCookie)[0])));
+        Assert.True(_app.Seerr.Called("POST /api/v1/auth/jellyfin/quickconnect/authenticate"));
+    }
+
+    [Fact]
+    public async Task A_single_sign_on_user_without_trusted_names_gets_no_quick_connect()
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync();
+        // "Bob" exists in Jellyfin, but this name was chosen by its owner, not confirmed by a directory, import or Admin.
+        var user = new User { Id = 4243, Username = "Bob", IdentifiersTrusted = false };
+
+        var setCookies = await _app.WithScopeAsync(async services =>
+        {
+            var http = SsoFixture.HttpContextFor(services);
+            await SsoSignIn.SignedInAsync(new SignInEvent(http, user, "oidc:keycloak", null, new Dictionary<string, string>()), Ct);
+            return http.Response.Headers.SetCookie.Select(c => c!).ToList();
+        });
+
+        Assert.Empty(setCookies);
+        Assert.False(_app.Jellyfin.Called("POST /QuickConnect/Initiate"));
+        Assert.False(_app.Jellyfin.Called("POST /QuickConnect/Authorize"));
+        Assert.False(_app.Seerr.Called("POST /api/v1/auth/jellyfin/quickconnect/initiate"));
+    }
+
+    [Fact]
+    public void Candidate_names_are_trusted_names_first_with_the_part_before_the_at_sign_only_for_usernames()
+    {
+        var user = new User { Username = "bob.h@corp.example", Email = "bob@mail.example", IdentifiersTrusted = true };
+        var signIn = new SignInEvent(
+            new DefaultHttpContext(), user, "oidc:entra", null,
+            new Dictionary<string, string> { [JellyfinAccounts.TrustedUsernameKey] = "robert@corp.example", [JellyfinAccounts.TrustedEmailKey] = "robert@mail.example" });
+
+        Assert.Equal(
+            ["robert@corp.example", "robert", "bob.h@corp.example", "bob.h", "robert@mail.example", "bob@mail.example"],
+            JellyfinAccounts.CandidateNames(signIn));
+
+        user.IdentifiersTrusted = false;
+        Assert.Equal(["robert@corp.example", "robert", "robert@mail.example"], JellyfinAccounts.CandidateNames(signIn));
+    }
+
+    [Fact]
+    public async Task Nothing_is_set_or_called_while_both_features_are_off()
+    {
+        await _app.ResetAsync();
+        await _app.AddUserAsync("dave", "dave-password");
+        using var browser = _app.Browser();
+
+        using var response = await PasswordSignInAsync(browser, "dave", "dave-password");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var setCookies = SigninFixture.SetCookies(response).ToList();
+        Assert.Empty(CookiesNamed(setCookies, JellyfinSso.CredentialsCookie));
+        Assert.Empty(CookiesNamed(setCookies, SeerrSso.SessionCookie));
+        Assert.Empty(_app.Jellyfin.Requests);
+        Assert.Empty(_app.Seerr.Requests);
+    }
+
+    [Fact]
+    public async Task Failures_are_logged_and_never_fail_the_sign_in()
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync();
+        _app.Jellyfin.Down = true;
+        _app.Seerr.On("POST /api/v1/auth/jellyfin", _ => FakeApp.Status(HttpStatusCode.Unauthorized));
+        await _app.AddUserAsync("erin", "erin-password");
+        using var browser = _app.Browser();
+
+        using var response = await PasswordSignInAsync(browser, "erin", "erin-password");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var setCookies = SigninFixture.SetCookies(response).ToList();
+        Assert.NotEmpty(CookiesNamed(setCookies, AuthSetup.CookieName));
+        Assert.Empty(CookiesNamed(setCookies, JellyfinSso.CredentialsCookie));
+        Assert.Empty(CookiesNamed(setCookies, SeerrSso.SessionCookie));
+        var warnings = _app.Factory.Logs.Entries.Where(e => e.Category == typeof(SsoSignIn).FullName).Select(e => e.Message).ToList();
+        Assert.Contains(warnings, m => m.Contains("Jellyfin couldn't be reached (ConnectionError)", StringComparison.Ordinal));
+        Assert.Contains(warnings, m => m.Contains("Seerr answered 401 to POST /api/v1/auth/jellyfin", StringComparison.Ordinal));
+        Assert.DoesNotContain(_app.Factory.Logs.Entries, e => e.Message.Contains("erin-password", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Seerr_falls_back_to_the_fallback_account_when_the_persons_own_sign_in_is_refused()
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync(seerr =>
+        {
+            seerr.AuthType = SeerrSsoSettings.AuthLocal;
+            seerr.FallbackUser = "requests@example.test";
+        });
+        await _app.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(SeerrSsoSettings.FallbackPasswordSecret, "fallback-password", Ct);
+            return true;
+        });
+        await _app.AddUserAsync("frank", "frank-password", email: "frank@example.test");
+        using var browser = _app.Browser();
+
+        using var response = await PasswordSignInAsync(browser, "frank", "frank-password");
+
+        var attempts = _app.Seerr.Requests.Where(r => r.Route == "POST /api/v1/auth/local").Select(r => r.Body!).ToList();
+        Assert.Equal(2, attempts.Count);
+        Assert.Contains("\"email\":\"frank@example.test\"", attempts[0], StringComparison.Ordinal);
+        Assert.Contains("\"email\":\"requests@example.test\"", attempts[1], StringComparison.Ordinal);
+        Assert.False(_app.Seerr.Called("GET /api/v1/settings/public"));
+        var session = Assert.Single(CookiesNamed(SigninFixture.SetCookies(response), SeerrSso.SessionCookie), c => c.Contains("domain=.example.test;", StringComparison.Ordinal));
+        Assert.Equal("s:fallback-session.sig", Uri.UnescapeDataString(ValueOf(session)));
+    }
+
+    [Fact]
+    public async Task Signing_out_deletes_the_cookies_on_the_cookie_domain_and_the_host()
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync();
+        await _app.AddUserAsync("gina", "alice-password");
+        _app.Jellyfin.On("POST /Users/AuthenticateByName", _ => FakeApp.Json("""{"User":{"Id":"u-gina"},"AccessToken":"token-gina","ServerId":"server-1"}"""));
+        using var browser = _app.Browser();
+        using (var signIn = await PasswordSignInAsync(browser, "gina", "alice-password"))
+        {
+            Assert.Equal(2, CookiesNamed(SigninFixture.SetCookies(signIn), JellyfinSso.CredentialsCookie).Count);
+        }
+
+        using var signOut = await browser.GetAsync(new Uri("/test/signout", UriKind.Relative), Ct);
+
+        var setCookies = SigninFixture.SetCookies(signOut).ToList();
+        foreach (var name in new[] { JellyfinSso.CredentialsCookie, SeerrSso.SessionCookie })
+        {
+            var deletions = CookiesNamed(setCookies, name);
+            Assert.Equal(2, deletions.Count);
+            Assert.All(deletions, c => Assert.StartsWith($"{name}=; expires=Thu, 01 Jan 1970", c, StringComparison.Ordinal));
+            Assert.Contains(deletions, c => c.Contains("domain=.example.test;", StringComparison.Ordinal));
+            Assert.Contains(deletions, c => c.Contains("domain=portal.example.test;", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task Without_a_cookie_domain_nothing_is_set_even_when_enabled()
+    {
+        var jellyfin = new FakeApp();
+        using var factory = new HomePortFactory
+        {
+            ConfigureServices = services => services.AddHttpClient(SsoHttp.Jellyfin).ConfigurePrimaryHttpMessageHandler(() => jellyfin),
+        };
+        await using var scope = factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(
+            JellyfinSsoSettings.Section, new JellyfinSsoSettings { Enabled = true, Url = SsoFixture.JellyfinUrl }, Ct);
+        var http = SsoFixture.HttpContextFor(scope.ServiceProvider);
+
+        await SsoSignIn.SignedInAsync(new SignInEvent(http, new User { Id = 1, Username = "alice" }, "local", "alice-password", new Dictionary<string, string>()), Ct);
+
+        Assert.Equal(0, http.Response.Headers.SetCookie.Count);
+        Assert.Empty(jellyfin.Requests);
+    }
+
+    [Fact]
+    public async Task The_oidc_flow_passes_only_the_names_its_provider_vouches_for()
+    {
+        using var test = new OidcTestApp();
+        await test.ConfigureAsync();
+        test.Idp.Claims["email_verified"] = true;
+        using var client = test.Client();
+
+        using var response = await test.SignInAsync(client);
+
+        var signIn = Assert.Single(test.SignIns);
+        Assert.Equal("alice", signIn.ProviderTokens[JellyfinAccounts.TrustedUsernameKey]);
+        Assert.Equal("alice@example.test", signIn.ProviderTokens[JellyfinAccounts.TrustedEmailKey]);
+
+        using var untrusted = new OidcTestApp();
+        await untrusted.ConfigureAsync("generic");
+        using var other = untrusted.Client();
+        using var second = await untrusted.SignInAsync(other, "generic");
+        var untrustedSignIn = Assert.Single(untrusted.SignIns);
+        Assert.False(untrustedSignIn.ProviderTokens.ContainsKey(JellyfinAccounts.TrustedUsernameKey));
+        Assert.False(untrustedSignIn.ProviderTokens.ContainsKey(JellyfinAccounts.TrustedEmailKey));
+    }
+}

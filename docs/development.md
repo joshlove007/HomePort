@@ -117,7 +117,10 @@ await http.RequestServices.GetRequiredService<SignInHooks>()
 
 `Sessions.EndAsync` runs the signing-out hooks before it revokes the session. Hooks run in registration order; one
 that throws is logged and skipped. `SignInEvent.Password` is only there for SSO into apps that need it: never store
-or log it, and keep secrets out of exception messages.
+or log it, and keep secrets out of exception messages. OIDC sign-ins put the names their provider vouches for in
+`SignInEvent.ProviderTokens` as `trustedUsername` and `trustedEmail` (absent when it doesn't vouch for them); SSO that
+picks an account in another app by name (Jellyfin Quick Connect in `Sso/`) must use only those and, when
+`User.IdentifiersTrusted` is set, the HomePort username and email.
 
 Every request is authenticated by the HomePort cookie or, failing that, the Organizr-compatible
 `organizr_token_<uuid>` cookie (`Auth/CompatAuthenticationHandler.cs`), so `CurrentUser.From` works the same for
