@@ -10,13 +10,16 @@ internal static class UnifiConnect
     /// <summary>The integration client's name (<c>AddIntegrationClient</c>).</summary>
     public const string ClientName = "unifi";
 
-    /// <summary>The saved settings and password (null when none is stored or it can't be decrypted).</summary>
-    public static async Task<(UnifiSettings Settings, string? Password)> LoadSavedAsync(IServiceProvider services, CancellationToken cancellationToken)
-    {
-        var settings = await services.GetRequiredService<SettingsStore>().GetAsync<UnifiSettings>(UnifiSettings.Section, cancellationToken);
-        var password = await services.GetRequiredService<SecretStore>().GetAsync(UnifiSettings.PasswordSecret, cancellationToken);
-        return (settings, password);
-    }
+    /// <summary>
+    /// The saved settings and password (null when none is stored or it can't be decrypted), read as one snapshot
+    /// (<see cref="SettingsSnapshot"/>) that has ended when this returns.
+    /// </summary>
+    public static Task<(UnifiSettings Settings, string? Password)> LoadSavedAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+        SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
+        (
+            await services.GetRequiredService<SettingsStore>().GetAsync<UnifiSettings>(UnifiSettings.Section, cancellationToken),
+            await services.GetRequiredService<SecretStore>().GetAsync(UnifiSettings.PasswordSecret, cancellationToken)
+        ), cancellationToken);
 
     /// <summary>Organizr's not_empty check for the item: the first missing key's Organizr name, or null.</summary>
     public static string? MissingSetting(UnifiSettings settings, string? password) =>

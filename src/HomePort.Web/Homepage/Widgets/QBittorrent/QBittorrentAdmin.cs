@@ -82,14 +82,21 @@ internal static partial class QBittorrentAdmin
 
         if (KeepsPassword(password))
         {
-            var saved = await services.GetRequiredService<SettingsStore>().GetAsync<QBittorrentSettings>(QBittorrentSettings.Section, cancellationToken);
+            // The connection the password was saved for and the password itself from one snapshot, so a save in between
+            // can't make this send a new password to the old address.
             var secrets = services.GetRequiredService<SecretStore>();
-            if (!SameConnection(saved, form) && await secrets.ExistsAsync(QBittorrentSettings.PasswordSecret, cancellationToken))
+            var (saved, stored, hasStored) = await SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
+            (
+                await services.GetRequiredService<SettingsStore>().GetAsync<QBittorrentSettings>(QBittorrentSettings.Section, cancellationToken),
+                await secrets.GetAsync(QBittorrentSettings.PasswordSecret, cancellationToken),
+                await secrets.ExistsAsync(QBittorrentSettings.PasswordSecret, cancellationToken)
+            ), cancellationToken);
+            if (!SameConnection(saved, form) && hasStored)
             {
                 return (false, ReenterPassword);
             }
 
-            password = await secrets.GetAsync(QBittorrentSettings.PasswordSecret, cancellationToken);
+            password = stored;
         }
 
         try

@@ -340,17 +340,17 @@ public sealed class UnifiTests
 
         var kept = form with { Password = SecretStore.Masked, SiteName = "x7k2p9" };
         Assert.Null(await UnifiRules.SaveAsync(settings, secrets, kept, Cancel));
-        Assert.Equal("first-pass", (await UnifiRules.ForTestAsync(settings, secrets, kept, Cancel)).Password);
+        Assert.Equal("first-pass", (await UnifiRules.ForTestAsync(db, settings, secrets, kept, Cancel)).Password);
 
         var elsewhere = kept with { Url = "https://collector.example" };
         var weaker = kept with { DisableCertCheck = true };
         Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.SaveAsync(settings, secrets, elsewhere, Cancel))?.Message);
         Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.SaveAsync(settings, secrets, weaker, Cancel))?.Message);
-        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.ForTestAsync(settings, secrets, elsewhere, Cancel)).Error?.Message);
+        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.ForTestAsync(db, settings, secrets, elsewhere, Cancel)).Error?.Message);
         Assert.Equal("https://unifi.test:8443", (await settings.GetAsync<UnifiSettings>(UnifiSettings.Section, Cancel)).Url);
         Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.SaveAsync(settings, secrets, elsewhere with { Password = null }, Cancel))?.Message);
-        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.ForTestAsync(settings, secrets, elsewhere with { Password = null }, Cancel)).Error?.Message);
-        Assert.Equal("first-pass", (await UnifiRules.ForTestAsync(settings, secrets, kept with { Password = null }, Cancel)).Password);
+        Assert.Equal(UnifiRules.PasswordAgainMessage, (await UnifiRules.ForTestAsync(db, settings, secrets, elsewhere with { Password = null }, Cancel)).Error?.Message);
+        Assert.Equal("first-pass", (await UnifiRules.ForTestAsync(db, settings, secrets, kept with { Password = null }, Cancel)).Password);
         Assert.Null(await UnifiRules.SaveAsync(settings, secrets, elsewhere with { Password = "second-pass" }, Cancel));
         Assert.Equal("second-pass", await secrets.GetAsync(UnifiSettings.PasswordSecret, Cancel));
 

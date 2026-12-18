@@ -4,7 +4,10 @@ using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.QBittorrent;
+using HomePort.Web.Admin;
+using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.QBittorrent;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests;
@@ -382,6 +385,64 @@ public sealed class QBittorrentWidgetTests : IDisposable
         Assert.Equal((true, "Connected. qBittorrent has 8 torrent(s)."), ok);
         Assert.False(refused.Ok);
         Assert.Equal(2, _qbt.Logins);
+    }
+
+    [Fact]
+    public async Task The_saved_settings_and_password_are_read_as_one_snapshot()
+    {
+        await SetUpAsync();
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        Task? save = null;
+
+        var (settings, password) = await SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
+        {
+            var read = await services.GetRequiredService<SettingsStore>().GetAsync<QBittorrentSettings>(QBittorrentSettings.Section, Cancel);
+            // An admin saves another connection and its password between the two reads.
+            save = Task.Run(() => SaveConnectionAsync("http://moved.test", "moved-synthetic-password"), Cancel);
+            await Task.WhenAny(save, Task.Delay(500, Cancel));
+            return (read, await services.GetRequiredService<SecretStore>().GetAsync(QBittorrentSettings.PasswordSecret, Cancel));
+        }, Cancel);
+        await save!;
+        var after = await QBittorrentSource.ReadSavedAsync(services, Cancel);
+
+        Assert.Equal((FakeQBittorrent.BaseUrl, FakeQBittorrent.Password), (settings.Url, password));
+        Assert.Equal(("http://moved.test", "moved-synthetic-password"), (after.Settings.Url, after.Password));
+    }
+
+    [Fact]
+    public async Task Reading_the_settings_is_over_before_qbittorrent_is_called()
+    {
+        await SetUpAsync();
+        // Writing while qBittorrent is answering only works if nothing still holds the database for the read.
+        var writes = 0;
+        _qbt.DuringLogin = async () =>
+        {
+            await SaveConnectionAsync(FakeQBittorrent.BaseUrl, FakeQBittorrent.Password, commandTimeoutSeconds: 2);
+            writes++;
+        };
+        await using var scope = _factory.Services.CreateAsyncScope();
+        using var user = await UserAsync();
+
+        var test = await QBittorrentAdmin.TestAsync(scope.ServiceProvider, Settings(), SecretStore.Masked, Cancel);
+        var card = await GetAsync(user, DataPath);
+
+        Assert.True(test.Ok, test.Message);
+        Assert.Equal(HttpStatusCode.OK, card.Status);
+        Assert.Equal(2, writes);
+    }
+
+    private async Task SaveConnectionAsync(string url, string password, int commandTimeoutSeconds = 30)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        db.Database.SetCommandTimeout(commandTimeoutSeconds);
+        await AdminWrite.RunAsync(db, async () =>
+        {
+            await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(QBittorrentSettings.Section, Settings(s => s.Url = url), Cancel);
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(QBittorrentSettings.PasswordSecret, password, Cancel);
+            return null;
+        }, Cancel);
     }
 
     [Fact]
