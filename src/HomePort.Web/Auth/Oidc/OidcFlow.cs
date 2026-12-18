@@ -91,7 +91,9 @@ internal static partial class OidcFlow
         var pending = OidcPending.Take(http);
         string code = query["code"].ToString(), state = query["state"].ToString();
         var stateMatches = pending?.Matches(providerId, state) == true;
-        var firstUse = stateMatches && pending!.TryConsume(http);
+        // An expired cookie is refused on its own, so only fresh ones need recording as used.
+        var expired = stateMatches && pending!.IsExpired(Now(http));
+        var firstUse = stateMatches && !expired && pending!.TryConsume(http);
 
         if (!string.IsNullOrEmpty(query["error"]))
         {
@@ -117,14 +119,14 @@ internal static partial class OidcFlow
             throw new OidcSignInException(OidcErrors.StateInvalid);
         }
 
+        if (expired)
+        {
+            throw new OidcSignInException(OidcErrors.StateExpired);
+        }
+
         if (!firstUse)
         {
             throw new OidcSignInException(OidcErrors.StateUsed);
-        }
-
-        if (pending.IsExpired(Now(http)))
-        {
-            throw new OidcSignInException(OidcErrors.StateExpired);
         }
 
         var store = services.GetRequiredService<SettingsStore>();

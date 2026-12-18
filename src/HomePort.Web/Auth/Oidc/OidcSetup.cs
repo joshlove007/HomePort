@@ -12,7 +12,7 @@ internal static class OidcSetup
     {
         builder.Services.AddMemoryCache();
         builder.Services.AddSingleton<EntraCertificate>();
-        builder.Services.AddSingleton<OidcStateStore>();
+        builder.Services.AddSingleton<OidcConsumedStates>(services => new OidcConsumedStates(services.GetRequiredService<TimeProvider>()));
         builder.Services.AddHttpClient<OidcHttp>(client =>
         {
             client.Timeout = OidcHttp.Timeout;

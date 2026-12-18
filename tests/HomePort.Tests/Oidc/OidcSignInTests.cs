@@ -164,6 +164,42 @@ public sealed class OidcSignInTests : IDisposable
     }
 
     [Fact]
+    public async Task A_late_callback_is_told_it_took_too_long()
+    {
+        await _test.ConfigureAsync();
+        using var client = _test.Client();
+        var authorizeUrl = await OidcTestApp.StartAsync(client);
+        var code = _test.Idp.Approve(authorizeUrl);
+        _test.Time.Offset = TimeSpan.FromMinutes(11);
+
+        using var late = await client.GetAsync(new Uri($"/api/v2/oidc/keycloak/callback?code={code}&state={QueryHelpers.ParseQuery(authorizeUrl.Query)["state"]}", UriKind.Relative), Ct);
+
+        Assert.Contains("took longer than 10 minutes", await late.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Empty(_test.SignIns);
+    }
+
+    [Fact]
+    public void Used_states_are_capped_refused_twice_and_swept_once_expired()
+    {
+        var time = new ShiftedTime();
+        var used = new OidcConsumedStates(time, capacity: 100);
+        var keepUntil = time.GetUtcNow() + OidcPending.Lifetime;
+
+        Assert.True(used.TryConsume("first", keepUntil));
+        Assert.False(used.TryConsume("first", keepUntil));
+        for (var i = 0; i < 1000; i++)
+        {
+            Assert.True(used.TryConsume($"flood-{i}", keepUntil));
+            Assert.True(used.Count <= 100);
+        }
+
+        // Once their cookies can't be accepted any more, they're swept on the next use after a minute.
+        time.Offset = OidcPending.Lifetime + TimeSpan.FromMinutes(1);
+        Assert.True(used.TryConsume("later", time.GetUtcNow() + OidcPending.Lifetime));
+        Assert.Equal(1, used.Count);
+    }
+
+    [Fact]
     public async Task An_audience_that_only_differs_by_a_trailing_slash_is_rejected()
     {
         await _test.ConfigureAsync();

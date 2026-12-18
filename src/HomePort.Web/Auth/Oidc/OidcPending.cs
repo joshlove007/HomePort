@@ -10,9 +10,8 @@ namespace HomePort.Web.Auth.Oidc;
 /// <summary>
 /// A sign-in in progress: what the callback needs to finish it. It travels in a short-lived cookie encrypted with
 /// Data Protection, scoped to the OIDC routes and SameSite=Lax so it survives the top-level redirect back from the
-/// identity provider. Taking it deletes the cookie, and its state is also registered server-side in
-/// <see cref="OidcStateStore"/>, which the callback consumes, so each attempt can be finished once even if someone
-/// replays the cookie.
+/// identity provider. Taking it deletes the cookie, and the callback records the state in
+/// <see cref="OidcConsumedStates"/>, so each attempt can be finished once even if someone replays the cookie.
 /// </summary>
 internal sealed record OidcPending(string Provider, string State, string Nonce, string Verifier, long Created, string? ReturnUrl, int? LinkUserId)
 {
@@ -43,14 +42,12 @@ internal sealed record OidcPending(string Provider, string State, string Nonce, 
     public bool Matches(string providerId, string state) =>
         Provider == providerId && state.Length > 0 && FixedTimeEquals(State, state);
 
-    public void Save(HttpContext http)
-    {
-        http.RequestServices.GetRequiredService<OidcStateStore>().Add(State, KeepFor);
+    public void Save(HttpContext http) =>
         http.Response.Cookies.Append(Cookie, Protector(http).Protect(JsonSerializer.Serialize(this)), Options(http, KeepFor));
-    }
 
-    /// <summary>Marks this sign-in as finished server-side. False when it already was, or was never started here.</summary>
-    public bool TryConsume(HttpContext http) => http.RequestServices.GetRequiredService<OidcStateStore>().TryConsume(State);
+    /// <summary>Marks this sign-in as finished server-side. False when it already was.</summary>
+    public bool TryConsume(HttpContext http) =>
+        http.RequestServices.GetRequiredService<OidcConsumedStates>().TryConsume(State, DateTimeOffset.FromUnixTimeSeconds(Created) + Lifetime);
 
     /// <summary>The pending sign-in this browser started, or null; either way the cookie is deleted.</summary>
     public static OidcPending? Take(HttpContext http)

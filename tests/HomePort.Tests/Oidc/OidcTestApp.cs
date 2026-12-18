@@ -17,7 +17,10 @@ internal sealed class OidcTestApp : IDisposable
     public OidcTestApp()
     {
         App = _root.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-            services.AddHttpClient<OidcHttp>().ConfigurePrimaryHttpMessageHandler(() => Idp)));
+        {
+            services.AddHttpClient<OidcHttp>().ConfigurePrimaryHttpMessageHandler(() => Idp);
+            services.AddSingleton<TimeProvider>(Time);
+        }));
         App.Services.GetRequiredService<SignInHooks>().OnSignedIn((signIn, _) =>
         {
             SignIns.Add(signIn);
@@ -28,6 +31,9 @@ internal sealed class OidcTestApp : IDisposable
     public WebApplicationFactory<Program> App { get; }
 
     public FakeIdp Idp { get; } = new();
+
+    /// <summary>HomePort's clock; move it forward to make a sign-in late.</summary>
+    public ShiftedTime Time { get; } = new();
 
     public List<SignInEvent> SignIns { get; } = [];
 
@@ -108,4 +114,12 @@ internal sealed class OidcTestApp : IDisposable
         _root.Dispose();
         Idp.DisposeKey();
     }
+}
+
+/// <summary>The real clock plus an offset tests can move.</summary>
+internal sealed class ShiftedTime : TimeProvider
+{
+    public TimeSpan Offset { get; set; }
+
+    public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Offset;
 }
