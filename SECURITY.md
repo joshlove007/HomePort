@@ -1,6 +1,6 @@
 # Security policy
 
-HomePort decides who can reach every app in a homelab, so security reports are very welcome.
+HomePort decides who can reach the apps behind it, so security reports are very welcome.
 
 ## Reporting a vulnerability
 
