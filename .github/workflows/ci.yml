@@ -74,6 +74,8 @@ jobs:
           test -n "$script"
           curl -fsS -o /dev/null "http://localhost:18080/$script"
           test "$(docker inspect -f '{{.Config.User}}' homeport:smoke)" != ""
+          # AD/LDAP sign-in needs the native client library in the shell-less image
+          cid=$(docker create homeport:smoke) && docker export "$cid" | tar -t | grep -q "usr/lib/x86_64-linux-gnu/libldap.so.2" && docker rm "$cid"
       - name: Show smoke test logs
         if: failure()
         run: docker logs homeport-smoke
