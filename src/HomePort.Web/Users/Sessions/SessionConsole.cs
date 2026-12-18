@@ -10,7 +10,8 @@ namespace HomePort.Web.Users;
 
 /// <summary>A session as the session console shows it. <see cref="Handle"/> names it in forms instead of its id.</summary>
 internal sealed record SessionRow(
-    string Handle, DateTime Created, DateTime LastSeen, DateTime Expires, string Network, string Device, string? Method, bool Imported, bool Current)
+    string Handle, DateTime Created, DateTime LastSeen, DateTime Expires, string Network, string Device, string? Method, bool Imported, bool Current,
+    string Place = "Unknown network", string Kind = "other")
 {
     public string Description => $"{Device}, {Network}{(Imported ? " (imported from Organizr)" : string.Empty)}";
 }
@@ -131,5 +132,7 @@ internal static class SessionConsole
             SessionDisplay.Device(session.UserAgent),
             SessionDisplay.Method(session.Method),
             SessionDisplay.IsImported(session.Id),
-            session.Id == currentSessionId);
+            session.Id == currentSessionId,
+            SessionDisplay.Place(session.IpAddress),
+            SessionDisplay.Kind(session.UserAgent));
 }

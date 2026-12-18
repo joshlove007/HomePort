@@ -1,0 +1,24 @@
+@* The one empty state (docs/development.md, "UI"): a 48px muted icon, one sentence and, optionally, the primary action.
+   Plain HTML, so static portal pages and MudBlazor admin pages can both use it. *@
+<div class="hp-empty" data-hp-empty>
+    <svg class="hp-empty-icon" viewBox="0 0 24 24" width="48" height="48" fill="currentColor" aria-hidden="true" focusable="false">@((MarkupString)Icon)</svg>
+    <p class="hp-empty-text">@Text</p>
+    @if (Action is not null)
+    {
+        <div class="hp-empty-action">@Action</div>
+    }
+</div>
+
+@code {
+    /// <summary>A Material icon's SVG content, for example <c>Icons.Material.Outlined.Bookmarks</c>.</summary>
+    [Parameter, EditorRequired]
+    public string Icon { get; set; } = default!;
+
+    /// <summary>One sentence saying what's missing and what it's for.</summary>
+    [Parameter, EditorRequired]
+    public string Text { get; set; } = default!;
+
+    /// <summary>The primary action, such as a filled "Add" button. Leave it out when the page header already has one in view.</summary>
+    [Parameter]
+    public RenderFragment? Action { get; set; }
+}

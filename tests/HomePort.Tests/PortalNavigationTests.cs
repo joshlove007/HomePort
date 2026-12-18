@@ -139,20 +139,20 @@ public sealed class PortalNavigationTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
-    public async Task Account_page_saves_the_users_navigation_choice()
+    public async Task Account_preferences_save_the_users_navigation_choice()
     {
         await SeedAsync(_factory, NewTab("Nav Account Tab", GroupLevels.User));
         var user = await _factory.AddUserAsync("nav-chooser", GroupLevels.User);
         using var client = await _factory.SignedInClientAsync(user);
-        var url = new Uri("/account", UriKind.Relative);
+        var url = new Uri("/account/preferences", UriKind.Relative);
         var page = await client.GetStringAsync(url, Ct);
         Assert.Contains("value=\"\" checked", page, StringComparison.Ordinal);
 
         using var saved = await SigninFixture.PostFormAsync(client, "203.0.113.7", url, page, "account-navigation", ("NavigationChoice", "launcher"));
 
         Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
-        Assert.Equal("/account?saved=navigation", saved.Headers.Location!.PathAndQuery);
-        var after = await client.GetStringAsync(new Uri("/account?saved=navigation", UriKind.Relative), Ct);
+        Assert.Equal("/account/preferences?saved=navigation", saved.Headers.Location!.PathAndQuery);
+        var after = await client.GetStringAsync(new Uri("/account/preferences?saved=navigation", UriKind.Relative), Ct);
         Assert.Contains("value=\"launcher\" checked", after, StringComparison.Ordinal);
         Assert.Contains("data-nav=\"launcher\"", after, StringComparison.Ordinal);
         Assert.Contains("data-nav=\"launcher\"", await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct), StringComparison.Ordinal);
