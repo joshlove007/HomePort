@@ -18,7 +18,7 @@ internal static class AdminCommands
 {
     public static readonly CurrentUser Caller = new(null, "command line", GroupLevels.Admin, null);
 
-    internal sealed record Command(string Name, string? User = null, string? Provider = null, string? Subject = null, string? Issuer = null, bool Force = false);
+    internal sealed record Command(string Name, string? User = null, string? Provider = null, string? Subject = null, string? Issuer = null, bool Force = false, string? Email = null);
 
     /// <summary>A command's outcome: what to print, and whether it worked.</summary>
     private sealed record Outcome(string Message, AdminError? Error = null)
@@ -29,6 +29,8 @@ internal static class AdminCommands
     internal static Command? Parse(string[] args) => args switch
     {
         ["list-admins"] => new("list-admins"),
+        ["create-admin", var user] => new("create-admin", user),
+        ["create-admin", var user, "--email", var email] => new("create-admin", user, Email: email),
         ["set-password", var user] => new("set-password", user),
         ["reset-2fa", var user] => new("reset-2fa", user),
         ["link-ldap", var user] => new("link-ldap", user),
@@ -53,6 +55,11 @@ internal static class AdminCommands
         {
             await ListAdminsAsync(services, output);
             return 0;
+        }
+
+        if (command.Name == "create-admin")
+        {
+            return await CreateAdminAsync(services, command, input, output);
         }
 
         // Asked before the write transaction starts (typing takes a while, and so may the identity provider), and only
@@ -137,7 +144,7 @@ internal static class AdminCommands
 
             if (usable == 0)
             {
-                result.Add("No Admin can sign in right now. Use set-password or link-ldap (see docs/admin-cli.md).");
+                result.Add("No Admin can sign in right now. Use create-admin, set-password or link-ldap (see docs/admin-cli.md).");
             }
 
             AdminAudit.Add(db, Caller, scope.GetRequiredService<TimeProvider>(), "admin-cli.list-admins", $"{admins.Count.ToString(CultureInfo.InvariantCulture)} account(s) listed");
@@ -151,24 +158,101 @@ internal static class AdminCommands
         }
     }
 
+    /// <summary>
+    /// Creates a local account in the Admin group, for a fresh install with nobody to import (or to get back in when no
+    /// Admin can sign in). The name and email are checked before the password is asked for, and again when it's saved.
+    /// </summary>
+    private static async Task<int> CreateAdminAsync(IServiceProvider services, Command command, TextReader input, TextWriter output)
+    {
+        var username = command.User!.Trim();
+        var email = string.IsNullOrWhiteSpace(command.Email) ? null : command.Email.Trim();
+        if (await InScopeAsync(services, (_, db) => db.Users.AnyAsync(u => u.Username == username || u.Email == username ||
+                                                                         (email != null && (u.Username == email || u.Email == email)))))
+        {
+            return await RefuseAsync(services, command, output, Taken(username, email));
+        }
+
+        var password = await input.ReadLineAsync();
+        Outcome? outcome = null;
+        await InScopeAsync(services, (scope, db) => AdminWrite.RunAsync(db, async () =>
+        {
+            outcome = await CreateAdminAccountAsync(scope, db, username, email, password);
+            return outcome.Error;
+        }, CancellationToken.None));
+
+        if (outcome!.Error is not null)
+        {
+            return await RefuseAsync(services, command, output, outcome.Message);
+        }
+
+        await output.WriteLineAsync(outcome.Message);
+        return 0;
+    }
+
+    private static async Task<Outcome> CreateAdminAccountAsync(IServiceProvider scope, HomePortDb db, string username, string? email, string? password)
+    {
+        if (PasswordProblem(password) is { } problem)
+        {
+            return Outcome.Refused(problem);
+        }
+
+        var time = scope.GetRequiredService<TimeProvider>();
+        var (user, error) = await UserRules.CreateAsync(db, username, password, email, emailRequired: false, time, CancellationToken.None);
+        if (error is not null)
+        {
+            // The same rules as adding a user on the Users page: lengths, a valid email, and nobody else using either.
+            return Outcome.Refused(error.Message.Contains("already taken", StringComparison.Ordinal) ? Taken(username, email) : error.Message);
+        }
+
+        var others = await db.Users.Where(u => u.GroupId == GroupLevels.Admin).OrderBy(u => u.Username).Select(u => u.Username).ToListAsync();
+        user!.GroupId = GroupLevels.Admin;
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+        AdminAudit.Add(db, Caller, time, "user.create", $"{AdminAudit.Describe("User", user.Id, user.Username)}: Admin" +
+                                                       (others.Count > 0 ? ", while other Admins exist" : string.Empty));
+        await db.SaveChangesAsync();
+
+        var lines = new List<string> { $"Created the Admin account {user.Username} (id {user.Id.ToString(CultureInfo.InvariantCulture)})." };
+        if (others.Count > 0)
+        {
+            lines.Add($"Note: there {(others.Count == 1 ? "was already an Admin" : "were already Admins")} ({string.Join(", ", others)}). " +
+                      "If this account was only for getting back in, delete or disable it on the Users page once you're done.");
+        }
+
+        var ldap = await scope.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section);
+        if (ldap.Mode == LdapSettings.External)
+        {
+            lines.Add("Note: sign-in is set to the directory only (external), so this password works once the mode is both or internal.");
+        }
+
+        var publicUrl = scope.GetService<HomePort.Web.Hosting.HomePortOptions>()?.PublicUrl;
+        var signIn = string.IsNullOrWhiteSpace(publicUrl) ? "HomePort's /signin page" : publicUrl.Trim().TrimEnd('/') + "/signin";
+        lines.Add("Next steps:");
+        lines.Add($"  1. Sign in at {signIn} as {user.Username}.");
+        lines.Add("  2. Turn on two-factor sign-in for it at /account/security.");
+        lines.Add("  3. Set up the directory or single sign-on at /admin/signin and /admin/oidc, or import from Organizr at /admin/import.");
+        return new Outcome(string.Join(Environment.NewLine, lines));
+    }
+
+    private static string Taken(string username, string? email) =>
+        email is null
+            ? $"The user name '{username}' is already used by another account (as a user name or email)."
+            : $"The user name '{username}' or the email '{email}' is already used by another account.";
+
+    /// <summary>Why a password typed for the command can't be used, or null. Never repeats the password.</summary>
+    private static string? PasswordProblem(string? password) =>
+        string.IsNullOrEmpty(password) ? "No password given. Type it when asked, or pipe it in on standard input."
+        : password.Length < PasswordDialog.MinimumLength ? $"Use a password of at least {PasswordDialog.MinimumLength.ToString(CultureInfo.InvariantCulture)} characters."
+        : UserRules.CheckPassword(password)?.Message;
+
     private static async Task<Outcome> SetPasswordAsync(IServiceProvider scope, HomePortDb db, User user, string? password)
     {
-        if (string.IsNullOrEmpty(password))
+        if (PasswordProblem(password) is { } problem)
         {
-            return Outcome.Refused("No password given. Type it when asked, or pipe it in on standard input.");
+            return Outcome.Refused(problem);
         }
 
-        if (password.Length < PasswordDialog.MinimumLength)
-        {
-            return Outcome.Refused($"Use a password of at least {PasswordDialog.MinimumLength.ToString(CultureInfo.InvariantCulture)} characters.");
-        }
-
-        if (UserRules.CheckPassword(password) is { } invalid)
-        {
-            return Outcome.Refused(invalid.Message);
-        }
-
-        user.PasswordHash = UserRules.HashPassword(user, password);
+        user.PasswordHash = UserRules.HashPassword(user, password!);
         user.RotateSecurityStamp();
         AdminAudit.Add(db, Caller, scope.GetRequiredService<TimeProvider>(), "user.password-reset", AdminAudit.Describe("User", user.Id, user.Username));
         await db.SaveChangesAsync();
