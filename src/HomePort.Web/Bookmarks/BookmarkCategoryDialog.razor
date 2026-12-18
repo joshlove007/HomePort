@@ -1,0 +1,57 @@
+@* Add or rename a bookmark category, and make it the default for new bookmarks. *@
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="3">
+            <MudTextField @bind-Value="_name" Label="Name" Required="true" MaxLength="BookmarkRules.NameLimit" Variant="Variant.Outlined" AutoFocus="true" />
+            <MudSwitch T="bool" @bind-Value="_isDefault" Label="Default for new bookmarks" Color="Color.Primary" Disabled="LockDefault" />
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_saving" OnClick="SaveAsync">@(IsNew ? "Add" : "Save")</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter]
+    public string Name { get; set; } = string.Empty;
+
+    [Parameter]
+    public bool IsDefault { get; set; }
+
+    [Parameter]
+    public bool IsNew { get; set; }
+
+    /// <summary>The default moves by making another category the default, so the current one can't be switched off.</summary>
+    [Parameter]
+    public bool LockDefault { get; set; }
+
+    /// <summary>Stores (name, default); true when it worked. The dialog stays open otherwise.</summary>
+    [Parameter, EditorRequired]
+    public Func<string, bool, Task<bool>> Save { get; set; } = default!;
+
+    private string _name = string.Empty;
+    private bool _isDefault;
+    private bool _saving;
+
+    protected override void OnInitialized() => (_name, _isDefault) = (Name, IsDefault);
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        try
+        {
+            if (await Save(_name.Trim(), _isDefault))
+            {
+                Dialog.Close(DialogResult.Ok(true));
+            }
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}
