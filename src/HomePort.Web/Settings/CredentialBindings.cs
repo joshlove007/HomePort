@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using HomePort.Import;
 using HomePort.Integrations;
+using HomePort.Web.Sso;
 
 namespace HomePort.Web.Settings;
 
@@ -15,16 +16,17 @@ internal static class CredentialBindings
     /// <summary>
     /// A section whose <c>url</c> its <see cref="Secrets"/> are sent to. <see cref="Files"/> are the section's own
     /// properties that point the same credentials at a file (<c>file:/run/secrets/...</c>), which win at runtime.
+    /// <see cref="Address"/> is the address its client actually sends to for a configured URL (null when unusable).
     /// </summary>
-    internal sealed record Binding(string Section, string[] Secrets, string[] Files);
+    internal sealed record Binding(string Section, string[] Secrets, string[] Files, Func<string, Uri?> Address);
 
     public static IReadOnlyList<Binding> All { get; } =
     [
-        new("homepage.qbittorrent", ["homepage.qbittorrent.password"], []),
-        new("homepage.unifi", ["homepage.unifi.password"], []),
-        new("homepage.plex", ["homepage.plex.token"], []),
-        new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"]),
-        new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"]),
+        new("homepage.qbittorrent", ["homepage.qbittorrent.password"], [], IntegrationAddress),
+        new("homepage.unifi", ["homepage.unifi.password"], [], IntegrationAddress),
+        new("homepage.plex", ["homepage.plex.token"], [], IntegrationAddress),
+        new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"], SsoAddress),
+        new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress),
     ];
 
     public static string Message(string key) =>
@@ -39,24 +41,42 @@ internal static class CredentialBindings
     /// Whether moving <paramref name="binding"/>'s settings from <paramref name="before"/> to <paramref name="after"/>
     /// (property name to the value as the config reads it) needs its secrets sent again. Clearing the URL doesn't.
     /// </summary>
-    public static bool NeedsSecretsAgain(Func<string, JsonNode?> before, Func<string, JsonNode?> after)
+    public static bool NeedsSecretsAgain(Binding binding, Func<string, JsonNode?> before, Func<string, JsonNode?> after)
     {
         var url = Text(after("url"));
         return url.Trim().Length > 0 && (
-            !SameUrl(Text(before("url")), url) ||
-            Loosened(before("disableCertCheck"), after("disableCertCheck")) ||
-            Loosened(before("useCustomCertificate"), after("useCustomCertificate")));
+            !SameAddress(binding, Text(before("url")), url) ||
+            CertificateCheck(after) < CertificateCheck(before));
     }
 
     /// <summary>The config key a secret is sent and read as.</summary>
     public static string KeyOf(string secretName) => Array.Find(SettingsMap.Secrets, rule => rule.Name == secretName)?.Key ?? secretName;
 
-    private static bool Loosened(JsonNode? before, JsonNode? after) => SettingsMap.Scalar(after) is true && SettingsMap.Scalar(before) is not true;
+    /// <summary>
+    /// How strictly the client checks the server's certificate, weakest first: not at all (<c>disableCertCheck</c>, which
+    /// wins), against the uploaded CA (<c>useCustomCertificate</c>), against the system's roots. So turning the check
+    /// back on with the uploaded CA is tightening, while moving from the system's roots to the uploaded CA loosens it.
+    /// </summary>
+    private static int CertificateCheck(Func<string, JsonNode?> settings) =>
+        SettingsMap.Scalar(settings("disableCertCheck")) is true ? 0
+        : SettingsMap.Scalar(settings("useCustomCertificate")) is true ? 1
+        : 2;
 
-    private static bool SameUrl(string before, string after) =>
-        IntegrationServer.TryNormalize(before, out var old) && IntegrationServer.TryNormalize(after, out var next)
+    /// <summary>Whether both URLs reach the same address the way the binding's client reads them; unusable ones must match exactly.</summary>
+    private static bool SameAddress(Binding binding, string before, string after) =>
+        binding.Address(before) is { } old && binding.Address(after) is { } next
             ? string.Equals(old.AbsoluteUri, next.AbsoluteUri, StringComparison.Ordinal)
-            : string.Equals(before.Trim(), after.Trim(), StringComparison.Ordinal);
+            : string.Equals(before, after, StringComparison.Ordinal);
+
+    /// <summary>Homepage widgets: <see cref="IntegrationServer"/> drops spaces and trailing slashes.</summary>
+    private static Uri? IntegrationAddress(string url) => IntegrationServer.TryNormalize(url, out var uri) ? uri : null;
+
+    /// <summary>
+    /// Jellyfin and Seerr: their clients send to <see cref="SsoUrls.Parse"/>'s address plus one trailing slash, which keeps
+    /// spaces inside the path and doubled slashes, so <c>/media server/</c> and <c>/mediaserver/</c> differ.
+    /// </summary>
+    private static Uri? SsoAddress(string url) =>
+        SsoUrls.Parse(url) is { } uri ? (uri.AbsoluteUri.EndsWith('/') ? uri : new Uri(uri.AbsoluteUri + "/")) : null;
 
     private static string Text(JsonNode? value) => SettingsMap.Scalar(value) as string ?? string.Empty;
 }
