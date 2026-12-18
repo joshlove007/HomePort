@@ -1,0 +1,76 @@
+@attribute [HomepageWidget(WidgetType, "Bookmarks", Order = 40, RefreshSeconds = 3600, SettingsSection = BookmarksSettings.Section,
+    EnabledKey = "homepageBookmarksEnabled", Script = "js/widgets/bookmarks.js",
+    Description = "The Bookmarks plugin's links, by category. Needs the plugin switched on.")]
+@inherits HomepageWidgetComponent
+@using HomePort.Web.Bookmarks
+@using HomePort.Web.Tabs
+
+@* Filled in by homepage.js from LoadAsync. Colours can't go through data-hp-* (no style attribute), so they travel as
+   data-bm-* attributes and js/widgets/bookmarks.js turns them into the CSS variables bookmarks.css reads. *@
+<link rel="stylesheet" href="@Assets["css/bookmarks.css"]" />
+<h2 class="hp-widget-title" data-hp-text="title" data-hp-show="showTitle">Bookmarks</h2>
+<p class="hp-muted" data-hp-show="empty" hidden>No bookmarks to show.</p>
+<div class="hp-bookmarks" data-hp-list="categories">
+    <template>
+        <section class="hp-bookmark-category">
+            <h3 class="hp-bookmark-category-name" data-hp-text="name"></h3>
+            <ul class="hp-bookmark-list" data-hp-list="bookmarks">
+                <template>
+                    <li>
+                        <a class="hp-bookmark" target="_blank" rel="noopener noreferrer"
+                           data-hp-attr="href:url; title:name; data-bm-text:colors.text; data-bm-left:colors.left; data-bm-base:colors.middle; data-bm-right:colors.right; data-bm-border:colors.border">
+                            <img class="hp-icon" alt="" width="20" height="20" loading="lazy" referrerpolicy="no-referrer" data-fallback="@TabIcon.FallbackUrl"
+                                 data-hp-attr="src:icon" data-hp-show="icon" />
+                            <span class="hp-icon hp-icon-text" aria-hidden="true" data-hp-text="iconText" data-hp-show="iconText" hidden></span>
+                            <span class="hp-bookmark-name" data-hp-text="name"></span>
+                        </a>
+                    </li>
+                </template>
+            </ul>
+        </section>
+    </template>
+</div>
+
+@code {
+    public const string WidgetType = "bookmarks";
+
+    public override async Task<object?> LoadAsync(HomepageWidgetContext context)
+    {
+        var settings = await BookmarksSettings.ReadAsync(context.Services.GetRequiredService<SettingsStore>(), context.Aborted);
+        var db = context.Services.GetRequiredService<HomePortDb>();
+        var sections = await BookmarkPage.LoadAsync(db, context.CallerGroupId, context.Aborted);
+        return new
+        {
+            title = settings.Title,
+            showTitle = settings.ShowTitle,
+            empty = sections.Count == 0,
+            categories = sections.Select(section => new
+            {
+                name = section.Name,
+                bookmarks = section.Bookmarks.Select(bookmark => new
+                {
+                    name = bookmark.Name,
+                    url = bookmark.Url,
+                    // homepage.js only sets http(s) image addresses, so a data: icon shows the generic one.
+                    icon = bookmark.Icon.Url?.StartsWith("data:", StringComparison.OrdinalIgnoreCase) == true ? TabIcon.FallbackUrl : bookmark.Icon.Url,
+                    iconText = bookmark.Icon.Text,
+                    colors = new
+                    {
+                        text = bookmark.Colors.Text,
+                        left = bookmark.Colors.Left,
+                        middle = bookmark.Colors.Base,
+                        right = bookmark.Colors.Right,
+                        border = bookmark.Colors.Border,
+                    },
+                }),
+            }),
+        };
+    }
+
+    /// <summary>The widget only shows while the Bookmarks plugin is on (docs/spec/homepage.md, Bookmarks gate).</summary>
+    public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context) =>
+        (await BookmarksSettings.ReadAsync(context.Services.GetRequiredService<SettingsStore>(), context.Aborted)).PluginEnabled ? null : "BOOKMARK-enabled";
+
+    /// <summary>The plugin's Organizr routes, <c>/api/v2/plugins/bookmark/...</c>.</summary>
+    public override void MapCompat(RouteGroupBuilder api) => api.MapBookmarksCompat();
+}
