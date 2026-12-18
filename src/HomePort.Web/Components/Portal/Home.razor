@@ -1,9 +1,124 @@
 @page "/"
+@page "/tab/{Name}"
+@using System.Text.Json
+@using HomePort.Web.Hosting
+@inject NavigationManager Navigation
 
-<PageTitle>HomePort</PageTitle>
+@* The tab shell. Every tab that opens inside the portal gets a pane; portal.js shows one at a time and keeps the others
+   loaded, so switching back doesn't reload an app. Only the selected iframe gets a src here; the rest load when first
+   opened (or at start-up when marked preload). Deep links: /tab/<name> and /#<name>. *@
 
-<section class="hp-hero">
-    <img src="homeport-logo.svg" alt="" width="72" height="72" />
-    <h1>HomePort</h1>
-    <p class="hp-muted">Every SHIP has a HomePort.</p>
-</section>
+<PageTitle>@(_selected is null ? "HomePort" : $"{_selected.Name} · HomePort")</PageTitle>
+
+@if (_selected is null)
+{
+    <section class="hp-hero">
+        <img src="homeport-logo.svg" alt="" width="72" height="72" />
+        <h1>HomePort</h1>
+        <p class="hp-muted">Every SHIP has a HomePort.</p>
+        @if (!_menu.Caller.IsSignedIn)
+        {
+            <p><a href="@AuthSetup.SignInPath" class="hp-button">Sign in</a></p>
+        }
+        else if (_menu.Tabs.Count == 0)
+        {
+            <p class="hp-muted">No tabs to show yet.</p>
+        }
+    </section>
+}
+else
+{
+    var sandbox = _menu.Settings.SandboxAttribute();
+    var allow = _menu.Settings.AllowAttribute();
+    <div class="hp-shell" data-hp-shell data-hp-initial="@_selected.Name" data-hp-names="@(JsonSerializer.Serialize(_menu.Tabs.Select(t => t.Name)))">
+        @foreach (var tab in _menu.PortalTabs)
+        {
+            var isSelected = tab == _selected;
+            var timeout = TimeoutMode(tab);
+            <section class="hp-pane" data-tab="@tab.Name" hidden="@(!isSelected)" aria-label="@tab.Name"
+                     data-preload="@(tab.Tab.Preload && tab.Kind == TabKind.Iframe ? "true" : null)"
+                     data-timeout="@timeout" data-timeout-ms="@(timeout is null ? null : tab.Tab.TimeoutMs)">
+                @switch (tab.Kind)
+                {
+                    case TabKind.Iframe:
+                        <iframe class="hp-frame" title="@tab.Name" data-src="@tab.Url" src="@(isSelected ? tab.Url : null)"
+                                data-loaded="@(isSelected ? "true" : null)" sandbox="@sandbox" allow="@allow"></iframe>
+                        break;
+                    case TabKind.Homepage:
+                        <HomepageView />
+                        break;
+                    case TabKind.Bookmarks:
+                        <BookmarksView />
+                        break;
+                    default:
+                        <section class="hp-card hp-internal-page">
+                            <h2>@tab.Name</h2>
+                            <p class="hp-muted">This page isn't available in HomePort.</p>
+                        </section>
+                        break;
+                }
+            </section>
+        }
+    </div>
+}
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [Parameter]
+    public string? Name { get; set; }
+
+    private PortalMenu _menu = default!;
+    private MenuTab? _selected;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _menu = await PortalMenu.GetAsync(HttpContext);
+        _selected = Name is null ? _menu.DefaultTab : SelectOrRedirect(Name);
+        if (_selected is not null)
+        {
+            // Let iframe tabs use the powerful features iframeAllow grants (camera, microphone...): the page's own
+            // policy has to allow their origins first. Every other response keeps them switched off.
+            HttpContext.Response.Headers[SecurityHeaders.PermissionsPolicyHeader] =
+                SecurityHeaders.BuildPermissionsPolicy(_menu.Settings.AllowedFeatures(), _menu.IframeOrigins($"{HttpContext.Request.Scheme}://{HttpContext.Request.Host}/"));
+        }
+    }
+
+    private MenuTab? SelectOrRedirect(string name)
+    {
+        var tab = _menu.Find(name);
+        if (tab is { OpensInPortal: true })
+        {
+            return tab;
+        }
+
+        if (tab is not null)
+        {
+            // New-window and admin tabs have no pane; go where their menu link goes.
+            Navigation.NavigateTo(tab.Kind == TabKind.AdminSettings ? "/admin" : tab.Url!, forceLoad: true);
+        }
+        else if (!_menu.Caller.IsSignedIn)
+        {
+            // Maybe a tab for signed-in users only: sign in and come back.
+            Navigation.NavigateTo($"{AuthSetup.SignInPath}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(TabLink.Href(name))}", forceLoad: true);
+        }
+        else
+        {
+            Navigation.NotFound();
+        }
+
+        return null;
+    }
+
+    // Timeouts only apply to iframes; under a second is ignored rather than reloading constantly.
+    private static string? TimeoutMode(MenuTab tab) =>
+        tab.Kind != TabKind.Iframe || tab.Tab.TimeoutMs < 1000
+            ? null
+            : tab.Tab.Timeout switch
+            {
+                TabTimeout.Close => "close",
+                TabTimeout.Reload => "reload",
+                _ => null,
+            };
+}

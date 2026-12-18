@@ -1,0 +1,210 @@
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Tabs;
+
+/// <summary>What a tab does when chosen.</summary>
+public enum TabKind
+{
+    Iframe,
+    NewWindow,
+    Homepage,
+    Bookmarks,
+
+    /// <summary>Organizr's internal settings page; in HomePort a link to the admin area.</summary>
+    AdminSettings,
+
+    /// <summary>An internal page HomePort doesn't have.</summary>
+    OtherInternal,
+}
+
+/// <summary>A visible tab as the portal shows it: decoded name, URL with variables filled in, resolved icon.</summary>
+public sealed record MenuTab(Tab Tab, string Name, TabKind Kind, string? Url, TabIcon Icon)
+{
+    /// <summary>Shown inside the portal (as opposed to a new window or the admin area).</summary>
+    public bool OpensInPortal => Kind is TabKind.Iframe or TabKind.Homepage or TabKind.Bookmarks or TabKind.OtherInternal;
+}
+
+internal sealed record MenuCategory(string Name, TabIcon Icon, IReadOnlyList<MenuTab> Tabs);
+
+/// <summary>
+/// Everything the portal layout and shell page need for the current request: the caller, their visible tabs grouped
+/// for the menu, and the default tab. Built once per request (layout and page share it).
+/// </summary>
+internal sealed class PortalMenu
+{
+    public const string KomgaCookie = "komga_token";
+
+    private static readonly object CacheKey = new();
+
+    public required CurrentUser Caller { get; init; }
+
+    /// <summary>The name shown in the header; empty for guests.</summary>
+    public required string DisplayName { get; init; }
+
+    public string? Avatar { get; init; }
+
+    public required PortalSettings Settings { get; init; }
+
+    /// <summary>All visible tabs in menu order.</summary>
+    public required IReadOnlyList<MenuTab> Tabs { get; init; }
+
+    /// <summary>Visible tabs with no (existing) category: shown above or below the categories.</summary>
+    public required IReadOnlyList<MenuTab> Unsorted { get; init; }
+
+    /// <summary>Categories in order, only those with visible tabs.</summary>
+    public required IReadOnlyList<MenuCategory> Categories { get; init; }
+
+    public IEnumerable<MenuTab> PortalTabs => Tabs.Where(tab => tab.OpensInPortal);
+
+    /// <summary>
+    /// Origins of the caller's iframe tabs. Each URL is resolved against <paramref name="requestUrl"/> (the page's own
+    /// address) first, so protocol-relative URLs like <c>//app.example/</c> count too.
+    /// </summary>
+    public IEnumerable<string> IframeOrigins(string requestUrl)
+    {
+        Uri.TryCreate(requestUrl, UriKind.Absolute, out var page);
+        foreach (var tab in PortalTabs.Where(tab => tab.Kind == TabKind.Iframe))
+        {
+            var resolved = page is not null && Uri.TryCreate(page, tab.Url, out var relative) ? relative
+                : Uri.TryCreate(tab.Url, UriKind.Absolute, out var absolute) ? absolute
+                : null;
+            if (resolved is not null && (resolved.Scheme == Uri.UriSchemeHttp || resolved.Scheme == Uri.UriSchemeHttps))
+            {
+                yield return resolved.GetLeftPart(UriPartial.Authority);
+            }
+        }
+    }
+
+    /// <summary>The tab opened at start-up: the default-flagged one, else the first, among tabs that open in the portal.</summary>
+    public MenuTab? DefaultTab
+    {
+        get
+        {
+            var tab = TabVisibility.DefaultTab(PortalTabs.Select(entry => entry.Tab));
+            return PortalTabs.FirstOrDefault(entry => entry.Tab == tab);
+        }
+    }
+
+    /// <summary>A visible tab by name (case-insensitive), or null.</summary>
+    public MenuTab? Find(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? null : Tabs.FirstOrDefault(tab => string.Equals(tab.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>No user, no tabs: for the error page.</summary>
+    public static PortalMenu Empty { get; } = new()
+    {
+        Caller = CurrentUser.Guest,
+        DisplayName = string.Empty,
+        Settings = new PortalSettings(),
+        Tabs = [],
+        Unsorted = [],
+        Categories = [],
+    };
+
+    public static async Task<PortalMenu> GetAsync(HttpContext http)
+    {
+        if (http.Items[CacheKey] is PortalMenu cached)
+        {
+            return cached;
+        }
+
+        var menu = await LoadAsync(http);
+        http.Items[CacheKey] = menu;
+        return menu;
+    }
+
+    private static async Task<PortalMenu> LoadAsync(HttpContext http)
+    {
+        var db = http.RequestServices.GetRequiredService<HomePortDb>();
+        var settingsStore = http.RequestServices.GetRequiredService<SettingsStore>();
+        var cancellationToken = http.RequestAborted;
+        var caller = CurrentUser.From(http);
+
+        var user = caller.Id is { } id ? await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == id, cancellationToken) : null;
+        var groupName = await db.Groups.AsNoTracking().Where(g => g.Id == caller.GroupId).Select(g => g.Name).FirstOrDefaultAsync(cancellationToken);
+        var settings = await settingsStore.GetAsync<PortalSettings>(PortalSettings.Section, cancellationToken);
+        var tabs = await db.Tabs.AsNoTracking().Where(t => t.Enabled).ToListAsync(cancellationToken);
+        var categories = await db.Categories.AsNoTracking().ToListAsync(cancellationToken);
+
+        var variables = new TabUrlContext(
+            http.Request.Host.Value ?? string.Empty,
+            user?.Username ?? caller.Username ?? string.Empty,
+            user?.Email ?? string.Empty,
+            groupName ?? string.Empty,
+            caller.GroupId,
+            http.Request.Cookies[KomgaCookie] ?? string.Empty);
+
+        var visible = TabVisibility.Visible(tabs, caller.GroupId)
+            .Select(tab => ToMenuTab(tab, variables))
+            .OfType<MenuTab>()
+            .ToList();
+
+        // Category 0 is "Unsorted"; tabs pointing at a deleted category are shown as unsorted too.
+        var sorted = categories.Where(c => c.CategoryId != 0).OrderBy(c => c.Order).ThenBy(c => c.Id).ToList();
+        var knownIds = sorted.Select(c => c.CategoryId).ToHashSet();
+        var menuCategories = sorted
+            .Select(c => new MenuCategory(
+                WebUtility.HtmlDecode(c.Name),
+                TabIcons.Resolve(c.Image),
+                [.. visible.Where(tab => tab.Tab.CategoryId == c.CategoryId)]))
+            .Where(c => c.Tabs.Count > 0)
+            .ToList();
+
+        return new PortalMenu
+        {
+            Caller = caller,
+            DisplayName = user?.Username ?? caller.Username ?? string.Empty,
+            Avatar = AvatarUrl(user?.Image),
+            Settings = settings,
+            Tabs = visible,
+            Unsorted = [.. visible.Where(tab => !knownIds.Contains(tab.Tab.CategoryId))],
+            Categories = menuCategories,
+        };
+    }
+
+    /// <summary>Null when the tab can't be shown (no usable URL).</summary>
+    private static MenuTab? ToMenuTab(Tab tab, TabUrlContext variables)
+    {
+        var rawUrl = string.IsNullOrWhiteSpace(tab.Url) ? tab.LocalUrl : tab.Url;
+        var kind = KindOf(tab.Type, rawUrl);
+        string? url = null;
+        if (kind is TabKind.Iframe or TabKind.NewWindow)
+        {
+            url = TabUrls.Safe(TabUrls.Substitute(rawUrl, variables));
+            if (url is null)
+            {
+                return null;
+            }
+        }
+
+        // Organizr stores names HTML-escaped; Razor escapes again when rendering.
+        return new MenuTab(tab, WebUtility.HtmlDecode(tab.Name), kind, url, TabIcons.Resolve(tab.Image));
+    }
+
+    // Internal pages are recognised by their Organizr URL (api/v2/page/homepage, api/v2/page/settings,
+    // api/v2/plugins/bookmark/page), older forms included. Type 3 and unknown types open in a new window.
+    internal static TabKind KindOf(TabType type, string? url) => type switch
+    {
+        TabType.Iframe => TabKind.Iframe,
+        TabType.Internal when Contains(url, "homepage") => TabKind.Homepage,
+        TabType.Internal when Contains(url, "settings") => TabKind.AdminSettings,
+        TabType.Internal when Contains(url, "bookmark") => TabKind.Bookmarks,
+        TabType.Internal => TabKind.OtherInternal,
+        _ => TabKind.NewWindow,
+    };
+
+    private static bool Contains(string? url, string value) => url?.Contains(value, StringComparison.OrdinalIgnoreCase) == true;
+
+    private static string? AvatarUrl(string? image)
+    {
+        image = image?.Trim();
+        return image is not null &&
+               (image.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+                image.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                (image.StartsWith('/') && !image.StartsWith("//", StringComparison.Ordinal)))
+            ? image
+            : null;
+    }
+}
