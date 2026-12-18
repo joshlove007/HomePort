@@ -169,7 +169,7 @@
     entry.busy = true;
     entry.stale = false;
     try {
-      const response = await fetch(region.dataset.hpSrc, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } });
+      const response = await fetch(region.dataset.hpSrc, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json', 'X-HomePort-Homepage': '1' } });
       const data = await response.json().catch(() => null);
       if (!response.ok) {
         throw new Error(data && typeof data.error === 'string' ? data.error : `Couldn't load this (${response.status}).`);

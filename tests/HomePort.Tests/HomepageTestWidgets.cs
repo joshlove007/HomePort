@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
 using HomePort.Web.Homepage;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 
 namespace HomePort.Tests;
 
@@ -38,6 +41,43 @@ internal sealed class TestArtWidget : HomepageWidgetComponent
     }
 
     public static HomepageWidgets Catalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(TestArtWidget)]);
+}
+
+/// <summary>A widget whose app answers something it can't parse, with a token in the exception text.</summary>
+[HomepageWidget("test-broken", "Test broken")]
+internal sealed class TestBrokenWidget : HomepageWidgetComponent
+{
+    public const string SecretInMessage = "http://app.test/api?apikey=synthetic-secret-123";
+
+    public override Task<object?> LoadAsync(HomepageWidgetContext context) => throw new ArgumentException($"Duplicate key in {SecretInMessage}");
+
+    public override Task<byte[]?> LoadImageAsync(HomepageImageRequest request, HomepageWidgetContext context) =>
+        throw new InvalidDataException($"Corrupt gzip from {SecretInMessage}");
+
+    public const string NativePath = "/homepage/test-broken/extra";
+    public const string CompatPath = "/api/v2/homepage/test-broken/data";
+
+    public override void MapEndpoints(IEndpointRouteBuilder app) =>
+        app.MapGet(NativePath, IResult () => throw new OverflowException($"Overflow in {SecretInMessage}")).WithWidgetErrors("test-broken");
+
+    public override void MapCompat(RouteGroupBuilder api) =>
+        api.MapGet("/homepage/test-broken/data", IResult () => throw new ArgumentException($"Duplicate key in {SecretInMessage}")).WithWidgetErrors("test-broken");
+
+    public static HomepageWidgets Catalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(TestBrokenWidget)]);
+}
+
+/// <summary>A widget with its own data route, as a separately refreshing data-hp-src region would use.</summary>
+[HomepageWidget("test-region", "Test region")]
+internal sealed class TestRegionWidget : HomepageWidgetComponent
+{
+    public const string RegionPath = "/homepage/test-region/now-playing";
+
+    public override Task<object?> LoadAsync(HomepageWidgetContext context) => Task.FromResult<object?>(null);
+
+    public override void MapEndpoints(IEndpointRouteBuilder app) =>
+        app.MapGet(RegionPath, () => Results.Json(new { playing = true })).RequireHomepageHeader();
+
+    public static HomepageWidgets Catalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(TestRegionWidget)]);
 }
 
 [HomepageWidget("alpha", "Alpha")]

@@ -94,6 +94,9 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
 - Code that changes a user's password, locks or disables the account, or changes two-factor sign-in calls
   `user.RotateSecurityStamp()` (`UserRules.RevokeSessionsAsync` does it for "sign out everywhere"). A pending
   two-factor challenge is void once the stamp changed.
+- People see and end their own sessions at `/account/sessions`; admins and co-admins see anyone's from the users page
+  (`Users/Sessions/`). Session ids never reach the browser: pages name a session by `SessionConsole.Handle(id)` and
+  only match it against the owner's own sessions.
 
 ### Sign-in hooks
 
@@ -144,6 +147,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 
   Links without a `Group` come first; groups sort by their lowest `Order`, links inside by `Order` then title. Pages
   whose route has parameters aren't listed, and links the caller's group can't open are hidden.
+- **Add a personal page to the `/account` hub the same way**: `@attribute [AccountLink("Sessions", "Where you're
+  signed in", Order = 20)]` on a `Components/Portal/` page (the user menu's "Account" entry opens the hub).
 - Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor.
 - The tab shell is `Components/Portal/Home.razor` (`/`, `/tab/{name}` and `/#<name>`) in `PortalLayout`; the rules
   behind it (visibility, URL variables, icon references) live in `Tabs/`. `wwwroot/js/portal.js` switches panes
@@ -230,8 +235,13 @@ How it fits together:
   Cards are in ascending `Order`, ties by id.
 - **Data.** `homepage.js` fetches `GET /homepage/data/<type>` when the card is shown and then every refresh interval
   while it's visible. The route runs the same gate (401 guest, 403 signed in but not allowed, 409 off, 422 not set
-  up) and returns `LoadAsync`'s result as JSON. Data is loaded on the server, so API keys never reach the browser:
-  never put a secret in it. An app that can't be reached gives 502 and the card shows an error line.
+  up) and returns `LoadAsync`'s result as JSON. It also needs the `X-HomePort-Homepage: 1` header, which homepage.js
+  sends on every fetch (400 without it), so another site can't make HomePort call your app with a visitor's cookie;
+  give a widget's own `data-hp-src` routes `.RequireHomepageHeader()`. Give every route a widget maps itself (native
+  and compat) `.WithWidgetErrors("<type>")`: whatever it throws becomes a 502 (`/api/v2` routes: Organizr's error
+  envelope, 500 `"Homepage item request failed"`) with only the exception's type logged, never its text. Data is loaded on the server, so API keys never reach the browser:
+  never put a secret in it. Anything LoadAsync throws (an app that can't be reached, a response it can't parse)
+  gives 502 and the card shows an error line; only the exception's type is logged, never its text.
 - **Markup.** Mark elements with `data-hp-*` and `homepage.js` fills them in from the JSON (text and checked attribute
   values only, never HTML): `data-hp-text="path"`, `data-hp-datetime`, `data-hp-attr="href:url; title:name"`
   (http(s) URLs only, no `on*` or `style`), `data-hp-show`/`data-hp-hide` (truthiness, an empty list is false),
@@ -258,7 +268,7 @@ How it fits together:
   width are rounded up to one of a few sizes (100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400) and `type` must be
   `Primary`, `Backdrop`, `Thumb`, `Logo` or `Banner` (else 422), so the request a widget gets is already one of those.
   Results are cached in `<DataPath>/cache/images` for 7 days under a hash of the request (a `$` in `key` forces a
-  refresh), within a total size cap (`ImageCacheMaxMegabytes`), and only served through this route. Only JPEG, PNG, GIF and WebP bytes are passed on; anything else, or no image, gives the
+  refresh), within a total size cap (`ImageCacheMaxMegabytes`), and only served through this route. A request another site's page made (`Sec-Fetch-Site: cross-site` or `same-site`) only gets cached copies, never an upstream call. Only JPEG, PNG, GIF and WebP bytes are passed on; anything else, or no image, gives the
   placeholder JPEG. A widget's `LoadImageAsync` must only ask its own app for the image (for Plex, an `img` that is a
   path on the server), never fetch a URL from the query.
 
