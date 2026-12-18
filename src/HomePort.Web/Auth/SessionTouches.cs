@@ -24,6 +24,7 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
     public const int MaxPending = 10_000;
 
     private readonly ConcurrentDictionary<string, DateTime> _pending = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _flushing = new(1, 1);
     private long _written;
 
     /// <summary>Sessions updated so far (for tests).</summary>
@@ -43,8 +44,31 @@ internal sealed partial class SessionTouches(IServiceScopeFactory scopes, TimePr
         Note(sessionId, now);
     }
 
-    /// <summary>Writes what's noted so far. Returns the number of sessions updated.</summary>
+    /// <summary>
+    /// Writes what's noted so far. Returns the number of sessions updated. Flushes run one at a time, so once this
+    /// returns, everything noted before it was called has been written or is noted again for the next try (a flush
+    /// already running, say the background one, is waited for rather than skipped).
+    /// </summary>
     internal async Task<int> FlushAsync(CancellationToken cancellationToken)
+    {
+        await _flushing.WaitAsync(cancellationToken);
+        try
+        {
+            return await FlushPendingAsync(cancellationToken);
+        }
+        finally
+        {
+            _flushing.Release();
+        }
+    }
+
+    public override void Dispose()
+    {
+        _flushing.Dispose();
+        base.Dispose();
+    }
+
+    private async Task<int> FlushPendingAsync(CancellationToken cancellationToken)
     {
         if (_pending.IsEmpty)
         {
