@@ -16,7 +16,7 @@ internal static class OidcAdminActions
     public const string NotAllowed = "Your session has ended or you may no longer change these settings. Reload the page.";
     public const string AdminOnly = "Only Admins can change this.";
     public const string NotSsoLink = "That isn't a single sign-on link, so it can't be removed here.";
-    public const string LastSignInMethod = "That's your last way to sign in. Set a password or link another sign-in first.";
+    public const string LastSignInMethod = "That's your last way to sign in. Set a password or link another sign-in first. If your password's two-factor step can't be completed any more, ask an Admin to reset it, or check that your other sign-in method still works.";
     public const string GlobalAdminOnly = "Only Admins can change who can sign in, which group people get and how groups are mapped.";
     public const string AdminGroupsAdminOnly = "Only Admins can map people to the Admin or Co-Admin group.";
     public const string UnknownClientAuth = "Choose how HomePort proves itself to the provider: a client secret, nothing (a public client) or, for Entra ID, a certificate.";

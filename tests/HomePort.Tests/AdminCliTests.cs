@@ -190,7 +190,59 @@ public sealed class AdminCliTests : IDisposable
 
         var (_, output) = await RunAsync(string.Empty, "list-admins");
 
-        Assert.Contains("No Admin can sign in right now", output, StringComparison.Ordinal);
+        Assert.Contains("No Admin can sign in right now. Use create-admin or set-password", output, StringComparison.Ordinal);
+        // The directory isn't used for sign-in, so linking to it wouldn't help.
+        Assert.DoesNotContain("link-ldap", output, StringComparison.Ordinal);
+
+        await SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Mode = LdapSettings.Both, Hosts = [DirectoryHost] });
+        Assert.Contains("Use create-admin, set-password or link-ldap", (await RunAsync(string.Empty, "list-admins")).Output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("root", "root")]
+    [InlineData("alice@example.test", "alice@example.test")]
+    [InlineData("Jo Ann", "'Jo Ann'")]
+    [InlineData("o'brien", @"'o'\''brien'")]
+    [InlineData("$(reboot)", "'$(reboot)'")]
+    [InlineData("ro\u001b[2Jot", "'ro?[2Jot'")]
+    public void Printed_commands_quote_user_names_for_the_shell(string username, string quoted) =>
+        Assert.Equal(quoted, AdminCommands.Quote(username));
+
+    [Fact]
+    public async Task Unlink_refusal_suggests_ways_in_that_work_with_the_names_quoted()
+    {
+        var jo = await AddUserAsync("Jo Ann", GroupLevels.Admin);
+        await SaveAsync(OidcSettings.Section, new OidcSettings { Enabled = true });
+        await SaveAsync(OidcProviderSettings.SectionFor("keycloak"), new OidcProviderSettings { Enabled = true });
+        await _factory.UpdateAsync(async db =>
+        {
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "keycloak", Issuer = "https://idp.example.test", Subject = "sub-jo", UserId = jo.Id, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var (code, output) = await RunAsync(string.Empty, "unlink", "Jo Ann", "keycloak");
+
+        Assert.Equal(1, code);
+        Assert.Contains("(admin set-password 'Jo Ann')", output, StringComparison.Ordinal);
+        Assert.Contains("admin reset-2fa 'Jo Ann'", output, StringComparison.Ordinal);
+        Assert.Contains("check that its other sign-in method still works", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("link-ldap", output, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(GroupLevels.Admin, true, true)]
+    [InlineData(GroupLevels.Admin, false, false)]
+    [InlineData(GroupLevels.User, true, false)]
+    public async Task Link_oidc_warns_when_signing_in_can_demote_the_account(int groupId, bool updateGroups, bool warns)
+    {
+        await AddUserAsync("root", groupId);
+        await SaveAsync(OidcSettings.Section, new OidcSettings { Enabled = true, UpdateGroupsOnLogin = updateGroups });
+        await SaveAsync(OidcProviderSettings.SectionFor("keycloak"), new OidcProviderSettings { Enabled = true });
+
+        var (code, output) = await RunAsync(string.Empty, "link-oidc", "root", "keycloak", "sub-root", "--issuer", "https://idp.example.test");
+
+        Assert.Equal(0, code);
+        Assert.Equal(warns, output.Contains("Keycloak updates groups at every sign-in, so signing in with it can move root out of the Admin group", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -296,6 +348,20 @@ public sealed class AdminCliTests : IDisposable
         Assert.Contains("admin link-ldap root", output, StringComparison.Ordinal);
         Assert.Contains("admin link-oidc root", output, StringComparison.Ordinal);
         Assert.DoesNotContain("Sign in at", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Create_admin_suggests_the_directory_only_while_sign_in_uses_it()
+    {
+        // Directory only, but the directory is switched off: linking to it wouldn't get anyone in.
+        await SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = false, Mode = LdapSettings.External, Hosts = [DirectoryHost] });
+
+        var (code, output) = await RunAsync("Good-pass-word-1\n", "create-admin", "root");
+
+        Assert.Equal(0, code);
+        Assert.Contains("this password can't be used", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("link-ldap", output, StringComparison.Ordinal);
+        Assert.Contains("admin link-oidc root", output, StringComparison.Ordinal);
     }
 
     [Fact]

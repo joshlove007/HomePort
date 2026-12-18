@@ -145,7 +145,7 @@ internal static class AdminCommands
 
             if (usable == 0)
             {
-                result.Add("No Admin can sign in right now. Use create-admin, set-password or link-ldap (see docs/admin-cli.md).");
+                result.Add($"No Admin can sign in right now. Use {OneOf(["create-admin", .. WaysIn(ldap)])} (see docs/admin-cli.md).");
             }
 
             AdminAudit.Add(db, Caller, scope.GetRequiredService<TimeProvider>(), "admin-cli.list-admins", $"{admins.Count.ToString(CultureInfo.InvariantCulture)} account(s) listed");
@@ -236,8 +236,12 @@ internal static class AdminCommands
         {
             // Directory-only sign-in never checks a HomePort password, so this one can't be used to sign in.
             lines.Add("  1. Sign-in is set to the directory only (external), so this password can't be used. Give the account a way in:");
-            lines.Add($"     admin link-ldap {user.Username}   (then sign in with its directory password), or");
-            lines.Add($"     admin link-oidc {user.Username} <provider> <subject>   (then sign in with single sign-on).");
+            if (ldap.UsedForSignIn)
+            {
+                lines.Add($"     admin link-ldap {Quote(user.Username)}   (then sign in with its directory password), or");
+            }
+
+            lines.Add($"     admin link-oidc {Quote(user.Username)} <provider> <subject>   (then sign in with single sign-on).");
             lines.Add("     Or have an Admin who can sign in switch the mode to both at /admin/signin.");
         }
         else
@@ -380,7 +384,7 @@ internal static class AdminCommands
 
         if (await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == preset.Id))
         {
-            return Outcome.Refused($"{user.Username} is already linked to a different {name} identity. Remove it first: admin unlink {user.Username} {preset.Id}");
+            return Outcome.Refused($"{user.Username} is already linked to a different {name} identity. Remove it first: admin unlink {Quote(user.Username)} {preset.Id}");
         }
 
         db.ExternalLogins.Add(new ExternalLogin { Provider = preset.Id, Issuer = issuer, Subject = subject, UserId = user.Id, Linked = time.GetUtcNow().UtcDateTime });
@@ -392,6 +396,14 @@ internal static class AdminCommands
         if (!config.IsUsable(preset.Id))
         {
             message += Environment.NewLine + $"Note: {name} isn't switched on yet, so nobody signs in with it until it is.";
+        }
+
+        if (user.GroupId <= GroupLevels.CoAdmin && config.GetProvider(preset.Id).ShouldUpdateGroups(config.Global))
+        {
+            // OidcAccounts applies the provider's group mapping at every sign-in, Admins included (only the last active one is kept).
+            message += Environment.NewLine + $"Warning: {name} updates groups at every sign-in, so signing in with it can move {user.Username} out of the " +
+                       $"{(user.GroupId == GroupLevels.Admin ? "Admin" : "Co-Admin")} group, to whatever its group mappings give. For a recovery account, " +
+                       $"sign in another way, or turn off updating groups for {name} at /admin/oidc first.";
         }
 
         return new Outcome(message + BlockedNote(user));
@@ -412,7 +424,13 @@ internal static class AdminCommands
 
         if (!removal.CanStillSignIn && !command.Force)
         {
-            return Outcome.Refused($"That's {user.Username}'s last way to sign in, so nothing was removed. Set a password first (set-password), or add --force.");
+            var ldap = await scope.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section);
+            var name = Quote(user.Username);
+            var ways = WaysIn(ldap);
+            return Outcome.Refused($"That's {user.Username}'s last way to sign in, so nothing was removed. " +
+                                   (ways.Count > 0 ? $"Give the account another way in first ({OneOf([.. ways.Select(way => $"admin {way} {name}")])}), " : string.Empty) +
+                                   $"reset its two-factor sign-in if it can't be completed any more (admin reset-2fa {name}), " +
+                                   "or check that its other sign-in method still works (admin list-admins). Or add --force.");
         }
 
         return new Outcome($"Removed {user.Username}'s {command.Provider} link." +
@@ -429,6 +447,25 @@ internal static class AdminCommands
             : string.Empty;
 
     private static string YesNo(bool value) => value ? "yes" : "no";
+
+    /// <summary>The commands that give an account a way in with these sign-in settings: a password unless only the directory is checked, the directory link while sign-in uses it.</summary>
+    private static List<string> WaysIn(LdapSettings ldap) =>
+        [.. new[] { ldap.Mode != LdapSettings.External ? "set-password" : null, ldap.UsedForSignIn ? "link-ldap" : null }.OfType<string>()];
+
+    private static string OneOf(IReadOnlyList<string> items) =>
+        items.Count == 1 ? items[0] : string.Join(", ", items.Take(items.Count - 1)) + " or " + items[^1];
+
+    /// <summary>
+    /// A user name as one word for a POSIX shell, for the commands printed here: as it is when that's safe, else in single
+    /// quotes. Control characters become <c>?</c> so a name can't drive the terminal.
+    /// </summary>
+    internal static string Quote(string value)
+    {
+        var printable = new string([.. value.Select(c => char.IsControl(c) ? '?' : c)]);
+        return printable.Length > 0 && printable.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or '@' or '+' or ',' or ':' or '/')
+            ? printable
+            : "'" + printable.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+    }
 
     /// <summary>Prints why, and records the refusal in a transaction of its own (the command's was rolled back).</summary>
     private static async Task<int> RefuseAsync(IServiceProvider services, Command command, TextWriter output, string message)
