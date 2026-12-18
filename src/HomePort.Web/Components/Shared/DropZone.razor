@@ -1,0 +1,145 @@
+@using System.Globalization
+@* A file field drawn as a drop zone: "Drop … here or browse". The real <input type="file"> lies invisibly over the whole
+   zone, so a click opens the file picker, a dropped file lands in it natively and keyboard focus is the input's own.
+   Two modes:
+   - Static pages (a plain HTML form): give it a Name; wwwroot/js/dropzone.js shows the chosen file and the hints.
+   - Interactive pages (MudBlazor admin): give it OnChange; it renders Blazor's InputFile and shows the file itself.
+   The size and type hints only save a pointless upload: the server still checks every file. *@
+
+<link rel="stylesheet" href="@Assets["css/dropzone.css"]" />
+<div class="hp-dropzone" data-hp-dropzone="@(Interactive ? null : string.Empty)" data-dragging="@(_dragging ? "true" : null)"
+     data-max-bytes="@(MaxBytes > 0 ? MaxBytes.ToString(CultureInfo.InvariantCulture) : null)" data-limit="@(MaxBytes > 0 ? FormatSize(MaxBytes) : null)"
+     data-preview="@PreviewId" data-disabled="@(Disabled ? "true" : null)"
+     @ondragenter="() => SetDragging(true)" @ondragleave="() => SetDragging(false)" @ondrop="() => SetDragging(false)">
+    @if (Interactive)
+    {
+        <InputFile id="@Id" class="hp-dropzone-input" accept="@Accept" disabled="@Disabled" aria-describedby="@Described" OnChange="ChangedAsync" />
+    }
+    else
+    {
+        <input type="file" id="@Id" name="@Name" class="hp-dropzone-input" accept="@Accept" required="@Required" disabled="@Disabled" aria-describedby="@Described" />
+    }
+    <label for="@Id" class="hp-dropzone-face">
+        <svg class="hp-dropzone-icon" viewBox="0 0 24 24" width="32" height="32" fill="currentColor" aria-hidden="true" focusable="false">@((MarkupString)Icons.Material.Outlined.UploadFile)</svg>
+        <span class="hp-dropzone-text">Drop @What here or <span class="hp-dropzone-browse">browse</span></span>
+    </label>
+    <span class="hp-dropzone-hint" id="@($"{Id}-hint")">@HintText</span>
+</div>
+<p class="hp-dropzone-file" id="@($"{Id}-file")" aria-live="polite" hidden="@(Shown is null)">
+    <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true" focusable="false">@((MarkupString)Icons.Material.Outlined.InsertDriveFile)</svg>
+    <span class="hp-dropzone-name" data-hp-dropzone-name>@Shown?.Name</span>
+    <span class="hp-dropzone-size" data-hp-dropzone-size>@(Shown?.Size is { } size ? FormatSize(size) : null)</span>
+    @if (!Interactive)
+    {
+        <button type="button" class="hp-dropzone-clear" data-hp-dropzone-clear="@Id" aria-label="Remove the chosen file" title="Remove">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true" focusable="false">@((MarkupString)Icons.Material.Filled.Close)</svg>
+        </button>
+    }
+</p>
+<p class="hp-dropzone-problem" id="@($"{Id}-problem")" aria-live="polite" hidden="@(_problem is null)">@_problem</p>
+
+@code {
+    /// <summary>The input's id (and the prefix of the hint, file and problem lines).</summary>
+    [Parameter, EditorRequired]
+    public string Id { get; set; } = string.Empty;
+
+    /// <summary>What to drop, in the sentence "Drop … here or browse": "a picture", "organizr.db".</summary>
+    [Parameter, EditorRequired]
+    public string What { get; set; } = string.Empty;
+
+    /// <summary>The input's <c>accept</c>: extensions and/or MIME types.</summary>
+    [Parameter]
+    public string? Accept { get; set; }
+
+    /// <summary>Accepted types in words ("JPEG, PNG or WebP"); the size limit is added from <see cref="MaxBytes"/>.</summary>
+    [Parameter]
+    public string? Hint { get; set; }
+
+    /// <summary>The server's size limit; larger files are refused before they're sent. 0 for none.</summary>
+    [Parameter]
+    public long MaxBytes { get; set; }
+
+    /// <summary>Static mode: the form field name.</summary>
+    [Parameter]
+    public string? Name { get; set; }
+
+    [Parameter]
+    public bool Required { get; set; }
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    /// <summary>Static mode: the id of an <c>img</c> that previews a chosen image.</summary>
+    [Parameter]
+    public string? PreviewId { get; set; }
+
+    /// <summary>Interactive mode: called with the chosen file (not when it's over <see cref="MaxBytes"/>).</summary>
+    [Parameter]
+    public EventCallback<InputFileChangeEventArgs> OnChange { get; set; }
+
+    /// <summary>Interactive mode: the file the page holds now (after its upload), shown under the zone.</summary>
+    [Parameter]
+    public string? Selected { get; set; }
+
+    private bool _dragging;
+    private string? _problem;
+    private (string Name, long Size)? _chosen;
+
+    private bool Interactive => OnChange.HasDelegate;
+
+    private string Described => $"{Id}-hint {Id}-file {Id}-problem";
+
+    private string? HintText => (string.IsNullOrEmpty(Hint), MaxBytes > 0) switch
+    {
+        (true, false) => null,
+        (true, true) => $"Up to {FormatSize(MaxBytes)}",
+        (false, false) => Hint,
+        _ => $"{Hint}, up to {FormatSize(MaxBytes)}",
+    };
+
+    // The page's file wins; its size is known when it's the one chosen here.
+    private (string Name, long? Size)? Shown =>
+        Selected is { } selected ? (selected, _chosen is { } chosen && chosen.Name == selected ? chosen.Size : null)
+        : _chosen is { } own ? (own.Name, own.Size)
+        : null;
+
+    private void SetDragging(bool dragging) => _dragging = dragging && !Disabled;
+
+    private async Task ChangedAsync(InputFileChangeEventArgs e)
+    {
+        _dragging = false;
+        _chosen = (e.File.Name, e.File.Size);
+        _problem = Problem(e.File.Name, e.File.ContentType, e.File.Size);
+        if (MaxBytes > 0 && e.File.Size > MaxBytes)
+        {
+            return;
+        }
+
+        await OnChange.InvokeAsync(e);
+    }
+
+    private string? Problem(string name, string? contentType, long size) =>
+        MaxBytes > 0 && size > MaxBytes ? $"{name} is {FormatSize(size)}; the limit is {FormatSize(MaxBytes)}."
+        : !Accepts(Accept, name, contentType) ? $"{name} doesn't look like the right kind of file, so it may be refused."
+        : null;
+
+    /// <summary>Whether a file matches an <c>accept</c> list the way browsers read it (extensions, MIME types, <c>image/*</c>).</summary>
+    internal static bool Accepts(string? accept, string name, string? contentType)
+    {
+        var entries = (accept ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return entries.Length == 0 || entries.Any(entry =>
+            entry.StartsWith('.') ? name.EndsWith(entry, StringComparison.OrdinalIgnoreCase)
+            : entry.EndsWith("/*", StringComparison.Ordinal) ? contentType?.StartsWith(entry[..^1], StringComparison.OrdinalIgnoreCase) == true
+            : string.Equals(entry, contentType, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>"512 bytes", "820 KB", "4.5 MB", "256 MB": steps of 1024, as the limits are set.</summary>
+    internal static string FormatSize(long bytes) =>
+        bytes < 1024 ? $"{bytes.ToString(CultureInfo.InvariantCulture)} bytes"
+        : bytes < 1024 * 1024 ? $"{Math.Round(bytes / 1024.0).ToString(CultureInfo.InvariantCulture)} KB"
+        : bytes < 1024L * 1024 * 1024 ? $"{Round(bytes / (1024.0 * 1024))} MB"
+        : $"{Round(bytes / (1024.0 * 1024 * 1024))} GB";
+
+    private static string Round(double value) =>
+        (value >= 10 ? Math.Round(value) : Math.Round(value, 1)).ToString(CultureInfo.InvariantCulture);
+}
