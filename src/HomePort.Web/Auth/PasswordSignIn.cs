@@ -102,6 +102,7 @@ internal sealed partial class PasswordSignIn(
         var directory = await settingsStore.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         if (directory.UsedForSignIn && await ldap.SignInAsync(directory, name, password, cancellationToken) is { } person)
         {
+            DirectoryPhoto.Remember(http, person);
             var issuer = DirectoryIssuer(directory);
             var subject = DirectorySubject(name);
             // Two first sign-ins can race to create the account or the link; the loser reloads and checks the winner's.
