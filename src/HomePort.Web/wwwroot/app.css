@@ -260,6 +260,17 @@ details[open] > .hp-icon-button,
   margin-left: .25rem;
 }
 
+/* The open iframe tab's reload and open-in-a-new-window buttons. */
+.hp-tab-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: .25rem;
+}
+
+.hp-tab-actions[hidden] {
+  display: none;
+}
+
 .hp-usermenu {
   position: relative;
   flex-shrink: 0;
@@ -746,6 +757,185 @@ details[open] > .hp-icon-button,
   border: 0;
 }
 
+/* Iframe tabs while loading and when they don't load (FramePaneStatus.razor; portal.js sets data-state). The app stays
+   under the page colour until it has loaded; after 300ms the logo, "Opening <app>…" and a thin bar show. */
+.hp-pane {
+  position: relative;
+}
+
+.hp-pane-loading,
+.hp-pane-failed {
+  display: none;
+}
+
+.hp-pane:is([data-state="pending"], [data-state="loading"], [data-state="failed"]) > .hp-frame {
+  opacity: 0;
+}
+
+.hp-pane:is([data-state="pending"], [data-state="loading"]) > .hp-pane-loading,
+.hp-pane[data-state="failed"] > .hp-pane-failed {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--hp-bg);
+}
+
+.hp-pane-loading-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--hp-muted);
+  font-size: .9375rem;
+}
+
+.hp-pane-loading-body p {
+  margin: 0;
+}
+
+.hp-pane-progress {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  overflow: hidden;
+}
+
+.hp-pane-progress::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  background: var(--hp-gradient);
+}
+
+.hp-pane[data-state="pending"] .hp-pane-loading-body,
+.hp-pane[data-state="pending"] .hp-pane-progress {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hp-pane-loading-body,
+  .hp-pane-progress {
+    transition: opacity .2s cubic-bezier(.2, 0, 0, 1);
+  }
+
+  .hp-pane-progress::before {
+    animation: hp-progress 1.2s cubic-bezier(.4, 0, .2, 1) infinite;
+  }
+}
+
+@keyframes hp-progress {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.hp-pane-logo.hp-icon-tile {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--hp-radius);
+}
+
+.hp-pane-logo .hp-icon {
+  width: 32px;
+  height: 32px;
+}
+
+.hp-pane-failed {
+  padding: 24px 16px;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.hp-pane-card {
+  --hp-stack-space: 12px;
+  max-width: 500px;
+  margin: auto;
+  padding: 32px 24px 24px;
+  border: 1px solid var(--hp-border);
+  border-radius: 16px;
+  background: var(--hp-surface);
+  text-align: center;
+}
+
+.hp-pane-card h2 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.hp-pane-card p {
+  font-size: .9375rem;
+  line-height: 1.5;
+}
+
+.hp-pane-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.hp-pane-actions .hp-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hp-button .hp-newwindow {
+  color: inherit;
+}
+
+/* Secondary actions next to a filled .hp-button: outlined, and text-only for the least important. */
+.hp-button-outlined,
+.hp-button-text {
+  display: inline-flex;
+  align-items: center;
+  padding: .45rem 1rem;
+  border: 1px solid var(--hp-border);
+  border-radius: 8px;
+  background: none;
+  color: var(--hp-text);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.hp-button-text {
+  border-color: transparent;
+  color: var(--hp-selected-text);
+}
+
+.hp-button-outlined:hover,
+.hp-button-text:hover {
+  background: var(--hp-hover);
+}
+
+.hp-link-button {
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: var(--hp-muted);
+  font: inherit;
+  font-size: .8125rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.hp-link-button[hidden],
+.hp-pane[data-reason="insecure"] [data-hp-retry] {
+  display: none;
+}
+
 /* Launcher only, without JavaScript: the tabs as a wrapping strip of links under the header. */
 .hp-noscript-nav {
   max-height: 40vh;
@@ -831,6 +1021,10 @@ details[open] > .hp-icon-button,
 
 @media (max-width: 700px) {
   .hp-brand-tag {
+    display: none;
+  }
+
+  .hp-tab-reload {
     display: none;
   }
 
@@ -930,6 +1124,13 @@ details[open] > .hp-icon-button,
 /* Too narrow for the tab name beside a guest's theme and Sign in buttons: the logo alone. */
 @media (max-width: 360px) {
   .hp-header-title {
+    display: none;
+  }
+}
+
+/* A guest's theme and Sign in buttons leave no room for the tab buttons on a phone; the tab name stays readable. */
+@media (max-width: 420px) {
+  .hp-header:has(.hp-signin-button) .hp-tab-actions {
     display: none;
   }
 }

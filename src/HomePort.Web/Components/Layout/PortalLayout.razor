@@ -7,6 +7,8 @@
    between portal pages is a normal page load and portal.js always starts fresh. *@
 @* Blocking and before the portal markup: the Plex token must be in place before any tab iframe starts loading. *@
 <script src="@Assets["js/plex-sso.js"]" data-plex-sso="@_plexSso"></script>
+@* Also before the markup: notes tab iframes that finish loading before portal.js runs at the end of the page. *@
+<script src="@Assets["js/frame-watch.js"]"></script>
 <div class="hp-portal" data-theme="@(_header.Theme == HeaderTheme.System ? null : _header.Theme)" data-nav="@_menu.Navigation" data-enhance-nav="false">
     <HomePortHeader Model="_header" />
     @if (!_menu.UsesSidebar && _menu.Tabs.Count > 0)
@@ -29,14 +31,14 @@
     <div class="hp-body">
         @if (_menu.UsesSidebar && _menu.Tabs.Count > 0)
         {
-            <nav id="hp-sidebar" class="hp-sidebar" aria-label="Tabs" data-auto-collapse="@(_menu.Settings.AutoCollapseCategories ? "true" : null)">
+            <nav id="hp-sidebar" class="hp-sidebar" aria-label="Tabs" data-auto-collapse="@(_menu.Settings.AutoCollapseCategories ? "true" : null)" data-hp-store="@_storeKey">
                 @if (!_menu.Settings.UnsortedAtBottom)
                 {
                     @Unsorted
                 }
                 @foreach (var category in _menu.Categories)
                 {
-                    <details class="hp-category" open="@_menu.Settings.ExpandCategoriesByDefault">
+                    <details class="hp-category" open="@_menu.Settings.ExpandCategoriesByDefault" data-hp-category="@category.Name">
                         <summary>
                             <TabIconView Icon="category.Icon" />
                             <span class="hp-category-name">@category.Name</span>
@@ -71,6 +73,7 @@
 
     private PortalMenu _menu = default!;
     private HeaderModel _header = default!;
+    private string _storeKey = "guest";
     private string? _plexSso;
 
     private RenderFragment Unsorted => @<ul class="hp-tablist hp-unsorted">
@@ -87,5 +90,12 @@
         _menu = failed ? PortalMenu.Empty : await PortalMenu.GetAsync(HttpContext);
         _plexSso = failed ? null : await HomePort.Web.Sso.Plex.PlexSso.PortalFlagAsync(HttpContext);
         _header = await HeaderModel.ForPortalAsync(HttpContext, _menu, failed);
+        _storeKey = StoreKey(_menu.Caller.Id);
     }
+
+    // Names the browser's saved menu state (which categories are open) per account without putting the id or the
+    // name in local storage.
+    private static string StoreKey(int? userId) => userId is { } id
+        ? Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"homeport-menu:{id}")))[..16]
+        : "guest";
 }

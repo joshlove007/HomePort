@@ -1,6 +1,7 @@
 @* The app launcher: every tab the caller can see as a tile, grouped by category like the sidebar. The 9-dot button in
-   the header opens it; portal.js moves focus in and back out, closes it on Escape or a click elsewhere, and lets the
-   arrow keys move between tiles. *@
+   the header opens it; js/header.js moves focus in and back out, closes it on Escape, a click elsewhere or focus
+   leaving both it and the button, puts focus back on the button after a new-window tile, and lets the arrow keys move
+   between tiles. *@
 <div id="hp-launcher" class="hp-launcher" role="dialog" aria-label="Apps" hidden>
     @foreach (var group in Groups)
     {

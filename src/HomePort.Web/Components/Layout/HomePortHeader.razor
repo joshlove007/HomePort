@@ -30,6 +30,17 @@
     </a>
     <span class="hp-header-title" data-hp-header-title>@Model.Title</span>
     <span class="hp-spacer"></span>
+    @if (Model.ShowTabActions)
+    {
+        <div class="hp-tab-actions" data-hp-tab-actions hidden="@(Model.FrameUrl is null)">
+            <button type="button" class="hp-icon-button hp-tab-reload" data-hp-tab-reload aria-label="Reload this tab" title="Reload this tab">
+                @Svg(Icons.Material.Filled.Refresh)
+            </button>
+            <a class="hp-icon-button" data-hp-tab-newwindow href="@Model.FrameUrl" target="_blank" rel="noopener" aria-label="Open this tab in a new window" title="Open in a new window">
+                @Svg(Icons.Material.Filled.OpenInNew)
+            </a>
+        </div>
+    }
     @if (Model.ShowAdmin)
     {
         <a href="/admin" class="hp-icon-button" aria-label="Admin" title="Admin">
