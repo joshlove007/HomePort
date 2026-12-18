@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Plugins.Speedtest;
 using HomePort.Web.Tabs;
@@ -294,6 +295,26 @@ public sealed class SpeedtestTests : IClassFixture<HomePortFactory>
         var html = await client.GetStringAsync(Path("/tab/Speed%20check"), Ct);
 
         Assert.Contains("data-speedtest", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Two_speedtest_tabs_get_unique_ids_and_one_script()
+    {
+        await _factory.UpdateAsync(db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Speed one", Url = SpeedtestPageRoute, Type = TabType.Internal, Enabled = true, GroupId = GroupLevels.User });
+            db.Tabs.Add(new Tab { Name = "Speed two", Url = SpeedtestPageRoute, Type = TabType.Internal, Enabled = true, GroupId = GroupLevels.User });
+            return db.SaveChangesAsync(Ct);
+        });
+        using var client = await TesterAsync();
+
+        var html = await client.GetStringAsync(Path("/tab/Speed%20one"), Ct);
+        var ids = Regex.Matches(html, "\\sid=\"([^\"]+)\"").Select(m => m.Groups[1].Value).ToList();
+
+        Assert.True(Regex.Count(html, "data-speedtest[\\s>]") >= 2);
+        Assert.Equal(ids.Count, ids.Distinct(StringComparer.Ordinal).Count());
+        Assert.Single(Regex.Matches(html, "<script[^>]*js/speedtest"));
+        Assert.Single(Regex.Matches(html, "<link[^>]*css/speedtest"));
     }
 
     [Fact]

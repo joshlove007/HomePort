@@ -5,11 +5,6 @@
 (() => {
   'use strict';
 
-  const root = document.querySelector('[data-speedtest]');
-  if (!root) {
-    return;
-  }
-
   const PING_COUNT = 10;
   const DOWNLOAD_STREAMS = 4;
   const UPLOAD_STREAMS = 3;
@@ -19,273 +14,283 @@
   const DOWNLOAD_CHUNKS = 100; // MiB per download request, the server's maximum
   const UPLOAD_BYTES = 4 * 1024 * 1024;
 
-  const api = root.dataset.api;
-  const part = name => root.querySelector(`[data-st="${name}"]`);
-  const startButton = part('start');
-  let current = null; // the running test: { controller }
+  // Each [data-speedtest] card gets its own state; data-st-ready makes sure a card is only set up once, even if
+  // this script runs again.
+  function setup(root) {
+    root.dataset.stReady = '';
 
-  // A fresh query string on every request so nothing in between can answer from a cache.
-  const url = path => `${api}/${path}${path.includes('?') ? '&' : '?'}n=${Date.now()}${Math.random().toString(36).slice(2)}`;
+    const api = root.dataset.api;
+    const part = name => root.querySelector(`[data-st="${name}"]`);
+    const startButton = part('start');
+    let current = null; // the running test: { controller }
 
-  const format = value => (Number.isFinite(value) ? value.toFixed(1) : '-');
+    // A fresh query string on every request so nothing in between can answer from a cache.
+    const url = path => `${api}/${path}${path.includes('?') ? '&' : '?'}n=${Date.now()}${Math.random().toString(36).slice(2)}`;
 
-  // .NET writes up to seven fractional digits; not every browser parses more than three.
-  const localTime = text => {
-    const date = new Date(String(text).replace(/(\.\d{3})\d+/, '$1'));
-    return Number.isNaN(date.getTime()) ? text : date.toLocaleString();
-  };
+    const format = value => (Number.isFinite(value) ? value.toFixed(1) : '-');
 
-  function show(name, value) {
-    part(name).textContent = value;
-  }
+    // .NET writes up to seven fractional digits; not every browser parses more than three.
+    const localTime = text => {
+      const date = new Date(String(text).replace(/(\.\d{3})\d+/, '$1'));
+      return Number.isNaN(date.getTime()) ? text : date.toLocaleString();
+    };
 
-  function progress(done) {
-    part('progress').value = Math.round(Math.min(Math.max(done, 0), 1) * 100);
-  }
-
-  function stopped() {
-    return new DOMException('Stopped', 'AbortError');
-  }
-
-  async function checkedFetch(path, options) {
-    const response = await fetch(url(path), { cache: 'no-store', credentials: 'same-origin', ...options });
-    if (!response.ok) {
-      throw new Error(response.status === 401 ? 'Your session ended; sign in again.' : `The server answered ${response.status}.`);
-    }
-    return response;
-  }
-
-  async function measureIp(signal) {
-    const response = await checkedFetch('ip', { signal });
-    show('ip', (await response.text()).trim());
-  }
-
-  // Sequential round trips. The first one may include setting up the connection, so it only counts when it's alone.
-  // Jitter is the mean absolute difference between successive round trips.
-  async function measurePing(signal, report) {
-    const times = [];
-    for (let i = 0; i < PING_COUNT; i++) {
-      const started = performance.now();
-      const response = await checkedFetch('empty', { signal });
-      await response.arrayBuffer();
-      times.push(performance.now() - started);
-      report((i + 1) / PING_COUNT);
+    function show(name, value) {
+      part(name).textContent = value;
     }
 
-    const samples = times.length > 1 ? times.slice(1) : times;
-    const ping = samples.reduce((sum, t) => sum + t, 0) / samples.length;
-    let jitter = 0;
-    for (let i = 1; i < samples.length; i++) {
-      jitter += Math.abs(samples[i] - samples[i - 1]);
+    function progress(done) {
+      part('progress').value = Math.round(Math.min(Math.max(done, 0), 1) * 100);
     }
-    jitter = samples.length > 1 ? jitter / (samples.length - 1) : 0;
-    show('ping', format(ping));
-    show('jitter', format(jitter));
-    return { ping, jitter };
-  }
 
-  // Runs `streams` copies of `stream(counter, signal)` for PHASE_MS and reports Mbit/s every tick. A stream adds the
-  // bytes it moves to counter.bytes and keeps going until the signal aborts.
-  function timedPhase(signal, streams, stream, report) {
-    return new Promise((resolve, reject) => {
-      const phase = new AbortController();
-      const stopPhase = () => phase.abort();
-      signal.addEventListener('abort', stopPhase, { once: true });
+    function stopped() {
+      return new DOMException('Stopped', 'AbortError');
+    }
 
-      const counter = { bytes: 0 };
-      let failure = null;
-      const running = [];
-      for (let i = 0; i < streams; i++) {
-        running.push(stream(counter, phase.signal).catch(error => {
-          if (!phase.signal.aborted) {
-            failure = error;
-            phase.abort();
-          }
-        }));
+    async function checkedFetch(path, options) {
+      const response = await fetch(url(path), { cache: 'no-store', credentials: 'same-origin', ...options });
+      if (!response.ok) {
+        throw new Error(response.status === 401 ? 'Your session ended; sign in again.' : `The server answered ${response.status}.`);
+      }
+      return response;
+    }
+
+    async function measureIp(signal) {
+      const response = await checkedFetch('ip', { signal });
+      show('ip', (await response.text()).trim());
+    }
+
+    // Sequential round trips. The first one may include setting up the connection, so it only counts when it's alone.
+    // Jitter is the mean absolute difference between successive round trips.
+    async function measurePing(signal, report) {
+      const times = [];
+      for (let i = 0; i < PING_COUNT; i++) {
+        const started = performance.now();
+        const response = await checkedFetch('empty', { signal });
+        await response.arrayBuffer();
+        times.push(performance.now() - started);
+        report((i + 1) / PING_COUNT);
       }
 
-      const started = performance.now();
-      let baseTime = null;
-      let baseBytes = 0;
-      let speed = 0;
-      const timer = setInterval(() => {
-        const now = performance.now();
-        const elapsed = now - started;
-        if (baseTime === null && elapsed >= WARMUP_MS) {
-          baseTime = now;
-          baseBytes = counter.bytes;
-        } else if (baseTime !== null && now > baseTime) {
-          speed = ((counter.bytes - baseBytes) * 8) / ((now - baseTime) / 1000) / 1e6;
-        }
-        report(speed, elapsed / PHASE_MS);
+      const samples = times.length > 1 ? times.slice(1) : times;
+      const ping = samples.reduce((sum, t) => sum + t, 0) / samples.length;
+      let jitter = 0;
+      for (let i = 1; i < samples.length; i++) {
+        jitter += Math.abs(samples[i] - samples[i - 1]);
+      }
+      jitter = samples.length > 1 ? jitter / (samples.length - 1) : 0;
+      show('ping', format(ping));
+      show('jitter', format(jitter));
+      return { ping, jitter };
+    }
 
-        if (elapsed >= PHASE_MS || phase.signal.aborted) {
-          clearInterval(timer);
-          phase.abort();
-          signal.removeEventListener('abort', stopPhase);
-          Promise.allSettled(running).then(() => {
-            if (failure) {
-              reject(failure);
-            } else if (signal.aborted) {
-              reject(stopped());
-            } else {
-              resolve(speed);
+    // Runs `streams` copies of `stream(counter, signal)` for PHASE_MS and reports Mbit/s every tick. A stream adds the
+    // bytes it moves to counter.bytes and keeps going until the signal aborts.
+    function timedPhase(signal, streams, stream, report) {
+      return new Promise((resolve, reject) => {
+        const phase = new AbortController();
+        const stopPhase = () => phase.abort();
+        signal.addEventListener('abort', stopPhase, { once: true });
+
+        const counter = { bytes: 0 };
+        let failure = null;
+        const running = [];
+        for (let i = 0; i < streams; i++) {
+          running.push(stream(counter, phase.signal).catch(error => {
+            if (!phase.signal.aborted) {
+              failure = error;
+              phase.abort();
             }
-          });
+          }));
         }
-      }, TICK_MS);
-    });
-  }
 
-  async function downloadStream(counter, signal) {
-    while (!signal.aborted) {
-      const response = await checkedFetch(`garbage?ckSize=${DOWNLOAD_CHUNKS}`, { signal });
-      const reader = response.body.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) {
-          break;
+        const started = performance.now();
+        let baseTime = null;
+        let baseBytes = 0;
+        let speed = 0;
+        const timer = setInterval(() => {
+          const now = performance.now();
+          const elapsed = now - started;
+          if (baseTime === null && elapsed >= WARMUP_MS) {
+            baseTime = now;
+            baseBytes = counter.bytes;
+          } else if (baseTime !== null && now > baseTime) {
+            speed = ((counter.bytes - baseBytes) * 8) / ((now - baseTime) / 1000) / 1e6;
+          }
+          report(speed, elapsed / PHASE_MS);
+
+          if (elapsed >= PHASE_MS || phase.signal.aborted) {
+            clearInterval(timer);
+            phase.abort();
+            signal.removeEventListener('abort', stopPhase);
+            Promise.allSettled(running).then(() => {
+              if (failure) {
+                reject(failure);
+              } else if (signal.aborted) {
+                reject(stopped());
+              } else {
+                resolve(speed);
+              }
+            });
+          }
+        }, TICK_MS);
+      });
+    }
+
+    async function downloadStream(counter, signal) {
+      while (!signal.aborted) {
+        const response = await checkedFetch(`garbage?ckSize=${DOWNLOAD_CHUNKS}`, { signal });
+        const reader = response.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          counter.bytes += value.byteLength;
         }
-        counter.bytes += value.byteLength;
       }
     }
-  }
 
-  // Random data so nothing along the way can compress it. crypto.getRandomValues fills at most 64 KiB per call.
-  let uploadData = null;
-  function randomData() {
-    if (!uploadData) {
-      const pieces = [];
-      for (let size = 0; size < UPLOAD_BYTES; size += 65536) {
-        pieces.push(crypto.getRandomValues(new Uint8Array(65536)));
+    // Random data so nothing along the way can compress it. crypto.getRandomValues fills at most 64 KiB per call.
+    let uploadData = null;
+    function randomData() {
+      if (!uploadData) {
+        const pieces = [];
+        for (let size = 0; size < UPLOAD_BYTES; size += 65536) {
+          pieces.push(crypto.getRandomValues(new Uint8Array(65536)));
+        }
+        uploadData = new Blob(pieces);
       }
-      uploadData = new Blob(pieces);
+      return uploadData;
     }
-    return uploadData;
-  }
 
-  // XMLHttpRequest because fetch can't report upload progress.
-  function uploadStream(counter, signal) {
-    return new Promise((resolve, reject) => {
-      let request = null;
-      signal.addEventListener('abort', () => {
-        request?.abort();
-        resolve();
-      }, { once: true });
-
-      const send = () => {
-        if (signal.aborted) {
+    // XMLHttpRequest because fetch can't report upload progress.
+    function uploadStream(counter, signal) {
+      return new Promise((resolve, reject) => {
+        let request = null;
+        signal.addEventListener('abort', () => {
+          request?.abort();
           resolve();
-          return;
-        }
+        }, { once: true });
 
-        const data = randomData();
-        let sent = 0;
-        request = new XMLHttpRequest();
-        request.upload.onprogress = event => {
-          counter.bytes += event.loaded - sent;
-          sent = event.loaded;
-        };
-        request.onload = () => {
-          if (request.status < 200 || request.status > 299) {
-            reject(new Error(request.status === 401 ? 'Your session ended; sign in again.' : `The server answered ${request.status}.`));
+        const send = () => {
+          if (signal.aborted) {
+            resolve();
             return;
           }
-          counter.bytes += data.size - sent;
-          send();
+
+          const data = randomData();
+          let sent = 0;
+          request = new XMLHttpRequest();
+          request.upload.onprogress = event => {
+            counter.bytes += event.loaded - sent;
+            sent = event.loaded;
+          };
+          request.onload = () => {
+            if (request.status < 200 || request.status > 299) {
+              reject(new Error(request.status === 401 ? 'Your session ended; sign in again.' : `The server answered ${request.status}.`));
+              return;
+            }
+            counter.bytes += data.size - sent;
+            send();
+          };
+          request.onerror = () => reject(new Error('The upload failed.'));
+          request.open('POST', url('empty'));
+          request.send(data);
         };
-        request.onerror = () => reject(new Error('The upload failed.'));
-        request.open('POST', url('empty'));
-        request.send(data);
-      };
-      send();
-    });
-  }
-
-  async function saveResult(result) {
-    const response = await checkedFetch('results', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(result),
-    });
-    addHistoryRow(await response.json());
-  }
-
-  function cell(text) {
-    const td = document.createElement('td');
-    td.textContent = text;
-    return td;
-  }
-
-  function addHistoryRow(row) {
-    const tr = document.createElement('tr');
-    const when = document.createElement('td');
-    const time = document.createElement('time');
-    time.dateTime = row.time;
-    time.textContent = localTime(row.time);
-    when.append(time);
-    tr.append(
-      when,
-      cell(`${format(row.downloadMbps)} Mbit/s`),
-      cell(`${format(row.uploadMbps)} Mbit/s`),
-      cell(`${format(row.pingMs)} ms`),
-      cell(`${format(row.jitterMs)} ms`));
-    part('history').prepend(tr);
-    part('table').hidden = false;
-    part('empty').hidden = true;
-  }
-
-  async function run() {
-    const controller = new AbortController();
-    const signal = controller.signal;
-    current = { controller };
-    startButton.textContent = 'Stop';
-    for (const name of ['download', 'upload', 'ping', 'jitter']) {
-      show(name, '-');
-    }
-    progress(0);
-
-    try {
-      show('status', 'Checking your address...');
-      await measureIp(signal);
-
-      show('status', 'Measuring ping...');
-      const { ping, jitter } = await measurePing(signal, done => progress(done * 0.1));
-
-      show('status', 'Measuring download...');
-      const download = await timedPhase(signal, DOWNLOAD_STREAMS, downloadStream, (speed, done) => {
-        show('download', format(speed));
-        progress(0.1 + Math.min(done, 1) * 0.45);
+        send();
       });
+    }
 
-      show('status', 'Measuring upload...');
-      const upload = await timedPhase(signal, UPLOAD_STREAMS, uploadStream, (speed, done) => {
-        show('upload', format(speed));
-        progress(0.55 + Math.min(done, 1) * 0.45);
+    async function saveResult(result) {
+      const response = await checkedFetch('results', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(result),
       });
+      addHistoryRow(await response.json());
+    }
 
-      progress(1);
-      show('status', 'Saving the result...');
-      await saveResult({ downloadMbps: download, uploadMbps: upload, pingMs: ping, jitterMs: jitter });
-      show('status', 'Done.');
-    } catch (error) {
-      show('status', error.name === 'AbortError' ? 'Stopped.' : `The test failed. ${error.message}`);
-    } finally {
-      current = null;
-      startButton.textContent = 'Start';
+    function cell(text) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      return td;
+    }
+
+    function addHistoryRow(row) {
+      const tr = document.createElement('tr');
+      const when = document.createElement('td');
+      const time = document.createElement('time');
+      time.dateTime = row.time;
+      time.textContent = localTime(row.time);
+      when.append(time);
+      tr.append(
+        when,
+        cell(`${format(row.downloadMbps)} Mbit/s`),
+        cell(`${format(row.uploadMbps)} Mbit/s`),
+        cell(`${format(row.pingMs)} ms`),
+        cell(`${format(row.jitterMs)} ms`));
+      part('history').prepend(tr);
+      part('table').hidden = false;
+      part('empty').hidden = true;
+    }
+
+    async function run() {
+      const controller = new AbortController();
+      const signal = controller.signal;
+      current = { controller };
+      startButton.textContent = 'Stop';
+      for (const name of ['download', 'upload', 'ping', 'jitter']) {
+        show(name, '-');
+      }
+      progress(0);
+
+      try {
+        show('status', 'Checking your address...');
+        await measureIp(signal);
+
+        show('status', 'Measuring ping...');
+        const { ping, jitter } = await measurePing(signal, done => progress(done * 0.1));
+
+        show('status', 'Measuring download...');
+        const download = await timedPhase(signal, DOWNLOAD_STREAMS, downloadStream, (speed, done) => {
+          show('download', format(speed));
+          progress(0.1 + Math.min(done, 1) * 0.45);
+        });
+
+        show('status', 'Measuring upload...');
+        const upload = await timedPhase(signal, UPLOAD_STREAMS, uploadStream, (speed, done) => {
+          show('upload', format(speed));
+          progress(0.55 + Math.min(done, 1) * 0.45);
+        });
+
+        progress(1);
+        show('status', 'Saving the result...');
+        await saveResult({ downloadMbps: download, uploadMbps: upload, pingMs: ping, jitterMs: jitter });
+        show('status', 'Done.');
+      } catch (error) {
+        show('status', error.name === 'AbortError' ? 'Stopped.' : `The test failed. ${error.message}`);
+      } finally {
+        current = null;
+        startButton.textContent = 'Start';
+      }
+    }
+
+    startButton.addEventListener('click', () => {
+      if (current) {
+        current.controller.abort();
+      } else {
+        run();
+      }
+    });
+
+    // The server writes UTC; show history times in the browser's time zone.
+    for (const time of root.querySelectorAll('time[datetime]')) {
+      time.textContent = localTime(time.dateTime);
     }
   }
 
-  startButton.addEventListener('click', () => {
-    if (current) {
-      current.controller.abort();
-    } else {
-      run();
-    }
-  });
-
-  // The server writes UTC; show history times in the browser's time zone.
-  for (const time of root.querySelectorAll('time[datetime]')) {
-    time.textContent = localTime(time.dateTime);
+  for (const card of document.querySelectorAll('[data-speedtest]:not([data-st-ready])')) {
+    setup(card);
   }
 })();

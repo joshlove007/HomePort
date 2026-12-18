@@ -3,10 +3,14 @@
 @inject HomePortDb Db
 
 @* The speed test card: the /plugins/speedtest page and internal speed test tabs show it. Static HTML; speedtest.js runs
-   the test against /api/plugins/speedtest and adds the result to the history table. *@
-<link rel="stylesheet" href="@Assets["css/speedtest.css"]" />
-<section class="hp-card hp-internal-page hp-speedtest" aria-labelledby="hp-speedtest-title">
-    <h2 id="hp-speedtest-title">Speed test</h2>
+   the test against /api/plugins/speedtest and adds the result to the history table. A page can hold several cards
+   (one per speed test tab), so the stylesheet and script come only with the first, and ids get a per-page number. *@
+@if (IsFirst)
+{
+    <link rel="stylesheet" href="@Assets["css/speedtest.css"]" />
+}
+<section class="hp-card hp-internal-page hp-speedtest" aria-labelledby="@TitleId">
+    <h2 id="@TitleId">Speed test</h2>
     @switch (_access)
     {
         case SpeedtestAccessResult.Allowed:
@@ -51,7 +55,11 @@
                     </table>
                 </div>
             </div>
-            <script src="@Assets["js/speedtest.js"]"></script>
+            @if (IsFirst)
+            {
+                @* Deferred so it runs after every card on the page exists. *@
+                <script src="@Assets["js/speedtest.js"]" defer></script>
+            }
             break;
         case SpeedtestAccessResult.Disabled:
             <p class="hp-muted">The speed test is turned off. An admin can turn it on under Admin, Plugins.</p>
@@ -73,11 +81,20 @@
     [Parameter]
     public SpeedtestAccessResult? Access { get; set; }
 
+    private static readonly object CountKey = new();
+
     private SpeedtestAccessResult _access;
     private List<SpeedtestHistoryRow> _history = [];
+    private int _number;
+
+    private bool IsFirst => _number == 1;
+
+    private string TitleId => IsFirst ? "hp-speedtest-title" : $"hp-speedtest-title-{_number}";
 
     protected override async Task OnInitializedAsync()
     {
+        _number = (HttpContext.Items[CountKey] as int? ?? 0) + 1;
+        HttpContext.Items[CountKey] = _number;
         _access = Access ?? await SpeedtestAccess.CheckAsync(HttpContext);
         if (_access == SpeedtestAccessResult.Allowed && CurrentUser.From(HttpContext).Id is { } userId)
         {
