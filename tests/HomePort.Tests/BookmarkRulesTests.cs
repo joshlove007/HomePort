@@ -1,0 +1,197 @@
+using HomePort.Data;
+using HomePort.Web.Bookmarks;
+using HomePort.Web.Tabs;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Tests;
+
+/// <summary>The rules behind the Bookmarks plugin: colours, addresses, icons, defaults and settings.</summary>
+public sealed class BookmarkRulesTests
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public void Colours_make_a_gradient_darker_left_and_lighter_right()
+    {
+        var colors = BookmarkColors.From("#123456", "#fff");
+
+        Assert.Equal(new BookmarkColors("#ffffff", "#0d243c", "#123456", "#2a4867", "#597189"), colors);
+        Assert.Equal("linear-gradient(90deg, #0d243c 0%, #123456 70%, #2a4867 100%)", colors.Gradient);
+        Assert.Equal(BookmarkColors.From(BookmarkColors.FallbackBackground, BookmarkColors.FallbackText), BookmarkColors.From("red;x:expression()", null));
+    }
+
+    [Theory]
+    [InlineData("#abc", true)]
+    [InlineData("#A1B2C3", true)]
+    [InlineData(" #a1b2c3 ", true)]
+    [InlineData("#abcd", false)]
+    [InlineData("abc", false)]
+    [InlineData("#ggg", false)]
+    [InlineData("red", false)]
+    [InlineData("", false)]
+    public void Only_hex_colours_are_accepted(string value, bool valid) => Assert.Equal(valid, BookmarkColors.IsHexColor(value));
+
+    [Theory]
+    [InlineData("https://docs.example.test/a?b=c", true)]
+    [InlineData("http://192.168.1.10:8080", true)]
+    [InlineData("javascript:alert(1)", false)]
+    [InlineData("data:text/html,hi", false)]
+    [InlineData("ftp://files.example.test", false)]
+    [InlineData("/relative/path", false)]
+    [InlineData("https://", false)]
+    [InlineData("https://exa mple.test", false)]
+    [InlineData("", false)]
+    public void Only_http_and_https_addresses_are_links(string url, bool valid) => Assert.Equal(valid, BookmarkRules.IsWebUrl(url));
+
+    [Theory]
+    [InlineData("https://cdn.example.test/icon.png", true)]
+    [InlineData("dashboard-icons::plex", true)]
+    [InlineData("images/tabs/0123abcd.png", true)]
+    [InlineData("fontawesome::book", true)]
+    [InlineData("plex", true)]
+    [InlineData("javascript:alert(1)", false)]
+    [InlineData("<img src=x onerror=alert(1)>", false)]
+    [InlineData("images/tabs/../../keys.png", false)]
+    [InlineData("", false)]
+    public void Icon_references_must_be_something_the_portal_can_show(string reference, bool valid) =>
+        Assert.Equal(valid, BookmarkRules.IsIconReference(reference));
+
+    [Fact]
+    public void The_page_lists_categories_in_order_without_empty_ones_or_orphans()
+    {
+        BookmarkCategory[] categories =
+        [
+            new() { Id = 1, CategoryId = 1, Name = "Work", Order = 2 },
+            new() { Id = 2, CategoryId = 2, Name = "Home", Order = 1 },
+            new() { Id = 3, CategoryId = 3, Name = "Empty", Order = 3 },
+        ];
+        Bookmark[] visible =
+        [
+            new() { Id = 1, Name = "Docs", Url = "https://docs.test", CategoryId = 1 },
+            new() { Id = 2, Name = "Router", Url = "javascript:alert(1)", CategoryId = 2 },
+            new() { Id = 3, Name = "Lost", Url = "https://lost.test", CategoryId = 9 },
+        ];
+
+        var sections = BookmarkPage.Arrange(categories, visible);
+
+        Assert.Equal(["Home", "Work"], sections.Select(s => s.Name));
+        Assert.Null(Assert.Single(sections[0].Bookmarks).Url);
+        Assert.Equal("https://docs.test", Assert.Single(sections[1].Bookmarks).Url);
+    }
+
+    [Fact]
+    public async Task Saving_the_settings_keeps_the_rest_of_the_section()
+    {
+        using var factory = new HomePortFactory();
+        await factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            await settings.SaveAsync(BookmarksSettings.Section, new { pluginEnabled = false, refreshMs = 120_000, header = "Old" }, Cancel);
+
+            Assert.NotNull(await BookmarkRules.SaveSettingsAsync(settings, true, new string('x', BookmarkRules.HeaderLimit + 1), true, Cancel));
+            Assert.Null(await BookmarkRules.SaveSettingsAsync(settings, true, "  ", false, Cancel));
+
+            var saved = await settings.GetAsync<BookmarksSettings>(BookmarksSettings.Section, Cancel);
+            Assert.True(saved.PluginEnabled);
+            Assert.Null(saved.Header);
+            Assert.Equal(BookmarksSettings.DefaultHeader, saved.Title);
+            Assert.False(saved.ShowTitle);
+            var raw = await settings.GetAsync<Dictionary<string, System.Text.Json.Nodes.JsonNode?>>(BookmarksSettings.Section, Cancel);
+            Assert.Equal(120_000, raw["refreshMs"]!.GetValue<int>());
+        });
+    }
+
+    [Fact]
+    public async Task Unreadable_settings_count_as_off_and_are_never_overwritten()
+    {
+        const string Broken = "[\"not\", \"an object\"]";
+        using var factory = new HomePortFactory();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = BookmarksSettings.Section, Json = Broken, Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+            var settings = new SettingsStore(db, TimeProvider.System);
+
+            Assert.False((await BookmarksSettings.ReadAsync(settings, Cancel)).PluginEnabled);
+            Assert.NotNull(await BookmarkRules.SaveSettingsAsync(settings, true, null, true, Cancel));
+        });
+
+        Assert.Equal(Broken, await factory.QueryAsync(db => db.Settings.Where(s => s.Name == BookmarksSettings.Section).Select(s => s.Json).SingleAsync(Cancel)));
+        using var guest = factory.AnonymousClient();
+        var page = await CompatCalls.GetAsync(guest, "/api/v2/plugins/bookmark/page");
+        page.AssertSuccess(null);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, page.Data.ValueKind);
+    }
+
+    [Fact]
+    public async Task Moving_a_bookmark_changes_its_category_and_numbers_the_category()
+    {
+        using var factory = new HomePortFactory();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Bookmarks.AddRange(
+                new Bookmark { Id = 1, Name = "One", Url = "https://1.test", CategoryId = 1, Order = 5 },
+                new Bookmark { Id = 2, Name = "Two", Url = "https://2.test", CategoryId = 2, Order = 1 },
+                new Bookmark { Id = 3, Name = "Three", Url = "https://3.test", CategoryId = 2, Order = 2 });
+            await db.SaveChangesAsync(Cancel);
+
+            Assert.Null(await BookmarkRules.MoveAsync(db, 1, 2, [2, 1, 3], Cancel));
+            Assert.NotNull(await BookmarkRules.MoveAsync(db, 42, 2, [42], Cancel));
+        });
+
+        var rows = await factory.QueryAsync(db => db.Bookmarks.OrderBy(b => b.Id).ToListAsync(Cancel));
+        Assert.Equal([(2, 2), (2, 1), (2, 3)], rows.Select(b => (b.CategoryId, b.Order)));
+    }
+
+    [Fact]
+    public async Task The_bookmarks_tab_is_created_once()
+    {
+        using var factory = new HomePortFactory();
+        await factory.UpdateAsync(async db =>
+        {
+            var (first, created, error) = await BookmarkRules.EnsureTabAsync(db, Cancel);
+            Assert.True(created);
+            Assert.Null(error);
+            var tab = Assert.Single(first);
+            Assert.Equal((TabType.Internal, "/bookmarks", true, "Bookmarks"), (tab.Type, tab.Url, tab.Enabled, tab.Name));
+            Assert.Equal(TabKind.Bookmarks, PortalMenu.KindOf(tab.Type, tab.Url));
+
+            var (again, createdAgain, _) = await BookmarkRules.EnsureTabAsync(db, Cancel);
+            Assert.False(createdAgain);
+            Assert.Equal(tab.Id, Assert.Single(again).Id);
+        });
+    }
+
+    [Fact]
+    public async Task A_tab_called_bookmarks_that_shows_something_else_is_not_replaced()
+    {
+        using var factory = new HomePortFactory();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "bookmarks", Url = "https://links.example.test", Type = TabType.Iframe, Enabled = true });
+            await db.SaveChangesAsync(Cancel);
+
+            var (tabs, created, error) = await BookmarkRules.EnsureTabAsync(db, Cancel);
+
+            Assert.Empty(tabs);
+            Assert.False(created);
+            Assert.Equal(409, error?.Status);
+        });
+    }
+
+    [Fact]
+    public async Task New_bookmarks_get_the_default_group_and_category_and_go_last()
+    {
+        using var factory = new HomePortFactory();
+        await factory.UpdateAsync(async db =>
+        {
+            db.BookmarkCategories.Add(new BookmarkCategory { CategoryId = 7, Name = "Links", IsDefault = true });
+            db.Bookmarks.Add(new Bookmark { Name = "First", Url = "https://first.test", Order = 12 });
+            await db.SaveChangesAsync(Cancel);
+
+            var bookmark = await BookmarkRules.NewAsync(db, Cancel);
+
+            Assert.Equal((GroupLevels.User, 7, false, 13), (bookmark.GroupId, bookmark.CategoryId, bookmark.Enabled, bookmark.Order));
+        });
+    }
+}
