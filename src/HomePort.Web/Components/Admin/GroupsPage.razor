@@ -1,0 +1,163 @@
+@page "/admin/groups"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Groups", Icon = Icons.Material.Filled.Groups, Group = "People", Order = 40)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.Icons
+@using HomePort.Web.Users
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Groups · Admin · HomePort</PageTitle>
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+    <MudText Typo="Typo.h5" HtmlTag="h1">Groups</MudText>
+    <MudSpacer />
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add group</MudButton>
+</MudStack>
+<MudText Class="mud-text-secondary mb-4">
+    A lower level is more privileged. The built-in groups can be renamed but not deleted; custom groups sit between User and Guest.
+</MudText>
+
+<MudTable T="Group" Items="_groups" Loading="_groups is null" Hover="true" Outlined="true" Elevation="0" Dense="true">
+    <HeaderContent>
+        <MudTh>Level</MudTh>
+        <MudTh>Name</MudTh>
+        <MudTh>Users</MudTh>
+        <MudTh></MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="Level">@context.Id</MudTd>
+        <MudTd DataLabel="Name">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                @if (IconFiles.PreviewUrl(context.Image) is { } preview)
+                {
+                    <MudImage Src="@preview" Alt="" ObjectFit="ObjectFit.Contain" Width="24" Height="24" />
+                }
+                <span>@context.Name</span>
+                @if (context.IsDefault)
+                {
+                    <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">Default</MudChip>
+                }
+                @if (GroupRules.IsBuiltIn(context.Id))
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">Built-in</MudChip>
+                }
+            </MudStack>
+        </MudTd>
+        <MudTd DataLabel="Users">@_userCounts.GetValueOrDefault(context.Id)</MudTd>
+        <MudTd Style="text-align: right; white-space: nowrap">
+            @if (!context.IsDefault && GroupRules.CanBeDefault(context.Id))
+            {
+                <MudTooltip Text="Make default for new users">
+                    <MudIconButton Icon="@Icons.Material.Outlined.StarOutline" aria-label="@($"Make {context.Name} the default")" OnClick="() => MakeDefaultAsync(context)" />
+                </MudTooltip>
+            }
+            <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Name}")" OnClick="() => EditAsync(context)" />
+            <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Name}")"
+                           Disabled="GroupRules.IsBuiltIn(context.Id) || context.IsDefault" OnClick="() => DeleteAsync(context)" />
+        </MudTd>
+    </RowTemplate>
+</MudTable>
+
+@code {
+    private List<Group>? _groups;
+    private Dictionary<int, int> _userCounts = [];
+
+    private protected override async Task LoadAsync() =>
+        (_groups, _userCounts) = await ReadAsync(async db => (
+            await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
+            await db.Users.GroupBy(u => u.GroupId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count)));
+
+    private Task AddAsync() => OpenDialogAsync(null);
+
+    private Task EditAsync(Group group) => OpenDialogAsync(group);
+
+    private async Task OpenDialogAsync(Group? group)
+    {
+        var parameters = new DialogParameters<NameIconDialog>
+        {
+            { d => d.Name, group?.Name ?? string.Empty },
+            { d => d.Image, group?.Image },
+            { d => d.IsDefault, group?.IsDefault ?? false },
+            { d => d.IsNew, group is null },
+            { d => d.CanBeDefault, group is null || GroupRules.CanBeDefault(group.Id) },
+            { d => d.LockDefault, group?.IsDefault ?? false },
+            { d => d.DefaultLabel, "Default for new users" },
+            { d => d.Save, async (name, image, isDefault) => await SaveAsync(group?.Id, name, image, isDefault) is null },
+        };
+        await Dialogs.ShowAsync<NameIconDialog>(group is null ? "Add group" : $"Edit group (level {group.Id})", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+    }
+
+    private Task<AdminError?> SaveAsync(int? id, string name, string? image, bool isDefault) => ChangeAsync(async (db, caller) =>
+    {
+        Group? group;
+        if (id is { } level)
+        {
+            group = await db.Groups.FindAsync(level);
+            if (group is null)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "No category info found");
+            }
+        }
+        else if (await GroupRules.NextIdAsync(db, CancellationToken.None) is { } next)
+        {
+            group = new Group { Id = next, Name = name };
+            db.Groups.Add(group);
+        }
+        else
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "No group levels are left");
+        }
+
+        if (await GroupRules.CheckNameAsync(db, name, id, CancellationToken.None) is { } error)
+        {
+            return error;
+        }
+
+        group.Name = name;
+        group.Image = image;
+        if (isDefault && !group.IsDefault)
+        {
+            if (GroupRules.CheckDefault(group) is { } notAllowed)
+            {
+                return notAllowed;
+            }
+
+            await GroupRules.MakeDefaultAsync(db, group, CancellationToken.None);
+        }
+
+        AdminAudit.Add(db, caller, Time, id is null ? "group.create" : "group.update", AdminAudit.Describe("Group", group.Id, group.Name));
+        await db.SaveChangesAsync();
+        return null;
+    }, id is null ? $"Added {name}" : $"Saved {name}");
+
+    private Task MakeDefaultAsync(Group group) => SaveAsync(group.Id, group.Name, group.Image, isDefault: true);
+
+    private async Task DeleteAsync(Group group)
+    {
+        if (!await ConfirmAsync("Delete group", $"Delete {group.Name}? Tabs that use level {group.Id} keep it."))
+        {
+            return;
+        }
+
+        await ChangeAsync(async (db, caller) =>
+        {
+            var existing = await db.Groups.FindAsync(group.Id);
+            if (existing is null)
+            {
+                return null;
+            }
+
+            if (await GroupRules.CheckDeleteAsync(db, existing, CancellationToken.None) is { } error)
+            {
+                return error;
+            }
+
+            db.Groups.Remove(existing);
+            AdminAudit.Add(db, caller, Time, "group.delete", AdminAudit.Describe("Group", existing.Id, existing.Name));
+            await db.SaveChangesAsync();
+            return null;
+        }, $"Deleted {group.Name}");
+    }
+}

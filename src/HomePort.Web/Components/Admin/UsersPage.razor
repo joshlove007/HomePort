@@ -1,0 +1,312 @@
+@page "/admin/users"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Users", Icon = Icons.Material.Filled.People, Group = "People", Order = 30)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.Users
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Users · Admin · HomePort</PageTitle>
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
+    <MudText Typo="Typo.h5" HtmlTag="h1">Users</MudText>
+    <MudSpacer />
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd" OnClick="AddAsync">Add user</MudButton>
+</MudStack>
+
+<MudTable T="User" Items="_users" Filter="Matches" Loading="_users is null" Hover="true" Outlined="true" Elevation="0" Dense="true">
+    <ToolBarContent>
+        <MudTextField T="string" @bind-Value="_search" Placeholder="Search by name or email" Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search" Immediate="true" Clearable="true" Class="mt-0" />
+    </ToolBarContent>
+    <HeaderContent>
+        <MudTh>User</MudTh>
+        <MudTh>Group</MudTh>
+        <MudTh>Sign-in</MudTh>
+        <MudTh>Last sign-in</MudTh>
+        <MudTh></MudTh>
+    </HeaderContent>
+    <RowTemplate>
+        <MudTd DataLabel="User">
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                <MudAvatar Size="Size.Small">
+                    @if (context.Image is { } image && (image.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || image.StartsWith('/')))
+                    {
+                        <MudImage Src="@image" Alt="" />
+                    }
+                    else
+                    {
+                        @context.Username[..1].ToUpperInvariant()
+                    }
+                </MudAvatar>
+                <div>
+                    <MudText Typo="Typo.subtitle2">
+                        @context.Username
+                        @if (context.Id == Caller.Id)
+                        {
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="ml-1">You</MudChip>
+                        }
+                        @if (context.Locked)
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined" Class="ml-1">Locked</MudChip>
+                        }
+                        @if (context.Disabled)
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined" Class="ml-1">Disabled</MudChip>
+                        }
+                    </MudText>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary">@context.Email</MudText>
+                </div>
+            </MudStack>
+        </MudTd>
+        <MudTd DataLabel="Group">@GroupName(context.GroupId)</MudTd>
+        <MudTd DataLabel="Sign-in">@context.AuthSource</MudTd>
+        <MudTd DataLabel="Last sign-in">@(context.LastLogin?.ToString("yyyy-MM-dd HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture) ?? "Never")</MudTd>
+        <MudTd Style="text-align: right; white-space: nowrap">
+            @{ var manageable = CanManage(context); }
+            <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Username}")" Disabled="!manageable" OnClick="() => EditAsync(context)" />
+            @if (context.AuthSource == UserRules.LocalSource)
+            {
+                <MudTooltip Text="Reset password">
+                    <MudIconButton Icon="@Icons.Material.Filled.Password" aria-label="@($"Reset the password of {context.Username}")" Disabled="!manageable" OnClick="() => ResetPasswordAsync(context)" />
+                </MudTooltip>
+            }
+            <MudTooltip Text="Sign out everywhere">
+                <MudIconButton Icon="@Icons.Material.Filled.Logout" aria-label="@($"Sign {context.Username} out everywhere")" Disabled="!manageable" OnClick="() => SignOutEverywhereAsync(context)" />
+            </MudTooltip>
+            <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Username}")"
+                           Disabled="!manageable || context.Id == Caller.Id" OnClick="() => DeleteAsync(context)" />
+        </MudTd>
+    </RowTemplate>
+    <NoRecordsContent>
+        <MudText>No users match.</MudText>
+    </NoRecordsContent>
+</MudTable>
+
+@code {
+    private List<User>? _users;
+    private List<Group> _groups = [];
+    private string? _search;
+
+    private protected override async Task LoadAsync() =>
+        (_users, _groups) = await ReadAsync(async db => (
+            await db.Users.AsNoTracking().OrderBy(u => u.Username).ToListAsync(),
+            await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
+
+    private bool Matches(User user) =>
+        string.IsNullOrWhiteSpace(_search) ||
+        user.Username.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) ||
+        user.Email?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true;
+
+    private string GroupName(int groupId) => _groups.FirstOrDefault(g => g.Id == groupId)?.Name ?? $"Group {groupId}";
+
+    private bool CanManage(User user) => UserRules.CheckCanManage(Caller, user) is null;
+
+    private async Task AddAsync()
+    {
+        var defaultGroup = _groups.FirstOrDefault(g => g.IsDefault)?.Id ?? GroupLevels.User;
+        await OpenDialogAsync(null, new UserDialog.UserForm { GroupId = defaultGroup });
+    }
+
+    private Task EditAsync(User user) =>
+        OpenDialogAsync(user, new UserDialog.UserForm { Username = user.Username, Email = user.Email, GroupId = user.GroupId, Locked = user.Locked, Disabled = user.Disabled });
+
+    private async Task OpenDialogAsync(User? user, UserDialog.UserForm form)
+    {
+        var parameters = new DialogParameters<UserDialog>
+        {
+            { d => d.Form, form },
+            { d => d.IsNew, user is null },
+            { d => d.IsSelf, user is not null && user.Id == Caller.Id },
+            { d => d.CallerIsAdmin, Caller.GroupId == GroupLevels.Admin },
+            { d => d.Groups, _groups },
+            { d => d.Save, async edited => await (user is null ? CreateAsync(edited) : UpdateAsync(user.Id, edited)) is null },
+        };
+        await Dialogs.ShowAsync<UserDialog>(user is null ? "Add user" : $"Edit {user.Username}", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+    }
+
+    private Task<AdminError?> CreateAsync(UserDialog.UserForm form) => ChangeAsync(async (db, caller) =>
+    {
+        if (form.Password.Length is > 0 and < PasswordDialog.MinimumLength)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, $"Use a password of at least {PasswordDialog.MinimumLength} characters");
+        }
+
+        var (user, error) = await UserRules.CreateAsync(db, form.Username, form.Password, form.Email, emailRequired: false, Time, CancellationToken.None);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        if (await UserRules.CheckGroupChangeAsync(db, caller, user!, form.GroupId, CancellationToken.None) is { } groupError)
+        {
+            return groupError;
+        }
+
+        user!.GroupId = form.GroupId;
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+        AdminAudit.Add(db, caller, Time, "user.create", AdminAudit.Describe("User", user.Id, user.Username));
+        await db.SaveChangesAsync();
+        return null;
+    }, $"Added {form.Username.Trim()}");
+
+    private Task<AdminError?> UpdateAsync(int id, UserDialog.UserForm form) => ChangeAsync(async (db, caller) =>
+    {
+        var user = await db.Users.FindAsync(id);
+        if (user is null)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "User was not found");
+        }
+
+        if (UserRules.CheckCanManage(caller, user) is { } notAdmin)
+        {
+            return notAdmin;
+        }
+
+        var changed = new List<string>();
+        var email = string.IsNullOrWhiteSpace(form.Email) ? null : form.Email.Trim();
+        if (!string.Equals(email, user.Email, StringComparison.Ordinal))
+        {
+            if (email is not null && await UserRules.CheckEmailAsync(db, email, user.Id, CancellationToken.None) is { } emailError)
+            {
+                return emailError;
+            }
+
+            user.Email = email;
+            changed.Add("email");
+        }
+
+        if (form.GroupId != user.GroupId)
+        {
+            if (await UserRules.CheckGroupChangeAsync(db, caller, user, form.GroupId, CancellationToken.None) is { } groupError)
+            {
+                return groupError;
+            }
+
+            user.GroupId = form.GroupId;
+            changed.Add("group");
+        }
+
+        if ((form.Locked && !user.Locked) || (form.Disabled && !user.Disabled))
+        {
+            if (await UserRules.CheckDisableAsync(db, caller, user, CancellationToken.None) is { } disableError)
+            {
+                return disableError;
+            }
+        }
+
+        if (form.Locked != user.Locked)
+        {
+            user.Locked = form.Locked;
+            changed.Add("locked");
+        }
+
+        if (form.Disabled != user.Disabled)
+        {
+            user.Disabled = form.Disabled;
+            changed.Add("disabled");
+        }
+
+        AdminAudit.Add(db, caller, Time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
+        await db.SaveChangesAsync();
+        return null;
+    }, "Saved");
+
+    private async Task ResetPasswordAsync(User user)
+    {
+        var parameters = new DialogParameters<PasswordDialog>
+        {
+            { d => d.Username, user.Username },
+            { d => d.Save, async password => await SetPasswordAsync(user.Id, password) is null },
+        };
+        await Dialogs.ShowAsync<PasswordDialog>("Reset password", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+    }
+
+    private Task<AdminError?> SetPasswordAsync(int id, string password) => ChangeAsync(async (db, caller) =>
+    {
+        var user = await db.Users.FindAsync(id);
+        if (user is null)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "User was not found");
+        }
+
+        if (user.AuthSource != UserRules.LocalSource)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, "Only local accounts have a HomePort password");
+        }
+
+        if ((UserRules.CheckCanManage(caller, user) ?? UserRules.CheckPassword(password)) is { } error)
+        {
+            return error;
+        }
+
+        user.PasswordHash = UserRules.HashPassword(user, password);
+        AdminAudit.Add(db, caller, Time, "user.password-reset", AdminAudit.Describe("User", user.Id, user.Username));
+        await db.SaveChangesAsync();
+        if (caller.Id != user.Id)
+        {
+            await UserRules.RevokeSessionsAsync(db, user.Id, CancellationToken.None);
+        }
+
+        return null;
+    }, "Password set");
+
+    private async Task SignOutEverywhereAsync(User user)
+    {
+        var self = user.Id == Caller.Id;
+        if (!await ConfirmAsync("Sign out everywhere", self
+                ? "End all of your sessions, this one included?"
+                : $"End all of {user.Username}'s sessions? They'll have to sign in again.", yes: "Sign out"))
+        {
+            return;
+        }
+
+        await ChangeAsync(async (db, caller) =>
+        {
+            var target = await db.Users.FindAsync(user.Id);
+            if (target is null)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "User was not found");
+            }
+
+            if (UserRules.CheckCanManage(caller, target) is { } error)
+            {
+                return error;
+            }
+
+            var count = await UserRules.RevokeSessionsAsync(db, target.Id, CancellationToken.None);
+            AdminAudit.Add(db, caller, Time, "user.signout-all", $"{AdminAudit.Describe("User", target.Id, target.Username)}: {count} session(s)");
+            await db.SaveChangesAsync();
+            return null;
+        }, $"Signed {user.Username} out everywhere");
+    }
+
+    private async Task DeleteAsync(User user)
+    {
+        if (!await ConfirmAsync("Delete user", $"Delete {user.Username}? Their sessions end and this can't be undone."))
+        {
+            return;
+        }
+
+        await ChangeAsync(async (db, caller) =>
+        {
+            var target = await db.Users.FindAsync(user.Id);
+            if (target is null)
+            {
+                return null;
+            }
+
+            if (await UserRules.CheckDeleteAsync(db, caller, target, CancellationToken.None) is { } error)
+            {
+                return error;
+            }
+
+            await UserRules.DeleteAsync(db, target, CancellationToken.None);
+            AdminAudit.Add(db, caller, Time, "user.delete", AdminAudit.Describe("User", user.Id, user.Username));
+            await db.SaveChangesAsync();
+            return null;
+        }, $"Deleted {user.Username}");
+    }
+}

@@ -1,0 +1,218 @@
+@page "/admin/tabs"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Tabs", Icon = Icons.Material.Filled.Tab, Group = "Portal", Order = 10)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.Icons
+@using HomePort.Web.Tabs
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Tabs · Admin · HomePort</PageTitle>
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+    <MudText Typo="Typo.h5" HtmlTag="h1">Tabs</MudText>
+    <MudSpacer />
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add tab</MudButton>
+</MudStack>
+<MudText Class="mud-text-secondary mb-4">The menu entries people see. Drag a row by its handle to change the order.</MudText>
+
+@if (_tabs is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (_tabs.Count == 0)
+{
+    <MudAlert Severity="Severity.Info">No tabs yet. Add one to fill the menu.</MudAlert>
+}
+else
+{
+    <MudDropContainer T="Tab" @ref="_container" Items="_tabs" ItemsSelector="@((_, _) => true)" ItemDropped="OnDroppedAsync" Class="d-flex flex-column">
+        <ChildContent>
+            <MudDropZone T="Tab" Identifier="tabs" AllowReorder="true" Class="d-flex flex-column gap-2" />
+        </ChildContent>
+        <ItemRenderer>
+            <MudPaper Outlined="true" Class="d-flex align-center gap-3 pa-2" aria-label="@context.Name">
+                <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" />
+                <MudAvatar Rounded="true" Size="Size.Small" Variant="Variant.Outlined">
+                    @if (IconFiles.PreviewUrl(context.Image) is { } preview)
+                    {
+                        <MudImage Src="@preview" Alt="" ObjectFit="ObjectFit.Contain" Width="24" Height="24" />
+                    }
+                    else
+                    {
+                        <MudIcon Icon="@Icons.Material.Outlined.Tab" Size="Size.Small" />
+                    }
+                </MudAvatar>
+                <div class="flex-grow-1" style="min-width: 0">
+                    <MudText Typo="Typo.subtitle2">
+                        @context.Name
+                        @if (context.IsDefault)
+                        {
+                            <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined" Class="ml-2">Default</MudChip>
+                        }
+                    </MudText>
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary" Style="overflow-wrap: anywhere">@(context.Url ?? context.LocalUrl)</MudText>
+                </div>
+                <MudText Typo="Typo.body2" Style="width: 9rem" Class="d-none d-md-block">@CategoryName(context.CategoryId)</MudText>
+                <MudText Typo="Typo.body2" Style="width: 7rem" Class="d-none d-md-block">@TypeName(context.Type)</MudText>
+                <MudText Typo="Typo.body2" Style="width: 10rem" Class="d-none d-lg-block">@GroupRange(context)</MudText>
+                <MudTooltip Text="@(context.Enabled ? "Enabled" : "Disabled")">
+                    <MudSwitch T="bool" Value="context.Enabled" ValueChanged="enabled => SetEnabledAsync(context, enabled)" Color="Color.Primary"
+                               aria-label="@($"Enable {context.Name}")" />
+                </MudTooltip>
+                <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Name}")" OnClick="() => EditAsync(context)" />
+                <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Name}")" OnClick="() => DeleteAsync(context)" />
+            </MudPaper>
+        </ItemRenderer>
+    </MudDropContainer>
+}
+
+@code {
+    private MudDropContainer<Tab>? _container;
+    private List<Tab>? _tabs;
+    private List<Category> _categories = [];
+    private List<Group> _groups = [];
+
+    private protected override async Task LoadAsync()
+    {
+        (_tabs, _categories, _groups) = await ReadAsync(async db => (
+            await db.Tabs.AsNoTracking().OrderBy(t => t.Order).ThenBy(t => t.Id).ToListAsync(),
+            await db.Categories.AsNoTracking().OrderBy(c => c.Order).ToListAsync(),
+            await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
+        _container?.Refresh();
+    }
+
+    private string CategoryName(int categoryId) =>
+        _categories.FirstOrDefault(c => c.CategoryId == categoryId)?.Name ?? CategoryRules.UnsortedName;
+
+    private string GroupName(int groupId) => _groups.FirstOrDefault(g => g.Id == groupId)?.Name ?? $"Group {groupId}";
+
+    private string GroupRange(Tab tab) => tab.GroupIdMax == GroupLevels.Admin ? $"Up to {GroupName(tab.GroupId)}" : $"{GroupName(tab.GroupIdMax)} to {GroupName(tab.GroupId)}";
+
+    internal static string TypeName(TabType type) => type switch
+    {
+        TabType.Internal => "HomePort page",
+        TabType.Iframe => "In the portal",
+        _ => "New window",
+    };
+
+    private async Task AddAsync()
+    {
+        var tab = await ReadAsync(db => TabRules.NewAsync(db, CancellationToken.None));
+        await OpenDialogAsync(tab, isNew: true);
+    }
+
+    private async Task EditAsync(Tab tab)
+    {
+        // A fresh copy, so cancelling the dialog leaves the list as it was.
+        var copy = await ReadAsync(db => db.Tabs.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tab.Id));
+        if (copy is null)
+        {
+            await LoadAsync();
+            return;
+        }
+
+        await OpenDialogAsync(copy, isNew: false);
+    }
+
+    private async Task OpenDialogAsync(Tab tab, bool isNew)
+    {
+        var parameters = new DialogParameters<TabDialog>
+        {
+            { d => d.Tab, tab },
+            { d => d.IsNew, isNew },
+            { d => d.Categories, _categories },
+            { d => d.Groups, _groups },
+            { d => d.Save, async () => await SaveAsync(tab, isNew) is null },
+        };
+        await Dialogs.ShowAsync<TabDialog>(isNew ? "Add tab" : "Edit tab", parameters, new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true });
+    }
+
+    private Task<AdminError?> SaveAsync(Tab tab, bool isNew) => ChangeAsync(async (db, caller) =>
+    {
+        tab.Name = tab.Name.Trim();
+        if (await TabRules.ValidateAsync(db, tab, CancellationToken.None) is { } error)
+        {
+            return error;
+        }
+
+        await TabRules.ClearOtherDefaultsAsync(db, tab, CancellationToken.None);
+        IEnumerable<string>? changed = null;
+        if (isNew)
+        {
+            db.Tabs.Add(tab);
+        }
+        else
+        {
+            var existing = await db.Tabs.FindAsync(tab.Id);
+            if (existing is null)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
+            }
+
+            var entry = db.Entry(existing);
+            entry.CurrentValues.SetValues(tab);
+            changed = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name).ToList();
+        }
+
+        await db.SaveChangesAsync();
+        AdminAudit.Add(db, caller, Time, isNew ? "tab.create" : "tab.update", AdminAudit.Describe("Tab", tab.Id, tab.Name, changed));
+        await db.SaveChangesAsync();
+        return null;
+    }, isNew ? $"Added {tab.Name}" : $"Saved {tab.Name}");
+
+    private Task SetEnabledAsync(Tab tab, bool enabled) => ChangeAsync(async (db, caller) =>
+    {
+        var existing = await db.Tabs.FindAsync(tab.Id);
+        if (existing is null)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "No tab info found");
+        }
+
+        existing.Enabled = enabled;
+        AdminAudit.Add(db, caller, Time, "tab.update", AdminAudit.Describe("Tab", existing.Id, existing.Name, ["Enabled"]));
+        await db.SaveChangesAsync();
+        return null;
+    }, enabled ? $"{tab.Name} is enabled" : $"{tab.Name} is hidden");
+
+    private async Task DeleteAsync(Tab tab)
+    {
+        if (!await ConfirmAsync("Delete tab", $"Delete {tab.Name}? This can't be undone."))
+        {
+            return;
+        }
+
+        await ChangeAsync(async (db, caller) =>
+        {
+            var existing = await db.Tabs.FindAsync(tab.Id);
+            if (existing is not null)
+            {
+                db.Tabs.Remove(existing);
+                AdminAudit.Add(db, caller, Time, "tab.delete", AdminAudit.Describe("Tab", existing.Id, existing.Name));
+                await db.SaveChangesAsync();
+            }
+
+            return null;
+        }, $"Deleted {tab.Name}");
+    }
+
+    private async Task OnDroppedAsync(MudItemDropInfo<Tab> drop)
+    {
+        if (_tabs is null || drop.Item is null)
+        {
+            return;
+        }
+
+        _tabs.Remove(drop.Item);
+        _tabs.Insert(Math.Clamp(drop.IndexInZone, 0, _tabs.Count), drop.Item);
+        var order = _tabs.Select(t => t.Id).ToList();
+        await ChangeAsync(async (db, caller) =>
+        {
+            await TabRules.ReorderAsync(db, order, CancellationToken.None);
+            AdminAudit.Add(db, caller, Time, "tab.reorder", $"{order.Count} tab(s)");
+            await db.SaveChangesAsync();
+            return null;
+        }, "Order saved");
+    }
+}

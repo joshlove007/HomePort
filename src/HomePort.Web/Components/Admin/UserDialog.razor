@@ -1,0 +1,105 @@
+@using HomePort.Web.Users
+
+<MudDialog>
+    <DialogContent>
+        <MudStack Spacing="3">
+            @if (IsNew)
+            {
+                <MudTextField @bind-Value="_form.Username" Label="Username" Required="true" MaxLength="UserRules.UsernameLimit" Variant="Variant.Outlined" AutoFocus="true" />
+            }
+            <MudTextField @bind-Value="_form.Email" Label="Email" InputType="InputType.Email" MaxLength="UserRules.EmailLimit" Variant="Variant.Outlined"
+                          HelperText="New accounts get their Gravatar picture from it" />
+            @if (IsNew)
+            {
+                <MudTextField @bind-Value="_form.Password" Label="Password" InputType="InputType.Password" Required="true" Variant="Variant.Outlined"
+                              HelperText="@($"At least {PasswordDialog.MinimumLength} characters")" />
+            }
+            <MudSelect T="int" @bind-Value="_form.GroupId" Label="Group" Variant="Variant.Outlined" Disabled="IsSelf"
+                       HelperText="@(IsSelf ? "You can't change your own group" : null)">
+                @foreach (var group in Groups.Where(g => CallerIsAdmin || g.Id != GroupLevels.Admin || g.Id == Form.GroupId))
+                {
+                    <MudSelectItem Value="group.Id">@group.Name</MudSelectItem>
+                }
+            </MudSelect>
+            @if (!IsNew)
+            {
+                <MudSwitch T="bool" @bind-Value="_form.Locked" Label="Locked (must unlock with their password)" Color="Color.Warning" Disabled="IsSelf" />
+                <MudSwitch T="bool" @bind-Value="_form.Disabled" Label="Disabled (can't sign in at all)" Color="Color.Error" Disabled="IsSelf" />
+            }
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" Disabled="_saving" OnClick="SaveAsync">@(IsNew ? "Add" : "Save")</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    /// <summary>What the dialog edits. Username and password are only used when adding.</summary>
+    public sealed class UserForm
+    {
+        public string Username { get; set; } = string.Empty;
+
+        public string? Email { get; set; }
+
+        public string Password { get; set; } = string.Empty;
+
+        public int GroupId { get; set; }
+
+        public bool Locked { get; set; }
+
+        public bool Disabled { get; set; }
+    }
+
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public UserForm Form { get; set; } = default!;
+
+    [Parameter]
+    public bool IsNew { get; set; }
+
+    /// <summary>Editing your own account: group, lock and disable are off limits.</summary>
+    [Parameter]
+    public bool IsSelf { get; set; }
+
+    /// <summary>Only admins may pick the Admin group.</summary>
+    [Parameter]
+    public bool CallerIsAdmin { get; set; }
+
+    [Parameter]
+    public IReadOnlyList<Group> Groups { get; set; } = [];
+
+    /// <summary>Stores the form; true when it worked. The dialog stays open otherwise.</summary>
+    [Parameter, EditorRequired]
+    public Func<UserForm, Task<bool>> Save { get; set; } = default!;
+
+    private UserForm _form = new();
+    private bool _saving;
+
+    protected override void OnInitialized() => _form = new UserForm
+    {
+        Username = Form.Username,
+        Email = Form.Email,
+        GroupId = Form.GroupId,
+        Locked = Form.Locked,
+        Disabled = Form.Disabled,
+    };
+
+    private async Task SaveAsync()
+    {
+        _saving = true;
+        try
+        {
+            if (await Save(_form))
+            {
+                Dialog.Close(DialogResult.Ok(true));
+            }
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+}

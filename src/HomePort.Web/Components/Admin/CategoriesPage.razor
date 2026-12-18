@@ -1,0 +1,177 @@
+@page "/admin/categories"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Categories", Icon = Icons.Material.Filled.Folder, Group = "Portal", Order = 20)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.Icons
+@using HomePort.Web.Tabs
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Categories · Admin · HomePort</PageTitle>
+
+<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+    <MudText Typo="Typo.h5" HtmlTag="h1">Categories</MudText>
+    <MudSpacer />
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add category</MudButton>
+</MudStack>
+<MudText Class="mud-text-secondary mb-4">
+    Groups of tabs in the menu. Drag a row by its handle to change the order. Tabs without a category are shown as @CategoryRules.UnsortedName.
+</MudText>
+
+@if (_categories is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else if (_categories.Count == 0)
+{
+    <MudAlert Severity="Severity.Info">No categories yet. Every tab is @CategoryRules.UnsortedName.</MudAlert>
+}
+else
+{
+    <MudDropContainer T="Category" @ref="_container" Items="_categories" ItemsSelector="@((_, _) => true)" ItemDropped="OnDroppedAsync" Class="d-flex flex-column">
+        <ChildContent>
+            <MudDropZone T="Category" Identifier="categories" AllowReorder="true" Class="d-flex flex-column gap-2" />
+        </ChildContent>
+        <ItemRenderer>
+            <MudPaper Outlined="true" Class="d-flex align-center gap-3 pa-2" aria-label="@context.Name">
+                <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" />
+                <MudAvatar Rounded="true" Size="Size.Small" Variant="Variant.Outlined">
+                    @if (IconFiles.PreviewUrl(context.Image) is { } preview)
+                    {
+                        <MudImage Src="@preview" Alt="" ObjectFit="ObjectFit.Contain" Width="24" Height="24" />
+                    }
+                    else
+                    {
+                        <MudIcon Icon="@Icons.Material.Outlined.Folder" Size="Size.Small" />
+                    }
+                </MudAvatar>
+                <MudText Typo="Typo.subtitle2" Class="flex-grow-1">
+                    @context.Name
+                    @if (context.IsDefault)
+                    {
+                        <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined" Class="ml-2">Default</MudChip>
+                    }
+                </MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">@TabCount(context) tab(s)</MudText>
+                @if (!context.IsDefault)
+                {
+                    <MudTooltip Text="Make default for new tabs">
+                        <MudIconButton Icon="@Icons.Material.Outlined.StarOutline" aria-label="@($"Make {context.Name} the default")" OnClick="() => MakeDefaultAsync(context)" />
+                    </MudTooltip>
+                }
+                <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Name}")" OnClick="() => EditAsync(context)" />
+                <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Name}")" OnClick="() => DeleteAsync(context)" />
+            </MudPaper>
+        </ItemRenderer>
+    </MudDropContainer>
+}
+
+@code {
+    private MudDropContainer<Category>? _container;
+    private List<Category>? _categories;
+    private Dictionary<int, int> _tabCounts = [];
+
+    private protected override async Task LoadAsync()
+    {
+        (_categories, _tabCounts) = await ReadAsync(async db => (
+            await db.Categories.AsNoTracking().OrderBy(c => c.Order).ThenBy(c => c.Id).ToListAsync(),
+            await db.Tabs.GroupBy(t => t.CategoryId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count)));
+        _container?.Refresh();
+    }
+
+    private int TabCount(Category category) => _tabCounts.GetValueOrDefault(category.CategoryId);
+
+    private Task AddAsync() => OpenDialogAsync(null);
+
+    private Task EditAsync(Category category) => OpenDialogAsync(category);
+
+    private async Task OpenDialogAsync(Category? category)
+    {
+        var parameters = new DialogParameters<NameIconDialog>
+        {
+            { d => d.Name, category?.Name ?? string.Empty },
+            { d => d.Image, category?.Image },
+            { d => d.IsDefault, category?.IsDefault ?? false },
+            { d => d.IsNew, category is null },
+            { d => d.LockDefault, category?.IsDefault ?? false },
+            { d => d.DefaultLabel, "Default for new tabs" },
+            { d => d.Save, async (name, image, isDefault) => await SaveAsync(category?.Id, name, image, isDefault) is null },
+        };
+        await Dialogs.ShowAsync<NameIconDialog>(category is null ? "Add category" : "Edit category", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+    }
+
+    private Task<AdminError?> SaveAsync(int? id, string name, string? image, bool isDefault) => ChangeAsync(async (db, caller) =>
+    {
+        var category = id is { } rowId ? await db.Categories.FindAsync(rowId) : await CategoryRules.NewAsync(db, CancellationToken.None);
+        if (category is null)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "No category info found");
+        }
+
+        if (await CategoryRules.CheckNameAsync(db, name, category.Id, CancellationToken.None) is { } error)
+        {
+            return error;
+        }
+
+        category.Name = name;
+        category.Image = image;
+        category.IsDefault = isDefault;
+        await CategoryRules.ClearOtherDefaultsAsync(db, category, CancellationToken.None);
+        if (id is null)
+        {
+            db.Categories.Add(category);
+        }
+
+        await db.SaveChangesAsync();
+        AdminAudit.Add(db, caller, Time, id is null ? "category.create" : "category.update", AdminAudit.Describe("Category", category.Id, category.Name));
+        await db.SaveChangesAsync();
+        return null;
+    }, id is null ? $"Added {name}" : $"Saved {name}");
+
+    private Task MakeDefaultAsync(Category category) => SaveAsync(category.Id, category.Name, category.Image, isDefault: true);
+
+    private async Task DeleteAsync(Category category)
+    {
+        var count = TabCount(category);
+        var message = count == 0
+            ? $"Delete {category.Name}?"
+            : $"Delete {category.Name}? Its {count} tab(s) stay and show as {CategoryRules.UnsortedName}.";
+        if (!await ConfirmAsync("Delete category", message))
+        {
+            return;
+        }
+
+        await ChangeAsync(async (db, caller) =>
+        {
+            var existing = await db.Categories.FindAsync(category.Id);
+            if (existing is not null)
+            {
+                db.Categories.Remove(existing);
+                AdminAudit.Add(db, caller, Time, "category.delete", AdminAudit.Describe("Category", existing.Id, existing.Name));
+                await db.SaveChangesAsync();
+            }
+
+            return null;
+        }, $"Deleted {category.Name}");
+    }
+
+    private async Task OnDroppedAsync(MudItemDropInfo<Category> drop)
+    {
+        if (_categories is null || drop.Item is null)
+        {
+            return;
+        }
+
+        _categories.Remove(drop.Item);
+        _categories.Insert(Math.Clamp(drop.IndexInZone, 0, _categories.Count), drop.Item);
+        var order = _categories.Select(c => c.Id).ToList();
+        await ChangeAsync(async (db, caller) =>
+        {
+            await CategoryRules.ReorderAsync(db, order, CancellationToken.None);
+            AdminAudit.Add(db, caller, Time, "category.reorder", $"{order.Count} category(ies)");
+            await db.SaveChangesAsync();
+            return null;
+        }, "Order saved");
+    }
+}
