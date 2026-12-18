@@ -32,8 +32,10 @@ The first run builds the fork image (a minute or two); later runs reuse it and t
 
 ## What a run does
 
-1. **Removes leftovers** from earlier runs that were killed: containers labelled `homeport.parity` whose owner (test process id
-   and start time, so a reused id doesn't count) no longer runs. Nothing else is touched.
+1. **Removes leftovers** from earlier runs on this host that were killed: containers labelled `homeport.parity` whose
+   owner label names this machine and boot, and a test process (id and start time, so a reused id doesn't count) that
+   no longer runs. Containers started from other hosts or users of the same Docker engine are never touched, and neither
+   is anything else. Leftovers from before a reboot need the manual command in step 6.
 2. **Starts two Organizr containers**, published on `127.0.0.1` only, on a port Docker picks (the harness refuses 8091,
    Josh's dev container, and never talks to the NAS):
    - **Fork**: Josh's fork at the commit the spec pins, `2853c1385ac6cc0532756faa0af5b47e34636866`. The fork has no
@@ -48,8 +50,9 @@ The first run builds the fork image (a minute or two); later runs reuse it and t
    holds (built-in groups, "Unsorted", the Settings and Homepage tabs), then adds everything else through the API with
    the API key: a custom group, a category, the users and the tabs.
 4. **Starts HomePort in memory** (`WebApplicationFactory`, production settings, its own data folder under the test
-   output) and writes the same data into its database. Requests reach it from `127.0.0.1`, like a reverse proxy on the
-   same host.
+   output) and writes the same data into its database the way the importer stores an install ([import.md](import.md)):
+   the `compat` settings section's `uuid`, the `compat.organizrHash` and `compat.apiKey` secrets, then groups,
+   categories, users and tabs. Requests reach it from `127.0.0.1`, like a reverse proxy on the same host.
 5. **Runs the cases one at a time.** Organizr rewrites `config.php` on every settings save, so parallel cases would
    read it half-written.
 6. **Removes the containers** when the run ends, also when start-up or a case fails. A process-exit hook covers
@@ -80,21 +83,24 @@ Groups 0-4 and 999 plus `Family` (5). Categories `Unsorted` (0) and `Streaming` 
   are in the spec, so they are compared by default.
 - **JSON shape**: the same property names with the same kind of value, recursively. Values aren't compared (ids,
   times, tokens differ) except the paths a case lists in `SameValues`. JSON `null` matches anything. Arrays compare
-  their first elements. Values of the same JSON kind always match (two strings, whatever they hold); across kinds,
+  their first elements when both have one; an array empty on only one side is a difference. Values of the same JSON kind always match (two strings, whatever they hold); across kinds,
   numbers, numeric strings and booleans are compatible, because Organizr returns 0/1 columns as stored
   ([spec/api/tabs.md](spec/api/tabs.md), "Value encoding notes").
-- **Secrets**: HomePort's body must never hold a password, plex_token or similar field, a bcrypt or ASP.NET Core
+- **Secrets**: HomePort's body must never hold a `password`, `plex_token` or similar field, a bcrypt or ASP.NET Core
   Identity hash, or a `google::` 2FA secret, anywhere. This is checked on every comparison; no divergence relaxes it
   (`§9.2` only lets the *baseline* have those fields).
 - **Headers** a case lists in `SameHeaders` (for example `X-Organizr-User`), by value.
 - **Cookies**: names, and for each name the distinct variants: set or deleted, domain (the request's own host counts as
-  "request host"), path, `HttpOnly`, `Secure`, `SameSite`, and lifetime to within five minutes. Organizr sends each
+  "request host"), path, `HttpOnly`, `Secure`, `SameSite` (where a divergence allows a stricter cookie, only `Lax` or
+  `Strict` count as stricter than none, never `None`), and lifetime to within five minutes. Organizr sends each
   cookie twice (parent domain and host); when both are the same only one variant counts.
 
 When HomePort answers a route with its catch-all 404 ("Endpoint Not Found or Defined") and the baseline doesn't, the
 case is **skipped** with "HomePort doesn't answer ... yet". So each case starts running by itself the day its feature
 lands; nobody has to remove a `Skip`. Sign-in works the same way: a case that signs in skips until HomePort answers
-`POST /api/v2/login` and issues the `organizr_token_<uuid>` cookie.
+`POST /api/v2/login` and issues an `organizr_token_...` cookie; one under any name but `organizr_token_<install uuid>`
+fails. A case sent with the API key skips while HomePort answers it 401 both with and without the key (the key makes
+no difference, so HomePort doesn't handle it yet).
 
 ### Documented divergences
 

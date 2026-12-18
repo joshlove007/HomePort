@@ -23,14 +23,20 @@ public sealed class HomePortInstance(string dataPath) : WebApplicationFactory<Pr
         CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
 
     /// <summary>
-    /// Writes the fake install straight into the database: HomePort has no API for it yet. When the importer lands,
-    /// the install's <c>uuid</c>, <c>organizrHash</c> and API key belong here too (see docs/parity.md).
+    /// Writes the fake install straight into the database, the way the importer stores an Organizr install
+    /// (docs/import.md): the <c>compat</c> settings section's <c>uuid</c> (the session cookie's name) and the
+    /// <c>compat.organizrHash</c> and <c>compat.apiKey</c> secrets, then groups, categories, users and tabs.
     /// </summary>
     public async Task SeedAsync(FakeInstall install, CancellationToken cancellationToken)
     {
         await using var scope = Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var now = DateTime.UtcNow;
+
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync("compat", new { uuid = install.Uuid }, cancellationToken);
+        var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
+        await secrets.SetAsync("compat.organizrHash", install.OrganizrHash, cancellationToken);
+        await secrets.SetAsync("compat.apiKey", install.ApiKey, cancellationToken);
 
         db.Groups.AddRange(install.CustomGroups.Select(g => new Group { Id = g.GroupId, Name = g.Name, Image = g.Image }));
         db.Categories.AddRange(

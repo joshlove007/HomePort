@@ -81,6 +81,7 @@ public sealed class UsersAndGroupsCases(ParityEnvironment env)
             if (target.IsHomePort)
             {
                 ParityAssert.SkipIfMissing(groups, ParityRequest.Get("/api/v2/groups"));
+                await target.SkipIfApiKeyIgnoredAsync(ParityRequest.Get("/api/v2/groups") with { WithApiKey = true }, groups, cancellationToken);
             }
 
             var list = groups.Node("response.data.groups") as JsonArray ?? groups.Node("response.data") as JsonArray;

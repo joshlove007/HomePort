@@ -89,15 +89,44 @@ public sealed class ParityComparerTests
     }
 
     [Fact]
-    public void Owner_label_needs_the_same_process_id_and_start_time()
+    public void Owner_label_round_trips_and_matches_only_this_host_and_a_live_owner()
     {
-        var owner = Docker.CurrentOwner;
-        var pid = owner.Split(':')[0];
+        var current = ContainerOwner.Current;
 
-        Assert.True(Docker.IsOwnerAlive(owner));
-        Assert.False(Docker.IsOwnerAlive($"{pid}:1"));
-        Assert.False(Docker.IsOwnerAlive($"{int.MaxValue}:1"));
-        Assert.True(Docker.IsOwnerAlive("not-a-label"));
+        var parsed = ContainerOwner.Parse(current.ToString());
+
+        Assert.NotNull(parsed);
+        Assert.Equal(current, parsed);
+        Assert.True(parsed.IsThisHost);
+        Assert.True(parsed.IsRunning);
+        Assert.False((current with { Host = current.Host + "-elsewhere" }).IsThisHost);
+        Assert.False((current with { BootTime = current.BootTime - 3600 }).IsThisHost);
+        Assert.False((current with { StartTime = 1 }).IsRunning);
+        Assert.False((current with { ProcessId = int.MaxValue }).IsRunning);
+        Assert.Null(ContainerOwner.Parse("12345:1797571741"));
+        Assert.Null(ContainerOwner.Parse("|1|2|3"));
+    }
+
+    [Fact]
+    public void Samesite_none_is_never_stricter_than_no_samesite()
+    {
+        var baseline = Snapshot(200, null, "organizr_token_u=a; path=/");
+        var rules = new ParityRules { Divergences = [KnownDivergences.HardenedSessionCookie] };
+
+        Assert.NotEmpty(ParityComparer.Compare(baseline, Snapshot(200, null, "organizr_token_u=a; path=/; samesite=none"), rules));
+        Assert.Empty(ParityComparer.Compare(baseline, Snapshot(200, null, "organizr_token_u=a; path=/; samesite=lax"), rules));
+        Assert.Empty(ParityComparer.Compare(baseline, Snapshot(200, null, "organizr_token_u=a; path=/; samesite=strict"), rules));
+    }
+
+    [Fact]
+    public void Array_empty_on_one_side_only_is_reported()
+    {
+        var withTabs = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"tabs":[{"name":"Welcome"}],"warnings":[]}}}""");
+        var withoutTabs = Snapshot(200, """{"response":{"result":"success","message":null,"data":{"tabs":[],"warnings":[]}}}""");
+
+        Assert.Equal(["$.response.data.tabs: empty in HomePort"], ParityComparer.Compare(withTabs, withoutTabs, ParityRules.Default));
+        Assert.Equal(["$.response.data.tabs: empty in baseline"], ParityComparer.Compare(withoutTabs, withTabs, ParityRules.Default));
+        Assert.Empty(ParityComparer.Compare(withoutTabs, withoutTabs, ParityRules.Default));
     }
 
     [Fact]

@@ -5,14 +5,15 @@ using System.Globalization;
 namespace HomePort.Parity;
 
 /// <summary>
-/// Runs the docker CLI. Every container the harness starts carries <see cref="Label"/> and its owner (the test process's id and start time),
-/// and is removed when the run ends: by its owner's dispose, by a process-exit hook, or by the next run if this process
-/// was killed.
+/// Runs the docker CLI. Every container the harness starts carries <see cref="Label"/> and its <see cref="ContainerOwner"/>,
+/// and is removed when the run ends: by its owner's dispose, by a process-exit hook, or by the next run on the same host
+/// if this process was killed.
 /// </summary>
 public static class Docker
 {
     public const string Label = "homeport.parity";
-    /// <summary><c>&lt;pid&gt;:&lt;start time in unix seconds&gt;</c>, so a reused process id doesn't keep a container alive.</summary>
+
+    /// <summary>The <see cref="ContainerOwner"/> that started the container.</summary>
     public const string OwnerLabel = "homeport.parity.owner";
 
     private static readonly ConcurrentDictionary<string, byte> Running = new();
@@ -60,7 +61,7 @@ public static class Docker
     {
         Running[name] = 0;
         await RunAsync(
-            ["run", "-d", "--name", name, "--label", Label, "--label", $"{OwnerLabel}={CurrentOwner}", .. options, image],
+            ["run", "-d", "--name", name, "--label", Label, "--label", $"{OwnerLabel}={ContainerOwner.Current}", .. options, image],
             cancellationToken);
     }
 
@@ -80,7 +81,7 @@ public static class Docker
         Running.TryRemove(name, out _);
     }
 
-    /// <summary>Removes parity containers left behind by test processes that no longer exist (killed runs).</summary>
+    /// <summary>Removes parity containers this host's killed runs left behind. Containers of other hosts are never touched.</summary>
     public static async Task RemoveOrphansAsync(CancellationToken cancellationToken)
     {
         var listing = await RunAsync(
@@ -89,51 +90,12 @@ public static class Docker
         foreach (var line in listing.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
             var parts = line.Split(' ', 2);
-            if (parts.Length == 2 && !IsOwnerAlive(parts[1]))
+            if (parts.Length == 2 && ContainerOwner.Parse(parts[1]) is { IsThisHost: true, IsRunning: false })
             {
                 await RemoveContainerAsync(parts[0]);
             }
         }
     }
-
-    internal static string CurrentOwner
-    {
-        get
-        {
-            using var self = Process.GetCurrentProcess();
-            return OwnerOf(self);
-        }
-    }
-
-    /// <summary>
-    /// Whether the process named by an owner label still runs: same id and same start time. A label that can't be read,
-    /// or a process whose start time can't be read, counts as alive so the sweep never removes something it isn't sure of.
-    /// </summary>
-    internal static bool IsOwnerAlive(string owner)
-    {
-        var parts = owner.Split(':');
-        if (parts.Length != 2 || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var pid))
-        {
-            return true;
-        }
-
-        try
-        {
-            using var process = Process.GetProcessById(pid);
-            return !process.HasExited && OwnerOf(process) == owner;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            return true;
-        }
-    }
-
-    private static string OwnerOf(Process process) =>
-        $"{process.Id.ToString(CultureInfo.InvariantCulture)}:{new DateTimeOffset(process.StartTime.ToUniversalTime()).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)}";
 
     private static void RemoveNow(string name)
     {

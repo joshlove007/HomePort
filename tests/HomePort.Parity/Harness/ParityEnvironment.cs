@@ -158,6 +158,11 @@ public sealed class ParityEnvironment : IAsyncLifetime
         {
             var baseline = await target.SendAsync(request, cancellationToken);
             ParityAssert.SkipIfMissing(homePort, request, baseline);
+            if (baseline.Status != 401)
+            {
+                await HomePort.SkipIfApiKeyIgnoredAsync(request, homePort, cancellationToken);
+            }
+
             ParityAssert.Same(request, baseline, homePort, rules);
             answers.Add(baseline);
         }

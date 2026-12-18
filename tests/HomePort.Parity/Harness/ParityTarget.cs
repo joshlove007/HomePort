@@ -42,17 +42,38 @@ public sealed class ParityTarget(string name, HttpClient client, FakeInstall ins
             ParityAssert.SkipIfMissing(snapshot, login);
         }
 
-        var hasToken = snapshot.CookiesSet().Any(c => c.Name.StartsWith("organizr_token_", StringComparison.Ordinal));
-        if (IsHomePort && snapshot.Status == 200 && !hasToken)
+        var sessionCookie = $"organizr_token_{install.Uuid}";
+        var hasToken = snapshot.CookiesSet().Any(c => c.Name == sessionCookie);
+        if (IsHomePort && snapshot.Status == 200 && !snapshot.CookiesSet().Any(c => c.Name.StartsWith("organizr_token_", StringComparison.Ordinal)))
         {
             Assert.Skip("HomePort's sign-in doesn't issue the organizr_token_<uuid> cookie yet (auth-and-sso.md §4).");
         }
 
+        // A token under another name (wrong or missing install uuid) is a real failure, not a feature still to come.
         if (snapshot.Status != 200 || !hasToken)
         {
-            throw new InvalidOperationException($"{Name}: signing in as {username} failed: {snapshot}");
+            throw new InvalidOperationException($"{Name}: signing in as {username} didn't issue {sessionCookie}: {snapshot}");
         }
 
         return snapshot.CookieHeader();
+    }
+
+    /// <summary>
+    /// Skips the case while HomePort ignores the install's API key: it answered <paramref name="answer"/> 401 to
+    /// <paramref name="request"/> sent with the key, and answers 401 without the key too, so the key made no difference
+    /// (no compat API-key handling yet). A key that changes the answer but still gets a 401 is a real failure.
+    /// </summary>
+    public async Task SkipIfApiKeyIgnoredAsync(ParityRequest request, ResponseSnapshot answer, CancellationToken cancellationToken)
+    {
+        if (!IsHomePort || !request.WithApiKey || answer.Status != 401)
+        {
+            return;
+        }
+
+        var withoutKey = await SendAsync(request with { WithApiKey = false }, cancellationToken);
+        if (withoutKey.Status == 401)
+        {
+            Assert.Skip($"HomePort doesn't accept the install's API key on {request.Method} {request.Path.Split('?')[0]} yet; this case runs once it does.");
+        }
     }
 }

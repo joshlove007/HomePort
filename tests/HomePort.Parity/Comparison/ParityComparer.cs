@@ -89,9 +89,9 @@ public static class ParityComparer
 
     /// <summary>
     /// Same property names and value kinds. JSON null matches anything (volatile and nullable values). Arrays compare
-    /// their first elements when both have one. Values of the same JSON kind always match; across kinds, numbers, numeric
-    /// strings and booleans are compatible, because Organizr returns 0/1 columns as stored (api/tabs.md, "Value encoding
-    /// notes").
+    /// their first elements when both have one; an array empty on only one side is a difference. Values of the same JSON
+    /// kind always match; across kinds, numbers, numeric strings and booleans are compatible, because Organizr returns 0/1
+    /// columns as stored (api/tabs.md, "Value encoding notes").
     /// </summary>
     internal static void CompareShape(JsonNode? baseline, JsonNode? homePort, string path, HashSet<string> ignored, List<string> differences)
     {
@@ -133,9 +133,20 @@ public static class ParityComparer
                 }
             }
         }
-        else if (baseline is JsonArray { Count: > 0 } baselineArray && homePort is JsonArray { Count: > 0 } homePortArray)
+        else if (baseline is JsonArray baselineArray && homePort is JsonArray homePortArray)
         {
-            CompareShape(baselineArray[0], homePortArray[0], $"{path}[0]", ignored, differences);
+            if (baselineArray.Count > 0 && homePortArray.Count == 0)
+            {
+                differences.Add($"{path}: empty in HomePort");
+            }
+            else if (baselineArray.Count == 0 && homePortArray.Count > 0)
+            {
+                differences.Add($"{path}: empty in baseline");
+            }
+            else if (baselineArray.Count > 0)
+            {
+                CompareShape(baselineArray[0], homePortArray[0], $"{path}[0]", ignored, differences);
+            }
         }
     }
 
@@ -243,7 +254,7 @@ public static class ParityComparer
         && baseline.Path == homePort.Path
         && (baseline.HttpOnly == homePort.HttpOnly || (allowStricter && homePort.HttpOnly))
         && (baseline.Secure == homePort.Secure || (allowStricter && homePort.Secure))
-        && (baseline.SameSite == homePort.SameSite || (allowStricter && baseline.SameSite is null))
+        && (baseline.SameSite == homePort.SameSite || (allowStricter && baseline.SameSite is null && homePort.SameSite is "lax" or "strict"))
         && (baseline.Deleted || SameLifetime(baseline.LifetimeMinutes, homePort.LifetimeMinutes));
 
     private static bool SameLifetime(int? baseline, int? homePort) =>
