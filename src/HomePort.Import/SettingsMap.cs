@@ -203,6 +203,22 @@ public static partial class SettingsMap
         new("homepage.calendar", "pastDays", "calendarStart", Number, 14),
         new("homepage.calendar", "futureDays", "calendarEnd", Number, 14),
 
+        new("homepage.pihole", "url", "piholeURL", Text, ""),
+        new("homepage.pihole", "combine", "homepagePiholeCombine", Flag, false),
+        new("homepage.pihole", "headerToggle", "piholeHeaderToggle", Flag, true),
+        new("homepage.pihole", "refreshMs", "homepagePiholeRefresh", Number, 10000),
+
+        new("homepage.adguard", "url", "adguardURL", Text, ""),
+        new("homepage.adguard", "username", "adGuardUsername", Text, ""),
+        new("homepage.adguard", "combine", "homepageAdGuardCombine", Flag, false),
+        new("homepage.adguard", "queriesToggle", "adguardQueriesToggle", Flag, true),
+        new("homepage.adguard", "queriesBlockedToggle", "adguardQueriesBlockedToggle", Flag, true),
+        new("homepage.adguard", "percentToggle", "adguardPercentToggle", Flag, true),
+        new("homepage.adguard", "processingToggle", "adguardProcessingToggle", Flag, true),
+        new("homepage.adguard", "domainListToggle", "adguardDomainListToggle", Flag, false),
+        new("homepage.adguard", "headerToggle", "adguardHeaderToggle", Flag, true),
+        new("homepage.adguard", "refreshMs", "homepageAdGuardRefresh", Number, 10000),
+
         new("bookmarks", "pluginEnabled", "BOOKMARK-enabled", Flag, false),
         new("bookmarks", "header", "homepageBookmarksHeader", Text, null),
         new("bookmarks", "headerToggle", "homepageBookmarksHeaderToggle", Flag, null),
@@ -245,6 +261,8 @@ public static partial class SettingsMap
         new("homepage.sonarr.token", "sonarrToken"),
         new("homepage.radarr.token", "radarrToken"),
         new("homepage.lidarr.token", "lidarrToken"),
+        new("homepage.pihole.token", "piholeToken"),
+        new("homepage.adguard.password", "adGuardPassword"),
         new("compat.organizrHash", "organizrHash"),
         new("compat.apiKey", "organizrAPI"),
     ];
@@ -256,6 +274,8 @@ public static partial class SettingsMap
         new("speedtest", "homepageSpeedtestEnabled", "homepageSpeedtestAuth", new OrderKey("homepageOrderSpeedtest", 24)),
         new("unifi", "homepageUnifiEnabled", "homepageUnifiAuth", new OrderKey("homepageOrderunifi", 19)),
         new("qbittorrent", "homepageqBittorrentEnabled", "homepageqBittorrentAuth", new OrderKey("homepageOrderqBittorrent", 4)),
+        new("pihole", "homepagePiholeEnabled", "homepagePiholeAuth", new OrderKey("homepageOrderPihole", 20)),
+        new("adguard", "homepageAdGuardEnabled", "homepageAdGuardAuth", new OrderKey("homepageOrderAdguard", 42)),
         new("bookmarks", "homepageBookmarksEnabled", "homepageBookmarksAuth", new OrderKey("homepageOrderBookmarks", 40)),
         // Organizr shows these three inside its calendar item, so they have no order key of their own.
         new("sonarr", "homepageSonarrEnabled", "homepageSonarrAuth") { Position = 14 },

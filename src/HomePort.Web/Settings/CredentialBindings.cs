@@ -29,6 +29,9 @@ internal static class CredentialBindings
         new("homepage.sonarr", ["homepage.sonarr.token"], [], ArrAddresses),
         new("homepage.radarr", ["homepage.radarr.token"], [], ArrAddresses),
         new("homepage.lidarr", ["homepage.lidarr.token"], [], ArrAddresses),
+        // A Pi-hole URL list only counts as unchanged when it's exactly the same text.
+        new("homepage.pihole", ["homepage.pihole.token"], [], url => url.Contains(',', StringComparison.Ordinal) ? null : IntegrationAddress(url)),
+        new("homepage.adguard", ["homepage.adguard.password"], [], IntegrationAddress),
         new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"], SsoAddress),
         new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress),
     ];
