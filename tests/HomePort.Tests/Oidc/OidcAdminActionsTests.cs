@@ -47,7 +47,8 @@ public sealed class OidcAdminActionsTests : IDisposable
     public async Task Only_admins_change_providers_certificates_and_other_peoples_links()
     {
         await _test.ConfigureAsync();
-        var coAdmin = await CallerAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin));
+        // The co-admin has a password too, so their own link isn't their last way in.
+        var coAdmin = await CallerAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin, change: u => u.PasswordHash = LocalPasswords.Hash(u, "Co-admin-pass-1")));
         var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
         var someone = await _test.AddUserAsync("someone", GroupLevels.User);
         var links = await _test.WithDbAsync(async db =>
@@ -75,6 +76,142 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.Equal(("evil", "new-secret"), await ProviderAsync());
         Assert.Null(await OidcAdminActions.RemoveLinkAsync(scopes, admin, links.Theirs, Ct));
         Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task Removing_your_own_last_way_to_sign_in_is_refused()
+    {
+        await _test.ConfigureAsync();
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User);
+        var caller = await CallerAsync(alice);
+        var (keycloak, synology) = await _test.WithDbAsync(async db =>
+        {
+            var usable = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow };
+            // Synology isn't switched on, so this link doesn't get her in.
+            var off = new ExternalLogin { Provider = "synology", Issuer = "https://nas.example.test", Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow };
+            db.ExternalLogins.AddRange(usable, off);
+            await db.SaveChangesAsync(Ct);
+            return (usable.Id, off.Id);
+        });
+
+        Assert.Equal(OidcAdminActions.LastSignInMethod, await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
+        Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, synology, Ct));
+        Assert.Equal(OidcAdminActions.LastSignInMethod, await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
+
+        // A password is another way in; an Admin may also leave someone else without one, like disabling the account.
+        await _test.WithDbAsync(db => db.Users.Where(u => u.Id == alice.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.PasswordHash, LocalPasswords.Hash(alice, "Alice-pass-1")), Ct));
+        Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(Ct)));
+
+        var bob = await _test.AddUserAsync("bob", GroupLevels.User);
+        var bobsLink = await _test.WithDbAsync(async db =>
+        {
+            var link = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "bob", UserId = bob.Id, Linked = DateTime.UtcNow };
+            db.ExternalLogins.Add(link);
+            await db.SaveChangesAsync(Ct);
+            return link.Id;
+        });
+        Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin)), bobsLink, Ct));
+    }
+
+    [Theory]
+    [InlineData("works", true)]
+    [InlineData("stale issuer", false)]
+    [InlineData("no client id", false)]
+    [InlineData("no discovery url", false)]
+    [InlineData("discovery not read yet", true)]
+    [InlineData("discovery unreachable", false)]
+    public async Task Another_link_counts_only_while_sign_in_would_accept_it(string state, bool counts)
+    {
+        await _test.ConfigureAsync("keycloak");
+        await _test.ConfigureAsync("authentik", provider: p =>
+        {
+            p.ClientId = state == "no client id" ? string.Empty : p.ClientId;
+            p.DiscoveryUrl = state switch
+            {
+                "no discovery url" => string.Empty,
+                "discovery unreachable" => "https://idp.test/no-such-document",
+                _ => p.DiscoveryUrl,
+            };
+        });
+        if (state == "works")
+        {
+            // What a sign-in through the provider leaves behind. Otherwise removing a link reads the document first.
+            await using var scope = _test.App.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<OidcHttp>().GetDiscoveryAsync(FakeIdp.DiscoveryUrl, fresh: false, Ct);
+        }
+
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User);
+        var keycloak = await _test.WithDbAsync(async db =>
+        {
+            var link = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow };
+            // Linked while the provider had another issuer (it moved, or the settings point at another tenant now).
+            var other = new ExternalLogin { Provider = "authentik", Issuer = state == "stale issuer" ? "https://old-idp.test" : FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow };
+            db.ExternalLogins.AddRange(link, other);
+            await db.SaveChangesAsync(Ct);
+            return link.Id;
+        });
+
+        var refused = await OidcAdminActions.RemoveLinkAsync(_test.Scopes, await CallerAsync(alice), keycloak, Ct);
+
+        Assert.Equal(counts ? null : OidcAdminActions.LastSignInMethod, refused);
+    }
+
+    [Fact]
+    public async Task An_entra_certificate_link_counts_only_while_homeport_has_its_certificate()
+    {
+        await _test.ConfigureAsync("keycloak");
+        await _test.ConfigureAsync("entra", provider: p => p.ClientAuth = OidcProviderSettings.AuthCertificate);
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User);
+        var keycloak = await _test.WithDbAsync(async db =>
+        {
+            var link = new ExternalLogin { Provider = "keycloak", Issuer = FakeIdp.Issuer, Subject = "alice", UserId = alice.Id, Linked = DateTime.UtcNow };
+            db.ExternalLogins.AddRange(link, new ExternalLogin { Provider = "entra", Issuer = FakeIdp.Issuer, Subject = "o-alice", UserId = alice.Id, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+            return link.Id;
+        });
+        var caller = await CallerAsync(alice);
+
+        // Sign-in refuses Entra until the certificate exists.
+        Assert.Equal(OidcAdminActions.LastSignInMethod, await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
+
+        _test.App.Services.GetRequiredService<EntraCertificate>().Create();
+        Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, caller, keycloak, Ct));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_removed_link_isnt_made_again_automatically_by_name_or_email(bool ownLink)
+    {
+        await _test.ConfigureAsync();
+        // Imported (trusted name and email) with a password, so the link isn't her last way in.
+        var alice = await _test.AddUserAsync("alice", GroupLevels.User, "alice@example.test", u => u.PasswordHash = LocalPasswords.Hash(u, "Alice-pass-1"));
+        using (var first = await _test.SignInAsync(_test.Client()))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, first.StatusCode);
+        }
+
+        var link = await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(l => l.UserId == alice.Id, Ct));
+        if (ownLink)
+        {
+            Assert.Null(await OidcAdminActions.RemoveLinkAsync(_test.Scopes, await CallerAsync(alice), link.Id, Ct));
+        }
+        else
+        {
+            var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+            Assert.Null(await HomePort.Web.Components.Admin.AdminPage.RunAsCallerAsync(_test.Scopes, admin, TimeProvider.System, async (services, current) =>
+                (await HomePort.Web.Users.UserSignIns.RemoveLinksAsync(services, current, alice.Id, null, Ct)).Error));
+        }
+
+        Assert.False((await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == alice.Id, Ct))).IdentifiersTrusted);
+        using (var again = await _test.SignInAsync(_test.Client()))
+        {
+            Assert.NotEqual(HttpStatusCode.Redirect, again.StatusCode);
+        }
+
+        Assert.Single(_test.SignIns);
+        Assert.False(await _test.WithDbAsync(db => db.ExternalLogins.AnyAsync(l => l.UserId == alice.Id, Ct)));
     }
 
     [Fact]

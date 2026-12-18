@@ -38,6 +38,9 @@ HomePort or point both at the same folder. In the container:
 The database is never read in place: SQLite's online backup API copies it into an owner-only folder under `<data folder>/import/`
 first (safe even while Organizr is running) and the folder is deleted afterwards.
 
+To check that the imported admins can sign in, and fix it if not (set a password, link the directory or single
+sign-on, reset two-factor sign-in), use the [admin command](admin-cli.md#cutover-signing-in-as-an-imported-admin).
+
 ## Dry run and report
 
 Every run, dry or not, does the whole import inside one database transaction. A dry run rolls it back, so its
