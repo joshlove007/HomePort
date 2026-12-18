@@ -54,47 +54,39 @@ public sealed class TabFrameHints
     internal static Task ForgetAsync(HomePortDb db, SettingsStore settings, int tabId, CancellationToken cancellationToken) =>
         UpdateAsync(db, settings, hints => hints.Blocked.Remove(tabId), cancellationToken);
 
-    // The section is saved whole, so changes take turns: in this process by the lock, against the admin CLI and other
-    // writers by a write transaction (BEGIN IMMEDIATE) around the read, unless the caller already holds one.
-    private static readonly SemaphoreSlim Turn = new(1, 1);
-
     /// <summary>
     /// Reads the hints, applies <paramref name="change"/> (true when it changed something), drops tabs that no longer
-    /// exist (so a hint can't outlive its tab, however it was deleted) and saves when anything changed.
+    /// exist (so a hint can't outlive its tab, however it was deleted) and saves when anything changed. The section is
+    /// saved whole, so every change runs in a write transaction taken before the read (Serializable, which SQLite starts
+    /// with BEGIN IMMEDIATE): writers take turns on SQLite's one write lock, in this process and outside it, and a caller
+    /// that already holds one (an admin page's change) simply keeps it. No lock of HomePort's own, so there's no second
+    /// lock to take in the wrong order.
     /// </summary>
     private static async Task UpdateAsync(HomePortDb db, SettingsStore settings, Func<TabFrameHints, bool> change, CancellationToken cancellationToken)
     {
-        await Turn.WaitAsync(cancellationToken);
-        try
+        var own = db.Database.CurrentTransaction is null
+            ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken)
+            : null;
+        await using (own)
         {
-            var own = db.Database.CurrentTransaction is null
-                ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken)
-                : null;
-            await using (own)
+            var hints = await LoadAsync(settings, cancellationToken);
+            var changed = change(hints);
+            var ids = hints.Blocked.Keys.ToList();
+            var existing = await db.Tabs.Where(t => ids.Contains(t.Id)).Select(t => t.Id).ToListAsync(cancellationToken);
+            foreach (var gone in ids.Except(existing))
             {
-                var hints = await LoadAsync(settings, cancellationToken);
-                var changed = change(hints);
-                var ids = hints.Blocked.Keys.ToList();
-                var existing = await db.Tabs.Where(t => ids.Contains(t.Id)).Select(t => t.Id).ToListAsync(cancellationToken);
-                foreach (var gone in ids.Except(existing))
-                {
-                    changed |= hints.Blocked.Remove(gone);
-                }
-
-                if (changed)
-                {
-                    await settings.SaveAsync(Section, hints, cancellationToken);
-                }
-
-                if (own is not null)
-                {
-                    await own.CommitAsync(cancellationToken);
-                }
+                changed |= hints.Blocked.Remove(gone);
             }
-        }
-        finally
-        {
-            Turn.Release();
+
+            if (changed)
+            {
+                await settings.SaveAsync(Section, hints, cancellationToken);
+            }
+
+            if (own is not null)
+            {
+                await own.CommitAsync(cancellationToken);
+            }
         }
     }
     internal static string Hash(string? url) =>

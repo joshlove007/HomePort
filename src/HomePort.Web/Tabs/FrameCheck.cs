@@ -1,7 +1,8 @@
 using System.Globalization;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
-using System.Security.Authentication;
+using System.Reflection;
 using System.Text.RegularExpressions;
 
 namespace HomePort.Web.Tabs;
@@ -72,6 +73,8 @@ internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> lo
             return MixedContent;
         }
 
+        // Set by the handler when a certificate was actually checked and refused (see CreateHandler).
+        var certificate = new CertificateOutcome();
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(http.Timeout);
         try
@@ -79,6 +82,7 @@ internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> lo
             for (var hop = 0; hop <= MaxRedirects; hop++)
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+                request.Options.Set(CertificateKey, certificate);
                 using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
                 if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
                 {
@@ -117,7 +121,8 @@ internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> lo
         {
             return CouldNotTell;
         }
-        catch (HttpRequestException exception) when (exception.HttpRequestError == HttpRequestError.SecureConnectionError || exception.InnerException is AuthenticationException)
+        // Only a certificate that was looked at and refused says so; a port that doesn't speak TLS at all is just no answer.
+        catch (HttpRequestException) when (certificate.Refused)
         {
             return UntrustedCertificate;
         }
@@ -280,34 +285,55 @@ internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> lo
     /// <summary>
     /// The client's handler: connections go through <see cref="ConnectAsync"/> and are never pooled, so every request
     /// is checked. No cookies, no proxy (it would hide the real address), no automatic redirects. Certificates are
-    /// checked as usual: the request carries the whole address, which can hold a token.
+    /// validated as usual (the request carries the whole address, which can hold a token); the callback only notes, for
+    /// the check that opened the connection, that a certificate was looked at and refused.
     /// </summary>
-    public static SocketsHttpHandler CreateHandler() => new()
-    {
-        AllowAutoRedirect = false,
-        ConnectCallback = ConnectAsync,
-        ConnectTimeout = Timeout,
-        PooledConnectionLifetime = TimeSpan.Zero,
-        UseCookies = false,
-        UseProxy = false,
-    };
+    public static SocketsHttpHandler CreateHandler() => CreateHandler(IsAllowedAddress);
 
-    /// <summary>The <see cref="SocketsHttpHandler.ConnectCallback"/>: resolves the host and connects only to allowed addresses.</summary>
-    internal static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    /// <summary><see cref="CreateHandler()"/> with another address rule, for tests that talk to listeners of their own.</summary>
+    internal static SocketsHttpHandler CreateHandler(Func<IPAddress, bool> allowAddress)
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            ConnectCallback = (context, cancellationToken) => ConnectAsync(context, allowAddress, cancellationToken),
+            ConnectTimeout = Timeout,
+            PooledConnectionLifetime = TimeSpan.Zero,
+            UseCookies = false,
+            UseProxy = false,
+        };
+        handler.SslOptions.RemoteCertificateValidationCallback = (sender, _, _, errors) =>
+        {
+            if (errors != SslPolicyErrors.None && sender is SslStream tls && InnerStreamProperty.GetValue(tls) is WatchedStream watched)
+            {
+                watched.Certificate.Refused = true;
+            }
+
+            return errors == SslPolicyErrors.None;
+        };
+        return handler;
+    }
+
+    /// <summary>
+    /// The <see cref="SocketsHttpHandler.ConnectCallback"/>: resolves the host and connects only to allowed addresses.
+    /// The stream carries the check's <see cref="CertificateOutcome"/> to the certificate callback.
+    /// </summary>
+    private static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, Func<IPAddress, bool> allowAddress, CancellationToken cancellationToken)
     {
         var host = context.DnsEndPoint.Host.Trim('[', ']');
         var addresses = IPAddress.TryParse(host, out var literal) ? [literal] : await Dns.GetHostAddressesAsync(host, cancellationToken);
-        var usable = addresses.Where(IsAllowedAddress).ToArray();
+        var usable = addresses.Where(allowAddress).ToArray();
         if (usable.Length == 0)
         {
             throw new IOException("The address isn't one HomePort contacts for a frame check.") { Data = { [BlockedMarker] = true } };
         }
 
+        var certificate = context.InitialRequestMessage.Options.TryGetValue(CertificateKey, out var outcome) ? outcome : new CertificateOutcome();
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try
         {
             await socket.ConnectAsync(usable, context.DnsEndPoint.Port, cancellationToken);
-            return new NetworkStream(socket, ownsSocket: true);
+            return new WatchedStream(socket, certificate);
         }
         catch
         {
@@ -316,6 +342,23 @@ internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> lo
         }
     }
 
+    private static readonly HttpRequestOptionsKey<CertificateOutcome> CertificateKey = new("HomePort.FrameCheck.Certificate");
+
+    // The certificate callback only gets the TLS stream; the connection it wraps (AuthenticatedStream.InnerStream, a
+    // protected member) is what says which check it belongs to.
+    private static readonly PropertyInfo InnerStreamProperty =
+        typeof(AuthenticatedStream).GetProperty("InnerStream", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    /// <summary>Whether a certificate was checked and refused during one frame check.</summary>
+    private sealed class CertificateOutcome
+    {
+        public bool Refused { get; set; }
+    }
+
+    private sealed class WatchedStream(Socket socket, CertificateOutcome certificate) : NetworkStream(socket, ownsSocket: true)
+    {
+        public CertificateOutcome Certificate { get; } = certificate;
+    }
     private static bool IsBlockedAddress(Exception exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)

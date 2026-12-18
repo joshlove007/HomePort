@@ -273,8 +273,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   tab's editor (the portal's "Edit tab" link). Its "Check if this app can be shown inside HomePort" button runs
   `Tabs/FrameCheck.cs`, also at `POST /api/tabs/frame-check` (JSON `{"url": "...", "tabId": 12}`, Co-Admin and up):
   one GET of the address (its variables filled in for the calling admin as the portal would; one without a value
-  for them means no check and no hint), headers only, within 5 seconds, certificates checked as usual (an untrusted
-  one means no answer), no cookies or proxy, redirects followed only on the same
+  for them means no check and no hint), headers only, within 5 seconds, certificates checked as usual (a certificate
+  that was checked and refused says so; any other TLS failure, like a port that doesn't speak TLS, is no answer), no cookies or proxy, redirects followed only on the same
   host and scheme (at most 3), and the connection refuses loopback, link-local (169.254.169.254 included), multicast
   and cloud metadata addresses (private LAN addresses are fine). It reads `X-Frame-Options` and CSP `frame-ancestors`
   against HomePort's origin; an http:// app (or a redirect to one) under an https:// portal is blocked as mixed
@@ -284,8 +284,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   host, port and verdict.
 - When a check finds a saved tab can't be framed, `Tabs/TabFrameHints.cs` keeps it in the settings section
   `tabs.frameHints` (tab id → a short hash of the `Url` checked; a passing check removes it, one that couldn't tell
-  leaves it; ids of deleted tabs are dropped on every save, both deletes forget their tab, and changes take turns
-  so none is lost). The portal reads it with `var hints = await TabFrameHints.LoadAsync(settings, ct)` once per page and
+  leaves it; ids of deleted tabs are dropped on every save, both deletes forget their tab, and every change
+  runs in a write transaction taken before the read, so none is lost). The portal reads it with `var hints = await TabFrameHints.LoadAsync(settings, ct)` once per page and
   `hints.IsBlocked(tab)` per tab, which is false as soon as the tab's `Url` changes; it sets
   `data-frame-hint="blocked"` on that tab's pane.
 - The icon picker (`Components/Admin/IconPicker.razor`) is one control: a preview tile, one search over app logos and

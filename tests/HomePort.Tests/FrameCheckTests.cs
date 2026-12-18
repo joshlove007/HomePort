@@ -404,26 +404,16 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
     }
 
     [Fact]
-    public async Task An_untrusted_certificate_is_not_bypassed_and_saves_no_hint()
+    public async Task A_tls_failure_without_a_certificate_check_reads_like_no_answer()
     {
-        var tab = new Tab { Name = "Self-signed", Url = "https://selfsigned.example.test/", Image = "dashboard-icons::plex", Enabled = true };
-        await _factory.Host.UpdateAsync(async db =>
-        {
-            db.Tabs.Add(tab);
-            await db.SaveChangesAsync(Ct);
-        });
         _factory.App.Respond = (_, _) => throw new HttpRequestException(HttpRequestError.SecureConnectionError, "synthetic TLS failure",
             new System.Security.Authentication.AuthenticationException("synthetic"));
         using var client = await CoAdminAsync();
 
-        var result = await FrameCheckEndpointTests.CheckAsync(client, tab.Url, tab.Id);
+        var result = await FrameCheckEndpointTests.CheckAsync(client, "https://tls.example.test/");
 
-        Assert.Equal("unknown", result.GetProperty("verdict").GetString());
-        Assert.Equal(FrameCheck.UntrustedCertificate.Message, result.GetProperty("message").GetString());
-        Assert.False(await HintAsync(tab));
-        Assert.Null(FrameCheck.CreateHandler().SslOptions.RemoteCertificateValidationCallback);
+        Assert.Equal(FrameCheck.CouldNotTell.Message, result.GetProperty("message").GetString());
     }
-
     [Fact]
     public async Task The_editor_drops_an_answer_for_an_address_that_changed_meanwhile()
     {
@@ -516,6 +506,102 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
     }
 }
 
+/// <summary>
+/// The real handler against listeners on this machine (loopback allowed for the test): a self-signed TLS server is
+/// reported as an untrusted certificate, while a port that doesn't speak TLS reads like any other non-answer.
+/// </summary>
+public sealed class FrameCheckTlsTests : IClassFixture<FrameCheckTlsTests.Factory>
+{
+    private readonly HomePortFactory _factory;
+
+    public FrameCheckTlsTests(Factory factory) => _factory = factory.Host;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public sealed class Factory : IDisposable
+    {
+        public HomePortFactory Host { get; } = new()
+        {
+            TestServices = services => services.AddHttpClient<FrameCheck>()
+                .ConfigurePrimaryHttpMessageHandler(() => FrameCheck.CreateHandler(_ => true)),
+        };
+
+        public void Dispose() => Host.Dispose();
+    }
+
+    private static async Task ServeOnceAsync(TcpListener listener, Func<NetworkStream, Task> serve)
+    {
+        try
+        {
+            using var client = await listener.AcceptTcpClientAsync(Ct);
+            await serve(client.GetStream());
+        }
+        catch (Exception exception) when (exception is IOException or System.Security.Authentication.AuthenticationException or OperationCanceledException or SocketException)
+        {
+            // The check hangs up once it has seen enough.
+        }
+    }
+
+    private async Task<(JsonElement Result, Tab Tab)> CheckAsync(int port, string name)
+    {
+        var tab = new Tab { Name = name, Url = $"https://127.0.0.1:{port}/", Image = "dashboard-icons::plex", Enabled = true };
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+        });
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync(name, GroupLevels.CoAdmin));
+        return (await FrameCheckEndpointTests.CheckAsync(client, tab.Url, tab.Id), tab);
+    }
+
+    [Fact]
+    public async Task A_port_that_answers_without_tls_reads_like_no_answer()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var server = ServeOnceAsync(listener, async stream =>
+        {
+            await stream.WriteAsync("SSH-2.0-OpenSSH_9.6\r\n"u8.ToArray(), Ct);
+            // Wait until the check gives up and hangs up.
+            while (await stream.ReadAsync(new byte[4096], Ct) > 0)
+            {
+            }
+        });
+
+        var (result, _) = await CheckAsync(((IPEndPoint)listener.LocalEndpoint).Port, "tls-ssh");
+        await server;
+
+        Assert.Equal(FrameCheck.CouldNotTell.Message, result.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public async Task A_self_signed_certificate_is_refused_and_saves_no_hint()
+    {
+        using var key = System.Security.Cryptography.RSA.Create(2048);
+        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest(
+            "CN=localhost", key, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new System.Security.Cryptography.X509Certificates.X509EnhancedKeyUsageExtension(
+            [new System.Security.Cryptography.Oid("1.3.6.1.5.5.7.3.1")], false));
+        using var created = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        using var certificate = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(
+            created.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx), null);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var server = ServeOnceAsync(listener, async stream =>
+        {
+            await using var tls = new System.Net.Security.SslStream(stream);
+            await tls.AuthenticateAsServerAsync(certificate);
+        });
+
+        var (result, tab) = await CheckAsync(((IPEndPoint)listener.LocalEndpoint).Port, "tls-selfsigned");
+        await server;
+
+        Assert.Equal(FrameCheck.UntrustedCertificate.Message, result.GetProperty("message").GetString());
+        await using var scope = _factory.Services.CreateAsyncScope();
+        Assert.False((await TabFrameHints.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Ct)).IsBlocked(tab));
+    }
+}
+
 public sealed class FrameCheckGateTests
 {
     private sealed class ManualTime : TimeProvider
@@ -591,6 +677,47 @@ public sealed class TabFrameHintCleanupTests : IClassFixture<HomePortFactory>
 
         var hints = await HintsAsync();
         Assert.All(tabs, tab => Assert.True(hints.IsBlocked(tab)));
+    }
+
+    [Fact]
+    public async Task A_delete_holding_the_write_lock_and_a_record_both_finish()
+    {
+        var deleted = await AddBlockedTabAsync("deletedwhile");
+        var recorded = new Tab { Name = "recordedwhile", Url = "https://recordedwhile.example.test/", Image = "dashboard-icons::plex", Enabled = true };
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(recorded);
+            await db.SaveChangesAsync(Ct);
+        });
+        var holding = new TaskCompletionSource();
+
+        var deleting = Task.Run(async () =>
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            await HomePort.Web.Admin.AdminWrite.RunAsync(db, async () =>
+            {
+                db.Tabs.Remove((await db.Tabs.FindAsync([deleted.Id], Ct))!);
+                await db.SaveChangesAsync(Ct);
+                holding.SetResult();
+                await Task.Delay(300, Ct);
+                await TabFrameHints.ForgetAsync(db, scope.ServiceProvider.GetRequiredService<SettingsStore>(), deleted.Id, Ct);
+                return null;
+            }, Ct);
+        }, Ct);
+        await holding.Task;
+        var recording = Task.Run(async () =>
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            await TabFrameHints.RecordAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<SettingsStore>(),
+                recorded.Id, recorded.Url, FrameVerdict.Blocked, Ct);
+        }, Ct);
+
+        await Task.WhenAll(deleting, recording).WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+        var hints = await HintsAsync();
+        Assert.DoesNotContain(deleted.Id, hints.Blocked.Keys);
+        Assert.True(hints.IsBlocked(recorded));
     }
 
     [Fact]
