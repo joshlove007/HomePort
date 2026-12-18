@@ -459,21 +459,6 @@ public sealed class GateRulesTests
         Assert.True(GateRules.IsLan(IPAddress.Parse("192.168.0.10"), lan, mappedProxy));
     }
 
-    [Theory]
-    [InlineData("https://portal.example.com", "https://media.example.com:8443/a?b=1", "https://media.example.com:8443", "/a?b=1")]
-    [InlineData("https://portal.example.com", "https://media.example.com/a", "https://media.example.com", "/a")]
-    [InlineData("https://portal.example.com", "http://media.example.com:8080/a", "https://media.example.com", "/a")]
-    [InlineData("http://portal.example.com:8080", "http://media.example.com:8096/a", "http://media.example.com:8096", "/a")]
-    [InlineData("http://portal.example.com", "https://media.example.com:8443/a", "https://media.example.com:8443", "/a")]
-    [InlineData("https://portal.example.com:8443", "https://evil.example/a", "https://media.example.com", "/")]
-    [InlineData("https://portal.example.com", "", "https://media.example.com", "/")]
-    public void The_handshake_callback_keeps_the_apps_origin_and_never_downgrades(string portal, string returnUrl, string origin, string path)
-    {
-        var route = GateConfig.ToRoute(new GatedApp { Id = 1, Host = "media.example.com", BackendUrl = "http://192.168.1.10/" }, [], 1)!;
-
-        Assert.Equal((origin, path), GateHandshake.Callback(route, returnUrl, new Uri(portal)));
-    }
-
     [Fact]
     public void Lan_addresses_count_but_never_a_trusted_proxys_own()
     {

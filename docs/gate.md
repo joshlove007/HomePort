@@ -98,7 +98,10 @@ app's own cookie goes through a short handshake:
    the app's host.
 2. HomePort (signing the person in first if needed) issues a code that is good once, for 60 seconds, for this app,
    this session and that state, and redirects to `/.homeport/handshake?code=..&rd=<path>` on the app's origin as the
-   browser opened it (its host and port; https whenever that page or HomePort is https, never downgraded).
+   browser opened it (its host and port; https whenever that page or HomePort is https, never downgraded). The gate
+   seals that origin with the app and the state when it starts the handshake; a link built by hand can change the path
+   it returns to, never the port, and without a valid sealed origin the code goes to the app's host on HomePort's scheme
+   and default port.
 3. The gate redeems the code (only one request can), checks the state cookie, sets the host cookie (`HttpOnly`,
    `Secure`, `SameSite=Lax`, this host only, at most 8 hours and never past the session) and returns to the page.
 
