@@ -1,0 +1,335 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Web.Tabs;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests;
+
+public sealed class FrameCheckTests
+{
+    private static readonly Uri Portal = new("https://portal.example.test");
+
+    private static FrameCheckResult Evaluate(string app, params (string Name, string Value)[] headers)
+    {
+        using var response = new HttpResponseMessage(HttpStatusCode.OK);
+        foreach (var (name, value) in headers)
+        {
+            response.Headers.TryAddWithoutValidation(name, value);
+        }
+
+        return FrameCheck.Evaluate(response, new Uri(app), Portal);
+    }
+
+    [Theory]
+    [InlineData("X-Frame-Options", "DENY", FrameVerdict.Blocked)]
+    [InlineData("X-Frame-Options", "sameorigin", FrameVerdict.Blocked)]
+    [InlineData("X-Frame-Options", "ALLOW-FROM https://portal.example.test", FrameVerdict.Allowed)]
+    [InlineData("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'", FrameVerdict.Blocked)]
+    [InlineData("Content-Security-Policy", "frame-ancestors 'self'", FrameVerdict.Blocked)]
+    [InlineData("Content-Security-Policy", "frame-ancestors https://portal.example.test", FrameVerdict.Allowed)]
+    [InlineData("Content-Security-Policy", "frame-ancestors *.example.test", FrameVerdict.Allowed)]
+    [InlineData("Content-Security-Policy", "frame-ancestors https://other.test:8443", FrameVerdict.Blocked)]
+    [InlineData("Content-Security-Policy", "frame-ancestors https:", FrameVerdict.Allowed)]
+    [InlineData("Content-Security-Policy", "frame-ancestors *", FrameVerdict.Allowed)]
+    [InlineData("Content-Security-Policy", "script-src 'self'", FrameVerdict.Allowed)]
+    public void Headers_decide_whether_the_portal_may_frame_the_app(string header, string value, FrameVerdict expected)
+    {
+        var result = Evaluate("https://app.example.test/", (header, value));
+
+        Assert.Equal(expected, result.Verdict);
+        Assert.Equal(expected == FrameVerdict.Blocked, result.SuggestNewWindow);
+    }
+
+    [Fact]
+    public void Frame_ancestors_wins_over_x_frame_options() =>
+        Assert.Equal(FrameVerdict.Allowed,
+            Evaluate("https://app.example.test/", ("X-Frame-Options", "DENY"), ("Content-Security-Policy", "frame-ancestors https://portal.example.test")).Verdict);
+
+    [Fact]
+    public void An_app_without_framing_headers_is_allowed() => Assert.Equal(FrameVerdict.Allowed, Evaluate("https://app.example.test/").Verdict);
+
+    [Theory]
+    [InlineData("127.0.0.1", false)]
+    [InlineData("127.8.9.10", false)]
+    [InlineData("::1", false)]
+    [InlineData("::ffff:127.0.0.1", false)]
+    [InlineData("0.0.0.0", false)]
+    [InlineData("169.254.169.254", false)]
+    [InlineData("fe80::1", false)]
+    [InlineData("fd00:ec2::254", false)]
+    [InlineData("100.100.100.200", false)]
+    [InlineData("168.63.129.16", false)]
+    [InlineData("224.0.0.1", false)]
+    [InlineData("192.168.1.20", true)]
+    [InlineData("10.0.0.5", true)]
+    [InlineData("203.0.113.7", true)]
+    [InlineData("2001:db8::1", true)]
+    public void Loopback_link_local_and_metadata_addresses_are_never_contacted(string address, bool allowed) =>
+        Assert.Equal(allowed, FrameCheck.IsAllowedAddress(IPAddress.Parse(address)));
+
+    [Theory]
+    [InlineData("ftp://app.example.test/")]
+    [InlineData("https://user:secret@app.example.test/")]
+    [InlineData("/relative")]
+    [InlineData("javascript:alert(1)")]
+    public void Only_plain_http_addresses_are_checked(string url) => Assert.False(FrameCheck.IsCheckableUrl(url, out _));
+
+    [Fact]
+    public void A_hint_stops_applying_once_the_address_changes()
+    {
+        var tab = new Tab { Id = 7, Name = "app", Url = "https://app.example.test" };
+        var hints = new TabFrameHints { Blocked = { [7] = TabFrameHints.Hash("https://app.example.test") } };
+
+        Assert.True(hints.IsBlocked(tab));
+        tab.Url = "https://elsewhere.example.test";
+        Assert.False(hints.IsBlocked(tab));
+    }
+}
+
+/// <summary>The frame-check endpoint with HomePort's real client: the guards hold before anything is sent.</summary>
+public sealed class FrameCheckEndpointTests : IClassFixture<HomePortFactory>
+{
+    private readonly HomePortFactory _factory;
+
+    public FrameCheckEndpointTests(HomePortFactory factory) => _factory = factory;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly Uri Path = new(TabsEndpoints.FrameCheckPath, UriKind.Relative);
+
+    [Fact]
+    public async Task Only_co_admins_may_ask()
+    {
+        using var guest = _factory.AnonymousClient();
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("frame-user", GroupLevels.User));
+
+        using var anonymous = await guest.PostAsJsonAsync(Path, new { url = "https://app.example.test" }, Ct);
+        using var denied = await user.PostAsJsonAsync(Path, new { url = "https://app.example.test" }, Ct);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_form_post_from_another_page_is_refused()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("frame-form", GroupLevels.CoAdmin));
+
+        using var response = await client.PostAsync(Path, new FormUrlEncodedContent([new("url", "https://app.example.test")]), Ct);
+
+        Assert.True(response.StatusCode is HttpStatusCode.UnsupportedMediaType or HttpStatusCode.BadRequest, response.StatusCode.ToString());
+    }
+
+    [Theory]
+    [InlineData("http://127.0.0.1:{0}/")]
+    [InlineData("http://localhost:{0}/")]
+    [InlineData("http://[::1]:{0}/")]
+    public async Task Loopback_apps_are_not_contacted(string template)
+    {
+        using var listener = new TcpListener(IPAddress.IPv6Any, 0);
+        listener.Server.DualMode = true;
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"frame-loop-{template.Length}-{port}", GroupLevels.CoAdmin));
+
+        var result = await CheckAsync(client, string.Format(System.Globalization.CultureInfo.InvariantCulture, template, port));
+
+        Assert.Equal("unknown", result.GetProperty("verdict").GetString());
+        Assert.Contains("local address", result.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.False(listener.Pending());
+    }
+
+    [Fact]
+    public async Task The_cloud_metadata_address_is_not_contacted()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("frame-metadata", GroupLevels.CoAdmin));
+
+        var result = await CheckAsync(client, "http://169.254.169.254/latest/meta-data/");
+
+        Assert.Equal("unknown", result.GetProperty("verdict").GetString());
+        Assert.Contains("local address", result.GetProperty("message").GetString(), StringComparison.Ordinal);
+    }
+
+    internal static async Task<JsonElement> CheckAsync(HttpClient client, string url, int? tabId = null)
+    {
+        using var response = await client.PostAsJsonAsync(Path, new { url, tabId }, Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<JsonElement>(Ct)).Clone();
+    }
+}
+
+/// <summary>The frame-check endpoint against a stand-in app: redirects, cookies, the timeout and the stored hint.</summary>
+public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTests.Factory>
+{
+    private readonly Factory _factory;
+
+    public FrameCheckFakeAppTests(Factory factory)
+    {
+        _factory = factory;
+        factory.App.Requests.Clear();
+        factory.App.Respond = null;
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public sealed class Factory : IDisposable
+    {
+        public FakeFrameApp App { get; } = new();
+
+        public HomePortFactory Host { get; }
+
+        public Factory() => Host = new HomePortFactory
+        {
+            TestServices = services => services
+                .AddHttpClient<FrameCheck>(client => client.Timeout = TimeSpan.FromMilliseconds(500))
+                .ConfigurePrimaryHttpMessageHandler(() => App),
+        };
+
+        public void Dispose() => Host.Dispose();
+    }
+
+    public sealed class FakeFrameApp : HttpMessageHandler
+    {
+        public ConcurrentQueue<HttpRequestMessage> Requests { get; } = new();
+
+        public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? Respond { get; set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Enqueue(request);
+            return Respond?.Invoke(request, cancellationToken) ?? Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }
+    }
+
+    private async Task<HttpClient> CoAdminAsync() =>
+        await _factory.Host.SignedInClientAsync(await _factory.Host.AddUserAsync("fake-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.CoAdmin));
+
+    [Fact]
+    public async Task Redirects_to_another_host_are_not_followed()
+    {
+        _factory.App.Respond = (request, _) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.Found);
+            response.Headers.Location = new Uri("https://elsewhere.example.test/login");
+            return Task.FromResult(response);
+        };
+        using var client = await CoAdminAsync();
+
+        var result = await FrameCheckEndpointTests.CheckAsync(client, "https://app.example.test/");
+
+        Assert.Equal("unknown", result.GetProperty("verdict").GetString());
+        Assert.Contains("elsewhere.example.test", result.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.All(_factory.App.Requests, r => Assert.Equal("app.example.test", r.RequestUri!.Host));
+    }
+
+    [Fact]
+    public async Task Redirects_on_the_same_host_are_followed_and_judged_by_the_last_answer()
+    {
+        _factory.App.Respond = (request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/")
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+                redirect.Headers.Location = new Uri("/web/", UriKind.Relative);
+                return Task.FromResult(redirect);
+            }
+
+            var page = new HttpResponseMessage(HttpStatusCode.OK);
+            page.Headers.TryAddWithoutValidation("X-Frame-Options", "DENY");
+            return Task.FromResult(page);
+        };
+        using var client = await CoAdminAsync();
+
+        var result = await FrameCheckEndpointTests.CheckAsync(client, "https://app.example.test/");
+
+        Assert.Equal("blocked", result.GetProperty("verdict").GetString());
+        Assert.True(result.GetProperty("suggestNewWindow").GetBoolean());
+        Assert.Equal<string>(["/", "/web/"], _factory.App.Requests.Select(r => r.RequestUri!.AbsolutePath));
+    }
+
+    [Fact]
+    public async Task No_cookies_or_credentials_go_to_the_app()
+    {
+        using var client = await CoAdminAsync();
+
+        await FrameCheckEndpointTests.CheckAsync(client, "https://app.example.test/");
+
+        var request = Assert.Single(_factory.App.Requests);
+        Assert.False(request.Headers.Contains("Cookie"));
+        Assert.Null(request.Headers.Authorization);
+        Assert.Equal(HttpMethod.Get, request.Method);
+    }
+
+    [Fact]
+    public async Task An_app_that_never_answers_times_out()
+    {
+        _factory.App.Respond = async (_, cancellationToken) =>
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        };
+        using var client = await CoAdminAsync();
+
+        var started = DateTime.UtcNow;
+        var result = await FrameCheckEndpointTests.CheckAsync(client, "https://slow.example.test/");
+
+        Assert.Equal("unknown", result.GetProperty("verdict").GetString());
+        Assert.Contains("didn't answer", result.GetProperty("message").GetString(), StringComparison.Ordinal);
+        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task Https_portal_never_frames_an_http_app_and_nothing_is_fetched()
+    {
+        var factory = _factory.Host;
+        using var client = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false });
+        using var signin = await client.GetAsync(new Uri($"/test/signin?user={(await factory.AddUserAsync("https-admin", GroupLevels.CoAdmin)).Id}", UriKind.Relative), Ct);
+
+        var result = await FrameCheckEndpointTests.CheckAsync(client, "http://app.example.test/");
+
+        Assert.Equal("blocked", result.GetProperty("verdict").GetString());
+        Assert.Empty(_factory.App.Requests);
+    }
+
+    [Fact]
+    public async Task A_blocked_saved_tab_is_remembered_for_the_portal_until_it_checks_out()
+    {
+        var tab = new Tab { Name = "Hinted", Url = "https://hinted.example.test/", Image = "dashboard-icons::plex", Enabled = true };
+        await _factory.Host.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+        });
+        using var client = await CoAdminAsync();
+        var block = true;
+        _factory.App.Respond = (_, _) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            if (block)
+            {
+                response.Headers.TryAddWithoutValidation("Content-Security-Policy", "frame-ancestors 'none'");
+            }
+
+            return Task.FromResult(response);
+        };
+
+        await FrameCheckEndpointTests.CheckAsync(client, tab.Url, tab.Id);
+        var blocked = await HintAsync(tab);
+        block = false;
+        await FrameCheckEndpointTests.CheckAsync(client, tab.Url, tab.Id);
+        var cleared = await HintAsync(tab);
+
+        Assert.True(blocked);
+        Assert.False(cleared);
+    }
+
+    private async Task<bool> HintAsync(Tab tab)
+    {
+        await using var scope = _factory.Host.Services.CreateAsyncScope();
+        return (await TabFrameHints.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Ct)).IsBlocked(tab);
+    }
+}

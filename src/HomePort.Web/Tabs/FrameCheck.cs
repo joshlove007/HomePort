@@ -1,0 +1,320 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Text.RegularExpressions;
+
+namespace HomePort.Web.Tabs;
+
+public enum FrameVerdict
+{
+    /// <summary>Nothing in the answer stops a browser from showing the app inside HomePort.</summary>
+    Allowed,
+
+    /// <summary>The app (X-Frame-Options or CSP frame-ancestors) or the browser (mixed content) won't allow it.</summary>
+    Blocked,
+
+    /// <summary>The check couldn't tell: no answer, an address HomePort doesn't contact, a redirect to another site.</summary>
+    Unknown,
+}
+
+public sealed record FrameCheckResult(FrameVerdict Verdict, string Message)
+{
+    /// <summary>The tab would be a blank pane inside HomePort, so it should open in a new window instead.</summary>
+    public bool SuggestNewWindow => Verdict == FrameVerdict.Blocked;
+}
+
+/// <summary>
+/// "Can this app be shown inside HomePort?" for the tab editor: one GET of the app's address, headers only, and a look
+/// at <c>X-Frame-Options</c> and <c>Content-Security-Policy: frame-ancestors</c> against HomePort's own origin. It runs
+/// for co-admins only and is kept narrow on purpose: no cookies or credentials, no proxy, a few seconds in all, at most
+/// <see cref="MaxRedirects"/> redirects and only on the same host, and the connection itself refuses loopback,
+/// link-local and cloud metadata addresses (<see cref="ConnectAsync"/> checks the address actually dialled, so DNS
+/// can't sneak past it). Private LAN addresses are allowed: that's where most people's apps are.
+/// </summary>
+internal sealed partial class FrameCheck(HttpClient http, ILogger<FrameCheck> logger)
+{
+    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+
+    public const int MaxRedirects = 3;
+
+    private const string BlockedMarker = "HomePort.FrameCheck.BlockedAddress";
+
+    private static readonly IPNetwork[] BlockedNetworks =
+    [
+        IPNetwork.Parse("0.0.0.0/8"),
+        IPNetwork.Parse("127.0.0.0/8"),
+        IPNetwork.Parse("169.254.0.0/16"),
+        IPNetwork.Parse("224.0.0.0/3"),
+        IPNetwork.Parse("100.100.100.200/32"),
+        IPNetwork.Parse("168.63.129.16/32"),
+        IPNetwork.Parse("::/127"),
+        IPNetwork.Parse("fe80::/10"),
+        IPNetwork.Parse("ff00::/8"),
+        IPNetwork.Parse("fd00:ec2::254/128"),
+    ];
+
+    /// <summary>
+    /// Checks <paramref name="url"/> as it would be framed by a page on <paramref name="portal"/> (HomePort's origin as
+    /// the admin's browser sees it). Never throws for anything the app does.
+    /// </summary>
+    public async Task<FrameCheckResult> CheckAsync(string? url, Uri portal, CancellationToken cancellationToken)
+    {
+        if (!IsCheckableUrl(url, out var uri))
+        {
+            return new(FrameVerdict.Unknown, "Only http:// and https:// addresses without a user name or password can be checked.");
+        }
+
+        var host = uri.IdnHost;
+        if (portal.Scheme == Uri.UriSchemeHttps && uri.Scheme == Uri.UriSchemeHttp)
+        {
+            return new(FrameVerdict.Blocked,
+                $"HomePort is on https, and browsers don't show an http:// page inside an https:// one. Use {host}'s https address, or open it in a new window.");
+        }
+
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(http.Timeout);
+        try
+        {
+            for (var hop = 0; hop <= MaxRedirects; hop++)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+                using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
+                if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is { } location)
+                {
+                    var next = location.IsAbsoluteUri ? location : new Uri(uri, location);
+                    if (!IsCheckableUrl(next.AbsoluteUri, out var checkedNext) || !string.Equals(checkedNext.IdnHost, host, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return new(FrameVerdict.Unknown,
+                            $"{host} sends browsers on to another address ({(next.IsAbsoluteUri ? next.IdnHost : "unknown")}), which HomePort didn't contact. Check that address instead.");
+                    }
+
+                    uri = checkedNext;
+                    continue;
+                }
+
+                return Evaluate(response, uri, portal);
+            }
+
+            return new(FrameVerdict.Unknown, $"{host} redirected more than {MaxRedirects} times, so HomePort stopped asking.");
+        }
+        catch (Exception exception) when (IsBlockedAddress(exception))
+        {
+            return new(FrameVerdict.Unknown,
+                $"{host} is on a local address HomePort doesn't contact for this check (loopback, link-local or cloud metadata).");
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            var seconds = http.Timeout.TotalSeconds;
+            return new(FrameVerdict.Unknown,
+                $"{host} didn't answer within {seconds.ToString("0.#", CultureInfo.InvariantCulture)} second{(seconds == 1 ? string.Empty : "s")}.");
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException)
+        {
+            // The URL can carry a token, so only the host and the error's type are logged.
+            LogUnreachable(logger, host, exception.GetType().Name);
+            return new(FrameVerdict.Unknown, $"HomePort couldn't reach {host}. Check the address, or that HomePort's server can reach it.");
+        }
+    }
+
+    /// <summary>What the answer's headers say about being framed by <paramref name="portal"/>.</summary>
+    internal static FrameCheckResult Evaluate(HttpResponseMessage response, Uri app, Uri portal)
+    {
+        var host = app.IdnHost;
+        var portalOrigin = Origin(portal);
+        var policies = response.Headers.TryGetValues("Content-Security-Policy", out var csp) ? csp.ToList() : [];
+
+        // CSP frame-ancestors wins over X-Frame-Options when both are there, as in browsers.
+        if (FrameAncestors(policies) is { Count: > 0 } ancestorLists)
+        {
+            foreach (var sources in ancestorLists)
+            {
+                if (!SourcesAllow(sources, app, portal))
+                {
+                    return new(FrameVerdict.Blocked, sources.Count == 0 || sources.All(s => s.Equals("'none'", StringComparison.OrdinalIgnoreCase))
+                        ? $"{host} tells browsers never to show it inside another page (Content-Security-Policy: frame-ancestors 'none')."
+                        : $"{host} only lets the sites its Content-Security-Policy names (frame-ancestors) show it, and {portalOrigin} isn't one of them.");
+                }
+            }
+
+            return new(FrameVerdict.Allowed, $"{host} allows {portalOrigin} to show it (Content-Security-Policy: frame-ancestors).");
+        }
+
+        var frameOptions = response.Headers.TryGetValues("X-Frame-Options", out var values)
+            ? values.SelectMany(v => v.Split(',')).Select(v => v.Trim().ToUpperInvariant()).ToList()
+            : [];
+        if (frameOptions.Contains("DENY"))
+        {
+            return new(FrameVerdict.Blocked, $"{host} tells browsers never to show it inside another page (X-Frame-Options: DENY).");
+        }
+
+        if (frameOptions.Contains("SAMEORIGIN") && !SameOrigin(app, portal))
+        {
+            return new(FrameVerdict.Blocked,
+                $"{host} only lets pages on its own address show it (X-Frame-Options: SAMEORIGIN), and HomePort is on {portalOrigin}.");
+        }
+
+        return new(FrameVerdict.Allowed, $"{host} doesn't stop HomePort from showing it.");
+    }
+
+    /// <summary>The source list of each policy's first <c>frame-ancestors</c> directive (policies may share a header, comma-separated).</summary>
+    internal static List<List<string>> FrameAncestors(IEnumerable<string> headerValues)
+    {
+        var lists = new List<List<string>>();
+        foreach (var policy in headerValues.SelectMany(v => v.Split(',')))
+        {
+            foreach (var directive in policy.Split(';'))
+            {
+                var tokens = directive.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+                if (tokens.Length > 0 && tokens[0].Equals("frame-ancestors", StringComparison.OrdinalIgnoreCase))
+                {
+                    lists.Add([.. tokens.Skip(1)]);
+                    break;
+                }
+            }
+        }
+
+        return lists;
+    }
+
+    /// <summary>Whether a <c>frame-ancestors</c> source list lets a page on <paramref name="portal"/> frame <paramref name="app"/>.</summary>
+    internal static bool SourcesAllow(IReadOnlyList<string> sources, Uri app, Uri portal)
+    {
+        var portalIsWeb = portal.Scheme is "http" or "https";
+        foreach (var source in sources)
+        {
+            var lower = source.ToLowerInvariant();
+            if (lower == "*" ? portalIsWeb
+                : lower == "'self'" ? SameOrigin(app, portal)
+                : lower.EndsWith(':') ? SchemeMatches(lower[..^1], portal.Scheme)
+                : HostSourceMatches(lower, app, portal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool HostSourceMatches(string source, Uri app, Uri portal)
+    {
+        var match = HostSource().Match(source);
+        if (!match.Success)
+        {
+            return false;
+        }
+
+        var scheme = match.Groups["scheme"].Value;
+        if (!SchemeMatches(scheme.Length > 0 ? scheme : app.Scheme, portal.Scheme))
+        {
+            return false;
+        }
+
+        var host = match.Groups["host"].Value;
+        var portalHost = portal.IdnHost.ToLowerInvariant();
+        var hostMatches = host.StartsWith("*.", StringComparison.Ordinal)
+            ? portalHost.EndsWith(host[1..], StringComparison.Ordinal)
+            : portalHost == host;
+        var port = match.Groups["port"].Value;
+        return hostMatches && (port == "*" || (port.Length == 0 ? portal.IsDefaultPort : port == portal.Port.ToString(CultureInfo.InvariantCulture)));
+    }
+
+    /// <summary>A source's scheme also allows its secure upgrade (http: allows https).</summary>
+    private static bool SchemeMatches(string sourceScheme, string portalScheme) =>
+        sourceScheme == portalScheme || (sourceScheme == "http" && portalScheme == "https");
+
+    private static bool SameOrigin(Uri a, Uri b) =>
+        a.Scheme == b.Scheme && a.Port == b.Port && string.Equals(a.IdnHost, b.IdnHost, StringComparison.OrdinalIgnoreCase);
+
+    private static string Origin(Uri uri) => uri.GetLeftPart(UriPartial.Authority);
+
+    /// <summary>An absolute http(s) URL without user name or password.</summary>
+    internal static bool IsCheckableUrl(string? url, out Uri uri)
+    {
+        if (Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var parsed) &&
+            (parsed.Scheme == Uri.UriSchemeHttp || parsed.Scheme == Uri.UriSchemeHttps) &&
+            string.IsNullOrEmpty(parsed.UserInfo))
+        {
+            uri = parsed;
+            return true;
+        }
+
+        uri = null!;
+        return false;
+    }
+
+    /// <summary>Whether the check may connect to <paramref name="address"/>: not loopback, link-local, multicast or a cloud metadata address.</summary>
+    internal static bool IsAllowedAddress(IPAddress address)
+    {
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+
+        return !IPAddress.IsLoopback(address) && !BlockedNetworks.Any(network => network.Contains(address));
+    }
+
+    /// <summary>
+    /// The client's handler: connections go through <see cref="ConnectAsync"/> and are never pooled, so every request
+    /// is checked. No cookies, no proxy (it would hide the real address), no automatic redirects. Any certificate is
+    /// accepted: home servers often have self-signed ones, and nothing secret is sent.
+    /// </summary>
+    public static SocketsHttpHandler CreateHandler()
+    {
+        var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            ConnectCallback = ConnectAsync,
+            ConnectTimeout = Timeout,
+            PooledConnectionLifetime = TimeSpan.Zero,
+            UseCookies = false,
+            UseProxy = false,
+        };
+#pragma warning disable CA5359 // Only headers are read and no credentials are sent; self-signed home servers must still be checkable.
+        handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+#pragma warning restore CA5359
+        return handler;
+    }
+
+    /// <summary>The <see cref="SocketsHttpHandler.ConnectCallback"/>: resolves the host and connects only to allowed addresses.</summary>
+    internal static async ValueTask<Stream> ConnectAsync(SocketsHttpConnectionContext context, CancellationToken cancellationToken)
+    {
+        var host = context.DnsEndPoint.Host.Trim('[', ']');
+        var addresses = IPAddress.TryParse(host, out var literal) ? [literal] : await Dns.GetHostAddressesAsync(host, cancellationToken);
+        var usable = addresses.Where(IsAllowedAddress).ToArray();
+        if (usable.Length == 0)
+        {
+            throw new IOException("The address isn't one HomePort contacts for a frame check.") { Data = { [BlockedMarker] = true } };
+        }
+
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(usable, context.DnsEndPoint.Port, cancellationToken);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
+    private static bool IsBlockedAddress(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            if (current.Data.Contains(BlockedMarker))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    [GeneratedRegex(@"^(?:(?<scheme>[a-z][a-z0-9+.-]*)://)?(?<host>(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(?::(?<port>\d+|\*))?(?:/.*)?$")]
+    private static partial Regex HostSource();
+
+    [LoggerMessage(EventId = 1400, Level = LogLevel.Warning, Message = "Frame check of {Host} couldn't reach it ({Error})")]
+    private static partial void LogUnreachable(ILogger logger, string host, string error);
+}
