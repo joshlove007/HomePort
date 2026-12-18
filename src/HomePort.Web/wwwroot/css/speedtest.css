@@ -1,0 +1,59 @@
+/* The speed test card (SpeedtestView.razor). Colors come from app.css. */
+.hp-speedtest {
+  max-width: 820px;
+}
+
+.hp-st-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.hp-st-value {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px;
+  border: 1px solid var(--hp-border);
+  border-radius: var(--hp-radius);
+}
+
+.hp-st-value strong {
+  font-family: var(--hp-heading-font);
+  font-size: 2rem;
+  line-height: 1.2;
+}
+
+.hp-st-label,
+.hp-st-unit {
+  color: var(--hp-muted);
+  font-size: 0.875rem;
+}
+
+.hp-st-progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--hp-teal);
+}
+
+.hp-st-table {
+  overflow-x: auto;
+}
+
+.hp-st-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.hp-st-table th,
+.hp-st-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--hp-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.hp-st-table th {
+  color: var(--hp-muted);
+  font-weight: 600;
+}
