@@ -48,6 +48,17 @@ public static partial class SettingsMap
     public static bool IsSecretKey(string key) => OrganizrConfig.IsSecret(key);
 
     /// <summary>
+    /// Whether a JSON value holds a secret-looking property at any depth (the importer's rule for nested arrays), so
+    /// it's kept whole in the secret store instead of the unmapped bag.
+    /// </summary>
+    public static bool ContainsSecret(JsonNode? value) => value switch
+    {
+        Nodes.JsonObject map => map.Any(entry => IsSecretKey(entry.Key) || ContainsSecret(entry.Value)),
+        JsonArray items => items.Any(ContainsSecret),
+        _ => false,
+    };
+
+    /// <summary>
     /// A config value (as config.php or a JSON body has it: text, bool, number) as the setting <paramref name="rule"/>
     /// stores. <paramref name="valid"/> is false when it isn't one (not a flag, not a whole number, not a JSON object);
     /// the result is then the rule's default (empty for a JSON object).

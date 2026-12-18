@@ -17,7 +17,9 @@ internal sealed class LaunchConfig(IReadOnlyDictionary<string, JsonNode?> values
     public IReadOnlyDictionary<string, JsonNode?> Values { get; } = values;
 
     public JsonNode? Value(string key) =>
-        !SettingsMap.IsSecretKey(key) && Values.TryGetValue(key, out var value) ? value?.DeepClone() : null;
+        !SettingsMap.IsSecretKey(key) && Values.TryGetValue(key, out var value) && SettingsMap.Scalar(value) as string != SecretStore.Masked
+            ? value?.DeepClone()
+            : null;
 
     public string Text(string key) => Convert.ToString(SettingsMap.Scalar(Value(key)), CultureInfo.InvariantCulture) ?? string.Empty;
 

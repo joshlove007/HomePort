@@ -27,7 +27,7 @@ internal static class ConfigView
         foreach (var (key, value) in unmapped)
         {
             // The bag never holds secrets (they go to the secret store), but never show one if it somehow did.
-            config[key] = SettingsMap.IsSecretKey(key) ? SecretStore.Masked : value?.DeepClone();
+            config[key] = SettingsMap.IsSecretKey(key) || SettingsMap.ContainsSecret(value) ? SecretStore.Masked : value?.DeepClone();
         }
 
         foreach (var rule in SettingsMap.Settings)
@@ -50,6 +50,8 @@ internal static class ConfigView
 
         await AddWidgetsAsync(db, config, cancellationToken);
         await AddSecretsAsync(db, config, cancellationToken);
+        // Organizr always shows the install secret masked; HomePort creates it the first time it's needed anyway.
+        config[ConfigUpdate.HashKey] = SecretStore.Masked;
         return config;
     }
 

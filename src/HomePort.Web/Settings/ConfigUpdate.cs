@@ -11,8 +11,8 @@ namespace HomePort.Web.Settings;
 
 /// <summary>
 /// <c>PUT /api/v2/config</c> (docs/spec/api/settings.md): writes each Organizr key where <see cref="SettingsMap"/> says
-/// it lives (a settings property, a secret, a homepage widget) and anything else to the unmapped bag, or the secret store
-/// when it looks like a secret. Secrets follow <see cref="SecretStore.ApplyAsync"/>: <see cref="SecretStore.Masked"/>
+/// it lives (a settings property, a secret, a homepage widget) and anything else to the unmapped bag, or to the secret
+/// store when its name or anything inside its value looks like a secret, or it's kept there already. Secrets follow <see cref="SecretStore.ApplyAsync"/>: <see cref="SecretStore.Masked"/>
 /// keeps the stored value, an empty string clears it. All of it is one transaction, recorded in the audit log by key
 /// name only.
 /// </summary>

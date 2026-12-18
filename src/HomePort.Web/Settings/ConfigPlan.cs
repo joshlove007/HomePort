@@ -18,7 +18,7 @@ internal sealed class ConfigPlan
     private readonly List<(SettingRule Rule, JsonNode Value)> _settings = [];
     private readonly List<(string Name, string Value)> _secrets = [];
     private readonly Dictionary<WidgetRule, WidgetChange> _widgets = [];
-    private readonly Dictionary<string, JsonNode> _unmapped = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, JsonNode?> _unmapped = new(StringComparer.Ordinal);
     private string? _authBackend;
     private string? _ldapType;
     private string? _uuid;
@@ -76,13 +76,13 @@ internal sealed class ConfigPlan
             return AddWidget(widget, key, value);
         }
 
-        if (SettingsMap.IsSecretKey(key))
+        // Bag or secret store is decided in ApplyAsync: a key already kept as a secret stays one.
+        if (ConfigUpdate.Text(value) != SecretStore.Masked)
         {
-            return AddSecret(key, SettingsMap.UnmappedSecretName(key), value);
+            _unmapped[key] = value?.DeepClone();
+            Changed.Add(key);
         }
 
-        _unmapped[key] = Unmapped(key, value);
-        Changed.Add(key);
         return null;
     }
 
@@ -268,9 +268,27 @@ internal sealed class ConfigPlan
             Change(SettingsMap.LdapSection)["directoryType"] = SettingsMap.DirectoryTypeFor(_ldapType);
         }
 
+        // An unknown key goes to the secret store when its name or anything inside it looks secret, or when it's kept
+        // there already (so a saved-back ***Secure*** never lands in the bag); never in both places.
+        var unmappedNames = _unmapped.Keys.Select(SettingsMap.UnmappedSecretName).ToList();
+        var storedSecrets = (await db.Secrets.Where(s => unmappedNames.Contains(s.Name)).Select(s => s.Name).ToListAsync(cancellationToken))
+            .ToHashSet(StringComparer.Ordinal);
+        var unmappedSecrets = new List<(string Name, string Value)>();
         foreach (var (key, value) in _unmapped)
         {
-            Change(SettingsMap.UnmappedSection)[key] = value;
+            var name = SettingsMap.UnmappedSecretName(key);
+            if (SettingsMap.IsSecretKey(key) || SettingsMap.ContainsSecret(value) || storedSecrets.Contains(name))
+            {
+                unmappedSecrets.Add((name, ConfigUpdate.Text(value)));
+                if (Section(SettingsMap.UnmappedSection).ContainsKey(key))
+                {
+                    Change(SettingsMap.UnmappedSection).Remove(key);
+                }
+            }
+            else
+            {
+                Change(SettingsMap.UnmappedSection)[key] = Unmapped(key, value);
+            }
         }
 
         foreach (var name in touched)
@@ -288,7 +306,7 @@ internal sealed class ConfigPlan
         }
 
         await db.SaveChangesAsync(cancellationToken);
-        foreach (var (name, value) in _secrets)
+        foreach (var (name, value) in _secrets.Concat(unmappedSecrets))
         {
             await secrets.ApplyAsync(name, value, cancellationToken);
         }
@@ -314,9 +332,19 @@ internal sealed class ConfigPlan
         foreach (var (widget, change) in _widgets)
         {
             var item = items.Find(i => i.Type == widget.Type);
+            var defaultOrder = widget.OrderKeys.Min(k => k.Default);
             if (item is null)
             {
-                item = new HomepageItem { Type = widget.Type, RequiredGroupId = GroupLevels.CoAdmin, Order = widget.OrderKeys.Min(k => k.Default) };
+                // A saved-back config sends every widget's defaults; only make a row when something differs.
+                var unchanged = change.Enabled != true &&
+                                (change.GroupId ?? GroupLevels.CoAdmin) == GroupLevels.CoAdmin &&
+                                (change.Order ?? defaultOrder) == defaultOrder;
+                if (unchanged)
+                {
+                    continue;
+                }
+
+                item = new HomepageItem { Type = widget.Type, RequiredGroupId = GroupLevels.CoAdmin, Order = defaultOrder };
                 db.HomepageItems.Add(item);
                 items.Add(item);
             }

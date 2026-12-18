@@ -430,7 +430,9 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
 - `PUT /api/v2/config` writes each key where the tables above say. `***Secure***` leaves a secret as it is and `""`
   clears it, so a script can read the config and save it back. Password keys go to the secret store as sent; they are
   never encrypted Organizr's way. Any other key goes to the unmapped bag, or to the secret store as `unmapped.<key>`
-  when it looks like a secret. Values are normalised as Organizr does (`null` is `""`, `"true"`/`"false"` are booleans,
+  (the whole value, as JSON when it's an object) when its name looks like a secret, when anything inside its value
+  does, or when it's kept there already; it's never in both. A bag value with a secret-looking property inside reads
+  `***Secure***` too. Values are normalised as Organizr does (`null` is `""`, `"true"`/`"false"` are booleans,
   `dbLocation`/`logLocation` get forward slashes and a trailing `/`).
 - Where HomePort is stricter than Organizr: a value that isn't what the setting holds (a flag, a whole number, group
   mappings to group ids) is refused with 422 and nothing is saved; `organizrHash` and `uuid` can't be changed (sending

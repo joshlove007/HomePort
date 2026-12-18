@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Import;
 using HomePort.Web.Auth;
@@ -289,6 +290,93 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
         var sameOrigin = new HttpRequestMessage(HttpMethod.Put, new Uri("/api/v2/config", UriKind.Relative)) { Content = JsonContent.Create(new { title }) };
         sameOrigin.Headers.Add("Origin", "http://localhost");
         (await SendAsync(client, sameOrigin)).AssertSuccess("Config items updated");
+    }
+
+    [Fact]
+    public async Task Unknown_keys_with_secrets_inside_go_to_the_secret_store_whole()
+    {
+        using var client = await SignedInAsync(GroupLevels.Admin);
+        await _factory.UpdateAsync(async db =>
+        {
+            var bag = await db.Settings.FindAsync([SettingsMap.UnmappedSection], Cancel);
+            var json = ConfigView.Parse(bag?.Json ?? "{}");
+            json["sonarrServers"] = JsonNode.Parse("""{"main":{"url":"https://sonarr.example.test","apiKey":"synthetic-nested-1"}}""");
+            json["legacyList"] = JsonNode.Parse("""[{"name":"a","password":"synthetic-nested-2"}]""");
+            if (bag is null)
+            {
+                db.Settings.Add(new SettingsSection { Name = SettingsMap.UnmappedSection, Json = json.ToJsonString() });
+            }
+            else
+            {
+                bag.Json = json.ToJsonString();
+            }
+
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        // Already in the bag (an older save): masked on the way out.
+        using var response = await client.GetAsync(new Uri("/api/v2/config", UriKind.Relative), Cancel);
+        var text = await response.Content.ReadAsStringAsync(Cancel);
+        Assert.DoesNotContain("synthetic-nested", text, StringComparison.Ordinal);
+        var data = JsonElement.Parse(text).GetProperty("response").GetProperty("data");
+        Assert.Equal(Masked, data.GetProperty("sonarrServers").GetString());
+        Assert.Equal(Masked, data.GetProperty("legacyList").GetString());
+
+        // Written now: the whole value is one secret, and the key leaves the bag.
+        var value = new { main = new { url = "https://sonarr.example.test", apiKey = "synthetic-nested-3" } };
+        (await PutAsync(client, "/api/v2/config", new { sonarrServers = value })).AssertSuccess("Config items updated");
+
+        Assert.Equal(JsonSerializer.Serialize(value), await SecretAsync(SettingsMap.UnmappedSecretName("sonarrServers")));
+        Assert.DoesNotContain("sonarrServers", await SectionAsync(SettingsMap.UnmappedSection) ?? string.Empty, StringComparison.Ordinal);
+        Assert.Equal(Masked, (await GetAsync(client, "/api/v2/config/sonarrServers")).Data.GetString());
+    }
+
+    [Fact]
+    public async Task An_unknown_key_kept_as_a_secret_stays_one()
+    {
+        using var client = await SignedInAsync(GroupLevels.Admin);
+        var name = SettingsMap.UnmappedSecretName("legacyThing");
+        await SetSecretAsync(name, "synthetic-legacy");
+
+        (await PutAsync(client, "/api/v2/config", new { legacyThing = Masked })).AssertSuccess("Config items updated");
+        Assert.Equal("synthetic-legacy", await SecretAsync(name));
+        Assert.DoesNotContain("legacyThing", await SectionAsync(SettingsMap.UnmappedSection) ?? string.Empty, StringComparison.Ordinal);
+
+        (await PutAsync(client, "/api/v2/config", new { legacyThing = "synthetic-replaced" })).AssertSuccess("Config items updated");
+        Assert.Equal("synthetic-replaced", await SecretAsync(name));
+        Assert.DoesNotContain("legacyThing", await SectionAsync(SettingsMap.UnmappedSection) ?? string.Empty, StringComparison.Ordinal);
+
+        (await PutAsync(client, "/api/v2/config", new { legacyThing = "" })).AssertSuccess("Config items updated");
+        Assert.Null(await SecretAsync(name));
+        Assert.DoesNotContain("legacyThing", await SectionAsync(SettingsMap.UnmappedSection) ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_config_read_and_saved_back_changes_nothing()
+    {
+        using var client = await SignedInAsync(GroupLevels.Admin);
+        await SetSecretAsync("homepage.plex.token", "synthetic-roundtrip-plex");
+        await SetSecretAsync(SettingsMap.UnmappedSecretName("sabnzbdToken"), "synthetic-roundtrip-sab");
+        await SetSecretAsync(SettingsMap.UnmappedSecretName("oldThing"), "synthetic-roundtrip-old");
+        (await PutAsync(client, "/api/v2/config", new { sonarrURL = "https://sonarr.example.test", title = "Round trip" })).AssertSuccess("Config items updated");
+        var secretsBefore = await _factory.QueryAsync(db => db.Secrets.OrderBy(s => s.Name).Select(s => s.Name).ToListAsync(Cancel));
+        var widgetsBefore = await _factory.QueryAsync(db => db.HomepageItems.CountAsync(Cancel));
+        using var read = await client.GetAsync(new Uri("/api/v2/config", UriKind.Relative), Cancel);
+        var before = JsonElement.Parse(await read.Content.ReadAsStringAsync(Cancel)).GetProperty("response").GetProperty("data").GetRawText();
+
+        var request = new HttpRequestMessage(HttpMethod.Put, new Uri("/api/v2/config", UriKind.Relative))
+        {
+            Content = new StringContent(before, System.Text.Encoding.UTF8, "application/json"),
+        };
+        (await SendAsync(client, request)).AssertSuccess("Config items updated");
+
+        Assert.Equal(before, (await GetAsync(client, "/api/v2/config")).Data.GetRawText());
+        Assert.Equal(secretsBefore, await _factory.QueryAsync(db => db.Secrets.OrderBy(s => s.Name).Select(s => s.Name).ToListAsync(Cancel)));
+        Assert.Equal("synthetic-roundtrip-plex", await SecretAsync("homepage.plex.token"));
+        Assert.Equal("synthetic-roundtrip-sab", await SecretAsync(SettingsMap.UnmappedSecretName("sabnzbdToken")));
+        Assert.Equal("synthetic-roundtrip-old", await SecretAsync(SettingsMap.UnmappedSecretName("oldThing")));
+        Assert.DoesNotContain(Masked, await SectionAsync(SettingsMap.UnmappedSection) ?? string.Empty, StringComparison.Ordinal);
+        Assert.Equal(widgetsBefore, await _factory.QueryAsync(db => db.HomepageItems.CountAsync(Cancel)));
     }
 
     [Fact]
