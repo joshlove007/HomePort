@@ -1,4 +1,5 @@
 using HomePort.Data;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth;
@@ -198,8 +199,10 @@ internal sealed partial class PasswordSignIn(
     /// Checks a TOTP code (or one of the recovery codes, which is then used up) for <paramref name="user"/>. Each TOTP
     /// step and each recovery code works once, even for requests racing each other. A wrong code counts towards the
     /// lockout like a wrong password. When the stored secret can't be decrypted, only recovery codes work.
+    /// A code is only used up while the account's security stamp is still <paramref name="expectedStamp"/> (the one the
+    /// password was checked under), so a password reset or "sign out everywhere" committed meanwhile refuses it.
     /// </summary>
-    public async Task<SignInStatus> CheckTwoFactorAsync(HttpContext http, SigninSettings settings, User user, string? code, CancellationToken cancellationToken)
+    public async Task<SignInStatus> CheckTwoFactorAsync(HttpContext http, SigninSettings settings, User user, string? code, string expectedStamp, CancellationToken cancellationToken)
     {
         var ip = ClientIp(http);
         var account = SignInThrottle.AccountKey(user.Id);
@@ -217,12 +220,12 @@ internal sealed partial class PasswordSignIn(
             Audit(user, "signin.2fa-unreadable", "the stored TOTP secret can't be decrypted; an admin must reset two-factor sign-in");
             await db.SaveChangesAsync(cancellationToken);
         }
-        else if (Totp.Match(secret, code, time.GetUtcNow(), user.TotpLastStep) is { } step && await ConsumeStepAsync(user, step, cancellationToken))
+        else if (Totp.Match(secret, code, time.GetUtcNow(), user.TotpLastStep) is { } step && await ConsumeStepAsync(user, step, expectedStamp, cancellationToken))
         {
             return SignInStatus.Success;
         }
 
-        if (await ConsumeRecoveryCodeAsync(user, code, cancellationToken))
+        if (await ConsumeRecoveryCodeAsync(user, code, expectedStamp, cancellationToken))
         {
             Audit(user, "signin.recovery-code", null);
             await db.SaveChangesAsync(cancellationToken);
@@ -236,8 +239,11 @@ internal sealed partial class PasswordSignIn(
     /// <summary>
     /// Starts the session (remembered for <see cref="SigninSettings.RememberMeDays"/>, otherwise one day; new directory
     /// accounts are always remembered) and runs the signed-in hooks with the password, for SSO into other apps.
+    /// With <paramref name="requiredStamp"/> (after a two-factor step), the new session is revoked again and false
+    /// returned when the account's security stamp changed in the meantime.
     /// </summary>
-    public async Task CompleteAsync(HttpContext http, SigninSettings settings, PasswordCheck check, string password, bool remember, CancellationToken cancellationToken)
+    public async Task<bool> CompleteAsync(
+        HttpContext http, SigninSettings settings, PasswordCheck check, string password, bool remember, CancellationToken cancellationToken, string? requiredStamp = null)
     {
         var user = check.User ?? throw new InvalidOperationException("Only a successful check can complete a sign-in.");
         var method = check.Method ?? LocalMethod;
@@ -249,16 +255,30 @@ internal sealed partial class PasswordSignIn(
         throttle.RecordSuccess(SignInThrottle.AccountKey(user.Id), SignInThrottle.AccountKey(user.Username));
 
         var lifetime = remember || check.Created ? settings.RememberedLifetime : TimeSpan.FromDays(1);
-        await Sessions.StartAsync(http, user, lifetime);
+        var session = await Sessions.StartAsync(http, user, lifetime);
+
+        // A password reset or "sign out everywhere" may have committed after the code was checked: re-read the stamp now
+        // that the session exists, so whatever revoked sessions then can't have missed this one.
+        if (requiredStamp is not null &&
+            await db.Users.AsNoTracking().Where(u => u.Id == user.Id).Select(u => u.SecurityStamp).FirstOrDefaultAsync(cancellationToken) != requiredStamp)
+        {
+            await db.Sessions.Where(s => s.Id == session.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+            await http.SignOutAsync(AuthSetup.Scheme);
+            http.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity());
+            LogStampChangedDuringSignIn(logger, user.Id);
+            return false;
+        }
+
         await hooks.RunSignedInAsync(new SignInEvent(http, user, method, password, new Dictionary<string, string>()), cancellationToken);
         LogSignedIn(logger, user.Id, method);
+        return true;
     }
 
     // Only one request can move the last used step forward to this step; the other one loses.
-    private async Task<bool> ConsumeStepAsync(User user, long step, CancellationToken cancellationToken)
+    private async Task<bool> ConsumeStepAsync(User user, long step, string expectedStamp, CancellationToken cancellationToken)
     {
         var changed = await db.Users
-            .Where(u => u.Id == user.Id && (u.TotpLastStep == null || u.TotpLastStep < step))
+            .Where(u => u.Id == user.Id && u.SecurityStamp == expectedStamp && (u.TotpLastStep == null || u.TotpLastStep < step))
             .ExecuteUpdateAsync(u => u.SetProperty(x => x.TotpLastStep, step), cancellationToken);
         if (changed != 1)
         {
@@ -270,7 +290,7 @@ internal sealed partial class PasswordSignIn(
     }
 
     // Compare-and-swap on the stored list: if another request used a code meanwhile, start again from the new list.
-    private async Task<bool> ConsumeRecoveryCodeAsync(User user, string? code, CancellationToken cancellationToken)
+    private async Task<bool> ConsumeRecoveryCodeAsync(User user, string? code, string expectedStamp, CancellationToken cancellationToken)
     {
         var stored = user.TotpRecoveryCodes;
         for (var attempt = 0; attempt < 3; attempt++)
@@ -281,7 +301,7 @@ internal sealed partial class PasswordSignIn(
             }
 
             var changed = await db.Users
-                .Where(u => u.Id == user.Id && u.TotpRecoveryCodes == stored)
+                .Where(u => u.Id == user.Id && u.SecurityStamp == expectedStamp && u.TotpRecoveryCodes == stored)
                 .ExecuteUpdateAsync(u => u.SetProperty(x => x.TotpRecoveryCodes, remaining), cancellationToken);
             if (changed == 1)
             {
@@ -483,4 +503,7 @@ internal sealed partial class PasswordSignIn(
 
     [LoggerMessage(EventId = 405, Level = LogLevel.Warning, Message = "The directory accepted a new name, but its name or email already belongs to another account; no account was created")]
     private static partial void LogDirectoryCollision(ILogger logger);
+
+    [LoggerMessage(EventId = 406, Level = LogLevel.Warning, Message = "User {UserId}'s security stamp changed during a two-factor sign-in (password reset or sign out everywhere); the new session was revoked")]
+    private static partial void LogStampChangedDuringSignIn(ILogger logger, int userId);
 }

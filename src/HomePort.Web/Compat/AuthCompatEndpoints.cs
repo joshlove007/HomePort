@@ -62,15 +62,18 @@ internal static class AuthCompatEndpoints
             return OrganizrResponse.Error("User credentials incorrect", StatusCodes.Status401Unauthorized);
         }
 
+        // The stamp the password was checked under; a two-factor sign-in only completes while it still holds.
+        string? stamp = null;
         if (await signIn.HasTwoFactorAsync(user, cancellationToken))
         {
+            stamp = user.SecurityStamp;
             var code = body.GetValueOrDefault("tfaCode");
             if (string.IsNullOrWhiteSpace(code))
             {
                 return OrganizrResponse.Warning("2FA Code Needed", statusCode: StatusCodes.Status422UnprocessableEntity);
             }
 
-            switch (await signIn.CheckTwoFactorAsync(http, settings, user, code, cancellationToken))
+            switch (await signIn.CheckTwoFactorAsync(http, settings, user, code, stamp, cancellationToken))
             {
                 case SignInStatus.LockedOut:
                     return LockedOut(http, settings);
@@ -79,8 +82,9 @@ internal static class AuthCompatEndpoints
             }
         }
 
-        await signIn.CompleteAsync(http, settings, check, password, remember: body.ContainsKey("remember"), cancellationToken);
-        return OrganizrResponse.Success();
+        return await signIn.CompleteAsync(http, settings, check, password, remember: body.ContainsKey("remember"), cancellationToken, stamp)
+            ? OrganizrResponse.Success()
+            : OrganizrResponse.Error("User credentials incorrect", StatusCodes.Status401Unauthorized);
     }
 
     private static IResult LockedOut(HttpContext http, SigninSettings settings)

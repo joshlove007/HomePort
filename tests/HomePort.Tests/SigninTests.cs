@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Auth;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -734,6 +735,62 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Empty(SigninFixture.SetCookies(response));
         Assert.False((await SessionOfAsync(user.Id)).Revoked);
+    }
+
+    [Fact]
+    public async Task A_stamp_change_just_before_the_code_is_used_refuses_it()
+    {
+        await UseSettingsAsync();
+        var secret = Totp.NewSecret();
+        var user = await AddTwoFactorUserAsync("stamp-race-code", secret, ["nnnnn-ppppp"]);
+        await using var scope = _fixture.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var tracked = await db.Users.SingleAsync(u => u.Id == user.Id, Cancel);
+        var stamp = tracked.SecurityStamp;
+        var http = NewContext(scope.ServiceProvider);
+
+        // A password reset commits after the page compared stamps but before the code is used.
+        await _fixture.Factory.UpdateAsync(other => other.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, "rotated"), Cancel));
+        var signIn = scope.ServiceProvider.GetRequiredService<PasswordSignIn>();
+        var withCode = await signIn.CheckTwoFactorAsync(http, new SigninSettings(), tracked, Totp.Code(secret, Totp.StepAt(DateTimeOffset.UtcNow)), stamp, Cancel);
+        var withRecovery = await signIn.CheckTwoFactorAsync(http, new SigninSettings(), tracked, "nnnnn-ppppp", stamp, Cancel);
+
+        Assert.Equal(SignInStatus.Failed, withCode);
+        Assert.Equal(SignInStatus.Failed, withRecovery);
+        var after = await _fixture.ReloadAsync(user.Id);
+        Assert.Null(after.TotpLastStep);
+        Assert.Single(after.TotpRecoveryCodes!.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    [Fact]
+    public async Task A_stamp_change_between_the_code_and_the_session_revokes_the_new_session()
+    {
+        await UseSettingsAsync();
+        var user = await _fixture.AddUserAsync("stamp-race-session", "Correct-horse-1");
+        await using var scope = _fixture.Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var tracked = await db.Users.SingleAsync(u => u.Id == user.Id, Cancel);
+        var stamp = tracked.SecurityStamp;
+        var signIn = scope.ServiceProvider.GetRequiredService<PasswordSignIn>();
+        var check = new PasswordCheck(SignInStatus.Success, tracked, PasswordSignIn.LocalMethod);
+
+        // "Sign out everywhere" commits after the code was accepted.
+        await _fixture.Factory.UpdateAsync(other => other.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, "rotated"), Cancel));
+        var refused = await signIn.CompleteAsync(NewContext(scope.ServiceProvider), new SigninSettings(), check, "Correct-horse-1", false, Cancel, stamp);
+        var allowed = await signIn.CompleteAsync(NewContext(scope.ServiceProvider), new SigninSettings(), check, "Correct-horse-1", false, Cancel, "rotated");
+
+        Assert.False(refused);
+        Assert.True(allowed);
+        var sessions = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.Where(x => x.UserId == user.Id).OrderBy(x => x.Created).Select(x => x.Revoked).ToListAsync(Cancel));
+        Assert.Equal([true, false], sessions);
+    }
+
+    private static DefaultHttpContext NewContext(IServiceProvider services)
+    {
+        var http = new DefaultHttpContext { RequestServices = services };
+        http.Connection.RemoteIpAddress = IPAddress.Parse(SigninFixture.NewIp());
+        http.Request.Host = new HostString("localhost");
+        return http;
     }
 
     [Fact]
