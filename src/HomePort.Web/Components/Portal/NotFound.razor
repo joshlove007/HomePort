@@ -1,0 +1,30 @@
+@page "/not-found"
+@page "/status/{Code:int}"
+
+@* Also shown for other error statuses: HostingSetup re-executes /status/{code} for pages (not for /api). *@
+<PageTitle>@Title · HomePort</PageTitle>
+
+<section class="hp-card hp-narrow">
+    <h1>@Title</h1>
+    <p class="hp-muted">@Text</p>
+    <a href="/" class="hp-button">Back to start</a>
+</section>
+
+@code {
+    [Parameter]
+    public int Code { get; set; } = StatusCodes.Status404NotFound;
+
+    private string Title => Code switch
+    {
+        StatusCodes.Status404NotFound => "Nothing here",
+        StatusCodes.Status403Forbidden => "No access",
+        _ => "Something went wrong",
+    };
+
+    private string Text => Code switch
+    {
+        StatusCodes.Status404NotFound => "That page doesn't exist.",
+        StatusCodes.Status403Forbidden => "Your account isn't allowed to open this page. Ask an admin if you need it.",
+        _ => "The request couldn't be completed. Try again in a moment.",
+    };
+}

@@ -1,0 +1,49 @@
+@inherits LayoutComponentBase
+
+@* Interactive (the admin pages set @rendermode InteractiveServer), so MudBlazor's providers and dark mode toggle work. *@
+<MudThemeProvider @ref="_themeProvider" Theme="HomePortTheme.Theme" @bind-IsDarkMode="_isDarkMode" />
+<MudPopoverProvider />
+<MudDialogProvider />
+<MudSnackbarProvider />
+
+<MudLayout>
+    <MudAppBar Elevation="0">
+        <a href="/" class="hp-brand" aria-label="HomePort home" data-enhance-nav="false">
+            <img src="homeport-logo.svg" alt="" width="30" height="30" />
+            <span class="hp-brand-name">HomePort</span>
+            <span class="hp-brand-tag">Admin</span>
+        </a>
+        <MudSpacer />
+        <MudTooltip Text="@(_isDarkMode ? "Switch to light mode" : "Switch to dark mode")">
+            <MudIconButton Icon="@(_isDarkMode ? Icons.Material.Outlined.LightMode : Icons.Material.Outlined.DarkMode)"
+                           Color="Color.Inherit" OnClick="ToggleDarkMode" aria-label="Toggle dark mode" />
+        </MudTooltip>
+    </MudAppBar>
+    <MudMainContent>
+        <MudContainer MaxWidth="MaxWidth.Large" Class="py-8">
+            @Body
+        </MudContainer>
+    </MudMainContent>
+</MudLayout>
+
+<div id="blazor-error-ui" data-nosnippet>
+    Something went wrong.
+    <a href="." class="reload">Reload</a>
+    <span class="dismiss">🗙</span>
+</div>
+
+@code {
+    private MudThemeProvider? _themeProvider;
+    private bool _isDarkMode;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && _themeProvider is not null)
+        {
+            _isDarkMode = await _themeProvider.GetSystemDarkModeAsync();
+            StateHasChanged();
+        }
+    }
+
+    private void ToggleDarkMode() => _isDarkMode = !_isDarkMode;
+}

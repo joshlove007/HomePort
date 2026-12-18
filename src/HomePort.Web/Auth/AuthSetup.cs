@@ -1,0 +1,64 @@
+using HomePort.Web.Hosting;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components.Authorization;
+
+namespace HomePort.Web.Auth;
+
+/// <summary>The HomePort session cookie and group-level authorization. Sign-in flows build on <see cref="Sessions"/>.</summary>
+internal static class AuthSetup
+{
+    public const string Scheme = "HomePort";
+    public const string CookieName = "homeport_session";
+    public const string SignInPath = "/signin";
+
+    /// <summary>Query parameter carrying the return URL, the same name the forward-auth sign-in link uses.</summary>
+    public const string ReturnUrlParameter = "rd";
+
+    /// <summary>The cookie expires after this long without a visit. The session row's own expiry is the hard limit.</summary>
+    public static readonly TimeSpan IdleTimeout = TimeSpan.FromDays(7);
+
+    public static void AddHomePortAuth(this WebApplicationBuilder builder, HomePortOptions options)
+    {
+        builder.Services.AddAuthentication(Scheme)
+            .AddCookie(Scheme, cookie =>
+            {
+                cookie.Cookie.Name = CookieName;
+                cookie.Cookie.HttpOnly = true;
+                cookie.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                cookie.Cookie.SameSite = SameSiteMode.Lax;
+                cookie.Cookie.Domain = string.IsNullOrWhiteSpace(options.CookieDomain) ? null : options.CookieDomain.Trim();
+                cookie.ExpireTimeSpan = IdleTimeout;
+                cookie.SlidingExpiration = true;
+                cookie.LoginPath = SignInPath;
+                cookie.ReturnUrlParameter = ReturnUrlParameter;
+                cookie.Events.OnValidatePrincipal = Sessions.ValidateAsync;
+
+                // APIs answer 401 instead of redirecting to the sign-in page.
+                var redirectToLogin = cookie.Events.OnRedirectToLogin;
+                cookie.Events.OnRedirectToLogin = context =>
+                {
+                    if (context.Request.Path.StartsWithSegments("/api"))
+                    {
+                        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                        return Task.CompletedTask;
+                    }
+
+                    return redirectToLogin(context);
+                };
+
+                // Signed in but not allowed: a plain 403 (pages show the status page), not a redirect to a separate page.
+                cookie.Events.OnRedirectToAccessDenied = context =>
+                {
+                    context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                    return Task.CompletedTask;
+                };
+            });
+
+        builder.Services.AddAuthorization();
+        builder.Services.AddSingleton<IAuthorizationPolicyProvider, GroupPolicyProvider>();
+        builder.Services.AddSingleton<IAuthorizationHandler, GroupRequirementHandler>();
+        builder.Services.AddScoped<AuthenticationStateProvider, SessionRevalidation>();
+        builder.Services.AddCascadingAuthenticationState();
+    }
+}

@@ -1,0 +1,23 @@
+@page "/Error"
+@using System.Diagnostics
+
+<PageTitle>Error · HomePort</PageTitle>
+
+<section class="hp-card hp-narrow">
+    <h1>Something went wrong</h1>
+    <p class="hp-muted">The error was logged. Try again in a moment.</p>
+    @if (!string.IsNullOrEmpty(RequestId))
+    {
+        <p class="hp-muted">Reference: <code>@RequestId</code></p>
+    }
+</section>
+
+@code {
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    private string? RequestId { get; set; }
+
+    protected override void OnInitialized() =>
+        RequestId = Activity.Current?.Id ?? HttpContext?.TraceIdentifier;
+}

@@ -1,0 +1,115 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using HomePort.Data;
+
+namespace HomePort.Tests;
+
+public sealed partial class PageTests : IClassFixture<HomePortFactory>
+{
+    private readonly HomePortFactory _factory;
+
+    public PageTests(HomePortFactory factory) => _factory = factory;
+
+    [Fact]
+    public async Task Healthz_returns_ok()
+    {
+        using var client = _factory.AnonymousClient();
+
+        using var response = await client.GetAsync(new Uri("/healthz", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Home_page_is_static_html_with_the_product_name_and_security_headers()
+    {
+        using var client = _factory.AnonymousClient();
+
+        using var response = await client.GetAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
+        var html = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("<h1>HomePort</h1>", html, StringComparison.Ordinal);
+        Assert.Contains("Every SHIP has a HomePort.", html, StringComparison.Ordinal);
+        Assert.Contains("homeport-logo", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<!--Blazor:{", html, StringComparison.Ordinal);
+        Assert.Contains("frame-ancestors 'self'", response.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+    }
+
+    [Fact]
+    public async Task The_blazor_script_the_home_page_references_downloads()
+    {
+        using var client = _factory.AnonymousClient();
+        var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        var script = BlazorScript().Match(html);
+        Assert.True(script.Success, "The home page doesn't reference blazor.web.js");
+        using var response = await client.GetAsync(new Uri("/" + script.Value, UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Sign_in_page_is_a_placeholder()
+    {
+        using var client = _factory.AnonymousClient();
+
+        var html = await client.GetStringAsync(new Uri("/signin", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Contains("Sign-in arrives in the next step", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Admin_sends_anonymous_visitors_to_sign_in()
+    {
+        using var client = _factory.AnonymousClient();
+
+        using var response = await client.GetAsync(new Uri("/admin", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal("/signin?rd=%2Fadmin", response.Headers.Location!.PathAndQuery);
+    }
+
+    [Fact]
+    public async Task Admin_is_forbidden_for_a_user_and_open_to_a_co_admin()
+    {
+        using var userClient = await _factory.SignedInClientAsync(await _factory.AddUserAsync("plain-user", GroupLevels.User));
+        using var coAdminClient = await _factory.SignedInClientAsync(await _factory.AddUserAsync("co-admin", GroupLevels.CoAdmin));
+
+        using var denied = await userClient.GetAsync(new Uri("/admin", UriKind.Relative), TestContext.Current.CancellationToken);
+        using var allowed = await coAdminClient.GetAsync(new Uri("/admin", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Contains("No access", await denied.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        var html = await allowed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("mud-card", html, StringComparison.Ordinal);
+        Assert.Contains("<!--Blazor:{", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Unknown_pages_show_the_not_found_page()
+    {
+        using var client = _factory.AnonymousClient();
+
+        using var response = await client.GetAsync(new Uri("/no-such-page", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Contains("Nothing here", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Api_paths_get_bare_status_codes_not_pages()
+    {
+        using var client = _factory.AnonymousClient();
+
+        using var response = await client.GetAsync(new Uri("/api/v2/no-such-route", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Empty(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+    }
+
+    [GeneratedRegex(@"_framework/blazor\.web[^""]*\.js")]
+    private static partial Regex BlazorScript();
+}
