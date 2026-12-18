@@ -202,7 +202,7 @@ public sealed class UnifiConnections(TimeProvider time)
             server.BaseUri.AbsoluteUri, server.DisableCertCheck, server.UseCustomCertificate, credentials.Username, credentials.Password))));
 
     private static bool IsTransport(Exception exception) =>
-        exception is HttpRequestException or TaskCanceledException or IOException or System.Security.Authentication.AuthenticationException;
+        exception is HttpRequestException or OperationCanceledException or IOException or System.Security.Authentication.AuthenticationException;
 
     private sealed class Entry
     {

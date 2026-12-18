@@ -8,7 +8,7 @@ namespace HomePort.Tests;
 /// <summary>
 /// A classic UniFi controller on a real local port (Kestrel) whose health answer is broken in a chosen way, so it goes
 /// through HomePort's real HTTP handler, decompression included. Bodies: <c>gzip</c> and <c>br</c> are junk under
-/// that Content-Encoding, <c>duplicate</c> is JSON with repeated keys.
+/// that Content-Encoding, <c>duplicate</c> is JSON with repeated keys, <c>stall</c> sends the headers and then hangs.
 /// </summary>
 internal sealed class BrokenUnifiServer : IAsyncDisposable
 {
@@ -50,6 +50,23 @@ internal sealed class BrokenUnifiServer : IAsyncDisposable
     {
         Interlocked.Increment(ref _healthCalls);
         http.Response.ContentType = "application/json";
+        if (_body == "stall")
+        {
+            // Headers and the start of a body, then nothing until the client gives up.
+            http.Response.ContentLength = 1000;
+            await http.Response.Body.WriteAsync("{\"meta\":"u8.ToArray());
+            await http.Response.Body.FlushAsync();
+            try
+            {
+                await Task.Delay(Timeout.Infinite, http.RequestAborted);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+
+            return;
+        }
+
         byte[] bytes = _body switch
         {
             "gzip" => [0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09],

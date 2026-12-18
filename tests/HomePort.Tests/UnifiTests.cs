@@ -251,6 +251,30 @@ public sealed class UnifiTests
     }
 
     [Fact]
+    public async Task A_controller_that_stalls_after_the_headers_fails_within_the_timeout_and_frees_the_controller()
+    {
+        await using var server = await BrokenUnifiServer.StartAsync("stall");
+        var services = new ServiceCollection();
+        services.AddIntegrationClient(UnifiConnect.ClientName);
+        await using var provider = services.BuildServiceProvider();
+        var controller = IntegrationServer.Create(server.Url, timeout: TimeSpan.FromSeconds(1))!;
+        var client = provider.GetRequiredService<IntegrationClients>().Create<UnifiClient>(UnifiConnect.ClientName, controller);
+        var connections = new UnifiConnections(TimeProvider.System);
+        var credentials = new UnifiCredentials(FakeUnifiController.Username, FakeUnifiController.Password);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var first = await connections.GetHealthAsync(client, controller, credentials, "default", fresh: false, Cancel).WaitAsync(TimeSpan.FromSeconds(20), Cancel);
+        var elapsed = watch.Elapsed;
+        // The controller is free again: the next call gets the cached failure at once instead of waiting for the first.
+        var second = await connections.GetHealthAsync(client, controller, credentials, "default", fresh: false, Cancel).WaitAsync(TimeSpan.FromSeconds(5), Cancel);
+
+        Assert.Equal(UnifiOutcome.Unreachable, first.Outcome);
+        Assert.InRange(elapsed, TimeSpan.FromSeconds(0.9), TimeSpan.FromSeconds(10));
+        Assert.Equal(UnifiOutcome.Unreachable, second.Outcome);
+        Assert.Equal(1, server.HealthCalls);
+    }
+
+    [Fact]
     public async Task Sessions_are_reused_renewed_after_a_401_and_bounded()
     {
         var controller = new FakeUnifiController();

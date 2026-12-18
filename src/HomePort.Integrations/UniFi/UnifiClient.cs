@@ -41,11 +41,12 @@ public sealed class UnifiClient(HttpClient http)
     /// </summary>
     public async Task<UnifiProbe> ProbeAsync(CancellationToken cancellationToken)
     {
+        using var deadline = Deadline(cancellationToken);
         var target = http.BaseAddress!;
         for (var hop = 0; ; hop++)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, target);
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             if (Header(response, CsrfHeader) is { } token)
             {
                 return new UnifiProbe(true, token);
@@ -78,7 +79,8 @@ public sealed class UnifiClient(HttpClient http)
             request.Headers.TryAddWithoutValidation(CsrfHeader, probe.CsrfToken);
         }
 
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using var deadline = Deadline(cancellationToken);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
         if (!response.IsSuccessStatusCode || SessionCookie(response) is not { } cookie)
         {
             return null;
@@ -101,7 +103,8 @@ public sealed class UnifiClient(HttpClient http)
             request.Headers.TryAddWithoutValidation(CsrfHeader, session.CsrfToken);
         }
 
-        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        using var deadline = Deadline(cancellationToken);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
         if (!response.IsSuccessStatusCode)
         {
             return new UnifiReply(response.StatusCode, null);
@@ -109,7 +112,7 @@ public sealed class UnifiClient(HttpClient http)
 
         try
         {
-            return new UnifiReply(response.StatusCode, await ReadJsonAsync(response, cancellationToken));
+            return new UnifiReply(response.StatusCode, await ReadJsonAsync(response, deadline.Token));
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -117,6 +120,18 @@ public sealed class UnifiClient(HttpClient http)
             // whatever the body did wrong, the request failed.
             return new UnifiReply(response.StatusCode, null);
         }
+    }
+
+    /// <summary>
+    /// The whole call within the client's timeout, reading the body included: with <c>ResponseHeadersRead</c>,
+    /// <see cref="HttpClient.Timeout"/> alone stops counting once the headers are in. When it fires, the call throws
+    /// <see cref="OperationCanceledException"/> while the caller's own token is still uncancelled.
+    /// </summary>
+    private CancellationTokenSource Deadline(CancellationToken cancellationToken)
+    {
+        var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(http.Timeout);
+        return deadline;
     }
 
     private bool IsSameServer(Uri uri) =>
