@@ -86,7 +86,9 @@
                     }
                 </MudTd>
             </RowTemplate>
-            <NoRecordsContent><MudText>No gated apps yet.</MudText></NoRecordsContent>
+            <NoRecordsContent>
+                <EmptyState Icon="@Icons.Material.Outlined.Shield" Text="No apps are gated yet. Add one to let HomePort decide who may open it." />
+            </NoRecordsContent>
         </MudTable>
 
         @if (_form is not null)

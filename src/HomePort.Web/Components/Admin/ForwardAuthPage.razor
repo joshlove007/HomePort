@@ -35,6 +35,10 @@
         <MudCard Outlined="true">
             <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Protected hosts</MudText></MudCardHeader>
             <MudCardContent>
+                @if (_savedHostCount == 0)
+                {
+                    <EmptyState Icon="@Icons.Material.Outlined.Dns" Text="No hosts are behind forward auth yet. List the apps your proxy checks with HomePort below." />
+                }
                 <MudTextField T="string" Label="Hosts behind forward auth" @bind-Value="_hosts" Lines="4"
                               HelperText="One per line or comma separated, for example sonarr.example.com or *.example.com. After signing in, people are only sent back to these hosts (and HomePort)." />
             </MudCardContent>
@@ -64,6 +68,7 @@
 
 @code {
     private string? _hosts;
+    private int _savedHostCount;
     private bool _redirect;
     private string? _resolvable;
     private string? _redirectUrl;
@@ -77,6 +82,7 @@
             return (await settings.GetAsync<GateSettings>(GateSettings.Section), await settings.GetAsync<ForwardAuthRedirectSettings>(ForwardAuthRedirectSettings.Section));
         });
         _hosts = string.Join(Environment.NewLine, gate.Hosts);
+        _savedHostCount = gate.Hosts.Count;
         _redirect = redirect.ForwardAuthRedirect;
         _resolvable = string.Join(Environment.NewLine, gate.ResolvableHostNames);
         _redirectUrl = redirect.ForwardAuthRedirectUrl;
