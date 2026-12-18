@@ -51,6 +51,10 @@ public sealed partial class OrganizrImport
         var holders = await db.ExternalLogins
             .Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer)
             .ToDictionaryAsync(l => l.Subject, l => l.UserId, StringComparer.Ordinal, cancellationToken);
+        // One directory link per account: one made for another directory (other servers) is moved to this one.
+        var existing = await db.ExternalLogins
+            .Where(l => l.Provider == DirectoryIdentity.Provider && run.ImportedUserIds.Contains(l.UserId))
+            .ToDictionaryAsync(l => l.UserId, cancellationToken);
         var linked = 0;
         foreach (var user in await db.Users.Where(u => run.ImportedUserIds.Contains(u.Id)).OrderBy(u => u.Id).ToListAsync(cancellationToken))
         {
@@ -63,7 +67,17 @@ public sealed partial class OrganizrImport
 
             if (!holders.ContainsKey(subject))
             {
-                db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = issuer, Subject = subject, UserId = user.Id, Linked = run.Now });
+                if (existing.TryGetValue(user.Id, out var previous))
+                {
+                    previous.Issuer = issuer;
+                    previous.Subject = subject;
+                    previous.Linked = run.Now;
+                }
+                else
+                {
+                    db.ExternalLogins.Add(new ExternalLogin { Provider = DirectoryIdentity.Provider, Issuer = issuer, Subject = subject, UserId = user.Id, Linked = run.Now });
+                }
+
                 holders[subject] = user.Id;
                 linked++;
             }

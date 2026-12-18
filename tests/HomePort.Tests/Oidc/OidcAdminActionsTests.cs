@@ -175,8 +175,9 @@ public sealed class OidcAdminActionsTests : IDisposable
             (await CompatCalls.PutAsync(coAdmin, $"/api/v2/users/{byCoAdmin.Id}", new { email = "c2@example.test" })).AssertSuccess("User info updated");
         }
 
-        Assert.Equal("import", (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == byAdmin.Id, Ct))).AuthSource);
-        Assert.Equal("local", (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == byCoAdmin.Id, Ct))).AuthSource);
+        Assert.True((await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == byAdmin.Id, Ct))).IdentifiersTrusted);
+        Assert.False((await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == byCoAdmin.Id, Ct))).IdentifiersTrusted);
+        Assert.Equal("import", (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Id == byCoAdmin.Id, Ct))).AuthSource);
     }
 
     [Fact]

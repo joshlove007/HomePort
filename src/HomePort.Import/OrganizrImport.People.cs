@@ -163,6 +163,9 @@ public sealed partial class OrganizrImport
                 hash = null;
             }
 
+            // The same person as an earlier import from this install keeps HomePort's own state (disabled, locked, how
+            // they sign in); only the provenance record decides that, not anything they or an admin may have edited.
+            var samePerson = false;
             if (!users.TryGetValue(userId, out var user))
             {
                 user = new User { Id = userId, Username = username };
@@ -172,13 +175,12 @@ public sealed partial class OrganizrImport
             }
             else
             {
-                // Someone else's row (a HomePort account, or one imported from another Organizr install): whatever let
-                // them in (sessions, SSO links, their secrets) must not carry over to the new owner.
-                // Imported accounts are 'import', or 'ldap' once linked to the imported directory.
-                if (user.AuthSource is not (ImportedAuthSource or DirectoryIdentity.Provider) || !fromThisInstall.Contains(userId))
+                samePerson = fromThisInstall.Contains(userId);
+                if (!samePerson)
                 {
+                    // Someone else's row (a HomePort account, or one imported from another Organizr install): whatever
+                    // let them in (sessions, SSO links, their secrets) must not carry over to the new owner.
                     replaced.Add((userId, user.Username, username));
-                    // HomePort-only state belonged to the old owner; a re-import of the same person keeps it.
                     user.Disabled = false;
                     user.LastLogin = null;
                 }
@@ -195,9 +197,14 @@ public sealed partial class OrganizrImport
             user.PasswordHash = hash;
             user.GroupId = groupId.Value;
             user.Image = run.Images.Map(Decode(Text(row, "image")), $"user '{username}'");
-            user.Locked = Flag(row, "locked");
             user.Created = Loose.Time(row.GetValueOrDefault("register_date")) ?? run.Now;
-            user.AuthSource = ImportedAuthSource;
+            // The import vouches for the username and email it writes (single sign-on may link by them).
+            user.IdentifiersTrusted = true;
+            if (!samePerson)
+            {
+                user.Locked = Flag(row, "locked");
+                user.AuthSource = ImportedAuthSource;
+            }
 
             var authService = Text(row, "auth_service") ?? "internal";
             if (authService.StartsWith("google::", StringComparison.Ordinal) && authService.Length > 8)

@@ -55,6 +55,7 @@ public sealed class OrganizrImportTests
             Assert.Equal(["admin", "alice", "carol"], users.Select(u => u.Username));
             // The fixture signs in through LDAP ('both'), so imported accounts become directory accounts with their own link.
             Assert.All(users, u => Assert.Equal(DirectoryIdentity.Provider, u.AuthSource));
+            Assert.All(users, u => Assert.True(u.IdentifiersTrusted));
             var ldapLinks = await db.ExternalLogins.Where(l => l.Provider == DirectoryIdentity.Provider).OrderBy(l => l.UserId).ToListAsync(Cancel);
             Assert.Equal([(1, "admin"), (2, "alice"), (3, "carol")], ldapLinks.Select(l => (l.UserId, l.Subject)));
             Assert.All(ldapLinks, l => Assert.Equal(DirectoryIdentity.Issuer(["ldap://dc1.example.test, ldaps://dc2.example.test"], false, string.Empty), l.Issuer));
@@ -766,6 +767,54 @@ public sealed class OrganizrImportTests
 
         Assert.Contains("checked by the directory only", error.Message, StringComparison.Ordinal);
         await factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Re_importing_with_another_server_string_moves_each_users_one_directory_link()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        organizr.EditConfig("'authBackendHost' => 'ldap://dc1.example.test, ldaps://dc2.example.test'", "'authBackendHost' => 'ldaps://dc-new.example.test'");
+
+        await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db =>
+        {
+            var links = await db.ExternalLogins.Where(l => l.Provider == DirectoryIdentity.Provider).OrderBy(l => l.UserId).ToListAsync(Cancel);
+            Assert.Equal([1, 2, 3], links.Select(l => l.UserId));
+            Assert.All(links, l => Assert.Equal(DirectoryIdentity.Issuer(["ldaps://dc-new.example.test"], false, string.Empty), l.Issuer));
+        });
+    }
+
+    [Fact]
+    public async Task Re_importing_after_a_self_edit_keeps_the_persons_sessions_links_and_flags()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        await factory.UpdateAsync(async db =>
+        {
+            // Carol edited her own email (no longer trusted for single sign-on) and an admin disabled her.
+            var carol = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
+            carol.Email = "carol.edited@example.test";
+            carol.IdentifiersTrusted = false;
+            carol.Disabled = true;
+            db.Sessions.Add(new Session { Id = "carol-session", UserId = 3, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db =>
+        {
+            var carol = await db.Users.SingleAsync(u => u.Id == 3, Cancel);
+            Assert.True(carol.Disabled);
+            Assert.True(carol.IdentifiersTrusted);
+            Assert.True(await db.Sessions.AnyAsync(s => s.Id == "carol-session", Cancel));
+            Assert.Equal(2, await db.ExternalLogins.CountAsync(l => l.UserId == 3, Cancel));
+        });
     }
 
     [Fact]

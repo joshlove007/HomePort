@@ -133,10 +133,28 @@ internal sealed partial class PasswordSignIn(
                         break;
                     }
 
+                    // Disabled and locked accounts don't sign in, and nothing about them changes.
+                    if (local.Disabled || local.Locked)
+                    {
+                        return await FailAsync(ip, account, local, settings, cancellationToken);
+                    }
+
                     // Only the account's own user name links it; an email match signs in (as Organizr does) but links nothing.
+                    // An account has one directory link; one made under other servers moves to this directory (only an
+                    // ordinary account gets here without the link: admins need it already).
                     if (linkedTo is null && byUsername)
                     {
-                        db.ExternalLogins.Add(NewLink(local, issuer, subject));
+                        if (await db.ExternalLogins.FirstOrDefaultAsync(l => l.UserId == local.Id && l.Provider == LdapMethod, cancellationToken) is { } previous)
+                        {
+                            previous.Issuer = issuer;
+                            previous.Subject = subject;
+                            previous.Linked = time.GetUtcNow().UtcDateTime;
+                        }
+                        else
+                        {
+                            db.ExternalLogins.Add(NewLink(local, issuer, subject));
+                        }
+
                         await db.SaveChangesAsync(cancellationToken);
                     }
 
@@ -147,15 +165,19 @@ internal sealed partial class PasswordSignIn(
                         SyncDirectoryPassword(local, password);
                     }
 
-                    return local.Disabled
-                        ? await FailAsync(ip, account, local, settings, cancellationToken)
-                        : await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
+                    return await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
                 }
-                catch (DbUpdateException) when (attempt == 0)
+                catch (DbUpdateException exception)
                 {
+                    // A unique link or name another sign-in just took: reload and check again once; after that give up
+                    // on the directory for this attempt (the mode decides whether the local password may still work).
                     db.ChangeTracker.Clear();
                     local = await FindUserAsync(name, cancellationToken);
                     account = local is null ? account : SignInThrottle.AccountKey(local.Id);
+                    if (attempt > 0)
+                    {
+                        LogDirectoryLinkFailed(logger, exception, local?.Id);
+                    }
                 }
             }
         }
@@ -172,7 +194,7 @@ internal sealed partial class PasswordSignIn(
             return await FailAsync(ip, account, null, settings, cancellationToken);
         }
 
-        if (!LocalPasswords.Verify(local, password, out var needsRehash) || local.Disabled)
+        if (!LocalPasswords.Verify(local, password, out var needsRehash) || local.Disabled || local.Locked)
         {
             return await FailAsync(ip, account, local, settings, cancellationToken);
         }
@@ -238,8 +260,6 @@ internal sealed partial class PasswordSignIn(
         var user = check.User ?? throw new InvalidOperationException("Only a successful check can complete a sign-in.");
         var method = check.Method ?? LocalMethod;
         user.LastLogin = time.GetUtcNow().UtcDateTime;
-        // A password sign-in also proves who is at the keyboard, so it lifts the lock screen.
-        user.Locked = false;
         Audit(user, "signin.ok", $"method={method} ip={ClientIp(http)}");
         await db.SaveChangesAsync(cancellationToken);
         throttle.RecordSuccess(SignInThrottle.AccountKey(user.Id), SignInThrottle.AccountKey(user.Username));
@@ -430,6 +450,8 @@ internal sealed partial class PasswordSignIn(
             GroupId = defaultGroup,
             Created = time.GetUtcNow().UtcDateTime,
             AuthSource = LdapMethod,
+            // The directory vouches for this name and email.
+            IdentifiersTrusted = true,
         };
         SyncDirectoryPassword(user, password);
         db.Users.Add(user);
@@ -487,6 +509,9 @@ internal sealed partial class PasswordSignIn(
 
     [LoggerMessage(EventId = 405, Level = LogLevel.Warning, Message = "The directory accepted a new name, but its name or email already belongs to another account; no account was created")]
     private static partial void LogDirectoryCollision(ILogger logger);
+
+    [LoggerMessage(EventId = 407, Level = LogLevel.Warning, Message = "Couldn't save the directory link for user {UserId}; the directory sign-in was refused")]
+    private static partial void LogDirectoryLinkFailed(ILogger logger, Exception exception, int? userId);
 
     [LoggerMessage(EventId = 406, Level = LogLevel.Warning, Message = "User {UserId}'s security stamp changed during a two-factor sign-in (password reset or sign out everywhere); the new session was revoked")]
     private static partial void LogStampChangedDuringSignIn(ILogger logger, int userId);

@@ -46,9 +46,16 @@ public sealed class User
     /// <summary>The last TOTP time step accepted, so a code can't be used twice.</summary>
     public long? TotpLastStep { get; set; }
 
-    /// <summary>Where the account came from: <c>local</c>, <c>ldap</c>, <c>oidc</c> or <c>import</c>.</summary>
+    /// <summary>Where the account came from: <c>local</c>, <c>ldap</c>, <c>oidc</c> or <c>import</c>. Never changed by later edits.</summary>
     [MaxLength(50)]
     public string AuthSource { get; set; } = "local";
+
+    /// <summary>
+    /// Whether the username and email were set by a source HomePort trusts (the directory or an import created the
+    /// account, or an Admin changed them for someone else), so single sign-on may link to the account by them
+    /// automatically. Cleared when the owner or a Co-Admin changes them (docs/spec/auth-and-sso.md §9 item 7).
+    /// </summary>
+    public bool IdentifiersTrusted { get; set; }
 
     /// <summary>
     /// Changes whenever something about signing in to this account changes: its password, a "sign out everywhere",

@@ -107,6 +107,14 @@
             <MudCard Outlined="true">
                 <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">LDAP / Active Directory</MudText></MudCardHeader>
                 <MudCardContent>
+                    @if (_savedIssuer is not null && IssuerOf(_hosts, _ldap) != _savedIssuer)
+                    {
+                        <MudAlert Severity="Severity.Warning" Class="mb-3">
+                            You changed the servers or base DN. When you save, every account linked to the directory (admins
+                            included) is moved to the new one and can then sign in through it. Only do this for the same
+                            directory under a new address.
+                        </MudAlert>
+                    }
                     <MudGrid>
                         <MudItem xs="12" md="6">
                             <MudTextField T="string" Label="Servers" @bind-Value="_hosts" HelperText="ldaps://dc1.example.com, ldaps://dc2.example.com" />
@@ -196,6 +204,7 @@
     private string? _newApiKey;
     private bool _hasApiKey;
     private bool _isAdmin;
+    private string? _savedIssuer;
     private CurrentUser _caller = CurrentUser.Guest;
     private string? _suggestedCookieDomain;
 
@@ -209,6 +218,7 @@
         _ldap = await Settings.GetAsync<LdapSettings>(LdapSettings.Section);
         _returnHosts = string.Join(", ", _signin.ReturnHosts);
         _hosts = string.Join(", ", _ldap.Hosts);
+        _savedIssuer = PasswordSignIn.DirectoryIssuer(_ldap);
         _bindPassword = await Secrets.GetAsync(LdapSettings.BindPasswordSecret) is null ? string.Empty : SecretStore.Masked;
         _caller = CurrentUser.From((await AuthenticationState).User);
         _isAdmin = await AccessNowAsync() == SettingsAccess.Admin;
@@ -264,11 +274,25 @@
 
             _signin!.ReturnHosts = Split(_returnHosts);
             _ldap!.Hosts = Split(_hosts);
-            await Settings.SaveAsync(SigninSettings.Section, _signin);
-            await Settings.SaveAsync(LdapSettings.Section, _ldap!);
-            await Secrets.ApplyAsync(LdapSettings.BindPasswordSecret, _bindPassword);
+            int moved;
+            // One transaction: the settings and the directory links they describe change together.
+            await using (var transaction = await Db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable))
+            {
+                var oldIssuer = PasswordSignIn.DirectoryIssuer(await Settings.GetAsync<LdapSettings>(LdapSettings.Section));
+                await Settings.SaveAsync(SigninSettings.Section, _signin);
+                await Settings.SaveAsync(LdapSettings.Section, _ldap!);
+                await Secrets.ApplyAsync(LdapSettings.BindPasswordSecret, _bindPassword);
+                moved = await DirectoryLinks.MoveToIssuerAsync(Db, oldIssuer, PasswordSignIn.DirectoryIssuer(_ldap!), Time.GetUtcNow().UtcDateTime, CancellationToken.None);
+                await transaction.CommitAsync();
+            }
+
+            _savedIssuer = PasswordSignIn.DirectoryIssuer(_ldap!);
             _bindPassword = await Secrets.GetAsync(LdapSettings.BindPasswordSecret) is null ? string.Empty : SecretStore.Masked;
             Snackbar.Add("Saved", Severity.Success);
+            if (moved > 0)
+            {
+                Snackbar.Add($"{moved} directory account(s) now sign in through the new directory settings.", Severity.Warning);
+            }
         }
         finally
         {
@@ -347,6 +371,8 @@
         Snackbar.Add("Only admins can do that.", Severity.Error);
         return false;
     }
+
+    private static string IssuerOf(string? hosts, LdapSettings ldap) => DirectoryIdentity.Issuer(Split(hosts), ldap.UseSsl, ldap.BaseDn);
 
     private static List<string> Split(string? text) =>
         [.. (text ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
