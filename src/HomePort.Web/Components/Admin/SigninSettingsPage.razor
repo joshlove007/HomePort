@@ -2,11 +2,14 @@
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @attribute [AdminNav("Sign-in", Icon = Icons.Material.Filled.Login, Group = "Settings", Order = 20)]
+@using HomePort.Integrations
+@using HomePort.Web.Admin
 @using Microsoft.EntityFrameworkCore
 @inject SettingsStore Settings
 @inject SecretStore Secrets
 @inject CompatKeys CompatKeys
 @inject LdapDirectory Directory
+@inject LdapCertificateAuthority LdapCa
 @inject ISnackbar Snackbar
 @inject HomePortDb Db
 @inject HomePort.Web.Hosting.HomePortOptions Options
@@ -144,7 +147,39 @@
                         <MudItem xs="12" md="8">
                             <MudSwitch T="bool" @bind-Value="_ldap.UseSsl" Color="Color.Primary" Label="LDAPS" />
                             <MudSwitch T="bool" @bind-Value="_ldap.UseStartTls" Color="Color.Primary" Label="StartTLS" />
-                            <MudSwitch T="bool" @bind-Value="_ldap.VerifyCertificate" Color="Color.Primary" Label="Check the server certificate" />
+                            <MudSwitch T="bool" @bind-Value="_ldap.VerifyCertificate" Color="Color.Primary" Label="Check the server certificate (turning this off only works on Windows)" />
+                        </MudItem>
+                        @if (!_ldap.VerifyCertificate && !LdapGateway.CanSkipCertificateCheck)
+                        {
+                            <MudItem xs="12">
+                                <MudAlert Severity="Severity.Warning">
+                                    The certificate check is switched off, but HomePort runs on Linux, where it can't be: the
+                                    directory's certificate is still checked. If that fails, upload the CA that issued it below.
+                                </MudAlert>
+                            </MudItem>
+                        }
+                        <MudItem xs="12">
+                            <MudText Typo="Typo.subtitle2">Certificate authority for LDAPS and StartTLS</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">
+                                If the directory's certificate comes from your own CA (usual for Active Directory), upload that
+                                CA certificate (PEM or DER, the root and any intermediates). The directory's certificate must
+                                then chain to it, and only to it, and match the server name you entered above. It's separate
+                                from the homepage's custom CA.
+                            </MudText>
+                            <div class="d-flex align-center gap-2 flex-wrap">
+                                <MudChip T="string" Color="@(_hasLdapCa ? Color.Success : Color.Default)" Variant="Variant.Outlined">
+                                    @(_hasLdapCa ? "A CA certificate is uploaded" : "No CA certificate: the system's trusted CAs apply")
+                                </MudChip>
+                                <MudFileUpload T="IBrowserFile" Accept=".pem,.crt,.cer,.der" FilesChanged="UploadLdapCaAsync">
+                                    <CustomContent>
+                                        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Upload" Disabled="_busy" OnClick="@context.OpenFilePickerAsync">Upload CA certificate</MudButton>
+                                    </CustomContent>
+                                </MudFileUpload>
+                                @if (_hasLdapCa)
+                                {
+                                    <MudButton Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" Disabled="_busy" OnClick="RemoveLdapCaAsync">Remove</MudButton>
+                                }
+                            </div>
                         </MudItem>
                         <MudItem xs="12" md="4">
                             <MudTextField T="string" Label="Test user name" @bind-Value="_testUser" />
@@ -203,6 +238,7 @@
     private string? _testPassword;
     private string? _newApiKey;
     private bool _hasApiKey;
+    private bool _hasLdapCa;
     private bool _isAdmin;
     private string? _savedIssuer;
     private CurrentUser _caller = CurrentUser.Guest;
@@ -223,6 +259,7 @@
         _caller = CurrentUser.From((await AuthenticationState).User);
         _isAdmin = await AccessNowAsync() == SettingsAccess.Admin;
         _hasApiKey = _isAdmin && await CompatKeys.GetApiKeyAsync(CancellationToken.None) is not null;
+        _hasLdapCa = LdapCa.IsUploaded;
         _suggestedCookieDomain = CompatCookies.UsableCookieDomainSuggestion(new Uri(Navigation.BaseUri).Host);
     }
 
@@ -349,6 +386,92 @@
         }
     }
 
+    private async Task UploadLdapCaAsync(IBrowserFile? file)
+    {
+        if (file is null)
+        {
+            return;
+        }
+
+        if (file.Size > CustomCertificateAuthority.MaxFileBytes)
+        {
+            Snackbar.Add("Upload a CA certificate of at most 64 KB.", Severity.Error);
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            byte[] bytes;
+            await using (var stream = file.OpenReadStream(CustomCertificateAuthority.MaxFileBytes))
+            using (var buffer = new MemoryStream())
+            {
+                await stream.CopyToAsync(buffer);
+                bytes = buffer.ToArray();
+            }
+
+            var error = await SaveLdapCaAsync(Db, _caller, Time, LdapCa, bytes, CancellationToken.None);
+            Snackbar.Add(error ?? "CA certificate saved. Use Test LDAP to check the connection.", error is null ? Severity.Success : Severity.Error);
+            _hasLdapCa = LdapCa.IsUploaded;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RemoveLdapCaAsync()
+    {
+        _busy = true;
+        try
+        {
+            var error = await RemoveLdapCaAsync(Db, _caller, Time, LdapCa, CancellationToken.None);
+            Snackbar.Add(error ?? "CA certificate removed.", error is null ? Severity.Success : Severity.Error);
+            _hasLdapCa = LdapCa.IsUploaded;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>
+    /// Stores the LDAP CA for <paramref name="caller"/> if they're an admin right now (it decides which directory servers
+    /// sign-in trusts, like the directory settings), and audits it. Returns an error message, or null when saved.
+    /// </summary>
+    internal static async Task<string?> SaveLdapCaAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, LdapCertificateAuthority authority, byte[] upload, CancellationToken cancellationToken)
+    {
+        if (await AccessAsync(db, caller, time.GetUtcNow().UtcDateTime, cancellationToken) != SettingsAccess.Admin)
+        {
+            return "Only admins can do that.";
+        }
+
+        if (await authority.SaveAsync(upload, cancellationToken) is { } error)
+        {
+            return error;
+        }
+
+        AdminAudit.Add(db, caller, time, "ldap.ca", "LDAP CA certificate uploaded");
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    /// <summary>Removes the LDAP CA if <paramref name="caller"/> is an admin right now; see <see cref="SaveLdapCaAsync"/>.</summary>
+    internal static async Task<string?> RemoveLdapCaAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, LdapCertificateAuthority authority, CancellationToken cancellationToken)
+    {
+        if (await AccessAsync(db, caller, time.GetUtcNow().UtcDateTime, cancellationToken) != SettingsAccess.Admin)
+        {
+            return "Only admins can do that.";
+        }
+
+        authority.Remove();
+        AdminAudit.Add(db, caller, time, "ldap.ca", "LDAP CA certificate removed");
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
     private async Task GenerateApiKeyAsync()
     {
         if (!await RequireAdminAsync())
@@ -377,6 +500,12 @@
     private static List<string> Split(string? text) =>
         [.. (text ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
 
+    // A failed TLS handshake (often an untrusted certificate) only shows up as a connect error.
+    private string TlsHint() =>
+        _ldap is null || !(_ldap.Endpoints().UseSsl || _ldap.UseStartTls) ? string.Empty
+        : _hasLdapCa ? " Check that the uploaded CA issued the directory's certificate and that the server name above is one the certificate names."
+        : " If the directory's certificate comes from your own CA, upload that CA certificate.";
+
     private void Report(LdapBindResult result, string success)
     {
         switch (result.Status)
@@ -388,10 +517,10 @@
                 Snackbar.Add("The directory rejected the user name or password.", Severity.Error);
                 break;
             case LdapBindStatus.Unreachable:
-                Snackbar.Add($"Could not connect: {result.Error}", Severity.Error);
+                Snackbar.Add($"Could not connect: {result.Error}{TlsHint()}", Severity.Error);
                 break;
             default:
-                Snackbar.Add($"The directory said: {result.Error}", Severity.Error);
+                Snackbar.Add($"The directory said: {result.Error}{TlsHint()}", Severity.Error);
                 break;
         }
     }
