@@ -32,8 +32,9 @@
   }
 }
 
-/* A light/dark choice made in the portal (theme cookie) overrides the system setting. */
-.hp-portal[data-theme="light"] {
+/* A light/dark choice (theme cookie, shared by the portal and admin) overrides the system setting. */
+.hp-portal[data-theme="light"],
+.hp-admin[data-theme="light"] {
   color-scheme: light;
   --hp-bg: #f6f8fb;
   --hp-surface: #ffffff;
@@ -44,7 +45,8 @@
   --hp-header-text: #f8fafc;
 }
 
-.hp-portal[data-theme="dark"] {
+.hp-portal[data-theme="dark"],
+.hp-admin[data-theme="dark"] {
   color-scheme: dark;
   --hp-bg: #0b1220;
   --hp-surface: #111a2e;

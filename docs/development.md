@@ -169,7 +169,17 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   ```
 
   Links without a `Group` come first; groups sort by their lowest `Order`, links inside by `Order` then title. Pages
-  whose route has parameters aren't listed, and links the caller's group can't open are hidden.
+  whose route has parameters aren't listed, and links the caller's group can't open are hidden. Every entry has an
+  `Icon`. Today's groups, most used first: People (10s), Portal (20s), Sign-in & SSO (30s), Settings (40s), Plugins
+  (50s), System (60s). `Group = "Homepage"` (`AdminNav.HomepageGroup`) is special: a homepage widget's settings page
+  isn't in the menu but on *Portal > Homepage*, which lists every widget with that page's icon and a Settings link, and
+  the page itself gets a "Portal › Homepage" breadcrumb and the widget's switch, who-sees-it and refresh at the top.
+- The admin shell (`Components/Layout/AdminLayout.razor`, `wwwroot/css/admin.css`) mirrors the portal header: 64px,
+  white with a divider in light mode and navy in dark, "← Portal", the logo with an "Admin" tag, and the same user menu
+  (Account, Appearance: System / Light / Dark, Sign out). Light/dark is the `homeport_theme` cookie shared with the
+  portal (`light`, `dark`, or absent for the system setting): AdminLayout reads it while prerendering, so the first
+  paint is right, and `wwwroot/js/admin-theme.js` writes it with portal.js's attributes. `.hp-admin[data-theme]` makes
+  app.css's `--hp-*` tokens follow that choice, as `.hp-portal[data-theme]` does on the portal.
 - **Add a personal page to the `/account` hub the same way**: `@attribute [AccountLink("Sessions", "Where you're
   signed in", Order = 20)]` on a `Components/Portal/` page (the user menu's "Account" entry opens the hub).
 - Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor.
@@ -287,7 +297,7 @@ ms, default `refreshMs`), `EnabledKey` (Organizr's key named in "module is not e
 How it fits together:
 
 - **Which cards show.** Each widget has one `HomepageItems` row (its first by order, then id) with `Enabled`, `Order`
-  and `RequiredGroupId`, edited on *Admin > Homepage > Widgets*. A card is shown when its row is enabled, the caller's
+  and `RequiredGroupId`, edited on *Admin > Portal > Homepage* (or at the top of the widget's settings page). A card is shown when its row is enabled, the caller's
   group id is at most `RequiredGroupId` (998 any signed-in user, 999 everyone) and `MissingSettingAsync` returns null.
   Cards are in ascending `Order`, ties by id.
 - **Data.** `homepage.js` fetches `GET /homepage/data/<type>` when the card is shown and then every refresh interval
@@ -318,7 +328,7 @@ How it fits together:
   the widget's settings section.
 - **Settings page.** Add `Widgets/<Name>/<Name>SettingsPage.razor` with `@layout AdminLayout`,
   `@rendermode InteractiveServer`, `@attribute [RequireGroup(GroupLevels.CoAdmin)]`,
-  `@attribute [AdminNav("<Name>", Group = "Homepage", Order = <n>)]` and `@inherits AdminPage`, and point the
+  `@attribute [AdminNav("<Name>", Icon = Icons.Material.Filled.<Icon>, Group = "Homepage", Order = <n>)]` and `@inherits AdminPage`, and point the
   widget's `SettingsPage` at it. Secrets use `SecretStore` as `homepage.<type>.<name>`.
 - **Images.** `GET /api/v2/homepage/image?source=<type>&img=..&height=..&width=..&key=..[&type=..]` checks the gate of
   the widget named by `source` (Organizr's is open; HomePort's isn't), then calls its `LoadImageAsync`. Height and

@@ -1,87 +1,194 @@
 @inherits LayoutComponentBase
+@implements IAsyncDisposable
+@inject NavigationManager Navigation
+@inject IJSRuntime JS
+@inject ISnackbar Snackbar
 
-@* Interactive (the admin pages set @rendermode InteractiveServer), so MudBlazor's providers and dark mode toggle work. *@
-<MudThemeProvider @ref="_themeProvider" Theme="HomePortTheme.Theme" @bind-IsDarkMode="_isDarkMode" />
+@* Interactive (the admin pages set @rendermode InteractiveServer), so MudBlazor's providers work. Light or dark is the
+   one choice shared with the portal (the homeport_theme cookie: light, dark, or absent for the system setting), read
+   while prerendering so the first paint is right. The header mirrors the portal's (docs/development.md, "Header"). *@
+<HeadContent>
+    <link rel="stylesheet" href="@Assets["css/admin.css"]" />
+</HeadContent>
+<MudThemeProvider @ref="_themeProvider" Theme="HomePortTheme.Theme" IsDarkMode="_isDarkMode" IsDarkModeChanged="OnSystemDarkModeChanged"
+                  ObserveSystemDarkModeChange="FollowsSystem" />
+@((MarkupString)ThemeStyle)
 <MudPopoverProvider />
 <MudDialogProvider />
 <MudSnackbarProvider />
 
-<MudLayout>
-    <MudAppBar Elevation="0">
-        <MudIconButton Icon="@Icons.Material.Filled.Menu" Color="Color.Inherit" Edge="Edge.Start" OnClick="ToggleDrawer" aria-label="Toggle menu" />
-        <a href="/" class="hp-brand" aria-label="HomePort home" data-enhance-nav="false">
-            <img src="homeport-logo.svg" alt="" width="30" height="30" />
+<div class="hp-admin" data-theme="@(FollowsSystem ? null : ThemeChoice)">
+    <header class="hp-header hp-admin-header">
+        <button type="button" class="hp-icon-button hp-admin-menu-button" @onclick="ToggleDrawer" aria-label="Admin menu" title="Admin menu"
+                aria-expanded="@(_drawerOpen ? "true" : "false")">
+            <MudIcon Icon="@Icons.Material.Filled.Menu" aria-hidden="true" />
+        </button>
+        <a href="/" class="hp-admin-portal-link" data-enhance-nav="false" title="Back to the portal">
+            <MudIcon Icon="@Icons.Material.Filled.ArrowBack" Size="Size.Small" aria-hidden="true" />
+            <span>Portal</span>
+        </a>
+        <a href="/admin" class="hp-brand" aria-label="HomePort admin overview">
+            <img src="homeport-logo.svg" alt="" width="32" height="32" />
             <span class="hp-brand-name">HomePort</span>
             <span class="hp-brand-tag">Admin</span>
         </a>
-        <MudSpacer />
-        <MudTooltip Text="@(_isDarkMode ? "Switch to light mode" : "Switch to dark mode")">
-            <MudIconButton Icon="@(_isDarkMode ? Icons.Material.Outlined.LightMode : Icons.Material.Outlined.DarkMode)"
-                           Color="Color.Inherit" OnClick="ToggleDarkMode" aria-label="Toggle dark mode" />
-        </MudTooltip>
-    </MudAppBar>
-    <MudDrawer @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Variant="DrawerVariant.Responsive" Elevation="0">
-        @* Built from [AdminNav] on the admin pages themselves; see AdminNav.cs. *@
-        <MudNavMenu>
-            @foreach (var (group, items) in AdminNav.Arrange(_visibleItems))
-            {
-                if (group is null)
+        <span class="hp-spacer"></span>
+        <AdminUserMenu Theme="@(ThemeChoice ?? "")" ThemeChanged="SetThemeAsync" />
+    </header>
+    <MudLayout>
+        @* Always there from tablet width up; on a phone it slides over the content from the menu button. *@
+        <MudDrawer @bind-Open="_drawerOpen" ClipMode="DrawerClipMode.Always" Variant="DrawerVariant.Responsive" Breakpoint="Breakpoint.Sm"
+                   Elevation="0" Class="hp-admin-drawer">
+            @* Built from [AdminNav] on the admin pages themselves; see AdminNav.cs. *@
+            <MudNavMenu Class="hp-admin-nav" aria-label="Admin">
+                @foreach (var (group, items) in AdminNav.Arrange(_visibleItems))
                 {
+                    if (group is not null)
+                    {
+                        <div class="hp-admin-nav-heading" role="heading" aria-level="2">@group</div>
+                    }
                     @foreach (var item in items)
                     {
-                        <MudNavLink Href="@item.Href" Icon="@item.Icon" Match="NavLinkMatch.All">@item.Title</MudNavLink>
+                        <MudNavLink Href="@item.Href" Icon="@item.Icon" Match="@(item.Href == "/admin" ? NavLinkMatch.All : NavLinkMatch.Prefix)">@item.Title</MudNavLink>
                     }
                 }
-                else
+            </MudNavMenu>
+        </MudDrawer>
+        <MudMainContent>
+            <MudContainer MaxWidth="MaxWidth.Large" Class="py-8">
+                @if (AdminNav.HomepageSettingsAt(CurrentPath) is { } widgetPage)
                 {
-                    <MudNavGroup Title="@group" Expanded="true">
-                        @foreach (var item in items)
-                        {
-                            <MudNavLink Href="@item.Href" Icon="@item.Icon" Match="NavLinkMatch.All">@item.Title</MudNavLink>
-                        }
-                    </MudNavGroup>
+                    <nav class="hp-admin-breadcrumb" aria-label="Breadcrumb">
+                        <ol>
+                            <li>Portal</li>
+                            <li><MudLink Href="@HomepagePage.Path">Homepage</MudLink></li>
+                            <li aria-current="page">@widgetPage.Title</li>
+                        </ol>
+                    </nav>
+                    <WidgetPlacement @key="widgetPage.Href" SettingsPage="@widgetPage.Href" />
                 }
-            }
-        </MudNavMenu>
-    </MudDrawer>
-    <MudMainContent>
-        <MudContainer MaxWidth="MaxWidth.Large" Class="py-8">
-            @Body
-        </MudContainer>
-    </MudMainContent>
-</MudLayout>
+                @Body
+            </MudContainer>
+        </MudMainContent>
+    </MudLayout>
+</div>
 
 <div id="blazor-error-ui" data-nosnippet>
     Something went wrong.
     <a href="." class="reload">Reload</a>
     <button type="button" class="dismiss" aria-label="Dismiss">🗙</button>
 </div>
-
 @code {
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
 
+    // Only there while prerendering.
+    [CascadingParameter]
+    private HttpContext? HttpContext { get; set; }
+
+    /// <summary>"light" or "dark" when chosen, "" to follow the system. Read from the cookie while prerendering and carried over to the live connection.</summary>
+    [PersistentState]
+    public string? ThemeChoice { get; set; }
+
     private MudThemeProvider? _themeProvider;
+    private IJSObjectReference? _themeScript;
     private bool _isDarkMode;
+    private bool _systemKnown;
     private bool _drawerOpen = true;
     private IReadOnlyList<AdminNavItem> _visibleItems = [];
 
+    private bool FollowsSystem => ThemeChoice is not ("light" or "dark");
+
+    private string CurrentPath => "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0];
+
+    // Until the live connection knows the system setting, the dark colors follow it in CSS so nothing flashes.
+    private string ThemeStyle => FollowsSystem
+        ? _systemKnown ? string.Empty : $"<style>{HomePortTheme.SystemDarkCss}</style>"
+        : $"<style>:root {{ color-scheme: {ThemeChoice}; }}</style>";
+
     protected override async Task OnInitializedAsync()
     {
+        if (HttpContext is not null)
+        {
+            ThemeChoice = HttpContext.Request.Cookies[PortalLayout.ThemeCookie] is "light" or "dark" ? HttpContext.Request.Cookies[PortalLayout.ThemeCookie] : "";
+        }
+
+        _isDarkMode = ThemeChoice == "dark";
+        // Bottom centre, so messages never cover the header.
+        Snackbar.Configuration.PositionClass = Defaults.Classes.Position.BottomCenter;
         var user = CurrentUser.From((await AuthenticationState).User);
         _visibleItems = [.. AdminNav.Items.Where(item => user.Meets(item.MaxLevel))];
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (firstRender && _themeProvider is not null)
+        if (!firstRender || _themeProvider is null)
+        {
+            return;
+        }
+
+        if (ThemeChoice is null)
+        {
+            // Not prerendered, so the cookie wasn't read on the server.
+            ThemeChoice = await CallThemeScriptAsync("readTheme") ?? "";
+            _isDarkMode = ThemeChoice == "dark";
+        }
+
+        if (FollowsSystem)
         {
             _isDarkMode = await _themeProvider.GetSystemDarkModeAsync();
-            StateHasChanged();
+        }
+
+        _systemKnown = true;
+        StateHasChanged();
+    }
+
+    /// <summary>"light", "dark" or "" (follow the system), saved in the cookie the portal reads too.</summary>
+    private async Task SetThemeAsync(string choice)
+    {
+        ThemeChoice = choice is "light" or "dark" ? choice : "";
+        _isDarkMode = FollowsSystem ? _themeProvider is not null && await _themeProvider.GetSystemDarkModeAsync() : ThemeChoice == "dark";
+        _systemKnown = true;
+        await CallThemeScriptAsync("saveTheme", ThemeChoice);
+    }
+
+    // Only while following the system: MudBlazor then reports when it changes.
+    private void OnSystemDarkModeChanged(bool dark)
+    {
+        if (FollowsSystem)
+        {
+            _isDarkMode = dark;
         }
     }
 
-    private void ToggleDarkMode() => _isDarkMode = !_isDarkMode;
-
     private void ToggleDrawer() => _drawerOpen = !_drawerOpen;
+
+    private async Task<string?> CallThemeScriptAsync(string function, params object?[] args)
+    {
+        try
+        {
+            _themeScript ??= await JS.InvokeAsync<IJSObjectReference>("import", $"./{Assets["js/admin-theme.js"]}");
+            return await _themeScript.InvokeAsync<string?>(function, args);
+        }
+        catch (Exception e) when (e is JSException or JSDisconnectedException or TaskCanceledException)
+        {
+            // The page still switches; the choice just isn't remembered.
+            return null;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_themeScript is not null)
+        {
+            try
+            {
+                await _themeScript.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+                // The circuit is gone, and the module with it.
+            }
+        }
+    }
 }
