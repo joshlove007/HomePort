@@ -1,0 +1,122 @@
+using System.Text.Json;
+using HomePort.Web.Auth;
+using HomePort.Web.Users.Identity;
+
+namespace HomePort.Tests;
+
+public sealed class IdentityValuesTests
+{
+    private static readonly IdentityDefaults Directory = IdentityDefaults.ForDirectory("activeDirectory");
+    private static readonly IdentityDefaults Entra = IdentityDefaults.ForProvider("preferred_username", entra: true);
+    private static readonly IdentityDefaults Generic = IdentityDefaults.ForProvider(null, entra: false);
+    private static readonly string[] AltMails = ["ann.alt@corp.example"];
+
+    [Fact]
+    public void Proxy_addresses_give_only_their_smtp_entries_lower_case_and_once()
+    {
+        var mapping = new IdentityMapping { OtherEmails = ["proxyAddresses", "otherMailbox"] };
+        var person = Person(new()
+        {
+            ["proxyAddresses"] = ["SMTP:Primary@Corp.Example", "smtp:alias@corp.example", "X500:/o=corp/cn=alias", "sip:alias@corp.example", "not an address"],
+            ["otherMailbox"] = ["ALIAS@corp.example", "home@example.test", "guest@guest.com"],
+        });
+
+        var values = IdentityValues.FromDirectory(person, mapping, Directory)!;
+
+        Assert.Equal(["primary@corp.example", "alias@corp.example", "home@example.test"], values.OtherEmails);
+    }
+
+    [Fact]
+    public void An_entry_that_wasnt_read_changes_nothing_but_an_empty_attribute_clears()
+    {
+        Assert.Null(IdentityValues.FromDirectory(new LdapPerson("a@example.test", "A", null), new IdentityMapping(), Directory));
+
+        var values = IdentityValues.FromDirectory(Person(new() { ["mail"] = ["not-an-address"] }), new IdentityMapping(), Directory)!;
+
+        Assert.Equal(new IdentityValue(null), values.DisplayName);
+        Assert.Equal(new IdentityValue(null), values.PrincipalName);
+        // An unusable address is left alone rather than clearing a good one.
+        Assert.Null(values.Email);
+        Assert.Empty(values.OtherEmails!);
+    }
+
+    [Fact]
+    public void Several_names_take_the_first_with_a_value_and_switched_off_fields_arent_read()
+    {
+        var mapping = new IdentityMapping { DisplayName = "nickname, displayName", NotSynced = ["Email"] };
+        var values = IdentityValues.FromDirectory(Person(new() { ["displayName"] = ["Ann\nExample\u0007 "], ["mail"] = ["ann@example.test"] }), mapping, Directory)!;
+
+        Assert.Equal("Ann Example", values.DisplayName!.Value);
+        Assert.Null(values.Email);
+        Assert.Null(mapping.Names(IdentityField.Email, Directory));
+    }
+
+    [Fact]
+    public void Entra_principal_names_fall_back_to_preferred_username_and_untrusted_providers_give_only_a_display_name()
+    {
+        var claims = Claims(new { name = "Ann", preferred_username = "ann@corp.example", email = "ann.mail@corp.example", mail_alt = AltMails });
+        var mapping = new IdentityMapping { OtherEmails = ["mail_alt"] };
+
+        var vouched = IdentityValues.FromClaims(claims, mapping, Entra, identifiersVouched: true, trustedEmail: "ann.mail@corp.example");
+        var unvouched = IdentityValues.FromClaims(claims, mapping, Generic, identifiersVouched: false, trustedEmail: null);
+
+        Assert.Equal(("Ann", "ann@corp.example", "ann.mail@corp.example"), (vouched.DisplayName!.Value, vouched.PrincipalName!.Value, vouched.Email!.Value));
+        Assert.Equal(["ann.alt@corp.example"], vouched.OtherEmails);
+        Assert.Equal("Ann", unvouched.DisplayName!.Value);
+        Assert.Null(unvouched.PrincipalName);
+        Assert.Null(unvouched.Email);
+        Assert.Null(unvouched.OtherEmails);
+    }
+
+    [Fact]
+    public void The_standard_email_claim_only_counts_when_the_provider_vouches_for_that_address()
+    {
+        var claims = Claims(new { email = "unverified@example.test", work_mail = "work@example.test" });
+
+        var standard = IdentityValues.FromClaims(claims, new IdentityMapping(), Generic, identifiersVouched: true, trustedEmail: null);
+        var custom = IdentityValues.FromClaims(claims, new IdentityMapping { Email = "work_mail" }, Generic, identifiersVouched: true, trustedEmail: null);
+
+        Assert.Null(standard.Email);
+        Assert.Equal("work@example.test", custom.Email!.Value);
+    }
+
+    [Fact]
+    public void Graph_other_mails_count_only_for_entra_and_only_when_graph_answered()
+    {
+        var claims = Claims(new { name = "Ann" });
+        var mapping = new IdentityMapping { GraphOtherMails = true };
+
+        Assert.Equal(["graph@example.test"], IdentityValues.FromClaims(claims, mapping, Entra, true, null, ["Graph@Example.Test"]).OtherEmails);
+        Assert.Null(IdentityValues.FromClaims(claims, mapping, Entra, true, null, graphOtherMails: null).OtherEmails);
+        Assert.Null(mapping.Names(IdentityField.OtherEmails, Generic));
+    }
+
+    [Theory]
+    [InlineData("otherMailbox", true, null)]
+    [InlineData("ms-Mcs-AdmPwd", true, "can't be used")]
+    [InlineData("unicodePwd", true, "can't be used")]
+    [InlineData("userPassword", true, "can't be used")]
+    [InlineData("mail=x", true, "can't be used")]
+    [InlineData("http://schemas.example/claims/upn", false, null)]
+    [InlineData("access_token", false, "can't be used")]
+    public void Names_that_could_hold_secrets_or_arent_names_are_refused(string name, bool directory, string? problem)
+    {
+        var mapping = new IdentityMapping { DisplayName = name };
+
+        var result = mapping.Normalize(directory);
+
+        if (problem is null)
+        {
+            Assert.Null(result);
+        }
+        else
+        {
+            Assert.Contains(problem, result, StringComparison.Ordinal);
+        }
+    }
+
+    private static LdapPerson Person(Dictionary<string, string[]> values) =>
+        new(null, null, null, Values: new Dictionary<string, string[]>(values, StringComparer.OrdinalIgnoreCase));
+
+    private static JsonElement Claims(object value) => JsonSerializer.SerializeToElement(value);
+}

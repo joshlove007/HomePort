@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Users.Identity;
 
 namespace HomePort.Web.Users.Avatars;
 
@@ -9,7 +10,8 @@ namespace HomePort.Web.Users.Avatars;
 /// Whatever the settings, it also deletes avatar files nothing refers to any more, once an hour
 /// (<see cref="AvatarFiles.SweepOrphansAsync"/>).
 /// </summary>
-internal sealed partial class AvatarRefreshService(IServiceScopeFactory scopes, AvatarSync sync, AvatarFiles files, TimeProvider time, ILogger<AvatarRefreshService> logger) : BackgroundService
+internal sealed partial class AvatarRefreshService(
+    IServiceScopeFactory scopes, AvatarSync sync, DirectoryAttributeRefresh attributes, AvatarFiles files, TimeProvider time, ILogger<AvatarRefreshService> logger) : BackgroundService
 {
     /// <summary>How often the settings are re-read while nothing is due.</summary>
     internal static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(5);
@@ -40,6 +42,8 @@ internal sealed partial class AvatarRefreshService(IServiceScopeFactory scopes, 
                 try
                 {
                     await sync.RefreshDirectoryPhotosAsync(stoppingToken);
+                    // The same scheduled directory refresh re-reads the identity attributes of linked accounts.
+                    await attributes.RefreshAsync(stoppingToken);
                 }
                 finally
                 {

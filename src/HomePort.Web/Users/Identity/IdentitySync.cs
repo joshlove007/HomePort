@@ -1,0 +1,210 @@
+using System.Data;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Users.Identity;
+
+/// <summary>An account's identity attributes after a sync, for a sign-in to carry on with fresh values. <see cref="Changed"/>: the sync changed some.</summary>
+internal sealed record IdentitySnapshot(string? DisplayName, string? PrincipalName, string? Email, string? OtherEmails, bool Changed = false);
+
+/// <summary>The link a sync is for: it only applies while the account still has exactly this link.</summary>
+internal sealed record IdentityLink(string Provider, string Issuer, string Subject);
+
+/// <summary>
+/// Writes what a source says about a person (<see cref="IdentityValues"/>) to their account, after a directory or single
+/// sign-on sign-in and in the scheduled directory refresh. Only the fields that source manages for the account change
+/// (see <see cref="UserIdentity"/>); the short user name never does. A principal name or address another account
+/// already has is never taken: the old value stays, and a warning and a <c>user.attributes-collision</c> audit entry say
+/// so. A sync never changes which account a sign-in reaches: it runs after the sign-in found the account, needs the very
+/// link that sign-in used, and works in its own database scope and write transaction, so a failure leaves the sign-in
+/// alone.
+/// </summary>
+internal static partial class IdentitySync
+{
+    /// <summary>Applies <paramref name="values"/> from <paramref name="sourceKey"/>. Null when nothing could be applied (no such link, a failure).</summary>
+    public static async Task<IdentitySnapshot?> ApplyAsync(
+        IServiceScopeFactory scopes, int userId, string sourceKey, IdentityLink link, IdentityValues values, ILogger logger, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var time = scope.ServiceProvider.GetRequiredService<TimeProvider>();
+        try
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken);
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+            var links = await db.ExternalLogins.AsNoTracking().Where(l => l.UserId == userId).ToListAsync(cancellationToken);
+            if (user is null || !links.Any(l => l.Provider == link.Provider && l.Issuer == link.Issuer && l.Subject == link.Subject))
+            {
+                return null;
+            }
+
+            var sources = await IdentitySources.LoadAsync(new SettingsStore(db, time), cancellationToken);
+            var managed = UserIdentity.ManagedFields(links, sources);
+            var source = sources.Find(sourceKey);
+            if (source is null)
+            {
+                return Snapshot(user);
+            }
+
+            bool Mine(IdentityField field) => managed.TryGetValue(field, out var by) && by.SourceKey == sourceKey;
+            var changes = new Changes();
+
+            if (Mine(IdentityField.DisplayName) && values.DisplayName is { } displayName && displayName.Value != user.DisplayName)
+            {
+                user.DisplayName = displayName.Value;
+                changes.Changed.Add("display name");
+            }
+
+            if (Mine(IdentityField.Username) && values.Username is { Value: { } shortName } && !UserRules.SameIdentifier(shortName, user.Username))
+            {
+                LogUsernameDiffers(logger, user.Id, source.Label);
+            }
+
+            if (Mine(IdentityField.PrincipalName) && values.PrincipalName is { } principal && !string.Equals(principal.Value, user.PrincipalName, StringComparison.Ordinal))
+            {
+                if (principal.Value is { } value && await UserIdentity.TakenByAsync(db, value, user.Id, cancellationToken) is { } other)
+                {
+                    changes.Collision("principal name", other);
+                }
+                else
+                {
+                    user.PrincipalName = principal.Value;
+                    changes.Changed.Add("principal name");
+                }
+            }
+
+            if (Mine(IdentityField.Email) && values.Email is { } email && !string.Equals(email.Value, user.Email, StringComparison.Ordinal))
+            {
+                if (email.Value is { } value && await UserIdentity.TakenByAsync(db, value, user.Id, cancellationToken) is { } other)
+                {
+                    changes.Collision("email", other);
+                }
+                else
+                {
+                    user.Email = email.Value;
+                    changes.Changed.Add("email");
+                }
+            }
+
+            var others = user.OtherEmailList();
+            if (Mine(IdentityField.OtherEmails) && values.OtherEmails is { } addresses)
+            {
+                var kept = new List<string>();
+                foreach (var address in addresses)
+                {
+                    if (await UserIdentity.TakenByAsync(db, address, user.Id, cancellationToken) is { } other)
+                    {
+                        changes.Collision("other email", other);
+                    }
+                    else
+                    {
+                        kept.Add(address);
+                    }
+                }
+
+                others = kept;
+            }
+
+            // Never the primary address, whichever source set which.
+            var joined = Join(others.Where(address => !string.Equals(address, user.Email, StringComparison.OrdinalIgnoreCase)));
+            if (joined != user.OtherEmails)
+            {
+                user.OtherEmails = joined;
+                changes.Changed.Add("other emails");
+            }
+
+            var now = time.GetUtcNow().UtcDateTime;
+            if (changes.Changed.Count > 0)
+            {
+                Audit(db, user, now, "user.attributes", $"{AdminAudit.Describe("User", user.Id, user.Username, changes.Changed)} from {source.Label}");
+            }
+
+            foreach (var (field, other) in changes.Collisions)
+            {
+                LogCollision(logger, user.Id, field, source.Label, other);
+                Audit(db, user, now, "user.attributes-collision",
+                    $"{AdminAudit.Describe("User", user.Id, user.Username)}: the {field} from {source.Label} already belongs to account {other}; kept the old value");
+            }
+
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            return Snapshot(user) with { Changed = changes.Changed.Count > 0 };
+        }
+        catch (DbUpdateException exception)
+        {
+            LogFailed(logger, exception, userId);
+            return null;
+        }
+    }
+
+    /// <summary>Tells <paramref name="db"/> that its tracked <paramref name="user"/> already has these values in the database.</summary>
+    public static void Refresh(HomePortDb db, User user, IdentitySnapshot snapshot)
+    {
+        var entry = db.Entry(user);
+        if (entry.State == EntityState.Detached)
+        {
+            (user.DisplayName, user.PrincipalName, user.Email, user.OtherEmails) = (snapshot.DisplayName, snapshot.PrincipalName, snapshot.Email, snapshot.OtherEmails);
+            return;
+        }
+
+        Set(entry, nameof(User.DisplayName), snapshot.DisplayName);
+        Set(entry, nameof(User.PrincipalName), snapshot.PrincipalName);
+        Set(entry, nameof(User.Email), snapshot.Email);
+        Set(entry, nameof(User.OtherEmails), snapshot.OtherEmails);
+    }
+
+    private static void Set(Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry<User> entry, string property, string? value)
+    {
+        var column = entry.Property(property);
+        if (column.IsModified)
+        {
+            return;
+        }
+
+        column.CurrentValue = value;
+        column.OriginalValue = value;
+        column.IsModified = false;
+    }
+
+    /// <summary>The addresses as <see cref="User.OtherEmails"/> stores them: one per line, within its limit; null for none.</summary>
+    public static string? Join(IEnumerable<string> addresses)
+    {
+        var text = string.Empty;
+        foreach (var address in addresses.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            var next = text.Length == 0 ? address : text + "\n" + address;
+            if (next.Length > User.OtherEmailsLimit)
+            {
+                break;
+            }
+
+            text = next;
+        }
+
+        return text.Length == 0 ? null : text;
+    }
+
+    private static IdentitySnapshot Snapshot(User user) => new(user.DisplayName, user.PrincipalName, user.Email, user.OtherEmails);
+
+    private static void Audit(HomePortDb db, User user, DateTime now, string action, string detail) =>
+        db.AuditLog.Add(new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = action, Detail = detail.Length > 2000 ? detail[..2000] : detail });
+
+    private sealed class Changes
+    {
+        public List<string> Changed { get; } = [];
+
+        public List<(string Field, int Other)> Collisions { get; } = [];
+
+        public void Collision(string field, int other) => Collisions.Add((field, other));
+    }
+
+    [LoggerMessage(EventId = 760, Level = LogLevel.Warning, Message = "User {UserId}: the {Field} from {Source} already belongs to account {OtherUserId}; kept the old value")]
+    private static partial void LogCollision(ILogger logger, int userId, string field, string source, int otherUserId);
+
+    [LoggerMessage(EventId = 761, Level = LogLevel.Debug, Message = "User {UserId}: {Source} has a different short user name; HomePort never renames an account")]
+    private static partial void LogUsernameDiffers(ILogger logger, int userId, string source);
+
+    [LoggerMessage(EventId = 762, Level = LogLevel.Warning, Message = "Couldn't save the identity attributes of user {UserId}; they stay as they were")]
+    private static partial void LogFailed(ILogger logger, Exception exception, int userId);
+}

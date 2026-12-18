@@ -373,7 +373,10 @@
             // One transaction: the settings and the directory links they describe change together.
             await using (var transaction = await Db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable))
             {
-                var oldIssuer = PasswordSignIn.DirectoryIssuer(await Settings.GetAsync<LdapSettings>(LdapSettings.Section));
+                var stored = await Settings.GetAsync<LdapSettings>(LdapSettings.Section);
+                var oldIssuer = PasswordSignIn.DirectoryIssuer(stored);
+                // The attribute mapping has its own page (User attributes); keep what that saved.
+                _ldap!.Attributes = stored.Attributes;
                 await Settings.SaveAsync(SigninSettings.Section, _signin);
                 await Settings.SaveAsync(LdapSettings.Section, _ldap!);
                 await Secrets.ApplyAsync(LdapSettings.BindPasswordSecret, _bindPassword);

@@ -356,11 +356,17 @@ public sealed class OidcTrustTests : IDisposable
         await _test.ConfigureAsync();
         var bob = await _test.AddUserAsync("bob.local", GroupLevels.User, "bob@example.test");
         _test.Idp.Claims = new() { ["sub"] = "sub-bob", ["preferred_username"] = "bob@example.test", ["email_verified"] = true };
+        var signIns = _test.SignIns.Count;
 
         using var response = await SignInAsync();
 
-        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
-        Assert.NotEqual(bob.Id, _test.SignIns[^1].User.Id);
+        // Not linked to bob, and no new account named after his address either (typed at the password sign-in, that
+        // name would find the new account instead of his).
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("email address of another HomePort account", await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken), StringComparison.Ordinal);
+        Assert.Equal(signIns, _test.SignIns.Count);
+        Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Username == "bob@example.test", TestContext.Current.CancellationToken)));
+        Assert.Equal(bob.Id, (await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Email == "bob@example.test", TestContext.Current.CancellationToken))).Id);
     }
 
     [Fact]

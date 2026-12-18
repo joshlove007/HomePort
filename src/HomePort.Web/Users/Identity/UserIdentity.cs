@@ -1,0 +1,116 @@
+using HomePort.Data;
+using HomePort.Web.Admin;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Users.Identity;
+
+/// <summary>
+/// An account's four identity attributes (display name, short user name = <see cref="User.Username"/>, principal name,
+/// primary and other email addresses): which ones a directory or single sign-on provider manages, how a typed sign-in
+/// name finds an account, and whether a value already belongs to another account.
+/// </summary>
+/// <remarks>
+/// A field is managed when the account is linked to a source (the directory under the directory configured now, or a
+/// single sign-on provider that is on) whose mapping reads that field. Managed fields are read-only in HomePort, for the
+/// account's owner and for admins alike; the source is the truth, so a value it no longer has is cleared at the next
+/// sign-in or refresh. Fields no source manages stay editable and syncing never touches them. The short user name is
+/// managed but never renamed by a sync: it's what the account's directory link, Organizr-compatible cookies, forward
+/// auth and app sign-ins match on.
+/// </remarks>
+internal static class UserIdentity
+{
+    /// <summary>Which fields of an account with <paramref name="links"/> are managed, and by which source (the first that maps it).</summary>
+    public static IReadOnlyDictionary<IdentityField, ManagedField> ManagedFields(IEnumerable<ExternalLogin> links, IdentitySources sources)
+    {
+        var linked = sources.All.Where(source => links.Any(source.Links)).ToList();
+        var managed = new Dictionary<IdentityField, ManagedField>();
+        foreach (var field in Enum.GetValues<IdentityField>())
+        {
+            if (linked.FirstOrDefault(source => source.Maps(field)) is { } source)
+            {
+                managed[field] = new ManagedField(field, source.Key, source.Label);
+            }
+        }
+
+        return managed;
+    }
+
+    /// <summary><see cref="ManagedFields(IEnumerable{ExternalLogin}, IdentitySources)"/> for the account <paramref name="userId"/>, read now.</summary>
+    public static async Task<IReadOnlyDictionary<IdentityField, ManagedField>> ManagedFieldsAsync(HomePortDb db, int userId, CancellationToken cancellationToken)
+    {
+        var links = await db.ExternalLogins.AsNoTracking().Where(l => l.UserId == userId).ToListAsync(cancellationToken);
+        if (links.Count == 0)
+        {
+            return new Dictionary<IdentityField, ManagedField>();
+        }
+
+        var sources = await IdentitySources.LoadAsync(new SettingsStore(db, TimeProvider.System), cancellationToken);
+        return ManagedFields(links, sources);
+    }
+
+    /// <summary>
+    /// The refusal for changing a managed field of account <paramref name="userId"/>, or null when it may change. Every
+    /// save path for usernames and emails calls this (through <see cref="UserRules"/>), whoever the caller is.
+    /// </summary>
+    public static async Task<AdminError?> CheckEditableAsync(HomePortDb db, int userId, IdentityField field, CancellationToken cancellationToken) =>
+        userId > 0 && (await ManagedFieldsAsync(db, userId, cancellationToken)).TryGetValue(field, out var managed)
+            ? ReadOnly(managed)
+            : null;
+
+    public static AdminError ReadOnly(ManagedField managed) =>
+        new(StatusCodes.Status409Conflict, $"{Describe(managed.Field)} comes from {managed.SourceLabel} and can't be changed in HomePort. Change it in {managed.SourceLabel}.");
+
+    /// <summary>How pages and messages name a field.</summary>
+    public static string Describe(IdentityField field) => field switch
+    {
+        IdentityField.DisplayName => "Display name",
+        IdentityField.Username => "User name",
+        IdentityField.PrincipalName => "Principal name",
+        IdentityField.Email => "Email",
+        _ => "Other email addresses",
+    };
+
+    /// <summary>
+    /// The account a password sign-in means by <paramref name="name"/> (already normalised): the one with that user
+    /// name, else the only one with it as principal name, primary or other email. Several such accounts mean none, so
+    /// the sign-in fails like an unknown name.
+    /// </summary>
+    public static async Task<User?> FindForSignInAsync(HomePortDb db, string name, CancellationToken cancellationToken)
+    {
+        if (name.Length == 0)
+        {
+            return null;
+        }
+
+        if (await db.Users.FirstOrDefaultAsync(u => u.Username == name, cancellationToken) is { } byName)
+        {
+            return byName;
+        }
+
+        var wrapped = Wrapped(name);
+        var ids = await db.Users
+            .Where(u => u.Email == name || u.PrincipalName == name || ("\n" + u.OtherEmails + "\n").Contains(wrapped))
+            .Select(u => u.Id)
+            .Take(2)
+            .ToListAsync(cancellationToken);
+        return ids.Count == 1 ? await db.Users.FirstOrDefaultAsync(u => u.Id == ids[0], cancellationToken) : null;
+    }
+
+    /// <summary>
+    /// The id of another account (not <paramref name="exceptUserId"/>) that already has <paramref name="value"/> as its
+    /// user name, principal name, primary or other email, or null.
+    /// </summary>
+    public static async Task<int?> TakenByAsync(HomePortDb db, string value, int exceptUserId, CancellationToken cancellationToken)
+    {
+        var trimmed = value.Trim();
+        var wrapped = Wrapped(trimmed);
+        return await db.Users
+            .Where(u => u.Id != exceptUserId &&
+                        (u.Username == trimmed || u.Email == trimmed || u.PrincipalName == trimmed || ("\n" + u.OtherEmails + "\n").Contains(wrapped)))
+            .Select(u => (int?)u.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    // Other emails are stored lower case, one per line.
+    private static string Wrapped(string value) => "\n" + value.Trim().ToLowerInvariant() + "\n";
+}

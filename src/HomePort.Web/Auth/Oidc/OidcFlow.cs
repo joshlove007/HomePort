@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Hosting;
 using HomePort.Web.Users.Avatars;
+using HomePort.Web.Users.Identity;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace HomePort.Web.Auth.Oidc;
@@ -214,12 +215,36 @@ internal static partial class OidcFlow
             return Results.Redirect(pending.ReturnUrl ?? "/admin/oidc");
         }
 
+        // What the provider says about the person's display name, principal name and addresses (the identity mapping).
+        IReadOnlyList<string>? graphOtherMails = null;
+        if (preset.IsEntra && provider.Attributes.GraphOtherMails && identity.IdentifiersVouched && !string.IsNullOrEmpty(tokens.AccessToken))
+        {
+            graphOtherMails = await oidc.GetEntraOtherMailsAsync(tokens.AccessToken, cancellationToken);
+        }
+
+        var attributes = IdentityValues.FromClaims(
+            claims, provider.Attributes, IdentitySources.Defaults(preset), identity.IdentifiersVouched, identity.TrustedEmail, graphOtherMails);
+
         // With picture sync on, the signed-in hook downloads the picture. A new account doesn't start with the bare claim
         // URL: once the provider's URL changes, sync would take that for a picture somebody picked and never retry.
+        // A new account is named by the mapped short user name claim when there is one.
         var avatars = await store.GetAsync<AvatarSettings>(AvatarSettings.Section, cancellationToken);
+        var forAccount = identity with { Username = attributes.Username?.Value ?? identity.Username };
         var user = await OidcAccounts.FindOrCreateAsync(
-            db, settings, providerId, name, avatars.Sync ? identity with { Picture = null } : identity, mapped, provider.ShouldUpdateGroups(settings), now,
+            db, settings, providerId, name, avatars.Sync ? forAccount with { Picture = null } : forAccount, mapped, provider.ShouldUpdateGroups(settings), now,
             services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(OidcAccounts)), cancellationToken);
+        var syncLogger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(IdentitySync));
+        if (await IdentitySync.ApplyAsync(
+                services.GetRequiredService<IServiceScopeFactory>(), user.Id, providerId, new IdentityLink(providerId, identity.Issuer, identity.Subject), attributes, syncLogger, cancellationToken) is { } snapshot)
+        {
+            IdentitySync.Refresh(db, user, snapshot);
+        }
+
+        if (user.GroupId == GroupLevels.Admin)
+        {
+            services.GetService<IdentityPreviews>()?.RememberClaims(user.Id, providerId, claims);
+        }
+
         await AuditAsync(db, now, user.Id, user.Username, "signin.oidc", $"Signed in with {providerId}", cancellationToken);
 
         var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);

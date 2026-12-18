@@ -1,6 +1,8 @@
+using System.Net;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Import;
+using HomePort.Web.Auth;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -1005,6 +1007,15 @@ public sealed class OrganizrImportTests
         await RunAsync(factory, organizr, apply: true);
         var carol = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Id == 3, Cancel));
         using var client = await factory.SignedInClientAsync(carol);
+        // While the directory manages user names they can't be changed in HomePort; with that off,
+        (await CompatCalls.PutAsync(client, "/api/v2/users/3", new { username = "caroline" })).AssertError(HttpStatusCode.Conflict, "User name comes from Active Directory and can't be changed in HomePort. Change it in Active Directory.");
+        await factory.UpdateAsync(async db =>
+        {
+            var store = new SettingsStore(db, TimeProvider.System);
+            var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, Cancel);
+            ldap.Attributes.NotSynced = ["Username"];
+            await store.SaveAsync(LdapSettings.Section, ldap, Cancel);
+        });
         // Carol renames herself the way HomePort does it, which stops trusting her name for single sign-on.
         (await CompatCalls.PutAsync(client, "/api/v2/users/3", new { username = "caroline" })).AssertSuccess("User info updated");
         var links = await factory.QueryAsync(db => db.ExternalLogins.Where(l => l.UserId == 3).Select(l => l.Provider).OrderBy(p => p).ToListAsync(Cancel));

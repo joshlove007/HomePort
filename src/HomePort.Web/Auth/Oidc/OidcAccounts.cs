@@ -98,6 +98,14 @@ internal static partial class OidcAccounts
                     $"A HomePort account with your username already exists but can't be linked to {providerName} automatically. Sign in to it another way and link {providerName} from the single sign-on settings, or ask an admin.");
             }
 
+            // Nor may a new account's name be another account's principal name or address: typed at the password sign-in,
+            // it would then find the wrong account.
+            if (await HomePort.Web.Users.Identity.UserIdentity.TakenByAsync(db, identity.Username, 0, cancellationToken) is not null)
+            {
+                throw new OidcSignInException(
+                    $"Your {providerName} username is already the principal name or email address of another HomePort account, so no new account was made for you. Ask an admin.");
+            }
+
             user = new User
             {
                 Username = Truncate(identity.Username, 100)!,
