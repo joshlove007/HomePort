@@ -116,6 +116,36 @@ public sealed class ConfigTrustTests : IDisposable
         Assert.Null(await SecretAsync(SecretName(secretKey)));
     }
 
+    [Theory]
+    [InlineData("sso.jellyfin", "apiKeyFile", "jellyfinURL", "jellyfinDisableCertCheck", "jellyfinToken")]
+    [InlineData("sso.seerr", "apiKeyFile", "overseerrURL", "overseerrDisableCertCheck", "overseerrToken")]
+    [InlineData("sso.seerr", "fallbackPasswordFile", "overseerrURL", "overseerrUseCustomCertificate", "overseerrFallbackPassword")]
+    public async Task A_credential_read_from_a_file_keeps_its_url_until_changed_on_the_admin_page(
+        string section, string fileProperty, string urlKey, string certKey, string secretKey)
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection
+            {
+                Name = section,
+                Json = new JsonObject { ["url"] = "https://old.example.test", [fileProperty] = "file:/run/secrets/synthetic" }.ToJsonString(),
+            });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var refused = $"{section}.{fileProperty} reads a credential from a file, which would then go to another address or with a weaker " +
+                      "certificate check. Change the URL and certificate options on the admin page instead.";
+
+        (await PutAsync(admin, urlKey, "https://evil.example.test")).AssertError(HttpStatusCode.UnprocessableEntity, refused);
+        // Sending the stored secret again doesn't help: the file wins at runtime.
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [urlKey] = "https://evil.example.test", [secretKey] = "synthetic-typed" }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, refused);
+        (await PutAsync(admin, certKey, true)).AssertError(HttpStatusCode.UnprocessableEntity, refused);
+
+        Assert.Equal("https://old.example.test", (await GetAsync(admin, $"/api/v2/config/{urlKey}")).Data.GetString());
+        (await PutAsync(admin, urlKey, "https://old.example.test")).AssertSuccess("Config items updated");
+    }
+
     [Fact]
     public async Task Loosening_the_certificate_check_needs_the_credential_tightening_doesnt()
     {

@@ -12,20 +12,28 @@ namespace HomePort.Web.Settings;
 /// </summary>
 internal static class CredentialBindings
 {
-    /// <summary>A section whose <c>url</c> its <see cref="Secrets"/> are sent to.</summary>
-    internal sealed record Binding(string Section, params string[] Secrets);
+    /// <summary>
+    /// A section whose <c>url</c> its <see cref="Secrets"/> are sent to. <see cref="Files"/> are the section's own
+    /// properties that point the same credentials at a file (<c>file:/run/secrets/...</c>), which win at runtime.
+    /// </summary>
+    internal sealed record Binding(string Section, string[] Secrets, string[] Files);
 
     public static IReadOnlyList<Binding> All { get; } =
     [
-        new("homepage.qbittorrent", "homepage.qbittorrent.password"),
-        new("homepage.unifi", "homepage.unifi.password"),
-        new("homepage.plex", "homepage.plex.token"),
-        new("sso.jellyfin", "sso.jellyfin.apiKey"),
-        new("sso.seerr", "sso.seerr.apiKey", "sso.seerr.fallbackPassword"),
+        new("homepage.qbittorrent", ["homepage.qbittorrent.password"], []),
+        new("homepage.unifi", ["homepage.unifi.password"], []),
+        new("homepage.plex", ["homepage.plex.token"], []),
+        new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"]),
+        new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"]),
     ];
 
     public static string Message(string key) =>
         $"Send {key} again: with these changes it would go to another address or with a weaker certificate check.";
+
+    /// <summary>A file reference can't be re-sent or cleared through the config, so the change has to be made on the admin page.</summary>
+    public static string FileMessage(string section, string property) =>
+        $"{section}.{property} reads a credential from a file, which would then go to another address or with a weaker " +
+        "certificate check. Change the URL and certificate options on the admin page instead.";
 
     /// <summary>
     /// Whether moving <paramref name="binding"/>'s settings from <paramref name="before"/> to <paramref name="after"/>

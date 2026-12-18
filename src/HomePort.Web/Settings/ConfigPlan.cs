@@ -418,6 +418,14 @@ internal sealed class ConfigPlan
                 continue;
             }
 
+            foreach (var file in binding.Files)
+            {
+                if (SettingsMap.Scalar(section(binding.Section)[file]) is string reference && reference.Trim().Length > 0)
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, CredentialBindings.FileMessage(binding.Section, file));
+                }
+            }
+
             foreach (var name in binding.Secrets.Where(name => !resent.Contains(name)))
             {
                 if (await db.Secrets.AnyAsync(s => s.Name == name, cancellationToken))

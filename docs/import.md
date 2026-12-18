@@ -451,7 +451,9 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `jellyfinURL` or `overseerrURL`
   (or turning a check off) needs `qBittorrentPassword`, `unifiPassword`, `plexToken`, `jellyfinToken`,
   `overseerrToken` and `overseerrFallbackPassword` (whichever are stored) sent again or cleared in the same request,
-  else it's refused with 422, for Admins and the API key too. Every change is in the audit log as `config.update`,
+  else it's refused with 422, for Admins and the API key too. While Jellyfin's or Seerr's credential is read from a
+  file (`apiKeyFile`, `fallbackPasswordFile`), which the config can't replace, those changes are refused outright:
+  make them on the admin page. Every change is in the audit log as `config.update`,
   with key names only.
 - Josh's NAS rotation script works as it did: `PUT /api/v2/config` with the API key and
   `{"oidcEntraClientSecret": "...", "oidcEntraClientSecretExpires": "YYYY-MM-DD"}` replaces the secret
