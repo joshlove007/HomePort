@@ -72,4 +72,20 @@ internal sealed class SigninSettings
     public TimeSpan LockoutLength => TimeSpan.FromMilliseconds(Math.Max(LockoutMs, 0));
 
     public int MaxAttempts => Math.Max(MaxLoginAttempts, 1);
+
+    /// <summary>
+    /// Copies only what the sign-in page shows (layout, title, text, links) from <paramref name="other"/>: what a
+    /// co-admin may change. Lockouts, session rules and return hosts stay as they are.
+    /// </summary>
+    public void CopyPageTextFrom(SigninSettings other)
+    {
+        Layout = other.Layout;
+        Title = other.Title;
+        Text = other.Text;
+        ResetUrl = other.ResetUrl;
+        ResetText = other.ResetText;
+        RegisterUrl = other.RegisterUrl;
+        RegisterText = other.RegisterText;
+        NewTab = other.NewTab;
+    }
 }

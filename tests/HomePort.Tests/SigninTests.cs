@@ -158,7 +158,8 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         Assert.Equal("new.person@corp.test", user.Email);
         Assert.Equal(GroupLevels.User, user.GroupId);
         Assert.Equal("ldap", user.AuthSource);
-        Assert.True(LocalPasswords.Verify(user, "Dir-pass-1", out _));
+        Assert.Null(user.PasswordHash);
+        Assert.True(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == "ldap" && l.Subject == "newperson", Cancel)));
         // New directory accounts get the remembered lifetime even without "remember".
         var session = await SessionOfAsync(user.Id);
         Assert.InRange(session.Expires - session.Created, TimeSpan.FromDays(6.9), TimeSpan.FromDays(7.1));
@@ -166,29 +167,61 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
-    public async Task Both_mode_keeps_the_directory_password_locally_and_falls_back_when_the_directory_is_down()
+    public async Task Directory_sign_ins_never_change_the_local_password_and_both_falls_back_to_it()
     {
         await UseLdapAsync(LdapSettings.Both);
         var user = await _fixture.AddUserAsync("dirsync", "Old-pass-1");
+        var hashBefore = user.PasswordHash;
         _fixture.Ldap.Accounts["dirsync@corp.test"] = "New-pass-2";
 
         using var viaDirectory = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "dirsync"), ("password", "New-pass-2"));
         _fixture.Ldap.Outage = LdapBindStatus.Unreachable;
-        try
-        {
-            using var whileDown = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "dirsync"), ("password", "New-pass-2"));
-            using var oldPassword = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "dirsync"), ("password", "Old-pass-1"));
+        using var whileDown = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "dirsync"), ("password", "New-pass-2"));
+        using var oldPassword = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "dirsync"), ("password", "Old-pass-1"));
 
-            Assert.Equal(HttpStatusCode.OK, viaDirectory.StatusCode);
-            Assert.Equal(HttpStatusCode.OK, whileDown.StatusCode);
-            Assert.Equal(HttpStatusCode.Unauthorized, oldPassword.StatusCode);
-        }
-        finally
-        {
-            _fixture.Ldap.Outage = null;
-        }
+        Assert.Equal(HttpStatusCode.OK, viaDirectory.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, whileDown.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, oldPassword.StatusCode);
+        Assert.Equal(hashBefore, (await _fixture.ReloadAsync(user.Id)).PasswordHash);
+    }
 
-        Assert.Equal(2, await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().Sessions.CountAsync(x => x.UserId == user.Id, Cancel)));
+    [Theory]
+    [InlineData(GroupLevels.Admin)]
+    [InlineData(GroupLevels.CoAdmin)]
+    public async Task A_directory_that_accepts_anything_cannot_take_over_an_admin_account(int group)
+    {
+        await UseLdapAsync(LdapSettings.Both);
+        var name = "boss-" + group;
+        var admin = await _fixture.AddUserAsync(name, "Admin-local-1", group);
+        // A rogue directory: it accepts this name with any password the attacker likes.
+        _fixture.Ldap.Accounts[name + "@corp.test"] = "Attacker-pass-1";
+
+        using var takeover = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", name), ("password", "Attacker-pass-1"));
+        using var ownPassword = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", name), ("password", "Admin-local-1"));
+        await UseLdapAsync(LdapSettings.External);
+        using var takeoverExternal = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", name), ("password", "Attacker-pass-1"));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, takeover.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, ownPassword.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, takeoverExternal.StatusCode);
+        Assert.Equal(admin.PasswordHash, (await _fixture.ReloadAsync(admin.Id)).PasswordHash);
+    }
+
+    [Fact]
+    public async Task A_directory_account_made_admin_keeps_signing_in_through_the_same_directory_only()
+    {
+        await UseLdapAsync(LdapSettings.External);
+        _fixture.Ldap.Accounts["promoted@corp.test"] = "Dir-pass-1";
+        using var first = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "promoted"), ("password", "Dir-pass-1"));
+        await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Username == "promoted").ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.Admin), Cancel));
+
+        using var sameDirectory = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "promoted"), ("password", "Dir-pass-1"));
+        await _fixture.SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Mode = LdapSettings.External, Hosts = ["ldaps://rogue.example.test"], UserSuffix = "@corp.test" });
+        using var otherDirectory = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "promoted"), ("password", "Dir-pass-1"));
+
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, sameDirectory.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, otherDirectory.StatusCode);
     }
 
     [Theory]
@@ -383,6 +416,51 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         Assert.Equal(HttpStatusCode.UnprocessableEntity, anyCode.StatusCode);
         Assert.Null(SigninFixture.FindCookie(anyCode, AuthSetup.CookieName));
         Assert.Contains(_fixture.Factory.Logs.Entries, e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning && e.Message.Contains($"User {user.Id} has two-factor sign-in", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Recovery_codes_still_work_when_the_totp_secret_is_unreadable()
+    {
+        await UseSettingsAsync();
+        var user = await _fixture.AddUserAsync("broken-2fa-recovery", "Correct-horse-1", change: u => u.TotpRecoveryCodes = Totp.HashRecoveryCodes(["ggggg-hhhhh"]));
+        await _fixture.Factory.UpdateAsync(async db =>
+        {
+            db.Secrets.Add(new Secret { Name = PasswordSignIn.TotpSecretName(user.Id), ProtectedValue = "not-decryptable-with-these-keys", Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        using var recovered = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "broken-2fa-recovery"), ("password", "Correct-horse-1"), ("tfaCode", "ggggg-hhhhh"));
+        using var again = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "broken-2fa-recovery"), ("password", "Correct-horse-1"), ("tfaCode", "ggggg-hhhhh"));
+
+        Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, again.StatusCode);
+    }
+
+    [Fact]
+    public async Task Only_admins_can_reset_someones_two_factor_sign_in()
+    {
+        await UseSettingsAsync();
+        var target = await AddTwoFactorUserAsync("lost-phone", Totp.NewSecret(), ["iiiii-jjjjj"]);
+        using var admin = await _fixture.Factory.SignedInClientAsync(await _fixture.AddUserAsync("reset-admin", null, GroupLevels.Admin));
+        using var coAdmin = await _fixture.Factory.SignedInClientAsync(await _fixture.AddUserAsync("reset-coadmin", null, GroupLevels.CoAdmin));
+        var url = new Uri(TwoFactorReset.PathFor(target.Id), UriKind.Relative);
+
+        using var byCoAdmin = await SigninFixture.PostFormAsync(coAdmin, SigninFixture.NewIp(), url, await coAdmin.GetStringAsync(new Uri("/account/security", UriKind.Relative), Cancel), "unused");
+        using var withoutToken = await admin.PostAsync(url, null, Cancel);
+        var stillOn = await _fixture.WithScopeAsync(s => s.GetRequiredService<SecretStore>().ExistsAsync(PasswordSignIn.TotpSecretName(target.Id), Cancel));
+        using var byAdmin = await SigninFixture.PostFormAsync(admin, SigninFixture.NewIp(), url, await admin.GetStringAsync(new Uri("/account/security", UriKind.Relative), Cancel), "unused");
+        using var signIn = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "lost-phone"), ("password", "Correct-horse-1"));
+
+        Assert.Equal(HttpStatusCode.Forbidden, byCoAdmin.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, withoutToken.StatusCode);
+        Assert.True(stillOn);
+        Assert.Equal(HttpStatusCode.NoContent, byAdmin.StatusCode);
+        Assert.False(await _fixture.WithScopeAsync(s => s.GetRequiredService<SecretStore>().ExistsAsync(PasswordSignIn.TotpSecretName(target.Id), Cancel)));
+        var reset = await _fixture.ReloadAsync(target.Id);
+        Assert.Null(reset.TotpRecoveryCodes);
+        Assert.Null(reset.TotpLastStep);
+        Assert.Equal(HttpStatusCode.OK, signIn.StatusCode);
+        Assert.True(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().AuditLog.AnyAsync(a => a.Action == "user.2fa.reset" && a.Username == "reset-admin", Cancel)));
     }
 
     [Fact]

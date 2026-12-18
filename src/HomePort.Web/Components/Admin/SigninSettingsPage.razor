@@ -19,37 +19,44 @@
 @if (_signin is not null && _ldap is not null)
 {
     <MudStack Spacing="4">
-        <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Passwords</MudText></MudCardHeader>
-            <MudCardContent>
-                <MudGrid>
-                    <MudItem xs="12" md="6">
-                        <MudSelect T="string" Label="Check passwords against" @bind-Value="_ldap.Mode" HelperText="With &quot;the directory only&quot;, local passwords never work, even while the directory is off.">
-                            <MudSelectItem Value="@LdapSettings.Internal">HomePort accounts only</MudSelectItem>
-                            <MudSelectItem Value="@LdapSettings.Both">The directory, then HomePort accounts</MudSelectItem>
-                            <MudSelectItem Value="@LdapSettings.External">The directory only</MudSelectItem>
-                        </MudSelect>
-                    </MudItem>
-                    <MudItem xs="12" md="6">
-                        <MudSwitch T="bool" @bind-Value="_ldap.Enabled" Color="Color.Primary" Label="Use the LDAP / Active Directory settings below" />
-                    </MudItem>
-                    <MudItem xs="12" md="4">
-                        <MudNumericField T="int" Label="Remember me for (days)" @bind-Value="_signin.RememberMeDays" Min="1" Max="365" />
-                    </MudItem>
-                    <MudItem xs="12" md="4">
-                        <MudNumericField T="int" Label="Failed attempts before a lockout" @bind-Value="_signin.MaxLoginAttempts" Min="1" Max="100" />
-                    </MudItem>
-                    <MudItem xs="12" md="4">
-                        <MudNumericField T="int" Label="Lockout (milliseconds)" @bind-Value="_signin.LockoutMs" Min="0" Step="1000" />
-                    </MudItem>
-                    <MudItem xs="12">
-                        <MudSwitch T="bool" @bind-Value="_signin.RememberMeDefault" Color="Color.Primary" Label="Tick &quot;Remember me&quot; by default" />
-                        <MudSwitch T="bool" @bind-Value="_signin.MatchUserAgent" Color="Color.Primary" Label="Organizr session cookies only work in the browser they were issued to" />
-                        <MudSwitch T="bool" @bind-Value="_signin.MatchUserIp" Color="Color.Primary" Label="...and from the same address (local addresses exempt)" />
-                    </MudItem>
-                </MudGrid>
-            </MudCardContent>
-        </MudCard>
+        @if (_isAdmin)
+        {
+            <MudCard Outlined="true">
+                <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Passwords</MudText></MudCardHeader>
+                <MudCardContent>
+                    <MudGrid>
+                        <MudItem xs="12" md="6">
+                            <MudSelect T="string" Label="Check passwords against" @bind-Value="_ldap.Mode" HelperText="With &quot;the directory only&quot;, local passwords never work, even while the directory is off.">
+                                <MudSelectItem Value="@LdapSettings.Internal">HomePort accounts only</MudSelectItem>
+                                <MudSelectItem Value="@LdapSettings.Both">The directory, then HomePort accounts</MudSelectItem>
+                                <MudSelectItem Value="@LdapSettings.External">The directory only</MudSelectItem>
+                            </MudSelect>
+                        </MudItem>
+                        <MudItem xs="12" md="6">
+                            <MudSwitch T="bool" @bind-Value="_ldap.Enabled" Color="Color.Primary" Label="Use the LDAP / Active Directory settings below" />
+                        </MudItem>
+                        <MudItem xs="12" md="4">
+                            <MudNumericField T="int" Label="Remember me for (days)" @bind-Value="_signin.RememberMeDays" Min="1" Max="365" />
+                        </MudItem>
+                        <MudItem xs="12" md="4">
+                            <MudNumericField T="int" Label="Failed attempts before a lockout" @bind-Value="_signin.MaxLoginAttempts" Min="1" Max="100" />
+                        </MudItem>
+                        <MudItem xs="12" md="4">
+                            <MudNumericField T="int" Label="Lockout (milliseconds)" @bind-Value="_signin.LockoutMs" Min="0" Step="1000" />
+                        </MudItem>
+                        <MudItem xs="12">
+                            <MudSwitch T="bool" @bind-Value="_signin.RememberMeDefault" Color="Color.Primary" Label="Tick &quot;Remember me&quot; by default" />
+                            <MudSwitch T="bool" @bind-Value="_signin.MatchUserAgent" Color="Color.Primary" Label="Organizr session cookies only work in the browser they were issued to" />
+                            <MudSwitch T="bool" @bind-Value="_signin.MatchUserIp" Color="Color.Primary" Label="...and from the same address (local addresses exempt)" />
+                        </MudItem>
+                    </MudGrid>
+                </MudCardContent>
+            </MudCard>
+        }
+        else
+        {
+            <MudAlert Severity="Severity.Info">Only admins can change how passwords are checked, the directory, lockouts and return hosts.</MudAlert>
+        }
 
         <MudCard Outlined="true">
             <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Sign-in page</MudText></MudCardHeader>
@@ -83,61 +90,67 @@
                     <MudItem xs="12">
                         <MudSwitch T="bool" @bind-Value="_signin.NewTab" Color="Color.Primary" Label="Open those links in a new tab" />
                     </MudItem>
-                    <MudItem xs="12">
-                        <MudTextField T="string" Label="Other hosts people may return to after signing in" @bind-Value="_returnHosts"
-                                      HelperText="Comma separated, for example sonarr.example.com, *.example.com. HomePort's own host is always allowed." />
-                    </MudItem>
+                    @if (_isAdmin)
+                    {
+                        <MudItem xs="12">
+                            <MudTextField T="string" Label="Other hosts people may return to after signing in" @bind-Value="_returnHosts"
+                                          HelperText="Comma separated, for example sonarr.example.com, *.example.com. HomePort's own host is always allowed." />
+                        </MudItem>
+                    }
                 </MudGrid>
             </MudCardContent>
         </MudCard>
 
-        <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">LDAP / Active Directory</MudText></MudCardHeader>
-            <MudCardContent>
-                <MudGrid>
-                    <MudItem xs="12" md="6">
-                        <MudTextField T="string" Label="Servers" @bind-Value="_hosts" HelperText="ldaps://dc1.example.com, ldaps://dc2.example.com" />
-                    </MudItem>
-                    <MudItem xs="12" md="6">
-                        <MudTextField T="string" Label="Base DN" @bind-Value="_ldap.BaseDn" HelperText="DC=example,DC=com" />
-                    </MudItem>
-                    <MudItem xs="12" md="6">
-                        <MudTextField T="string" Label="Bind prefix" @bind-Value="_ldap.UserPrefix" HelperText="EXAMPLE\ or uid=" />
-                    </MudItem>
-                    <MudItem xs="12" md="6">
-                        <MudTextField T="string" Label="Bind suffix" @bind-Value="_ldap.UserSuffix" HelperText="@@example.com or ,ou=people,dc=example,dc=com" />
-                    </MudItem>
-                    <MudItem xs="12" md="6">
-                        <MudTextField T="string" Label="Lookup account (optional)" @bind-Value="_ldap.BindUsername" HelperText="Only for reading photos and the connection test; sign-in binds as the person." />
-                    </MudItem>
-                    <MudItem xs="12" md="6">
-                        <MudTextField T="string" Label="Lookup account password" @bind-Value="_bindPassword" InputType="InputType.Password" />
-                    </MudItem>
-                    <MudItem xs="12" md="4">
-                        <MudSelect T="string" Label="Directory type" @bind-Value="_ldap.DirectoryType">
-                            <MudSelectItem Value="@("activeDirectory")">Active Directory</MudSelectItem>
-                            <MudSelectItem Value="@("openLdap")">OpenLDAP</MudSelectItem>
-                            <MudSelectItem Value="@("freeIpa")">FreeIPA</MudSelectItem>
-                        </MudSelect>
-                    </MudItem>
-                    <MudItem xs="12" md="8">
-                        <MudSwitch T="bool" @bind-Value="_ldap.UseSsl" Color="Color.Primary" Label="LDAPS" />
-                        <MudSwitch T="bool" @bind-Value="_ldap.UseStartTls" Color="Color.Primary" Label="StartTLS" />
-                        <MudSwitch T="bool" @bind-Value="_ldap.VerifyCertificate" Color="Color.Primary" Label="Check the server certificate" />
-                    </MudItem>
-                    <MudItem xs="12" md="4">
-                        <MudTextField T="string" Label="Test user name" @bind-Value="_testUser" />
-                    </MudItem>
-                    <MudItem xs="12" md="4">
-                        <MudTextField T="string" Label="Test password" @bind-Value="_testPassword" InputType="InputType.Password" />
-                    </MudItem>
-                    <MudItem xs="12" md="4" Class="d-flex align-center gap-2">
-                        <MudButton Variant="Variant.Outlined" OnClick="TestConnectionAsync" Disabled="_busy">Test LDAP</MudButton>
-                        <MudButton Variant="Variant.Outlined" OnClick="TestLoginAsync" Disabled="_busy">Test sign-in</MudButton>
-                    </MudItem>
-                </MudGrid>
-            </MudCardContent>
-        </MudCard>
+        @if (_isAdmin)
+        {
+            <MudCard Outlined="true">
+                <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">LDAP / Active Directory</MudText></MudCardHeader>
+                <MudCardContent>
+                    <MudGrid>
+                        <MudItem xs="12" md="6">
+                            <MudTextField T="string" Label="Servers" @bind-Value="_hosts" HelperText="ldaps://dc1.example.com, ldaps://dc2.example.com" />
+                        </MudItem>
+                        <MudItem xs="12" md="6">
+                            <MudTextField T="string" Label="Base DN" @bind-Value="_ldap.BaseDn" HelperText="DC=example,DC=com" />
+                        </MudItem>
+                        <MudItem xs="12" md="6">
+                            <MudTextField T="string" Label="Bind prefix" @bind-Value="_ldap.UserPrefix" HelperText="EXAMPLE\ or uid=" />
+                        </MudItem>
+                        <MudItem xs="12" md="6">
+                            <MudTextField T="string" Label="Bind suffix" @bind-Value="_ldap.UserSuffix" HelperText="@@example.com or ,ou=people,dc=example,dc=com" />
+                        </MudItem>
+                        <MudItem xs="12" md="6">
+                            <MudTextField T="string" Label="Lookup account (optional)" @bind-Value="_ldap.BindUsername" HelperText="Only for reading photos and the connection test; sign-in binds as the person." />
+                        </MudItem>
+                        <MudItem xs="12" md="6">
+                            <MudTextField T="string" Label="Lookup account password" @bind-Value="_bindPassword" InputType="InputType.Password" />
+                        </MudItem>
+                        <MudItem xs="12" md="4">
+                            <MudSelect T="string" Label="Directory type" @bind-Value="_ldap.DirectoryType">
+                                <MudSelectItem Value="@("activeDirectory")">Active Directory</MudSelectItem>
+                                <MudSelectItem Value="@("openLdap")">OpenLDAP</MudSelectItem>
+                                <MudSelectItem Value="@("freeIpa")">FreeIPA</MudSelectItem>
+                            </MudSelect>
+                        </MudItem>
+                        <MudItem xs="12" md="8">
+                            <MudSwitch T="bool" @bind-Value="_ldap.UseSsl" Color="Color.Primary" Label="LDAPS" />
+                            <MudSwitch T="bool" @bind-Value="_ldap.UseStartTls" Color="Color.Primary" Label="StartTLS" />
+                            <MudSwitch T="bool" @bind-Value="_ldap.VerifyCertificate" Color="Color.Primary" Label="Check the server certificate" />
+                        </MudItem>
+                        <MudItem xs="12" md="4">
+                            <MudTextField T="string" Label="Test user name" @bind-Value="_testUser" />
+                        </MudItem>
+                        <MudItem xs="12" md="4">
+                            <MudTextField T="string" Label="Test password" @bind-Value="_testPassword" InputType="InputType.Password" />
+                        </MudItem>
+                        <MudItem xs="12" md="4" Class="d-flex align-center gap-2">
+                            <MudButton Variant="Variant.Outlined" OnClick="TestConnectionAsync" Disabled="_busy">Test LDAP</MudButton>
+                            <MudButton Variant="Variant.Outlined" OnClick="TestLoginAsync" Disabled="_busy">Test sign-in</MudButton>
+                        </MudItem>
+                    </MudGrid>
+                </MudCardContent>
+            </MudCard>
+        }
 
         <MudCard Outlined="true">
             <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Organizr compatibility</MudText></MudCardHeader>
@@ -200,7 +213,8 @@
         _suggestedCookieDomain = CompatCookies.SuggestCookieDomain(new Uri(Navigation.BaseUri).Host);
     }
 
-    // The API key acts as an admin, so only admins (group 0, checked against the database now) may replace it.
+    // The API key acts as an admin, and the directory settings decide who can sign in as whom, so only admins (group 0,
+    // checked against the database at the time of the action) may change them. Co-admins edit the page's wording.
     private async Task<bool> IsAdminAsync()
     {
         var caller = CurrentUser.From((await AuthenticationState).User);
@@ -212,6 +226,16 @@
         _busy = true;
         try
         {
+            if (!await IsAdminAsync())
+            {
+                _isAdmin = false;
+                var stored = await Settings.GetAsync<SigninSettings>(SigninSettings.Section);
+                stored.CopyPageTextFrom(_signin!);
+                await Settings.SaveAsync(SigninSettings.Section, stored);
+                Snackbar.Add("Saved", Severity.Success);
+                return;
+            }
+
             _signin!.ReturnHosts = Split(_returnHosts);
             _ldap!.Hosts = Split(_hosts);
             await Settings.SaveAsync(SigninSettings.Section, _signin);
@@ -228,6 +252,12 @@
 
     private async Task TestConnectionAsync()
     {
+        // The test binds with the stored lookup password, so it must not be pointed at another server by a co-admin.
+        if (!await RequireAdminAsync())
+        {
+            return;
+        }
+
         _busy = true;
         try
         {
@@ -244,6 +274,11 @@
 
     private async Task TestLoginAsync()
     {
+        if (!await RequireAdminAsync())
+        {
+            return;
+        }
+
         if (string.IsNullOrEmpty(_testUser) || string.IsNullOrEmpty(_testPassword))
         {
             Snackbar.Add("Enter a user name and password to test.", Severity.Warning);
@@ -266,15 +301,25 @@
 
     private async Task GenerateApiKeyAsync()
     {
-        if (!await IsAdminAsync())
+        if (!await RequireAdminAsync())
         {
-            _isAdmin = false;
-            Snackbar.Add("Only admins can change the API key.", Severity.Error);
             return;
         }
 
         _newApiKey = await CompatKeys.GenerateApiKeyAsync(CancellationToken.None);
         _hasApiKey = true;
+    }
+
+    private async Task<bool> RequireAdminAsync()
+    {
+        if (await IsAdminAsync())
+        {
+            return true;
+        }
+
+        _isAdmin = false;
+        Snackbar.Add("Only admins can do that.", Severity.Error);
+        return false;
     }
 
     private static List<string> Split(string? text) =>

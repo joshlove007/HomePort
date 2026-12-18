@@ -32,6 +32,7 @@ app.UseAntiforgery();
 app.MapHealthChecks("/healthz");
 app.MapCompatEndpoints();
 app.MapSignOutEndpoints();
+app.MapTwoFactorResetEndpoint();
 app.MapTabsEndpoints();
 app.MapHomePortUi();
 

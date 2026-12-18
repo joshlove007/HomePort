@@ -216,9 +216,15 @@ public sealed class CompatSessionTests : IClassFixture<SigninFixture>
         var adminHtml = await adminPage.Content.ReadAsStringAsync(Cancel);
 
         Assert.Equal(HttpStatusCode.OK, coAdminPage.StatusCode);
-        Assert.Contains("LDAP / Active Directory", coAdminHtml, StringComparison.Ordinal);
+        Assert.Contains("Sign-in page", coAdminHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("Generate a new API key", coAdminHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Check passwords against", coAdminHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Lookup account password", coAdminHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Other hosts people may return to", coAdminHtml, StringComparison.Ordinal);
+        Assert.Contains("Only admins can change how passwords are checked", coAdminHtml, StringComparison.Ordinal);
         Assert.Contains("Generate a new API key", adminHtml, StringComparison.Ordinal);
+        Assert.Contains("Check passwords against", adminHtml, StringComparison.Ordinal);
+        Assert.Contains("Lookup account password", adminHtml, StringComparison.Ordinal);
         Assert.Contains("this host only", adminHtml, StringComparison.Ordinal);
     }
 

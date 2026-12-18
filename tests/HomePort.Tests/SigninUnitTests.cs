@@ -156,6 +156,23 @@ public sealed class SigninUnitTests
     }
 
     [Fact]
+    public void Co_admins_only_change_the_sign_in_pages_wording()
+    {
+        var stored = new SigninSettings { MaxLoginAttempts = 5, LockoutMs = 60000, RememberMeDays = 7, ReturnHosts = ["sonarr.example.com"], Title = "Old" };
+        var submitted = new SigninSettings
+        {
+            MaxLoginAttempts = 1000, LockoutMs = 0, RememberMeDays = 365, ReturnHosts = ["*.evil.example"], MatchUserIp = true,
+            Title = "Welcome", Text = "Hi", Layout = SigninSettings.LayoutClassic, ResetUrl = "https://reset.example", NewTab = false,
+        };
+
+        stored.CopyPageTextFrom(submitted);
+
+        Assert.Equal(("Welcome", "Hi", SigninSettings.LayoutClassic, "https://reset.example", false), (stored.Title, stored.Text, stored.Layout, stored.ResetUrl, stored.NewTab));
+        Assert.Equal((5, 60000, 7, false), (stored.MaxLoginAttempts, stored.LockoutMs, stored.RememberMeDays, stored.MatchUserIp));
+        Assert.Equal(["sonarr.example.com"], stored.ReturnHosts);
+    }
+
+    [Fact]
     public void Imported_bcrypt_hashes_verify_and_ask_for_a_rehash()
     {
         var user = new HomePort.Data.User { Username = "imported" };

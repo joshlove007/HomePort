@@ -75,10 +75,24 @@ internal sealed partial class PasswordSignIn(
         var directory = await settingsStore.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         if (directory.UsedForSignIn && await ldap.SignInAsync(name, password, cancellationToken) is { } person)
         {
-            var (user, created) = await FindOrCreateDirectoryUserAsync(local, name, password, person, cancellationToken);
-            return user.Disabled
-                ? await FailAsync(ip, account, user, settings, cancellationToken)
-                : await AcceptAsync(new PasswordCheck(SignInStatus.Success, user, LdapMethod, created), cancellationToken);
+            var issuer = DirectoryIssuer(directory);
+            if (local is null)
+            {
+                var created = await CreateDirectoryUserAsync(name, issuer, person, cancellationToken);
+                return await AcceptAsync(new PasswordCheck(SignInStatus.Success, created, LdapMethod, Created: true), cancellationToken);
+            }
+
+            if (await MayUseDirectoryAsync(local, issuer, cancellationToken))
+            {
+                await LinkDirectoryAsync(local, issuer, name, cancellationToken);
+                return local.Disabled
+                    ? await FailAsync(ip, account, local, settings, cancellationToken)
+                    : await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
+            }
+
+            // An admin account isn't taken over by whatever directory is configured; only its own password works.
+            LogDirectoryTakeoverRefused(logger, local.Id);
+            Audit(local, "signin.directory-refused", "the directory accepted this name, but the admin account isn't linked to this directory");
         }
 
         // "external" means the directory only, even when it's switched off or has no servers: fail closed.
@@ -109,7 +123,7 @@ internal sealed partial class PasswordSignIn(
     /// <summary>
     /// Checks a TOTP code (or one of the recovery codes, which is then used up) for <paramref name="user"/>. Each TOTP
     /// step and each recovery code works once, even for requests racing each other. A wrong code counts towards the
-    /// lockout like a wrong password. A stored secret that can't be decrypted refuses every code.
+    /// lockout like a wrong password. When the stored secret can't be decrypted, only recovery codes work.
     /// </summary>
     public async Task<SignInStatus> CheckTwoFactorAsync(HttpContext http, SigninSettings settings, User user, string? code, CancellationToken cancellationToken)
     {
@@ -123,14 +137,13 @@ internal sealed partial class PasswordSignIn(
         var secret = await secrets.GetAsync(TotpSecretName(user.Id), cancellationToken);
         if (string.IsNullOrEmpty(secret))
         {
-            // Fail closed: the account has two-factor sign-in, but its secret is unreadable (keys lost or replaced).
+            // The account has two-factor sign-in but its secret is unreadable (keys lost or replaced): no TOTP code can
+            // be checked, so it never falls back to the password alone. Recovery codes still work.
             LogUnreadableTotpSecret(logger, user.Id);
             Audit(user, "signin.2fa-unreadable", "the stored TOTP secret can't be decrypted; an admin must reset two-factor sign-in");
             await db.SaveChangesAsync(cancellationToken);
-            return SignInStatus.Failed;
         }
-
-        if (Totp.Match(secret, code, time.GetUtcNow(), user.TotpLastStep) is { } step && await ConsumeStepAsync(user, step, cancellationToken))
+        else if (Totp.Match(secret, code, time.GetUtcNow(), user.TotpLastStep) is { } step && await ConsumeStepAsync(user, step, cancellationToken))
         {
             return SignInStatus.Success;
         }
@@ -223,21 +236,42 @@ internal sealed partial class PasswordSignIn(
         ?? await db.Users.Where(u => u.Email == name).OrderBy(u => u.Id).FirstOrDefaultAsync(cancellationToken);
 
     /// <summary>
-    /// The local account for someone the directory accepted: the existing one (whose local password is brought in line
-    /// with the directory's, so <c>both</c> keeps working while the directory is down), or a new one in the default group.
+    /// Identifies the configured directory (its servers and base DN), so a directory link only counts for the directory
+    /// that made it. Pointing the settings at another server gives a different issuer.
     /// </summary>
-    private async Task<(User User, bool Created)> FindOrCreateDirectoryUserAsync(User? existing, string name, string password, LdapPerson person, CancellationToken cancellationToken)
+    internal static string DirectoryIssuer(LdapSettings directory)
     {
-        if (existing is not null)
+        var (hosts, port, useSsl) = directory.Endpoints();
+        var servers = string.Join(',', hosts.Select(h => h.ToLowerInvariant()).Order(StringComparer.Ordinal));
+        var issuer = $"{(useSsl ? "ldaps" : "ldap")}://{servers}:{port.ToString(System.Globalization.CultureInfo.InvariantCulture)}/{directory.BaseDn.Trim().ToLowerInvariant()}";
+        return issuer.Length > 500 ? issuer[..500] : issuer;
+    }
+
+    /// <summary>
+    /// Whether a directory sign-in may sign in to <paramref name="user"/>. Ordinary accounts may (Organizr matches by
+    /// name); Admin and Co-Admin accounts only when they are directory accounts already linked to this directory.
+    /// </summary>
+    private async Task<bool> MayUseDirectoryAsync(User user, string issuer, CancellationToken cancellationToken) =>
+        user.GroupId > GroupLevels.CoAdmin ||
+        (user.AuthSource == LdapMethod &&
+         await db.ExternalLogins.AnyAsync(l => l.UserId == user.Id && l.Provider == LdapMethod && l.Issuer == issuer, cancellationToken));
+
+    /// <summary>Records which directory name signed in to which account. The local password hash is never touched.</summary>
+    private async Task LinkDirectoryAsync(User user, string issuer, string name, CancellationToken cancellationToken)
+    {
+        var subject = name.Length > 200 ? name[..200] : name;
+        if (!await db.ExternalLogins.AnyAsync(l => l.Provider == LdapMethod && l.Issuer == issuer && l.Subject == subject, cancellationToken))
         {
-            if (!LocalPasswords.Verify(existing, password, out var needsRehash) || needsRehash)
-            {
-                existing.PasswordHash = LocalPasswords.Hash(existing, password);
-            }
-
-            return (existing, false);
+            db.ExternalLogins.Add(new ExternalLogin { Provider = LdapMethod, Issuer = issuer, Subject = subject, UserId = user.Id, Linked = time.GetUtcNow().UtcDateTime });
         }
+    }
 
+    /// <summary>
+    /// A new account for someone the directory accepted, in the default group, linked to this directory. It has no local
+    /// password: the directory is the only way in.
+    /// </summary>
+    private async Task<User> CreateDirectoryUserAsync(string name, string issuer, LdapPerson person, CancellationToken cancellationToken)
+    {
         var defaultGroup = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
         var user = new User
         {
@@ -247,12 +281,12 @@ internal sealed partial class PasswordSignIn(
             Created = time.GetUtcNow().UtcDateTime,
             AuthSource = LdapMethod,
         };
-        user.PasswordHash = LocalPasswords.Hash(user, password);
         db.Users.Add(user);
         await db.SaveChangesAsync(cancellationToken);
+        await LinkDirectoryAsync(user, issuer, name, cancellationToken);
         Audit(user, "user.create", "from the LDAP directory at sign-in");
         LogCreatedFromDirectory(logger, user.Id);
-        return (user, true);
+        return user;
     }
 
     private async Task<PasswordCheck> AcceptAsync(PasswordCheck check, CancellationToken cancellationToken)
@@ -292,6 +326,9 @@ internal sealed partial class PasswordSignIn(
     [LoggerMessage(EventId = 402, Level = LogLevel.Information, Message = "Created user {UserId} for a directory sign-in")]
     private static partial void LogCreatedFromDirectory(ILogger logger, int userId);
 
-    [LoggerMessage(EventId = 403, Level = LogLevel.Warning, Message = "User {UserId} has two-factor sign-in but its TOTP secret can't be decrypted (were the Data Protection keys replaced?). Sign-in is refused until an admin resets it.")]
+    [LoggerMessage(EventId = 403, Level = LogLevel.Warning, Message = "User {UserId} has two-factor sign-in but its TOTP secret can't be decrypted (were the Data Protection keys replaced?). Only recovery codes work until an admin resets it.")]
     private static partial void LogUnreadableTotpSecret(ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 404, Level = LogLevel.Warning, Message = "The directory accepted a sign-in as admin account {UserId}, which isn't linked to this directory; refused")]
+    private static partial void LogDirectoryTakeoverRefused(ILogger logger, int userId);
 }
