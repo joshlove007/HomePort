@@ -33,6 +33,10 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
 {
     public const int MaxBytes = 8 * 1024 * 1024;
 
+    // Every change to the photo, its settings and its files, one at a time across the process: each reads the stored
+    // settings and writes them back, so two at once could point the settings at a file the other just deleted.
+    private static readonly SemaphoreSlim Mutations = new(1, 1);
+
     public const string UrlPrefix = "/signin/background/";
 
     public string Folder => Path.Combine(options.ResolvedDataPath, "images", "signin");
@@ -82,16 +86,23 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
         }
 
         var name = Convert.ToHexStringLower(SHA256.HashData(bytes))[..20] + extension;
-        Directory.CreateDirectory(Folder);
-        await System.IO.File.WriteAllBytesAsync(Path.Combine(Folder, name), bytes, cancellationToken);
-
-        var current = await GetSettingsAsync(cancellationToken);
-        var previous = current.File;
-        current.File = name;
-        await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
-        if (previous != name)
+        await Mutations.WaitAsync(cancellationToken);
+        try
         {
-            Delete(previous);
+            Directory.CreateDirectory(Folder);
+            await System.IO.File.WriteAllBytesAsync(Path.Combine(Folder, name), bytes, cancellationToken);
+            var current = await GetSettingsAsync(cancellationToken);
+            var previous = current.File;
+            current.File = name;
+            await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
+            if (previous != name)
+            {
+                Delete(previous);
+            }
+        }
+        finally
+        {
+            Mutations.Release();
         }
 
         return null;
@@ -100,20 +111,47 @@ internal sealed class SigninBackground(HomePortOptions options, SettingsStore se
     /// <summary>Goes back to the default background.</summary>
     public async Task RemoveAsync(CancellationToken cancellationToken)
     {
-        var current = await GetSettingsAsync(cancellationToken);
-        var previous = current.File;
-        current.File = null;
-        await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
-        Delete(previous);
+        await Mutations.WaitAsync(cancellationToken);
+        try
+        {
+            var current = await GetSettingsAsync(cancellationToken);
+            var previous = current.File;
+            current.File = null;
+            await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
+            Delete(previous);
+        }
+        finally
+        {
+            Mutations.Release();
+        }
     }
 
-    public async Task SaveDimAsync(int dim, CancellationToken cancellationToken)
+    /// <summary>
+    /// Changes only the dim strength, on the settings as they're stored now (a photo another admin just uploaded stays).
+    /// Returns the previous and new value, or null when nothing changed.
+    /// </summary>
+    public async Task<(int From, int To)?> SaveDimAsync(int dim, CancellationToken cancellationToken)
     {
-        var current = await GetSettingsAsync(cancellationToken);
-        current.Dim = Math.Clamp(dim, SigninBackgroundSettings.MinDim, SigninBackgroundSettings.MaxDim);
-        await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
-    }
+        dim = Math.Clamp(dim, SigninBackgroundSettings.MinDim, SigninBackgroundSettings.MaxDim);
+        await Mutations.WaitAsync(cancellationToken);
+        try
+        {
+            var current = await GetSettingsAsync(cancellationToken);
+            var previous = current.EffectiveDim;
+            if (current.Dim == dim)
+            {
+                return null;
+            }
 
+            current.Dim = dim;
+            await settings.SaveAsync(SigninBackgroundSettings.Section, current, cancellationToken);
+            return (previous, dim);
+        }
+        finally
+        {
+            Mutations.Release();
+        }
+    }
     /// <summary>Only names this class writes: hex, then one of the allowed extensions. Nothing else in the data folder is reachable.</summary>
     public static bool IsFileName(string file) =>
         Path.GetExtension(file) is ".jpg" or ".png" or ".webp" &&

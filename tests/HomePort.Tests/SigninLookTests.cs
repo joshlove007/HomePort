@@ -164,25 +164,52 @@ public sealed partial class SigninLookTests
     }
 
     [Fact]
-    public async Task The_dim_strength_is_kept_within_its_range()
+    public async Task Only_an_admin_changes_the_dim_strength_within_its_range_and_each_change_is_audited()
     {
         using var factory = new HomePortFactory();
         var admin = await factory.AddUserAsync("bg-dim-admin", GroupLevels.Admin);
+        var coAdmin = await factory.AddUserAsync("bg-dim-coadmin", GroupLevels.CoAdmin);
         (await factory.SignedInClientAsync(admin)).Dispose();
+        (await factory.SignedInClientAsync(coAdmin)).Dispose();
         Assert.Null(await UploadAsync(factory, admin, TestImages.Jpeg));
-        await WithScopeAsync(factory, async (_, background) =>
-        {
-            await background.SaveDimAsync(95, Cancel);
-            return 0;
-        });
+
+        Assert.Equal("Only admins can do that.", await SaveDimAsync(factory, coAdmin, 60));
+        Assert.Null(await SaveDimAsync(factory, admin, 95));
+        // Saving the page again without moving the slider changes nothing and isn't audited again.
+        Assert.Null(await SaveDimAsync(factory, admin, 80));
         using var anonymous = factory.AnonymousClient();
 
         var page = await anonymous.GetStringAsync(new Uri("/signin", UriKind.Relative), Cancel);
 
         Assert.Contains("hp-signin-page hp-signin-photo", page, StringComparison.Ordinal);
         Assert.Contains("--hp-signin-dim: 0.80;", page, StringComparison.Ordinal);
+        var audit = await WithScopeAsync(factory, (db, _) => db.AuditLog.Where(a => a.Action == "signin.background").OrderBy(a => a.Id).Select(a => a.Detail).ToListAsync(Cancel));
+        Assert.Equal(["Sign-in background uploaded", "Sign-in background dim: 45% -> 80%"], audit);
     }
 
+    [Fact]
+    public async Task Concurrent_uploads_and_dim_saves_never_leave_the_settings_pointing_at_a_deleted_photo()
+    {
+        using var factory = new HomePortFactory();
+        var admin = await factory.AddUserAsync("bg-race-admin", GroupLevels.Admin);
+        (await factory.SignedInClientAsync(admin)).Dispose();
+        byte[][] photos = [TestImages.Jpeg, TestImages.OtherJpeg, TestImages.Png, TestImages.WebpLossy];
+
+        // Each call has its own scope (its own database context), like two admins on two pages.
+        await Task.WhenAll(Enumerable.Range(0, 24).Select(i => Task.Run(() => i % 2 == 0
+            ? UploadAsync(factory, admin, photos[i / 2 % photos.Length])
+            : SaveDimAsync(factory, admin, 20 + (i * 5 % 60)))));
+
+        var file = await StoredFileAsync(factory);
+        Assert.NotNull(file);
+        Assert.Equal([file], Directory.GetFiles(Path.Combine(factory.DataPath, "images", "signin")).Select(Path.GetFileName));
+        using var anonymous = factory.AnonymousClient();
+        Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync(new Uri(SigninBackground.UrlPrefix + file, UriKind.Relative), Cancel)).StatusCode);
+    }
+
+    private static Task<string?> SaveDimAsync(HomePortFactory factory, User caller, int dim) =>
+        WithScopeAsync(factory, async (db, background) =>
+            await SigninSettingsPage.SaveBackgroundDimAsync(db, await CallerAsync(db, caller), TimeProvider.System, background, dim, Cancel));
     private static Task<string?> UploadAsync(HomePortFactory factory, User caller, byte[] bytes) =>
         WithScopeAsync(factory, async (db, background) =>
             await SigninSettingsPage.SaveBackgroundAsync(db, await CallerAsync(db, caller), TimeProvider.System, background, bytes, Cancel));

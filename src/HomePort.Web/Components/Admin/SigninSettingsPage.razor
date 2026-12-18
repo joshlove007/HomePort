@@ -383,7 +383,7 @@
 
             if (_backgroundUrl is not null)
             {
-                await Background.SaveDimAsync(_dim, CancellationToken.None);
+                await SaveBackgroundDimAsync(Db, _caller, Time, Background, _dim, CancellationToken.None);
             }
 
             _savedIssuer = PasswordSignIn.DirectoryIssuer(_ldap!);
@@ -604,6 +604,24 @@
         }
 
         return error;
+    }
+
+    /// <summary>Sets how much the photo is dimmed if <paramref name="caller"/> is an admin right now, and audits a change; see <see cref="SaveBackgroundAsync"/>.</summary>
+    internal static async Task<string?> SaveBackgroundDimAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, SigninBackground background, int dim, CancellationToken cancellationToken)
+    {
+        if (await AccessAsync(db, caller, time.GetUtcNow().UtcDateTime, cancellationToken) != SettingsAccess.Admin)
+        {
+            return "Only admins can do that.";
+        }
+
+        if (await background.SaveDimAsync(dim, cancellationToken) is { } change)
+        {
+            AdminAudit.Add(db, caller, time, "signin.background", $"Sign-in background dim: {change.From}% -> {change.To}%");
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return null;
     }
 
     /// <summary>Goes back to the default background if <paramref name="caller"/> is an admin right now; see <see cref="SaveBackgroundAsync"/>.</summary>
