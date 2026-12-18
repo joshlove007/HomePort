@@ -252,7 +252,7 @@ else if (_provider is not null)
         {
             _provider.ClientSecretFile = fileReference;
             _provider.GroupMappings = mappings;
-            _provider.ClientSecretExpires = _secretExpires is { } date ? DateOnly.FromDateTime(date).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : string.Empty;
+            _provider.ClientSecretExpires = _secretExpires is { } date && !_provider.IsPublicClient ? DateOnly.FromDateTime(date).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : string.Empty;
             _provider.Scopes = [.. (_scopes ?? string.Empty).Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
             _provider.ClientId = _provider.ClientId.Trim();
             _provider.TenantId = _provider.TenantId.Trim();

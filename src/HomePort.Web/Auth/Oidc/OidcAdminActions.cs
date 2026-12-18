@@ -85,6 +85,12 @@ internal static class OidcAdminActions
                 return UnknownClientAuth;
             }
 
+            if (submitted.IsPublicClient)
+            {
+                // A public client has no secret, so no secret expiry to warn about.
+                submitted.ClientSecretExpires = string.Empty;
+            }
+
             await services.GetRequiredService<SettingsStore>().SaveAsync(OidcProviderSettings.SectionFor(providerId), submitted, cancellationToken);
             await services.GetRequiredService<SecretStore>().ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
             return null;

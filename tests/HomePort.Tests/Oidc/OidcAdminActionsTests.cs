@@ -453,8 +453,8 @@ public sealed class OidcAdminActionsTests : IDisposable
         await _test.ConfigureAsync();
         var coAdmin = await CallerAsync(await _test.AddUserAsync("co", GroupLevels.CoAdmin));
         var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
-        OidcProviderSettings Mode(string clientAuth) =>
-            new() { Enabled = true, ClientId = FakeIdp.ClientId, DiscoveryUrl = FakeIdp.DiscoveryUrl, ClientAuth = clientAuth };
+        OidcProviderSettings Mode(string clientAuth, string expires = "") =>
+            new() { Enabled = true, ClientId = FakeIdp.ClientId, DiscoveryUrl = FakeIdp.DiscoveryUrl, ClientAuth = clientAuth, ClientSecretExpires = expires };
 
         Assert.Equal(OidcAdminActions.AdminOnly, await OidcAdminActions.SaveProviderAsync(_test.Scopes, coAdmin, "keycloak", Mode(OidcProviderSettings.AuthNone), SecretStore.Masked, Ct));
         // Only Entra signs with HomePort's certificate.
@@ -462,8 +462,14 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.Equal(OidcAdminActions.UnknownClientAuth, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode("NONE"), SecretStore.Masked, Ct));
         Assert.Equal(OidcProviderSettings.AuthSecret, (await StoredProviderAsync()).ClientAuth);
 
-        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode(OidcProviderSettings.AuthNone), SecretStore.Masked, Ct));
-        Assert.True((await StoredProviderAsync()).IsPublicClient);
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode(OidcProviderSettings.AuthSecret, "2027-01-31"), SecretStore.Masked, Ct));
+        Assert.Equal("2027-01-31", (await StoredProviderAsync()).ClientSecretExpires);
+
+        // A public client has no secret, so the expiry is cleared rather than warned about.
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", Mode(OidcProviderSettings.AuthNone, "2027-01-31"), SecretStore.Masked, Ct));
+        var stored = await StoredProviderAsync();
+        Assert.True(stored.IsPublicClient);
+        Assert.Empty(stored.ClientSecretExpires);
     }
 
     private async Task<OidcProviderSettings> StoredProviderAsync()
