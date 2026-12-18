@@ -30,7 +30,8 @@ internal static class ConfigUpdate
 
     // What a Co-Admin may change: how the portal looks and what the homepage shows, the sign-in page's wording and the
     // SSO auto-redirect (as on the admin pages). Who can sign in as whom, directory and SSO trust, integration
-    // credentials and the URLs they're sent to, and keys HomePort doesn't know are for Admins and the API key.
+    // credentials and the URLs they're sent to, certificate checks, and keys HomePort doesn't know are for Admins and
+    // the API key.
     private static readonly HashSet<string> CoAdminSections = new(StringComparer.Ordinal) { "portal", "bookmarks", "speedtest", "homepage.speedtest" };
 
     private static readonly HashSet<string> CoAdminProperties = new(StringComparer.Ordinal)
@@ -41,9 +42,17 @@ internal static class ConfigUpdate
 
     /// <summary>Whether a Co-Admin may write <paramref name="key"/>.</summary>
     public static bool CoAdminMay(string key) =>
-        SettingsMap.FindSetting(key) is { } rule
+        !IsCertificateKey(key) &&
+        (SettingsMap.FindSetting(key) is { } rule
             ? CoAdminSections.Contains(rule.Section) || CoAdminProperties.Contains($"{rule.Section}.{rule.Property}")
-            : SettingsMap.FindWidget(key) is not null;
+            : SettingsMap.FindWidget(key) is not null);
+
+    /// <summary>
+    /// <c>&lt;app&gt;DisableCertCheck</c> and <c>&lt;app&gt;UseCustomCertificate</c>, for every app: turning a certificate
+    /// check off (or trusting the uploaded CA) is how a connection gets intercepted, so only Admins decide it.
+    /// </summary>
+    public static bool IsCertificateKey(string key) =>
+        key.EndsWith("DisableCertCheck", StringComparison.OrdinalIgnoreCase) || key.EndsWith("UseCustomCertificate", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Validates and applies <paramref name="body"/> for <paramref name="caller"/>; null when it was saved.</summary>
     public static async Task<AdminError?> ApplyAsync(HttpContext http, CurrentUser caller, IReadOnlyDictionary<string, JsonNode?> body, CancellationToken cancellationToken)

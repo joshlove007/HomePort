@@ -468,7 +468,15 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   `oidcEntraClientSecretExpires` is stored as `YYYY-MM-DD`. A browser may only send the PUT from HomePort's own
   pages. Admins and the API key may write every key; Co-Admins only the portal's look (`title`, `unsortedTabs`,
   `sandbox`, ...), bookmarks and speedtest settings, the homepage widget keys, the sign-in page's wording and the SSO
-  auto-redirect. Every change is in the audit log as `config.update`, with key names only.
+  auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).
+  Like the settings pages, a stored credential only follows its app's URL while the URL stays the same and the
+  certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `jellyfinURL` or `overseerrURL`
+  (or turning a check off) needs `qBittorrentPassword`, `unifiPassword`, `plexToken`, `jellyfinToken`,
+  `overseerrToken` and `overseerrFallbackPassword` (whichever are stored) sent again or cleared in the same request,
+  else it's refused with 422, for Admins and the API key too. While Jellyfin's or Seerr's credential is read from a
+  file (`apiKeyFile`, `fallbackPasswordFile`), which the config can't replace, those changes are refused outright:
+  make them on the admin page. Every change is in the audit log as `config.update`,
+  with key names only.
 - Josh's NAS rotation script works as it did: `PUT /api/v2/config` with the API key and
   `{"oidcEntraClientSecret": "...", "oidcEntraClientSecretExpires": "YYYY-MM-DD"}` replaces the secret
   `oidc.entra.clientSecret` and the expiry the admin warnings read. A client secret file set on the provider still wins

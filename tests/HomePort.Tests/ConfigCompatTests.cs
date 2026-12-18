@@ -120,6 +120,8 @@ public sealed class ConfigCompatTests : IClassFixture<HomePortFactory>
             oidcEntraScopes = "openid, email",
             oidcGroupMappings = """{"family":"4","admins":0}""",
             plexURL = "https://plex.example.test",
+            // A Plex token another test stored only goes to a new URL when it's sent again.
+            plexToken = "synthetic-plex-token-put",
             homepagePlexEnabled = true,
             homepagePlexAuth = "4",
             homepageOrderplexrecent = 3,
