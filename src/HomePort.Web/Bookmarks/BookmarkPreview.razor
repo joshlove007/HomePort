@@ -1,7 +1,7 @@
 @* A bookmark as it will look, for the admin page (which doesn't load bookmarks.css), so the styles are inline. *@
 @{
     var colors = BookmarkColors.From(Bookmark.BackgroundColor, Bookmark.TextColor);
-    var icon = TabIcons.Resolve(Bookmark.Image);
+    var icon = BookmarkRules.ResolveIcon(Bookmark.Image);
 }
 <div style="display: flex; align-items: center; gap: .6rem; min-height: 2.75rem; padding: .5rem .75rem; border-radius: 10px; font-weight: 600; border: 1px solid @colors.Border; background: @colors.Gradient; color: @colors.Text; overflow: hidden"
      aria-label="Preview">

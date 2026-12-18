@@ -192,6 +192,8 @@ public sealed class OidcEndpointTests : IDisposable
             ["keycloak"] = new() { Enabled = true, ClientSecretExpires = "2027-03-01" },
             ["authentik"] = new() { Enabled = false, ClientSecretExpires = "2027-01-02" },
             ["zitadel"] = new() { Enabled = true, ClientSecretExpires = string.Empty },
+            // A public client has no secret; a date left from before is ignored.
+            ["pocketid"] = new() { Enabled = true, ClientAuth = OidcProviderSettings.AuthNone, ClientSecretExpires = "2027-01-05" },
         });
 
         var due = OidcExpiry.Due(settings, null, new DateTime(2027, 1, 1, 12, 0, 0, DateTimeKind.Utc));

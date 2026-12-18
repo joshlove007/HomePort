@@ -151,9 +151,15 @@ internal static class SpeedtestEndpoints
         }
 
         var caller = CurrentUser.From(http);
+        if (caller.SessionId is not { } sessionId)
+        {
+            return Results.Unauthorized();
+        }
+
+        var now = time.GetUtcNow().UtcDateTime;
         var result = new SpeedtestResult
         {
-            Time = time.GetUtcNow().UtcDateTime,
+            Time = now,
             UserId = caller.Id,
             Username = caller.Username,
             ClientNetwork = SpeedtestClient.Network(http.Connection.RemoteIpAddress),
@@ -162,7 +168,11 @@ internal static class SpeedtestEndpoints
             PingMs = SpeedtestHistory.Round(run.PingMs),
             JitterMs = SpeedtestHistory.Round(run.JitterMs),
         };
-        await SpeedtestHistory.AddAsync(db, result, http.RequestAborted);
+        if (!await SpeedtestHistory.AddAsync(db, result, sessionId, now, http.RequestAborted))
+        {
+            return Results.Unauthorized();
+        }
+
         return Results.Json(SpeedtestHistoryRow.From(result), statusCode: StatusCodes.Status201Created);
     }
 

@@ -123,4 +123,10 @@ public sealed class IntegrationHttpOptions
 {
     /// <summary>The uploaded CA certificate(s) as a PEM file; trusted for apps with <c>UseCustomCertificate</c>.</summary>
     public string? CustomCaPath { get; set; }
+
+    /// <summary>
+    /// The request timeout for servers that don't ask for their own (<see cref="IntegrationServer.Timeout"/>); the
+    /// widgets all use it. Kept within <see cref="IntegrationHttp.MinTimeout"/> and <see cref="IntegrationHttp.MaxTimeout"/>.
+    /// </summary>
+    public TimeSpan RequestTimeout { get; set; } = IntegrationHttp.DefaultTimeout;
 }

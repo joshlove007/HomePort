@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
+using HomePort.Web.Auth;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Plugins.Speedtest;
@@ -40,11 +41,19 @@ internal static class SpeedtestHistory
     /// <summary>
     /// Saves <paramref name="result"/> and drops that user's results beyond the newest <see cref="KeepPerUser"/>, as one
     /// serialized transaction (see <see cref="AdminWrite"/>): overlapping saves for one user wait for each other instead
-    /// of pruning the same rows, and a failed prune rolls the insert back.
+    /// of pruning the same rows, and a failed prune rolls the insert back. The caller's session is checked again inside
+    /// that transaction (still active and still <paramref name="result"/>'s user), because an import or an admin can
+    /// replace or remove the account while the request is running; false, and nothing saved, when it no longer is.
     /// </summary>
-    public static async Task AddAsync(HomePortDb db, SpeedtestResult result, CancellationToken cancellationToken) =>
+    public static async Task<bool> AddAsync(HomePortDb db, SpeedtestResult result, string sessionId, DateTime now, CancellationToken cancellationToken) =>
         await AdminWrite.RunAsync(db, async () =>
         {
+            if (await Sessions.FindActiveAsync(db, sessionId, now, cancellationToken) is not { } session || session.UserId != result.UserId)
+            {
+                return AdminError.NotAuthorized;
+            }
+
+            result.Username = session.Username;
             db.SpeedtestResults.Add(result);
             await db.SaveChangesAsync(cancellationToken);
 
@@ -60,7 +69,7 @@ internal static class SpeedtestHistory
             }
 
             return null;
-        }, cancellationToken);
+        }, cancellationToken) is null;
 
     public static double Round(double value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
 }
