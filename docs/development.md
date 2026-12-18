@@ -34,6 +34,7 @@ edited in the UI and stored in the database.
 | `PublicUrl` | empty | Absolute URL people use, for links HomePort builds for others. |
 | `CookieDomain` | empty (host-only) | Set `.example.com` to share the session, and the Organizr-compatible `organizr_token_<uuid>` cookie the nginx gate reads, with sibling subdomains. Never derived automatically; the sign-in settings page suggests a value. |
 | `FrameAncestors__0..n` | empty (HomePort only) | Origins allowed to frame HomePort. |
+| `ImageCacheMaxMegabytes` | `500` | Total size of the homepage artwork cache in `<DataPath>/cache/images`; least recently used images go first. |
 
 **Behind a reverse proxy**, tell HomePort the proxy's network, or it ignores the proxy's `X-Forwarded-*` headers (client
 IPs, https and the public host name) and logs one warning naming the address it didn't trust. Only loopback is trusted
@@ -172,7 +173,93 @@ the naming rule under [Secrets](#secrets).
 ### Integrations
 
 One folder per app in `HomePort.Integrations`, written from that app's public API docs. Register the client from the
-feature's `<Feature>Setup`. See `src/HomePort.Integrations/README.md`.
+feature's `<Feature>Setup` (for a homepage widget, its `AddServices` hook). See `src/HomePort.Integrations/README.md`.
+
+Every call to an app goes through the shared plumbing in `HomePort.Integrations/Shared/`:
+
+```csharp
+builder.Services.AddIntegrationClient("speedtest");                       // once, at startup
+var server = IntegrationServer.Create(settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate,
+    TimeSpan.FromMilliseconds(settings.RefreshMs));                         // null when the URL is empty or invalid
+var client = context.Services.GetRequiredService<IntegrationClients>().Create<SpeedtestClient>("speedtest", server);
+```
+
+`SpeedtestClient` is a plain class whose constructor takes an `HttpClient`; it gets `BaseAddress` = the app's
+normalized URL with a trailing `/` (so request paths are relative, without a leading `/`), a 5 s connect timeout, a
+1 to 120 s request timeout (30 s by default), HomePort's User-Agent, no cookie jar and no automatic redirects (ask
+with `followRedirects: true`). TLS follows the app's settings: `DisableCertCheck` (and, as the spec says, any https
+URL with a literal IPv4 host) skips verification; `UseCustomCertificate` checks the chain against the CA uploaded on
+the Homepage admin page (`<DataPath>/certs/custom-ca.pem`), host name not checked but the certificate must allow server authentication. Each mode is a separate pooled
+client, so an unverified connection is never reused for a verified one. Exception messages can contain URLs with
+tokens in them: log the exception type, never its message.
+
+### Homepage widgets
+
+A widget is one folder, `src/HomePort.Web/Homepage/Widgets/<Name>/`, and nothing outside it changes. Its
+`<Name>Widget.razor` is both the card's markup (static server rendering, like the rest of the portal) and its data:
+
+```razor
+@attribute [HomepageWidget("welcome", "Welcome", Order = 1000, RefreshSeconds = 300,
+    Description = "Greets whoever is looking.")]
+@inherits HomepageWidgetComponent
+
+<h2 class="hp-widget-title" data-hp-text="greeting">Welcome</h2>
+<p class="hp-muted" data-hp-hide="signedIn"><a href="/signin">Sign in</a> to see your apps.</p>
+
+@code {
+    public override Task<object?> LoadAsync(HomepageWidgetContext context) =>
+        Task.FromResult<object?>(new { greeting = "Welcome back", signedIn = CurrentUser.From(context.Http).IsSignedIn });
+}
+```
+
+The attribute is the registration; widgets are found at startup. Its `Type` is the widget's id (`HomepageItem.Type`,
+lower case, the importer's names: `plex`, `speedtest`, `unifi`, `qbittorrent`, `bookmarks`). Optional properties:
+`Order` (position until an admin orders the homepage), `RefreshSeconds` (default interval, 0 = load once),
+`SettingsSection` (default `homepage.<type>`), `RefreshSetting` (the property in that section holding the interval in
+ms, default `refreshMs`), `EnabledKey` (Organizr's key named in "module is not enabled", for example
+`homepagePlexEnabled`), `SettingsPage` (the widget's admin page) and `Script` (an extra script under wwwroot).
+
+How it fits together:
+
+- **Which cards show.** Each widget has one `HomepageItems` row (its first by order, then id) with `Enabled`, `Order`
+  and `RequiredGroupId`, edited on *Admin > Homepage > Widgets*. A card is shown when its row is enabled, the caller's
+  group id is at most `RequiredGroupId` (998 any signed-in user, 999 everyone) and `MissingSettingAsync` returns null.
+  Cards are in ascending `Order`, ties by id.
+- **Data.** `homepage.js` fetches `GET /homepage/data/<type>` when the card is shown and then every refresh interval
+  while it's visible. The route runs the same gate (401 guest, 403 signed in but not allowed, 409 off, 422 not set
+  up) and returns `LoadAsync`'s result as JSON. Data is loaded on the server, so API keys never reach the browser:
+  never put a secret in it. An app that can't be reached gives 502 and the card shows an error line.
+- **Markup.** Mark elements with `data-hp-*` and `homepage.js` fills them in from the JSON (text and checked attribute
+  values only, never HTML): `data-hp-text="path"`, `data-hp-datetime`, `data-hp-attr="href:url; title:name"`
+  (http(s) URLs only, no `on*` or `style`), `data-hp-show`/`data-hp-hide` (truthiness, an empty list is false),
+  `data-hp-class="name:path"`, `data-hp-percent` (for `<div class="hp-bar"><span data-hp-percent="progress"></span></div>`)
+  and `data-hp-list="path"` with a `<template>` child repeated per item (paths inside are relative to the item, `.` is
+  the item). An element with its own `data-hp-src` and `data-hp-interval` is a separately refreshing region (Plex's
+  now playing and recently added in one card). For anything richer, set `Script` and listen for the `hp:data` event
+  (detail = the JSON) on the card. Style the card's content under `.hp-widget-<type>`; add a child with class
+  `hp-widget-wide` to span the whole row.
+- **Hooks** (override in `@code` or a `<Name>Widget.razor.cs` partial class): `MissingSettingAsync` (Organizr's
+  not_empty check, return the missing key's name), `AddServices` (register its integration client), `MapEndpoints`
+  (extra HomePort routes), `MapCompat` (its Organizr routes on the `/api/v2` group, such as
+  `homepage/speedtest/data`, guarded with `HomepageGate.CheckCompatAsync(http, "speedtest")`, which returns the gate's
+  failure as Organizr's envelope via `failure.ToCompatResult()`; pass `HomepageGateRule`s for sub-blocks with their
+  own switch and group) and `LoadImageAsync` (artwork for the image proxy, below). Hooks run on a fresh instance,
+  outside rendering, so use `context.Services` rather than `[Inject]` in them. `context.GetSettingsAsync<T>()` reads
+  the widget's settings section.
+- **Settings page.** Add `Widgets/<Name>/<Name>SettingsPage.razor` with `@layout AdminLayout`,
+  `@rendermode InteractiveServer`, `@attribute [RequireGroup(GroupLevels.CoAdmin)]`,
+  `@attribute [AdminNav("<Name>", Group = "Homepage", Order = <n>)]` and `@inherits AdminPage`, and point the
+  widget's `SettingsPage` at it. Secrets use `SecretStore` as `homepage.<type>.<name>`.
+- **Images.** `GET /api/v2/homepage/image?source=<type>&img=..&height=..&width=..&key=..[&type=..]` checks the gate of
+  the widget named by `source` (Organizr's is open; HomePort's isn't), then calls its `LoadImageAsync`. Height and
+  width are rounded up to one of a few sizes (100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400) and `type` must be
+  `Primary`, `Backdrop`, `Thumb`, `Logo` or `Banner` (else 422), so the request a widget gets is already one of those.
+  Results are cached in `<DataPath>/cache/images` for 7 days under a hash of the request (a `$` in `key` forces a
+  refresh), within a total size cap (`ImageCacheMaxMegabytes`), and only served through this route. Only JPEG, PNG, GIF and WebP bytes are passed on; anything else, or no image, gives the
+  placeholder JPEG. A widget's `LoadImageAsync` must only ask its own app for the image (for Plex, an `img` that is a
+  path on the server), never fetch a URL from the query.
+
+`Homepage/Widgets/Welcome/WelcomeWidget.razor` is the working example, and the widget the homepage tests use.
 
 ### Database changes and migrations
 
