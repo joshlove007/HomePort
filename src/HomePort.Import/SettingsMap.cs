@@ -194,6 +194,21 @@ public static partial class SettingsMap
         new("homepage.tautulli", "friendlyName", "tautulliFriendlyName", Flag, true),
         new("homepage.tautulli", "socksEnabled", "tautulliSocksEnabled", Flag, false),
         new("homepage.tautulli", "socksGroupId", "tautulliSocksAuth", Number, 999),
+        new("homepage.pihole", "url", "piholeURL", Text, ""),
+        new("homepage.pihole", "combine", "homepagePiholeCombine", Flag, false),
+        new("homepage.pihole", "headerToggle", "piholeHeaderToggle", Flag, true),
+        new("homepage.pihole", "refreshMs", "homepagePiholeRefresh", Number, 10000),
+
+        new("homepage.adguard", "url", "adguardURL", Text, ""),
+        new("homepage.adguard", "username", "adGuardUsername", Text, ""),
+        new("homepage.adguard", "combine", "homepageAdGuardCombine", Flag, false),
+        new("homepage.adguard", "queriesToggle", "adguardQueriesToggle", Flag, true),
+        new("homepage.adguard", "queriesBlockedToggle", "adguardQueriesBlockedToggle", Flag, true),
+        new("homepage.adguard", "percentToggle", "adguardPercentToggle", Flag, true),
+        new("homepage.adguard", "processingToggle", "adguardProcessingToggle", Flag, true),
+        new("homepage.adguard", "domainListToggle", "adguardDomainListToggle", Flag, false),
+        new("homepage.adguard", "headerToggle", "adguardHeaderToggle", Flag, true),
+        new("homepage.adguard", "refreshMs", "homepageAdGuardRefresh", Number, 10000),
 
         new("bookmarks", "pluginEnabled", "BOOKMARK-enabled", Flag, false),
         new("bookmarks", "header", "homepageBookmarksHeader", Text, null),
@@ -235,6 +250,8 @@ public static partial class SettingsMap
         new("homepage.unifi.password", "unifiPassword"),
         new("homepage.qbittorrent.password", "qBittorrentPassword"),
         new("homepage.tautulli.apiKey", "tautulliApikey"),
+        new("homepage.pihole.token", "piholeToken"),
+        new("homepage.adguard.password", "adGuardPassword"),
         new("compat.organizrHash", "organizrHash"),
         new("compat.apiKey", "organizrAPI"),
     ];
@@ -247,6 +264,8 @@ public static partial class SettingsMap
         new("unifi", "homepageUnifiEnabled", "homepageUnifiAuth", new OrderKey("homepageOrderunifi", 19)),
         new("qbittorrent", "homepageqBittorrentEnabled", "homepageqBittorrentAuth", new OrderKey("homepageOrderqBittorrent", 4)),
         new("tautulli", "homepageTautulliEnabled", "homepageTautulliAuth", new OrderKey("homepageOrdertautulli", 21)),
+        new("pihole", "homepagePiholeEnabled", "homepagePiholeAuth", new OrderKey("homepageOrderPihole", 20)),
+        new("adguard", "homepageAdGuardEnabled", "homepageAdGuardAuth", new OrderKey("homepageOrderAdguard", 42)),
         new("bookmarks", "homepageBookmarksEnabled", "homepageBookmarksAuth", new OrderKey("homepageOrderBookmarks", 40)),
     ];
 }

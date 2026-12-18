@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using HomePort.Integrations.AdGuard;
+using HomePort.Integrations.Pihole;
 using HomePort.Integrations.QBittorrent;
 using HomePort.Integrations.Tautulli;
 using HomePort.Integrations.UniFi;
@@ -49,6 +51,8 @@ internal static class TypedDefaults
             [QBittorrentSettings.Section] = Typed(new QBittorrentSettings()),
             [UnifiSettings.Section] = Typed(new UnifiSettings()),
             [TautulliSettings.Section] = Typed(new TautulliSettings()),
+            [PiholeSettings.Section] = Typed(new PiholeSettings()),
+            [AdGuardSettings.Section] = Typed(new AdGuardSettings()),
             [JellyfinSsoSettings.Section] = Typed(new JellyfinSsoSettings()),
             [SeerrSsoSettings.Section] = Typed(new SeerrSsoSettings()),
         };

@@ -374,6 +374,35 @@ directory with a publicly trusted certificate needs no upload. With one uploaded
 The same connection gives the Plex card's now playing Tautulli's friendly names when `homepage.plex`
 `useCustomStreamNames` is on. HomePort keeps them in memory (ten minutes) instead of writing
 `homepageCustomStreamNames`, which stays in the unmapped bag as imported.
+#### `homepage.pihole`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `piholeURL` (one URL, or up to four separated by commas) | empty |
+| `combine` | bool | `homepagePiholeCombine` | `false` |
+| `headerToggle` | bool | `piholeHeaderToggle` | `true` |
+| `refreshMs` | int | `homepagePiholeRefresh` | `10000` |
+
+HomePort-only properties (no Organizr key, edited on the admin page): `showTopBlocked` (`true`), `disableCertCheck`
+(`false`), `useCustomCertificate` (`false`).
+
+#### `homepage.adguard`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `adguardURL` | empty |
+| `username` | string | `adGuardUsername` | empty |
+| `combine` | bool | `homepageAdGuardCombine` (kept, not used by HomePort's card) | `false` |
+| `queriesToggle` | bool | `adguardQueriesToggle` | `true` |
+| `queriesBlockedToggle` | bool | `adguardQueriesBlockedToggle` | `true` |
+| `percentToggle` | bool | `adguardPercentToggle` | `true` |
+| `processingToggle` | bool | `adguardProcessingToggle` | `true` |
+| `domainListToggle` | bool | `adguardDomainListToggle` | `false` |
+| `headerToggle` | bool | `adguardHeaderToggle` | `true` |
+| `refreshMs` | int | `homepageAdGuardRefresh` | `10000` |
+
+HomePort-only properties (no Organizr key, edited on the admin page): `disableCertCheck` (`false`),
+`useCustomCertificate` (`false`).
 
 #### `bookmarks`
 
@@ -437,6 +466,8 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `unifi` | `homepageUnifiEnabled` | `homepageUnifiAuth` | `homepageOrderunifi` (19) |
 | `qbittorrent` | `homepageqBittorrentEnabled` | `homepageqBittorrentAuth` | `homepageOrderqBittorrent` (4) |
 | `tautulli` | `homepageTautulliEnabled` | `homepageTautulliAuth` | `homepageOrdertautulli` (21) |
+| `pihole` | `homepagePiholeEnabled` | `homepagePiholeAuth` | `homepageOrderPihole` (20) |
+| `adguard` | `homepageAdGuardEnabled` | `homepageAdGuardAuth` | `homepageOrderAdguard` (42) |
 | `bookmarks` | `homepageBookmarksEnabled` | `homepageBookmarksAuth` | `homepageOrderBookmarks` (40) |
 
 ## Secrets
@@ -461,6 +492,8 @@ secrets are skipped).
 | `homepage.unifi.password` | `unifiPassword` |
 | `homepage.qbittorrent.password` | `qBittorrentPassword` |
 | `homepage.tautulli.apiKey` | `tautulliApikey` |
+| `homepage.pihole.token` | `piholeToken` (the Pi-hole password or app password; with several Pi-holes, one per URL separated by commas, as Organizr keeps it) |
+| `homepage.adguard.password` | `adGuardPassword` |
 | `compat.organizrHash` | `organizrHash` (signs and verifies Organizr-compatible session tokens) |
 | `compat.apiKey` | `organizrAPI` (the global API key scripts and the gate may send) |
 | `users.<id>.totpSecret`, `users.<id>.plexToken` | `users.auth_service`, `users.plex_token` |
@@ -502,15 +535,20 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   them back unchanged is fine); `organizrAPI` must be 20 letters and digits or empty; a client secret expiry such as
   `oidcEntraClientSecretExpires` is stored as `YYYY-MM-DD`. A browser may only send the PUT from HomePort's own
   pages. Admins and the API key may write every key; Co-Admins only the portal's look (`title`, `unsortedTabs`,
-  `sandbox`, ...), bookmarks and speedtest settings, the homepage widget keys, the sign-in page's wording and the SSO
+  `sandbox`, ...), bookmarks and speedtest settings, the homepage widget keys, the Pi-hole and AdGuard Home card
+  options (`piholeHeaderToggle`, `homepagePiholeCombine`, `homepagePiholeRefresh`, `adguard...Toggle`,
+  `homepageAdGuardRefresh`), the sign-in page's wording and the SSO
   auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).
   Like the settings pages, a stored credential only follows its app's URL while the URL stays the same and the
-  certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `tautulliURL`, `jellyfinURL` or `overseerrURL`
+  certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `tautulliURL`, `piholeURL`,
+  `adguardURL`, `jellyfinURL` or `overseerrURL`
   (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA)
-  needs `qBittorrentPassword`, `unifiPassword`, `plexToken`, `tautulliApikey`, `jellyfinToken`,
-  `overseerrToken` and `overseerrFallbackPassword` (whichever are stored) sent again or cleared in the same request,
+  needs `qBittorrentPassword`, `unifiPassword`, `plexToken`, `tautulliApikey`, `piholeToken`, `adGuardPassword`,
+  `jellyfinToken`, `overseerrToken` and `overseerrFallbackPassword` (whichever are stored) sent again or cleared in the
+  same request,
   else it's refused with 422, for Admins and the API key too. A URL counts as unchanged only when the app's client
-  reaches the same address with it: the homepage widgets ignore spaces and trailing slashes, Jellyfin and Seerr don't
+  reaches the same address with it: the homepage widgets ignore spaces and trailing slashes (a `piholeURL` list with
+  several Pi-holes must stay exactly the same text), Jellyfin and Seerr don't
   (`/media server/` and `/mediaserver/`, or `/seerr/` and `/seerr//`, are different). Turning a check back on, even
   against the uploaded CA, is tightening and needs nothing. While Jellyfin's or Seerr's credential is read from a
   file (`apiKeyFile`, `fallbackPasswordFile`), which the config can't replace, those changes are refused outright:
