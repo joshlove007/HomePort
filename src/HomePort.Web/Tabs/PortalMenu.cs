@@ -195,14 +195,17 @@ internal sealed class PortalMenu
     private static bool IsAdminPath(string? url) =>
         url?.Trim() is { } path && (path.Equals("/admin", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/admin/", StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>The avatar's URL: an absolute or site-relative URL as stored, or an imported file (<c>images/avatars/&lt;file&gt;</c>).</summary>
+    /// <summary>The avatar's URL: an absolute or site-relative URL as stored, or an imported file (<c>images/avatars/&lt;file&gt;</c> or <c>images/tabs/&lt;file&gt;</c>).</summary>
     internal static string? AvatarUrl(string? image)
     {
         image = image?.Trim();
-        const string imported = "images/avatars/";
-        if (image is not null && image.StartsWith(imported, StringComparison.Ordinal) && TabIcons.IsUploadFileName(image[imported.Length..]))
+        // Imported files: avatars, and avatars that pointed at an uploaded tab image.
+        foreach (var (stored, route) in new[] { ("images/avatars/", TabIcons.AvatarPath), ("images/tabs/", TabIcons.UploadPath) })
         {
-            return TabIcons.AvatarPath + image[imported.Length..];
+            if (image is not null && image.StartsWith(stored, StringComparison.Ordinal) && TabIcons.IsUploadFileName(image[stored.Length..]))
+            {
+                return route + image[stored.Length..];
+            }
         }
 
         return image is not null &&

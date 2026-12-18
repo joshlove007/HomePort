@@ -124,7 +124,8 @@ public sealed partial class OrganizrImport
         {
             count.Read++;
             var id = Int(row, "id");
-            var username = Text(row, "username");
+            // Organizr stores text HTML-escaped (O&#039;Connor); HomePort stores it as typed.
+            var username = Decode(Text(row, "username"));
             if (id is not > 0 || username is null || username.Length > 100)
             {
                 count.Skipped++;
@@ -188,7 +189,7 @@ public sealed partial class OrganizrImport
             user.Email = email is { Length: <= 254 } ? email : null;
             user.PasswordHash = hash;
             user.GroupId = groupId.Value;
-            user.Image = run.Images.Map(Text(row, "image"), $"user '{username}'");
+            user.Image = run.Images.Map(Decode(Text(row, "image")), $"user '{username}'");
             user.Locked = Flag(row, "locked");
             user.Created = Loose.Time(row.GetValueOrDefault("register_date")) ?? run.Now;
             user.AuthSource = ImportedAuthSource;
@@ -343,6 +344,28 @@ public sealed partial class OrganizrImport
         }
 
         await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private static string? Decode(string? text) => text is null ? null : System.Net.WebUtility.HtmlDecode(text).Trim() is { Length: > 0 } decoded ? decoded : null;
+
+    /// <summary>
+    /// Refuses an import that would leave nobody able to administer HomePort: at least one enabled, unlocked user in the
+    /// Admin group must remain. A dry run reports it instead, so the admin sees it before applying.
+    /// </summary>
+    private async Task CheckAnAdminRemainsAsync(Run run, bool apply, CancellationToken cancellationToken)
+    {
+        if (await db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked, cancellationToken))
+        {
+            return;
+        }
+
+        const string message = "After this import no enabled, unlocked account would be in the Admin group, so nobody could administer HomePort. Unlock or promote an admin in Organizr (or HomePort) first.";
+        if (apply)
+        {
+            throw new ImportException(message);
+        }
+
+        run.Report.Warn("Applying would fail: " + message);
     }
 
     private static string? Cut(string? text, int maxLength) => text is null || text.Length <= maxLength ? text : text[..maxLength];

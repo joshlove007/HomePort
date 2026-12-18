@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using HomePort.Import;
 using HomePort.Web.Hosting;
 
@@ -5,10 +6,14 @@ namespace HomePort.Web.Import;
 
 /// <summary>
 /// The wizard's uploaded files: one owner-only folder per page visit under <c>&lt;data&gt;/import/upload-&lt;id&gt;</c>,
-/// created on first use and deleted after the import or when the page goes away.
+/// created on first use and deleted after the import or when the page goes away. While a page holds its folder, the
+/// folder is leased, so the clean-up of abandoned uploads never removes it, however long the page stays open.
 /// </summary>
 internal sealed class ImportUploads(string dataPath) : IDisposable
 {
+    // Upload folders of pages that are still open.
+    private static readonly ConcurrentDictionary<string, byte> Leased = new(StringComparer.Ordinal);
+
     private readonly List<string> _images = [];
     private string? _folder;
 
@@ -19,7 +24,19 @@ internal sealed class ImportUploads(string dataPath) : IDisposable
     public IReadOnlyList<string> Images => _images;
 
     /// <summary>The upload folder, created (owner-only) the first time anything asks for it.</summary>
-    public string Folder => _folder ??= PrivateDirectory.Ensure(Path.Combine(WorkFolder(dataPath), $"upload-{Guid.NewGuid():N}")).FullName;
+    public string Folder
+    {
+        get
+        {
+            if (_folder is null)
+            {
+                _folder = PrivateDirectory.Ensure(Path.Combine(WorkFolder(dataPath), $"upload-{Guid.NewGuid():N}")).FullName;
+                Leased[_folder] = 0;
+            }
+
+            return _folder;
+        }
+    }
 
     public Task SaveDatabaseAsync(Stream content, CancellationToken cancellationToken = default) => SaveAsync(content, DatabasePath, cancellationToken);
 
@@ -49,6 +66,7 @@ internal sealed class ImportUploads(string dataPath) : IDisposable
         if (_folder is not null)
         {
             TryDelete(_folder);
+            Leased.TryRemove(_folder, out _);
             _folder = null;
         }
 
@@ -57,12 +75,12 @@ internal sealed class ImportUploads(string dataPath) : IDisposable
 
     public void Dispose() => Delete();
 
-    /// <summary>Removes uploads older than an hour, left by pages that closed before they could clean up.</summary>
+    /// <summary>Removes uploads older than an hour that no open page holds: left by pages that closed before they could clean up.</summary>
     public static void DeleteAbandoned(string dataPath, DateTime utcNow)
     {
         foreach (var folder in Directory.GetDirectories(WorkFolder(dataPath), "upload-*"))
         {
-            if (Directory.GetLastWriteTimeUtc(folder) < utcNow.AddHours(-1))
+            if (!Leased.ContainsKey(Path.GetFullPath(folder)) && Directory.GetLastWriteTimeUtc(folder) < utcNow.AddHours(-1))
             {
                 TryDelete(folder);
             }

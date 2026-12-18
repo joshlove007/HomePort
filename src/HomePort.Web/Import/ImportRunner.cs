@@ -1,4 +1,7 @@
+using HomePort.Data;
 using HomePort.Import;
+using HomePort.Web.Auth;
+using HomePort.Web.Components.Admin;
 
 namespace HomePort.Web.Import;
 
@@ -33,6 +36,17 @@ internal static partial class ImportRunner
             LogFailed(scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(ImportRunner)), exception);
             return (null, UnexpectedError);
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="caller"/> may still import: their session is active and they're in the Admin group now,
+    /// not just when the page opened. The wizard checks before taking uploads and before every run.
+    /// </summary>
+    public static async Task<bool> CallerMayImportAsync(IServiceScopeFactory scopes, CurrentUser caller, DateTime now, CancellationToken cancellationToken = default)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        return await AdminPage.ResolveCallerAsync(db, caller, now, cancellationToken) is { GroupId: GroupLevels.Admin };
     }
 
     [LoggerMessage(EventId = 600, Level = LogLevel.Error, Message = "The Organizr import failed unexpectedly; nothing was written")]

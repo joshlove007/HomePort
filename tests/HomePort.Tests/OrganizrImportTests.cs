@@ -33,7 +33,7 @@ public sealed class OrganizrImportTests
             Assert.Empty(await db.AuditLog.ToListAsync(Cancel));
         });
         Assert.False(Directory.Exists(Path.Combine(factory.DataPath, "images")));
-        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(factory.DataPath, OrganizrImport.WorkFolderName)));
+        Assert.Equal([OrganizrImport.LockFileName], Directory.GetFileSystemEntries(Path.Combine(factory.DataPath, OrganizrImport.WorkFolderName)).Select(Path.GetFileName));
     }
 
     [Fact]
@@ -295,7 +295,7 @@ public sealed class OrganizrImportTests
             Assert.False(admin.Disabled);
             Assert.Null(admin.LastLogin);
             Assert.Equal(OrganizrImport.ImportedAuthSource, admin.AuthSource);
-            admin.Disabled = true;
+            (await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled = true;
             await db.SaveChangesAsync(Cancel);
             Assert.Empty(await db.Sessions.Where(s => s.UserId == 1).ToListAsync(Cancel));
             Assert.Empty(await db.ExternalLogins.Where(l => l.Provider == "entra").ToListAsync(Cancel));
@@ -306,7 +306,7 @@ public sealed class OrganizrImportTests
         // The same import again is the same people: nothing to revoke.
         var again = await RunAsync(factory, organizr, apply: true);
         Assert.DoesNotContain(again.Warnings, w => w.Message.Contains("is replaced by", StringComparison.Ordinal));
-        await factory.UpdateAsync(async db => Assert.True((await db.Users.SingleAsync(u => u.Id == 1, Cancel)).Disabled));
+        await factory.UpdateAsync(async db => Assert.True((await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled));
     }
 
     [Fact]
@@ -602,7 +602,7 @@ public sealed class OrganizrImportTests
         await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(factory, organizr, apply: true));
 
         Assert.False(Directory.Exists(Path.Combine(factory.DataPath, "images")));
-        Assert.Empty(Directory.GetFileSystemEntries(Path.Combine(factory.DataPath, OrganizrImport.WorkFolderName)));
+        Assert.Equal([OrganizrImport.LockFileName], Directory.GetFileSystemEntries(Path.Combine(factory.DataPath, OrganizrImport.WorkFolderName)).Select(Path.GetFileName));
         await factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Cancel)));
     }
 
@@ -650,6 +650,67 @@ public sealed class OrganizrImportTests
         Assert.Equal(HomePort.Web.Tabs.TabKind.Homepage, HomePort.Web.Tabs.PortalMenu.KindOf(TabType.Internal, OrganizrImport.InternalPages["api/v2/page/homepage"]));
         Assert.Equal(HomePort.Web.Tabs.TabKind.AdminSettings, HomePort.Web.Tabs.PortalMenu.KindOf(TabType.Internal, OrganizrImport.InternalPages["api/v2/page/settings"]));
         Assert.Equal(HomePort.Web.Tabs.TabKind.Bookmarks, HomePort.Web.Tabs.PortalMenu.KindOf(TabType.Internal, OrganizrImport.InternalPages["api/v2/plugins/bookmark/page"]));
+    }
+
+    [Fact]
+    public async Task An_import_that_leaves_no_usable_admin_is_refused()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.Execute("UPDATE users SET locked = 1 WHERE id = 1");
+
+        var dryRun = await RunAsync(factory, organizr, apply: false);
+        var error = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: true));
+
+        Assert.Contains(dryRun.Warnings, w => w.Message.StartsWith("Applying would fail: After this import no enabled, unlocked account", StringComparison.Ordinal));
+        Assert.Contains("Admin group", error.Message, StringComparison.Ordinal);
+        await factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Only_one_import_runs_at_a_time()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        var folder = Directory.CreateDirectory(Path.Combine(factory.DataPath, OrganizrImport.WorkFolderName)).FullName;
+
+        await using (new FileStream(Path.Combine(folder, OrganizrImport.LockFileName), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            var error = await Assert.ThrowsAsync<ImportException>(() => RunAsync(factory, organizr, apply: false));
+            Assert.Equal("Another import is running. Try again when it has finished.", error.Message);
+        }
+
+        Assert.True((await RunAsync(factory, organizr, apply: false)).Count("Users").Read > 0);
+    }
+
+    [Fact]
+    public async Task Usernames_and_images_are_html_decoded()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.Execute("INSERT INTO users (id, username, group_id, image) VALUES (5, 'O&#039;Connor', 4, 'https://img.example.test/a?b=1&amp;c=2')");
+
+        await RunAsync(factory, organizr, apply: true);
+
+        await factory.UpdateAsync(async db =>
+        {
+            var user = await db.Users.SingleAsync(u => u.Id == 5, Cancel);
+            Assert.Equal("O'Connor", user.Username);
+            Assert.Equal("https://img.example.test/a?b=1&c=2", user.Image);
+        });
+    }
+
+    [Fact]
+    public void The_same_file_name_as_avatar_and_tab_image_goes_to_both_folders()
+    {
+        using var uploads = new TempDirectory();
+        var file = Path.Combine(uploads.Path, "same.png");
+        File.WriteAllBytes(file, [1]);
+        var images = new ImageMapper(uploads.Path, webRoot: null, [file], new ImportReport());
+
+        Assert.Equal("images/tabs/same.png", images.Map("data/userTabs/same.png", "tab 'A'"));
+        Assert.Equal("images/avatars/same.png", images.Map("plugins/images/userAvatars/same.png", "user 'B'"));
+        Assert.Equal(2, images.PendingCopies);
     }
 
     private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)

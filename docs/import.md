@@ -52,6 +52,11 @@ commit, so a failed apply leaves the image folders as they were. The report list
   an Entra client secret about to expire);
 - the names (never the values) of the secrets stored, and the config keys kept in the unmapped bag.
 
+Only one import runs at a time (an exclusive lock file, `<data folder>/import/.lock`); a second one, from the wizard
+or the command, stops at once with "Another import is running". An import that would leave no enabled, unlocked account
+in the Admin group is refused (a dry run lists it as a warning). The wizard checks again before every upload and run that
+the caller's session is still active and they're still in the Admin group.
+
 If the import fails for any reason, the transaction rolls back and nothing is written. Unexpected errors are shown
 with a fixed message (the wizard logs the details; the command writes no log output at all, only the
 report or that message).
@@ -64,7 +69,7 @@ before the switch.
 | Organizr | HomePort | Notes |
 | --- | --- | --- |
 | `groups` | `Groups` | `group_id` becomes the id. Exactly one default group is kept (the least privileged if several were flagged). Name clashes get the next free number: `Family (2)`, `Family (3)`, ... (also for categories and tabs). |
-| `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. Each imported user gets a provenance record (an `ExternalLogin` with provider `organizr-import`, issuer = the Organizr install's `uuid`, subject = its Organizr id; not a sign-in method). If the id belongs to a different HomePort account (not imported, or imported from another Organizr install, whatever its name), that account's sessions, SSO links and `users.<id>.*` secrets are removed, whatever the session option, its HomePort-only state (disabled flag, last sign-in) is reset, and the report says so. Re-importing the same person keeps that state. Names are compared like the database does (ASCII letters without case, so `Änne` and `änne` are two people). |
+| `users` | `Users` | `id` kept. `AuthSource` = `import`. bcrypt hash kept as-is (below). A `group_id` that doesn't exist becomes the default group. Usernames already taken by another HomePort account are skipped. Each imported user gets a provenance record (an `ExternalLogin` with provider `organizr-import`, issuer = the Organizr install's `uuid`, subject = its Organizr id; not a sign-in method). If the id belongs to a different HomePort account (not imported, or imported from another Organizr install, whatever its name), that account's sessions, SSO links and `users.<id>.*` secrets are removed, whatever the session option, its HomePort-only state (disabled flag, last sign-in) is reset, and the report says so. Re-importing the same person keeps that state. Names are compared like the database does (ASCII letters without case, so `Änne` and `änne` are two people). Usernames and avatar references are HTML-decoded (`O&#039;Connor` becomes `O'Connor`). Admins can reset imported accounts' passwords like local ones; the account stays `import`. |
 | `categories` | `Categories` | `category_id` kept (tabs refer to it); the row id is HomePort's own. Exactly one default category. Names are HTML-decoded. |
 | `tabs` | `Tabs` | `id`, order, group range, type, ping and timeout kept. A missing category becomes 0 (Unsorted). Type 3 becomes new window. Only one start-up tab is kept. |
 | `BOOKMARK-categories`, `BOOKMARK-tabs` | `BookmarkCategories`, `Bookmarks` | Only when `BOOKMARK-enabled` is on. |

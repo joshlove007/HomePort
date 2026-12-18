@@ -1,7 +1,12 @@
 using System.Net;
 using HomePort.Data;
+using HomePort.Import;
+using HomePort.Web.Auth;
 using HomePort.Web.Import;
+using HomePort.Web.Tabs;
+using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace HomePort.Tests;
@@ -42,6 +47,50 @@ public sealed class ImportEntryPointTests : IClassFixture<HomePortFactory>
         Assert.Contains(factory.Logs.Entries, e => e.Level == LogLevel.Error && e.Category == typeof(ImportRunner).FullName);
         await factory.UpdateAsync(async db => Assert.Empty(await db.Users.ToListAsync(TestContext.Current.CancellationToken)));
     }
+
+    [Fact]
+    public async Task The_wizard_rechecks_that_the_caller_is_still_a_signed_in_admin()
+    {
+        var admin = await _factory.AddUserAsync("import-recheck-admin", GroupLevels.Admin);
+        using var client = await _factory.SignedInClientAsync(admin);
+        string sessionId = null!;
+        await _factory.UpdateAsync(async db => sessionId = (await db.Sessions.SingleAsync(s => s.UserId == admin.Id, TestContext.Current.CancellationToken)).Id);
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, sessionId);
+        var scopes = _factory.Services.GetRequiredService<IServiceScopeFactory>();
+
+        Assert.True(await ImportRunner.CallerMayImportAsync(scopes, caller, DateTime.UtcNow, TestContext.Current.CancellationToken));
+
+        await SetAsync(db => db.Users.Single(u => u.Id == admin.Id).GroupId = GroupLevels.CoAdmin);
+        Assert.False(await ImportRunner.CallerMayImportAsync(scopes, caller, DateTime.UtcNow, TestContext.Current.CancellationToken));
+
+        await SetAsync(db => db.Users.Single(u => u.Id == admin.Id).GroupId = GroupLevels.Admin);
+        await SetAsync(db => db.Sessions.Single(s => s.Id == sessionId).Revoked = true);
+        Assert.False(await ImportRunner.CallerMayImportAsync(scopes, caller, DateTime.UtcNow, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public void Imported_accounts_can_get_a_password_reset()
+    {
+        Assert.True(UserRules.HasHomePortPassword(new User { Username = "a", AuthSource = UserRules.LocalSource }));
+        Assert.True(UserRules.HasHomePortPassword(new User { Username = "b", AuthSource = OrganizrImport.ImportedAuthSource }));
+        Assert.False(UserRules.HasHomePortPassword(new User { Username = "c", AuthSource = "ldap" }));
+    }
+
+    [Theory]
+    [InlineData("images/avatars/abc.png", "/images/avatars/abc.png")]
+    [InlineData("images/tabs/from-user-tabs.png", "/images/tabs/from-user-tabs.png")]
+    [InlineData("images/tabs/../keys/key.xml", null)]
+    [InlineData("https://example.test/a.png", "https://example.test/a.png")]
+    public void Avatar_references_from_the_importer_become_image_routes(string stored, string? url)
+    {
+        Assert.Equal(url, PortalMenu.AvatarUrl(stored));
+    }
+
+    private Task SetAsync(Action<HomePortDb> change) => _factory.UpdateAsync(async db =>
+    {
+        change(db);
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+    });
 
     [Fact]
     public async Task Other_commands_are_left_to_the_web_host()

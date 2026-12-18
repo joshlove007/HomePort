@@ -28,6 +28,8 @@ public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, T
     private async Task<ImportReport> RunAsync(string databasePath, string configPath, string dataPath, ImportOptions options, bool apply, CancellationToken cancellationToken)
     {
         var report = new ImportReport { Applied = apply };
+        // One import at a time (wizard or command): held until the images are in place.
+        using var importLock = AcquireLock(dataPath);
         var config = OrganizrConfig.Load(configPath);
         if (string.IsNullOrEmpty(Loose.Text(config.Values.GetValueOrDefault("organizrHash"))) ||
             string.IsNullOrEmpty(Loose.Text(config.Values.GetValueOrDefault("uuid"))))
@@ -57,6 +59,7 @@ public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, T
             await ImportSecretsAsync(run, cancellationToken);
             await ImportUnmappedAsync(run, cancellationToken);
             images.ReportBundledImages();
+            await CheckAnAdminRemainsAsync(run, apply, cancellationToken);
 
             if (apply)
             {
@@ -100,6 +103,26 @@ public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, T
 
         return report;
     }
+
+    /// <summary>
+    /// An exclusive lock file in the import folder. The OS releases it if the process dies, so a crash can't leave
+    /// imports blocked.
+    /// </summary>
+    private static FileStream AcquireLock(string dataPath)
+    {
+        var path = Path.Combine(OwnerOnlyDirectory.Create(Path.Combine(dataPath, WorkFolderName)), LockFileName);
+        try
+        {
+            return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        }
+        catch (IOException exception)
+        {
+            throw new ImportException("Another import is running. Try again when it has finished.", exception);
+        }
+    }
+
+    /// <summary>The lock file in the import folder; see <see cref="AcquireLock"/>.</summary>
+    public const string LockFileName = ".lock";
 
     /// <summary>Organizr keeps config.php in <c>&lt;web root&gt;/data/config/</c> (older installs <c>api/config/</c>).</summary>
     internal static string? GuessWebRoot(string configPath)

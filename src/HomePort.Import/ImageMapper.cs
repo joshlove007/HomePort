@@ -30,8 +30,8 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
     // Target path -> source path. Compared without case: the data folder may be on a case-insensitive file system.
     private readonly Dictionary<string, string> _copies = new(StringComparer.OrdinalIgnoreCase);
 
-    // Source path -> HomePort reference, so a file used by several rows is copied once.
-    private readonly Dictionary<string, string> _references = new(StringComparer.Ordinal);
+    // (Source path, HomePort folder) -> HomePort reference, so a file used by several rows is copied once per folder.
+    private readonly Dictionary<(string Source, string Folder), string> _references = [];
 
     // Staged path -> target path, between Stage and MoveStagedIntoPlace.
     private readonly Dictionary<string, string> _staged = new(StringComparer.Ordinal);
@@ -184,7 +184,7 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
             return null;
         }
 
-        if (_references.TryGetValue(source, out var reference))
+        if (_references.TryGetValue((source, folder), out var reference))
         {
             return reference;
         }
@@ -207,7 +207,7 @@ internal sealed class ImageMapper(string dataPath, string? webRoot, IReadOnlyLis
             _copies[Path.Combine(dataPath, folder, target)] = source;
         }
 
-        return _references[source] = $"{folder}/{target}";
+        return _references[(source, folder)] = $"{folder}/{target}";
     }
 
     /// <summary>The files already in one of HomePort's image folders, by name without case.</summary>

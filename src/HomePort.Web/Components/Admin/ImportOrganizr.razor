@@ -8,6 +8,7 @@
 @using HomePort.Web.Import
 @inject IServiceScopeFactory ScopeFactory
 @inject HomePortOptions Options
+@inject TimeProvider Time
 
 <PageTitle>Import from Organizr · HomePort</PageTitle>
 
@@ -179,6 +180,11 @@
         _busy = true;
         try
         {
+            if (await CallerAsync() is null)
+            {
+                return;
+            }
+
             await using var stream = file.OpenReadStream(maxBytes);
             await save(stream);
             saved();
@@ -225,7 +231,12 @@
         _confirmed = false;
         try
         {
-            var user = AuthenticationState is null ? CurrentUser.Guest : CurrentUser.From((await AuthenticationState).User);
+            if (await CallerAsync() is not { } user)
+            {
+                _report = null;
+                return;
+            }
+
             var options = new ImportOptions
             {
                 IncludeSessions = _includeSessions,
@@ -243,6 +254,22 @@
         {
             _busy = false;
         }
+    }
+
+    /// <summary>
+    /// The caller, if they may still import: the page stays open for as long as its connection, so their session and
+    /// Admin group are checked again (from the database) before every upload and run. Null, with a message, if not.
+    /// </summary>
+    private async Task<CurrentUser?> CallerAsync()
+    {
+        var caller = AuthenticationState is null ? CurrentUser.Guest : CurrentUser.From((await AuthenticationState).User);
+        if (await ImportRunner.CallerMayImportAsync(ScopeFactory, caller, Time.GetUtcNow().UtcDateTime))
+        {
+            return caller;
+        }
+
+        _error = "Your session has ended or you're no longer an admin, so nothing was uploaded or imported. Sign in again.";
+        return null;
     }
 
     public void Dispose() => _uploads?.Dispose();

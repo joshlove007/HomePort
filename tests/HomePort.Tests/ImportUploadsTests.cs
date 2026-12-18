@@ -45,4 +45,17 @@ public sealed class ImportUploadsTests
         Assert.False(Directory.Exists(old.FullName));
         Assert.True(Directory.Exists(recent.FullName));
     }
+
+    [Fact]
+    public async Task An_open_page_s_uploads_are_never_cleaned_up_however_old()
+    {
+        using var data = new TempDirectory();
+        using var uploads = new ImportUploads(data.Path);
+        await uploads.SaveConfigAsync(new MemoryStream([1]), TestContext.Current.CancellationToken);
+        Directory.SetLastWriteTimeUtc(uploads.Folder, DateTime.UtcNow.AddHours(-5));
+
+        ImportUploads.DeleteAbandoned(data.Path, DateTime.UtcNow);
+
+        Assert.True(File.Exists(uploads.ConfigPath));
+    }
 }
