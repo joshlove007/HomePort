@@ -93,9 +93,9 @@ internal sealed record MediaSource(
             return [];
         }
 
-        // Jellyfin takes a GUID with or without dashes and answers without.
-        return await Client.GetItemAsync(Auth, userId, itemId, cancellationToken) is { } item &&
-               string.Equals(item.Id?.Replace("-", string.Empty, StringComparison.Ordinal), itemId.Replace("-", string.Empty, StringComparison.Ordinal), StringComparison.OrdinalIgnoreCase)
+        // Jellyfin takes a GUID in any spelling and answers in its own.
+        return await Client.GetItemAsync(Auth, userId, itemId, cancellationToken) is { Id: { } id } item &&
+               MediaServerClient.SameItem(id) == MediaServerClient.SameItem(itemId)
             ? [MediaItems.From(item, view)]
             : [];
     }

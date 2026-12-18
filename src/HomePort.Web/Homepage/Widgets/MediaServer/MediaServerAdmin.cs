@@ -127,7 +127,8 @@ internal static class MediaServerAdmin
         }
         else
         {
-            connection = await app.ReadConnectionAsync(services, cancellationToken);
+            // The URL and the key from one snapshot, so a save in between can't send a new key to the old address.
+            connection = await SettingsSnapshot.ReadAsync(db, () => app.ReadConnectionAsync(services, cancellationToken), cancellationToken);
         }
 
         if (connection.BaseUri is null)
@@ -166,7 +167,11 @@ internal static class MediaServerAdmin
         }
     }
 
-    internal static bool KeepsKey(string? key) => key is null || key == SecretStore.Masked;
+    /// <summary>
+    /// Whether the typed key leaves the stored one as it is: null or <c>***Secure***</c>, spaces around it ignored, as
+    /// the key is trimmed before <see cref="SecretStore.ApplyAsync"/> gets it.
+    /// </summary>
+    internal static bool KeepsKey(string? key) => key is null || key.Trim() == SecretStore.Masked;
 
     /// <summary>Same address and a certificate check at least as strict: where the stored key may go.</summary>
     internal static bool MayKeepKey(MediaServerApp app, MediaServerWidgetSettings saved, MediaServerWidgetSettings next) =>

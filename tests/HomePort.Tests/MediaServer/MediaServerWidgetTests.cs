@@ -3,6 +3,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.MediaServer;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.MediaServer;
 
@@ -276,6 +277,50 @@ public sealed class MediaServerWidgetTests
         Assert.Equal(0, hidden.Data.GetProperty("content").GetArrayLength());
         Assert.Equal(3, app.Fake.Count($"/Users/{FakeMediaServer.KidId}/Items/Latest"));
         Assert.Equal(0, app.Fake.Count($"/Users/{FakeMediaServer.KidId}/Items/{FakeMediaServer.HiddenMovieId}"));
+    }
+
+    [Fact]
+    public async Task Jellyfin_ids_in_another_spelling_name_the_same_item()
+    {
+        using var app = new MediaTestApp("jellyfin");
+        await app.SetUpAsync();
+        using var user = await app.ClientAsync("spelling", GroupLevels.User);
+        static string Dashed(string id) => Guid.Parse(id).ToString("D").ToUpperInvariant();
+
+        var found = await CompatCalls.PostAsync(user, "/api/v2/homepage/jellyfin/metadata", new { key = Dashed(FakeMediaServer.NewMovieId) });
+        var hidden = await CompatCalls.PostAsync(user, "/api/v2/homepage/jellyfin/metadata", new { key = Dashed(FakeMediaServer.HiddenMovieId) });
+
+        Assert.Equal(FakeMediaServer.NewMovieId, Assert.Single(found.Data.GetProperty("content").EnumerateArray()).GetProperty("ratingKey").GetString());
+        Assert.Equal(0, hidden.Data.GetProperty("content").GetArrayLength());
+        Assert.Equal(FakeMediaServer.Jpeg, await ImageAsync(user, "jellyfin", Dashed(FakeMediaServer.NewMovieId)));
+        Assert.Equal(HomepageImages.Placeholder, await ImageAsync(user, "jellyfin", Dashed(FakeMediaServer.HiddenMovieId)));
+    }
+
+    [Theory]
+    [MemberData(nameof(Apps))]
+    public async Task One_image_request_uses_one_server_for_its_cache_scope_its_check_and_its_fetch(string type)
+    {
+        using var app = new MediaTestApp(type);
+        await app.SetUpAsync();
+        var mediaApp = MediaServerApps.Find(type);
+        await using var scope = app.Factory.Services.CreateAsyncScope();
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var context = new HomepageWidgetContext(http, new HomepageItem { Type = type, Enabled = true }, $"homepage.{type}", GroupLevels.User);
+        var request = new HomepageImageRequest(FakeMediaServer.NewMovieId, 300, 200, "Primary");
+
+        var cacheScope = await MediaImages.CacheScopeAsync(mediaApp, context);
+        // An admin points the widget at another server while the image request is under way.
+        await app.SetKeyAsync("synthetic-other-server-key");
+
+        Assert.Equal(FakeMediaServer.Jpeg, await MediaImages.LoadAsync(mediaApp, request, context));
+        Assert.True(await MediaImages.CanServeCachedAsync(mediaApp, request, context));
+        Assert.Equal(cacheScope, await MediaImages.CacheScopeAsync(mediaApp, context));
+        Assert.All(app.Fake.Requests, sent => Assert.Equal(FakeMediaServer.ApiKey, sent.Key));
+
+        // The next request sees the new server.
+        var next = new HomepageWidgetContext(new Microsoft.AspNetCore.Http.DefaultHttpContext { RequestServices = scope.ServiceProvider },
+            new HomepageItem { Type = type, Enabled = true }, $"homepage.{type}", GroupLevels.User);
+        Assert.NotEqual(cacheScope, await MediaImages.CacheScopeAsync(mediaApp, next));
     }
 
     [Theory]

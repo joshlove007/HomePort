@@ -73,7 +73,11 @@ public sealed partial class MediaServerClient(HttpClient http)
         }
     }
 
-    /// <summary>Which of <paramref name="itemIds"/> (at most <see cref="MaxIdsPerQuery"/>) <paramref name="userId"/> can see.</summary>
+    /// <summary>
+    /// Which of <paramref name="itemIds"/> (at most <see cref="MaxIdsPerQuery"/>) <paramref name="userId"/> can see, spelled
+    /// as asked. Jellyfin answers with dashless lower-case GUIDs whatever spelling it was asked with, so GUIDs are compared
+    /// by value; other ids (Emby's are numbers) as they are.
+    /// </summary>
     public async Task<IReadOnlySet<string>> GetVisibleIdsAsync(MediaServerAuth auth, string userId, IReadOnlyCollection<string> itemIds, CancellationToken cancellationToken)
     {
         RequireId(userId);
@@ -89,8 +93,12 @@ public sealed partial class MediaServerClient(HttpClient http)
             () => GetJsonAsync<ItemsResult>(auth, $"Items?userId={userId}&{query}", cancellationToken),
             () => GetJsonAsync<ItemsResult>(auth, $"Users/{userId}/Items?{query}", cancellationToken));
         // Only ids that were asked about count, whatever else the server sends back.
-        return (result.Items ?? []).Select(item => item.Id).OfType<string>().Where(ids.Contains).ToHashSet(StringComparer.Ordinal);
+        var returned = (result.Items ?? []).OfType<MediaServerItem>().Select(item => item.Id).OfType<string>().Select(SameItem).ToHashSet(StringComparer.Ordinal);
+        return ids.Where(id => returned.Contains(SameItem(id))).ToHashSet(StringComparer.Ordinal);
     }
+
+    /// <summary>An id in the form two spellings of the same item share: a GUID as dashless lower case, anything else as it is.</summary>
+    public static string SameItem(string id) => Guid.TryParse(id, out var guid) ? guid.ToString("N", CultureInfo.InvariantCulture) : id;
 
     /// <summary>An item's artwork of <paramref name="imageType"/> at most this big, or null when it has none or it's too large.</summary>
     public async Task<byte[]?> GetImageAsync(MediaServerAuth auth, string itemId, string imageType, int width, int height, CancellationToken cancellationToken)

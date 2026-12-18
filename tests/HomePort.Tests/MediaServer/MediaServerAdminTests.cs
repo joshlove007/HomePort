@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Integrations.Emby;
@@ -9,6 +10,7 @@ using HomePort.Web.Homepage.Widgets.Jellyfin;
 using HomePort.Web.Homepage.Widgets.MediaServer;
 using HomePort.Web.Sso.Jellyfin;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.MediaServer;
@@ -179,6 +181,92 @@ public sealed class MediaServerAdminTests
         Assert.Equal(sso, await app.Factory.QueryAsync(db => db.Settings.Where(s => s.Name == JellyfinSsoSettings.Section).Select(s => s.Json).SingleAsync(Cancel)));
         Assert.Equal(FakeMediaServer.ApiKey, await InScopeAsync(app, s => s.GetRequiredService<SecretStore>().GetAsync(JellyfinSsoSettings.ApiKeySecret, Cancel)));
         Assert.False(await app.Factory.QueryAsync(db => db.Secrets.AnyAsync(secret => secret.Name.StartsWith("homepage.jellyfin"), Cancel)));
+    }
+
+    [Fact]
+    public async Task A_padded_mask_still_counts_as_keeping_the_stored_key()
+    {
+        using var app = new MediaTestApp(EmbyWidget.Type);
+        await app.SetUpAsync();
+        var admin = await CallerAsync(app, "emby-padded", GroupLevels.Admin);
+        var moved = await EmbyAsync(app);
+        moved.Url = "https://elsewhere.example.test";
+
+        Assert.Equal(MediaServerAdmin.ReenterKey, await SaveAsync(app, admin, moved, $" {SecretStore.Masked} "));
+        Assert.Equal((false, MediaServerAdmin.ReenterKey),
+            await InScopeAsync(app, s => MediaServerAdmin.TestAsync(s, admin, MediaServerApps.Find(EmbyWidget.Type), moved, $" {SecretStore.Masked} ", Cancel)));
+        Assert.Equal(MediaTestApp.EmbyUrl, (await EmbyAsync(app)).Url);
+        Assert.Empty(app.Fake.Requests);
+
+        // Where nothing moves, it keeps the key.
+        var same = await EmbyAsync(app);
+        same.Recent = false;
+        Assert.Null(await SaveAsync(app, admin, same, $" {SecretStore.Masked} "));
+        Assert.Equal(FakeMediaServer.ApiKey, await KeyAsync(app));
+        Assert.Equal("Emby settings: recent", Assert.Single(await app.Factory.AuditAsync("homepage.emby.update")).Detail);
+    }
+
+    [Fact]
+    public async Task The_jellyfin_test_reads_the_single_sign_on_url_and_key_as_one_snapshot()
+    {
+        MediaTestApp? app = null;
+        // An admin saves another Jellyfin server and its key between the test's two reads.
+        var hook = new SaveBetweenReads(async () =>
+        {
+            await using var scope = app!.Factory.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(
+                JellyfinSsoSettings.Section, new JellyfinSsoSettings { Url = "http://moved.example.test/jellyfin" }, CancellationToken.None);
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().ApplyAsync(JellyfinSsoSettings.ApiKeySecret, "synthetic-moved-key", CancellationToken.None);
+        });
+        using var owned = app = new MediaTestApp(JellyfinWidget.Type, services => services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(hook)));
+        await app.SetUpAsync();
+        var admin = await CallerAsync(app, "jf-snapshot", GroupLevels.Admin);
+        var form = await InScopeAsync(app, s => s.GetRequiredService<SettingsStore>().GetAsync<JellyfinHomepageSettings>(JellyfinHomepageSettings.Section, Cancel));
+
+        hook.Armed = true;
+        var result = await InScopeAsync(app, s => MediaServerAdmin.TestAsync(s, admin, MediaServerApps.Find(JellyfinWidget.Type), form, null, Cancel));
+        await hook.Save!;
+
+        Assert.True(result.Ok, result.Message);
+        Assert.NotEmpty(app.Fake.Requests);
+        Assert.All(app.Fake.Requests, request => Assert.Equal(FakeMediaServer.ApiKey, request.Key));
+        Assert.Equal("synthetic-moved-key", await InScopeAsync(app, s => s.GetRequiredService<SecretStore>().GetAsync(JellyfinSsoSettings.ApiKeySecret, Cancel)));
+    }
+
+    /// <summary>Once armed, runs <paramref name="save"/> right after the <c>sso.jellyfin</c> settings were read, before the next read.</summary>
+    private sealed class SaveBetweenReads(Func<Task> save) : DbCommandInterceptor
+    {
+        private bool _settingsRead;
+
+        public bool Armed { get; set; }
+
+        public Task? Save { get; private set; }
+
+        public override ValueTask<DbDataReader> ReaderExecutedAsync(
+            DbCommand command, CommandExecutedEventData eventData, DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            if (Armed && command.Parameters.Cast<DbParameter>().Any(parameter => parameter.Value as string == JellyfinSsoSettings.Section))
+            {
+                Armed = false;
+                _settingsRead = true;
+            }
+
+            return ValueTask.FromResult(result);
+        }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (_settingsRead && Save is null)
+            {
+                _settingsRead = false;
+                Save = Task.Run(save, CancellationToken.None);
+                // Without a snapshot the save lands now; within one it has to wait for the read to finish.
+                await Task.WhenAny(Save, Task.Delay(1000, cancellationToken));
+            }
+
+            return result;
+        }
     }
 
     [Theory]

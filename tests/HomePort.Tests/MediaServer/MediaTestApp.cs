@@ -19,21 +19,22 @@ internal sealed class MediaTestApp : IDisposable
     public const string JellyfinPublicUrl = "https://watch.example.test";
     public const string EmbyUrl = "http://emby.test:8096";
 
-    public MediaTestApp(string type)
+    public MediaTestApp(string type, Action<IServiceCollection>? services = null)
     {
         Type = type;
         Fake = new FakeMediaServer(type, type == "jellyfin" ? "/jellyfin" : string.Empty);
         Factory = new HomePortFactory
         {
-            TestServices = services =>
+            TestServices = collection =>
             {
                 foreach (var tls in Enum.GetValues<IntegrationTls>())
                 {
-                    services.AddHttpClient(IntegrationHttp.ClientName(type, tls)).ConfigurePrimaryHttpMessageHandler(() => Fake);
+                    collection.AddHttpClient(IntegrationHttp.ClientName(type, tls)).ConfigurePrimaryHttpMessageHandler(() => Fake);
                 }
 
                 // The fake answers at once; a short timeout keeps the stalled-answer tests quick.
-                services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromSeconds(2));
+                collection.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromSeconds(2));
+                services?.Invoke(collection);
             },
         };
     }

@@ -92,7 +92,7 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
         var query = HttpUtility.ParseQueryString(uri.Query);
         if (path.EndsWith("/Images/Primary", StringComparison.Ordinal) || path.EndsWith("/Images/Backdrop", StringComparison.Ordinal))
         {
-            var id = path.Split('/')[2];
+            var id = Canonical(path.Split('/')[2]);
             return Task.FromResult(Items.ContainsKey(id) ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Jpeg) } : NotFound());
         }
 
@@ -124,19 +124,19 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
             case ["Items", "Latest"] when modern:
                 return Latest(query["userId"], query);
             case ["Items"] when modern:
-                return Visible(query["userId"], query);
+                return Visible(query["userId"], query, Canonical);
             case ["Items", var id] when modern:
-                return Item(query["userId"], id);
+                return Item(query["userId"], Canonical(id));
             case ["Items", _] when IsJellyfin:
                 // Jellyfin 10.8 only has DELETE on /Items/{id}, so GET /Items/Latest and /Items/{id} answer 405.
                 return new HttpResponseMessage(HttpStatusCode.MethodNotAllowed);
             case ["Users", var user, "Items", "Latest"] when !modern:
                 return Latest(user, query);
             case ["Users", var user, "Items"] when !modern:
-                return Visible(user, query);
+                return Visible(user, query, Canonical);
             case ["Users", var user, "Items", var id] when !modern && user is AdminId or KidId:
                 // Like the real one, the old per-user item route ignores the user's library access.
-                return Item(AdminId, id);
+                return Item(AdminId, Canonical(id));
             default:
                 return null;
         }
@@ -156,9 +156,12 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
         return Json(Items.Values.Where(item => item.Type == type && Sees(user, item.Id)).Take(limit).Select(item => item.Body).ToArray());
     }
 
-    private static HttpResponseMessage? Visible(string? user, System.Collections.Specialized.NameValueCollection query)
+    /// <summary>Jellyfin takes a GUID in any spelling and answers with its own (dashless, lower case).</summary>
+    private string Canonical(string id) => IsJellyfin && Guid.TryParse(id, out var guid) ? guid.ToString("N") : id;
+
+    private static HttpResponseMessage? Visible(string? user, System.Collections.Specialized.NameValueCollection query, Func<string, string> canonical)
     {
-        var ids = (query["Ids"] ?? query["ids"] ?? string.Empty).Split(',');
+        var ids = (query["Ids"] ?? query["ids"] ?? string.Empty).Split(',').Select(canonical).ToArray();
         return Json(new { Items = ids.Where(id => Items.ContainsKey(id) && Sees(user, id)).Select(id => new { Id = id }).ToArray(), TotalRecordCount = ids.Length });
     }
 
