@@ -36,6 +36,19 @@ public sealed class LaunchCompatTests : IClassFixture<HomePortFactory>
     private static List<string> TabNames(JsonElement data) => [.. data.GetProperty("tabs").EnumerateArray().Select(t => t.GetProperty("name").GetString()!)];
 
     [Fact]
+    public async Task Config_and_launch_answers_are_never_cached()
+    {
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync(Unique("admin"), GroupLevels.Admin));
+        using var guest = _factory.AnonymousClient();
+
+        foreach (var (client, path) in new[] { (admin, "/api/v2/config"), (admin, "/api/v2/config/title"), (admin, "/api/v2/config/search/plex"), (guest, "/api/v2/launch"), (guest, "/api/v2/config") })
+        {
+            using var response = await client.GetAsync(new Uri(path, UriKind.Relative), Cancel);
+            Assert.True(response.Headers.CacheControl?.NoStore == true, $"{path}: {response.Headers.CacheControl}");
+        }
+    }
+
+    [Fact]
     public async Task Ping_status_and_the_root_redirect()
     {
         using var client = _factory.AnonymousClient();
