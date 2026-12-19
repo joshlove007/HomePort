@@ -29,8 +29,8 @@
             <span class="hp-brand-tag">@tag</span>
         }
     </a>
-    @* The open tab: its name next to the logo on narrow screens, and with its logo on wide ones when there's no sidebar to
-       show where you are (launcher navigation). header.js keeps both current. *@
+    @* The open tab: its name next to the logo on narrow screens, and after a divider with its logo on wide ones, so the
+       Reload and Open buttons say which app they act on. header.js keeps both current. *@
     <span class="hp-header-app-icon" data-hp-header-icon aria-hidden="true">@if (Model.TitleIcon is { } titleIcon){<span class="hp-icon-tile"><TabIconView Icon="titleIcon" /></span>}</span>
     <span class="hp-header-title" data-hp-header-title>@Model.Title</span>
     <span class="hp-spacer"></span>

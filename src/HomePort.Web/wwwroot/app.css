@@ -255,14 +255,14 @@ h1:focus {
   flex: 1;
 }
 
-/* The open tab's logo: only in launcher navigation on wide screens, where no sidebar shows where you are, so the header
-   does (a divider, the logo and the name). */
+/* The open tab's logo and name after the brand on wide screens, in both navigation styles (a divider, the logo and the
+   name), so the header's Reload and Open buttons always say which app they act on. */
 .hp-header-app-icon {
   display: none;
 }
 
 @media (min-width: 701px) {
-  .hp-portal[data-nav="launcher"] .hp-header-app-icon:not(:empty) {
+  .hp-portal .hp-header-app-icon:not(:empty) {
     display: inline-flex;
     flex-shrink: 0;
     align-items: center;
@@ -271,7 +271,7 @@ h1:focus {
     border-left: 1px solid var(--hp-header-border);
   }
 
-  .hp-portal[data-nav="launcher"] .hp-header-app-icon:not(:empty) + .hp-header-title {
+  .hp-portal .hp-header-app-icon:not(:empty) + .hp-header-title {
     display: block;
     flex: 0 1 auto;
     margin-left: 8px;

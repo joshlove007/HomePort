@@ -282,7 +282,7 @@
     document.querySelectorAll('[data-hp-header-title]').forEach(title => {
       title.textContent = event.detail?.name ?? '';
     });
-    // The open tab's logo beside its name (wide screens, launcher navigation): a copy of its menu tile's.
+    // The open tab's logo beside its name (wide screens): a copy of its menu link's.
     const name = event.detail?.name;
     const source = name ? [...document.querySelectorAll('a[data-hp-tab]')].find(link => link.dataset.hpTab === name)?.querySelector('.hp-icon-tile') : null;
     document.querySelectorAll('[data-hp-header-icon]').forEach(slot => {
