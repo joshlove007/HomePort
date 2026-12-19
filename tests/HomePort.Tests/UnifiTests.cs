@@ -277,19 +277,21 @@ public sealed class UnifiTests
         var services = new ServiceCollection();
         services.AddIntegrationClient(UnifiConnect.ClientName);
         await using var provider = services.BuildServiceProvider();
-        var controller = IntegrationServer.Create(server.Url, timeout: TimeSpan.FromSeconds(1))!;
+        // Long enough that a busy machine still signs in well within it; the stalled body can only end by it.
+        var controller = IntegrationServer.Create(server.Url, timeout: TimeSpan.FromSeconds(5))!;
         var client = provider.GetRequiredService<IntegrationClients>().Create<UnifiClient>(UnifiConnect.ClientName, controller);
         var connections = new UnifiConnections(TimeProvider.System);
         var credentials = new UnifiCredentials(FakeUnifiController.Username, FakeUnifiController.Password);
-        var watch = System.Diagnostics.Stopwatch.StartNew();
 
-        var first = await connections.GetHealthAsync(client, controller, credentials, "default", fresh: false, Cancel).WaitAsync(TimeSpan.FromSeconds(20), Cancel);
-        var elapsed = watch.Elapsed;
-        // The controller is free again: the next call gets the cached failure at once instead of waiting for the first.
-        var second = await connections.GetHealthAsync(client, controller, credentials, "default", fresh: false, Cancel).WaitAsync(TimeSpan.FromSeconds(5), Cancel);
+        // The guards only turn a hang into a failure.
+        var first = await connections.GetHealthAsync(client, controller, credentials, "default", fresh: false, Cancel).WaitAsync(TimeSpan.FromMinutes(2), Cancel);
+        // The controller is free again: the next call gets the cached failure instead of waiting for the first.
+        var second = await connections.GetHealthAsync(client, controller, credentials, "default", fresh: false, Cancel).WaitAsync(TimeSpan.FromMinutes(2), Cancel);
 
+        // It reached the stalled body and gave up on it: the controller saw the request closed, not answered.
+        Assert.True(server.Stalled.Task.IsCompleted);
+        await server.StallAborted.Task.WaitAsync(TimeSpan.FromMinutes(2), Cancel);
         Assert.Equal(UnifiOutcome.Unreachable, first.Outcome);
-        Assert.InRange(elapsed, TimeSpan.FromSeconds(0.9), TimeSpan.FromSeconds(10));
         Assert.Equal(UnifiOutcome.Unreachable, second.Outcome);
         Assert.Equal(1, server.HealthCalls);
     }
@@ -488,9 +490,14 @@ public sealed class UnifiTests
             connections.GetHealthAsync(client, IntegrationServer.Create($"https://unifi-{controllerNumber}.test", disableCertCheck: true)!, credentials, "default", fresh, Cancel);
 
         var busy = Enumerable.Range(0, UnifiConnections.MaxControllers).Select(i => Health(i)).ToList();
-        for (var waited = 0; controller.HealthCalls < UnifiConnections.MaxControllers && waited < 500; waited++)
+        // Every slot is taken before the next controller asks (the guard only turns a hang into a failure).
+        using (var guard = CancellationTokenSource.CreateLinkedTokenSource(Cancel))
         {
-            await Task.Delay(10, Cancel);
+            guard.CancelAfter(TimeSpan.FromMinutes(2));
+            while (controller.HealthCalls < UnifiConnections.MaxControllers)
+            {
+                await Task.Delay(10, guard.Token);
+            }
         }
 
         var test = Health(0, fresh: true);

@@ -31,6 +31,11 @@ internal sealed class FakeTautulli : HttpMessageHandler
     /// <summary>Every answer sends its headers and then never sends the body.</summary>
     public bool Stall { get; set; }
 
+    private int _stallsGivenUp;
+
+    /// <summary>Stalled bodies (<see cref="Stall"/>) the reader gave up on: a read it cancelled, or the body dropped unread.</summary>
+    public int StallsGivenUp => Volatile.Read(ref _stallsGivenUp);
+
     /// <summary>When set, the JSON commands answer with this body instead.</summary>
     public string? RawBody { get; set; }
 
@@ -58,7 +63,7 @@ internal sealed class FakeTautulli : HttpMessageHandler
 
         if (Stall)
         {
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream(() => Interlocked.Increment(ref _stallsGivenUp))) });
         }
 
         var query = HttpUtility.ParseQueryString(uri.Query);
@@ -164,18 +169,44 @@ internal sealed class FakeTautulli : HttpMessageHandler
             Task.FromException<int>(new InvalidDataException("corrupt gzip"));
     }
 
-    /// <summary>A body that never arrives: reads wait until they're cancelled.</summary>
-    private sealed class StallingStream : MemoryStream
+    /// <summary>A body that never arrives: reads wait until they're cancelled. Reports once that the reader gave up on it.</summary>
+    private sealed class StallingStream(Action gaveUp) : MemoryStream
     {
+        private int _reported;
+
         public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException("Read asynchronously.");
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            await Task.Delay(Timeout.Infinite, cancellationToken);
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                Report();
+                throw;
+            }
+
             return 0;
         }
 
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
             ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        // A timeout that struck before the first read leaves the body unread and disposed: given up all the same.
+        protected override void Dispose(bool disposing)
+        {
+            Report();
+            base.Dispose(disposing);
+        }
+
+        private void Report()
+        {
+            if (Interlocked.Exchange(ref _reported, 1) == 0)
+            {
+                gaveUp();
+            }
+        }
     }
 }

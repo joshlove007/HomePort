@@ -19,11 +19,15 @@ internal sealed class PlexTestApp : IDisposable
                     services.AddHttpClient(IntegrationHttp.ClientName("plex", tls)).ConfigurePrimaryHttpMessageHandler(() => Fake);
                 }
 
-                // The fake answers at once; a short timeout keeps the stalled-answer tests quick.
-                services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromSeconds(2));
+                // Far beyond the fake's instant answer, so a busy machine can't turn one into a timeout; the stalled-answer
+                // test sets a short one.
+                services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = RequestTimeout);
             },
         };
     }
+
+    /// <summary>The integrations' request timeout. Read when the app is first used, so a test may change it before then.</summary>
+    public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromMinutes(2);
 
     public FakePlex Fake { get; } = new();
 

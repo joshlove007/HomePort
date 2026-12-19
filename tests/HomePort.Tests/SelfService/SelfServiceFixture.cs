@@ -74,10 +74,13 @@ public sealed partial class SelfServiceFixture : IAsyncDisposable
         Signin.WithScopeAsync(services => services.GetRequiredService<HomePortDb>().AuditLog.AsNoTracking()
             .Where(a => a.Action == action).OrderBy(a => a.Id).ToListAsync(Cancel));
 
-    /// <summary>Waits for an audit entry the background email work writes.</summary>
+    /// <summary>
+    /// Waits for an audit entry the background email work writes. Returns as soon as it's there; the limit only turns
+    /// one that never comes into a failure instead of a hang.
+    /// </summary>
     public async Task<AuditEntry> WaitForAuditAsync(string action, Func<AuditEntry, bool> match)
     {
-        var until = DateTime.UtcNow.AddSeconds(15);
+        var until = DateTime.UtcNow.AddMinutes(2);
         while (DateTime.UtcNow < until)
         {
             if ((await AuditAsync(action)).FirstOrDefault(match) is { } entry)

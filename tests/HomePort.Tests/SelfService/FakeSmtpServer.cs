@@ -21,6 +21,9 @@ internal sealed class FakeSmtpServer : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _loop;
 
+    // Completed (and replaced) whenever a message arrives.
+    private TaskCompletionSource _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public FakeSmtpServer(X509Certificate2? certificate = null, bool implicitTls = false)
     {
         Certificate = certificate;
@@ -49,21 +52,38 @@ internal sealed class FakeSmtpServer : IAsyncDisposable
     /// <summary>Every AUTH that arrived, decoded.</summary>
     public ConcurrentQueue<(string User, string Password)> SignIns { get; } = new();
 
-    /// <summary>Waits until a message matching <paramref name="match"/> arrived.</summary>
+    /// <summary>
+    /// Waits until a message matching <paramref name="match"/> arrived; it returns as soon as one does. The limit only
+    /// turns a mail that never comes into a failure instead of a hang, so it is far beyond what a busy machine needs.
+    /// </summary>
     public async Task<ReceivedMail> WaitForAsync(Func<ReceivedMail, bool> match, TimeSpan? timeout = null)
     {
-        var until = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(15));
-        while (DateTime.UtcNow < until)
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        limit.CancelAfter(timeout ?? TimeSpan.FromMinutes(2));
+        while (true)
         {
+            // Taken before looking, so a message that arrives in between still wakes this up.
+            var arrived = Volatile.Read(ref _arrived).Task;
             if (Messages.FirstOrDefault(match) is { } found)
             {
                 return found;
             }
 
-            await Task.Delay(25);
+            try
+            {
+                await arrived.WaitAsync(limit.Token);
+            }
+            catch (OperationCanceledException) when (!TestContext.Current.CancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException("No matching email arrived.");
+            }
         }
+    }
 
-        throw new TimeoutException("No matching email arrived.");
+    private void Received(ReceivedMail mail)
+    {
+        Messages.Enqueue(mail);
+        Interlocked.Exchange(ref _arrived, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).TrySetResult();
     }
 
     public async ValueTask DisposeAsync()
@@ -196,7 +216,7 @@ internal sealed class FakeSmtpServer : IAsyncDisposable
                         raw.Append(data).Append("\r\n");
                     }
 
-                    Messages.Enqueue(Parse(from!, to!, raw.ToString()));
+                    Received(Parse(from!, to!, raw.ToString()));
                     await session.WriteAsync("250 queued");
                     break;
                 case "QUIT" when SilentQuit:

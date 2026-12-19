@@ -174,7 +174,7 @@ public sealed class SessionTests : IClassFixture<HomePortFactory>
         // Disposed while the worker may still be running (a host that gave up waiting for it): the worker then stops
         // and its final flush must still be able to write.
         touches.Dispose();
-        await touches.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(30), ct);
+        await touches.ExecuteTask!.WaitAsync(TimeSpan.FromMinutes(2), ct);
 
         var seen = await factory.QueryAsync(db => db.Sessions.Where(s => ids.Contains(s.Id)).Select(s => s.LastSeen).ToListAsync(ct));
         Assert.Equal(ids.Length, seen.Count);
@@ -254,8 +254,9 @@ public sealed class SessionTests : IClassFixture<HomePortFactory>
         var first = touches.FlushAsync(ct);
         try
         {
-            // The first flush has taken its batch and is about to write it (or failed before it got there).
-            await Task.WhenAny(updates.Holding.Task, first).WaitAsync(TimeSpan.FromSeconds(30), ct);
+            // The first flush has taken its batch and is about to write it (or failed before it got there): one of the two
+            // always happens, so this needs no time limit.
+            await Task.WhenAny(updates.Holding.Task, first).WaitAsync(ct);
             if (!updates.Holding.Task.IsCompleted)
             {
                 await first;
