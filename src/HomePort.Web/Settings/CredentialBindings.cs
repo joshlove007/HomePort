@@ -29,12 +29,15 @@ internal static class CredentialBindings
     /// <see cref="Resolve"/>, when set, works out the target from more than <c>url</c> (rTorrent's XML-RPC request URI,
     /// which an override replaces; JellyStat's internal URL, used instead of the URL when set): the text as typed and the
     /// address the client calls (null when unusable). <see cref="Weakens"/>, when set, replaces the certificate options
-    /// check (<c>disableCertCheck</c>, <c>useCustomCertificate</c>) with the section's own TLS rule.
+    /// check (<c>disableCertCheck</c>, <c>useCustomCertificate</c>) with the section's own TLS rule. <see cref="Identity"/>
+    /// names who the credentials belong to there (a user name, a client id): when the import keeps the saved address, it
+    /// keeps these too, so a kept secret is never paired with Organizr's account. Null means <c>username</c>.
     /// </summary>
     internal sealed record Binding(
         string Section, string[] Secrets, string[] Files, Func<string, string?> Address, string Url = "url",
         Func<Func<string, JsonNode?>, (string Raw, string? Address)>? Resolve = null,
-        Func<Func<string, JsonNode?>, Func<string, JsonNode?>, bool>? Weakens = null);
+        Func<Func<string, JsonNode?>, Func<string, JsonNode?>, bool>? Weakens = null,
+        string[]? Identity = null);
 
     public static IReadOnlyList<Binding> All { get; } =
     [
@@ -67,13 +70,13 @@ internal static class CredentialBindings
         new("homepage.prowlarr", ["homepage.prowlarr.apiKey"], [], IntegrationAddress),
         new("homepage.octoprint", ["homepage.octoprint.apiKey"], [], IntegrationAddress),
         new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"], SsoAddress),
-        new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress),
+        new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress, Identity: ["fallbackUser"]),
         // The bind account's password goes to the directory's hosts, with LDAPS or StartTLS as set.
-        new(SettingsMap.LdapSection, ["ldap.bindPassword"], [], IntegrationAddress, Resolve: LdapTarget, Weakens: LdapWeakens),
+        new(SettingsMap.LdapSection, ["ldap.bindPassword"], [], IntegrationAddress, Resolve: LdapTarget, Weakens: LdapWeakens, Identity: ["bindUsername"]),
         // A client secret goes to the token endpoint the discovery document names.
         .. OidcPresets.All.Select(preset => new Binding(
             OidcProviderSettings.SectionFor(preset.Id), [OidcProviderSettings.SecretName(preset.Id)], ["clientSecretFile"], IntegrationAddress,
-            Resolve: read => OidcTarget(preset, read), Weakens: static (_, _) => false)),
+            Resolve: read => OidcTarget(preset, read), Weakens: static (_, _) => false, Identity: ["clientId", "tenantId"])),
     ];
 
     public static string Message(string key) =>
@@ -136,21 +139,22 @@ internal static class CredentialBindings
 
                 foreach (var property in differing)
                 {
-                    if (saved.TryGetPropertyValue(property, out var value))
-                    {
-                        merged[property] = value?.DeepClone();
-                    }
-                    else
-                    {
-                        merged.Remove(property);
-                    }
-
+                    Restore(saved, merged, property);
                     kept.Add(property);
                 }
             }
 
             if (kept.Count > 0)
             {
+                foreach (var property in binding.Identity ?? ["username"])
+                {
+                    if (!JsonNode.DeepEquals(saved[property], merged[property]))
+                    {
+                        Restore(saved, merged, property);
+                        kept.Add(property);
+                    }
+                }
+
                 var why = file is null
                     ? "secrets weren't imported and the stored credential"
                     : $"HomePort reads the credential from the file named in {section}.{file}, which";
@@ -162,6 +166,18 @@ internal static class CredentialBindings
         }
 
         return notes;
+    }
+
+    private static void Restore(JsonObject saved, JsonObject merged, string property)
+    {
+        if (saved.TryGetPropertyValue(property, out var value))
+        {
+            merged[property] = value?.DeepClone();
+        }
+        else
+        {
+            merged.Remove(property);
+        }
     }
 
     /// <summary>A property of a settings section as the config reads it (<see cref="ConfigView.ConfigValue"/>), else as stored.</summary>

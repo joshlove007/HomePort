@@ -37,13 +37,24 @@ public sealed partial class OrganizrImport
     /// its primary directory link (provider <c>ldap</c>, the imported directory as issuer, its own normalised user name as
     /// subject) and becomes a directory account. Importing that config is the admin's word that these accounts belong to
     /// that directory; without it, sign-in would never let the directory into an admin account. A name another account
-    /// already holds in that directory is left alone, with a warning.
+    /// already holds in that directory is left alone, with a warning. When the import kept HomePort's saved LDAP servers
+    /// (<see cref="KeepCredentialAddresses"/>), they aren't Organizr's directory, so no imported account is linked or moved.
     /// </summary>
     private async Task LinkDirectoryAccountsAsync(Run run, CancellationToken cancellationToken)
     {
         var directory = await ReadDirectoryAsync(cancellationToken);
         if (!directory.UsedForSignIn || run.ImportedUserIds.Count == 0)
         {
+            return;
+        }
+
+        if (run.KeptSections.Contains("ldap"))
+        {
+            // The servers are HomePort's saved ones, not the directory Organizr signed these people in with: a same-named
+            // person there isn't them, so nobody (admins least of all) is linked or moved to it.
+            run.Report.Warn($"{run.ImportedUserIds.Count.ToString(CultureInfo.InvariantCulture)} imported user(s) weren't linked to a directory: " +
+                            "HomePort kept its saved LDAP servers, which aren't the directory Organizr used. They sign in with their " +
+                            "password; link them once the directory settings are right.");
             return;
         }
 

@@ -101,7 +101,9 @@ directory link (an `ExternalLogin` with provider `ldap`, issuer = the imported d
 the user's own normalised user name; `DirectoryIdentity` in HomePort.Data builds both). Importing that config is the
 admin's word that these accounts belong to that directory; without the link, sign-in never lets a directory into an
 Admin or Co-Admin account (auth-and-sso.md §9 item 11). If another HomePort account already holds that directory name,
-the user isn't linked and the report warns. Re-importing adds nothing twice; an account linked to another directory before (other servers) has its one directory link moved to the imported directory. The `organizr-import` provenance record
+the user isn't linked and the report warns. When the import keeps HomePort's saved LDAP servers instead of Organizr's
+([Secrets](#secrets)), they aren't the directory these people came from, so no imported account (admins least of all)
+is linked or moved to them, and the report says how many were left unlinked. Re-importing adds nothing twice; an account linked to another directory before (other servers) has its one directory link moved to the imported directory. The `organizr-import` provenance record
 stays as well.
 
 Per-user secrets go to the secret store: a TOTP secret (`auth_service` = `google::<secret>`) as
@@ -1064,7 +1066,9 @@ imported secret at runtime. Wherever such a credential would then go to another 
 there's none), the import keeps HomePort's saved address and TLS options for it and the report lists each section kept
 that way. Every secret sent to a kept address stays as HomePort has it too, neither replaced by Organizr's nor removed
 (Organizr's credentials belong to Organizr's address), and the report names each config key not imported for that
-reason. Change them on the admin page and enter the credential again to use Organizr's.
+reason. So do the settings naming whom those secrets belong to there (a binding's `username`, Seerr's `fallbackUser`,
+the directory's `bindUsername`, an OIDC provider's `clientId` and `tenantId`), so a kept secret is never paired with
+Organizr's account. Change them on the admin page and enter the credential again to use Organizr's.
 
 | Secret | From |
 | --- | --- |

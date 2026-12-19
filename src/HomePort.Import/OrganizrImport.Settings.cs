@@ -205,6 +205,7 @@ public sealed partial class OrganizrImport
         {
             run.Report.Warn(kept.Note);
             run.HeldSecrets.UnionWith(kept.Secrets);
+            run.KeptSections.Add(name);
         }
 
         if (row is null)

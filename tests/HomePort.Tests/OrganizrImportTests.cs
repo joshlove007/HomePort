@@ -511,12 +511,16 @@ public sealed class OrganizrImportTests
             db.Settings.Add(new SettingsSection
             {
                 Name = "sso.seerr",
-                Json = new JsonObject { ["url"] = "https://seerr.example.test", ["fallbackPasswordFile"] = "file:/run/secrets/synthetic" }.ToJsonString(),
+                Json = new JsonObject { ["url"] = "https://seerr.example.test", ["fallbackUser"] = "homeport-user", ["fallbackPasswordFile"] = "file:/run/secrets/synthetic" }.ToJsonString(),
             });
             db.Settings.Add(new SettingsSection
             {
                 Name = "oidc.synology",
-                Json = new JsonObject { ["discoveryUrl"] = "https://nas.example.test/.well-known/openid-configuration", ["clientSecretFile"] = "file:/run/secrets/synthetic" }.ToJsonString(),
+                Json = new JsonObject
+                {
+                    ["discoveryUrl"] = "https://nas.example.test/.well-known/openid-configuration", ["clientId"] = "homeport-client",
+                    ["clientSecretFile"] = "file:/run/secrets/synthetic",
+                }.ToJsonString(),
             });
             await db.SaveChangesAsync(Cancel);
         });
@@ -531,7 +535,8 @@ public sealed class OrganizrImportTests
         // Organizr has other addresses, a key for its own Seerr (and no fallback password), and its own Synology secret.
         organizr.EditConfig("'title' => 'Test Portal',",
             "'title' => 'Test Portal', 'overseerrURL' => 'https://other.example.test', 'overseerrToken' => 'fake-organizr-seerr-key', " +
-            "'oidcSynologyDiscoveryUrl' => 'https://other.example.test/.well-known/openid-configuration', 'oidcSynologyClientSecret' => 'fake-organizr-client',");
+            "'overseerrFallbackUser' => 'organizr-user', 'oidcSynologyDiscoveryUrl' => 'https://other.example.test/.well-known/openid-configuration', " +
+            "'oidcSynologyClientId' => 'organizr-client', 'oidcSynologyClientSecret' => 'fake-organizr-client',");
 
         var report = await RunAsync(factory, organizr, apply: true);
 
@@ -541,9 +546,39 @@ public sealed class OrganizrImportTests
         Assert.Equal("synthetic-homeport-fallback", await SecretAsync(factory, "sso.seerr.fallbackPassword"));
         Assert.Equal("https://nas.example.test/.well-known/openid-configuration", (await SectionAsync(factory, "oidc.synology"))["discoveryUrl"]!.GetValue<string>());
         Assert.Equal("synthetic-homeport-client", await SecretAsync(factory, "oidc.synology.clientSecret"));
+        // Whom the kept secrets belong to stays too: never HomePort's secret with Organizr's client id or user.
+        Assert.Equal("homeport-client", (await SectionAsync(factory, "oidc.synology"))["clientId"]!.GetValue<string>());
+        Assert.Equal("homeport-user", (await SectionAsync(factory, "sso.seerr"))["fallbackUser"]!.GetValue<string>());
         Assert.DoesNotContain("sso.seerr.apiKey", report.Secrets);
         Assert.Contains(report.Warnings, w => w.Message.StartsWith("overseerrToken wasn't imported", StringComparison.Ordinal));
         Assert.Contains(report.Warnings, w => w.Message.StartsWith("oidcSynologyClientSecret wasn't imported", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Imported_accounts_arent_linked_to_a_kept_directory_that_isnt_organizrs()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection { Name = "ldap", Json = new JsonObject { ["hosts"] = new JsonArray("ldap://homeport-dc.example.test") }.ToJsonString() });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync("ldap.bindPassword", "synthetic-homeport-bind", Cancel);
+        }
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
+
+        // HomePort's directory isn't the one Organizr signed these people in with: a same-named person there isn't them.
+        Assert.Equal("[\"ldap://homeport-dc.example.test\"]", (await SectionAsync(factory, "ldap"))["hosts"]!.ToJsonString());
+        await factory.UpdateAsync(async db =>
+        {
+            Assert.False(await db.ExternalLogins.AnyAsync(l => l.Provider == DirectoryIdentity.Provider, Cancel));
+            Assert.NotEqual(DirectoryIdentity.Provider, (await db.Users.SingleAsync(u => u.Username == "admin", Cancel)).AuthSource);
+        });
+        Assert.Contains(report.Warnings, w => w.Message.Contains("imported user(s) weren't linked to a directory", StringComparison.Ordinal));
     }
 
     [Fact]
