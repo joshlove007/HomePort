@@ -208,6 +208,44 @@ public sealed class AdminOverviewTests : IDisposable
     }
 
     [Fact]
+    public void A_promotion_keeps_its_own_line_next_to_ordinary_changes()
+    {
+        var now = new DateTime(2026, 12, 18, 18, 0, 0, DateTimeKind.Utc);
+        AuditEntry[] entries =
+        [
+            new() { Id = 3, Time = now.AddMinutes(-1), Action = "user.update", Username = "critic", Detail = "User 3 'mallory': email" },
+            new() { Id = 2, Time = now.AddMinutes(-2), Action = "user.update", Username = "critic", Detail = "User 2 'alice': group 4 to 0" },
+            new() { Id = 1, Time = now.AddMinutes(-3), Action = "user.update", Username = "critic", Detail = "User 4 'bob': email" },
+        ];
+        var groups = new Dictionary<int, string> { [0] = "Admin", [4] = "User" };
+
+        var lines = AdminOverview.ActivityLines(entries, groups, now);
+
+        Assert.Equal(["critic changed 2 users", "critic changed a user"], lines.Select(line => line.Text));
+        Assert.Equal(["bob, mallory", "User 'alice': group: User → Admin"], lines.Select(line => line.Detail));
+    }
+
+    [Theory]
+    [InlineData("user.update", "User 2 'alice': group 4 to 0", true)]
+    [InlineData("user.update", "User 2 'alice': locked", true)]
+    [InlineData("user.update", "User 2 'alice': email, password", true)]
+    [InlineData("user.2fa.off", "User 2 'alice'", true)]
+    [InlineData("group.update", "Group 5 'Family'", true)]
+    [InlineData("oidc.lastAdminKept", "kept", true)]
+    [InlineData("sso.plex.update", "Plex sign-on", true)]
+    [InlineData("gate.app.update", "Gated app 3 'a.test': mode", true)]
+    [InlineData("signin.background", "uploaded", true)]
+    [InlineData("config.update", "Bookmarks plugin: enabled True", true)]
+    [InlineData("homepage.update", "Pi-hole settings and password", true)]
+    [InlineData("homepage.update", "Sonarr settings and API key", true)]
+    [InlineData("user.update", "User 2 'alice': email", false)]
+    [InlineData("homepage.update", "Homepage widget 'plex': enabled True, group 4", false)]
+    [InlineData("tab.update", "Tab 3 'Plex': url", false)]
+    [InlineData("signin.failed", "ip=::1", false)]
+    public void Access_sign_in_and_secret_changes_never_fold(string action, string detail, bool alone) =>
+        Assert.Equal(alone, ActivityText.StandsAlone(action, detail));
+
+    [Fact]
     public void The_same_thing_changed_again_and_again_says_how_often()
     {
         var now = new DateTime(2026, 12, 18, 18, 0, 0, DateTimeKind.Utc);

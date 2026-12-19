@@ -305,7 +305,9 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   one kind (`ActivityText.Family`: a widget's own settings and the homepage list's switch both "change a homepage
   widget") at most 10 minutes apart, naming up to three things it touched ("critic changed 8 homepage widgets" with
   "Calendar, Custom HTML 1, Pi-hole +5"; "3 failed sign-ins (unknown account)" with "this computer"). Failures never
-  fold into successes, so failed sign-ins and refusals stay in view. It must stay fast and work while
+  fold into successes, so failed sign-ins and refusals stay in view, and changes to access, sign-in or secrets
+  (`ActivityText.StandsAlone`: a group change, lock or password on an account, groups, single sign-on, the gate,
+  settings, anything naming a password, key or token) never fold: each keeps its own line and its detail in full. It must stay fast and work while
   apps are down, so it never calls an app or identity provider: only the database, settings, local files and memory
   (homepage loads are counted in memory by `Homepage/WidgetHealth.cs`: a card's data load, or a `GET` route with
   `.WithWidgetErrors` whose own path words aren't `test`, `search`, `metadata` or `names`, counts when it fails or

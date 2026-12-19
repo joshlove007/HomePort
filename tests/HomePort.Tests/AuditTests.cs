@@ -361,6 +361,36 @@ public sealed class AuditTests
         Assert.Contains("/admin/audit", HomePort.Web.Components.Admin.AdminNav.Items.Select(i => i.Href));
     }
 
+    [Theory]
+    [InlineData("?from=0001-01-01", "Asia/Tokyo")]
+    [InlineData("?to=9999-12-30", "America/New_York")]
+    [InlineData("?from=0001-01-01&to=9999-12-31", "Pacific/Kiritimati")]
+    public async Task Days_at_the_ends_of_the_calendar_export_everything_instead_of_failing(string days, string zone)
+    {
+        // The zone really is that zone, not the UTC fallback, so the edge is really reached.
+        Assert.NotEqual(TimeSpan.Zero, HomePort.Web.Components.Admin.BrowserTimeZone.Find(zone).Zone.BaseUtcOffset);
+        var query = days + "&tz=" + Uri.EscapeDataString(zone);
+        using var factory = new HomePortFactory();
+        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync("csv-edges", GroupLevels.Admin));
+        await SeedAsync(factory, Entry(-1, null, null, "tab.update", "Tab 1 'x'"));
+
+        using var response = await admin.GetAsync(new Uri("/admin/audit/export" + query, UriKind.Relative), Cancel);
+        var csv = await response.Content.ReadAsStringAsync(Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("tab.update", csv, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_day_that_starts_outside_the_representable_range_is_clamped()
+    {
+        var tokyo = TimeZoneInfo.CreateCustomTimeZone("test-tokyo", TimeSpan.FromHours(9), "test", "test");
+        var newYork = TimeZoneInfo.CreateCustomTimeZone("test-new-york", TimeSpan.FromHours(-5), "test", "test");
+
+        Assert.Equal(DateTime.MinValue, AuditFilter.StartOfDay(DateOnly.MinValue, tokyo));
+        Assert.Equal(new DateTime(9999, 12, 31, 5, 0, 0, DateTimeKind.Utc), AuditFilter.StartOfDay(new DateOnly(9999, 12, 31), newYork));
+    }
+
     [Fact]
     public async Task Admins_export_the_filtered_log_as_safe_csv()
     {

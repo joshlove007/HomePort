@@ -7,7 +7,7 @@ namespace HomePort.Web.Admin.Overview;
 /// An audit entry as a short sentence for the Overview ("bob added a tab"). Known actions have their own words; any
 /// other <c>area.verb</c> falls back to the verb and area, and anything else to the action key itself.
 /// </summary>
-internal static class ActivityText
+internal static partial class ActivityText
 {
     private static readonly Dictionary<string, string> Phrases = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -89,6 +89,37 @@ internal static class ActivityText
         var parts = action.Split('.');
         return parts is ["homepage", "update"] or ["homepage", _, "update"] or ["homepage", "unifi"] ? "homepage.update" : action;
     }
+
+    /// <summary>
+    /// Entries the Overview never folds into a run of changes: anything about access, sign-in or secrets. Groups, single
+    /// sign-on, app sign-on, the gate, the directory, settings, email, the audit log, the command line and imports; every
+    /// sign-in entry but a failed one (those fold into "3 failed sign-ins", still shown as failures); every change to
+    /// people except an ordinary edit or new account (one that changes a group, a password, a lock or admin rights stands
+    /// alone); and any change that names a password, key, token, secret or certificate.
+    /// </summary>
+    public static bool StandsAlone(string action, string? detail)
+    {
+        if (StandaloneAreas.Any(area => action.StartsWith(area, StringComparison.OrdinalIgnoreCase)) ||
+            action.Equals("homepage.customca", StringComparison.OrdinalIgnoreCase) ||
+            (action.StartsWith("signin.", StringComparison.OrdinalIgnoreCase) && !action.Equals("signin.failed", StringComparison.OrdinalIgnoreCase)) ||
+            (action.StartsWith("user.", StringComparison.OrdinalIgnoreCase) &&
+                !action.Equals("user.update", StringComparison.OrdinalIgnoreCase) && !action.Equals("user.create", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return detail is not null && (Secret().IsMatch(detail) ||
+            (action.StartsWith("user.", StringComparison.OrdinalIgnoreCase) && Privilege().IsMatch(detail)));
+    }
+
+    private static readonly string[] StandaloneAreas =
+        ["group.", "oidc.", "sso.", "gate.", "ldap.", "config.", "mail.", "audit.", "admin-cli.", "import.", "session.", "selfservice."];
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\b(password|passwords|api key|key|keys|token|secret|certificate|ca)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex Secret();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\b(group|group_id|locked|disabled|admin|two-factor)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex Privilege();
 
     // Kinds whose entries are about one thing each, so several read as "changed 3 tabs".
     private static (string Verb, string Noun)? Counted(string family)

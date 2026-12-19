@@ -151,7 +151,9 @@ internal sealed record AuditFilter(DateOnly? From, DateOnly? To, string? User, s
         }
 
         var offset = zone.IsAmbiguousTime(local) ? zone.GetAmbiguousTimeOffsets(local).Max() : zone.GetUtcOffset(local);
-        return DateTime.SpecifyKind(local - offset, DateTimeKind.Utc);
+        // The first and last days of the calendar can start before 0001-01-01 or after 9999-12-31 in UTC: clamp.
+        var ticks = Math.Clamp(local.Ticks - offset.Ticks, DateTime.MinValue.Ticks, DateTime.MaxValue.Ticks);
+        return new DateTime(ticks, DateTimeKind.Utc);
     }
 
     // a => (a.Action >= "signin." && a.Action < "signin/") || ...: ranges instead of StartsWith, since SQLite can use the

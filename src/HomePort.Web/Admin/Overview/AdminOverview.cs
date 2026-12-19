@@ -134,7 +134,8 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
     /// Anything else one person (or nobody, for failed sign-ins) did of one kind (<see cref="ActivityText.Family"/>) with
     /// at most <see cref="BurstGap"/> between entries is one line too, naming what it touched: "bob changed 8 homepage
     /// widgets" with "Calendar, Custom HTML 1, Weather +5", "3 failed sign-ins (unknown account)" with "this computer".
-    /// Failures are never folded into successes, so they stay in view.
+    /// Failures are never folded into successes, so they stay in view, and changes to access, sign-in or secrets
+    /// (<see cref="ActivityText.StandsAlone"/>) are never folded at all.
     /// </summary>
     internal static IReadOnlyList<ActivityLine> ActivityLines(IReadOnlyList<AuditEntry> newestFirst, IReadOnlyDictionary<int, string> groupNames, DateTime now,
         IReadOnlyDictionary<string, string>? widgetTitles = null)
@@ -158,6 +159,18 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
                 if (lines.Count < ActivityCount)
                 {
                     signIns[key] = Start(lines, entry, user, detail, signIn: true);
+                }
+
+                continue;
+            }
+
+            // Changes to who may do what keep a line of their own, with their detail in full: folded, a promotion would
+            // read as one more name in a list.
+            if (ActivityText.StandsAlone(entry.Action, entry.Detail))
+            {
+                if (lines.Count < ActivityCount)
+                {
+                    Start(lines, entry, user, detail, signIn: false);
                 }
 
                 continue;
