@@ -191,6 +191,36 @@ public sealed class PlexWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task Compat_reads_plex_refuses_or_cant_answer_count_as_failed_loads_but_gate_refusals_dont()
+    {
+        await _app.SetUpAsync(token: false);
+        using var user = await _app.ClientAsync("plex-health", GroupLevels.User);
+        var health = _app.Factory.Services.GetRequiredService<WidgetHealth>();
+
+        (await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/streams")).AssertError(HttpStatusCode.UnprocessableEntity, "plexToken was not supplied");
+        Assert.False(health.Snapshot().ContainsKey(PlexWidget.Type));
+
+        await _app.SetUpAsync();
+        _app.Fake.FailWith = HttpStatusCode.Unauthorized;
+        (await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/streams")).AssertError(HttpStatusCode.Unauthorized, "Plex API error");
+        Assert.Equal((true, 1), Loads());
+
+        _app.Fake.FailWith = null;
+        (await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/streams")).AssertSuccess(null);
+        Assert.Equal((false, 1), Loads());
+
+        _app.Fake.Unreachable = true;
+        (await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/recent")).AssertError(HttpStatusCode.UnprocessableEntity, "Plex connection error");
+        Assert.Equal((true, 2), Loads());
+
+        (bool Failing, int Failures) Loads()
+        {
+            var loads = health.Snapshot()[PlexWidget.Type];
+            return (loads.Failing, loads.Failures);
+        }
+    }
+
+    [Fact]
     public async Task An_answer_that_breaks_while_being_read_is_treated_like_an_unreachable_server()
     {
         await _app.SetUpAsync();
