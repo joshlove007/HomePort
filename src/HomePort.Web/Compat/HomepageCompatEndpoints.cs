@@ -15,5 +15,7 @@ internal static class HomepageCompatEndpoints
         {
             widget.Create().MapCompat(api);
         }
+
+        Homepage.Widgets.Misc.YouTubeCompat.Map(api);
     }
 }

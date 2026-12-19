@@ -39,6 +39,13 @@ public sealed class User
     [MaxLength(OtherEmailsLimit)]
     public string? OtherEmails { get; set; }
 
+    /// <summary>
+    /// A random id the Donate widget tags this person's Stripe checkouts with, so their donation history finds theirs only.
+    /// Made on their first donation, never reused: the importer clears it when it gives the row to someone new.
+    /// </summary>
+    [MaxLength(64)]
+    public string? DonorId { get; set; }
+
     /// <summary>The most characters <see cref="OtherEmails"/> holds.</summary>
     public const int OtherEmailsLimit = 4000;
 

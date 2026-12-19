@@ -1,0 +1,117 @@
+@page "/admin/homepage/donate"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Donate", Icon = Icons.Material.Filled.VolunteerActivism, Group = "Homepage", Order = 41)]
+@inherits AdminPage
+@using HomePort.Integrations.Stripe
+@using HomePort.Web.Admin
+@using HomePort.Web.Homepage.Widgets.Donate
+@using Microsoft.AspNetCore.DataProtection
+@inject IDataProtectionProvider Protection
+@inject ILogger<SecretStore> SecretLogger
+
+<PageTitle>Donate · Homepage · Admin · HomePort</PageTitle>
+
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Donate</MudText>
+        <MudText Class="mud-text-secondary">
+            Lets people donate through Stripe's hosted checkout page. HomePort asks Stripe for the page from the server, so the
+            secret key never reaches anyone's browser. Create a product for donations in Stripe's dashboard and paste its ID here.
+        </MudText>
+    </div>
+</div>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudPaper Outlined="true" Class="pa-4 mb-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Stripe</MudText>
+        <MudStack Spacing="3" Class="mt-2">
+            <MudTextField @bind-Value="_form.SecretKey" Label="Secret key" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
+                          MaxLength="DonateAdmin.MaxKeyLength"
+                          HelperText="sk_... or a restricted rk_... key that may write Checkout Sessions. Write-only: leave as is to keep it, clear it to remove it." />
+            <MudTextField @bind-Value="_form.PublicKey" Label="Publishable key" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
+                          MaxLength="DonateAdmin.MaxKeyLength" HelperText="Optional. HomePort doesn't need it; it's kept when you import from Organizr." />
+            <MudTextField @bind-Value="_form.Settings.ProductId" Label="Product ID" Placeholder="prod_..." Disabled="!_isAdmin" />
+            <div class="d-flex gap-3 flex-wrap">
+                <MudTextField @bind-Value="_form.Settings.Currency" Label="Currency" Disabled="!_isAdmin" MaxLength="3" HelperText="Three letters, such as usd or eur." />
+                <MudNumericField T="int" @bind-Value="_form.Settings.Minimum" Label="Minimum" Min="1" Disabled="!_isAdmin" HideSpinButtons="true"
+                                 Adornment="Adornment.End" AdornmentText="cents" HelperText="In the currency's smallest unit: 100 is 1.00." />
+            </div>
+            @if (!_isAdmin)
+            {
+                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change the Stripe settings.</MudText>
+            }
+        </MudStack>
+    </MudPaper>
+
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
+        <MudStack Spacing="3" Class="mt-2">
+            <MudTextField @bind-Value="_form.Settings.Heading" Label="Heading" MaxLength="DonateAdmin.MaxTextLength" />
+            <MudTextField @bind-Value="_form.Settings.Description" Label="Description" Lines="2" MaxLength="DonateAdmin.MaxTextLength" />
+            <MudSwitch T="bool" @bind-Value="_form.Settings.ShowUserHistory" Color="Color.Primary"
+                       Label="Show signed-in people the donations they made while signed in" />
+        </MudStack>
+    </MudPaper>
+
+    <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+}
+
+@code {
+    private Form? _form;
+    private readonly FormSnapshot _saved = new();
+    private bool _isAdmin;
+    private bool _busy;
+
+    /// <summary>The settings and both key fields (the mask while one is stored), saved together.</summary>
+    private sealed class Form
+    {
+        public DonateSettings Settings { get; set; } = new();
+
+        public string? SecretKey { get; set; }
+
+        public string? PublicKey { get; set; }
+    }
+
+    private protected override async Task LoadAsync()
+    {
+        var (settings, hasSecret, hasPublic) = await ReadAsync(async db =>
+            (await new SettingsStore(db, Time).GetAsync<DonateSettings>(DonateSettings.Section),
+             await Secrets(db).ExistsAsync(DonateSettings.SecretKeySecret),
+             await Secrets(db).ExistsAsync(DonateSettings.PublicKeySecret)));
+        _form = new Form
+        {
+            Settings = settings,
+            SecretKey = hasSecret ? SecretStore.Masked : string.Empty,
+            PublicKey = hasPublic ? SecretStore.Masked : string.Empty,
+        };
+        _saved.Take(_form);
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
+    }
+
+    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, SecretLogger);
+
+    private void Discard() => _form = _saved.Restore<Form>();
+
+    private async Task SaveAsync()
+    {
+        var form = FormSnapshot.Copy(_form!);
+        _busy = true;
+        try
+        {
+            await ChangeAsync((db, caller) =>
+                DonateAdmin.SaveAsync(db, new SettingsStore(db, Time), Secrets(db), Time, caller, form.Settings, form.SecretKey, form.PublicKey, CancellationToken.None),
+                "Donate settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

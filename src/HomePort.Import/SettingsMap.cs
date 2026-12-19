@@ -36,6 +36,9 @@ public sealed record WidgetRule(string Type, string EnabledKey, string GroupKey,
     /// </summary>
     public int Position { get; init; }
 
+    /// <summary>The group Organizr gives the widget when its group key is left out (1 for most, 999 for Donate).</summary>
+    public int DefaultGroupId { get; init; } = HomePort.Data.GroupLevels.CoAdmin;
+
     /// <summary>Where the widget goes when nothing says otherwise.</summary>
     public int DefaultOrder => OrderKeys.Length > 0 ? OrderKeys.Min(key => key.Default) : Position;
 }
@@ -311,6 +314,7 @@ public static partial class SettingsMap
         new("homepage.tautulli", "socksEnabled", "tautulliSocksEnabled", Flag, false),
         new("homepage.tautulli", "socksGroupId", "tautulliSocksAuth", Number, 999),
         .. MonitorSettings(),
+        .. ExtraSettings(),
         .. IndexerSettings(),
         new("homepage.pihole", "url", "piholeURL", Text, ""),
         new("homepage.pihole", "combine", "homepagePiholeCombine", Flag, false),
@@ -381,6 +385,7 @@ public static partial class SettingsMap
         .. MoreDownloaderSecrets(),
         new("homepage.tautulli.apiKey", "tautulliApikey"),
         .. MonitorSecrets(),
+        .. ExtraSecrets(),
         .. IndexerSecrets(),
         new("homepage.pihole.token", "piholeToken"),
         new("homepage.adguard.password", "adGuardPassword"),
@@ -416,6 +421,7 @@ public static partial class SettingsMap
         new("sonarrqueue", "homepageSonarrQueueEnabled", "homepageSonarrQueueAuth", new OrderKey("homepageOrderSonarrQueue", 26)),
         new("radarrqueue", "homepageRadarrQueueEnabled", "homepageRadarrQueueAuth", new OrderKey("homepageOrderRadarrQueue", 27)),
         .. MonitorWidgets(),
+        .. ExtraWidgets(),
         .. IndexerWidgets(),
     ];
 }

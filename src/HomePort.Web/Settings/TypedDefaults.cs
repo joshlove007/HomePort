@@ -19,6 +19,11 @@ using HomePort.Integrations.Netdata;
 using HomePort.Integrations.Tautulli;
 using HomePort.Integrations.UniFi;
 using HomePort.Integrations.UptimeKuma;
+using HomePort.Integrations.Monitorr;
+using HomePort.Integrations.OpenMeteo;
+using HomePort.Integrations.PromPage;
+using HomePort.Integrations.Stripe;
+using HomePort.Web.Homepage.Widgets.CustomHtml;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Homepage.Widgets.Speedtest;
@@ -87,6 +92,14 @@ internal static class TypedDefaults
         sections[UptimeKumaSettings.Section] = Typed(new UptimeKumaSettings());
         sections[HealthChecksSettings.Section] = Typed(new HealthChecksSettings());
         sections[NetdataSettings.Section] = Typed(new NetdataSettings());
+        sections[MonitorrSettings.Section] = Typed(new MonitorrSettings());
+        sections[PromPageSettings.Section] = Typed(new PromPageSettings());
+        sections[WeatherSettings.Section] = Typed(new WeatherSettings());
+        sections[DonateSettings.Section] = Typed(new DonateSettings());
+        for (var block = 1; block <= CustomHtmlSettings.Blocks; block++)
+        {
+            sections[CustomHtmlSettings.SectionFor(block)] = Typed(new CustomHtmlSettings());
+        }
         sections["homepage.jackett"] = Typed(new IndexerSettings());
         sections["homepage.prowlarr"] = Typed(new IndexerSettings());
         sections[OctoPrintSettings.Section] = Typed(new OctoPrintSettings());
