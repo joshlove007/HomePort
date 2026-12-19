@@ -170,7 +170,19 @@ internal static partial class ActivityText
         };
     }
 
-    private static string Article(string noun) => "aeiou".Contains(noun[0], StringComparison.Ordinal) ? "an" : "a";
+    // "an invite", "an uptime kuma", but "a user", "a unifi": a "u" sounds like "you" before a consonant and a vowel.
+    private static string Article(string noun)
+    {
+        var word = noun.ToLowerInvariant();
+        if (word.Length == 0 || !"aeiou".Contains(word[0], StringComparison.Ordinal))
+        {
+            return "a";
+        }
+
+        return word.Length >= 3 && word[0] == 'u' && !"aeiou".Contains(word[1], StringComparison.Ordinal) && "aeiou".Contains(word[2], StringComparison.Ordinal)
+            ? "a"
+            : "an";
+    }
 
     private static string Phrase(string action)
     {
@@ -186,9 +198,9 @@ internal static partial class ActivityText
         var nested = area.Contains(' ', StringComparison.Ordinal);
         return verb switch
         {
-            "create" => $"added a {area}",
-            "update" or "settings" => nested || verb == "settings" ? $"changed the {area} settings" : $"changed a {area}",
-            "delete" => $"deleted a {area}",
+            "create" => $"added {Article(area)} {area}",
+            "update" or "settings" => nested || verb == "settings" ? $"changed the {area} settings" : $"changed {Article(area)} {area}",
+            "delete" => $"deleted {Article(area)} {area}",
             "reorder" => $"reordered the {Plural(area)}",
             _ when AuditOutcomes.Failed(action) => $"was refused ({action})",
             _ => $"did {action}",

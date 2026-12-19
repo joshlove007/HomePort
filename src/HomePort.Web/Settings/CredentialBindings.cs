@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Import;
@@ -14,7 +15,8 @@ using HomePort.Web.Sso;
 namespace HomePort.Web.Settings;
 
 /// <summary>
-/// The rule the qBittorrent and UniFi settings pages enforce, for every app whose stored credential HomePort sends to
+/// The rule the widget settings pages, the sign-in page (the directory's lookup password) and the single sign-on
+/// provider pages enforce, for every app whose stored credential HomePort sends to
 /// a configured address (homepage widgets, single sign-on apps, the directory's bind account, OIDC client secrets): a
 /// stored secret is only kept while the address stays the same and TLS isn't loosened. Otherwise whoever makes the
 /// change must send the secret again (or clear it), so changing settings can never send a stored credential somewhere new.
@@ -95,6 +97,21 @@ internal static class CredentialBindings
     {
         var next = Target(binding, after);
         return next.Raw.Trim().Length > 0 && (!SameAddress(Target(binding, before), next) || (binding.Weakens ?? CertificateOptionsWeaken)(before, after));
+    }
+
+    private static readonly JsonSerializerOptions StoredJson = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// The admin pages' side of the rule: whether saving <paramref name="after"/> over <paramref name="before"/> (the
+    /// section's settings class, compared as <see cref="SettingsStore"/> stores it) needs <paramref name="section"/>'s
+    /// stored secrets again. The page then refuses to keep a masked secret until it's typed again or cleared.
+    /// </summary>
+    public static bool NeedsSecretsAgain(string section, object before, object after)
+    {
+        var binding = All.Single(b => b.Section == section);
+        var old = JsonSerializer.SerializeToNode(before, before.GetType(), StoredJson) as JsonObject ?? [];
+        var next = JsonSerializer.SerializeToNode(after, after.GetType(), StoredJson) as JsonObject ?? [];
+        return NeedsSecretsAgain(binding, property => old[property], property => next[property]);
     }
 
     private static bool CertificateOptionsWeaken(Func<string, JsonNode?> before, Func<string, JsonNode?> after) =>
