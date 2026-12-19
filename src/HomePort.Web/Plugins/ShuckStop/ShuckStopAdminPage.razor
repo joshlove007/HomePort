@@ -33,7 +33,7 @@
     {
         <MudPaper Outlined="true" Class="pa-4" role="status">
             <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Last check</MudText>
-            <MudText>@result.Deals deal(s) in the list, @result.Matches.Count on drives you watch, @result.NewMatches new; @result.Emailed email(s) sent.</MudText>
+            <MudText>@result.Deals deal(s) in the list, @result.Matches.Count on drives you watch, @result.NewMatches new; @result.Queued email(s) on their way.</MudText>
             @if (result.Matches.Count > 0)
             {
                 <ul class="mt-2">
@@ -92,7 +92,7 @@
             <MudSwitch T="bool" @bind-Value="_settings.CronEnabled" Color="Color.Primary" Label="Check on a schedule" />
             <MudTextField T="string" @bind-Value="_settings.CronSchedule" Label="Schedule" Disabled="!_settings.CronEnabled"
                           Error="!CronPlan.IsValid(_settings.CronSchedule)" ErrorText="Five cron fields, like 0 */6 * * * (every 6 hours)"
-                          HelperText="Cron, in the server's time zone. Each deal is emailed once." />
+                          HelperText="Cron, in the server's time zone. Each deal is emailed once to each address; a failed email is tried again next time." />
         </MudStack>
     </MudPaper>
 </MudStack>

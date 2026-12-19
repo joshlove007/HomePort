@@ -1,4 +1,6 @@
 using System.Text.Json;
+using HomePort.Data;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Plugins.ShuckStop;
 
@@ -77,7 +79,7 @@ internal sealed class ShuckStopSettings
     public List<string> EmailList() =>
         Emails.Split([',', ';', ' ', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
-    public static async Task<ShuckStopSettings> ReadAsync(Data.SettingsStore settings, CancellationToken cancellationToken)
+    public static async Task<ShuckStopSettings> ReadAsync(SettingsStore settings, CancellationToken cancellationToken)
     {
         try
         {
@@ -90,12 +92,65 @@ internal sealed class ShuckStopSettings
     }
 }
 
-/// <summary>Deals already emailed, so each goes out once (settings section <c>shuckstop.sent</c>, the newest few hundred).</summary>
+/// <summary>
+/// Deals already emailed, per recipient, so each goes to each address once (settings section <c>shuckstop.sent</c>).
+/// Ids still in the feed are always remembered; of the ones the feed no longer lists, the newest <see cref="Keep"/>
+/// per recipient (a deal that comes back later isn't sent again too soon). Every change is one write transaction, so
+/// a run and the deliveries it queued never lose each other's ids.
+/// </summary>
 internal sealed class ShuckStopSent
 {
     public const string Section = "shuckstop.sent";
 
     public const int Keep = 500;
 
-    public List<string> Ids { get; set; } = [];
+    /// <summary>Recipient (<see cref="KeyOf"/>) to the ids sent to them, oldest first.</summary>
+    public Dictionary<string, List<string>> Recipients { get; set; } = [];
+
+    public static string KeyOf(string address) => address.Trim().ToLowerInvariant();
+
+    public bool Has(string recipient, string id) => Recipients.TryGetValue(recipient, out var ids) && ids.Contains(id, StringComparer.Ordinal);
+
+    /// <summary>The ids to keep of <paramref name="ids"/> (oldest first): all still <paramref name="listed"/>, and the newest <see cref="Keep"/> others.</summary>
+    public static List<string> Prune(IReadOnlyList<string> ids, IReadOnlySet<string> listed)
+    {
+        var unlisted = ids.Where(id => !listed.Contains(id)).ToList();
+        var keepUnlisted = unlisted.Skip(Math.Max(0, unlisted.Count - Keep)).ToHashSet(StringComparer.Ordinal);
+        return ids.Where(id => listed.Contains(id) || keepUnlisted.Contains(id)).Distinct(StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>Drops recipients no longer configured and old ids (<see cref="Prune"/>); returns what's left.</summary>
+    public static Task<ShuckStopSent> PruneAsync(
+        HomePortDb db, TimeProvider time, IReadOnlyCollection<string> recipients, IReadOnlySet<string> listed, CancellationToken cancellationToken) =>
+        ChangeAsync(db, time, sent => sent.Recipients = sent.Recipients
+            .Where(pair => recipients.Contains(pair.Key))
+            .ToDictionary(pair => pair.Key, pair => Prune(pair.Value, listed), StringComparer.Ordinal), cancellationToken);
+
+    /// <summary>Remembers <paramref name="ids"/> as delivered to <paramref name="recipient"/>.</summary>
+    public static Task RecordAsync(HomePortDb db, TimeProvider time, string recipient, IEnumerable<string> ids, CancellationToken cancellationToken) =>
+        ChangeAsync(db, time, sent =>
+        {
+            var list = sent.Recipients.TryGetValue(recipient, out var known) ? known : sent.Recipients[recipient] = [];
+            list.AddRange(ids.Where(id => !list.Contains(id, StringComparer.Ordinal)));
+        }, cancellationToken);
+
+    private static async Task<ShuckStopSent> ChangeAsync(HomePortDb db, TimeProvider time, Action<ShuckStopSent> change, CancellationToken cancellationToken)
+    {
+        var store = new SettingsStore(db, time);
+        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+        ShuckStopSent sent;
+        try
+        {
+            sent = await store.GetAsync<ShuckStopSent>(Section, cancellationToken);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            sent = new ShuckStopSent();
+        }
+
+        change(sent);
+        await store.SaveAsync(Section, sent, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return sent;
+    }
 }

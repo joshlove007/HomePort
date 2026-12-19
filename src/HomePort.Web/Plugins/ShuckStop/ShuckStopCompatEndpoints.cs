@@ -43,7 +43,7 @@ internal static class ShuckStopCompatEndpoints
         var (run, error) = await StartAsync(CompatCaller.From(http), runner, limits, db, time, http.RequestAborted);
         return error is not null
             ? error.ToCompatResult()
-            : OrganizrResponse.Success(new { deals = run!.Deals, matches = run.Matches.Count, newMatches = run.NewMatches, emailed = run.Emailed }, "ShuckStop ran");
+            : OrganizrResponse.Success(new { deals = run!.Deals, matches = run.Matches.Count, newMatches = run.NewMatches, queued = run.Queued }, "ShuckStop ran");
     }
 
     /// <summary>A run started by someone: limited per person and audited.</summary>
@@ -57,7 +57,7 @@ internal static class ShuckStopCompatEndpoints
 
         var run = await runner.RunAsync(cancellationToken);
         AdminAudit.Add(db, caller, time, run.Ran ? "shuckstop.run" : "shuckstop.run-failed", run.Ran
-            ? string.Create(CultureInfo.InvariantCulture, $"ShuckStop: {run.Deals} deal(s), {run.Matches.Count} watched, {run.NewMatches} new, {run.Emailed} email(s)")
+            ? string.Create(CultureInfo.InvariantCulture, $"ShuckStop: {run.Deals} deal(s), {run.Matches.Count} watched, {run.NewMatches} new, {run.Queued} email(s) queued")
             : $"ShuckStop: {run.Problem}");
         await db.SaveChangesAsync(cancellationToken);
         return run.Ran ? (run, null) : (null, new AdminError(StatusCodes.Status409Conflict, run.Problem!));

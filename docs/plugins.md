@@ -112,4 +112,4 @@ A bare list works too. `family` is `easystore`, `my-book` or `elements` (spaces 
 `model` or `title` is searched), `capacityTb` a number or text like `14TB`. Deals HomePort can't place are skipped;
 titles are cleaned and cut, and only http(s) links are kept. Without `id`, the deal's family, size, price and link
 identify it. Runs: *Check now*, `GET /api/v2/plugins/shuck-stop/run` (Co-Admin, 4 a minute, audited as
-`shuckstop.run`), and the cron schedule. The ids of the last 500 deals sent are kept in the `shuckstop.sent` section.
+`shuckstop.run`), and the cron schedule. A deal counts as sent to an address only once the mail server took the email, so a failed email is tried again on the next run (`shuckstop.email-error` in the audit log). The `shuckstop.sent` section remembers, per address, every deal still in the feed and the newest 500 that left it.

@@ -71,15 +71,16 @@ public sealed class ShuckStopTests : IClassFixture<StubPluginNetwork>, IAsyncLif
 
         var first = await CompatCalls.GetAsync(admin, RunPath);
         var mail = await _smtp.WaitForAsync(m => m.To == "deals@example.test");
+        await WaitForSentAsync("deals@example.test", "d1");
         var second = await CompatCalls.GetAsync(admin, RunPath);
 
         first.AssertSuccess("ShuckStop ran");
         Assert.Equal((4, 1, 1, 1), (first.Data.GetProperty("deals").GetInt32(), first.Data.GetProperty("matches").GetInt32(),
-            first.Data.GetProperty("newMatches").GetInt32(), first.Data.GetProperty("emailed").GetInt32()));
+            first.Data.GetProperty("newMatches").GetInt32(), first.Data.GetProperty("queued").GetInt32()));
         Assert.Contains("WD easystore 14TB External (14 TB), 179.99 USD at Shop", mail.Body, StringComparison.Ordinal);
         Assert.Contains("https://shop.example.test/d1", mail.Body, StringComparison.Ordinal);
         Assert.DoesNotContain("My Book", mail.Body, StringComparison.Ordinal);
-        Assert.Equal((1, 0, 0), (second.Data.GetProperty("matches").GetInt32(), second.Data.GetProperty("newMatches").GetInt32(), second.Data.GetProperty("emailed").GetInt32()));
+        Assert.Equal((1, 0, 0), (second.Data.GetProperty("matches").GetInt32(), second.Data.GetProperty("newMatches").GetInt32(), second.Data.GetProperty("queued").GetInt32()));
         Assert.NotEmpty(await Factory.AuditAsync("shuckstop.run"));
     }
 
@@ -99,6 +100,76 @@ public sealed class ShuckStopTests : IClassFixture<StubPluginNetwork>, IAsyncLif
         noFeed.AssertError(HttpStatusCode.Conflict, "Set the deal feed's address (http:// or https://) first");
         off.AssertSuccess(null);
         Assert.NotEmpty(await Factory.AuditAsync("shuckstop.run-failed"));
+    }
+
+    [Fact]
+    public async Task A_failed_email_is_sent_again_on_the_next_run()
+    {
+        using (var closed = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0))
+        {
+            closed.Start();
+            var deadPort = ((IPEndPoint)closed.LocalEndpoint).Port;
+            closed.Stop();
+            await UseMailAsync(deadPort);
+        }
+
+        await SaveAsync(ShuckStopSettings.Section, new ShuckStopSettings
+        {
+            Enabled = true, FeedUrl = "https://deals.example.test/feed.json", Emails = "retry@example.test", Easystore = true, Tb14 = true,
+        });
+        _network.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Feed, Encoding.UTF8, "application/json") };
+        using var admin = await SignInAsync(GroupLevels.CoAdmin);
+        var failuresBefore = (await Factory.AuditAsync("shuckstop.email-error")).Count;
+
+        var failed = await CompatCalls.GetAsync(admin, RunPath);
+        await WaitUntilAsync(async () => (await Factory.AuditAsync("shuckstop.email-error")).Count > failuresBefore);
+        await UseMailAsync(_smtp.Port);
+        var retried = await CompatCalls.GetAsync(admin, RunPath);
+        var mail = await _smtp.WaitForAsync(m => m.To == "retry@example.test");
+        await WaitForSentAsync("retry@example.test", "d1");
+        var done = await CompatCalls.GetAsync(admin, RunPath);
+
+        Assert.Equal((1, 1), (failed.Data.GetProperty("newMatches").GetInt32(), failed.Data.GetProperty("queued").GetInt32()));
+        Assert.Equal((1, 1), (retried.Data.GetProperty("newMatches").GetInt32(), retried.Data.GetProperty("queued").GetInt32()));
+        Assert.Contains("https://shop.example.test/d1", mail.Body, StringComparison.Ordinal);
+        Assert.Equal((0, 0), (done.Data.GetProperty("newMatches").GetInt32(), done.Data.GetProperty("queued").GetInt32()));
+    }
+
+    [Fact]
+    public void Deals_still_in_the_feed_are_never_forgotten()
+    {
+        var listed = Enumerable.Range(0, ShuckStopRunner.MaxDeals).Select(i => $"live-{i}").ToList();
+        var gone = Enumerable.Range(0, ShuckStopSent.Keep + 100).Select(i => $"gone-{i}").ToList();
+
+        var kept = ShuckStopSent.Prune([.. gone, .. listed], listed.ToHashSet(StringComparer.Ordinal));
+
+        Assert.Equal(ShuckStopRunner.MaxDeals + ShuckStopSent.Keep, kept.Count);
+        Assert.Subset(kept.ToHashSet(), listed.ToHashSet());
+        Assert.DoesNotContain("gone-99", kept);
+        Assert.Contains("gone-100", kept);
+    }
+
+    private Task UseMailAsync(int port) => SaveAsync(MailSettings.Section, new MailSettings
+    {
+        Host = "127.0.0.1",
+        Port = port,
+        Security = MailSettings.SecurityNone,
+        FromAddress = "homeport@example.test",
+    });
+
+    /// <summary>Deliveries are recorded right after the mail server took them, from the background outbox.</summary>
+    private Task WaitForSentAsync(string recipient, string id) =>
+        WaitUntilAsync(async () => (await Factory.QueryAsync(db => new SettingsStore(db, TimeProvider.System).GetAsync<ShuckStopSent>(ShuckStopSent.Section, Cancel)))
+            .Has(ShuckStopSent.KeyOf(recipient), id));
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> done)
+    {
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (!await done())
+        {
+            Assert.True(DateTime.UtcNow < until, "Timed out waiting for the mail outbox.");
+            await Task.Delay(50, Cancel);
+        }
     }
 
     private Task SaveAsync<T>(string section, T value)

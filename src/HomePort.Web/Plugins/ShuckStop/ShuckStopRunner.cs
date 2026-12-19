@@ -12,7 +12,7 @@ namespace HomePort.Web.Plugins.ShuckStop;
 internal sealed record ShuckStopDeal(string Id, string Title, string Family, int CapacityTb, decimal? Price, string? Currency, string? Retailer, string? Url);
 
 /// <summary>What a run found: null <see cref="Problem"/> when it ran.</summary>
-internal sealed record ShuckStopRun(string? Problem, int Deals, IReadOnlyList<ShuckStopDeal> Matches, int NewMatches, int Emailed)
+internal sealed record ShuckStopRun(string? Problem, int Deals, IReadOnlyList<ShuckStopDeal> Matches, int NewMatches, int Queued)
 {
     public bool Ran => Problem is null;
 }
@@ -36,8 +36,7 @@ internal sealed partial class ShuckStopRunner(PluginHttp http, HomePortDb db, Pl
             return Failed("A run is going on already");
         }
 
-        var store = new SettingsStore(db, time);
-        var settings = await ShuckStopSettings.ReadAsync(store, cancellationToken);
+        var settings = await ShuckStopSettings.ReadAsync(new SettingsStore(db, time), cancellationToken);
         if (!settings.Enabled)
         {
             return Failed("The ShuckStop plugin is off");
@@ -77,31 +76,51 @@ internal sealed partial class ShuckStopRunner(PluginHttp http, HomePortDb db, Pl
         }
 
         var matches = deals.Where(deal => settings.Watches(deal.Family) && settings.Watches(deal.CapacityTb)).ToList();
-        var sent = await store.GetAsync<ShuckStopSent>(ShuckStopSent.Section, cancellationToken);
-        var seen = new HashSet<string>(sent.Ids, StringComparer.Ordinal);
-        var fresh = matches.Where(deal => !seen.Contains(deal.Id)).ToList();
-        var recipients = settings.EmailList().Where(MailAddresses.IsUsable).ToList();
-        var emailed = 0;
+        var recipients = settings.EmailList().Where(MailAddresses.IsUsable).Select(ShuckStopSent.KeyOf).Distinct(StringComparer.Ordinal).ToList();
+        var sent = await ShuckStopSent.PruneAsync(db, time, recipients, deals.Select(deal => deal.Id).ToHashSet(StringComparer.Ordinal), cancellationToken);
+        var fresh = matches.Where(deal => recipients.Count == 0 || recipients.Any(to => !sent.Has(to, deal.Id))).ToList();
+        var queued = 0;
         if (fresh.Count > 0 && recipients.Count > 0 && (await mailer.GetSettingsAsync(cancellationToken)).IsConfigured)
         {
             foreach (var to in recipients)
             {
-                var mail = Email(to, fresh);
-                if (outbox.TryQueue((services, ct) => services.GetRequiredService<Mailer>().SendAsync(mail, ct)))
+                var due = fresh.Where(deal => !sent.Has(to, deal.Id)).ToList();
+                if (due.Count == 0)
                 {
-                    emailed++;
+                    continue;
                 }
-            }
 
-            if (emailed > 0)
-            {
-                sent.Ids = [.. sent.Ids.Concat(fresh.Select(deal => deal.Id)).Reverse().Distinct(StringComparer.Ordinal).Take(ShuckStopSent.Keep).Reverse()];
-                await store.SaveAsync(ShuckStopSent.Section, sent, cancellationToken);
+                // Marked sent only once the server took the email, so a failed delivery is tried again next run.
+                var mail = Email(to, due);
+                var ids = due.Select(deal => deal.Id).ToList();
+                if (outbox.TryQueue((services, ct) => DeliverAsync(services, mail, ids, ct)))
+                {
+                    queued++;
+                }
             }
         }
 
-        LogRan(logger, deals.Count, matches.Count, fresh.Count, emailed);
-        return new ShuckStopRun(null, deals.Count, matches, fresh.Count, emailed);
+        LogRan(logger, deals.Count, matches.Count, fresh.Count, queued);
+        return new ShuckStopRun(null, deals.Count, matches, fresh.Count, queued);
+    }
+
+    /// <summary>Sends one recipient's email and, when the mail server took it, remembers those deals as sent to them.</summary>
+    private static async Task DeliverAsync(IServiceProvider services, OutgoingMail mail, IReadOnlyList<string> ids, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var time = services.GetRequiredService<TimeProvider>();
+        try
+        {
+            await services.GetRequiredService<Mailer>().SendAsync(mail, cancellationToken);
+        }
+        catch (MailException exception)
+        {
+            db.AuditLog.Add(new AuditEntry { Time = time.GetUtcNow().UtcDateTime, Action = "shuckstop.email-error", Detail = exception.Message });
+            await db.SaveChangesAsync(cancellationToken);
+            return;
+        }
+
+        await ShuckStopSent.RecordAsync(db, time, ShuckStopSent.KeyOf(mail.To), ids, cancellationToken);
     }
 
     private static ShuckStopRun Failed(string problem) => new(problem, 0, [], 0, 0);
@@ -198,6 +217,6 @@ internal sealed partial class ShuckStopRunner(PluginHttp http, HomePortDb db, Pl
         return new OutgoingMail(to, subject, body.ToString());
     }
 
-    [LoggerMessage(EventId = 5310, Level = LogLevel.Information, Message = "ShuckStop: {Deals} deal(s), {Matches} watched, {Fresh} new, {Emailed} email(s) queued")]
-    private static partial void LogRan(ILogger logger, int deals, int matches, int fresh, int emailed);
+    [LoggerMessage(EventId = 5310, Level = LogLevel.Information, Message = "ShuckStop: {Deals} deal(s), {Matches} watched, {Fresh} new, {Queued} email(s) queued")]
+    private static partial void LogRan(ILogger logger, int deals, int matches, int fresh, int queued);
 }
