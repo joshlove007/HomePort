@@ -259,7 +259,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   checks go through `UserRules.CheckUsernameAsync`/`CheckEmailAsync` plus directory link subjects. Directory sign-in
   refuses to reach a `register` account unless it is linked to it (`PasswordSignIn.UseExistingAccountAsync`).
 - **Limits**: `SelfService/RequestLimits.cs` (singleton, sliding windows per key, bounded memory): `recover-ip:`,
-  `recover-user:`, `link-ip:`, `register-ip:` and `mail-test:<admin id>`.
+  `recover-user:`, `link-ip:`, `register-ip:` and `mail-test:<admin id>`; the plugins add `invite-ip:`,
+  `invite-create:<user id>`, `chat-user:<user id>`, `healthchecks-run:<user id>` and `shuckstop-run:<user id>`.
 - **Sign-in page links**: `SelfServiceLinks.ForSignInAsync` picks "Forgot password?" (HomePort's reset page while it
   works, else `loginResetUrl`) and "Create account" (`loginRegisterUrl` when set, else HomePort's form while open).
 - The pages (`Components/Portal/RecoverPassword.razor`, `ResetPassword.razor`, `Register.razor`,
@@ -615,7 +616,7 @@ exactly) so moving between the portal and admin feels like one app.
 | Order | `[menu (hamburger), sidebar navigation only] [apps 9-dot, launcher navigation only; never in the admin] [logo 32px + "HomePort" (+ open tab name on narrow screens; open tab logo and name after a divider on wide screens in launcher navigation)] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [Search pill on wide screens, a 40px round Search button at 900px and below, when the page has a quick switcher] [admin gear, Co-Admin and up] [avatar menu]`. Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. Portal pages put a "Skip to content" link before the header. |
 | Brand | `a.hp-brand` to `/`: `homeport-logo.svg` at 32x32, then `span.hp-brand-name` "HomePort" (Inter 700, 1.25rem), optional `span.hp-brand-tag` (e.g. "Admin"). |
 | Icon buttons | `.hp-icon-button`: 40px circle, Material icon at 24px (`currentColor`), hover and open state `--hp-hover`, focus ring 2px `--hp-focus`, `aria-label` and `title` on each. |
-| Account menu | `details.hp-usermenu[data-hp-popup]`, avatar 32px; panel `.hp-usermenu-panel` (240px, radius 12px, `--hp-shadow`): name, Account, Admin, speed test, Theme, Sign out. |
+| Account menu | `details.hp-usermenu[data-hp-popup]`, avatar 32px; panel `.hp-usermenu-panel` (240px, radius 12px, `--hp-shadow`): name, Account, Admin, speed test, chat, Theme, Sign out. |
 | Theme | Three states in the menus: System / Light / Dark (`button[data-hp-theme-choice]`, `aria-pressed`). Cookie `homeport_theme` = `light` or `dark`, `Path=/`, `SameSite=Lax`, one year, `Secure` on https; absent means System. The server renders `data-theme` on `.hp-portal`; `<meta name="theme-color">` comes from `Components/Layout/ThemeColor.razor` in `App.razor`; `js/header.js` and `signin.js` swap it when the choice changes (one tag, or a light and a dark one for System). |
 | Script | `wwwroot/js/header.js` (load once per page). Event delegation on `document`, so it survives interactive re-renders. Emits `hp:launcheropen`, `hp:tabreload` and `hp:themechange` (`detail: { choice, dark }`, for MudBlazor's dark mode); listens for `hp:tabshown` (`detail: { name, url }`). `window.HomePortHeader.applyTheme('system'|'light'|'dark')`. The launcher closes when focus leaves both it and the Apps button; a new-window tile puts focus back on the Apps button. |
 | Links | Plain `href`s (`/`, `/admin`, `/account`, `/tab/<name>`); inside an interactive layout wrap the header in `data-enhance-nav="false"` so portal links do a full page load. |
@@ -897,6 +898,25 @@ and `CalendarEvent.StartsAt(zone)` / `Day(zone)` sort and group events in that z
 `ArrSource.CalendarAsync(services, ArrApp.Sonarr, ct)` (and Radarr, Lidarr) for each source whose own gate passes,
 concatenates the `Items` and sorts by `StartsAt`. Reads are shared and cached per app (`ArrFeed`), so that costs the
 apps nothing extra.
+
+### Plugins
+
+Bookmarks (`Bookmarks/`) and Speed test (`Plugins/Speedtest/`) are described above. Chat, HealthChecks, Invites and
+ShuckStop live in `Plugins/<Name>/` (admin docs: [plugins.md](plugins.md)), registered by `Plugins/PluginsSetup.cs`;
+their Organizr routes are mapped from `Compat/PluginsCompatEndpoints.cs`, which also lists them.
+
+- Each has a settings class with `ReadAsync` (an unreadable section reads as off), an admin page under *Plugins* and
+  `PluginCompat.RequirePlugin` on its Organizr routes (off: the default envelope, as Bookmarks). Settings forms for
+  `GET /api/v2/plugins/<name>/settings` are built with `PluginCompat.Form`.
+- Outside requests (HealthChecks, ShuckStop) go through the typed client `PluginHttp`, whose handler comes from
+  `PluginNetwork`: the frame check's connection rules (no loopback, link-local, multicast or metadata addresses, on the
+  address dialled), no redirects, no cookies or proxy. Tests replace `PluginNetwork` with a stub
+  (`tests/HomePort.Tests/Plugins/StubPluginNetwork.cs`).
+- Scheduled runs: `PluginScheduler` (a hosted service) reads the cron settings every 30 seconds and runs what's due
+  (`CronPlan`, the avatar refresh's `CronExpression`); `PluginRuns` keeps it to one run per plugin, whoever starts it.
+  It also deletes chat messages past the retention once a day.
+- The chat's live updates are server-sent events from `ChatHub` (in memory, bounded); its text is only ever set as
+  text in `wwwroot/js/chat.js`.
 
 ### Database changes and migrations
 
