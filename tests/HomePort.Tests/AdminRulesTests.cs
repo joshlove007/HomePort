@@ -32,6 +32,25 @@ public sealed class AdminRulesTests
     }
 
     [Fact]
+    public async Task A_new_account_records_the_group_it_starts_in_so_a_new_admin_stands_out()
+    {
+        using var factory = new HomePortFactory();
+        var ct = TestContext.Current.CancellationToken;
+        var caller = new CurrentUser(null, "api", GroupLevels.Admin, null);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+
+        Assert.Null(await UserFormSave.CreateAsync(db, caller, new UserForm { Username = "new-root", Password = "a-good-password", GroupId = GroupLevels.Admin }, TimeProvider.System, 8, ct));
+        Assert.Null(await UserFormSave.CreateAsync(db, caller, new UserForm { Username = "new-kid", Password = "a-good-password", GroupId = GroupLevels.User }, TimeProvider.System, 8, ct));
+
+        var created = await db.AuditLog.Where(a => a.Action == "user.create").OrderBy(a => a.Id).Select(a => a.Detail!).ToListAsync(ct);
+        Assert.EndsWith("; in group 0", created[0], StringComparison.Ordinal);
+        Assert.EndsWith("; in group 4", created[1], StringComparison.Ordinal);
+        Assert.True(HomePort.Web.Admin.Overview.ActivityText.StandsAlone("user.create", created[0]));
+        Assert.False(HomePort.Web.Admin.Overview.ActivityText.StandsAlone("user.create", created[1]));
+    }
+
+    [Fact]
     public async Task Nobody_disables_or_deletes_themself()
     {
         using var factory = new HomePortFactory();

@@ -310,7 +310,10 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   "Calendar, Custom HTML 1, Pi-hole +5"; "3 failed sign-ins (unknown account)" with "this computer"). Failures never
   fold into successes, so failed sign-ins and refusals stay in view, and changes to access, sign-in or secrets
   (`ActivityText.StandsAlone`: a group change, lock or password on an account, groups, single sign-on, the gate,
-  settings, anything naming a password, key or token) never fold: each keeps its own line and its detail in full. It must stay fast and work while
+  settings, a new account in the Admin or Co-Admin group or in a group the entry doesn't name, anything naming a
+  password, key, token, secret or certificate, also as a field name like `apiKey` or `client_secret`) never fold: each
+  keeps its own line and its detail in full. Folded lines count what they touched by the stored id (`Tab 4`), so a
+  renamed tab is one tab, shown by its newest name. It must stay fast and work while
   apps are down, so it never calls an app or identity provider: only the database, settings, local files and memory
   (homepage loads are counted in memory by `Homepage/WidgetHealth.cs`: a card's data load, or a `GET` route with
   `.WithWidgetErrors` whose own path words aren't `test`, `search`, `metadata` or `names`, counts when it fails or
@@ -792,6 +795,8 @@ Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and
 - Entries have no result column. An action that records a refusal or a failure **ends in** `failed`, `refused`,
   `denied`, `rejected`, `collision`, `unreadable`, `error` or `blocked` (`signin.failed`, `signin.directory-refused`);
   anything else counts as a success (`Admin/Audit/AuditOutcomes.cs`).
+- A new account's entry ends in the group it starts in (`AdminAudit.InGroup`: `User 5 'bob'; in group 4`), so a new
+  Admin can be told from an ordinary account.
 - `Detail` names what changed (`User 5 'bob': email, password`), never a value that could be a secret: no passwords,
   tokens, keys, cookies or URLs with credentials. Don't name an account from what someone typed at sign-in either (a
   mistyped user name is sometimes a password): a failed sign-in for a name that matches no account is recorded without

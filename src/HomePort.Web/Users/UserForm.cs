@@ -77,7 +77,7 @@ internal static class UserFormSave
 
         db.Users.Add(user);
         await db.SaveChangesAsync(cancellationToken);
-        AdminAudit.Add(db, caller, time, "user.create", AdminAudit.Describe("User", user.Id, user.Username, changed));
+        AdminAudit.Add(db, caller, time, "user.create", AdminAudit.Describe("User", user.Id, user.Username, changed) + AdminAudit.InGroup(user.GroupId));
         await db.SaveChangesAsync(cancellationToken);
         return null;
     }

@@ -352,7 +352,7 @@ internal static class InviteRules
         invite.LastUsedBy = username;
         await db.SaveChangesAsync(cancellationToken);
         Audit(db, now, user, "invite.redeem", string.Create(CultureInfo.InvariantCulture,
-            $"{AdminAudit.Describe("User", user.Id, user.Username)} created with invite {invite.Id} ({invite.UseCount} of {invite.MaxUses} used); ip={ip}"));
+            $"{AdminAudit.Describe("User", user.Id, user.Username)} created with invite {invite.Id} ({invite.UseCount} of {invite.MaxUses} used){AdminAudit.InGroup(user.GroupId)}; ip={ip}"));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return (RedeemResult.Created, user);

@@ -95,10 +95,24 @@ internal static partial class ActivityText
     /// sign-on, app sign-on, the gate, the directory, settings, email, the audit log, the command line and imports; every
     /// sign-in entry but a failed one (those fold into "3 failed sign-ins", still shown as failures); every change to
     /// people except an ordinary edit or new account (one that changes a group, a password, a lock or admin rights stands
-    /// alone); and any change that names a password, key, token, secret or certificate.
+    /// alone, and so does a new account in the Admin or Co-Admin group or whose group the entry doesn't say); and any
+    /// change that names a password, key, token, secret or certificate, in words or as a field name (apiKey, client_secret).
     /// </summary>
     public static bool StandsAlone(string action, string? detail)
     {
+        if (CreationActions.Contains(action))
+        {
+            // UserFormSave and the users API write "...; in group 4", invites "... in group 4; ip=...".
+            if (detail is null || CreatedIn().Match(detail) is not { Success: true } created ||
+                !int.TryParse(created.Groups[1].ValueSpan, System.Globalization.NumberStyles.None, CultureInfo.InvariantCulture, out var group) ||
+                group <= HomePort.Data.GroupLevels.CoAdmin)
+            {
+                return true;
+            }
+
+            detail = detail.Remove(created.Index, created.Length);
+        }
+
         if (StandaloneAreas.Any(area => action.StartsWith(area, StringComparison.OrdinalIgnoreCase)) ||
             action.Equals("homepage.customca", StringComparison.OrdinalIgnoreCase) ||
             (action.StartsWith("signin.", StringComparison.OrdinalIgnoreCase) && !action.Equals("signin.failed", StringComparison.OrdinalIgnoreCase)) ||
@@ -112,11 +126,22 @@ internal static partial class ActivityText
             (action.StartsWith("user.", StringComparison.OrdinalIgnoreCase) && Privilege().IsMatch(detail)));
     }
 
+    // New accounts, with the group they start in.
+    private static readonly HashSet<string> CreationActions = new(StringComparer.OrdinalIgnoreCase) { "user.create", "invite.redeem" };
+
     private static readonly string[] StandaloneAreas =
         ["group.", "oidc.", "sso.", "gate.", "ldap.", "config.", "mail.", "audit.", "admin-cli.", "import.", "session.", "selfservice."];
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"\b(password|passwords|api key|key|keys|token|secret|certificate|ca)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    // A secret's name as a word ("password", "API key", "KEY") or as part of a field name: camelCase ("apiKey",
+    // "clientSecret", "bindPassword", "piholeToken") or snake_case ("api_key"). Not inside a word: "Keycloak", "monkey".
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"(?<![A-Za-z])(?:[Pp]assword|PASSWORD|[Kk]ey|KEY|[Tt]oken|TOKEN|[Ss]ecret|SECRET|[Cc]ertificate|CERTIFICATE)[Ss]?(?![a-z])" +
+        @"|(?<=[a-z0-9])(?:Password|Key|Token|Secret|Certificate)s?(?![a-z])" +
+        @"|\bCA\b")]
     private static partial System.Text.RegularExpressions.Regex Secret();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\bin group ([0-9]+)\b")]
+    private static partial System.Text.RegularExpressions.Regex CreatedIn();
 
     [System.Text.RegularExpressions.GeneratedRegex(@"\b(group|group_id|locked|disabled|admin|two-factor)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
     private static partial System.Text.RegularExpressions.Regex Privilege();

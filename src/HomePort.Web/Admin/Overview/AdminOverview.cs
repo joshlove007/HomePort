@@ -203,24 +203,41 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         return fold;
     }
 
-    /// <summary>One Overview line while it's being gathered: its newest entry, how many more joined it and what they touched.</summary>
-    private sealed class Fold(AuditEntry newest, string? user, string detail, bool signIn)
+    /// <summary>
+    /// One Overview line while it's being gathered: its newest entry, how many more joined it and what they touched. Things
+    /// are counted by what the stored entry says they are (Tab 4, the plex widget), so a renamed tab is still one tab; the
+    /// line names each by its newest name.
+    /// </summary>
+    private sealed class Fold
     {
         private const int Named = 3;
-        private readonly List<string> _things = [Thing(detail)];
-        private int _count = 1;
+        private readonly AuditEntry _newest;
+        private readonly string? _user;
+        private readonly string _detail;
+        private readonly bool _signIn;
+        private readonly Dictionary<string, string> _things = new(StringComparer.OrdinalIgnoreCase);
+        private int _count;
 
-        public DateTime Oldest { get; private set; } = newest.Time;
+        public Fold(AuditEntry newest, string? user, string detail, bool signIn)
+        {
+            (_newest, _user, _detail, _signIn) = (newest, user, detail, signIn);
+            Add(newest, detail);
+        }
+
+        public DateTime Oldest { get; private set; }
 
         public void Add(AuditEntry entry, string detail)
         {
             _count++;
             Oldest = entry.Time;
-            _things.Add(Thing(detail));
+            var thing = Thing(detail);
+            // Entries come newest first, so the first name seen for a thing is its latest.
+            _things.TryAdd(ThingKey(AuditRedaction.Redact(entry.Detail), thing), thing);
         }
 
         public ActivityLine ToLine(DateTime now)
         {
+            var (newest, user, detail, signIn) = (_newest, _user, _detail, _signIn);
             var failed = AuditOutcomes.Failed(newest.Action);
             if (_count == 1)
             {
@@ -233,11 +250,19 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
                     Shorten(detail), failed, _count);
             }
 
-            var things = _things.Where(thing => thing.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+            var things = _things.Values.Where(thing => thing.Length > 0).Order(StringComparer.OrdinalIgnoreCase).ToList();
             var named = things.Count == 0 ? null
                 : string.Join(", ", things.Take(Named)) + (things.Count > Named ? $" +{(things.Count - Named).ToString(CultureInfo.InvariantCulture)}" : string.Empty);
-            return new(newest.Time, ActivityText.DescribeMany(ActivityText.Family(newest.Action), user, _count, Math.Max(things.Count, 1)), Shorten(named ?? string.Empty), failed, _count);
+            return new(newest.Time, ActivityText.DescribeMany(ActivityText.Family(newest.Action), user, _count, Math.Max(_things.Count, 1)), Shorten(named ?? string.Empty), failed, _count);
         }
+
+        // "Tab 4 'Sonarr'" is Tab 4 whatever it's called now, "Homepage widget 'plex'" the plex widget; anything else is
+        // its name in words.
+        private static string ThingKey(string? stored, string thing) =>
+            stored is null ? thing
+            : StoredId().Match(stored) is { Success: true } id ? id.Groups[1].Value + " #" + id.Groups[2].Value
+            : StoredWidget().Match(stored) is { Success: true } widget ? "widget " + widget.Groups[1].Value
+            : thing;
 
         // What an entry's detail is about: "User 'bob': email" is bob, "Custom HTML 1: turned on" is Custom HTML 1, "Pi-hole
         // settings and password" is Pi-hole, a failed sign-in's "this computer" is itself.
@@ -253,6 +278,13 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             return settings > 0 ? head[..settings] : head;
         }
     }
+
+    // AdminAudit.Describe's "Tab 4 'Sonarr'", "Bookmark category 12 'Media'".
+    [System.Text.RegularExpressions.GeneratedRegex(@"^([A-Z][a-z]+(?: [a-z]+)*) ([0-9]+) '")]
+    private static partial System.Text.RegularExpressions.Regex StoredId();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^Homepage widget '([a-z0-9-]+)'")]
+    private static partial System.Text.RegularExpressions.Regex StoredWidget();
 
     // "User 'bob'", "Bookmark category 'Media'": the quoted name is the thing.
     [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Z][a-z]+(?: [a-z]+)* '(.*)'$")]

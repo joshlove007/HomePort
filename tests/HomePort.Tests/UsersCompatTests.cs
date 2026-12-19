@@ -77,6 +77,7 @@ public sealed class UsersCompatTests : IClassFixture<HomePortFactory>
 
         var user = await _factory.QueryAsync(db => db.Users.SingleAsync(u => u.Username == name));
         Assert.Equal((GroupLevels.User, "local", email), (user.GroupId, user.AuthSource, user.Email));
+        Assert.Contains(await _factory.AuditAsync("user.create"), a => a.Detail == $"User {user.Id} '{name}'; in group {GroupLevels.User}");
         Assert.StartsWith("https://www.gravatar.com/avatar/", user.Image, StringComparison.Ordinal);
         Assert.Equal(PasswordVerificationResult.Success, new PasswordHasher<User>().VerifyHashedPassword(user, user.PasswordHash!, "a-good-password"));
     }

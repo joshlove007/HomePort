@@ -242,8 +242,48 @@ public sealed class AdminOverviewTests : IDisposable
     [InlineData("homepage.update", "Homepage widget 'plex': enabled True, group 4", false)]
     [InlineData("tab.update", "Tab 3 'Plex': url", false)]
     [InlineData("signin.failed", "ip=::1", false)]
+    // New accounts: the group they start in decides; one that doesn't say stands alone.
+    [InlineData("user.create", "User 5 'root'; in group 0", true)]
+    [InlineData("user.create", "User 5 'deputy'; in group 1", true)]
+    [InlineData("user.create", "User 5 'bob': display name; in group 4", false)]
+    [InlineData("user.create", "User 5 'bob'", true)]
+    [InlineData("user.create", "from the LDAP directory at sign-in", true)]
+    [InlineData("user.create", "User 1 'critic': Admin (created by the admin command)", true)]
+    [InlineData("invite.redeem", "User 6 'kid' created with invite 3 (1 of 1 used); in group 4; ip=::1", false)]
+    [InlineData("invite.redeem", "User 6 'kid' created with invite 3 (1 of 1 used); ip=::1", true)]
+    // Secrets by the names the audit writers really use (TautulliAdmin, MediaServerAdmin, PlexAdmin, ConfigUpdate, ...).
+    [InlineData("homepage.tautulli.update", "Tautulli settings: url, apiKey", true)]
+    [InlineData("homepage.jellyfin.update", "Jellyfin settings: apiKey", true)]
+    [InlineData("homepage.plex.update", "Plex settings: token", true)]
+    [InlineData("homepage.update", "Healthchecks settings and API key", true)]
+    [InlineData("homepage.update", "Trakt settings and client secret", true)]
+    [InlineData("homepage.update", "Ombi settings: client_secret, api_key", true)]
+    [InlineData("homepage.update", "Directory: bindPassword", true)]
+    [InlineData("homepage.update", "Pi-hole: piholeToken", true)]
+    [InlineData("homepage.update", "Gate: useCustomCertificate", true)]
+    [InlineData("homepage.update", "Sonarr settings: url", false)]
+    [InlineData("tab.update", "Tab 3 'Keycloak': url", false)]
+    [InlineData("tab.update", "Tab 3 'Monkey Island': url", false)]
     public void Access_sign_in_and_secret_changes_never_fold(string action, string detail, bool alone) =>
         Assert.Equal(alone, ActivityText.StandsAlone(action, detail));
+
+    [Fact]
+    public void A_renamed_thing_counts_once_under_its_newest_name()
+    {
+        var now = new DateTime(2026, 12, 18, 18, 0, 0, DateTimeKind.Utc);
+        AuditEntry[] entries =
+        [
+            new() { Id = 3, Time = now.AddMinutes(-1), Action = "tab.update", Username = "bob", Detail = "Tab 4 'TV': name" },
+            new() { Id = 2, Time = now.AddMinutes(-2), Action = "tab.update", Username = "bob", Detail = "Tab 4 'Sonarr': url" },
+            new() { Id = 1, Time = now.AddMinutes(-3), Action = "tab.update", Username = "bob", Detail = "Tab 9 'Sonarr': url" },
+        ];
+
+        var lines = AdminOverview.ActivityLines(entries, new Dictionary<int, string>(), now);
+
+        // Tab 4 (once Sonarr, now TV) and another tab that happens to be called Sonarr: two tabs.
+        Assert.Equal("bob changed 2 tabs", Assert.Single(lines).Text);
+        Assert.Equal("Sonarr, TV", lines[0].Detail);
+    }
 
     [Fact]
     public void The_same_thing_changed_again_and_again_says_how_often()

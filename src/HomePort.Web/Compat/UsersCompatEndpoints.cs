@@ -72,7 +72,7 @@ internal static class UsersCompatEndpoints
 
             db.Users.Add(user!);
             await db.SaveChangesAsync(cancellationToken);
-            AdminAudit.Add(db, CompatCaller.From(http), time, "user.create", AdminAudit.Describe("User", user!.Id, user.Username));
+            AdminAudit.Add(db, CompatCaller.From(http), time, "user.create", AdminAudit.Describe("User", user!.Id, user.Username) + AdminAudit.InGroup(user.GroupId));
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
