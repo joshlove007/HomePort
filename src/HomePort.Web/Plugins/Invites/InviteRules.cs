@@ -274,8 +274,17 @@ internal static class InviteRules
         }
 
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
-        var invite = await FindUsableAsync(services.GetRequiredService<HomePortDb>(), code, now, http.RequestAborted);
-        return invite is null ? (RedeemResult.InvalidCode, null) : (RedeemResult.Created, invite);
+        var db = services.GetRequiredService<HomePortDb>();
+        var invite = await FindUsableAsync(db, code, now, http.RequestAborted);
+        if (invite is null)
+        {
+            // Never the code: it may be someone's real one, mistyped. The address limit above bounds these entries.
+            Audit(db, now, null, "invite.redeem-rejected", $"unknown, used up or expired code checked; ip={PasswordSignIn.ClientIp(http)}");
+            await db.SaveChangesAsync(http.RequestAborted);
+            return (RedeemResult.InvalidCode, null);
+        }
+
+        return (RedeemResult.Created, invite);
     }
 
     /// <summary>Creates the account an invite is for. <paramref name="checkOrigin"/> is off for the compat route, which has its own check.</summary>
