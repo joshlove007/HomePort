@@ -198,13 +198,49 @@ public sealed class AuditTests
     [Fact]
     public void The_filter_round_trips_through_the_query_string()
     {
-        var filter = AuditFilter.Create(new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 18), "bob & co", "signin.", AuditResult.Failure);
+        var filter = AuditFilter.Create(new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 18), "bob & co", "signin.", AuditResult.Failure,
+            "Europe/London", ["user.", "signin.", "made-up."]);
 
         var query = filter.ToQueryString();
 
-        Assert.Equal("?from=2026-12-01&to=2026-12-18&user=bob%20%26%20co&action=signin.&result=failure", query);
+        Assert.Equal("?from=2026-12-01&to=2026-12-18&tz=Europe%2FLondon&area=signin.&area=user.&user=bob%20%26%20co&action=signin.&result=failure", query);
         Assert.Equal(filter, AuditFilter.FromQuery(new QueryCollection(QueryHelpers.ParseQuery(query))));
-        Assert.Equal(AuditFilter.None, AuditFilter.FromQuery(new QueryCollection(QueryHelpers.ParseQuery("?from=yesterday&result=7&user=%20"))));
+        Assert.Equal(AuditFilter.None, AuditFilter.FromQuery(new QueryCollection(QueryHelpers.ParseQuery("?from=yesterday&result=7&user=%20&area=nope."))));
+    }
+
+    [Fact]
+    public async Task Days_are_counted_in_the_viewers_time_zone_and_areas_add_up()
+    {
+        using var factory = new HomePortFactory();
+        var day = new DateOnly(2026, 12, 18);
+        var midnightUtc = day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        await SeedAsync(factory,
+            new AuditEntry { Time = midnightUtc.AddHours(-1), Action = "signin.ok" },
+            new AuditEntry { Time = midnightUtc.AddHours(1), Action = "user.update" },
+            new AuditEntry { Time = midnightUtc.AddHours(5), Action = "tab.update" },
+            new AuditEntry { Time = midnightUtc.AddHours(7), Action = "bookmark-category.create" });
+
+        // 18 December in Chicago is 06:00 UTC to 06:00 UTC the next day; in UTC it starts at midnight.
+        var chicago = OperatingSystem.IsWindows() ? "Central Standard Time" : "America/Chicago";
+        Assert.Equal(1, await CountAsync(factory, AuditFilter.Create(day, day, null, null, AuditResult.Any, chicago)));
+        Assert.Equal(3, await CountAsync(factory, AuditFilter.Create(day, day, null, null, AuditResult.Any)));
+        Assert.Equal(1, await CountAsync(factory, AuditFilter.Create(day, day, null, null, AuditResult.Any, "UTC-06:00")));
+        Assert.Equal(2, await CountAsync(factory, AuditFilter.Create(null, null, null, null, AuditResult.Any, null, ["signin.", "user."])));
+        Assert.Equal(1, await CountAsync(factory, AuditFilter.Create(null, null, null, null, AuditResult.Any, null, ["bookmark"])));
+        Assert.Equal(1, await CountAsync(factory, AuditFilter.Create(null, null, null, "user", AuditResult.Any, null, ["signin.", "user."])));
+    }
+
+    [Fact]
+    public void A_day_starts_at_its_first_minute_where_the_clocks_change_at_midnight()
+    {
+        // Clocks go forward from 00:00 to 01:00 here; 01:00 at UTC-3 is 04:00 UTC.
+        var springForward = TimeZoneInfo.CreateCustomTimeZone("test-forward", TimeSpan.FromHours(-4), "test", "test", "test",
+            [TimeZoneInfo.AdjustmentRule.CreateAdjustmentRule(DateTime.MinValue.Date, DateTime.MaxValue.Date, TimeSpan.FromHours(1),
+                TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 0, 0, 0), 9, 6),
+                TimeZoneInfo.TransitionTime.CreateFixedDateRule(new DateTime(1, 1, 1, 0, 0, 0), 4, 5))]);
+
+        Assert.Equal(new DateTime(2026, 9, 6, 4, 0, 0, DateTimeKind.Utc), AuditFilter.StartOfDay(new DateOnly(2026, 9, 6), springForward));
+        Assert.Equal(new DateTime(2026, 9, 7, 3, 0, 0, DateTimeKind.Utc), AuditFilter.StartOfDay(new DateOnly(2026, 9, 7), springForward));
     }
 
     [Fact]

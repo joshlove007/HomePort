@@ -418,3 +418,14 @@
     width: auto;
   }
 }
+
+/* Audit filters: the time zone the days are in, and Clear filters. */
+.hp-access-audit-filter-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  margin-top: 8px;
+}
