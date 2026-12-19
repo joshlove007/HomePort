@@ -226,6 +226,54 @@ platform's trusted CAs apply (on Windows the machine's trusted roots, in the con
 directory with a publicly trusted certificate needs no upload. With one uploaded, only it is trusted for the directory
 (unless an `/etc/ldap/ldap.conf` or `LDAPTLS_*` variable you add to the container names more CAs). If the uploaded CA is there but can't be read or prepared (permissions, a disk error, a file edited by hand), LDAPS and StartTLS are refused rather than falling back to the platform's CAs, and the settings page says why.
 
+##### Directory group mapping (`groups`)
+
+HomePort's own, never imported (Organizr doesn't use directory groups for LDAP sign-ins, auth-and-sso.md §2.1), so an
+import keeps whatever is saved. Edited on *Admin > Sign-in & SSO > Directory groups* (`/admin/directory-groups`,
+Admins only), with the same table editor and "Who goes where" list as the single sign-on group mappings.
+
+| Property | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `groups.enabled` | bool | `false` | Apply the mapping at directory sign-ins and in the scheduled directory refresh. |
+| `groups.mappings` | object | `{}` | Directory group to HomePort group id, in order: `{"CN=HomePort Admins,OU=Groups,DC=corp,DC=example": 0, "Family": 5}`. |
+| `groups.nestedGroups` | bool | `false` | Active Directory only: also count groups people are in through other groups. |
+| `groups.defaultGroupId` | int or null | `null` | The group for directory accounts no mapping matches; `null` keeps their group (new accounts get the group marked default). |
+| `groups.denyWhenNoMatch` | bool | `false` | Refuse a directory sign-in when no mapping matches (wins over `defaultGroupId`). |
+
+- **Which groups.** At sign-in HomePort reads the person's `memberOf` and searches the base DN for groups that list
+  them as a member (Active Directory `(&(objectClass=group)(member=<dn>))`; OpenLDAP and FreeIPA `member` or
+  `uniqueMember`), at most 1000. With nested groups on, Active Directory's search uses the in-chain matching rule
+  (`member:1.2.840.113556.1.4.1941:=<dn>`, LDAP_MATCHING_RULE_IN_CHAIN), which also finds the groups those groups are in.
+  The sign-in reads them as the person signing in; the refresh and "Test as user" with the lookup account. A base DN is
+  needed.
+- **Matching.** A key with `=` is a DN and matches a group's DN (case and spaces around separators don't count). Any
+  other key is a name and matches the group's common name or its `sAMAccountName`, without case, after a `DOMAIN\`
+  prefix. When several mappings match, the most privileged HomePort group (smallest id) wins; on a tie the earlier one.
+- **Who changes.** Only directory accounts: those the directory created and those an import made directory accounts
+  (`AuthSource` = `ldap` with the primary directory link). A local account that signs in through the directory with the
+  same name never changes group and is never refused. A new directory account starts in its mapped group (an Admin
+  mapping makes it an Admin right away, without a local password copy, as for every directory Admin).
+- **When.** Every directory sign-in (the `external` mode and the directory half of `both`) and the scheduled directory
+  refresh on *Profile pictures* (or *Refresh linked accounts now*). The refresh never refuses anyone.
+- **Guard rails.** When the directory can't be reached (in `both` mode people then sign in with the local copy of their
+  password), a search fails, or someone is in more than 1000 groups, nobody's group changes. The last active Admin is
+  never demoted (audited as `ldap.lastAdminKept`); make another account Admin or map their group to Admin. Saving a
+  mapping that newly makes people Admins (a group, or "everyone else", mapped to Admin) asks for a confirmation first.
+  "Refuse sign-in" is final for that attempt: `both` doesn't fall back to the local password. A new account whose groups
+  can't be read is refused too while it's on. While the directory is down, `both` still lets directory accounts in with
+  their last directory password, as it always does.
+- **Audit and alerts.** A change is a `user.update` entry with the wording every group change uses,
+  `User 5 'bob': group 4 to 0, by the directory group mapping` (no acting user: HomePort made it), and a new directory
+  account's `user.create` ends in its group (`User 7 'carol': from the LDAP directory at sign-in; in group 0`), so the
+  security alerts raise "is now an Admin" for both. A refused sign-in is `signin.directory-denied`; a saved mapping
+  `ldap.groups`; each "Test as user" lookup `ldap.groups-preview`.
+- **Test as user.** Type a user name and HomePort looks the person up with the lookup account (no password), lists their
+  directory groups (the first 50 by name) with the mapping each one matches, and says which HomePort group they'd get,
+  why, and what happens to their HomePort account. It uses the mapping on the page, saved or not. The same is
+  `POST /api/directory-groups/preview` with `{"username": "bob"}` (and optionally `"groups": {...}` to try a mapping),
+  Admins only, from HomePort's own pages or a script (cross-site requests are refused), at most 10 lookups per admin in
+  5 minutes.
+
 #### `oidc`
 
 | Property | Type | From | Organizr default |

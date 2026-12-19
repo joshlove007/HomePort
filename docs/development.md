@@ -209,6 +209,24 @@ attributes* (`Components/Admin/UserAttributesPage.razor`).
   invariant lower case), in code rather than in SQLite, whose NOCASE only folds ASCII. An account single sign-on creates only gets an email the provider vouches for
   (`OidcIdentity.TrustedEmail`) and no other account has; otherwise it starts without one.
 
+### Directory groups
+
+Directory accounts can get their HomePort group from their directory groups (`Auth/DirectoryGroups/`, the `groups`
+property of the `ldap` section, page `Components/Admin/DirectoryGroupsPage.razor`; reference in
+[import.md](import.md#directory-group-mapping-groups)). It's built like the single sign-on group mappings and reuses
+their editor (`GroupMappingEditor`, with its own labels and "everyone else" text).
+
+- `LdapGateway` reads the groups when the lookup asks (`LdapLookup.Groups`): `memberOf` plus one search for groups
+  listing the person (Active Directory's in-chain rule when nested groups are on), at most 1000; `LdapPerson.Groups` is
+  null when the search failed. Tests set `LdapPerson.Groups` on `FakeLdapGateway.People` (null: unreadable) and
+  `FakeLdapGateway.NestedGroups` for groups only the in-chain rule finds.
+- `DirectoryGroupMapper.Decide` is pure (match, most privileged wins, earlier on a tie; an incomplete list is
+  `Unreadable`). `DirectoryGroupSync.ApplyAsync` changes an account in one serialized write: only directory accounts
+  (`Manages`), never the last active Admin, audited as `user.update` with `group 4 to 0, by the directory group mapping`
+  and no acting user, which `AuditAlerts` reads like any other group change. Password sign-in applies it after the
+  account checks (and refuses before them when the mapping says so); `DirectoryAttributeRefresh` applies it too.
+- "Test as user" is `DirectoryGroupPreview.RunAsync`, shared by the page and `POST /api/directory-groups/preview`.
+
 ### Sign-in hooks
 
 Sign-in methods and the things that happen around a sign-in (OIDC buttons, SSO cookies for Jellyfin/Seerr/Plex,
