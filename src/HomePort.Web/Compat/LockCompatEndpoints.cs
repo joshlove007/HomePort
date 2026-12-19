@@ -46,7 +46,7 @@ internal static class LockCompatEndpoints
     }
 
     private static async Task<IResult> UnlockAsync(
-        HttpContext http, HomePortDb db, PasswordSignIn signIn, SignInThrottle throttle, SettingsStore settings, TimeProvider time, CancellationToken cancellationToken)
+        HttpContext http, HomePortDb db, PasswordSignIn signIn, SignInHooks hooks, SignInThrottle throttle, SettingsStore settings, TimeProvider time, CancellationToken cancellationToken)
     {
         if (ScreenLock.LockedSessionId(http) is not { } sessionId)
         {
@@ -97,9 +97,11 @@ internal static class LockCompatEndpoints
         AdminAudit.Add(db, new CurrentUser(user.Id, user.Username, user.GroupId, sessionId), time, UnlockAction, $"ip={PasswordSignIn.ClientIp(http)}");
         await db.SaveChangesAsync(cancellationToken);
 
-        // Forward auth deletes the compat cookie of a locked session like any stale one: issue it again for this session.
+        // While locked the browser counted as signed out, so the compat cookie and the app SSO cookies (Jellyfin, Seerr,
+        // Plex) were cleared as stale. The signed-in hooks set them again, as after a fresh password sign-in.
         http.User = Sessions.CreatePrincipal(user.Id, user.Username, user.GroupId, sessionId);
-        await CompatSession.ReissueAsync(http, user.Id, cancellationToken);
+        await hooks.RunSignedInAsync(
+            new SignInEvent(http, check.User!, check.Method ?? PasswordSignIn.LocalMethod, body["password"], new Dictionary<string, string>()), cancellationToken);
         return OrganizrResponse.Success(message: "User unlocked");
     }
 }

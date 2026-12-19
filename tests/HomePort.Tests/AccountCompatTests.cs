@@ -270,6 +270,43 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         Assert.False(await Factory.QueryAsync(db => db.Sessions.AnyAsync(s => s.UserId == user.Id && !s.Revoked, Ct)));
     }
 
+    [Fact]
+    public async Task Unlocking_sets_the_app_sso_cookies_again_that_the_lock_cleared()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("sso-unlock"));
+        await SetSecretAsync(HomePort.Web.Sso.Plex.PlexSsoSettings.TokenSecretName(user.Id), PlexToken);
+        await SaveSectionAsync(HomePort.Web.Sso.Plex.PlexSsoSettings.Section, new HomePort.Web.Sso.Plex.PlexSsoSettings { Enabled = true });
+        try
+        {
+            using var client = Factory.AnonymousClient();
+            var ip = SigninFixture.NewIp();
+            using (var login = await SigninFixture.CompatLoginAsync(client, ip, ("username", user.Username), ("password", Password)))
+            {
+                Assert.Equal(PlexToken, SigninFixture.FindCookie(login, "mpt")?.Value);
+            }
+
+            (await SendAsync(client, HttpMethod.Post, "/api/v2/users/lock", ip: ip)).AssertSuccess("User locked");
+
+            // Locked counts as signed out, so the Plex token cookie goes as a stale one.
+            using (var stale = await client.GetAsync(new Uri("/api/v2/token/me", UriKind.Relative), Ct))
+            {
+                Assert.Contains(SigninFixture.SetCookies(stale), c => c.StartsWith("mpt=;", StringComparison.Ordinal));
+            }
+
+            using var unlock = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/users/unlock", UriKind.Relative)) { Content = JsonContent.Create(new { password = Password }) };
+            unlock.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+            using var unlocked = await client.SendAsync(unlock, Ct);
+
+            Assert.Equal(HttpStatusCode.OK, unlocked.StatusCode);
+            Assert.Equal(PlexToken, SigninFixture.FindCookie(unlocked, "mpt")?.Value);
+            Assert.NotNull(SigninFixture.FindCookie(unlocked, CompatKeys.CookiePrefix));
+        }
+        finally
+        {
+            await SaveSectionAsync(HomePort.Web.Sso.Plex.PlexSsoSettings.Section, new HomePort.Web.Sso.Plex.PlexSsoSettings());
+        }
+    }
+
     // ---- Registration ----
 
     [Fact]
@@ -426,10 +463,13 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         }
     }
 
-    private async Task SaveSettingsAsync(SelfServiceSettings settings)
+    private async Task SaveSettingsAsync(SelfServiceSettings settings) => await SaveSectionAsync(SelfServiceSettings.Section, settings);
+
+    private async Task SaveSectionAsync<T>(string section, T settings)
+        where T : class
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(SelfServiceSettings.Section, settings, Ct);
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(section, settings, Ct);
     }
 
     private static Task<CompatResult> RegisterAsync(HttpClient client, Dictionary<string, string> fields, string? ip = null)

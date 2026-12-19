@@ -816,7 +816,8 @@ publish):
   sets `Session.ScreenLocked` on the caller's session (`Auth/ScreenLock.cs`); `FindActiveAsync` then doesn't find it,
   so pages, compat routes, forward auth and open admin pages treat the browser as signed out, but the cookies stay.
   `POST /users/unlock` takes the account's password through `PasswordSignIn.CheckPasswordAsync` (same backends,
-  lockout and audit) and issues the compat cookie again. Signing in again replaces the locked session; signing out ends
+  lockout and audit) and runs the signed-in hooks again with it, so the compat cookie and the app SSO cookies the lock
+  cleared as stale come back. Signing in again replaces the locked session; signing out ends
   it. **Registration** goes through
   `Registration.RegisterAsync`. **Plex**: `GET /plex/servers` (Admin only) lists plex.tv's servers for the admin's
   linked Plex token, else the Plex settings' token, without tokens or addresses; `POST /plex/register` and
