@@ -15,6 +15,19 @@ public enum GateMode
     Paths,
 }
 
+/// <summary>Whether the gate changes an app's answers so HomePort can show it in an iframe tab (stored as the number).</summary>
+public enum GateFraming
+{
+    /// <summary>The app's own <c>X-Frame-Options</c> and <c>frame-ancestors</c> apply unchanged.</summary>
+    AppDecides = 0,
+
+    /// <summary>An app that limits framing may also be framed by HomePort's origin.</summary>
+    AllowHomePort = 1,
+
+    /// <summary>Only HomePort's origin (and the app itself, when it allowed that) may frame the app, even if it said nothing.</summary>
+    OnlyHomePort = 2,
+}
+
 /// <summary>
 /// A host the built-in gate proxies to a backend app (Gate/Proxy). Edited on Admin > Gate; only used while the
 /// <c>gate.proxyEnabled</c> setting is on.
@@ -62,6 +75,15 @@ public sealed class GatedApp
 
     /// <summary>Uses a cookie of the app's own host, set through a redirect handshake, instead of the shared portal session.</summary>
     public bool HostOnlyCookie { get; set; }
+
+    /// <summary>"Showing inside HomePort": rewrites the app's <c>frame-ancestors</c> for HomePort's origin (docs/gate.md).</summary>
+    public GateFraming Framing { get; set; }
+
+    /// <summary>More origins allowed to frame the app when <see cref="Framing"/> isn't <see cref="GateFraming.AppDecides"/>, such as <c>https://dash.example.com</c>.</summary>
+    public List<string> ExtraFrameAncestors { get; set; } = [];
+
+    /// <summary>On https requests, turns the app's <c>Location: http://&lt;its host&gt;/...</c> redirects into https (mixed content inside an https frame).</summary>
+    public bool FixHttpRedirects { get; set; }
 
     public bool Enabled { get; set; } = true;
 

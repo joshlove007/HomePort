@@ -1,0 +1,325 @@
+using HomePort.Data;
+using HomePort.Web.Hosting;
+using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
+
+namespace HomePort.Web.Gate.Proxy;
+
+/// <summary>What <see cref="GateFramingRewrite.Apply"/> did to a response.</summary>
+internal enum FramingOutcome
+{
+    Unchanged,
+    Rewritten,
+
+    /// <summary>A <c>Content-Security-Policy</c> it couldn't read: left as it was, so the app stays unframable.</summary>
+    Unreadable,
+}
+
+/// <summary>
+/// "Showing inside HomePort" (docs/gate.md): rewrites a gated app's framing headers so HomePort's origin may show it in an
+/// iframe tab. Only <c>frame-ancestors</c> changes; the app's other directives, nonces and <c>X-Frame-Options</c> stay
+/// (browsers ignore <c>X-Frame-Options</c> once an enforced <c>frame-ancestors</c> is present, older ones fail closed).
+/// The result depends on the response and the app's settings only, never on request headers, so caches can't mix variants.
+/// </summary>
+internal static class GateFramingRewrite
+{
+    public const string ReportOnlyHeader = "Content-Security-Policy-Report-Only";
+    private const string Ancestors = "frame-ancestors";
+    private const string Self = "'self'";
+    private static readonly char[] Spaces = [' ', '\t'];
+
+    /// <summary>
+    /// Rewrites <paramref name="headers"/> for <paramref name="framing"/>: <c>frame-ancestors</c> becomes
+    /// <c>['self'] P E... S...</c> in the first enforced policy (P <paramref name="portalOrigin"/>, E
+    /// <paramref name="extraOrigins"/>, S the sources every enforced <c>frame-ancestors</c> already listed), and is
+    /// removed from the other policies and from <c>Content-Security-Policy-Report-Only</c>.
+    /// </summary>
+    public static FramingOutcome Apply(IHeaderDictionary headers, GateFraming framing, string portalOrigin, IReadOnlyList<string> extraOrigins)
+    {
+        if (framing == GateFraming.AppDecides)
+        {
+            return FramingOutcome.Unchanged;
+        }
+
+        if (Parse(headers.ContentSecurityPolicy) is not { } fields)
+        {
+            return FramingOutcome.Unreadable;
+        }
+
+        var frameOptions = FrameOptions(headers);
+        var lists = fields.SelectMany(policies => policies).Select(FirstAncestors).OfType<string[]>().ToList();
+        var restricts = frameOptions.Count > 0 || lists.Any(sources => !sources.Contains("*"));
+        if (!restricts && framing == GateFraming.AllowHomePort)
+        {
+            return FramingOutcome.Unchanged;
+        }
+
+        // Several or unknown X-Frame-Options values (ALLOW-FROM too) count as DENY; '*' also allows the app's own origin.
+        var selfAllowed = (frameOptions.Count == 0 || frameOptions is [var only] && only.Equals("SAMEORIGIN", StringComparison.OrdinalIgnoreCase)) &&
+                          lists.All(sources => sources.Any(source => source == "*" || source.Equals(Self, StringComparison.OrdinalIgnoreCase)));
+        // Sources the app allowed in every enforced policy (a policy that leaves one out already refused it).
+        var listed = lists.Count == 0
+            ? []
+            : lists.Select(ExplicitSources).Aggregate((kept, next) => [.. kept.Intersect(next, StringComparer.OrdinalIgnoreCase)]);
+        string[] sources = [.. selfAllowed ? [Self] : Array.Empty<string>(), portalOrigin, .. extraOrigins, .. listed];
+        var directive = new Directive(Ancestors, $"{Ancestors} {string.Join(' ', sources.Distinct(StringComparer.OrdinalIgnoreCase))}", []);
+
+        foreach (var policy in fields.SelectMany(policies => policies))
+        {
+            policy.RemoveAll(IsAncestors);
+        }
+
+        if (fields.Count == 0)
+        {
+            headers.ContentSecurityPolicy = directive.Text;
+        }
+        else
+        {
+            fields[0][0].Add(directive);
+            headers.ContentSecurityPolicy = Serialize(fields);
+        }
+
+        if (headers.TryGetValue(ReportOnlyHeader, out var reportOnly) && Parse(reportOnly) is { } reports &&
+            reports.SelectMany(policies => policies).Sum(policy => policy.RemoveAll(IsAncestors)) > 0)
+        {
+            var kept = Serialize(reports);
+            if (kept.Count == 0)
+            {
+                headers.Remove(ReportOnlyHeader);
+            }
+            else
+            {
+                headers[ReportOnlyHeader] = kept;
+            }
+        }
+
+        return FramingOutcome.Rewritten;
+    }
+
+    /// <summary>
+    /// Turns <c>Location: http://&lt;host&gt;[:80]/...</c> into <c>https://&lt;host&gt;/...</c>; any other location is left
+    /// alone. Only call it for https requests: an http redirect inside an https frame is blocked as mixed content.
+    /// </summary>
+    public static bool FixHttpRedirect(IHeaderDictionary headers, string host)
+    {
+        if (headers.Location is not [{ } location] || !location.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var rest = location["http://".Length..];
+        var end = rest.IndexOfAny(['/', '?', '#']);
+        var authority = end < 0 ? rest : rest[..end];
+        if (!authority.Equals(host, StringComparison.OrdinalIgnoreCase) && !authority.Equals(host + ":80", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        headers.Location = "https://" + host + (end < 0 ? "/" : rest[end..]);
+        return true;
+    }
+
+    /// <summary>
+    /// Whether these (final) headers let <paramref name="origin"/> frame the page: true, false, or null when the policy
+    /// can't be read. Used for the portal's "refuses framing" hint, so a doubtful source counts as not matching.
+    /// </summary>
+    public static bool? Allows(IHeaderDictionary headers, string origin)
+    {
+        if (Parse(headers.ContentSecurityPolicy) is not { } fields || !Uri.TryCreate(origin, UriKind.Absolute, out var target))
+        {
+            return null;
+        }
+
+        var lists = fields.SelectMany(policies => policies).Select(FirstAncestors).OfType<string[]>().ToList();
+        if (lists.Count > 0)
+        {
+            return lists.All(sources => sources.Any(source => Matches(source, target)));
+        }
+
+        // The gated host is never HomePort's own, so SAMEORIGIN refuses HomePort too.
+        return !FrameOptions(headers).Any(value =>
+            value.Equals("DENY", StringComparison.OrdinalIgnoreCase) || value.Equals("SAMEORIGIN", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// An extra origin an admin typed, as <see cref="SecurityHeaders.NormalizeOrigin"/> accepts it (a bare http(s) origin,
+    /// no path or user info), or null.
+    /// </summary>
+    public static string? NormalizeOrigin(string? value)
+    {
+        try
+        {
+            var origin = SecurityHeaders.NormalizeOrigin(value ?? string.Empty);
+            // Uri accepts a few host characters a CSP source can't hold; nothing else may end up in the header.
+            return origin.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or ':' or '/' or '[' or ']') ? origin : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// One line for the admin page about what the app sends, such as <c>Sends X-Frame-Options: SAMEORIGIN</c>.
+    /// </summary>
+    public static string Describe(GateFramingHeaders seen)
+    {
+        if (Parse(new StringValues(seen.Policies)) is not { } fields)
+        {
+            return "Sends a Content-Security-Policy HomePort can't read, so the gate leaves it as it is (the app can't be shown inside HomePort).";
+        }
+
+        var parts = new List<string>();
+        if (seen.FrameOptions.Length > 0)
+        {
+            parts.Add($"X-Frame-Options: {string.Join(", ", seen.FrameOptions)}");
+        }
+
+        parts.AddRange(fields.SelectMany(policies => policies).Select(FirstAncestors).OfType<string[]>()
+            .Select(sources => $"Content-Security-Policy {Ancestors} {(sources.Length == 0 ? "'none'" : string.Join(' ', sources))}"));
+        return parts.Count == 0 ? "Sends no framing headers: any site may show it." : $"Sends {string.Join(" and ", parts)}";
+    }
+
+    /// <summary>The <c>frame-ancestors</c> the gate would send for <paramref name="seen"/> with these settings, or null when it would change nothing.</summary>
+    public static string? Preview(GateFramingHeaders seen, GateFraming framing, string portalOrigin, IReadOnlyList<string> extraOrigins)
+    {
+        IHeaderDictionary headers = new HeaderDictionary();
+        if (seen.FrameOptions.Length > 0)
+        {
+            headers.XFrameOptions = seen.FrameOptions;
+        }
+
+        if (seen.Policies.Length > 0)
+        {
+            headers.ContentSecurityPolicy = seen.Policies;
+        }
+
+        return Apply(headers, framing, portalOrigin, extraOrigins) == FramingOutcome.Rewritten && Parse(headers.ContentSecurityPolicy) is { } fields
+            ? fields.SelectMany(policies => policies).SelectMany(policy => policy).First(IsAncestors).Text
+            : null;
+    }
+
+    private sealed record Directive(string Name, string Text, string[] Sources);
+
+    /// <summary>
+    /// Header fields, each a list of policies (split on <c>,</c>), each a list of directives (split on <c>;</c>). Null
+    /// when a directive name isn't <c>[A-Za-z0-9-]+</c> or a field holds control characters.
+    /// </summary>
+    private static List<List<List<Directive>>>? Parse(StringValues values)
+    {
+        var fields = new List<List<List<Directive>>>();
+        foreach (var value in values)
+        {
+            var field = value ?? string.Empty;
+            if (field.Any(c => (c < ' ' && c != '\t') || c == '\x7f'))
+            {
+                return null;
+            }
+
+            var policies = new List<List<Directive>>();
+            foreach (var policy in field.Split(','))
+            {
+                var directives = new List<Directive>();
+                foreach (var part in policy.Split(';'))
+                {
+                    var tokens = part.Split(Spaces, StringSplitOptions.RemoveEmptyEntries);
+                    if (tokens.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    if (!tokens[0].All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+                    {
+                        return null;
+                    }
+
+                    directives.Add(new Directive(tokens[0], part.Trim(Spaces), tokens[1..]));
+                }
+
+                policies.Add(directives);
+            }
+
+            fields.Add(policies);
+        }
+
+        return fields;
+    }
+
+    private static StringValues Serialize(List<List<List<Directive>>> fields) =>
+        new([.. fields
+            .Select(policies => string.Join(", ", policies.Where(policy => policy.Count > 0).Select(policy => string.Join("; ", policy.Select(d => d.Text)))))
+            .Where(field => field.Length > 0)]);
+
+    private static bool IsAncestors(Directive directive) => directive.Name.Equals(Ancestors, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A policy's <c>frame-ancestors</c> sources (only the first such directive counts), or null without one.</summary>
+    private static string[]? FirstAncestors(List<Directive> policy) => policy.FirstOrDefault(IsAncestors)?.Sources;
+
+    private static List<string> FrameOptions(IHeaderDictionary headers) =>
+        [.. headers.XFrameOptions.SelectMany(value => (value ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))];
+
+    /// <summary>Host sources: not <c>'none'</c>, <c>'self'</c> or another keyword, not <c>*</c>, not scheme-only like <c>https:</c>.</summary>
+    private static IEnumerable<string> ExplicitSources(string[] sources) =>
+        sources.Where(source => source != "*" && !source.StartsWith('\'') && !IsSchemeOnly(source));
+
+    private static bool IsSchemeOnly(string source) =>
+        source.Length > 1 && source[^1] == ':' && char.IsAsciiLetter(source[0]) &&
+        source[..^1].All(c => char.IsAsciiLetterOrDigit(c) || c is '+' or '-' or '.');
+
+    /// <summary>CSP source matching, enough for a hint: <c>*</c>, scheme-only, and host sources with <c>*.</c> and ports.</summary>
+    private static bool Matches(string source, Uri target)
+    {
+        if (source == "*")
+        {
+            return true;
+        }
+
+        if (IsSchemeOnly(source))
+        {
+            return SchemeMatches(source[..^1], target.Scheme);
+        }
+
+        if (source.StartsWith('\''))
+        {
+            return false;
+        }
+
+        var rest = source;
+        string? scheme = null;
+        if (rest.IndexOf("://", StringComparison.Ordinal) is var separator and > 0)
+        {
+            scheme = rest[..separator];
+            rest = rest[(separator + 3)..];
+        }
+
+        if (rest.IndexOf('/') is var slash and >= 0)
+        {
+            rest = rest[..slash];
+        }
+
+        var host = rest;
+        string? port = null;
+        if (rest.LastIndexOf(':') is var colon and >= 0 && !rest.EndsWith(']'))
+        {
+            host = rest[..colon];
+            port = rest[(colon + 1)..];
+        }
+
+        var hostMatches = host.StartsWith("*.", StringComparison.Ordinal)
+            ? target.IdnHost.EndsWith(host[1..], StringComparison.OrdinalIgnoreCase)
+            : target.IdnHost.Equals(host, StringComparison.OrdinalIgnoreCase);
+        var portMatches = port switch
+        {
+            null => target.IsDefaultPort,
+            "*" => true,
+            _ => int.TryParse(port, out var number) && number == target.Port,
+        };
+        return (scheme is null || SchemeMatches(scheme, target.Scheme)) && hostMatches && portMatches;
+    }
+
+    private static bool SchemeMatches(string scheme, string target) =>
+        scheme.Equals(target, StringComparison.OrdinalIgnoreCase) || (scheme.Equals("http", StringComparison.OrdinalIgnoreCase) && target == "https");
+}
+
+/// <summary>The framing headers the health check saw on an app's start page.</summary>
+internal sealed record GateFramingHeaders(string[] FrameOptions, string[] Policies);
