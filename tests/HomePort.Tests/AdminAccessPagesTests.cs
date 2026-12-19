@@ -82,6 +82,9 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     [InlineData("homepage.update", "Homepage widget 'calendar': enabled True, group 998", "Homepage widget 'calendar': turned on, visible to anyone signed in")]
     [InlineData("homepage.update", "Homepage widget 'x': enabled False, group 42", "Homepage widget 'x': turned off, visible to a group that no longer exists")]
     [InlineData("user.update", "User 5 'bob': email, group", "User 'bob': email, group")]
+    [InlineData("user.update", "User 5 'bob': email, group 4 to 0", "User 'bob': email, group: User → Admin")]
+    [InlineData("user.update", "User 5 'bob': group_id", "User 'bob': group")]
+    [InlineData("tab.update", "Tab 5 'Plex': group_id, group_id_max", "Tab 'Plex': who sees it")]
     [InlineData("bookmark-category.delete", "Bookmark category 12 'Media'", "Bookmark category 'Media'")]
     [InlineData("signin.ok", "method=local ip=192.0.2.7", "Password · from 192.0.2.7")]
     [InlineData("signin.ok", "method=local ip=::1", "Password · this computer")]
@@ -104,11 +107,24 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
 
     [Theory]
     [InlineData("tab.update", "bob", "bob")]
-    [InlineData("signin.failed", null, "No user")]
+    [InlineData("signin.failed", null, "Unknown account")]
     [InlineData("user.update", "", "No user")]
     [InlineData("audit.prune", null, "HomePort")]
     public void Entries_name_who_did_them(string action, string? username, string who) =>
         Assert.Equal(who, AuditText.Who(action, username));
+
+    [Fact]
+    public void Widget_types_read_as_their_titles()
+    {
+        var titles = new Dictionary<string, string> { ["customhtml01"] = "Custom HTML 1" };
+        var groups = new Dictionary<int, string> { [GroupLevels.User] = "User" };
+
+        Assert.Equal("Custom HTML 1: turned on, visible to User and up",
+            AuditText.Detail("homepage.update", "Homepage widget 'customhtml01': enabled True, group 4", groups, titles));
+        Assert.Equal("Homepage widget 'gone': refresh", AuditText.Detail("homepage.update", "Homepage widget 'gone': refresh", groups, titles));
+        // Only the widget's type, never a name someone typed, is looked up.
+        Assert.Equal("Tab 'customhtml01'", AuditText.Detail("tab.create", "Tab 3 'customhtml01'", groups, titles));
+    }
 
     [Fact]
     public void Areas_have_labels_without_trailing_dots()

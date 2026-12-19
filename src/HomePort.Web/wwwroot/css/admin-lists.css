@@ -327,6 +327,23 @@
   --hp-list-grid: 20px 32px minmax(0, 1fr) 8.5rem 11rem 52px 40px;
 }
 
+/* "This window" with the flask: the experimental HomePort-button mode, easy to spot in the Opens column. */
+.hp-tab-opens-lab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 4px;
+}
+
+.hp-tab-opens-lab .mud-icon-root {
+  color: var(--hp-info);
+}
+
+.hp-tab-opens-lab:focus-visible {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
+}
+
 .hp-category-list {
   --hp-list-grid: 20px 32px minmax(0, 1fr) 7rem 40px;
 }

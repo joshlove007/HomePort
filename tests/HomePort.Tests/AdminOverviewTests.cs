@@ -60,7 +60,7 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.Contains("Bring in Organizr, or keep a backup", html, StringComparison.Ordinal);
         Assert.Contains("href=\"/admin/import\"", html, StringComparison.Ordinal);
         Assert.Contains("bob added a tab", html, StringComparison.Ordinal);
-        Assert.Contains("Someone failed to sign in", html, StringComparison.Ordinal);
+        Assert.Contains("Failed sign-in (unknown account)", html, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -85,16 +85,17 @@ public sealed class AdminOverviewTests : IDisposable
     public async Task Activity_shows_the_latest_ten_in_words_with_secrets_masked()
     {
         var admin = await _factory.AddUserAsync("overview-activity", GroupLevels.Admin);
-        var start = DateTime.UtcNow.AddHours(-2);
+        var start = DateTime.UtcNow.AddHours(-4);
         await _factory.UpdateAsync(db =>
         {
             db.AuditLog.Add(new AuditEntry { Time = start, Action = "tab.delete", Username = "oldest", Detail = "Tab 9" });
             for (var i = 1; i <= 9; i++)
             {
-                db.AuditLog.Add(new AuditEntry { Time = start.AddMinutes(i), Action = "category.reorder", Username = i == 9 ? "token=abc123secretvalue" : "carol" });
+                // Further apart than a run of changes, so each is a line of its own.
+                db.AuditLog.Add(new AuditEntry { Time = start.AddMinutes(i * 15), Action = "category.reorder", Username = i == 9 ? "token=abc123secretvalue" : "carol" });
             }
 
-            db.AuditLog.Add(new AuditEntry { Time = start.AddMinutes(30), Action = "config.update", Username = "dave", Detail = "ldap password=hunter2hunter2" });
+            db.AuditLog.Add(new AuditEntry { Time = start.AddMinutes(170), Action = "config.update", Username = "dave", Detail = "ldap password=hunter2hunter2" });
             return db.SaveChangesAsync(Ct);
         });
         using var client = await _factory.SignedInClientAsync(admin);
@@ -114,7 +115,7 @@ public sealed class AdminOverviewTests : IDisposable
     [InlineData("tab.reorder", "bob", "bob reordered the tabs")]
     [InlineData("homepage.plex.update", "bob", "bob changed the homepage plex settings")]
     [InlineData("bookmarks.settings", "bob", "bob changed the bookmarks settings")]
-    [InlineData("signin.failed", null, "Someone failed to sign in")]
+    [InlineData("signin.failed", null, "Failed sign-in (unknown account)")]
     [InlineData("audit.prune", null, "HomePort cleared old audit entries")]
     [InlineData("something.new", "bob", "bob did something.new")]
     public void Audit_actions_read_as_sentences(string action, string? user, string expected) =>
@@ -140,7 +141,7 @@ public sealed class AdminOverviewTests : IDisposable
 
         var lines = AdminOverview.ActivityLines(entries, new Dictionary<int, string>(), now);
 
-        Assert.Equal(["bob signed in 9 times today", "bob added a tab", "Someone failed to sign in", "bob signed in"], lines.Select(line => line.Text));
+        Assert.Equal(["bob signed in 9 times today", "bob added a tab", "Failed sign-in (unknown account)", "bob signed in"], lines.Select(line => line.Text));
         Assert.Equal("Password · this computer", lines[0].Detail);
         Assert.Equal(now.AddMinutes(-1), lines[0].Time);
         Assert.True(lines[2].Failed);
@@ -163,6 +164,142 @@ public sealed class AdminOverviewTests : IDisposable
 
         Assert.Equal(["bob signed in with single sign-on 2 times today", "bob signed in", "bob signed in"], lines.Select(line => line.Text));
         Assert.Equal(["Microsoft", "Password · this computer", "Directory password · this computer"], lines.Select(line => line.Detail));
+    }
+
+    [Fact]
+    public void A_run_of_changes_of_one_kind_is_one_line_naming_what_it_touched()
+    {
+        var now = new DateTime(2026, 12, 18, 18, 0, 0, DateTimeKind.Utc);
+        string[] widgets = ["weather", "calendar", "customhtml01", "plex", "sonarr", "radarr", "pihole", "qbittorrent"];
+        var entries = new List<AuditEntry>
+        {
+            new() { Id = 99, Time = now.AddMinutes(-1), Action = "user.update", Username = "critic", Detail = "User 7 'mallory': group 4 to 3" },
+        };
+        entries.AddRange(widgets.Select((type, i) => new AuditEntry
+        {
+            Id = 90 - i, Time = now.AddMinutes(-2 - i), Action = i == 3 ? "homepage.plex.update" : "homepage.update", Username = "critic",
+            Detail = i == 3 ? "Plex settings" : $"Homepage widget '{type}': enabled True, group 4",
+        }));
+        // Three failed sign-ins for no account, nine minutes apart at most, and one more half an hour before them.
+        entries.AddRange([
+            new() { Id = 50, Time = now.AddMinutes(-12), Action = "signin.failed", Detail = "ip=::1" },
+            new() { Id = 49, Time = now.AddMinutes(-20), Action = "signin.failed", Detail = "ip=::1" },
+            new() { Id = 48, Time = now.AddMinutes(-29), Action = "signin.failed", Detail = "ip=::1" },
+            new() { Id = 47, Time = now.AddMinutes(-60), Action = "signin.failed", Detail = "ip=192.0.2.7" },
+            new() { Id = 46, Time = now.AddMinutes(-61), Action = "signin.failed", Username = "critic", Detail = "ip=::1" },
+        ]);
+        var titles = new Dictionary<string, string>
+        {
+            ["weather"] = "Weather & Air", ["calendar"] = "Calendar", ["customhtml01"] = "Custom HTML 1", ["sonarr"] = "Sonarr",
+            ["radarr"] = "Radarr", ["pihole"] = "Pi-hole", ["qbittorrent"] = "qBittorrent",
+        };
+        var groups = new Dictionary<int, string> { [3] = "Power User", [4] = "User" };
+
+        var lines = AdminOverview.ActivityLines(entries, groups, now, titles);
+
+        Assert.Equal(
+            ["critic changed a user", "critic changed 8 homepage widgets", "3 failed sign-ins (unknown account)", "Failed sign-in (unknown account)", "critic failed to sign in"],
+            lines.Select(line => line.Text));
+        Assert.Equal("User 'mallory': group: User → Power User", lines[0].Detail);
+        Assert.Equal("Calendar, Custom HTML 1, Pi-hole +5", lines[1].Detail);
+        Assert.Equal("this computer", lines[2].Detail);
+        Assert.Equal(now.AddMinutes(-12), lines[2].Time);
+        Assert.Equal([false, false, true, true, true], lines.Select(line => line.Failed));
+    }
+
+    [Fact]
+    public void A_promotion_keeps_its_own_line_next_to_ordinary_changes()
+    {
+        var now = new DateTime(2026, 12, 18, 18, 0, 0, DateTimeKind.Utc);
+        AuditEntry[] entries =
+        [
+            new() { Id = 3, Time = now.AddMinutes(-1), Action = "user.update", Username = "critic", Detail = "User 3 'mallory': email" },
+            new() { Id = 2, Time = now.AddMinutes(-2), Action = "user.update", Username = "critic", Detail = "User 2 'alice': group 4 to 0" },
+            new() { Id = 1, Time = now.AddMinutes(-3), Action = "user.update", Username = "critic", Detail = "User 4 'bob': email" },
+        ];
+        var groups = new Dictionary<int, string> { [0] = "Admin", [4] = "User" };
+
+        var lines = AdminOverview.ActivityLines(entries, groups, now);
+
+        Assert.Equal(["critic changed 2 users", "critic changed a user"], lines.Select(line => line.Text));
+        Assert.Equal(["bob, mallory", "User 'alice': group: User → Admin"], lines.Select(line => line.Detail));
+    }
+
+    [Theory]
+    [InlineData("user.update", "User 2 'alice': group 4 to 0", true)]
+    [InlineData("user.update", "User 2 'alice': locked", true)]
+    [InlineData("user.update", "User 2 'alice': email, password", true)]
+    [InlineData("user.2fa.off", "User 2 'alice'", true)]
+    [InlineData("group.update", "Group 5 'Family'", true)]
+    [InlineData("oidc.lastAdminKept", "kept", true)]
+    [InlineData("sso.plex.update", "Plex sign-on", true)]
+    [InlineData("gate.app.update", "Gated app 3 'a.test': mode", true)]
+    [InlineData("signin.background", "uploaded", true)]
+    [InlineData("config.update", "Bookmarks plugin: enabled True", true)]
+    [InlineData("homepage.update", "Pi-hole settings and password", true)]
+    [InlineData("homepage.update", "Sonarr settings and API key", true)]
+    [InlineData("user.update", "User 2 'alice': email", false)]
+    [InlineData("homepage.update", "Homepage widget 'plex': enabled True, group 4", false)]
+    [InlineData("tab.update", "Tab 3 'Plex': url", false)]
+    [InlineData("signin.failed", "ip=::1", false)]
+    // New accounts: the group they start in decides; one that doesn't say stands alone.
+    [InlineData("user.create", "User 5 'root'; in group 0", true)]
+    [InlineData("user.create", "User 5 'deputy'; in group 1", true)]
+    [InlineData("user.create", "User 5 'bob': display name; in group 4", false)]
+    [InlineData("user.create", "User 5 'bob'", true)]
+    [InlineData("user.create", "from the LDAP directory at sign-in", true)]
+    [InlineData("user.create", "User 1 'critic': Admin (created by the admin command)", true)]
+    [InlineData("invite.redeem", "User 6 'kid' created with invite 3 (1 of 1 used); in group 4; ip=::1", false)]
+    [InlineData("invite.redeem", "User 6 'kid' created with invite 3 (1 of 1 used); ip=::1", true)]
+    // Secrets by the names the audit writers really use (TautulliAdmin, MediaServerAdmin, PlexAdmin, ConfigUpdate, ...).
+    [InlineData("homepage.tautulli.update", "Tautulli settings: url, apiKey", true)]
+    [InlineData("homepage.jellyfin.update", "Jellyfin settings: apiKey", true)]
+    [InlineData("homepage.plex.update", "Plex settings: token", true)]
+    [InlineData("homepage.update", "Healthchecks settings and API key", true)]
+    [InlineData("homepage.update", "Trakt settings and client secret", true)]
+    [InlineData("homepage.update", "Ombi settings: client_secret, api_key", true)]
+    [InlineData("homepage.update", "Directory: bindPassword", true)]
+    [InlineData("homepage.update", "Pi-hole: piholeToken", true)]
+    [InlineData("homepage.update", "Gate: useCustomCertificate", true)]
+    [InlineData("homepage.update", "Sonarr settings: url", false)]
+    [InlineData("tab.update", "Tab 3 'Keycloak': url", false)]
+    [InlineData("tab.update", "Tab 3 'Monkey Island': url", false)]
+    public void Access_sign_in_and_secret_changes_never_fold(string action, string detail, bool alone) =>
+        Assert.Equal(alone, ActivityText.StandsAlone(action, detail));
+
+    [Fact]
+    public void A_renamed_thing_counts_once_under_its_newest_name()
+    {
+        var now = new DateTime(2026, 12, 18, 18, 0, 0, DateTimeKind.Utc);
+        AuditEntry[] entries =
+        [
+            new() { Id = 3, Time = now.AddMinutes(-1), Action = "tab.update", Username = "bob", Detail = "Tab 4 'TV': name" },
+            new() { Id = 2, Time = now.AddMinutes(-2), Action = "tab.update", Username = "bob", Detail = "Tab 4 'Sonarr': url" },
+            new() { Id = 1, Time = now.AddMinutes(-3), Action = "tab.update", Username = "bob", Detail = "Tab 9 'Sonarr': url" },
+        ];
+
+        var lines = AdminOverview.ActivityLines(entries, new Dictionary<int, string>(), now);
+
+        // Tab 4 (once Sonarr, now TV) and another tab that happens to be called Sonarr: two tabs.
+        Assert.Equal("bob changed 2 tabs", Assert.Single(lines).Text);
+        Assert.Equal("Sonarr, TV", lines[0].Detail);
+    }
+
+    [Fact]
+    public void The_same_thing_changed_again_and_again_says_how_often()
+    {
+        var now = new DateTime(2026, 12, 18, 18, 0, 0, DateTimeKind.Utc);
+        AuditEntry[] entries =
+        [
+            new() { Id = 3, Time = now.AddMinutes(-1), Action = "tab.update", Username = "bob", Detail = "Tab 4 'Sonarr': url" },
+            new() { Id = 2, Time = now.AddMinutes(-2), Action = "tab.update", Username = "bob", Detail = "Tab 4 'Sonarr': name" },
+            new() { Id = 1, Time = now.AddMinutes(-3), Action = "tab.update", Username = "alice", Detail = "Tab 4 'Sonarr': name" },
+        ];
+
+        var lines = AdminOverview.ActivityLines(entries, new Dictionary<int, string>(), now);
+
+        Assert.Equal(["bob changed a tab 2 times", "alice changed a tab"], lines.Select(line => line.Text));
+        Assert.Equal(["Sonarr", "Tab 'Sonarr': name"], lines.Select(line => line.Detail));
     }
 
     [Fact]

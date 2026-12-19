@@ -12,8 +12,8 @@
   margin-bottom: 24px;
 }
 
-/* The admin page template (AdminPageShell): one content column at most 720px wide, so a form reads as a form, with an
-   optional help column beside it from 1280px. Lists and tables (Wide) take the whole width. */
+/* The admin page template (AdminPageShell): one content column at most 720px wide, so a form reads as a form. Lists and
+   tables (Wide) take the whole width. */
 .hp-admin-page {
   max-width: 720px;
 }
@@ -50,9 +50,56 @@
   min-width: 0;
 }
 
-.hp-page-help {
-  margin-top: 24px;
-  padding: 16px 20px;
+/* "Learn more" under the description: the page's longer help, folded until asked for. */
+.hp-page-more {
+  max-width: 72ch;
+  margin-top: 6px;
+}
+
+.hp-page-more > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 4px;
+  color: var(--mud-palette-primary);
+  font-size: .875rem;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.hp-page-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+/* A chevron that turns when open. */
+.hp-page-more > summary::after {
+  width: 6px;
+  height: 6px;
+  margin: 0 4px 3px 6px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  content: "";
+  transform: rotate(45deg);
+}
+
+.hp-page-more[open] > summary::after {
+  margin-bottom: -2px;
+  transform: rotate(-135deg);
+}
+
+.hp-page-more > summary:hover {
+  text-decoration: underline;
+}
+
+.hp-page-more > summary:focus-visible {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
+}
+
+.hp-page-more-body {
+  margin-top: 8px;
+  padding: 12px 16px;
   border-radius: 12px;
   background: var(--mud-palette-background-gray);
   color: var(--mud-palette-text-secondary);
@@ -60,37 +107,19 @@
   line-height: 1.5;
 }
 
-.hp-page-help h2,
-.hp-page-help h3 {
-  margin: 0 0 6px;
-  color: var(--mud-palette-text-primary);
-  font-size: .9375rem;
-  font-weight: 600;
+.hp-page-more-body p {
+  margin: 0 0 8px;
 }
 
-.hp-page-help p {
-  margin: 0 0 10px;
+.hp-page-more-body > :last-child {
+  margin-bottom: 0;
 }
 
-@media (min-width: 1280px) {
-  .hp-admin-page-help {
-    max-width: calc(720px + 32px + 280px);
-  }
-
-  .hp-admin-page-help .hp-page-body {
-    display: grid;
-    grid-template-columns: minmax(0, 720px) 280px;
-    gap: 32px;
-    align-items: start;
-  }
-
-  .hp-admin-page-help .hp-page-help {
-    position: sticky;
-    top: calc(var(--hp-header-height, 64px) + 24px);
-    margin-top: 0;
+@media (prefers-reduced-motion: no-preference) {
+  .hp-page-more > summary::after {
+    transition: transform var(--hp-motion-fast) var(--hp-ease);
   }
 }
-
 /* The widget's switch, who-sees-it and refresh, under the title of its settings page. */
 .hp-admin-placement {
   margin-bottom: 24px;
@@ -318,12 +347,16 @@
   min-width: 0;
 }
 
+/* Up to two lines, so a phone still shows what a folded line touched ("Calendar, Custom HTML 1, Pi-hole +5"). */
 .hp-activity-detail {
+  display: -webkit-box;
   overflow: hidden;
   color: var(--mud-palette-text-secondary);
   font-size: .8125rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .hp-activity time {
@@ -653,4 +686,29 @@
 .hp-app-signon-heading {
   flex: 1;
   min-width: 0;
+}
+
+/* Choices that need a line of explanation each: one per row, the explanation under the label. */
+.hp-radio-stack,
+.hp-radio-stack > .mud-radio-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.hp-radio-stack .mud-radio {
+  align-items: flex-start;
+}
+
+.hp-radio-title {
+  display: block;
+  padding-top: 10px;
+}
+
+.hp-radio-hint {
+  display: block;
+  color: var(--mud-palette-text-secondary);
+  font-size: .875rem;
+  line-height: 1.4;
 }

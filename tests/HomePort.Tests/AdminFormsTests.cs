@@ -215,7 +215,8 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
         scanned.Remove("CalendarSettingsPage");
         var deferred = scanned
             .SelectMany(name => sources[name].SelectMany(text => Regex.Matches(text, "<Mud(?:TextField|NumericField)\\b(?:[^>\"]|\"[^\"]*\")*>"))
-                .Where(field => !Regex.IsMatch(field.Value, "\\bImmediate=\"(?!false\")"))
+                // Immediate="false" is a deliberate choice for a field outside the form that acts when it's left (the audit filters).
+                .Where(field => !Regex.IsMatch(field.Value, "\\bImmediate=\""))
                 .Select(field => $"{name}: {Regex.Replace(field.Value, "\\s+", " ")[..Math.Min(100, field.Value.Length)]}"))
             .ToList();
 

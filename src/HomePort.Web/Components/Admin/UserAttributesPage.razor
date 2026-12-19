@@ -15,12 +15,14 @@
 <AdminPageShell Title="User attributes" Description="Which directory attributes and single sign-on claims fill in each person's names and email addresses.">
     <Help>
         <p>
-            Which directory attributes and single sign-on claims give each person their display name, user name, principal name
-            and email addresses. They're read at every sign-in (and for the directory, in the scheduled refresh on
+            They're read at every sign-in (and for the directory, in the scheduled refresh on
             <MudLink Href="/admin/avatars">Profile pictures</MudLink>). For people linked to a source, the fields it fills are
             read-only in HomePort and a value the source no longer has is cleared; switch a field off to keep it editable in
-            HomePort. Leave a box empty for the default shown in grey. HomePort never renames an account, and never takes a
-            principal name or address another account already has (the audit log says so).
+            HomePort.
+        </p>
+        <p>
+            Leave a box empty for the default shown in grey. HomePort never renames an account, and never takes a principal
+            name or address another account already has (the audit log says so).
         </p>
     </Help>
     <ChildContent>

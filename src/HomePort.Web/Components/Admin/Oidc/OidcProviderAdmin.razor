@@ -9,7 +9,7 @@
 @inject IDialogService Dialogs
 @inject NavigationManager Navigation
 
-<PageTitle>@(_preset?.DefaultName ?? "Provider") · Single sign-on · HomePort</PageTitle>
+<PageTitle>@(_preset is { } preset && _provider is { } provider ? OidcAdmin.AdminName(preset, provider) : _preset?.DefaultName ?? "Provider") · Single sign-on · HomePort</PageTitle>
 @* In the body: a page's HeadContent would replace the layout's (only one shows). *@
 <link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
@@ -23,10 +23,10 @@ else if (_provider is not null)
     <nav class="hp-admin-breadcrumb" aria-label="Breadcrumb">
         <ol>
             <li><a href="/admin/oidc">Single sign-on</a></li>
-            <li aria-current="page">@_preset.NameFor(_provider)</li>
+            <li aria-current="page">@OidcAdmin.AdminName(_preset, _provider)</li>
         </ol>
     </nav>
-    <AdminPageShell Title="@_preset.NameFor(_provider)" Description="@(!_provider.Enabled ? "Not on the sign-in page" : _ssoEnabled ? "On the sign-in page" : "Paused: single sign-on is off")">
+    <AdminPageShell Title="@OidcAdmin.AdminName(_preset, _provider)" Description="@(!_provider.Enabled ? "Not on the sign-in page" : _ssoEnabled ? "On the sign-in page" : "Paused: single sign-on is off")">
     <Icon><span class="hp-access-tile hp-access-tile-large hp-access-tile-logo"><ProviderLogo ProviderId="@_preset.Id" Size="28" /></span></Icon>
     <ChildContent>
     <OidcExpiryAlerts />

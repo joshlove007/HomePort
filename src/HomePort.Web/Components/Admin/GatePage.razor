@@ -20,6 +20,7 @@
 <style>
     .hp-gate-warn.mud-alert { color: var(--hp-warn); background-color: var(--hp-warn-bg); }
     .hp-gate-warn .mud-alert-icon { color: var(--hp-warn); }
+    .hp-gate-empty { border: 1px solid var(--mud-palette-lines-default); border-radius: 12px; background: var(--mud-palette-surface); }
 </style>
 
 <AdminPageShell Title="Built-in gate" Wide="true" Docs="gate.md"
@@ -56,7 +57,10 @@
                 <MudStack Row="true" AlignItems="AlignItems.Center">
                     <MudText Typo="Typo.h6" HtmlTag="h2">Apps</MudText>
                     <MudSpacer />
-                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Refresh" OnClick="LoadAsync">Refresh</MudButton>
+                    @if (_apps.Count > 0)
+                    {
+                        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Refresh" OnClick="LoadAsync">Refresh</MudButton>
+                    }
                 </MudStack>
 
                 @foreach (var warning in _apps.SelectMany(app => new[] { GateAdmin.PortWarning(app.Host, app.HostOnlyCookie), GateAdmin.CrossSiteWarning(app.Host, app.HostOnlyCookie, Config.PortalHost, _framedTabs) }).OfType<string>())
@@ -64,46 +68,53 @@
                     <MudAlert Severity="Severity.Warning" Dense="true">@warning</MudAlert>
                 }
 
-                <MudTable T="GatedApp" Items="_apps" Hover="true" Outlined="true" Elevation="0" Dense="true">
-                    <HeaderContent>
-                        <MudTh>Host</MudTh>
-                        <MudTh>Backend</MudTh>
-                        <MudTh>Mode</MudTh>
-                        <MudTh>Group</MudTh>
-                        <MudTh>Status</MudTh>
-                        <MudTh>Denied this hour</MudTh>
-                        <MudTh>Response fixes this hour</MudTh>
-                        <MudTh></MudTh>
-                    </HeaderContent>
-                    <RowTemplate>
-                        <MudTd DataLabel="Host">@context.Host</MudTd>
-                        <MudTd DataLabel="Backend"><code>@context.BackendUrl</code></MudTd>
-                        <MudTd DataLabel="Mode">@context.Mode.ToString().ToLowerInvariant()@(context.HostOnlyCookie ? ", host cookie" : string.Empty)@(context.ForwardCookies == GateCookieForwarding.OnlyNamed ? ", named cookies only" : string.Empty)@FramingLabel(context.Framing)</MudTd>
-                        <MudTd DataLabel="Group">@GroupName(context.MinGroupId)</MudTd>
-                        <MudTd DataLabel="Status">
-                            @if (GateStatus(context) is { } status)
-                            {
-                                <StatusBadge Status="status.Status" Detail="@status.Detail" />
-                            }
-                            else
-                            {
-                                <span class="mud-text-secondary" title="Not checked yet">—</span>
-                            }
-                        </MudTd>
-                        <MudTd DataLabel="Denied this hour">@Denials.ThisHour(context.Id)</MudTd>
-                        <MudTd DataLabel="Response fixes this hour">@IssuesText(context.Id)</MudTd>
-                        <MudTd Style="text-align: right; white-space: nowrap">
-                            @if (_isAdmin)
-                            {
-                                <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Host}")" OnClick="() => Edit(context)" />
-                                <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Host}")" OnClick="() => DeleteAsync(context)" />
-                            }
-                        </MudTd>
-                    </RowTemplate>
-                    <NoRecordsContent>
-                        <EmptyState Icon="@Icons.Material.Outlined.Shield" Text="No apps are gated yet. Add one to let HomePort decide who may open it." />
-                    </NoRecordsContent>
-                </MudTable>
+                @if (_apps.Count == 0)
+                {
+                    @* No column headings over nothing: one sentence until there's an app. "Add app" is in view above. *@
+                    <div class="hp-gate-empty">
+                        <EmptyState Icon="@Icons.Material.Outlined.Shield" Text="@(_isAdmin ? "No apps are gated yet. Add one to let HomePort decide who may open it." : "No apps are gated yet.")" />
+                    </div>
+                }
+                else
+                {
+                    <MudTable T="GatedApp" Items="_apps" Hover="true" Outlined="true" Elevation="0" Dense="true">
+                        <HeaderContent>
+                            <MudTh>Host</MudTh>
+                            <MudTh>Backend</MudTh>
+                            <MudTh>Mode</MudTh>
+                            <MudTh>Group</MudTh>
+                            <MudTh>Status</MudTh>
+                            <MudTh>Denied this hour</MudTh>
+                            <MudTh>Response fixes this hour</MudTh>
+                            <MudTh></MudTh>
+                        </HeaderContent>
+                        <RowTemplate>
+                            <MudTd DataLabel="Host">@context.Host</MudTd>
+                            <MudTd DataLabel="Backend"><code>@context.BackendUrl</code></MudTd>
+                            <MudTd DataLabel="Mode">@context.Mode.ToString().ToLowerInvariant()@(context.HostOnlyCookie ? ", host cookie" : string.Empty)@(context.ForwardCookies == GateCookieForwarding.OnlyNamed ? ", named cookies only" : string.Empty)@FramingLabel(context.Framing)</MudTd>
+                            <MudTd DataLabel="Group">@GroupName(context.MinGroupId)</MudTd>
+                            <MudTd DataLabel="Status">
+                                @if (GateStatus(context) is { } status)
+                                {
+                                    <StatusBadge Status="status.Status" Detail="@status.Detail" />
+                                }
+                                else
+                                {
+                                    <span class="mud-text-secondary" title="Not checked yet">—</span>
+                                }
+                            </MudTd>
+                            <MudTd DataLabel="Denied this hour">@Denials.ThisHour(context.Id)</MudTd>
+                            <MudTd DataLabel="Response fixes this hour">@IssuesText(context.Id)</MudTd>
+                            <MudTd Style="text-align: right; white-space: nowrap">
+                                @if (_isAdmin)
+                                {
+                                    <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Host}")" OnClick="() => Edit(context)" />
+                                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Host}")" OnClick="() => DeleteAsync(context)" />
+                                }
+                            </MudTd>
+                        </RowTemplate>
+                    </MudTable>
+                }
 
                 @if (_form is not null)
                 {
