@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
 
 namespace HomePort.Integrations.JellyStat;
 
@@ -51,7 +52,8 @@ public sealed class JellyStatClient(HttpClient http)
         request.Headers.TryAddWithoutValidation("x-api-token", apiKey);
         if (body is not null)
         {
-            request.Content = JsonContent.Create(body);
+            // A plain body with its length: some servers and proxies refuse chunked requests.
+            request.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
         }
 
         return await CappedJson.SendAsync(http, request, MaxResponseBytes, cancellationToken);

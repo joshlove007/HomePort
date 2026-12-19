@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 
 namespace HomePort.Integrations.Trakt;
@@ -97,7 +97,7 @@ public sealed class TraktClient(HttpClient http)
             return new TraktTokenAnswer(HttpStatusCode.Unauthorized, null);
         }
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("oauth/token", UriKind.Relative)) { Content = JsonContent.Create(body) };
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("oauth/token", UriKind.Relative)) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
         AddHeaders(request, body["client_id"]);
         var answer = await CappedJson.SendAsync(http, request, MaxTokenBytes, cancellationToken);
         return new TraktTokenAnswer(answer.Status, answer.Body is { } json ? Tokens(json) : null);
