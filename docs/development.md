@@ -228,6 +228,44 @@ HomePort session it belongs to (`Auth/CompatToken.cs`). A feature that
 protects other hosts (a gate) lists them with `builder.SignInReturnHosts().Add(...)` so the
 sign-in page may send people back there (`?rd=`); any other host is refused.
 
+### Email, password reset and registration
+
+- **Sending email**: `Mail/Mailer.cs` (scoped) with the saved `MailSettings` (section `mail`, secret `mail.password`
+  or a `file:` reference in `passwordFile`, edited on `/admin/email`, Admins only). `await mailer.SendAsync(new
+  OutgoingMail(to, subject, body), ct)` sends one plain-text email in one SMTP conversation (`Mail/SmtpConnection.cs`,
+  HomePort's own client: STARTTLS, implicit TLS or none, AUTH PLAIN/LOGIN, at most 30 s) and throws `MailException`
+  whose message is safe to show and log (built from the failure kind and reply code, never the server's text). The
+  certificate and host name are always checked; `useCustomCertificate` checks the chain against the Homepage page's
+  uploaded CA instead of the system roots (host name still checked). A password is never sent unencrypted. Never log
+  or audit a message body: reset and confirmation emails carry tokens.
+- **Links in emails** use `mailer.LinkBase(settings)`: the email page's `portalUrl`, else `HomePort__PublicUrl`;
+  never the request's host. `CanSendLinksAsync` says whether email and a link base are both there.
+- **Background work**: `MailOutbox.TryQueue((services, ct) => ...)` runs work (in its own scope) one item at a time.
+  Anything whose answer must not depend on an account existing queues the whole job there, lookup included.
+- **Tokens** (`SelfService/AccountTokens.cs`, table `AccountTokens`): 32 random bytes, only SHA-256 stored, deleted
+  when used inside the caller's write transaction. A reset row carries the account's email and security stamp and
+  only works while both are unchanged; a registration row carries the asked-for name, email and password hash (the
+  account only exists once the link is used).
+- **Password reset** (`SelfService/PasswordRecovery.cs`): `/signin/recover` and the compat `POST /api/v2/users/recover`
+  call `RequestAsync`, which only checks the per-address limit and queues `ProcessAsync`. `RecoveryKind` decides per
+  account (eligible, directory, single sign-on, admin while `recoveryForAdmins` is off, blocked, no usable email),
+  reusing `PasswordChange.OfferAsync`. `/signin/reset?token=` shows the form (a GET changes nothing); `ResetAsync`
+  re-checks the link in one `BEGIN IMMEDIATE` transaction, sets the hash, `UserRules.RevokeSessionsAsync` (signs out
+  everywhere, rotates the stamp), leaves two-factor alone and audits `user.password_reset`.
+- **Registration** (`SelfService/Registration.cs`, section `signin.selfservice`, secret `signin.registrationPassword`):
+  off by default. New accounts get `AuthSource = "register"` (`Registration.AuthSource`), `IdentifiersTrusted =
+  false`, and a group from `Registration.GroupAsync` (never Admin, Co-Admin or Guest; null closes registration). Name
+  checks go through `UserRules.CheckUsernameAsync`/`CheckEmailAsync` plus directory link subjects. Directory sign-in
+  refuses to reach a `register` account unless it is linked to it (`PasswordSignIn.UseExistingAccountAsync`).
+- **Limits**: `SelfService/RequestLimits.cs` (singleton, sliding windows per key, bounded memory): `recover-ip:`,
+  `recover-user:`, `link-ip:`, `register-ip:` and `mail-test:<admin id>`.
+- **Sign-in page links**: `SelfServiceLinks.ForSignInAsync` picks "Forgot password?" (HomePort's reset page while it
+  works, else `loginResetUrl`) and "Create account" (`loginRegisterUrl` when set, else HomePort's form while open).
+- The pages (`Components/Portal/RecoverPassword.razor`, `ResetPassword.razor`, `Register.razor`,
+  `ConfirmRegistration.razor`) are static sign-in pages. Blazor only runs a form handler when that form is on the
+  page, so each renders its form on every POST before the handler decides what to show. Admin docs:
+  [email-and-self-service.md](email-and-self-service.md).
+
 ### UI
 
 - Everyday pages (`Components/Portal/`) are static server-rendered HTML in `PortalLayout`. No live connection.

@@ -120,7 +120,7 @@ internal static class UserFormSave
             }
 
             identifierChanged |= !UserRules.SameIdentifier(email, user.Email);
-            user.Email = email;
+            await UserRules.SetEmailAsync(db, user, email, cancellationToken);
             changed.Add("email");
         }
 

@@ -440,11 +440,13 @@ internal sealed partial class PasswordSignIn(
         }
 
         // The name the directory accepted belongs to the account it's linked to, never to another one that merely shares
-        // it (as a user name or email); admin accounts additionally need it as their primary link.
+        // it (as a user name or email); admin accounts additionally need it as their primary link. A self-registered
+        // account is only reached through a link an admin made: anyone could have registered a directory name or email first.
         var linkedTo = await LinkedUserAsync(issuer, subject, cancellationToken);
         var byUsername = SameUsername(local.Username, subject);
         if ((linkedTo is not null && linkedTo != local.Id) ||
-            (local.GroupId <= GroupLevels.CoAdmin && !IsPrimaryDirectoryLink(local, byUsername, linkedTo)))
+            (local.GroupId <= GroupLevels.CoAdmin && !IsPrimaryDirectoryLink(local, byUsername, linkedTo)) ||
+            (local.AuthSource == SelfService.Registration.AuthSource && linkedTo != local.Id))
         {
             return DirectoryOutcome.Refused;
         }

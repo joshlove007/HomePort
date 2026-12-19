@@ -75,16 +75,17 @@
         }
     }
 
-    @if (_pendingKey is null && (SafeLink(_settings.ResetUrl) is not null || SafeLink(_settings.RegisterUrl) is not null))
+    @if (_pendingKey is null && (_resetLink is not null || _registerLink is not null))
     {
         <p class="hp-signin-links">
-            @if (SafeLink(_settings.ResetUrl) is { } reset)
+            @foreach (var link in new[] { _resetLink, _registerLink })
             {
-                <a href="@reset" target="@LinkTarget" rel="@LinkRel">@(string.IsNullOrWhiteSpace(_settings.ResetText) ? "Forgot password?" : _settings.ResetText)</a>
-            }
-            @if (SafeLink(_settings.RegisterUrl) is { } register)
-            {
-                <a href="@register" target="@LinkTarget" rel="@LinkRel">@(string.IsNullOrWhiteSpace(_settings.RegisterText) ? "Create account" : _settings.RegisterText)</a>
+                if (link is null)
+                {
+                    continue;
+                }
+
+                <a href="@link.Href" target="@(link.External ? LinkTarget : null)" rel="@(link.External ? LinkRel : null)">@link.Text</a>
             }
         </p>
     }
@@ -165,6 +166,8 @@
     private bool _remember;
     private string? _error;
     private string? _pendingKey;
+    private HomePort.Web.SelfService.SignInLink? _resetLink;
+    private HomePort.Web.SelfService.SignInLink? _registerLink;
 
     private CancellationToken Aborted => HttpContext.RequestAborted;
 
@@ -182,6 +185,7 @@
         _settings = await PasswordSignIn.GetSettingsAsync(Aborted);
         _returnTo = await ReturnUrls.ResolveAsync(HttpContext, ReturnUrl, _settings, Aborted);
         _buttons = await Hooks.GetButtonsAsync(HttpContext, Aborted);
+        (_resetLink, _registerLink) = await HomePort.Web.SelfService.SelfServiceLinks.ForSignInAsync(HttpContext.RequestServices, _settings, Aborted);
         // The layout and auto-redirect come from the single sign-on settings: classic and no redirect unless a provider
         // is usable, and no redirect right after signing out (docs/spec/auth-and-sso.md §6.3).
         var (layout, autoRedirect) = await OidcSetup.GetSignInPageOptionsAsync(HttpContext, Aborted);
@@ -324,7 +328,4 @@
             .Append(new KeyValuePair<string, string?>(AuthSetup.ReturnUrlParameter, SignInContinue.AfterPost(returnTo)));
         return Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(path, kept);
     }
-
-    private static string? SafeLink(string? url) =>
-        Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) ? uri.AbsoluteUri : null;
 }
