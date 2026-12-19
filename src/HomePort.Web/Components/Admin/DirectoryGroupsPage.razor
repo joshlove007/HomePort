@@ -94,15 +94,16 @@
                             is in the audit log.
                         </MudText>
                         <div class="d-flex align-center gap-2 flex-wrap">
-                            <MudTextField T="string" Immediate="true" @bind-Value="_testName" Label="User name" Style="max-width:20rem"
-                                          OnKeyUp="TestOnEnterAsync" />
+                            <div style="flex: 0 1 20rem; min-width: 12rem">
+                                <MudTextField T="string" Immediate="true" @bind-Value="_testName" Label="User name" OnKeyUp="TestOnEnterAsync" />
+                            </div>
                             <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="@(_testing || string.IsNullOrWhiteSpace(_testName))">Test</MudButton>
                         </div>
                         @if (_testing)
                         {
                             <MudProgressLinear Indeterminate="true" Class="mt-3" />
                         }
-                        <div aria-live="polite">
+                        <div aria-live="polite" class="hp-access-lookup">
                             @if (_testError is { } error)
                             {
                                 <MudAlert Severity="Severity.Warning" Class="mt-3">@error</MudAlert>
@@ -117,17 +118,21 @@
                                 @if (result.GroupCount > 0)
                                 {
                                     <MudSimpleTable Dense="true" Class="mt-3">
-                                        <thead><tr><th>Directory group</th><th>Mapping</th><th>HomePort group</th></tr></thead>
+                                        <thead><tr><th>Directory group</th><th class="hp-access-lookup-mapping">Mapping</th><th>HomePort group</th></tr></thead>
                                         <tbody>
                                             @foreach (var group in result.Groups)
                                             {
                                                 <tr>
                                                     <td title="@group.Dn">@group.Name</td>
-                                                    <td>@(group.MappedBy ?? "–")</td>
+                                                    <td class="hp-access-lookup-mapping">@(group.MappedBy ?? "–")</td>
                                                     <td>
                                                         @if (group.MappedTo is { } to)
                                                         {
                                                             <span class="hp-access-pill hp-access-pill-group">@GroupLabels.Name(to, _groups)</span>
+                                                        }
+                                                        else
+                                                        {
+                                                            <span>–</span>
                                                         }
                                                     </td>
                                                 </tr>

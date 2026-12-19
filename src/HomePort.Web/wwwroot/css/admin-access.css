@@ -469,3 +469,15 @@
   min-height: 36px;
   margin-top: 8px;
 }
+
+/* Directory groups, "Test as user": long DNs wrap instead of widening the card; phones drop the mapping column. */
+.hp-access-lookup .mud-alert-message,
+.hp-access-lookup td {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 599.98px) {
+  .hp-access-lookup .hp-access-lookup-mapping {
+    display: none;
+  }
+}
