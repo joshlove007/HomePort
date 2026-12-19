@@ -7,18 +7,29 @@
 @using Microsoft.EntityFrameworkCore
 
 <PageTitle>Sessions · Admin · HomePort</PageTitle>
+@* In the body: a page's HeadContent would replace the layout's (only one shows). *@
+<link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
-<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
-    <MudIconButton Icon="@Icons.Material.Filled.ArrowBack" Href="/admin/users" aria-label="Back to users" />
-    <MudText Typo="Typo.h5" HtmlTag="h1">Sessions@(_user is null ? null : $" of {_user.Username}")</MudText>
-    <MudSpacer />
+<BrowserZone>
+<nav class="hp-admin-breadcrumb" aria-label="Breadcrumb">
+    <ol>
+        <li><a href="/admin/users">Users</a></li>
+        <li aria-current="page">@(_user?.Username ?? "Sessions")</li>
+    </ol>
+</nav>
+
+<div class="hp-access-head">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Sessions@(_user is null ? null : $" of {_user.Username}")</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">Where they're signed in now. Signing out a session makes that device sign in again.</MudText>
+    </div>
     @if (_user is not null)
     {
-        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.Logout" Disabled="!_canRevoke" OnClick="SignOutEverywhereAsync">
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Logout" Disabled="!_canRevoke" OnClick="SignOutEverywhereAsync">
             Sign out everywhere
         </MudButton>
     }
-</MudStack>
+</div>
 
 @if (Loaded && _user is null)
 {
@@ -33,43 +44,59 @@ else
         </MudAlert>
     }
 
-    <MudTable T="SessionRow" Items="_sessions" Loading="!Loaded" Hover="true" Outlined="true" Elevation="0" Dense="true">
+    <MudTable T="SessionRow" Items="_sessions" Loading="!Loaded" Hover="true" Outlined="true" Elevation="0" Breakpoint="Breakpoint.Sm" Class="hp-access-table">
         <HeaderContent>
             <MudTh>Device</MudTh>
-            <MudTh>Network</MudTh>
             <MudTh>Signed in</MudTh>
-            <MudTh>Last seen</MudTh>
-            <MudTh>Expires</MudTh>
-            <MudTh></MudTh>
+            <MudTh>Last active</MudTh>
+            <MudTh>Ends</MudTh>
+            <MudTh><span class="hp-visually-hidden">Actions</span></MudTh>
         </HeaderContent>
         <RowTemplate>
             <MudTd DataLabel="Device">
-                @context.Device
-                @if (context.Current)
+                <div class="hp-access-person">
+                    <span class="hp-access-tile" aria-hidden="true"><MudIcon Icon="@DeviceIcon(context.Device)" /></span>
+                    <div class="hp-access-person-text">
+                        <div class="hp-access-person-name">
+                            <span>@context.Device</span>
+                            @if (context.Current)
+                            {
+                                <span class="hp-access-pill hp-access-pill-ok">This device</span>
+                            }
+                            @if (context.Imported)
+                            {
+                                <span class="hp-access-pill">Imported from Organizr</span>
+                            }
+                        </div>
+                        <div class="hp-access-person-email">Network @context.Network</div>
+                    </div>
+                </div>
+            </MudTd>
+            <MudTd DataLabel="Signed in">
+                <LocalTime Value="context.Created" />
+                @if (MethodText(context.Method) is { } method)
                 {
-                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="ml-1">This session</MudChip>
-                }
-                @if (context.Imported)
-                {
-                    <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Outlined" Class="ml-1">Imported from Organizr</MudChip>
+                    <div class="hp-access-person-email">@method</div>
                 }
             </MudTd>
-            <MudTd DataLabel="Network">@context.Network</MudTd>
-            <MudTd DataLabel="Signed in">@When(context.Created)@(context.Method is { } method ? $" ({method})" : null)</MudTd>
-            <MudTd DataLabel="Last seen">@When(context.LastSeen)</MudTd>
-            <MudTd DataLabel="Expires">@When(context.Expires)</MudTd>
-            <MudTd Style="text-align: right">
-                <MudTooltip Text="@(context.Current ? "Sign out from the user menu to end this session" : "Sign out this session")">
-                    <MudIconButton Icon="@Icons.Material.Filled.Logout" aria-label="@($"Sign out the session on {context.Device}")"
-                                   Disabled="!_canRevoke || context.Current" OnClick="() => RevokeAsync(context)" />
+            <MudTd DataLabel="Last active"><LocalTime Value="context.LastSeen" /></MudTd>
+            <MudTd DataLabel="Ends"><LocalTime Value="context.Expires" /></MudTd>
+            <MudTd Class="hp-access-actions">
+                <MudTooltip Text="@(context.Current ? "Sign out from the account menu to end this session" : null)" Disabled="!context.Current">
+                    <MudButton Variant="Variant.Text" Size="Size.Small" Disabled="!_canRevoke || context.Current" OnClick="() => RevokeAsync(context)"
+                               aria-label="@($"Sign out the session on {context.Device}")">Sign out</MudButton>
                 </MudTooltip>
             </MudTd>
         </RowTemplate>
         <NoRecordsContent>
-            <MudText>No active sessions.</MudText>
+            <div class="hp-access-empty">
+                <MudIcon Icon="@Icons.Material.Outlined.Devices" Size="Size.Large" aria-hidden="true" />
+                <MudText>@(_user?.Username ?? "This person") isn't signed in anywhere right now.</MudText>
+            </div>
         </NoRecordsContent>
     </MudTable>
 }
+</BrowserZone>
 
 @code {
     [Parameter]
@@ -124,7 +151,7 @@ else
     private async Task RevokeAsync(SessionRow session)
     {
         if (_user is not { } user ||
-            !await ConfirmAsync("Sign out this session", $"End {user.Username}'s session on {session.Device}? That device will have to sign in again.", yes: "Sign out"))
+            !await UserConfirmDialog.AskAsync(Dialogs, new("Sign out this session", $"End {user.Username}'s session on {session.Device}? That device will have to sign in again.", "Sign out")))
         {
             return;
         }
@@ -137,9 +164,9 @@ else
     private async Task SignOutEverywhereAsync()
     {
         if (_user is not { } user ||
-            !await ConfirmAsync("Sign out everywhere", user.Id == Caller.Id
+            !await UserConfirmDialog.AskAsync(Dialogs, new("Sign out everywhere", user.Id == Caller.Id
                 ? "End all of your sessions, this one included?"
-                : $"End all of {user.Username}'s sessions? They'll have to sign in again.", yes: "Sign out"))
+                : $"End all of {user.Username}'s sessions? They'll have to sign in again.", "Sign out")))
         {
             return;
         }
@@ -149,5 +176,13 @@ else
             $"Signed {user.Username} out everywhere");
     }
 
-    private static string When(DateTime time) => time.ToString("yyyy-MM-dd HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture);
+    private static string? MethodText(string? method) =>
+        method is not null && method.StartsWith("oidc:", StringComparison.Ordinal) && HomePort.Web.Auth.Oidc.OidcPresets.Find(method["oidc:".Length..]) is { } preset
+            ? $"With {preset.DefaultName}"
+            : SessionDisplay.Method(method) is { } words ? $"With {words.ToLowerInvariant()}" : null;
+
+    private static string DeviceIcon(string device) =>
+        device.EndsWith("Android", StringComparison.Ordinal) || device.EndsWith("iOS", StringComparison.Ordinal) ? Icons.Material.Outlined.Smartphone
+        : device.StartsWith("Unknown", StringComparison.Ordinal) || device == "curl" ? Icons.Material.Outlined.Devices
+        : Icons.Material.Outlined.Computer;
 }

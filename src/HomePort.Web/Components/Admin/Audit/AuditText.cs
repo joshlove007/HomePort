@@ -1,0 +1,236 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using HomePort.Data;
+
+namespace HomePort.Web.Components.Admin.Audit;
+
+/// <summary>One area of the audit log (the action key's prefix), as the page names and draws it.</summary>
+internal sealed record AuditArea(string Prefix, string Label, string Icon);
+
+/// <summary>
+/// The audit log in words: action keys as phrases ("homepage.update" is "Changed homepage widget"), an area with an icon
+/// for each, and details without ids, C# booleans or group numbers. The stored entries and the CSV export keep the
+/// original text; this is only how the page shows it.
+/// </summary>
+internal static partial class AuditText
+{
+    /// <summary>The filter chips, in this order. A prefix without a dot also covers its relatives (bookmark-category.*).</summary>
+    public static IReadOnlyList<AuditArea> Areas { get; } =
+    [
+        new("signin.", "Sign-in", MudBlazor.Icons.Material.Outlined.Login),
+        new("user.", "Users", MudBlazor.Icons.Material.Outlined.Person),
+        new("session.", "Sessions", MudBlazor.Icons.Material.Outlined.Devices),
+        new("oidc.", "Single sign-on", MudBlazor.Icons.Material.Outlined.Key),
+        new("sso.", "App sign-on", MudBlazor.Icons.Material.Outlined.VpnKey),
+        new("tab.", "Tabs", MudBlazor.Icons.Material.Outlined.Tab),
+        new("category.", "Categories", MudBlazor.Icons.Material.Outlined.Category),
+        new("group.", "Groups", MudBlazor.Icons.Material.Outlined.Groups),
+        new("homepage.", "Homepage", MudBlazor.Icons.Material.Outlined.Dashboard),
+        new("bookmark", "Bookmarks", MudBlazor.Icons.Material.Outlined.Bookmarks),
+        new("gate.", "Gate", MudBlazor.Icons.Material.Outlined.Shield),
+        new("config.", "Settings", MudBlazor.Icons.Material.Outlined.Settings),
+        new("ldap.", "Directory", MudBlazor.Icons.Material.Outlined.AccountTree),
+        new("speedtest.", "Speed test", MudBlazor.Icons.Material.Outlined.Speed),
+        new("import.", "Import", MudBlazor.Icons.Material.Outlined.Upload),
+        new("audit.", "Audit log", MudBlazor.Icons.Material.Outlined.ManageSearch),
+        new("admin-cli.", "Command line", MudBlazor.Icons.Material.Outlined.Terminal),
+    ];
+
+    private static readonly AuditArea Other = new(string.Empty, "Other", MudBlazor.Icons.Material.Outlined.History);
+
+    private static readonly Dictionary<string, string> Phrases = new(StringComparer.Ordinal)
+    {
+        ["signin.ok"] = "Signed in",
+        ["signin.failed"] = "Sign-in failed",
+        ["signin.oidc"] = "Signed in with single sign-on",
+        ["signin.recovery-code"] = "Signed in with a recovery code",
+        ["signin.directory-refused"] = "Directory sign-in refused",
+        ["signin.directory-collision"] = "Directory account not created",
+        ["signin.2fa-unreadable"] = "Two-factor secret unreadable",
+        ["signin.2fa-malformed"] = "Two-factor secret damaged",
+        ["signin.background"] = "Changed sign-in background",
+        ["user.create"] = "Added user",
+        ["user.update"] = "Changed user",
+        ["user.delete"] = "Deleted user",
+        ["user.password-reset"] = "Reset password",
+        ["user.2fa.on"] = "Turned on two-factor sign-in",
+        ["user.2fa.off"] = "Turned off two-factor sign-in",
+        ["user.2fa.reset"] = "Reset two-factor sign-in",
+        ["user.signout-all"] = "Signed someone out everywhere",
+        ["user.session.revoke"] = "Ended someone's session",
+        ["user.directory-link"] = "Linked account to the directory",
+        ["user.links-removed"] = "Removed single sign-on links",
+        ["user.sso-link"] = "Linked single sign-on",
+        ["user.avatar.upload"] = "Uploaded profile picture",
+        ["user.avatar.remove"] = "Removed profile picture",
+        ["user.plex.link"] = "Linked Plex account",
+        ["user.plex.unlink"] = "Unlinked Plex account",
+        ["session.revoke"] = "Ended a session",
+        ["session.revoke-others"] = "Ended other sessions",
+        ["oidc.link"] = "Linked single sign-on",
+        ["oidc.lastAdminKept"] = "Kept the last admin",
+        ["sso.plex.update"] = "Changed Plex sign-on",
+        ["sso.jellyfin.update"] = "Changed Jellyfin sign-on",
+        ["sso.seerr.update"] = "Changed Seerr sign-on",
+        ["tab.create"] = "Added tab",
+        ["tab.update"] = "Changed tab",
+        ["tab.delete"] = "Deleted tab",
+        ["tab.reorder"] = "Reordered tabs",
+        ["category.create"] = "Added category",
+        ["category.update"] = "Changed category",
+        ["category.delete"] = "Deleted category",
+        ["category.reorder"] = "Reordered categories",
+        ["group.create"] = "Added group",
+        ["group.update"] = "Changed group",
+        ["group.delete"] = "Deleted group",
+        ["homepage.update"] = "Changed homepage widget",
+        ["homepage.reorder"] = "Reordered homepage widgets",
+        ["homepage.customca"] = "Changed custom certificate",
+        ["homepage.pause"] = "Paused downloads",
+        ["homepage.resume"] = "Resumed downloads",
+        ["homepage.unifi"] = "Changed UniFi widget",
+        ["bookmark.create"] = "Added bookmark",
+        ["bookmark.update"] = "Changed bookmark",
+        ["bookmark.delete"] = "Deleted bookmark",
+        ["bookmark.reorder"] = "Reordered bookmarks",
+        ["bookmark-category.create"] = "Added bookmark category",
+        ["bookmark-category.update"] = "Changed bookmark category",
+        ["bookmark-category.delete"] = "Deleted bookmark category",
+        ["bookmark-category.reorder"] = "Reordered bookmark categories",
+        ["bookmarks.settings"] = "Changed bookmark settings",
+        ["gate.settings"] = "Changed forward auth",
+        ["gate.proxy"] = "Changed built-in gate",
+        ["gate.app.create"] = "Added gated app",
+        ["gate.app.update"] = "Changed gated app",
+        ["gate.app.delete"] = "Deleted gated app",
+        ["config.update"] = "Changed settings",
+        ["ldap.ca"] = "Changed directory certificate",
+        ["speedtest.settings"] = "Changed speed test",
+        ["speedtest.clear"] = "Cleared speed test results",
+        ["import.organizr"] = "Imported from Organizr",
+        ["audit.export"] = "Exported the audit log",
+        ["audit.retention"] = "Changed audit log retention",
+        ["audit.prune"] = "Deleted old audit entries",
+        ["admin-cli.list-admins"] = "Listed admins",
+        ["admin-cli.refused"] = "Command refused",
+    };
+
+    // Media requests from the homepage widgets: homepage.request.<verb>.
+    private static readonly Dictionary<string, string> RequestVerbs = new(StringComparer.Ordinal)
+    {
+        ["create"] = "Requested media",
+        ["approve"] = "Approved a media request",
+        ["deny"] = "Declined a media request",
+        ["delete"] = "Deleted a media request",
+    };
+
+    public static AuditArea AreaOf(string action) => Areas.FirstOrDefault(a => action.StartsWith(a.Prefix, StringComparison.Ordinal)) ?? Other;
+
+    /// <summary>"Changed homepage widget" for <c>homepage.update</c>; unknown keys read as "Area: verb words".</summary>
+    public static string Describe(string action)
+    {
+        if (Phrases.TryGetValue(action, out var phrase))
+        {
+            return phrase;
+        }
+
+        var parts = action.Split('.');
+        if (parts is ["homepage", "request", var verb])
+        {
+            return RequestVerbs.TryGetValue(verb, out var request) ? request : $"Media request: {Words(verb)}";
+        }
+
+        // homepage.<widget>.update, sso.<app>.update and the like.
+        if (parts is [var area, var thing, "update"] && area is "homepage" or "sso")
+        {
+            return area == "homepage" ? $"Changed {Capitalise(thing)} widget" : $"Changed {Capitalise(thing)} sign-on";
+        }
+
+        var known = AreaOf(action);
+        var rest = parts.Length > 1 ? string.Join(' ', parts.Skip(1).Select(Words)) : Words(action);
+        return known == Other ? Capitalise(rest) : $"{known.Label}: {rest}";
+    }
+
+    /// <summary>
+    /// The detail without the bits that read like code: "User 5 'bob': email" is "User 'bob': email", "enabled True" is
+    /// "turned on", "group 4" is who can see it, "method=local ip=…" is "Password · from …".
+    /// </summary>
+    public static string Detail(string? detail, IReadOnlyDictionary<int, string> groupNames)
+    {
+        if (string.IsNullOrWhiteSpace(detail))
+        {
+            return string.Empty;
+        }
+
+        // Quoted parts are names ('True story', 'Bob's group 4'), which come from people, directories and identity
+        // providers: they stay exactly as written.
+        var parts = Quoted().Split(IdBeforeName().Replace(detail, "$1 $2"));
+        for (var i = 0; i < parts.Length; i += 2)
+        {
+            var text = EnabledFlag().Replace(parts[i], m => m.Groups[1].Value == "True" ? "turned on" : "turned off");
+            text = Flag().Replace(text, m => m.Groups[1].Value == "True" ? "on" : "off");
+            text = GroupLevel().Replace(text, m => int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var level)
+                ? "visible to " + Visibility(level, groupNames)
+                : m.Value);
+            text = MethodAndAddress().Replace(text, m => $"{Method(m.Groups[1].Value)} · from {m.Groups[2].Value}");
+            text = SignInMethod().Replace(text, m => Method(m.Groups[1].Value));
+            parts[i] = ClientAddress().Replace(text, "from $1");
+        }
+
+        // "Signed in with entra" under "Signed in with single sign-on": the provider is what's left to say.
+        return SignedInWith().Replace(string.Concat(parts), m => ProviderName(m.Groups[2].Value));
+    }
+
+    // TODO: switch to the shared GroupLabels helper (Components/Admin/GroupLabels.cs) once it lands.
+    private static string Visibility(int level, IReadOnlyDictionary<int, string> groupNames) => level switch
+    {
+        GroupLevels.Admin => "admins only",
+        GroupLevels.AnySignedIn => "anyone signed in",
+        GroupLevels.Guest => "everyone, including guests",
+        _ => groupNames.TryGetValue(level, out var name) ? $"{name} and up" : "a group that no longer exists",
+    };
+
+    private static string Method(string method) => method switch
+    {
+        Auth.PasswordSignIn.LocalMethod => "Password",
+        Auth.PasswordSignIn.LdapMethod => "Directory password",
+        _ when method.StartsWith("oidc:", StringComparison.Ordinal) => $"{ProviderName(method["oidc:".Length..])}",
+        _ => Capitalise(method),
+    };
+
+    private static string ProviderName(string id) => Auth.Oidc.OidcPresets.Find(id)?.DefaultName ?? id;
+
+    private static string Words(string key) => key.Replace('-', ' ').Replace('_', ' ');
+
+    private static string Capitalise(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
+
+    // "User 5 'bob'", "Bookmark category 12 'Media'", "Gated app 3 'app.example.com'". A name may hold apostrophes: it
+    // runs to the quote that ends the detail or comes just before a colon (AdminAudit.Describe writes "'name': fields").
+    [GeneratedRegex(@"\b([A-Z][a-z]+(?: [a-z]+)?) [0-9]+ ('.*?'(?=:|$))")]
+    private static partial Regex IdBeforeName();
+
+    // Split keeps the captured names, so they're the odd parts.
+    [GeneratedRegex(@"('.*?'(?=:|$))")]
+    private static partial Regex Quoted();
+
+    [GeneratedRegex(@"\benabled (True|False)\b")]
+    private static partial Regex EnabledFlag();
+
+    [GeneratedRegex(@"\b(True|False)\b")]
+    private static partial Regex Flag();
+
+    [GeneratedRegex(@"\bgroup ([0-9]+)\b")]
+    private static partial Regex GroupLevel();
+
+    [GeneratedRegex(@"\bmethod=(\S+)")]
+    private static partial Regex SignInMethod();
+
+    [GeneratedRegex(@"\bip=(\S+)")]
+    private static partial Regex ClientAddress();
+
+    [GeneratedRegex(@"^(Signed in with|Linked) ([a-z]+)$")]
+    private static partial Regex SignedInWith();
+
+    [GeneratedRegex(@"\bmethod=(\S+) ip=(\S+)")]
+    private static partial Regex MethodAndAddress();
+}

@@ -208,6 +208,11 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   AdminLayout reads the cookie while prerendering (so MudBlazor's first paint is right; with no cookie a
   `prefers-color-scheme` stylesheet covers it until the live connection asks the browser) and
   `wwwroot/js/admin-theme.js` passes header.js's `hp:themechange` to MudBlazor. Snackbars are bottom centre.
+- Admin pages don't use `<HeadContent>`: only the last one rendered shows, and AdminLayout's carries `admin.css` and
+  `header.js`. A page that needs its own stylesheet links it in its body (as the users, single sign-on and audit pages
+  do with `css/admin-access.css`).
+- Times on admin pages: wrap the page in `<BrowserZone>` and show each time with `<LocalTime Value="..." />` ("3 hours
+  ago", the full date and time in the viewer's own time zone on hover and focus; UTC until the browser has answered).
 - **Add a section to the account area the same way**: `@attribute [AccountLink("Sessions", "Where you're signed in",
   Order = 20, Icon = Icons.Material.Outlined.Devices)]` on a `Components/Portal/` page, and wrap the page in
   `<AccountShell Section="/account/sessions" Title="Sessions">`. The shell draws the section menu (left on wide screens,
@@ -443,6 +448,10 @@ Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and
 The audit log is at `/admin/audit` (Admin and Co-Admin; only admins export CSV or change retention). The `audit`
 settings section holds `retentionDays` (default 365, 0 keeps everything); a background job deletes older entries daily
 in small batches and leaves an `audit.prune` entry.
+
+The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
+widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers. When you add an action
+key, add its phrase there; an unknown key reads as "Area: verb". The CSV export keeps the stored text.
 
 ### Integrations
 
