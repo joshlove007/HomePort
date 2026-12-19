@@ -11,8 +11,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261218234202_AddUserIdentityAttributes")]
-partial class _20261218234202_AddUserIdentityAttributes
+[Migration("20261219020314_AddGateFraming")]
+partial class _20261219020314_AddGateFraming
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -178,9 +178,6 @@ partial class _20261218234202_AddUserIdentityAttributes
                     .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER");
 
-                b.Property<bool>("IdentifiersVouched")
-                    .HasColumnType("INTEGER");
-
                 b.Property<string>("Issuer")
                     .IsRequired()
                     .HasMaxLength(500)
@@ -266,6 +263,16 @@ partial class _20261218234202_AddUserIdentityAttributes
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("Enabled")
+                    .HasColumnType("INTEGER");
+
+                b.PrimitiveCollection<string>("ExtraFrameAncestors")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("FixHttpRedirects")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Framing")
                     .HasColumnType("INTEGER");
 
                 b.Property<string>("Host")
@@ -613,10 +620,6 @@ partial class _20261218234202_AddUserIdentityAttributes
                 b.Property<bool>("Disabled")
                     .HasColumnType("INTEGER");
 
-                b.Property<string>("DisplayName")
-                    .HasMaxLength(200)
-                    .HasColumnType("TEXT");
-
                 b.Property<string>("Email")
                     .HasMaxLength(254)
                     .HasColumnType("TEXT")
@@ -638,18 +641,9 @@ partial class _20261218234202_AddUserIdentityAttributes
                 b.Property<bool>("Locked")
                     .HasColumnType("INTEGER");
 
-                b.Property<string>("OtherEmails")
-                    .HasMaxLength(4000)
-                    .HasColumnType("TEXT");
-
                 b.Property<string>("PasswordHash")
                     .HasMaxLength(500)
                     .HasColumnType("TEXT");
-
-                b.Property<string>("PrincipalName")
-                    .HasMaxLength(254)
-                    .HasColumnType("TEXT")
-                    .UseCollation("NOCASE");
 
                 b.Property<string>("SecurityStamp")
                     .IsRequired()
@@ -672,9 +666,6 @@ partial class _20261218234202_AddUserIdentityAttributes
                 b.HasKey("Id");
 
                 b.HasIndex("Email");
-
-                b.HasIndex("PrincipalName")
-                    .IsUnique();
 
                 b.HasIndex("Username")
                     .IsUnique();

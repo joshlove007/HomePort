@@ -315,6 +315,43 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.False(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId].Failing);
     }
 
+    [Fact]
+    public async Task A_card_or_region_answering_with_a_failure_is_a_failed_load()
+    {
+        var admin = await _factory.AddUserAsync("overview-flaky-failure", GroupLevels.Admin);
+        await EnableFlakyAsync();
+        using var client = await _factory.SignedInClientAsync(admin);
+        (await CompatCalls.GetAsync(client, FlakyWidget.QueuePath)).AssertSuccess(null);
+        Assert.False(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId].Failing);
+
+        FlakyWidget.CardFails = true;
+        try
+        {
+            // The card read its app (a 503 here) and answered 200 with a failure: that's an outage, not a success.
+            using var card = await client.GetHomepageDataAsync(new Uri("/homepage/data/" + FlakyWidget.TypeId, UriKind.Relative), Ct);
+            Assert.Equal(HttpStatusCode.OK, card.StatusCode);
+            Assert.Contains("\"failure\":\"unavailable\"", await card.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            Assert.Equal((true, 1), Loads());
+        }
+        finally
+        {
+            FlakyWidget.CardFails = false;
+        }
+
+        (await CompatCalls.GetAsync(client, FlakyWidget.QueuePath)).AssertSuccess(null);
+        using var region = await client.GetHomepageDataAsync(new Uri(FlakyWidget.RegionPath, UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, region.StatusCode);
+        Assert.Equal((true, 2), Loads());
+        Assert.Contains("Test flaky isn't loading", await GetAsync(client), StringComparison.Ordinal);
+
+        (bool Failing, int Failures) Loads()
+        {
+            var loads = _factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId];
+            return (loads.Failing, loads.Failures);
+        }
+    }
+
     private Task EnableFlakyAsync() => _factory.UpdateAsync(db =>
     {
         db.HomepageItems.Add(new HomepageItem { Type = FlakyWidget.TypeId, Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
@@ -358,11 +395,29 @@ public sealed class AdminOverviewTests : IDisposable
 
         public static volatile bool Down;
 
-        // Like Jellyfin's card: its regions load separately, so the card's own load reads nothing.
-        public override Task<object?> LoadAsync(HomepageWidgetContext context) => Task.FromResult<object?>(new { });
+        /// <summary>The card asks "the app" and answers 200 with a <c>failure</c>, as UniFi does when its controller answers 500.</summary>
+        public static volatile bool CardFails;
 
-        public override void MapEndpoints(IEndpointRouteBuilder app) =>
+        public const string RegionPath = "/homepage/test-flaky/region";
+
+        // Like Jellyfin's card: its regions load separately, so the card's own load reads nothing.
+        public override async Task<object?> LoadAsync(HomepageWidgetContext context)
+        {
+            if (!CardFails)
+            {
+                return new { };
+            }
+
+            using var response = await context.Services.GetRequiredService<IHttpClientFactory>().CreateClient(TypeId)
+                .GetAsync(new Uri("http://flaky.example.test/health"), context.Aborted);
+            return new { problem = "Not ready.", failure = HomepageCardFailure.Unavailable };
+        }
+
+        public override void MapEndpoints(IEndpointRouteBuilder app)
+        {
             app.MapGet(SearchPath, IResult () => throw new HttpRequestException("down")).WithWidgetErrors(TypeId);
+            app.MapGet(RegionPath, IResult () => Results.Json(new { items = Array.Empty<int>(), failure = HomepageCardFailure.Credentials })).WithWidgetErrors(TypeId);
+        }
 
         public override void MapCompat(RouteGroupBuilder api)
         {

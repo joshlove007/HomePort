@@ -24,8 +24,11 @@ public sealed class OverseerrWidgetTests : IDisposable
     private readonly HomePortFactory _factory;
 
     // Read when the app is first used, so a test may change them before its first request.
-    private TimeSpan _requestTimeout = TimeSpan.FromSeconds(2);
-    private OverseerrTitles _titles = new() { Deadline = TimeSpan.FromSeconds(1) };
+    // Generous, so a busy machine never turns a fake's instant answer into a timeout; the stalled test sets its own.
+    private TimeSpan _requestTimeout = TimeSpan.FromMinutes(2);
+
+    // The lookups' deadline only fires when a test fires it.
+    private OverseerrTitles _titles = new() { Time = new ManualTimers() };
 
     public OverseerrWidgetTests()
     {
@@ -404,10 +407,11 @@ public sealed class OverseerrWidgetTests : IDisposable
         }
 
         var card = GetAsync(user, DataPath);
-        // Four at a time: the first four are sent and stall; the other five wait for a slot.
-        for (var waited = 0; TitleLookups() < 4 && waited < 3000; waited++)
+        // Four at a time: the first four are sent and stall; the other five wait for a slot. Waits for the fake to see
+        // them, however long a busy machine takes.
+        for (var i = 0; i < 4; i++)
         {
-            await Task.Delay(10, Cancel);
+            await _seerr.TitleStalled.WaitAsync(Cancel);
         }
 
         Assert.Equal(4, TitleLookups());
@@ -415,76 +419,12 @@ public sealed class OverseerrWidgetTests : IDisposable
         // One deadline for all nine: firing it once ends the stalled four and the five still waiting.
         Assert.Equal(1, timers.Count);
         timers.FireAll();
-        var (status, body) = await card.WaitAsync(TimeSpan.FromSeconds(60), Cancel);
+        // Only a guard against a hang: the deadline has fired, nothing else is waited for.
+        var (status, body) = await card.WaitAsync(TimeSpan.FromMinutes(2), Cancel);
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.All(Rows(body), r => Assert.Equal("Unknown title", r.GetProperty("title").GetString()));
         Assert.Equal(9, Rows(body).Count);
-    }
-
-    /// <summary>A clock whose timers only fire when the test says so.</summary>
-    private sealed class ManualTimers : TimeProvider
-    {
-        private readonly List<ManualTimer> _timers = [];
-
-        public int Count
-        {
-            get
-            {
-                lock (_timers)
-                {
-                    return _timers.Count;
-                }
-            }
-        }
-
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
-        {
-            var timer = new ManualTimer(callback, state);
-            lock (_timers)
-            {
-                _timers.Add(timer);
-            }
-
-            return timer;
-        }
-
-        public void FireAll()
-        {
-            ManualTimer[] timers;
-            lock (_timers)
-            {
-                timers = [.. _timers];
-            }
-
-            foreach (var timer in timers)
-            {
-                timer.Fire();
-            }
-        }
-
-        private sealed class ManualTimer(TimerCallback callback, object? state) : ITimer
-        {
-            private bool _disposed;
-
-            public bool Change(TimeSpan dueTime, TimeSpan period) => !_disposed;
-
-            public void Fire()
-            {
-                if (!_disposed)
-                {
-                    callback(state);
-                }
-            }
-
-            public void Dispose() => _disposed = true;
-
-            public ValueTask DisposeAsync()
-            {
-                Dispose();
-                return ValueTask.CompletedTask;
-            }
-        }
     }
 
     [Theory]
@@ -750,6 +690,7 @@ public sealed class OverseerrWidgetTests : IDisposable
     [Fact]
     public async Task An_unreachable_or_stalled_seerr_gives_502_without_leaking_the_error()
     {
+        _requestTimeout = TimeSpan.FromSeconds(1);
         _seerr.Down = true;
         await SetUpAsync();
         using var user = await UserAsync(email: "alice@example.test");
@@ -764,9 +705,9 @@ public sealed class OverseerrWidgetTests : IDisposable
 
         _seerr.Down = false;
         _seerr.Stall = true;
-        var started = TimeProvider.System.GetTimestamp();
+        // Seerr never answers, so only HomePort's request timeout can end the call: answering at all proves it did.
         Assert.Equal(HttpStatusCode.BadGateway, (await GetAsync(user, DataPath)).Status);
-        Assert.True(TimeProvider.System.GetElapsedTime(started) < TimeSpan.FromSeconds(20));
+        Assert.True(_seerr.StallsCancelled > 0);
     }
 
     [Fact]

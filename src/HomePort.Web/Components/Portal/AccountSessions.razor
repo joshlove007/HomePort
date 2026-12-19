@@ -126,10 +126,10 @@
 
     protected override Task OnInitializedAsync() => LoadAsync();
 
-    // This device first, then the most recently used.
+    // This device first (pinned by the query, before its limit), then the most recently used.
     private async Task LoadAsync() =>
         _sessions = Caller.Id is { } id
-            ? [.. (await SessionConsole.ListAsync(Db, id, Caller.SessionId, Now, Aborted)).OrderByDescending(s => s.Current)]
+            ? await SessionConsole.ListAsync(Db, id, Caller.SessionId, Now, Aborted)
             : [];
 
     private async Task RevokeAsync()
