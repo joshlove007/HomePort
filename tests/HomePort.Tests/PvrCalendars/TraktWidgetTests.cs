@@ -412,6 +412,29 @@ public sealed class TraktWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task Linking_starts_on_the_public_host_so_the_state_cookie_comes_back()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "http://portal.example.test")] };
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(TraktSettings.Section, new TraktSettings { ClientId = ClientId }, Cancel);
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(TraktSettings.ClientSecretSecret, ClientSecret, Cancel);
+        }
+
+        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync(CompatCalls.Unique("traktpub"), GroupLevels.Admin));
+
+        using var elsewhere = await admin.GetAsync(new Uri("/api/v2/oauth/trakt", UriKind.Relative), Cancel);
+        using var onPublic = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/v2/oauth/trakt", UriKind.Relative));
+        onPublic.Headers.Host = "portal.example.test";
+        using var started = await admin.SendAsync(onPublic, Cancel);
+
+        Assert.Equal("http://portal.example.test/api/v2/oauth/trakt", elsewhere.Headers.Location!.OriginalString);
+        Assert.False(elsewhere.Headers.TryGetValues("Set-Cookie", out var cookies) && cookies.Any(c => c.StartsWith("homeport_trakt_link=", StringComparison.Ordinal)));
+        Assert.Equal("https://trakt.tv/oauth/authorize", started.Headers.Location!.GetLeftPart(UriPartial.Path));
+        Assert.Contains(started.Headers.GetValues("Set-Cookie"), c => c.StartsWith("homeport_trakt_link=", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Expiry_reads_iso_unix_seconds_and_milliseconds()
     {
         Assert.Equal(new DateTimeOffset(2027, 3, 1, 0, 0, 0, TimeSpan.Zero), TraktFeed.Expiry("2027-03-01T00:00:00Z"));

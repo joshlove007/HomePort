@@ -60,6 +60,11 @@ internal static partial class TraktOAuth
             return Back(http, await CompleteAsync(http, caller));
         }
 
+        if (OnPublicHost(http) is { } start)
+        {
+            return Results.Redirect(start);
+        }
+
         var saved = await TraktFeed.ReadSavedAsync(http.RequestServices, http.RequestAborted);
         var clientId = saved.Settings.ClientId.Trim();
         if (!TraktClient.IsUsable(clientId) || string.IsNullOrEmpty(saved.ClientSecret))
@@ -137,6 +142,27 @@ internal static partial class TraktOAuth
             await db.SaveChangesAsync(http.RequestAborted);
         });
         return "linked";
+    }
+
+    /// <summary>
+    /// This route on HomePort's public URL, when the request came in on another host; null when it's the same host or
+    /// there's no public URL. Trakt sends the browser back to the public URL, and the state cookie is host-only, so the
+    /// link has to start there. Only ever the configured address, never one the request names.
+    /// </summary>
+    private static string? OnPublicHost(HttpContext http)
+    {
+        var publicUrl = http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl;
+        if (string.IsNullOrWhiteSpace(publicUrl) || !Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out var portal))
+        {
+            return null;
+        }
+
+        // Cookies are kept per host name, whatever the port or scheme, so only the name counts (and a proxy that
+        // doesn't forward the scheme can't cause a loop).
+        var host = http.Request.Host.Host;
+        return string.Equals(host, portal.IdnHost, StringComparison.OrdinalIgnoreCase) || string.Equals(host, portal.Host, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : RedirectUri(BaseUrl(http));
     }
 
     /// <summary>The pending link from the cookie, which is deleted: each one is used once.</summary>
