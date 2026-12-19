@@ -495,6 +495,17 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Scrollbars.** The sidebar, launcher and quick switcher share thin overlay-style scrollbars (`app.css`): 8px with a
   kept gutter (`scrollbar-gutter: stable`, no shift when scrolling starts), a rounded thumb in the text colour at low
   opacity, no track or arrows; `scrollbar-width`/`scrollbar-color` for Firefox only.
+- **Same-window tabs (experimental).** `Tab.SameWindow` only counts for new-window tabs (`MenuTab.SameWindow`):
+  `TabLink` renders a plain link (no `target`, `rel="noopener noreferrer"`, no new-window arrow) and the quick switcher
+  opens it in place. The tab editor's "Opens" choice is `Components/Admin/TabDisplaySelect.razor`, which also says
+  whether the address's host is a gated app with the HomePort button on (`GateConfig.Routes`, `GateRoute.InjectBar`).
+  Organizr-compatible rows (`CompatRows.Tab`) never show `SameWindow`.
+- **HomePort button (experimental, docs/gate.md).** `Gate/Proxy/BarInjection.cs` holds the gate's request and
+  response transforms (registered last in `GateTransforms.Apply`, because writing the body sends the headers; any
+  transform that changes headers must run before it) and `ScriptAllowed`, the CSP check. `Gate/Proxy/BarScript.cs`
+  serves `/.homeport/bar.js` from `UseGate`; the script itself is `Gate/Proxy/bar.js`, embedded as the `GateBar.js`
+  resource, with `__HOMEPORT_BAR_CONFIG__` replaced by JSON (`{"portal": ..., "app": ...}`). Keep it to DOM calls and
+  CSSOM (no `innerHTML`, no inline `style` attributes, no requests), so strict CSP and Trusted Types pages run it.
 
 ### Iframe security
 

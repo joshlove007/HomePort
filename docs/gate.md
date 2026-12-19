@@ -39,6 +39,7 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 | Showing inside HomePort | Let the app decide (default), Allow HomePort to show it, or Only HomePort may show it; see [below](#showing-inside-homeport). |
 | Other sites allowed to embed it | Extra origins for the two framing choices, such as `https://dash.example.com`. |
 | Fix http:// redirects to https | Off by default (ticked for you when you pick a framing choice); see [below](#fix-http-redirects). |
+| Show the HomePort button | Experimental, off by default; see [below](#homeport-button-experimental). |
 | Enabled, Maintenance | A disabled app is HomePort's again; maintenance shows a 503 page with your message. |
 
 ### Modes
@@ -205,6 +206,54 @@ from an opaque origin, without the HomePort sign-in cookie, and the gate answers
 
 The cookie names the session, so signing out or revoking the session ends it too. Return URLs never leave the app's
 host. `/.homeport/` on a gated host belongs to the gate.
+
+## HomePort button (experimental)
+
+Some apps can't be shown inside HomePort, and a new window leaves people without a way back. With **Show the HomePort
+button (experimental)** on for an app, the gate adds a small "HomePort" button to the app's pages when they're opened
+in a window of their own. It sits in the bottom-left corner (people can move it to the right or shrink it to the logo;
+the choice lasts for the browser tab) and links to `<PublicUrl>/`. It's off by default, and with it off nothing about
+the app's responses changes.
+
+> **The button runs inside the app's pages.** A misbehaving app can hide it or change where it points, so it's only a
+> shortcut: HomePort's sign-in page is always at your `PublicUrl`. Turn it off if the app misbehaves.
+
+A tab can open such an app in the portal's own window: in the tab editor choose **Opens: This window, with a HomePort
+button (experimental)** (stored as a new-window tab, type 2, with `SameWindow`; Organizr-compatible routes keep
+reporting type 2). The editor says when the address's host isn't a gated app with the button on.
+
+How it works:
+
+- Only a `GET` for a top-level page (`Sec-Fetch-Dest: document`, no `Range`, no `Cache-Control: no-transform`) is a
+  candidate. Browsers send `Sec-Fetch-Dest` to https sites only, so the button needs the app on https. Frames, scripts,
+  API calls, `HEAD`, WebSockets and HomePort's own host are never touched.
+- For candidates the gate asks the app for the whole page, uncompressed (`Accept-Encoding: identity`, without the
+  browser's `If-None-Match` and `If-Modified-Since`, so a copy cached before the button was on isn't kept). Only a
+  `200` with `Content-Type: text/html` in an ASCII-compatible encoding (no UTF-16 or UTF-32 charset or byte order
+  mark) that isn't a download (`Content-Disposition: attachment`) or marked `Cache-Control: no-transform` is changed:
+  decoded if the app compressed it anyway (gzip, br, deflate), passed on as it arrives (never held back whole) and
+  followed by `<script src="https://<app host>/.homeport/bar.js" async></script>` after its last byte (absolute, so a
+  `<base href>` on the page can't send it elsewhere). `ETag`, `Content-Length`, `Accept-Ranges` and digests are
+  dropped (the bytes differ from the app's); compression is up to your reverse proxy. HTML answers and `304`s of such
+  apps get `Vary: Sec-Fetch-Dest`.
+- **The app's Content-Security-Policy is never changed.** If it has a nonce, the tag carries the same nonce. If its
+  policy wouldn't run a script from the app's own origin (`'strict-dynamic'` without a nonce, hash-only lists, no
+  `'self'`, two policies with different nonces), the page is left alone and the answer says
+  `X-HomePort-Bar: skipped-csp`. Changed pages say `X-HomePort-Bar: injected`.
+- `/.homeport/bar.js` is the same for everyone: HomePort's address and the app's host name, nothing else. It sends no
+  requests, reads no cookies and carries no tokens. The gate serves it on hosts with the button on, and answers 404 on
+  every other gated host. The button lives in a closed shadow root under `<html>` (so single-page apps that replace
+  their `<body>` keep it), is styled without inline styles, works with the keyboard and follows the system's light or
+  dark mode and reduced motion. If the page removes it, it comes back, up to 20 times.
+
+Known limits:
+
+- A CSP in a `<meta>` tag can't be seen by the gate; it silently blocks the button (the page works as before).
+- Pages whose policy uses hashes with `'strict-dynamic'` are skipped.
+- The app's own scripts run first and can hide the button, move it or point it elsewhere (a lab test re-pointed it to
+  a fake sign-in page). Treat it as a convenience, never as the way to reach HomePort's sign-in.
+- HomePort's code now runs on every page of the app; a bug in `bar.js` would be a bug in every app that has the button
+  on.
 
 ## Health, maintenance and logs
 
