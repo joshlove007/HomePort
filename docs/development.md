@@ -408,8 +408,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   The launcher on wide screens is a 472px popover, four tiles to a row, `max-height: min(70vh, 640px)`; its tiles
   scroll in `.hp-launcher-body`, which shades an edge with more tiles beyond it (CSS only, `--hp-scroll-shadow`). On
   opening and after each change to the filter (which also scrolls back to the top), `header.js` sizes the body to whole rows (the tallest grid cell of each row counts; it ends 8px under the
-  last row that fits, or where the next row starts if that's sooner, never through a tile; on a short window where the 70vh cap leaves no room for even the first whole row, the cap rises just enough for it when the window has room below the button, never past its bottom less 8px)
-  and, while more tiles wait below, sets `data-hp-more` on the panel for a 16px fade into the surface at the bottom
+  last row that fits, or where the next row starts if that's sooner, never through a tile; on a short window where the 70vh cap leaves no room for even the first whole row, the cap rises just enough for it when the window has room below the button for the row itself, the 8px under it cut short if need be, never past its bottom less 8px; a lone row gets the body's whole height when it fits)
+  and, while more tiles wait below (not just a lone row's padding), sets `data-hp-more` on the panel for a 16px fade into the surface at the bottom
   edge (clear of the scrollbar gutter). Names
   wrap to two lines. With more than 12 tabs (`AppLauncher.FilterFrom`) a "Filter apps" field sits at the top: it takes
   focus on opening on wide screens (on phones the current tile does, so no keyboard pops up), matches tab and category

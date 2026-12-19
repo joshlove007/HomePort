@@ -225,13 +225,14 @@ public sealed class CalendarWidgetTests : IDisposable
         var load = CardAsync(user);
         // The body never ends, so only a timeout can: the test fires the shared read's own once it stalls. Cancellation
         // runs through the linked tokens synchronously, so the stalled read's token is cancelled as soon as it's fired
-        // (not only later by the client's real-time request timeout, or by the read's backstop leaving it running).
-        await stall.Stalled.Task.WaitAsync(Cancel);
+        // (not only later by the client's real-time request timeout, or by the read's backstop leaving it running). The
+        // waits' time limits only turn a read that failed before stalling into a failure instead of a hang.
+        await stall.Stalled.Task.WaitAsync(TimeSpan.FromMinutes(2), Cancel);
         _timers.FireAll();
         Assert.True(stall.StalledOn.IsCancellationRequested);
         var (status, card) = await load;
 
-        await stall.GaveUp.Task.WaitAsync(Cancel);
+        await stall.GaveUp.Task.WaitAsync(TimeSpan.FromMinutes(2), Cancel);
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(["Family dinner"], Titles(card.GetProperty("events")));
         Assert.Equal("3 calendars couldn't be read.", card.GetProperty("problem").GetString());
@@ -255,6 +256,11 @@ public sealed class CalendarWidgetTests : IDisposable
         // only turns that into a failure instead of a hang).
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             new IcalClient(http).GetAsync(new Uri("https://slow.test/stall.ics"), null, IcalSource.MaxBytes, Cancel).WaitAsync(TimeSpan.FromMinutes(2), Cancel));
+
+        // A timeout before the body was read would end it too; the read must have reached the stall and been cancelled there.
+        Assert.True(stall.Stalled.Task.IsCompleted, "The read never reached the stalled body.");
+        Assert.True(stall.GaveUp.Task.IsCompleted, "The stalled body read wasn't cancelled.");
+        Assert.True(stall.StalledOn.IsCancellationRequested);
     }
 
     [Fact]
@@ -317,7 +323,8 @@ public sealed class CalendarWidgetTests : IDisposable
         var first = Task.Run(() => IcalSource.ReadAsync(request.ServiceProvider, feed, new CalendarSettings(), window, leaving.Token), Cancel);
         try
         {
-            await redirecting.Task.WaitAsync(Cancel);
+            // Guarded: a read that fails before it reaches the redirect never signals, and should fail, not hang.
+            await redirecting.Task.WaitAsync(TimeSpan.FromMinutes(2), Cancel);
             await leaving.CancelAsync();
             await request.DisposeAsync();
         }

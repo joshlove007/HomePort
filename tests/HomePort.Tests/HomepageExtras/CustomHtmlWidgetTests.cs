@@ -145,7 +145,8 @@ public sealed partial class CustomHtmlWidgetTests : IDisposable
         var home = await user.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
         using var card = await user.GetHomepageDataAsync(new Uri("/homepage/data/customhtml01", UriKind.Relative), Cancel);
         var data = JsonElement.Parse(await card.Content.ReadAsStringAsync(Cancel));
-        using var response = await user.GetAsync(new Uri("/homepage/customhtml/customhtml01?size=1", UriKind.Relative), Cancel);
+        // The copy the page really loads: the card's sizer address, version and all.
+        using var response = await user.GetAsync(new Uri("/" + data.GetProperty("sizer").GetString(), UriKind.Relative), Cancel);
         var body = await response.Content.ReadAsStringAsync(Cancel);
         var policy = response.Headers.GetValues("Content-Security-Policy").Single();
 

@@ -159,7 +159,8 @@ internal static partial class TautulliAdmin
     /// </summary>
     internal static string? OtherUrlsNote(string? storedUrl)
     {
-        var others = (storedUrl ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length - 1;
+        // Counted after the first position, which is the one in use even when it's empty (",http://t2" uses none of them).
+        var others = (storedUrl ?? string.Empty).Split(',', StringSplitOptions.TrimEntries).Skip(1).Count(url => url.Length > 0);
         return others switch
         {
             <= 0 => null,
