@@ -194,6 +194,28 @@ public sealed class ChatTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public void A_listener_too_far_behind_is_cut_off_instead_of_losing_events()
+    {
+        var hub = new ChatHub();
+        using var slow = hub.Listen(1)!;
+        using var reading = hub.Listen(2)!;
+
+        for (var i = 0; i < ChatHub.Pending; i++)
+        {
+            hub.Publish(new ChatEvent("message", i));
+            Assert.True(reading.Reader.TryRead(out _));
+        }
+
+        Assert.False(slow.Lost);
+        hub.Publish(new ChatEvent("delete", new { id = 1 }));
+
+        Assert.True(slow.Lost);
+        Assert.False(reading.Lost);
+        Assert.True(reading.Reader.TryRead(out var delete));
+        Assert.Equal("delete", delete.Type);
+    }
+
+    [Fact]
     public async Task Organizr_routes_follow_the_chat_group()
     {
         await UseAsync(new ChatSettings { Enabled = true, GroupId = GroupLevels.PowerUser });
