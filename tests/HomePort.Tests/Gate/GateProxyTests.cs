@@ -70,6 +70,7 @@ public sealed class GateFixture : IAsyncLifetime
                 App("iso2.example.com", configure: a => a.HostOnlyCookie = true),
                 App("sso.example.com", configure: a => a.PassPortalCookies = true),
                 App("rewrite.example.com", configure: a => a.PreserveHost = false),
+                App("named.example.com", configure: a => (a.ForwardCookies, a.CookieAllowList) = (GateCookieForwarding.OnlyNamed, ["SonarrAuth", "app_*"])),
                 App("off.example.com", configure: a => a.Enabled = false));
             await db.SaveChangesAsync();
             foreach (var app in await db.GatedApps.ToListAsync())
@@ -118,7 +119,8 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("/calendar", echo.GetProperty("path").GetString());
         Assert.Equal("?week=2", echo.GetProperty("query").GetString());
-        Assert.Equal("app_session=keep-me; jellyfin_credentials=y; connect.sid=z; mpt=p; homeport_theme=dark", EchoHeader(echo, "cookie"));
+        // jellyfin_credentials is for Jellyfin's host only (JellyfinHandoff).
+        Assert.Equal("app_session=keep-me; connect.sid=z; mpt=p; homeport_theme=dark", EchoHeader(echo, "cookie"));
         Assert.Equal(user.Username, EchoHeader(echo, "remote-user"));
         Assert.Equal("allowed@example.test", EchoHeader(echo, "remote-email"));
         Assert.Equal("User", EchoHeader(echo, "remote-groups"));
@@ -204,6 +206,20 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     }
 
     [Fact]
+    public async Task An_open_path_answer_to_a_rejected_organizr_cookie_is_private()
+    {
+        var compatName = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetCookieNameAsync(Cancel));
+
+        // The cookie doesn't sign anyone in (expired, revoked, or from another address under matchUserIP), so the gate
+        // answers as for a guest. The same cookie may be good from another address or later: never cache that answer.
+        using var stale = await SendAsync("paths.example.com", "/public", $"{compatName}=not-a-valid-token");
+
+        Assert.Equal(HttpStatusCode.OK, stale.StatusCode);
+        Assert.Null(EchoHeader(await EchoAsync(stale), "remote-user"));
+        Assert.True(stale.Headers.CacheControl is { Private: true, Public: false, MaxAge: null }, stale.Headers.CacheControl?.ToString());
+    }
+
+    [Fact]
     public async Task A_guests_open_path_answer_varies_on_the_cookie_and_fetch_site_besides_what_the_app_varies_on()
     {
         using var open = await SendAsync("paths.example.com", "/public");
@@ -215,6 +231,22 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         // The organizr cookie doesn't count cross-site, so an app that already varies on the cookie still needs the fetch site.
         Assert.Equal(["cookie", "Sec-Fetch-Site"], alreadyCookie.Headers.Vary);
         Assert.Equal(["*"], everything.Headers.Vary);
+    }
+
+    [Fact]
+    public async Task An_app_set_to_named_cookies_gets_only_those_and_its_own_cookie_names_are_offered_to_the_admin()
+    {
+        var user = await AddUserAsync("named", GroupLevels.User);
+        var session = await SessionCookieAsync(user);
+
+        using var response = await SendAsync("named.example.com", "/?h=Set-Cookie:SonarrAuth=new;%20HttpOnly&h=Set-Cookie:other-app=x",
+            $"{session}; SonarrAuth=keep; app_theme=dark; connect.sid=seerr; jellyfin_credentials=token; Other=1");
+        var echo = await EchoAsync(response);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(user.Username, EchoHeader(echo, "remote-user"));
+        Assert.Equal("SonarrAuth=keep; app_theme=dark", EchoHeader(echo, "cookie"));
+        Assert.Equal(["SonarrAuth", "other-app"], Factory.Services.GetRequiredService<GateAppCookies>().Seen(fixture.Apps["named.example.com"]));
     }
 
     [Fact]
@@ -389,7 +421,8 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         using var sso = await SendAsync("sso.example.com", "/", $"{session}; {compatName}=c; jellyfin_credentials=y; {HostCookie}=z");
         using var rewritten = await SendAsync("rewrite.example.com", "/", session);
 
-        Assert.Equal($"{compatName}=c; jellyfin_credentials=y", EchoHeader(await EchoAsync(sso), "cookie"));
+        // jellyfin_credentials only goes to Jellyfin's own host.
+        Assert.Equal($"{compatName}=c", EchoHeader(await EchoAsync(sso), "cookie"));
         Assert.Equal(new Uri(fixture.Backend.Url).Authority, EchoHeader(await EchoAsync(rewritten), "host"));
         Assert.Equal("rewrite.example.com", EchoHeader(await EchoAsync(rewritten), "x-forwarded-host"));
     }

@@ -10,6 +10,7 @@ using HomePort.Tests.Arr;
 using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.Arr;
 using HomePort.Web.Homepage.Widgets.Calendar;
+using HomePort.Web.Homepage.Widgets.Upcoming;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Calendar;
@@ -29,13 +30,16 @@ public sealed class CalendarWidgetTests : IDisposable
         {
             TestServices = services =>
             {
-                foreach (var name in ArrApp.All.Select(app => app.ClientName).Append(IcalSource.ClientName))
+                foreach (var name in ArrApp.All.Select(app => app.ClientName).Append(IcalSource.ClientName).Append("sickrage"))
                 {
                     foreach (var tls in Enum.GetValues<IntegrationTls>())
                     {
                         services.AddHttpClient(IntegrationHttp.ClientName(name, tls)).ConfigurePrimaryHttpMessageHandler(() => _servers);
                     }
                 }
+
+                // A second feed behind SickRage's gate that always throws, for the "one failing feed" test.
+                services.AddSingleton(new CalendarFeed("sickrage", "Broken feed", _ => throw new InvalidOperationException("synthetic failure")));
 
                 // Short, so the stalled feed doesn't hold the test for long.
                 services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromSeconds(1));
@@ -290,6 +294,78 @@ public sealed class CalendarWidgetTests : IDisposable
         Assert.Equal(1, _servers.Count("cal.test/old.ics"));
     }
 
+    private const string SickRageKey = "abcdefabcdefabcdefabcdefabcdef12";
+
+    /// <summary>SickRage set up behind a fake SickChill whose future list has one episode today, one in 3 days and one in 60.</summary>
+    private async Task SetUpSickRageAsync(int groupId, bool down = false)
+    {
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Now, TimeZoneInfo.Local).DateTime);
+        object Episode(string show, int days) => new
+        {
+            airdate = today.AddDays(days).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            show_name = show,
+            season = 1,
+            episode = days + 1,
+            ep_name = "Synthetic",
+            indexerid = 1000 + days,
+        };
+        var future = JsonSerializer.Serialize(new
+        {
+            result = "success",
+            data = new { today = new[] { Episode("Sick Show", 0) }, soon = new[] { Episode("Soon Show", 3) }, later = new[] { Episode("Far Show", 60) } },
+        });
+        _servers.Feeds[$"sickchill.test/api/{SickRageKey}/"] = _ => down
+            ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(future, System.Text.Encoding.UTF8, "application/json") };
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        db.HomepageItems.Add(new HomepageItem { Type = "sickrage", Enabled = true, Order = 14, RequiredGroupId = groupId });
+        await db.SaveChangesAsync(Cancel);
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync("homepage.sickrage", new ServerListSettings { Url = "http://sickchill.test" }, Cancel);
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync("homepage.sickrage.token", SickRageKey, Cancel);
+    }
+
+    [Fact]
+    public async Task Other_apps_calendar_feeds_join_behind_their_own_gate_and_window()
+    {
+        _servers.Feed("cal.test/family.ics", Ics(("a", Now.AddHours(30), "Family dinner")));
+        await SetUpAsync(FamilyFeed, [new IcalFeedSettings { Name = "Family" }]);
+        await SetUpSickRageAsync(GroupLevels.PowerUser);
+        using var user = await UserAsync();
+        using var power = await UserAsync(GroupLevels.PowerUser);
+
+        // Not allowed to see SickRage's card: its feed is never even read for this caller.
+        Assert.Equal(["Family dinner"], Titles((await CompatCalls.GetAsync(user, "/api/v2/homepage/calendar")).Data));
+        Assert.Equal(["Family"], (await CardAsync(user)).Body.GetProperty("sources").EnumerateArray().Select(s => s.GetProperty("label").GetString()));
+        Assert.Equal(0, _servers.Count("sickchill.test"));
+
+        // Allowed: in, trimmed to the calendar's window (the episode 60 days out isn't), with its own colour and label.
+        var titles = Titles((await CompatCalls.GetAsync(power, "/api/v2/homepage/calendar")).Data);
+        Assert.Contains("Sick Show", titles);
+        Assert.Contains("Soon Show", titles);
+        Assert.DoesNotContain("Far Show", titles);
+        var card = (await CardAsync(power)).Body;
+        Assert.Contains(card.GetProperty("sources").EnumerateArray(),
+            s => s.GetProperty("key").GetString() == "sickrage" && s.GetProperty("label").GetString() == "SickRage" && s.GetProperty("color").GetString() == CalendarColors.Indigo);
+        Assert.Contains(card.GetProperty("events").EnumerateArray(), e => e.GetProperty("source").GetString() == "sickrage");
+    }
+
+    [Fact]
+    public async Task A_failing_app_feed_doesnt_hide_the_others()
+    {
+        _servers.Feed("cal.test/family.ics", Ics(("a", Now.AddHours(30), "Family dinner")));
+        await SetUpAsync(FamilyFeed, [new IcalFeedSettings { Name = "Family" }]);
+        await SetUpSickRageAsync(GroupLevels.User, down: true);
+        using var user = await UserAsync();
+
+        var (status, card) = await CardAsync(user);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(["Family dinner"], Titles(card.GetProperty("events")));
+        Assert.Equal("SickRage and Broken feed couldn't be read.", card.GetProperty("problem").GetString());
+        Assert.Equal(["Family dinner"], Titles((await CompatCalls.GetAsync(user, "/api/v2/homepage/calendar")).Data));
+        Assert.DoesNotContain("synthetic failure", string.Join('\n', _factory.Logs.Entries.Select(e => e.Message)), StringComparison.Ordinal);
+    }
     [Fact]
     public async Task Nothing_readable_is_a_card_failure_or_the_usual_unreachable_answer()
     {

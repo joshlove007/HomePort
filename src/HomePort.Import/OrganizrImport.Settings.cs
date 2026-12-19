@@ -68,6 +68,12 @@ public sealed partial class OrganizrImport
                 sections[rule.Section] = section = [];
             }
 
+            // A text setting given as a PHP array (HEALTHCHECKS-all-items) is kept as its JSON.
+            if (raw is OrderedDictionary<string, object?> nested && rule.Kind is ValueKind.Text or ValueKind.JsonText)
+            {
+                raw = ToJson(nested)!.ToJsonString();
+            }
+
             section[rule.Property] = ToSetting(rule, present ? raw : rule.Default, run.Report);
             if (present)
             {
@@ -76,6 +82,8 @@ public sealed partial class OrganizrImport
         }
 
         MapLdapBackend(run, sections["ldap"]);
+        MapSelfService(run, sections);
+        await MapMailAsync(run, sections, cancellationToken);
         WarnAboutWeakSettings(run, sections);
 
         var count = run.Report.Count("Settings sections");
@@ -120,6 +128,7 @@ public sealed partial class OrganizrImport
             {
                 ValueKind.Flag => $"{rule.Key} isn't true or false; Organizr's default is used.",
                 ValueKind.Number => $"{rule.Key} isn't a whole number; Organizr's default is used.",
+                ValueKind.JsonText => $"{rule.Key} isn't a JSON list, so it was imported empty; add the services again.",
                 _ => $"{rule.Key} isn't a JSON object, so it was imported empty; set the group mappings again.",
             });
         }

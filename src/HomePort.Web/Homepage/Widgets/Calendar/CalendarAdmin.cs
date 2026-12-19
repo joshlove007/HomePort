@@ -33,6 +33,12 @@ internal sealed class CalendarForm
 
     public string LidarrColor { get; set; } = CalendarColors.Green;
 
+    public string CouchpotatoColor { get; set; } = CalendarColors.Teal;
+
+    public string SickrageColor { get; set; } = CalendarColors.Indigo;
+
+    public string TraktColor { get; set; } = CalendarColors.Red;
+
     public bool IcalDisableCertCheck { get; set; }
 
     public bool IcalUseCustomCertificate { get; set; }
@@ -90,6 +96,9 @@ internal static class CalendarAdmin
         SonarrColor = settings.ColorOf("sonarr"),
         RadarrColor = settings.ColorOf("radarr"),
         LidarrColor = settings.ColorOf("lidarr"),
+        CouchpotatoColor = settings.ColorOf("couchpotato"),
+        SickrageColor = settings.ColorOf("sickrage"),
+        TraktColor = settings.ColorOf("trakt"),
         IcalDisableCertCheck = settings.IcalDisableCertCheck,
         IcalUseCustomCertificate = settings.IcalUseCustomCertificate,
         Feeds = [.. settings.Feeds(CalendarSettings.Addresses(addresses)).Select(feed => new CalendarFeedForm
@@ -144,6 +153,9 @@ internal static class CalendarAdmin
             section["sonarrColor"] = form.SonarrColor;
             section["radarrColor"] = form.RadarrColor;
             section["lidarrColor"] = form.LidarrColor;
+            section["couchpotatoColor"] = form.CouchpotatoColor;
+            section["sickrageColor"] = form.SickrageColor;
+            section["traktColor"] = form.TraktColor;
             section["icalFeeds"] = JsonSerializer.SerializeToNode(form.Feeds.Select(feed => new IcalFeedSettings
             {
                 Name = feed.Name.Trim(),
@@ -248,7 +260,7 @@ internal static class CalendarAdmin
             return Invalid($"Show 1 to {CalendarSettings.MaxLimit} events.");
         }
 
-        if (new[] { form.SonarrColor, form.RadarrColor, form.LidarrColor }.Concat(form.Feeds.Select(f => f.Color)).Any(c => !CalendarColors.IsValid(c)))
+        if (new[] { form.SonarrColor, form.RadarrColor, form.LidarrColor, form.CouchpotatoColor, form.SickrageColor, form.TraktColor }.Concat(form.Feeds.Select(f => f.Color)).Any(c => !CalendarColors.IsValid(c)))
         {
             return AdminError.Invalid("Colour");
         }

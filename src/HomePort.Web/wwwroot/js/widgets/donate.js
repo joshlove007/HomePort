@@ -1,4 +1,4 @@
-// HomePort Donate card: sends the amount to HomePort, which asks Stripe for a hosted checkout page, then opens that page.
+// HomePort Donate card: sends the amount as typed to HomePort, which asks Stripe for a hosted checkout page, then opens that page.
 // Stripe's keys stay on the server; the only thing that comes back is the page's https address.
 (() => {
   'use strict';
@@ -26,11 +26,19 @@
     event.preventDefault();
     const input = form.querySelector('input[name="amount"]');
     const button = form.querySelector('button[type="submit"]');
-    const decimals = Number(form.dataset.decimals) === 0 ? 0 : 2;
-    const value = Number(String(input?.value || '').replace(',', '.'));
+    // The amount goes to HomePort as typed and is never rounded: one the input's step doesn't allow (300.5 yen, 5.5
+    // shillings, 7.505 dollars) is refused here, and again on the server.
+    const text = String(input?.value || '').trim().replace(',', '.');
+    const step = String(input?.step || '0.01');
+    const allowed = step.includes('.') ? step.split('.')[1].length : 0;
+    const match = /^(\d+)(?:\.(\d+))?$/.exec(text);
     const minimum = Number(input?.min || 0);
-    if (!Number.isFinite(value) || value <= 0 || value < minimum) {
-      showError(form, `Enter an amount of at least ${input?.min || 'the minimum'}.`);
+    const problem = !match || Number(text) <= 0 || Number(text) < minimum ? `Enter an amount of at least ${input?.min || 'the minimum'}.`
+      : (match[2] || '').replace(/0+$/, '').length > allowed
+        ? (allowed === 0 ? 'Donate a whole amount: this currency has no fractions.' : `Use at most ${allowed} decimal places.`)
+        : null;
+    if (problem) {
+      showError(form, problem);
       input?.focus();
       return;
     }
@@ -46,7 +54,7 @@
         credentials: 'same-origin',
         cache: 'no-store',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-HomePort-Homepage': '1' },
-        body: JSON.stringify({ amount: Math.round(value * 10 ** decimals) }),
+        body: JSON.stringify({ amount: text }),
       });
       const data = await response.json().catch(() => null);
       const url = data && typeof data.url === 'string' ? new URL(data.url) : null;

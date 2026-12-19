@@ -125,16 +125,17 @@ internal sealed class IcalZones
 
     private static TimeZoneInfo? TryFind(string id) => TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) ? zone : null;
 
-    /// <summary>A wall-clock time in a skipped hour (spring forward) moves on by the hour; a repeated one takes the earlier moment.</summary>
+    /// <summary>
+    /// A wall-clock time the clocks skip (spring forward) is read with the offset from before the change, so it lands
+    /// as far past the change as it is past its start whatever the change's length (30 minutes on Lord Howe Island); a
+    /// repeated one takes the earlier moment.
+    /// </summary>
     private static Zone FromSystem(TimeZoneInfo zone) => new(
         (local, _) =>
         {
-            if (zone.IsInvalidTime(local))
-            {
-                local = local.AddHours(1);
-            }
-
-            var offset = zone.IsAmbiguousTime(local) ? zone.GetAmbiguousTimeOffsets(local).Max() : zone.GetUtcOffset(local);
+            var offset = zone.IsInvalidTime(local) ? zone.GetUtcOffset(local.AddHours(-6))
+                : zone.IsAmbiguousTime(local) ? zone.GetAmbiguousTimeOffsets(local).Max()
+                : zone.GetUtcOffset(local);
             return new DateTimeOffset(local, offset);
         },
         local => !zone.IsInvalidTime(local));
@@ -142,7 +143,14 @@ internal sealed class IcalZones
     /// <summary>A VTIMEZONE's offset at a wall-clock time: the latest of its observances to have started by then.</summary>
     private Zone Defined(IcalComponent definition)
     {
-        var parts = definition.Children.Where(c => c.Name is "STANDARD" or "DAYLIGHT").Take(MaxObservances).ToList();
+        var parts = definition.Children.Where(c => c.Name is "STANDARD" or "DAYLIGHT").Take(MaxObservances + 1).ToList();
+        if (parts.Count > MaxObservances)
+        {
+            // More parts than are read: the zone may be wrong somewhere, so the feed says it's partial.
+            _budget.MarkCut();
+            parts.RemoveAt(MaxObservances);
+        }
+
         if (!_budget.Take(parts.Count))
         {
             return Utc;
@@ -183,7 +191,10 @@ internal sealed class IcalZones
         }
 
         return new Zone(
-            (local, exact) => new DateTimeOffset(local, ChangeAt(local, exact)?.OffsetTo ?? earliest.OffsetFrom),
+            // Inside a change that skips time (clocks forward), the offset from before it, as for system zones.
+            (local, exact) => new DateTimeOffset(local, ChangeAt(local, exact) is not { } change ? earliest.OffsetFrom
+                : change.OffsetTo > change.OffsetFrom && local < change.Onset + (change.OffsetTo - change.OffsetFrom) ? change.OffsetFrom
+                : change.OffsetTo),
             local => ChangeAt(local, exact: true) is not { } change || change.OffsetTo <= change.OffsetFrom || local >= change.Onset + (change.OffsetTo - change.OffsetFrom));
     }
 
@@ -230,8 +241,39 @@ internal sealed class IcalZones
         }
 
         var rule = component.First("RRULE") is { } rrule ? IcalRule.Parse(rrule.Value) : null;
-        var dates = IcalReader.Times(component.All("RDATE")).Take(MaxDatesPerObservance).Select(d => d.Value).ToList();
-        return new ZoneObservance(start.Value, from ?? to.Value, to.Value, rule is { Supported: true, Frequency: IcalFrequency.Yearly } ? rule : null, dates);
+        var dates = IcalReader.Times(component.All("RDATE")).Take(MaxDatesPerObservance + 1).Select(d => d.Value).ToList();
+        if (dates.Count > MaxDatesPerObservance)
+        {
+            _budget.MarkCut();
+            dates.RemoveAt(MaxDatesPerObservance);
+        }
+
+        var yearly = rule is { Supported: true, Frequency: IcalFrequency.Yearly } ? rule : null;
+        return new ZoneObservance(start.Value, from ?? to.Value, to.Value, yearly, dates, yearly is { Count: { } count } ? Counted(start.Value, yearly, count) : null);
+    }
+
+    /// <summary>
+    /// The changes a yearly rule with COUNT makes: its start and then each year's change that happens, COUNT in all (a
+    /// rule for 29 February changes in leap years only, so COUNT=2 from 2024 means 2024 and 2028). Each year looked at
+    /// costs the budget; when it's gone, the changes found so far are kept.
+    /// </summary>
+    private List<DateTime> Counted(DateTime start, IcalRule rule, int count)
+    {
+        var changes = new List<DateTime> { start };
+        for (long year = start.Year; changes.Count < count && year <= 9998 && (rule.Until is null || year <= rule.Until.Value.Year); year += rule.Interval)
+        {
+            if (!_budget.Take(OnsetCost))
+            {
+                break;
+            }
+
+            if (rule.YearlyOnset(start, (int)year) is { } onset && onset > start && (rule.Until is null || onset <= rule.Until.Value.AddDays(1)))
+            {
+                changes.Add(onset);
+            }
+        }
+
+        return changes;
     }
 
     /// <summary>A UTC offset such as <c>-0500</c> or <c>+053000</c>, within the ±14 hours a clock can be off UTC.</summary>
@@ -252,17 +294,46 @@ internal sealed class IcalZones
         return minutes > 59 || hours > 23 ? null : text[0] == '-' ? -offset : offset;
     }
 
+    /// <summary>
+    /// The last two of <paramref name="changes"/> (in ascending order) in or before <paramref name="lastYear"/>, found by
+    /// binary search so a long COUNT list costs a few reads per lookup, not one per change.
+    /// </summary>
+    internal static IEnumerable<DateTime> LatestTwo(IReadOnlyList<DateTime> changes, long lastYear)
+    {
+        int low = 0, high = changes.Count;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            if (changes[middle].Year <= lastYear)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        // low is now the number of changes in or before lastYear.
+        for (var i = Math.Max(0, low - 2); i < low; i++)
+        {
+            yield return changes[i];
+        }
+    }
+
     /// <summary>A zone: the moment a wall-clock time stands for (exactly, or roughly far from the window) and whether it exists.</summary>
     private sealed record Zone(Func<DateTime, bool, DateTimeOffset> Instant, Func<DateTime, bool> Exists);
 
     /// <summary>A change of offset at a wall-clock time (as it was before the change).</summary>
     private sealed record Change(DateTime Onset, TimeSpan OffsetFrom, TimeSpan OffsetTo);
 
-    private sealed record ZoneObservance(DateTime Start, TimeSpan OffsetFrom, TimeSpan OffsetTo, IcalRule? Rule, IReadOnlyList<DateTime> Dates)
+    /// <summary>A STANDARD or DAYLIGHT part; <see cref="Counted"/> lists a COUNT rule's changes, worked out once.</summary>
+    private sealed record ZoneObservance(DateTime Start, TimeSpan OffsetFrom, TimeSpan OffsetTo, IcalRule? Rule, IReadOnlyList<DateTime> Dates, IReadOnlyList<DateTime>? Counted)
     {
         /// <summary>
-        /// The rule's changes that can be the latest one at some moment of <paramref name="year"/>: in that year and the
-        /// one before, or the rule's last change once UNTIL has passed.
+        /// The rule's changes that can be the latest one at some moment of <paramref name="year"/>: its last change in or
+        /// before that year and the one before it. The rule changes every INTERVAL years from its start until UNTIL, or
+        /// as listed in <see cref="Counted"/> when it has a COUNT.
         /// </summary>
         public IEnumerable<DateTime> RuleOnsets(int year)
         {
@@ -271,10 +342,22 @@ internal sealed class IcalZones
                 yield break;
             }
 
-            var lastYear = Rule.Until is { } until ? Math.Min(year, until.Value.Year) : year;
-            for (var y = Math.Max(Start.Year, lastYear - 1); y <= lastYear; y++)
+            long lastYear = Rule.Until is { } until ? Math.Min(year, until.Value.Year) : year;
+            if (Counted is not null)
             {
-                if (Rule.YearlyOnset(Start, y) is { } onset && onset >= Start && (Rule.Until is null || onset <= Rule.Until.Value.AddDays(1)))
+                foreach (var change in LatestTwo(Counted, lastYear))
+                {
+                    yield return change;
+                }
+
+                yield break;
+            }
+
+            // The last year of the rule's own in range, and the one before it.
+            var latest = Start.Year + (lastYear - Start.Year) / Rule.Interval * Rule.Interval;
+            foreach (var y in new[] { latest - Rule.Interval, latest }.Where(y => y >= Start.Year && y <= 9998))
+            {
+                if (Rule.YearlyOnset(Start, (int)y) is { } onset && onset >= Start && (Rule.Until is null || onset <= Rule.Until.Value.AddDays(1)))
                 {
                     yield return onset;
                 }

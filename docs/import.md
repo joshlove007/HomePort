@@ -78,6 +78,8 @@ before the switch.
 | `categories` | `Categories` | `category_id` kept (tabs refer to it); the row id is HomePort's own. Exactly one default category. Names are HTML-decoded. |
 | `tabs` | `Tabs` | `id`, order, group range, type, ping and timeout kept. A missing category becomes 0 (Unsorted). Type 3 becomes new window. Only one start-up tab is kept. New tabs get the Recommended iframe security ([development.md](development.md#iframe-security)); a re-import keeps a tab's current choice. |
 | `BOOKMARK-categories`, `BOOKMARK-tabs` | `BookmarkCategories`, `Bookmarks` | Only when `BOOKMARK-enabled` is on. |
+| `invites` | `Invites` | Only the code's SHA-256 is kept (matched again on re-import); `valid` = `No` becomes used up; no expiry, one use, the default group (never Admin or Co-Admin). `username`, `email`, `invitedby`, `dateused`, `usedby` and `type` are kept; `ip` is dropped. Redeeming creates a HomePort account; Plex and Emby sharing isn't done ([plugins.md](plugins.md#invites)). |
+| `chatroom` | `ChatMessages` | Ids kept, text and names HTML-decoded (HomePort encodes when it shows them). A message belongs to an account only when its `username` is a user this import brought over. `ip`, `gravatar` and `uid` are dropped. |
 | `tokens` | `Sessions` | Only with the opt-in, see [Sessions](#sessions). |
 | config `homepage*Enabled/Auth`, `homepageOrder*` | `HomepageItems` | See [Homepage widgets](#homepage-widgets). |
 
@@ -247,6 +249,51 @@ directory with a publicly trusted certificate needs no upload. With one uploaded
 | `lockoutMs` | int | `loginLockout` | `60000` |
 | `matchUserAgent` | bool | `matchUserAgents` | `false` |
 | `matchUserIp` | bool | `matchUserIP` | `false` |
+
+#### `signin.selfservice`
+
+Password reset by email and self-registration (*Admin > Recovery & sign-up*).
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `recoveryEnabled` | bool | not `disableRecoverPass` | `true` |
+| `registration` | string | `password` when `registrationPassword` is set and `hideRegistration` is off, else `off` (Organizr has no registration without that password) | `off` |
+| `recoveryText` | string | `customForgotPassText` | empty |
+
+The registration password itself is the secret `signin.registrationPassword`. HomePort's other self-service options
+keep their defaults: registration emails a confirmation link first (so it stays closed until email works) and Admins
+can't reset their password by email; the report says so when registration is on. `recoveryEnabled` and
+`registration` are worked out by the importer only, so `disableRecoverPass` and `hideRegistration` aren't
+[config API](#the-config-api) keys once imported (*Admin > Recovery & sign-up* edits them); `customForgotPassText` and
+`registrationPassword` (a secret) are.
+
+#### `mail`
+
+Only while Organizr's PHP Mailer plugin is on (`PHPMAILER-enabled`). With it off, HomePort's email settings are left
+as they are and the `PHPMAILER-*` keys stay in the unmapped bag (its password as the secret
+`unmapped.PHPMAILER-smtpHostPassword`).
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `host` | string | `PHPMAILER-smtpHost` | empty |
+| `security` | string | `PHPMAILER-smtpHostType`: `tls` is `starttls`, `ssl` is `tls`, anything else `none` | `tls` (`starttls`) |
+| `port` | int | `PHPMAILER-smtpHostPort`; empty or not a port: 587, 465 or 25 by `security` | empty |
+| `username` | string | `PHPMAILER-smtpHostUsername`, empty when `PHPMAILER-smtpHostAuth` is off | empty |
+| `fromName` | string | `PHPMAILER-smtpHostSenderName` (left as it is when missing) | `Organizr` |
+| `fromAddress` | string | `PHPMAILER-smtpHostSenderEmail` (left as it is when missing, with a warning: Organizr's default isn't a real address) | `no-reply@Organizr.tld` |
+| `portalUrl` | string | `PHPMAILER-domain`, when it's an http(s) address, else empty | empty |
+
+The password is the secret `mail.password` (removed when `PHPMAILER-smtpHostAuth` is off or the password is empty).
+Like *Admin > Email*, the import never sends a password to a server it wasn't saved for: when Organizr's server
+(host, port or security) differs from HomePort's saved one and HomePort's password would still be the one used (it's
+read from a file, or secrets are skipped), HomePort keeps its saved server, user name and password and the report
+says so. Otherwise Organizr's server and password replace HomePort's, and a full import clears HomePort's password
+file reference so it can't win over Organizr's password. `portalUrl` is always set: empty when `PHPMAILER-domain` is
+missing or not an http(s) address, so an address from an earlier import doesn't stay.
+HomePort always checks the server's certificate, so `PHPMAILER-verifyCert` off only gets a warning, and it never
+sends a password unencrypted. `PHPMAILER-debugTesting`, `-template`, `-logo` and the `-emailTemplate...` keys stay in
+the unmapped bag: HomePort writes its own plain-text emails. The keys mapped here aren't config API keys once imported
+(*Admin > Email* edits the section).
 
 #### `sso.jellyfin`
 
@@ -849,6 +896,61 @@ widget's default) is HomePort's own and has no Organizr key.
 | `enabled` | bool | `SPEEDTEST-enabled` | `false` |
 | `menuGroupId` | int | `SPEEDTEST-Auth-include` | `1` |
 
+#### `chat`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `enabled` | bool | `CHAT-enabled` | `false` |
+| `groupId` | int | `CHAT-Auth-include` | `1` |
+| `messageLoadLimit` | int | `CHAT-messageLoadLimit` | `200` |
+
+HomePort's own: `retentionDays` (0). Pusher's keys (`CHAT-authKey-include`, `-appID-include`, `-cluster-include`,
+`CHAT-secret`, `CHAT-useSSL`), the sounds and `CHAT-userRefreshTimeout` stay in the unmapped bag (secret-looking ones
+as `unmapped.<key>` secrets): HomePort's chat doesn't use Pusher ([plugins.md](plugins.md#chat)).
+
+#### `healthchecks`
+
+The HealthChecks plugin (not the `homepage.healthchecks` widget).
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `enabled` | bool | `HEALTHCHECKS-enabled` | `false` |
+| `pingUrl` | string | `HEALTHCHECKS-PingURL` | `https://hc-ping.com/` |
+| `items` | string | `HEALTHCHECKS-all-items` | empty |
+| `unauthorizedIsUp` | bool | `HEALTHCHECKS-401-enabled` | `false` |
+| `forbiddenIsUp` | bool | `HEALTHCHECKS-403-enabled` | `false` |
+| `runGroupId` | int | `HEALTHCHECKS-Auth-include` | `1` |
+| `cronEnabled` | bool | `HEALTHCHECKS-cron-run-enabled` | `false` |
+| `cronSchedule` | string | `HEALTHCHECKS-cron-run-schedule` | `*/5 * * * *` |
+
+`items` is the services list as JSON text; given as a PHP array in `config.php`, it's stored as its JSON.
+
+#### `invites`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `enabled` | bool | `INVITES-enabled` | `false` |
+| `manageGroupId` | int | `INVITES-Auth-include` | `1` |
+| `maximumInvites` | int | `INVITES-maximum-invites` | `0` |
+| `allowDelete` | bool | `INVITES-allow-delete-include` | `false` |
+
+HomePort's own: `defaultGroupId` (null, the default group) and `expiryDays` (7). Plex, Emby, Komga and Nextcloud keys
+(`INVITES-type-include`, `INVITES-plexLibraries`, ..., `INVITES-allow-delete`, `INVITES-dbVersion`) stay in the
+unmapped bag, their passwords and API key as `unmapped.<key>` secrets.
+
+#### `shuckstop`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `enabled` | bool | `SHUCKSTOP-enabled` | `false` |
+| `cronEnabled` | bool | `SHUCKSTOP-cron-run-enabled` | `false` |
+| `cronSchedule` | string | `SHUCKSTOP-cron-run-schedule` | `*/5 * * * *` |
+| `emails` | string | `SHUCKSTOP-emails` | empty |
+| `easystore`, `myBook`, `elements` | bool | `SHUCKSTOP-easystore`, `SHUCKSTOP-my-book`, `SHUCKSTOP-elements` | `false` |
+| `tb8` ... `tb20` | bool | `SHUCKSTOP-8` ... `SHUCKSTOP-20` | `false` |
+
+HomePort's own: `feedUrl` (empty), the deal list it reads ([plugins.md](plugins.md#shuckstop)).
+
 #### `compat`
 
 | Property | Type | From | Organizr default |
@@ -992,6 +1094,8 @@ secrets are skipped).
 | `homepage.octoprint.apiKey` | `octoprintToken` |
 | `compat.organizrHash` | `organizrHash` (signs and verifies Organizr-compatible session tokens) |
 | `compat.apiKey` | `organizrAPI` (the global API key scripts and the gate may send) |
+| `signin.registrationPassword` | `registrationPassword` (the shared password self-registration asks for) |
+| `mail.password` | `PHPMAILER-smtpHostPassword`, only while PHP Mailer is on (see [`mail`](#mail)) |
 | `users.<id>.totpSecret`, `users.<id>.plexToken` | `users.auth_service`, `users.plex_token` |
 | `unmapped.<key>` | any other secret-looking key (name contains password, token, secret, apikey, api_key, webhook or cookie, has the word key, hash, passwd or pwd, or ends with `API`), and any array with such a key anywhere inside it (stored whole, as JSON). Removed again when the key is empty or gone from `config.php` (unless secrets are skipped) |
 
@@ -1014,9 +1118,9 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   `/config/{item}` and `/config/search/{term}` read the same.
 - **Every secret reads `***Secure***`** when one is stored and empty when not. Organizr returns its ciphertext and
   API tokens in clear; HomePort never sends a secret back (a deliberate divergence).
-- HomePort has the MVP features only, so keys of Organizr's other homepage items and plugins (their `...Refresh`,
-  `homepageOrder...`, `CHAT-...`, `HEALTHCHECKS-...` and so on) aren't reported here or by `/api/v2/launch` unless an
-  import kept them in the unmapped bag, and `/api/v2/plugins` lists only Bookmark and SpeedTest.
+- Keys of Organizr's homepage items and plugins HomePort doesn't have (their `...Refresh`, `homepageOrder...`, Pusher's
+  `CHAT-...` keys and so on) aren't reported here or by `/api/v2/launch` unless an import kept them in the unmapped
+  bag. `/api/v2/plugins` lists Bookmark, Chat, HealthChecks, Invites, ShuckStop and SpeedTest.
 - `PUT /api/v2/config` writes each key where the tables above say. `***Secure***` leaves a secret as it is and `""`
   clears it, so a script can read the config and save it back; a key sent back at the value it reads (or a secret sent again as stored) isn't written at all, so a
   read-then-save changes nothing. A number HomePort keeps unset reads empty and is unset again by sending `""`:
@@ -1031,7 +1135,7 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   them back unchanged is fine); `organizrAPI` must be 20 letters and digits or empty; a client secret expiry such as
   `oidcEntraClientSecretExpires` is stored as `YYYY-MM-DD`. A browser may only send the PUT from HomePort's own
   pages. Admins and the API key may write every key; Co-Admins only the portal's look (`title`, `unsortedTabs`,
-  `sandbox`, ...), bookmarks and speedtest settings, the homepage widget keys, the Pi-hole and AdGuard Home card
+  `sandbox`, ...), bookmarks and speedtest settings (not the other plugins': their admin pages are open to Co-Admins), the homepage widget keys, the Pi-hole and AdGuard Home card
   options (`piholeHeaderToggle`, `homepagePiholeCombine`, `homepagePiholeRefresh`, `adguard...Toggle`,
   `homepageAdGuardRefresh`), the sign-in page's wording and the SSO
   auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).

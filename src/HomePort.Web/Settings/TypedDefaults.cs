@@ -103,6 +103,10 @@ internal static class TypedDefaults
         sections["homepage.jackett"] = Typed(new IndexerSettings());
         sections["homepage.prowlarr"] = Typed(new IndexerSettings());
         sections[OctoPrintSettings.Section] = Typed(new OctoPrintSettings());
+        sections[Plugins.Chat.ChatSettings.Section] = Typed(new Plugins.Chat.ChatSettings());
+        sections[Plugins.HealthChecks.HealthChecksPluginSettings.Section] = Typed(new Plugins.HealthChecks.HealthChecksPluginSettings());
+        sections[Plugins.Invites.InvitesSettings.Section] = Typed(new Plugins.Invites.InvitesSettings());
+        sections[Plugins.ShuckStop.ShuckStopSettings.Section] = Typed(new Plugins.ShuckStop.ShuckStopSettings());
         for (var slot = 1; slot <= NetdataChartSettings.Slots; slot++)
         {
             sections[NetdataChartSettings.SectionFor(slot)] = Typed(new NetdataChartSettings());

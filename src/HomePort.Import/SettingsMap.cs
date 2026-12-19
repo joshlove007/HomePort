@@ -12,6 +12,12 @@ public enum ValueKind
 
     /// <summary>JSON object text (group mappings), becomes a JSON object; empty text becomes <c>{}</c>.</summary>
     JsonObject,
+
+    /// <summary>
+    /// A JSON list kept as JSON text (HealthChecks' services): a list or keyed object (a PHP array), stored compact.
+    /// Empty text stays empty; anything else isn't one.
+    /// </summary>
+    JsonText,
 }
 
 /// <summary>
@@ -115,6 +121,10 @@ public static partial class SettingsMap
         new("signin", "lockoutMs", "loginLockout", Number, 60000),
         new("signin", "matchUserAgent", "matchUserAgents", Flag, false),
         new("signin", "matchUserIp", "matchUserIP", Flag, false),
+
+        // "recoveryEnabled" and "registration" are worked out in code from disableRecoverPass, hideRegistration and
+        // registrationPassword (OrganizrImport.SelfService.cs).
+        new("signin.selfservice", "recoveryText", "customForgotPassText", Text, ""),
 
         new("sso.jellyfin", "enabled", "ssoJellyfin", Flag, false),
         new("sso.jellyfin", "url", "jellyfinURL", Text, ""),
@@ -340,6 +350,7 @@ public static partial class SettingsMap
 
         new("speedtest", "enabled", "SPEEDTEST-enabled", Flag, false),
         new("speedtest", "menuGroupId", "SPEEDTEST-Auth-include", Number, 1),
+        .. PluginSettings(),
 
         new("compat", "uuid", "uuid", Text, null),
         new("compat", "forwardAuthRedirect", "traefikAuthEnable", Flag, false),
@@ -393,6 +404,8 @@ public static partial class SettingsMap
         new("homepage.adguard.password", "adGuardPassword"),
         new("compat.organizrHash", "organizrHash"),
         new("compat.apiKey", "organizrAPI"),
+        // HomePort.Web's SelfServiceSettings.RegistrationPasswordSecret. Registration itself is worked out in code.
+        new("signin.registrationPassword", "registrationPassword"),
     ];
 
     public static readonly WidgetRule[] Widgets =

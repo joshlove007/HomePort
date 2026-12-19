@@ -10,7 +10,8 @@
     <AppSignOnHeader Id="jellyfin" Name="Jellyfin" Logo="jellyfin" Status="_status">
         Signs people in to Jellyfin when they sign in to HomePort: with their password, or with Quick Connect when they use
         single sign-on. Jellyfin's web client picks the session up from the <code>jellyfin_credentials</code> cookie through
-        the Organizr SSO plugin.
+        the Organizr SSO plugin. The plugin reads it with scripts, so put Jellyfin's public address behind the built-in gate
+        (Admin > Gate): then only Jellyfin's own host gets that cookie, not every app under the cookie domain.
     </AppSignOnHeader>
     @if (string.IsNullOrWhiteSpace(Options.CookieDomain))
     {

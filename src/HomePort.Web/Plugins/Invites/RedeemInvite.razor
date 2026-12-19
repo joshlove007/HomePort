@@ -1,0 +1,122 @@
+@page "/signin/invite"
+@layout SignInLayout
+@using HomePort.Web.Plugins.Invites
+@using HomePort.Web.Users
+
+@* Redeeming an invite (Invites plugin): the code, then the new account's name, email and password. *@
+<PageTitle>Accept an invite · HomePort</PageTitle>
+<section class="hp-card hp-signin">
+    @if (_result == RedeemResult.Created)
+    {
+        <h1>Account created</h1>
+        <p class="hp-signin-note" role="status">Your account <strong>@Username</strong> is ready. Sign in with your new password.</p>
+        <a class="hp-button hp-signin-continue" href="@AuthSetup.SignInPath">Sign in</a>
+    }
+    else if (!_offered)
+    {
+        <h1>Accept an invite</h1>
+        <p class="hp-signin-intro">Invites can't be used here right now. Ask the person who invited you.</p>
+        <p class="hp-signin-links"><a href="@AuthSetup.SignInPath">Back to sign in</a></p>
+    }
+    else
+    {
+        <h1>Accept an invite</h1>
+        <p class="hp-signin-intro">Enter the code you were given and choose how you'll sign in.</p>
+        @if (_error is not null)
+        {
+            <p class="hp-signin-error" role="alert" id="invite-error">@_error</p>
+        }
+
+        <form method="post" action="@InviteRules.RedeemPath" @formname="invite" @onsubmit="RedeemAsync" class="hp-signin-form" aria-describedby="@(_error is null ? null : "invite-error")">
+            <AntiforgeryToken />
+            <label for="invite-code">Invite code</label>
+            <input id="invite-code" name="Code" value="@Code" autocomplete="off" autocapitalize="characters" spellcheck="false" required maxlength="64"
+                   aria-describedby="invite-code-hint" autofocus="@(string.IsNullOrEmpty(Code))" />
+            <p class="hp-signin-hint" id="invite-code-hint">Like ABCD-EFGH-JKLM. Dashes and spaces don't matter.</p>
+            <label for="invite-username">User name</label>
+            <input id="invite-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false"
+                   required minlength="2" maxlength="@UserRules.UsernameLimit" pattern="[A-Za-z0-9][A-Za-z0-9._\-]+" aria-describedby="invite-username-hint"
+                   autofocus="@(!string.IsNullOrEmpty(Code))" />
+            <p class="hp-signin-hint" id="invite-username-hint">Letters, digits, dots, dashes and underscores.</p>
+            <label for="invite-email">Email</label>
+            <input id="invite-email" name="Email" type="email" value="@Email" autocomplete="email" spellcheck="false" required maxlength="@UserRules.EmailLimit"
+                   aria-describedby="invite-email-hint" />
+            <p class="hp-signin-hint" id="invite-email-hint">If the invite was emailed to you, your account gets that address.</p>
+            <label for="invite-password">Password</label>
+            <input id="invite-password" name="Password" type="password" autocomplete="new-password" required
+                   minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" aria-describedby="invite-password-hint" />
+            <p class="hp-signin-hint" id="invite-password-hint">At least @PasswordDialog.MinimumLength characters.</p>
+            <label for="invite-confirm">Password again</label>
+            <input id="invite-confirm" name="Confirm" type="password" autocomplete="new-password" required
+                   minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" />
+            <button type="submit" class="hp-button">Create account</button>
+        </form>
+        <p class="hp-signin-links"><a href="@AuthSetup.SignInPath">Already have an account? Sign in</a></p>
+    }
+</section>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    // From the emailed link (?code=) on a GET, from the form on a POST.
+    [SupplyParameterFromQuery(Name = "code")]
+    private string? LinkCode { get; set; }
+
+    [SupplyParameterFromForm(FormName = "invite")]
+    private string? Code { get; set; }
+
+    [SupplyParameterFromForm(FormName = "invite")]
+    private string? Username { get; set; }
+
+    [SupplyParameterFromForm(FormName = "invite")]
+    private string? Email { get; set; }
+
+    [SupplyParameterFromForm(FormName = "invite")]
+    private string? Password { get; set; }
+
+    [SupplyParameterFromForm(FormName = "invite")]
+    private string? Confirm { get; set; }
+
+    private RedeemResult? _result;
+    private bool _offered;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // The code is a credential: never cached, never sent on as a referrer.
+        HttpContext.Response.Headers.CacheControl = "no-store";
+        HttpContext.Response.Headers["Referrer-Policy"] = "no-referrer";
+        _offered = await InviteRules.IsOfferedAsync(HttpContext.RequestServices, HttpContext.RequestAborted);
+        if (HttpMethods.IsGet(HttpContext.Request.Method) && !string.IsNullOrWhiteSpace(LinkCode) && _offered)
+        {
+            Code = InviteRules.Format(LinkCode);
+            var (result, invite) = await InviteRules.CheckAsync(HttpContext, LinkCode);
+            _error = Message(result);
+            Email ??= invite?.Email;
+        }
+    }
+
+    private async Task RedeemAsync()
+    {
+        var (result, _) = await InviteRules.RedeemAsync(HttpContext, new RedeemForm(Code, Username, Email, Password, Confirm));
+        _result = result;
+        _offered = result != RedeemResult.NotOffered;
+        _error = Message(result);
+    }
+
+    private static string? Message(RedeemResult result) => result switch
+    {
+        RedeemResult.Limited => "That's a lot of attempts. Please try again later.",
+        RedeemResult.InvalidCode => "That invite code isn't valid. It may have expired or been used already.",
+        RedeemResult.BadUsername => "Choose a user name of 2 to 50 letters, digits, dots, dashes or underscores, starting with a letter or digit.",
+        RedeemResult.UsernameTaken => "That user name is taken. Choose another one.",
+        RedeemResult.BadEmail => "Enter a valid email address.",
+        RedeemResult.EmailTaken => "That email address already has an account. Sign in, or use \"Forgot password?\" there.",
+        RedeemResult.TooShort => $"Choose a password of at least {PasswordDialog.MinimumLength} characters.",
+        RedeemResult.TooLong => $"That password is too long (at most {UserRules.PasswordLimit} characters).",
+        RedeemResult.Mismatch => "The two passwords don't match.",
+        RedeemResult.CrossSite => "Please submit the form from this page.",
+        _ => null,
+    };
+}

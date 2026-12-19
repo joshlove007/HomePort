@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
+using HomePort.Web.Plugins.HealthChecks;
 using HomePort.Web.Settings;
 
 namespace HomePort.Web.Compat;
@@ -17,25 +18,40 @@ internal static class ConfigCompatEndpoints
 
     public static RouteGroupBuilder MapConfigCompat(this RouteGroupBuilder api)
     {
-        api.MapGet("/config", async (HomePortDb db, CancellationToken cancellationToken) =>
-            OrganizrResponse.Success(await ConfigView.ReadAsync(db, cancellationToken))).RequireCompatGroup(GroupLevels.CoAdmin);
+        api.MapGet("/config", async (HttpContext http, HomePortDb db, CancellationToken cancellationToken) =>
+            OrganizrResponse.Success(await ReadAsync(http, db, cancellationToken))).RequireCompatGroup(GroupLevels.CoAdmin);
         api.MapGet("/config/search/{term}", SearchAsync).RequireCompatGroup(GroupLevels.CoAdmin);
         api.MapGet("/config/{item}", GetAsync).RequireCompatGroup(GroupLevels.CoAdmin);
         api.MapPut("/config", UpdateAsync).RequireCompatGroup(GroupLevels.CoAdmin);
         return api;
     }
 
-    private static async Task<IResult> GetAsync(string item, HomePortDb db, CancellationToken cancellationToken)
+    /// <summary>
+    /// The config as <paramref name="http"/>'s caller may read it: below Admin, the HealthChecks plugin's check ids are
+    /// masked too (an id alone lets anyone send pings).
+    /// </summary>
+    private static async Task<SortedDictionary<string, JsonNode?>> ReadAsync(HttpContext http, HomePortDb db, CancellationToken cancellationToken)
     {
         var config = await ConfigView.ReadAsync(db, cancellationToken);
+        if (CompatCaller.From(http).GroupId != GroupLevels.Admin && config.TryGetValue(HealthCheckItem.ConfigKey, out var items))
+        {
+            config[HealthCheckItem.ConfigKey] = HealthCheckItem.MaskIds(global::HomePort.Import.SettingsMap.Scalar(items) as string);
+        }
+
+        return config;
+    }
+
+    private static async Task<IResult> GetAsync(string item, HttpContext http, HomePortDb db, CancellationToken cancellationToken)
+    {
+        var config = await ReadAsync(http, db, cancellationToken);
         return config.TryGetValue(item, out var value) && value is not null
             ? OrganizrResponse.Success(value, $"The value for {item}")
             : OrganizrResponse.Error($"{item} is not defined or is blank", StatusCodes.Status404NotFound);
     }
 
-    private static async Task<IResult> SearchAsync(string term, HomePortDb db, CancellationToken cancellationToken)
+    private static async Task<IResult> SearchAsync(string term, HttpContext http, HomePortDb db, CancellationToken cancellationToken)
     {
-        var config = await ConfigView.ReadAsync(db, cancellationToken);
+        var config = await ReadAsync(http, db, cancellationToken);
         var found = config.Where(entry => entry.Key.Contains(term, StringComparison.OrdinalIgnoreCase))
             .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.Ordinal);
         return OrganizrResponse.Success(found, $"Search results for term: {term}");

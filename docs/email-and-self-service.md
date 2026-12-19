@@ -41,7 +41,8 @@ if you want, create their own accounts. All of it is set up by an **Admin** (Co-
 On by default once email is set up (switch it off on *Recovery & sign-up*). The sign-in page's **Forgot password?**
 then opens HomePort's reset page (`/signin/recover`).
 
-- People type their user name or email address. The page **always answers the same way**, whether or not an account
+- People type their user name, principal name (UPN) or any of their email addresses; the email always goes to the
+  account's primary address. The page **always answers the same way**, whether or not an account
   matches, and the work (the lookup included) happens in the background, so neither the answer nor how long it takes
   tells anyone which accounts exist.
 - **Accounts with a HomePort password** get a link that works **once**, for **30 minutes**. Only the newest link

@@ -41,6 +41,12 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<AccountToken> AccountTokens => Set<AccountToken>();
 
+    public DbSet<Invite> Invites => Set<Invite>();
+
+    public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
+
+    public DbSet<HealthCheckResult> HealthCheckResults => Set<HealthCheckResult>();
+
     /// <summary>
     /// Call after changing users or sessions with <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> in a way that can end or
     /// narrow access (revoking sessions, for example), so caches of access decisions drop what they read. Tracked changes
@@ -140,6 +146,20 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
             token.HasIndex(t => t.Expires);
             token.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
         });
+
+        modelBuilder.Entity<Invite>(invite =>
+        {
+            invite.HasIndex(i => i.CodeHash).IsUnique();
+            invite.HasIndex(i => i.CreatedByUserId);
+        });
+
+        modelBuilder.Entity<ChatMessage>(message =>
+        {
+            message.HasIndex(m => m.Time);
+            message.HasIndex(m => m.UserId);
+        });
+
+        modelBuilder.Entity<HealthCheckResult>().HasIndex(r => new { r.Uuid, r.Time });
     }
 
     /// <summary>The groups every install starts with, at Organizr's levels.</summary>

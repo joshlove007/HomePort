@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Homepage.Widgets.Arr;
+using HomePort.Web.Homepage.Widgets.Upcoming;
 
 namespace HomePort.Web.Homepage.Widgets.Calendar;
 
@@ -43,11 +44,12 @@ internal sealed record CalendarResult(CalendarWindow Window, CalendarSettings Se
 }
 
 /// <summary>
-/// Merges the calendar from Sonarr, Radarr and Lidarr (each only when the caller passes that app's own card gate, and
-/// read through <see cref="ArrSource"/>, so it costs the apps nothing extra) and the iCal feeds the caller's group may
-/// see, for the card and the compat routes.
+/// Merges the calendar from Sonarr, Radarr and Lidarr (read through <see cref="ArrSource"/>), the other apps' calendar
+/// feeds (<see cref="CalendarFeed"/>: CouchPotato, SickRage, Trakt), each only when the caller passes that app's own card
+/// gate (reads are shared and cached per app, so it costs the apps nothing extra), and the iCal feeds the caller's
+/// group may see, for the card and the compat routes.
 /// </summary>
-internal static class CalendarSource
+internal static partial class CalendarSource
 {
     /// <summary>The saved settings and addresses as one snapshot (<see cref="SettingsSnapshot"/>) that has ended when this returns.</summary>
     public static Task<CalendarSaved> ReadSavedAsync(IServiceProvider services, CancellationToken cancellationToken) =>
@@ -60,8 +62,8 @@ internal static class CalendarSource
         context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
 
     /// <summary>
-    /// The calendar needs a source: an iCal feed, or an *arr app with a URL and API key. Otherwise it reports
-    /// <c>calendariCal</c>, Organizr's key for the feeds.
+    /// The calendar needs a source: an iCal feed, an *arr app with a URL and API key, or another app's calendar feed
+    /// that's set up. Otherwise it reports <c>calendariCal</c>, Organizr's key for the feeds.
     /// </summary>
     public static async Task<string?> MissingSettingAsync(HomepageWidgetContext context)
     {
@@ -75,6 +77,17 @@ internal static class CalendarSource
             // Inside the gate's snapshot, so this reads the same moment as the rest.
             var arr = await ArrSource.ReadSavedAsync(context.Services, app, context.Aborted);
             if (ArrSource.MissingSetting(app, arr.Settings, arr.Token) is null)
+            {
+                return null;
+            }
+        }
+
+        var widgets = context.Services.GetRequiredService<HomepageWidgets>();
+        foreach (var feed in context.Services.GetServices<CalendarFeed>())
+        {
+            // A context of the feed's own (its widget reads its own settings snapshot), within this gate's snapshot.
+            if (widgets.Find(feed.Type) is { } widget &&
+                await widget.Create().MissingSettingAsync(new HomepageWidgetContext(context.Http, context.Item, widget.SettingsSection, context.CallerGroupId)) is null)
             {
                 return null;
             }
@@ -96,9 +109,19 @@ internal static class CalendarSource
 
         // The gates use the request's database, one at a time; the reads after them don't, so they run together.
         var apps = new List<(ArrApp App, ArrSaved Saved)>();
+        var appFeeds = new List<(CalendarFeed Feed, HomepageWidgetContext Context)>();
         if (includeApps)
         {
             var widgets = services.GetRequiredService<HomepageWidgets>();
+            foreach (var feed in services.GetServices<CalendarFeed>())
+            {
+                if (widgets.Find(feed.Type) is { } widget &&
+                    await HomepageGate.CheckAsync(context.Http, widget, context.CallerGroupId) is ({ } feedContext, null))
+                {
+                    appFeeds.Add((feed, feedContext));
+                }
+            }
+
             foreach (var app in ArrApp.All)
             {
                 if (widgets.Find(app.CalendarType) is not { } widget)
@@ -116,6 +139,7 @@ internal static class CalendarSource
 
         var feeds = saved.Feeds().Where(feed => GroupLevels.Allows(context.CallerGroupId, feed.Settings.GroupId)).ToList();
         var reads = apps.Select(async entry => FromApp(entry.App, settings, (await ArrSource.CalendarAsync(services, entry.App, entry.Saved, context.Aborted)).Result))
+            .Concat(appFeeds.Select(entry => FromAppFeedAsync(entry.Feed, entry.Context, settings, window, services)))
             .Concat(feeds.Select(async feed => FromFeed(feed, await IcalSource.ReadAsync(services, feed, settings, window, context.Aborted))));
         var sources = await Task.WhenAll(reads);
         var all = sources.SelectMany(source => source.Events).ToList();
@@ -128,13 +152,38 @@ internal static class CalendarSource
         calendarEvent.Source == "ical" && calendarEvent.Id.IndexOf('-', 5) is var dash and > 5 ? calendarEvent.Id[..dash] : calendarEvent.Source;
 
     private static CalendarSourceResult FromApp(ArrApp app, CalendarSettings settings, ArrResult<CalendarEvent> result) =>
-        new(app.Id, app.Name, settings.ColorOf(app.Id), result.AnyOk ? CalendarOutcome.Ok : result.Failure switch
+        new(app.Id, app.Name, settings.ColorOf(app.Id), Outcome(result), result.Items);
+
+    /// <summary>
+    /// One app feed, trimmed to the calendar's window (Trakt reads its own). A feed that fails in an unexpected way is
+    /// that source's failure, never the whole calendar's; only its exception's type is logged.
+    /// </summary>
+    private static async Task<CalendarSourceResult> FromAppFeedAsync(CalendarFeed feed, HomepageWidgetContext feedContext, CalendarSettings settings, CalendarWindow window, IServiceProvider services)
+    {
+        ArrResult<CalendarEvent> result;
+        try
         {
-            ArrOutcome.Rejected => CalendarOutcome.Credentials,
-            ArrOutcome.NotConfigured => CalendarOutcome.Settings,
-            ArrOutcome.BadAnswer => CalendarOutcome.BadAnswer,
-            _ => CalendarOutcome.Unreachable,
-        }, result.Items);
+            result = await feed.ReadAsync(feedContext);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !feedContext.Aborted.IsCancellationRequested)
+        {
+            LogFeedFailed(services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(CalendarSource)), feed.Label, exception.GetType().Name);
+            return new CalendarSourceResult(feed.Type, feed.Label, settings.ColorOf(feed.Type), CalendarOutcome.Unreachable, []);
+        }
+
+        return new CalendarSourceResult(feed.Type, feed.Label, settings.ColorOf(feed.Type), Outcome(result), [.. result.Items.Where(window.Contains)]);
+    }
+
+    private static CalendarOutcome Outcome(ArrResult<CalendarEvent> result) => result.AnyOk ? CalendarOutcome.Ok : result.Failure switch
+    {
+        ArrOutcome.Rejected => CalendarOutcome.Credentials,
+        ArrOutcome.NotConfigured => CalendarOutcome.Settings,
+        ArrOutcome.BadAnswer => CalendarOutcome.BadAnswer,
+        _ => CalendarOutcome.Unreachable,
+    };
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The calendar couldn't read {Feed} ({Error}).")]
+    private static partial void LogFeedFailed(ILogger logger, string feed, string error);
 
     private static CalendarSourceResult FromFeed(IcalFeed feed, IcalReading reading) =>
         new(feed.Key, feed.Settings.Name, feed.Settings.Color, reading.Outcome switch
