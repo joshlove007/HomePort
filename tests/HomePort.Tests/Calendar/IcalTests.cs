@@ -614,6 +614,152 @@ public sealed class IcalTests
         Assert.NotEmpty(result.Events);
     }
     [Fact]
+    public void A_moved_exception_keeps_the_id_of_the_instance_it_replaces()
+    {
+        var ics = Ics(
+            [.. Event("series", "DTSTART;TZID=America/New_York:20261201T090000", null, "Daily", "RRULE:FREQ=DAILY;COUNT=3"),
+             .. Event("series", "DTSTART;TZID=America/New_York:20261202T150000", null, "Daily, moved", "RECURRENCE-ID;TZID=America/New_York:20261202T090000"),
+             .. Event("dates", "DTSTART;VALUE=DATE:20261205", null, "Dated", "RRULE:FREQ=DAILY;COUNT=2"),
+             .. Event("dates", "DTSTART;VALUE=DATE:20261210", null, "Dated, moved", "RECURRENCE-ID;VALUE=DATE:20261206")]);
+
+        var events = Expand(ics, Window("2026-12-01", "2026-12-31", NewYork));
+
+        Assert.Equal(IdOf("series", "2026-12-02T14:00:00Z"), events.Single(e => e.Title == "Daily, moved").Id);
+        Assert.Equal(IdOf("dates", "2026-12-06"), events.Single(e => e.Title == "Dated, moved").Id);
+        Assert.Equal(events.Count, events.Select(e => e.Id).Distinct().Count());
+    }
+
+    [Fact]
+    public void A_cancelled_exception_without_dtstart_still_cancels_its_instance()
+    {
+        var ics = Ics(
+            [.. Event("series", "DTSTART:20261201T090000Z", null, "Daily", "RRULE:FREQ=DAILY;COUNT=3"),
+             "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID:20261202T090000Z", "STATUS:CANCELLED", "END:VEVENT"]);
+
+        Assert.Equal(["2026-12-01T09:00:00Z", "2026-12-03T09:00:00Z"], Starts(ics, Window("2026-12-01", "2026-12-31")));
+    }
+
+    [Theory]
+    [InlineData("FREQ=DAILY;COUNT=abc")]
+    [InlineData("FREQ=DAILY;COUNT=99999999999")]
+    [InlineData("FREQ=DAILY;INTERVAL=two")]
+    public void An_unreadable_count_or_interval_shows_the_first_instance_only(string rule)
+    {
+        Assert.False(IcalRule.Parse(rule).Supported);
+        Assert.Equal(["2026-12-01T09:00:00Z"], Starts(Ics([.. Event("r", "DTSTART:20261201T090000Z", null, "Odd", "RRULE:" + rule)]), Window("2026-12-01", "2026-12-31")));
+    }
+
+    [Fact]
+    public void Zone_parts_and_rdates_beyond_the_caps_mark_the_feed_partial()
+    {
+        static string[] Zone(int parts, int rdates) =>
+        [
+            "BEGIN:VTIMEZONE", "TZID:Capped",
+            .. Enumerable.Range(0, parts).SelectMany(i => new[]
+            {
+                "BEGIN:STANDARD", $"DTSTART:{1900 + i}0101T000000", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0500",
+                "RDATE:" + string.Join(",", Enumerable.Range(0, rdates).Select(d => new DateTime(1800, 1, 1).AddDays(d).ToString("yyyyMMdd'T'000000", CultureInfo.InvariantCulture))),
+                "END:STANDARD",
+            }),
+            "END:VTIMEZONE",
+        ];
+        IcalExpansion Read(string[] zone) => Timed(Ics([.. zone, .. Event("c", "DTSTART;TZID=Capped:20261201T090000")]), Window("2026-12-01", "2026-12-31")).Result;
+
+        Assert.False(Read(Zone(IcalZones.MaxObservances, IcalZones.MaxDatesPerObservance)).Partial);
+        Assert.True(Read(Zone(IcalZones.MaxObservances + 1, 1)).Partial);
+        Assert.True(Read(Zone(1, IcalZones.MaxDatesPerObservance + 1)).Partial);
+    }
+
+    [Fact]
+    public void A_stretch_of_days_ending_at_midnight_has_no_until_time()
+    {
+        var settings = new CalendarSettings();
+        var window = Window("2026-12-01", "2026-12-31");
+        var days = new CalendarEvent("ical", "event", "ical-0-a", "Weekend", null, "2026-12-18T22:00:00Z", false, false, true, null, "2026-12-20T00:00:00Z");
+        var evening = new CalendarEvent("ical", "event", "ical-0-b", "Late", null, "2026-12-18T22:00:00Z", false, false, true, null, "2026-12-19T00:00:00Z");
+
+        var stretch = CalendarCard.Days(days, settings, window);
+        Assert.Equal((Day("2026-12-19"), (string?)null), (stretch.EndDate, stretch.EndTime));
+        var late = CalendarCard.Days(evening, settings, window);
+        Assert.Equal((Day("2026-12-18"), "12a"), (late.EndDate, late.EndTime));
+    }
+
+    [Fact]
+    public void Long_events_keep_their_real_end_and_overlap_the_window()
+    {
+        var ics = Ics(
+            [.. Event("all", "DTSTART;VALUE=DATE:20250601", "DTEND;VALUE=DATE:20270601", "Two years"),
+             .. Event("timed", "DTSTART:20250601T120000Z", "DTEND:20270601T120000Z", "Two years, timed")]);
+
+        var events = Expand(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.Equal([("2025-06-01", "2027-06-01"), ("2025-06-01T12:00:00Z", "2027-06-01T12:00:00Z")], events.Select(e => (e.Start, e.End!)));
+    }
+
+    [Fact]
+    public void Times_in_a_skipped_stretch_use_the_offset_from_before_it()
+    {
+        // Lord Howe Island's clocks go from 02:00 to 02:30 on 4 October 2026: 02:15 is read at +10:30.
+        string[] lordHowe =
+        [
+            "BEGIN:VTIMEZONE", "TZID:Half Hour",
+            "BEGIN:STANDARD", "DTSTART:19700405T020000", "RRULE:FREQ=YEARLY;BYMONTH=4;BYDAY=1SU", "TZOFFSETFROM:+1100", "TZOFFSETTO:+1030", "END:STANDARD",
+            "BEGIN:DAYLIGHT", "DTSTART:19701004T020000", "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=1SU", "TZOFFSETFROM:+1030", "TZOFFSETTO:+1100", "END:DAYLIGHT",
+            "END:VTIMEZONE",
+        ];
+        var ics = Ics(
+            [.. lordHowe,
+             .. Event("system", "DTSTART;TZID=Australia/Lord_Howe:20261004T021500", null, "System"),
+             .. Event("feed", "DTSTART;TZID=Half Hour:20261004T021500", null, "Feed"),
+             .. Event("ny", "DTSTART;TZID=America/New_York:20260308T023000", null, "New York")]);
+
+        var starts = Expand(ics, Window("2026-03-01", "2026-10-31")).ToDictionary(e => e.Title, e => e.Start);
+
+        Assert.Equal("2026-10-03T15:45:00Z", starts["System"]);
+        Assert.Equal("2026-10-03T15:45:00Z", starts["Feed"]);
+        Assert.Equal("2026-03-08T07:30:00Z", starts["New York"]);
+    }
+
+    [Theory]
+    [InlineData("COUNT=2", "2026-07-01T14:00:00Z")]
+    [InlineData("INTERVAL=2", "2026-07-01T13:00:00Z")]
+    [InlineData("UNTIL=20250401T000000Z", "2026-07-01T14:00:00Z")]
+    public void Zone_rules_honour_count_interval_and_until(string limit, string expected)
+    {
+        // Daylight time from 2024 under the given limit: COUNT=2 and UNTIL end it after 2025, INTERVAL=2 skips 2025 only.
+        string[] zone =
+        [
+            "BEGIN:VTIMEZONE", "TZID:Limited",
+            "BEGIN:STANDARD", "DTSTART:19701101T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500", "END:STANDARD",
+            "BEGIN:DAYLIGHT", "DTSTART:20240310T020000", $"RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU;{limit}", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0400", "END:DAYLIGHT",
+            "END:VTIMEZONE",
+        ];
+
+        Assert.Equal(expected, Assert.Single(Starts(Ics([.. zone, .. Event("l", "DTSTART;TZID=Limited:20260701T090000")]), Window("2026-07-01", "2026-07-31"))));
+    }
+
+    [Fact]
+    public void The_card_script_keeps_to_its_rendered_row_budget()
+    {
+        // 5,000 events lasting weeks would otherwise be hundreds of thousands of rows: the agenda lists an event once and
+        // pages its rows, and a day in the month or week view stops at its own budget.
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "HomePort.slnx")))
+        {
+            root = root.Parent;
+        }
+
+        var script = File.ReadAllText(Path.Combine(root!.FullName, "src", "HomePort.Web", "wwwroot", "js", "widgets", "calendar.js"));
+
+        Assert.Contains("const agendaPageRows = 150;", script, StringComparison.Ordinal);
+        Assert.Contains("const dayRows = 40;", script, StringComparison.Ordinal);
+        Assert.Contains("const listed = events.slice(0, room);", script, StringComparison.Ordinal);
+        Assert.Contains(".filter(event => (event.date < todayKey ? todayKey : event.date) === key)", script, StringComparison.Ordinal);
+        Assert.Contains("state.agendaRows += agendaPageRows;", script, StringComparison.Ordinal);
+        Assert.Contains("eventList(state, events.slice(0, dayRows), dayKey)", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("eventList(state, events, key)", script, StringComparison.Ordinal);
+    }
+    [Fact]
     public void Cancelling_stops_an_expansion_promptly()
     {
         var calendar = IcalCalendar.Read(Many(20_000, i => Event($"d{i}", "DTSTART:20260101T090000Z", null, "Daily", "RRULE:FREQ=DAILY")))!;
