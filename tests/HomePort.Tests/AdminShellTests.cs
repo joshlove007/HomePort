@@ -236,6 +236,10 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     [InlineData("/admin/homepage/jellyfin")]
     [InlineData("/admin/homepage/plex")]
     [InlineData("/admin/homepage/unifi")]
+    [InlineData("/admin/homepage/calendar")]
+    [InlineData("/admin/homepage/rtorrent")]
+    [InlineData("/admin/homepage/utorrent")]
+    [InlineData("/admin/homepage/jdownloader")]
     public async Task Settings_pages_use_the_page_template_and_save_only_through_the_unsaved_changes_bar(string path)
     {
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"shell-save-{path.Replace('/', '-')}", GroupLevels.Admin));
