@@ -1,0 +1,207 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Homepage.Widgets.CustomHtml;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.HomepageExtras;
+
+/// <summary>Custom HTML blocks: whatever an admin writes is shown in a sandboxed frame and can never run in HomePort's pages.</summary>
+public sealed partial class CustomHtmlWidgetTests : IDisposable
+{
+    // Every way an admin's HTML could try to run script: a script element, an event handler, a javascript: link, an
+    // inline frame of the portal and markup that tries to leave its attribute.
+    private const string Hostile = """
+        <p>Hello <b>world</b></p>
+        <script>alert('script-ran')</script>
+        <img src="x" onerror="alert('handler-ran')">
+        <a href="javascript:alert('link-ran')">click</a>
+        "><svg onload="alert('svg-ran')">
+        """;
+
+    private readonly HomePortFactory _factory = new();
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    public void Dispose() => _factory.Dispose();
+
+    private async Task SetUpAsync(int block = 1, string html = Hostile, bool allowScripts = false, bool enabled = true, int groupId = GroupLevels.User)
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            if (!db.Tabs.Any(tab => tab.Name == "Homepage"))
+            {
+                db.Tabs.Add(new Tab { Name = "Homepage", Type = TabType.Internal, Url = "api/v2/page/homepage", Enabled = true, IsDefault = true, GroupId = GroupLevels.Guest });
+            }
+
+            db.HomepageItems.Add(new HomepageItem { Type = CustomHtmlSettings.TypeFor(block), Enabled = enabled, Order = 1, RequiredGroupId = groupId });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await using var scope = _factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(CustomHtmlSettings.SectionFor(block),
+            new CustomHtmlSettings { Html = html, AllowScripts = allowScripts, Title = "Links", Height = 180 }, Cancel);
+    }
+
+    private async Task<HttpClient> UserAsync(int groupId = GroupLevels.User) =>
+        await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("html"), groupId));
+
+    [Fact]
+    public async Task The_homepage_only_holds_a_sandboxed_frame_never_the_blocks_html()
+    {
+        await SetUpAsync();
+        using var user = await UserAsync();
+
+        var home = await user.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+        using var card = await user.GetHomepageDataAsync(new Uri("/homepage/data/customhtml01", UriKind.Relative), Cancel);
+        var data = JsonElement.Parse(await card.Content.ReadAsStringAsync(Cancel));
+
+        Assert.Contains("data-hp-widget=\"customhtml01\"", home, StringComparison.Ordinal);
+        var frame = Assert.Single(Frame().Matches(home)).Value;
+        Assert.Contains("sandbox=\"allow-popups allow-popups-to-escape-sandbox\"", frame, StringComparison.Ordinal);
+        Assert.DoesNotContain("allow-same-origin", home, StringComparison.Ordinal);
+        Assert.DoesNotContain("allow-scripts", frame, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-hp-autosize", frame, StringComparison.Ordinal);
+        foreach (var payload in new[] { "-ran", "<b>world</b>", "javascript:", "onerror", "onload" })
+        {
+            Assert.DoesNotContain(payload, home, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, card.StatusCode);
+        Assert.Matches("^homepage/customhtml/customhtml01\\?v=[0-9a-f]{12}$", data.GetProperty("frame").GetString());
+        Assert.Equal(("Links", 180), (data.GetProperty("title").GetString(), data.GetProperty("height").GetInt32()));
+        Assert.DoesNotContain("-ran", data.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_frame_is_an_opaque_origin_document_where_nothing_runs_by_default()
+    {
+        await SetUpAsync();
+        using var user = await UserAsync();
+
+        using var response = await user.GetAsync(new Uri("/homepage/customhtml/customhtml01", UriKind.Relative), Cancel);
+        var body = await response.Content.ReadAsStringAsync(Cancel);
+        var policy = response.Headers.GetValues("Content-Security-Policy").Single();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+        // The sandbox has no allow-same-origin, so even opened directly the block runs in an opaque origin, and with no
+        // allow-scripts neither scripts, handlers nor javascript: links run at all.
+        Assert.StartsWith("sandbox allow-popups allow-popups-to-escape-sandbox;", policy, StringComparison.Ordinal);
+        Assert.Contains("script-src 'none'", policy, StringComparison.Ordinal);
+        Assert.Contains("form-action 'none'", policy, StringComparison.Ordinal);
+        Assert.Contains("frame-ancestors 'self'", policy, StringComparison.Ordinal);
+        Assert.DoesNotContain("allow-same-origin", policy, StringComparison.Ordinal);
+        Assert.DoesNotContain("allow-scripts", policy, StringComparison.Ordinal);
+        Assert.DoesNotContain("allow-top-navigation", policy, StringComparison.Ordinal);
+        Assert.Equal("SAMEORIGIN", response.Headers.GetValues("X-Frame-Options").Single());
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Contains("<base target=\"_blank\">", body, StringComparison.Ordinal);
+        Assert.Contains("<p>Hello <b>world</b></p>", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Scripts_run_only_when_an_admin_allows_them_and_still_without_same_origin()
+    {
+        await SetUpAsync(html: "<p id=\"x\"></p><script>document.getElementById('x').textContent = 'hi'</script>", allowScripts: true);
+        using var user = await UserAsync();
+
+        var home = await user.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+        using var response = await user.GetAsync(new Uri("/homepage/customhtml/customhtml01", UriKind.Relative), Cancel);
+        var policy = response.Headers.GetValues("Content-Security-Policy").Single();
+
+        var frame = Assert.Single(Frame().Matches(home)).Value;
+        Assert.Contains("sandbox=\"allow-scripts allow-popups allow-popups-to-escape-sandbox\"", frame, StringComparison.Ordinal);
+        Assert.Contains("data-hp-autosize", frame, StringComparison.Ordinal);
+        Assert.StartsWith("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox;", policy, StringComparison.Ordinal);
+        Assert.Contains("script-src 'unsafe-inline' http: https:", policy, StringComparison.Ordinal);
+        Assert.DoesNotContain("allow-same-origin", policy + home, StringComparison.Ordinal);
+        Assert.DoesNotContain("textContent = 'hi'", home, StringComparison.Ordinal);
+        Assert.Contains("homeportCustomHtmlHeight", await response.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Each_block_follows_its_own_switch_group_and_html()
+    {
+        await SetUpAsync(block: 3, groupId: GroupLevels.PowerUser);
+        await SetUpAsync(block: 5, enabled: false);
+        await SetUpAsync(block: 7, html: "  ");
+        using var guest = _factory.AnonymousClient();
+        using var user = await UserAsync();
+        using var power = await UserAsync(GroupLevels.PowerUser);
+        using var coAdmin = await UserAsync(GroupLevels.CoAdmin);
+
+        async Task<HttpStatusCode> FrameAsync(HttpClient client, string type)
+        {
+            using var response = await client.GetAsync(new Uri("/homepage/customhtml/" + type, UriKind.Relative), Cancel);
+            Assert.StartsWith("sandbox ", response.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+            // A refusal is an empty document; only an allowed viewer gets the block (still sandboxed).
+            Assert.Equal(response.IsSuccessStatusCode, (await response.Content.ReadAsStringAsync(Cancel)).Contains("-ran", StringComparison.Ordinal));
+            return response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await FrameAsync(guest, "customhtml03"));
+        Assert.Equal(HttpStatusCode.Forbidden, await FrameAsync(user, "customhtml03"));
+        Assert.Equal(HttpStatusCode.OK, await FrameAsync(power, "customhtml03"));
+        Assert.Equal(HttpStatusCode.Conflict, await FrameAsync(power, "customhtml05"));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, await FrameAsync(power, "customhtml07"));
+        Assert.Equal(HttpStatusCode.NotFound, await FrameAsync(power, "customhtml09"));
+        Assert.DoesNotContain("data-hp-widget=\"customhtml03\"", await user.GetStringAsync(new Uri("/", UriKind.Relative), Cancel), StringComparison.Ordinal);
+        Assert.Contains("data-hp-widget=\"customhtml03\"", await power.GetStringAsync(new Uri("/", UriKind.Relative), Cancel), StringComparison.Ordinal);
+        Assert.Contains("data-hp-ghost=\"customhtml07\"", await coAdmin.GetStringAsync(new Uri("/", UriKind.Relative), Cancel), StringComparison.Ordinal);
+
+        // The settings page's preview is for co-admins and up, whether the block is on or not, and just as sandboxed.
+        Assert.Equal(HttpStatusCode.OK, await FrameAsync(coAdmin, "customhtml05/preview"));
+        using var refused = await user.GetAsync(new Uri("/homepage/customhtml/customhtml05/preview", UriKind.Relative), Cancel);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+    }
+
+    [Fact]
+    public async Task Only_admins_change_the_html_or_scripts_and_the_audit_names_what_changed_not_the_html()
+    {
+        await SetUpAsync(html: "<p>original</p>");
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var admin = new CurrentUser(1, "admin", GroupLevels.Admin, null);
+        var coAdmin = new CurrentUser(2, "co", GroupLevels.CoAdmin, null);
+
+        Assert.Null(await CustomHtmlAdmin.SaveAsync(db, store, TimeProvider.System, coAdmin, 1,
+            new CustomHtmlSettings { Html = Hostile, AllowScripts = true, Title = "Mine", Height = 300 }, Cancel));
+        var afterCoAdmin = await store.GetAsync<CustomHtmlSettings>(CustomHtmlSettings.SectionFor(1), Cancel);
+        Assert.Equal(("<p>original</p>", false, "Mine", 300), (afterCoAdmin.Html, afterCoAdmin.AllowScripts, afterCoAdmin.Title, afterCoAdmin.Height));
+
+        Assert.Null(await CustomHtmlAdmin.SaveAsync(db, store, TimeProvider.System, admin, 1,
+            new CustomHtmlSettings { Html = "<p>new</p>", AllowScripts = true, Title = "Mine", Height = 300 }, Cancel));
+        Assert.NotNull(await CustomHtmlAdmin.SaveAsync(db, store, TimeProvider.System, admin, 1, new CustomHtmlSettings { Html = "x", Height = 10 }, Cancel));
+        Assert.NotNull(await CustomHtmlAdmin.SaveAsync(db, store, TimeProvider.System, admin, 1,
+            new CustomHtmlSettings { Html = new string('x', CustomHtmlSettings.MaxHtmlLength + 1) }, Cancel));
+
+        Assert.Equal(["Custom HTML 1: title, height", "Custom HTML 1: html, scripts allowed"],
+            (await _factory.AuditAsync("homepage.update")).Select(entry => entry.Detail));
+    }
+
+    [Fact]
+    public async Task The_config_api_lets_only_admins_write_a_blocks_html()
+    {
+        using var admin = await UserAsync(GroupLevels.Admin);
+        using var coAdmin = await UserAsync(GroupLevels.CoAdmin);
+
+        (await CompatCalls.PutAsync(coAdmin, "/api/v2/config", new { customHTML02 = "<p>co-admin</p>" })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        (await CompatCalls.PutAsync(coAdmin, "/api/v2/config", new { homepageCustomHTML02Enabled = true, homepageCustomHTML02Auth = 4 })).AssertSuccess("Config items updated");
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new { customHTML02 = "<p>from a script</p>" })).AssertSuccess("Config items updated");
+
+        var config = (await CompatCalls.GetAsync(admin, "/api/v2/config")).Data;
+        Assert.Equal("<p>from a script</p>", config.GetProperty("customHTML02").GetString());
+        Assert.True(config.GetProperty("homepageCustomHTML02Enabled").GetBoolean());
+        Assert.Equal(2, config.GetProperty("homepageOrdercustomhtml02").GetInt32());
+        Assert.Equal(32, config.GetProperty("homepageOrdercustomhtml03").GetInt32());
+        await using var scope = _factory.Services.CreateAsyncScope();
+        Assert.Equal("<p>from a script</p>", (await scope.ServiceProvider.GetRequiredService<SettingsStore>()
+            .GetAsync<CustomHtmlSettings>(CustomHtmlSettings.SectionFor(2), Cancel)).Html);
+    }
+
+    [GeneratedRegex("<iframe [^>]*data-hp-customhtml[^>]*>")]
+    private static partial Regex Frame();
+}

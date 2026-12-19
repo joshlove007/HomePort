@@ -1,0 +1,25 @@
+@inherits HomepageWidgetComponent
+@inject SettingsStore Settings
+
+@* The block is never part of this page: it's its own sandboxed document in the frame (CustomHtmlFrame). homepage.js sets
+   the frame's address from LoadAsync's JSON once the card's gate passed. The sandbox comes from the saved settings, and
+   the frame's own Content-Security-Policy repeats it, so either one alone keeps the block away from HomePort. *@
+<style>
+    .hp-customhtml-frame { display: block; width: 100%; border: 0; border-radius: calc(var(--hp-radius) - 4px); background: transparent; color-scheme: normal; }
+</style>
+
+<h2 class="hp-widget-title" data-hp-text="title" data-hp-show="title" hidden></h2>
+<iframe class="hp-customhtml-frame" data-hp-customhtml data-hp-autosize="@(_allowScripts ? "" : null)" sandbox="@CustomHtmlFrame.Sandbox(_allowScripts)"
+        referrerpolicy="no-referrer" title="@Card.Title" height="@_height" data-hp-attr="src:frame; height:height; title:frameTitle"></iframe>
+
+@code {
+    private bool _allowScripts;
+    private int _height = new CustomHtmlSettings().EffectiveHeight;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var settings = await Settings.GetAsync<CustomHtmlSettings>(CustomHtmlSettings.SectionFor(Block));
+        _allowScripts = settings.AllowScripts;
+        _height = settings.EffectiveHeight;
+    }
+}
