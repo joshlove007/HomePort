@@ -74,7 +74,7 @@ internal static class DonateCompat
         return problem switch
         {
             CheckoutProblem.None => OrganizrResponse.Success(new { id = checkout!.Id, url = checkout.Url }),
-            CheckoutProblem.Amount => OrganizrResponse.Error(AmountError, StatusCodes.Status422UnprocessableEntity),
+            CheckoutProblem.Amount or CheckoutProblem.Fraction => OrganizrResponse.Error(AmountError, StatusCodes.Status422UnprocessableEntity),
             CheckoutProblem.Unreachable => OrganizrResponse.Error(ConnectionError, StatusCodes.Status500InternalServerError),
             _ => OrganizrResponse.Error(ConnectionError, StatusCodes.Status409Conflict),
         };

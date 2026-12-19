@@ -64,6 +64,12 @@ internal static partial class DonateAdmin
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "The minimum must be at least 1 (in cents).");
         }
 
+        if (settings.Minimum % DonateFeed.WholeUnits(settings.Currency) != 0)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity,
+                $"Stripe only charges whole {settings.Currency.ToUpperInvariant()}, so the minimum must be a multiple of 100 (100 is 1.00).");
+        }
+
         if (settings.Heading.Length > MaxTextLength || settings.Description.Length > MaxTextLength)
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Keep the heading and description to {MaxTextLength} characters each.");

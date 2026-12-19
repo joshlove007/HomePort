@@ -22,6 +22,9 @@ internal enum CheckoutProblem
 
     /// <summary>Stripe couldn't be reached.</summary>
     Unreachable,
+
+    /// <summary>A fraction of a currency Stripe only charges in whole units (<see cref="DonateFeed.WholeUnits"/>).</summary>
+    Fraction,
 }
 
 /// <summary>Stripe calls for the Donate widget, with the saved settings and secret key read in one snapshot.</summary>
@@ -53,6 +56,15 @@ internal static partial class DonateFeed
     /// <summary>Digits after the decimal point for the currency (0 or 2).</summary>
     public static int Decimals(string currency) => ZeroDecimal.Contains(currency) ? 0 : 2;
 
+    // Two-decimal in Stripe's API, but the decimals are always 00: Stripe can't charge a fraction of them.
+    private static readonly HashSet<string> WholeUnitTwoDecimal = new(StringComparer.OrdinalIgnoreCase) { "isk", "ugx" };
+
+    /// <summary>
+    /// The smallest amount Stripe can charge in <paramref name="currency"/>, in its API units: 100 for the two-decimal
+    /// currencies charged in whole units only (UGX, ISK, so 1.00 steps), else 1.
+    /// </summary>
+    public static int WholeUnits(string currency) => WholeUnitTwoDecimal.Contains(currency.Trim()) ? 100 : 1;
+
     /// <summary>An amount in the smallest unit as text, with the currency code: <c>5.00 USD</c>.</summary>
     public static string Format(long amount, string currency)
     {
@@ -71,6 +83,11 @@ internal static partial class DonateFeed
         if (value < settings.Minimum || value > DonateSettings.MaxAmount)
         {
             return (null, CheckoutProblem.Amount);
+        }
+
+        if (value % WholeUnits(settings.Currency) != 0)
+        {
+            return (null, CheckoutProblem.Fraction);
         }
 
         if (string.IsNullOrEmpty(secretKey))

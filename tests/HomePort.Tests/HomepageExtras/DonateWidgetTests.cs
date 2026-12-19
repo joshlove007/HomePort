@@ -278,6 +278,30 @@ public sealed partial class DonateWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task Whole_unit_currencies_never_ask_for_or_charge_a_fraction()
+    {
+        await SetUpAsync(s => { s.Currency = "ugx"; s.Minimum = 100; });
+        using var donor = await DonorAsync();
+
+        var card = JsonElement.Parse((await MonitorTestApp.CardAsync(donor, Type)).Body);
+        var (fraction, fractionBody) = await CheckoutAsync(donor, new { amount = 150 });
+        var (whole, _) = await CheckoutAsync(donor, new { amount = 200 });
+
+        Assert.Equal(("1", "1.00"), (card.GetProperty("step").GetString(), card.GetProperty("minimum").GetString()));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, fraction);
+        Assert.Equal("Donate a whole amount: this currency has no fractions.", fractionBody.GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.OK, whole);
+        Assert.Contains("line_items[0][price_data][unit_amount]=200&", Assert.Single(_forms), StringComparison.Ordinal);
+
+        await using var scope = _app.Factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var admin = new CurrentUser(1, "admin", GroupLevels.Admin, null);
+        Assert.StartsWith("Stripe only charges whole ISK", (await DonateAdmin.SaveAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(),
+            services.GetRequiredService<SecretStore>(), TimeProvider.System, admin, new DonateSettings { ProductId = "prod_Synthetic1", Currency = "isk", Minimum = 150 },
+            null, null, Cancel))?.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_refused_key_is_a_credentials_failure_and_409_in_compat()
     {
         await SetUpAsync(secretKey: "sk_test_wrong-synthetic");

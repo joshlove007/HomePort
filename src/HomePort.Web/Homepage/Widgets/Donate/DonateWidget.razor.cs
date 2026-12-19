@@ -36,7 +36,7 @@ public sealed partial class DonateWidget
             currency,
             decimals = decimals.ToString(CultureInfo.InvariantCulture),
             minimum = Units(settings.Minimum, decimals),
-            step = decimals == 0 ? "1" : "0.01",
+            step = decimals == 0 || DonateFeed.WholeUnits(currency) > 1 ? "1" : "0.01",
             minimumText = $"At least {DonateFeed.Format(settings.Minimum, currency)}",
             showHistory = settings.ShowUserHistory && signedIn,
             historyProblem = outcome == UpstreamOutcome.Ok ? null : "Your donations couldn't be loaded right now.",
@@ -104,6 +104,7 @@ public sealed partial class DonateWidget
         {
             CheckoutProblem.None => Results.Json(new { url = checkout!.Url }),
             CheckoutProblem.Amount => Results.Json(new { error = "That amount isn't allowed. Check the minimum." }, statusCode: StatusCodes.Status422UnprocessableEntity),
+            CheckoutProblem.Fraction => Results.Json(new { error = "Donate a whole amount: this currency has no fractions." }, statusCode: StatusCodes.Status422UnprocessableEntity),
             _ => Results.Json(new { error = "Stripe couldn't start the donation. Try again later." }, statusCode: StatusCodes.Status502BadGateway),
         };
     }
