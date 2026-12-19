@@ -64,6 +64,12 @@ internal sealed class IcalZones
     public DateTimeOffset ToInstant(DateTime local, string? tzid, bool exact = false) =>
         ZoneOf(tzid).Instant(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), exact);
 
+    /// <summary>
+    /// Whether a wall-clock time is at least a day from either end of the calendar (year 1 and 9999), so it has a moment
+    /// at any offset (±14 hours) and with the 6 hours a skipped time looks back.
+    /// </summary>
+    internal static bool Representable(DateTime local) => local >= DateTime.MinValue.AddDays(1) && local <= DateTime.MaxValue.AddDays(-1);
+
     /// <summary>Whether the wall-clock <paramref name="local"/> happens at all in zone <paramref name="tzid"/>: not in an hour skipped when clocks go forward.</summary>
     public bool Exists(DateTime local, string? tzid) => ZoneOf(tzid).Exists(DateTime.SpecifyKind(local, DateTimeKind.Unspecified));
 

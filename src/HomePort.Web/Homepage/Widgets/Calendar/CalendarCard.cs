@@ -15,9 +15,12 @@ internal static class CalendarCard
     public const int MaxSpanDays = 62;
 
     /// <summary>
-    /// The card. When no source could be read it says so with a <c>failure</c> (a refused key or a server without one)
-    /// or throws <see cref="HttpRequestException"/> (the card's usual "couldn't be reached"); when some couldn't, a
-    /// <c>problem</c> line names them.
+    /// The card. When no source could be read it says so with a <c>failure</c> (a refused key, a server without one, or
+    /// <c>unavailable</c> when none answered) and <c>failureNames</c>, the sources' labels, so the panel can say "Sonarr
+    /// and Holidays didn't answer"; when only some couldn't, the grid is drawn and each source says whether it failed
+    /// (<c>failed</c>, and <c>fix</c> when its settings need a look), for the line under it. <c>problem</c> sums it all up
+    /// in a sentence and <c>tooBig</c> names the feeds that are only partly shown. Labels are app names and the admin's
+    /// feed names, never an address.
     /// </summary>
     public static object Build(CalendarResult result)
     {
@@ -30,7 +33,14 @@ internal static class CalendarCard
             today = CalendarEvent.DateText(window.Today),
             first = CalendarEvent.DateText(window.First),
             last = CalendarEvent.DateText(window.Last),
-            sources = result.Sources.Select(s => new { key = s.Key, label = s.Label, color = s.Color, failed = s.Outcome != CalendarOutcome.Ok }).ToList(),
+            sources = result.Sources.Select(s => new
+            {
+                key = s.Key,
+                label = s.Label,
+                color = s.Color,
+                failed = s.Outcome != CalendarOutcome.Ok,
+                fix = s.Outcome is CalendarOutcome.Credentials or CalendarOutcome.Settings,
+            }).ToList(),
         };
         if (!result.AnyOk)
         {
@@ -38,9 +48,14 @@ internal static class CalendarCard
             {
                 CalendarOutcome.Credentials => HomepageCardFailure.Credentials,
                 CalendarOutcome.Settings => HomepageCardFailure.Settings,
-                _ => throw new HttpRequestException("No calendar source could be read."),
+                _ => HomepageCardFailure.Unavailable,
             };
-            return new { title = Title, failure, problem = Problem(result.Failed), common.view, common.firstDay, common.today, common.first, common.last, common.sources, events = Array.Empty<object>() };
+            // A refused key or missing setting names the sources that need it; otherwise every source that didn't answer.
+            var failureNames = result.Failed
+                .Where(s => result.Failure is not (CalendarOutcome.Credentials or CalendarOutcome.Settings) || s.Outcome == result.Failure)
+                .Select(s => s.Label)
+                .ToList();
+            return new { title = Title, failure, failureNames, problem = Problem(result.Failed), common.view, common.firstDay, common.today, common.first, common.last, common.sources, events = Array.Empty<object>() };
         }
 
         var events = result.Events.Select(e => Row(e, settings, window)).ToList();
@@ -49,6 +64,7 @@ internal static class CalendarCard
         {
             title = Title,
             problem = Notes(result),
+            tooBig = TooBig(result),
             common.view,
             common.firstDay,
             common.today,
@@ -73,19 +89,21 @@ internal static class CalendarCard
     /// <summary>The failed sources, then the feeds that had more than HomePort reads; null when there's nothing to say.</summary>
     internal static string? Notes(CalendarResult result)
     {
-        var partial = result.Sources.Where(s => s.Partial).Select(s => s.Label).ToList();
-        string?[] notes =
-        [
-            result.Failed.Count > 0 ? Problem(result.Failed) : null,
-            partial.Count switch
-            {
-                0 => null,
-                1 => $"{partial[0]} is too big to show in full.",
-                _ => $"{partial.Count} calendars are too big to show in full.",
-            },
-        ];
+        string?[] notes = [result.Failed.Count > 0 ? Problem(result.Failed) : null, TooBig(result)];
         var text = string.Join(" ", notes.OfType<string>());
         return text.Length > 0 ? text : null;
+    }
+
+    /// <summary>"Family is too big to show in full.", "2 calendars are too big to show in full."; null when none is.</summary>
+    internal static string? TooBig(CalendarResult result)
+    {
+        var partial = result.Sources.Where(s => s.Partial).Select(s => s.Label).ToList();
+        return partial.Count switch
+        {
+            0 => null,
+            1 => $"{partial[0]} is too big to show in full.",
+            _ => $"{partial.Count} calendars are too big to show in full.",
+        };
     }
 
     private static object Row(CalendarEvent e, CalendarSettings settings, CalendarWindow window)

@@ -4,6 +4,9 @@ namespace HomePort.Web.Homepage;
 /// Why a card that answered 200 has nothing to show: the value of the <c>failure</c> field in a widget's JSON (absent or
 /// null when it's fine; a card that shows some data with a note, like one of two servers down, has none). homepage.js
 /// turns it into the card's problem panel in its own words, never the widget's text, and decides whether to retry.
+/// A card made of several sources (the calendar) may add <c>failureNames</c>, the names HomePort gives the ones that
+/// failed (an app's name, an admin's label; never an address, a key or anything an app said): the panel then says
+/// "Sonarr and Holidays didn't answer." instead of naming the card.
 /// </summary>
 internal static class HomepageCardFailure
 {
