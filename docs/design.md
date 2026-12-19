@@ -100,7 +100,8 @@ Four source projects is the most it should need. A feature that is only a page a
   An optional `?redirect=1` mode answers with a 302 for proxies that support it (Traefik `forwardAuth`, Caddy).
 - **Built-in gate (replaces `organizr-gate`):** DSM's reverse proxy can't call an auth endpoint, which is why the nginx
   container exists. HomePort can optionally do that job itself with Microsoft's YARP reverse-proxy library: a table of
-  host → backend, mode (`gate`, `lan`, `paths`) and minimum group, edited in the admin UI, with a trusted-networks LAN
+  host → backend, mode (`gate`, `lan`, `lan-only`, `paths`), optional per-path rules and minimum group, edited in the
+  admin UI (or imported from a small JSON file), with a trusted-networks LAN
   bypass. DSM then forwards those hosts to HomePort instead of nginx. Same behavior as `gate_conf.py`, one less
   container.
 
