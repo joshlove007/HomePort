@@ -20,6 +20,20 @@ internal static class UpstreamReads
         return flag;
     }
 
+    /// <summary>
+    /// Notes that the watched load failed although its route answers with a 4xx (the compat media routes say "API error"
+    /// with 401 and "connection error" with 422, as Organizr does), so widget health counts it like a 5xx. Gate refusals
+    /// with the same statuses never call it. Does nothing when the request isn't watched.
+    /// </summary>
+    public static void Failed(HttpContext http)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        if (http.Items.TryGetValue(Key, out var value) && value is UpstreamFlag flag)
+        {
+            flag.Failed = true;
+        }
+    }
+
     /// <summary>The handler every factory client gets (HomepageSetup).</summary>
     internal sealed class Mark(IHttpContextAccessor accessor) : DelegatingHandler
     {
@@ -37,8 +51,13 @@ internal static class UpstreamReads
     }
 }
 
-/// <summary>Set once any answer from another app arrived during a watched widget load.</summary>
+/// <summary>
+/// Set once any answer from another app arrived during a watched widget load (<see cref="Seen"/>), and when the route
+/// said the load failed without a 5xx (<see cref="Failed"/>).
+/// </summary>
 internal sealed class UpstreamFlag
 {
     public volatile bool Seen;
+
+    public volatile bool Failed;
 }
