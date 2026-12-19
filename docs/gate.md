@@ -111,7 +111,9 @@ session and naming Jellyfin's host. On that host only, the gate turns it into a 
 `jellyfin_credentials` (`SameSite=Lax`, `Secure` on https, expiring with the session) and deletes a parent-domain
 copy that would shadow it. When the hand-off doesn't belong to the session the gate sees there (signed out, someone
 else, expired, SSO turned off), the gate deletes `jellyfin_credentials` on that host and the parent domain, and the
-plugin drops the session it handed over. Scripts on Jellyfin's own host can still read the token, as they can read
+plugin drops the session it handed over; a denied request there (the sign-in redirect, `401` or `403` after a
+sign-out or revocation) deletes it too. Saving the Jellyfin settings, on the admin page or through `PUT /api/v2/config`
+(`ssoJellyfin`, `jellyfinURL`, `jellyfinSSOURL`), reloads the gate. Scripts on Jellyfin's own host can still read the token, as they can read
 the one Jellyfin keeps in its own storage. A Jellyfin the gate doesn't serve gets the parent-domain cookie as before.
 
 On the way back, HomePort drops every `Set-Cookie` the app sends for one of HomePort's own credentials: the session
@@ -178,6 +180,8 @@ settings, or from before the choice (and, after switching back to **Let the app 
 reaches the app as a validator, so the app sends the whole page with the current headers (an `If-Range` that can't be
 kept takes its `Range` with it, so a resumed download restarts instead of mixing two versions). Apps on **Let the app
 decide** get their own validators as sent, unreadable ones included; only the gate's tagged ones are taken out.
+All of this is for reads (`GET`, `HEAD`): on a write (`PUT`, `POST`, `DELETE`, ...) a validator is a condition on the
+change, so nothing is dropped and only the gate's tag comes off.
 `If-Match` only loses the tag: it compares the app's content, which these settings don't change.
 
 Admin > Gate shows what the app's start page sends (from the last health check, for example "Sends X-Frame-Options:

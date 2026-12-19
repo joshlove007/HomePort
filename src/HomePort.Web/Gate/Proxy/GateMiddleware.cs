@@ -166,6 +166,14 @@ internal static partial class GateMiddleware
 
     private static async Task DenyAsync(HttpContext http, GateRoute route, ForwardAuthIdentity caller)
     {
+        // A denied caller has no valid Jellyfin hand-off here, so a readable Jellyfin cookie an ended session left is
+        // deleted too. Registered for when the headers go out: the answers below clear the response first.
+        http.Response.OnStarting(() =>
+        {
+            Sso.Jellyfin.JellyfinHandoff.Apply(http, route, sessionId: null);
+            return Task.CompletedTask;
+        });
+
         var portal = SignInLinks.PortalBase(http);
         var browser = GateRules.IsBrowserNavigation(http.Request);
         if (caller.UserId is not null)

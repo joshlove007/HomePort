@@ -88,7 +88,7 @@ internal sealed partial class GateTransforms : ITransformProvider
             headers.TryAddWithoutValidation(HeaderNames.Cookie, cookies);
         }
 
-        GateValidators.CleanRequest(headers, route?.ValidatorTag);
+        GateValidators.CleanRequest(headers, route?.ValidatorTag, http.Request.Method);
 
         if (GateMiddleware.Identity(http) is { } identity)
         {

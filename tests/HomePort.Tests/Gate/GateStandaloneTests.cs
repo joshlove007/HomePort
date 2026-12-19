@@ -569,7 +569,7 @@ public sealed class GateRulesTests
         using var request = new HttpRequestMessage();
         request.Headers.TryAddWithoutValidation(name, sent.Replace("{tag}", tag, StringComparison.Ordinal));
 
-        GateValidators.CleanRequest(request.Headers, framed ? tag : null);
+        GateValidators.CleanRequest(request.Headers, framed ? tag : null, "GET");
 
         Assert.Equal(expected, request.Headers.TryGetValues(name, out var values) ? string.Join(", ", values) : null);
     }
@@ -590,10 +590,34 @@ public sealed class GateRulesTests
         request.Headers.TryAddWithoutValidation("Range", "bytes=100-");
         request.Headers.TryAddWithoutValidation("If-Range", ifRange.Replace("{tag}", tag, StringComparison.Ordinal));
 
-        GateValidators.CleanRequest(request.Headers, framed ? tag : null);
+        GateValidators.CleanRequest(request.Headers, framed ? tag : null, "GET");
 
         Assert.Equal(rangeKept, request.Headers.Contains("Range"));
         Assert.Equal(rangeKept, request.Headers.Contains("If-Range"));
+    }
+
+    [Theory]
+    [InlineData("PUT")]
+    [InlineData("POST")]
+    [InlineData("DELETE")]
+    public void A_write_keeps_every_condition_and_only_loses_the_gates_tag(string method)
+    {
+        var tag = GateValidators.Tag(GateFraming.OnlyHomePort, "https://portal.example.com", [])!;
+        using var request = new HttpRequestMessage();
+        // A stale tag (other settings) and an untagged one: on a read both would be dropped, on a write they must stay.
+        request.Headers.TryAddWithoutValidation("If-None-Match", "\"x-hpf00000000\", \"y\"");
+        request.Headers.TryAddWithoutValidation("If-Match", $"\"z-hpf{tag}\"");
+        request.Headers.TryAddWithoutValidation("If-Range", "\"r-hpf00000000\"");
+        request.Headers.TryAddWithoutValidation("Range", "bytes=0-9");
+        request.Headers.TryAddWithoutValidation("If-Modified-Since", "Sat, 19 Dec 2026 01:00:00 GMT");
+
+        GateValidators.CleanRequest(request.Headers, tag, method);
+
+        Assert.Equal("\"x\", \"y\"", string.Join(", ", request.Headers.GetValues("If-None-Match")));
+        Assert.Equal("\"z\"", string.Join(", ", request.Headers.GetValues("If-Match")));
+        Assert.Equal("\"r\"", string.Join(", ", request.Headers.GetValues("If-Range")));
+        Assert.True(request.Headers.Contains("Range"));
+        Assert.True(request.Headers.Contains("If-Modified-Since"));
     }
 
     [Fact]

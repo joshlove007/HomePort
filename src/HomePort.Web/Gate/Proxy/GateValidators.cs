@@ -61,10 +61,20 @@ internal static class GateValidators
     /// loses any tag (it compares the app's content, which the settings don't change). Without a tag only the gate's own
     /// tags are taken out: anything else, unreadable values included, reaches the app as the browser sent it. An
     /// <c>If-Range</c> that can't be kept takes <c>Range</c> with it, so the app sends the whole page instead of a part
-    /// that may not fit the browser's copy.
+    /// that may not fit the browser's copy. All of this is for reading (<c>GET</c>, <c>HEAD</c>): on any other method a
+    /// validator is a condition on a change, so nothing is dropped and only the gate's tags come off (the app compares its
+    /// own entity tags, which the framing settings don't change).
     /// </summary>
-    public static void CleanRequest(System.Net.Http.Headers.HttpRequestHeaders headers, string? tag)
+    public static void CleanRequest(System.Net.Http.Headers.HttpRequestHeaders headers, string? tag, string method)
     {
+        if (!HttpMethods.IsGet(method) && !HttpMethods.IsHead(method))
+        {
+            UntagHeader(headers, HeaderNames.IfNoneMatch);
+            UntagHeader(headers, HeaderNames.IfRange);
+            UntagHeader(headers, HeaderNames.IfMatch);
+            return;
+        }
+
         if (headers.TryGetValues(HeaderNames.IfNoneMatch, out var noneMatch))
         {
             var value = string.Join(", ", noneMatch);
@@ -96,10 +106,16 @@ internal static class GateValidators
             headers.Remove(HeaderNames.IfModifiedSince);
         }
 
-        if (headers.TryGetValues(HeaderNames.IfMatch, out var ifMatch) &&
-            Parse(string.Join(", ", ifMatch)) is { } matches)
+        UntagHeader(headers, HeaderNames.IfMatch);
+    }
+
+    /// <summary>Takes the gate's tag off every entity tag in the header <paramref name="name"/>; anything else stays as sent.</summary>
+    private static void UntagHeader(System.Net.Http.Headers.HttpRequestHeaders headers, string name)
+    {
+        if (headers.TryGetValues(name, out var values) && Parse(string.Join(", ", values)) is { } tags &&
+            tags.Any(entity => entity != "*" && TagOf(entity) is not null))
         {
-            Replace(headers, HeaderNames.IfMatch, string.Join(", ", matches.Select(Untag)));
+            Replace(headers, name, string.Join(", ", tags.Select(Untag)));
         }
     }
 

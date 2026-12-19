@@ -8,6 +8,7 @@ using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Sso;
 using HomePort.Web.Sso.Jellyfin;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Gate;
@@ -146,6 +147,55 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
         }
     }
 
+    [Fact]
+    public async Task Turning_jellyfin_sso_off_through_the_config_api_reloads_the_gate()
+    {
+        var config = fixture.Factory.Services.GetRequiredService<GateConfig>();
+        var user = await fixture.Factory.AddUserAsync(CompatCalls.Unique("jfadmin"), GroupLevels.Admin);
+        using var admin = fixture.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, BaseAddress = new Uri($"https://{JellyfinHandoffFixture.PortalHost}") });
+        using (var signIn = await admin.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Ct))
+        {
+            signIn.EnsureSuccessStatusCode();
+        }
+
+        try
+        {
+            (await CompatCalls.PutAsync(admin, "/api/v2/config", new { ssoJellyfin = false })).AssertSuccess("Config items updated");
+            Assert.False(config.Match(new Microsoft.AspNetCore.Http.HostString(JellyfinHandoffFixture.JellyfinHost))!.JellyfinSsoEnabled);
+
+            (await CompatCalls.PutAsync(admin, "/api/v2/config", new { ssoJellyfin = true, jellyfinSSOURL = $"https://{JellyfinHandoffFixture.OtherHost}/" })).AssertSuccess("Config items updated");
+            Assert.False(config.Match(new Microsoft.AspNetCore.Http.HostString(JellyfinHandoffFixture.JellyfinHost))!.JellyfinHost);
+            Assert.True(config.Match(new Microsoft.AspNetCore.Http.HostString(JellyfinHandoffFixture.OtherHost))!.JellyfinHost);
+        }
+        finally
+        {
+            await SaveJellyfinAsync(enabled: true);
+        }
+
+        Assert.True(config.Match(new Microsoft.AspNetCore.Http.HostString(JellyfinHandoffFixture.JellyfinHost))!.JellyfinSsoEnabled);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_denied_request_after_sign_out_still_takes_the_readable_cookie_back(bool browser)
+    {
+        var (session, handoff, _) = await SignInAsync();
+        // Revoked, as signing out everywhere does it.
+        await fixture.Factory.UpdateAsync(async db =>
+        {
+            await db.Sessions.ExecuteDeleteAsync(Ct);
+            db.AccessChanged();
+        });
+
+        using var response = await SendAsync(JellyfinHandoffFixture.JellyfinHost, $"{session}; {JellyfinHandoff.Cookie}={handoff}; {JellyfinSso.CredentialsCookie}=x", html: browser);
+
+        Assert.Equal(browser ? HttpStatusCode.Redirect : HttpStatusCode.Unauthorized, response.StatusCode);
+        var set = SigninFixture.SetCookies(response).Where(c => c.StartsWith(JellyfinSso.CredentialsCookie + "=", StringComparison.Ordinal)).ToList();
+        Assert.Equal(2, set.Count);
+        Assert.All(set, c => Assert.True(IsDeletion(c), c));
+    }
+
     private async Task SaveJellyfinAsync(bool enabled)
     {
         await fixture.Factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(JellyfinSsoSettings.Section,
@@ -173,7 +223,7 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
         return (session, handoff, cookies);
     }
 
-    private async Task<HttpResponseMessage> SendAsync(string host, string cookie)
+    private async Task<HttpResponseMessage> SendAsync(string host, string cookie, bool html = false)
     {
         using var client = fixture.Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/web/", UriKind.Relative));
@@ -181,6 +231,10 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
         request.Headers.Add(HomePortFactory.RemoteAddressHeader, "127.0.0.1");
         request.Headers.Add("X-Forwarded-Proto", "https");
         request.Headers.TryAddWithoutValidation("Cookie", cookie);
+        if (html)
+        {
+            request.Headers.TryAddWithoutValidation("Accept", "text/html");
+        }
         return await client.SendAsync(request, Ct);
     }
 

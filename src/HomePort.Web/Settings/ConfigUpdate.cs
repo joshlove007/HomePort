@@ -106,8 +106,19 @@ internal static class ConfigUpdate
             await Homepage.Widgets.Pihole.PiholeSource.ReconcileAsync(services, cancellationToken);
         }
 
+        // The gate hands Jellyfin's session to Jellyfin's host (JellyfinHandoff), so it reads those settings again.
+        if (saved is null && plan.Changed.Any(IsJellyfinGateKey))
+        {
+            await services.GetRequiredService<Gate.Proxy.GateConfig>().ReloadAsync(cancellationToken);
+        }
+
         return saved;
     }
+
+    private static bool IsJellyfinGateKey(string key) =>
+        key.Equals("ssoJellyfin", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("jellyfinURL", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("jellyfinSSOURL", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A JSON body value as text: null is empty, objects and arrays are their JSON.</summary>
     internal static string Text(JsonNode? value) => value switch
