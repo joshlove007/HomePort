@@ -225,7 +225,7 @@ public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, T
         /// <summary>Secrets bound to an address the import kept (<see cref="KeptAddress"/>): neither replaced nor removed.</summary>
         public HashSet<string> HeldSecrets { get; } = new(StringComparer.Ordinal);
 
-        /// <summary>Settings sections whose saved address the import kept instead of Organizr's.</summary>
-        public HashSet<string> KeptSections { get; } = new(StringComparer.Ordinal);
+        /// <summary>The import kept HomePort's saved LDAP servers or base DN: another directory than the one Organizr used.</summary>
+        public bool KeptOtherDirectory { get; set; }
     }
 }

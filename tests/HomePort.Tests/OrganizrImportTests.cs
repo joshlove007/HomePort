@@ -555,6 +555,42 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
+    public async Task Imported_accounts_are_linked_when_only_tls_options_of_the_same_directory_were_kept()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection
+            {
+                Name = "ldap",
+                Json = new JsonObject { ["hosts"] = new JsonArray("ldap://dc1.example.test", "ldaps://dc2.example.test"), ["useStartTls"] = true }.ToJsonString(),
+            });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync("ldap.bindPassword", "synthetic-homeport-bind", Cancel);
+        }
+
+        // Only the directory signs people in, and Organizr's config would drop StartTLS: the import keeps it.
+        organizr.EditConfig("'authType' => 'both'", "'authType' => 'external'");
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
+
+        // Same servers, so the same directory: accounts are linked as usual and the admin can still sign in.
+        Assert.True((await SectionAsync(factory, "ldap"))["useStartTls"]!.GetValue<bool>());
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: kept HomePort's saved", StringComparison.Ordinal) && w.Message.Contains("useStartTls", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("weren't linked to a directory", StringComparison.Ordinal));
+        await factory.UpdateAsync(async db =>
+        {
+            var admin = await db.Users.SingleAsync(u => u.Username == "admin", Cancel);
+            Assert.Equal(DirectoryIdentity.Provider, admin.AuthSource);
+            Assert.True(await db.ExternalLogins.AnyAsync(l => l.Provider == DirectoryIdentity.Provider && l.UserId == admin.Id, Cancel));
+        });
+    }
+
+    [Fact]
     public async Task Imported_accounts_arent_linked_to_a_kept_directory_that_isnt_organizrs()
     {
         using var factory = new HomePortFactory();

@@ -201,11 +201,17 @@ public sealed partial class OrganizrImport
             merged[property] = value?.DeepClone();
         }
 
+        var proposed = name == SettingsMap.LdapSection ? (JsonObject)merged.DeepClone() : null;
         foreach (var kept in keepCredentialAddresses(name, saved, merged, storedSecrets))
         {
             run.Report.Warn(kept.Note);
             run.HeldSecrets.UnionWith(kept.Secrets);
-            run.KeptSections.Add(name);
+        }
+
+        // Only kept servers or base DN make it another directory than Organizr's; kept TLS options don't.
+        if (proposed is not null && DirectoryKey(ParseDirectory(proposed)) != DirectoryKey(ParseDirectory(merged)))
+        {
+            run.KeptOtherDirectory = true;
         }
 
         if (row is null)

@@ -102,8 +102,10 @@ the user's own normalised user name; `DirectoryIdentity` in HomePort.Data builds
 admin's word that these accounts belong to that directory; without the link, sign-in never lets a directory into an
 Admin or Co-Admin account (auth-and-sso.md §9 item 11). If another HomePort account already holds that directory name,
 the user isn't linked and the report warns. When the import keeps HomePort's saved LDAP servers instead of Organizr's
-([Secrets](#secrets)), they aren't the directory these people came from, so no imported account (admins least of all)
-is linked or moved to them, and the report says how many were left unlinked. Re-importing adds nothing twice; an account linked to another directory before (other servers) has its one directory link moved to the imported directory. The `organizr-import` provenance record
+([Secrets](#secrets)), so the endpoints the client binds to (servers and port) differ from Organizr's directory, they
+aren't the directory these people came from: no imported account (admins least of all) is linked or moved to them, and
+the report says how many were left unlinked. Kept TLS options alone (StartTLS, say) leave it the same directory, so
+accounts are linked as usual. Re-importing adds nothing twice; an account linked to another directory before (other servers) has its one directory link moved to the imported directory. The `organizr-import` provenance record
 stays as well.
 
 Per-user secrets go to the secret store: a TOTP secret (`auth_service` = `google::<secret>`) as
