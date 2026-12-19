@@ -214,7 +214,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   apps are down, so it never calls an app or identity provider: only the database, settings, local files and memory
   (homepage loads are counted in memory by `Homepage/WidgetHealth.cs`: a card's data load, or a `GET` route with
   `.WithWidgetErrors` whose own path words aren't `test`, `search`, `metadata` or `names`, counts when it fails or
-  when it got an answer from the app; one that read nothing counts as neither). Facts only admins may see (database, backups,
+  when it got an answer from the app; one that read nothing counts as neither, and a 200 answer with a `failure`
+  field (`HomepageCardFailure`) counts as failed, since the card shows a problem). Facts only admins may see (database, backups,
   two-factor sign-in of admins, the importer) are left out for co-admins.
 - Admin pages don't use `<HeadContent>`: only the last one rendered shows, and AdminLayout's carries `admin.css` and
   `header.js`. A page that needs its own stylesheet links it in its body (as the users, single sign-on and audit pages
