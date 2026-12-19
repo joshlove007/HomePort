@@ -130,7 +130,7 @@
 
     // What the shared transport will actually do (IntegrationHttp.TlsFor): an https IPv4 URL is never verified.
     private bool SkipsCertificateCheck =>
-        IntegrationServer.Create(_form?.Url, _form?.DisableCertCheck ?? false, _form?.UseCustomCertificate ?? false) is { } server &&
+        _form?.Server() is { } server &&
         server.BaseUri.Scheme == Uri.UriSchemeHttps && IntegrationHttp.TlsFor(server, customCaAvailable: true) == IntegrationTls.Skip;
 
     private protected override async Task LoadAsync()
