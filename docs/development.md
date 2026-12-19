@@ -343,8 +343,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   the safe zone, and a 180px `apple-touch-icon`). There is deliberately no service worker: Chromium no longer needs
   one to install, and HomePort's pages and sessions must never be cached for offline use.
 - The sign-in pages (`/signin` with its two-factor step, `/signin/continue`, `/sso/plex/continue`) use
-  `Components/Layout/SignInLayout.razor`: no header or menu, the brand above one card, a System / Light / Dark switch
-  (the same `homeport_theme` cookie), styles in `wwwroot/signin.css` and behavior in `wwwroot/signin.js`. The single sign-on
+  `Components/Layout/SignInLayout.razor`: no header or menu, the brand above one card and a small "Light · Dark · Auto"
+  row of text buttons under it (the same `homeport_theme` cookie; Auto deletes it), styles in `wwwroot/signin.css` and behavior in `wwwroot/signin.js`. The single sign-on
   error page (`Auth/Oidc/OidcErrors.cs`) builds the same markup through `SignInChrome`. Each step has exactly one filled
   (`hp-button`) action; everything else is outlined (`hp-signin-secondary`) or a link. Admins can upload a background
   photo on `/admin/signin` (JPEG, PNG or WebP up to 8 MB, checked with `ImageCheck`); it's kept in
