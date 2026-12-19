@@ -28,15 +28,15 @@
             <MudPaper Outlined="true" Class="pa-4 mb-4">
                 <MudText Typo="Typo.h6" HtmlTag="h2">Stripe</MudText>
                 <MudStack Spacing="3" Class="mt-2">
-                    <MudTextField @bind-Value="_form.SecretKey" Label="Secret key" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
+                    <MudTextField Immediate="true" @bind-Value="_form.SecretKey" Label="Secret key" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
                                   MaxLength="DonateAdmin.MaxKeyLength"
                                   HelperText="sk_... or a restricted rk_... key that may write Checkout Sessions. Write-only: leave as is to keep it, clear it to remove it." />
-                    <MudTextField @bind-Value="_form.PublicKey" Label="Publishable key" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
+                    <MudTextField Immediate="true" @bind-Value="_form.PublicKey" Label="Publishable key" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
                                   MaxLength="DonateAdmin.MaxKeyLength" HelperText="Optional. HomePort doesn't need it; it's kept when you import from Organizr." />
-                    <MudTextField @bind-Value="_form.Settings.ProductId" Label="Product ID" Placeholder="prod_..." Disabled="!_isAdmin" />
+                    <MudTextField Immediate="true" @bind-Value="_form.Settings.ProductId" Label="Product ID" Placeholder="prod_..." Disabled="!_isAdmin" />
                     <div class="d-flex gap-3 flex-wrap">
-                        <MudTextField @bind-Value="_form.Settings.Currency" Label="Currency" Disabled="!_isAdmin" MaxLength="3" HelperText="Three letters, such as usd or eur." />
-                        <MudNumericField T="int" @bind-Value="_form.Settings.Minimum" Label="Minimum" Min="1" Disabled="!_isAdmin" HideSpinButtons="true"
+                        <MudTextField Immediate="true" @bind-Value="_form.Settings.Currency" Label="Currency" Disabled="!_isAdmin" MaxLength="3" HelperText="Three letters, such as usd or eur." />
+                        <MudNumericField T="int" Immediate="true" @bind-Value="_form.Settings.Minimum" Label="Minimum" Min="1" Disabled="!_isAdmin" HideSpinButtons="true"
                                          Adornment="Adornment.End" AdornmentText="cents" HelperText="In the currency's smallest unit: 100 is 1.00." />
                     </div>
                     @if (!_isAdmin)
@@ -49,8 +49,8 @@
             <MudPaper Outlined="true" Class="pa-4">
                 <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
                 <MudStack Spacing="3" Class="mt-2">
-                    <MudTextField @bind-Value="_form.Settings.Heading" Label="Heading" MaxLength="DonateAdmin.MaxTextLength" />
-                    <MudTextField @bind-Value="_form.Settings.Description" Label="Description" Lines="2" MaxLength="DonateAdmin.MaxTextLength" />
+                    <MudTextField Immediate="true" @bind-Value="_form.Settings.Heading" Label="Heading" MaxLength="DonateAdmin.MaxTextLength" />
+                    <MudTextField Immediate="true" @bind-Value="_form.Settings.Description" Label="Description" Lines="2" MaxLength="DonateAdmin.MaxTextLength" />
                     <MudSwitch T="bool" @bind-Value="_form.Settings.ShowUserHistory" Color="Color.Primary"
                                Label="Show signed-in people the donations they made while signed in" />
                 </MudStack>

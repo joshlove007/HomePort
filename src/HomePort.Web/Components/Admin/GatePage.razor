@@ -47,7 +47,7 @@
                     <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Gate</MudText></MudCardHeader>
                     <MudCardContent>
                         <MudSwitch T="bool" @bind-Value="_proxyEnabled" Color="Color.Primary" Disabled="!_isAdmin" Label="Proxy the hosts below" />
-                        <MudTextField T="string" Label="LAN networks" @bind-Value="_lan" Lines="2" Disabled="!_isAdmin"
+                        <MudTextField T="string" Immediate="true" Label="LAN networks" @bind-Value="_lan" Lines="2" Disabled="!_isAdmin"
                                       HelperText="CIDRs that LAN mode lets in without signing in, for example 192.168.0.0/24. An app can list its own instead." />
                     </MudCardContent>
                 </MudCard>
@@ -109,8 +109,8 @@
                     <MudCard Outlined="true" Class="hp-form-column">
                         <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">@(_form.Id is null ? "Add app" : $"Edit {_form.Host}")</MudText></MudCardHeader>
                         <MudCardContent>
-                            <MudTextField T="string" Label="Host" @bind-Value="_form.Host" HelperText="The public name people open, for example sonarr.example.com." />
-                            <MudTextField T="string" Label="Backend URL" @bind-Value="_form.BackendUrl" HelperText="Where the app really runs, for example http://192.168.1.10:8989." />
+                            <MudTextField T="string" Immediate="true" Label="Host" @bind-Value="_form.Host" HelperText="The public name people open, for example sonarr.example.com." />
+                            <MudTextField T="string" Immediate="true" Label="Backend URL" @bind-Value="_form.BackendUrl" HelperText="Where the app really runs, for example http://192.168.1.10:8989." />
                             <MudSwitch T="bool" @bind-Value="_form.AllowLocalBackend" Label="Allow a local backend (loopback or link-local)" />
                             <MudSwitch T="bool" @bind-Value="_form.AcceptAnyCertificate" Label="Accept any certificate from an https backend" />
                             <MudSelect T="GateMode" Label="Mode" @bind-Value="_form.Mode">
@@ -141,11 +141,11 @@
                             </MudSelect>
                             @if (_form.Mode == GateMode.Lan)
                             {
-                                <MudTextField T="string" Label="LAN networks for this app" @bind-Value="_form.LanCidrs" HelperText="Empty uses the gate's LAN networks." />
+                                <MudTextField T="string" Immediate="true" Label="LAN networks for this app" @bind-Value="_form.LanCidrs" HelperText="Empty uses the gate's LAN networks." />
                             }
                             @if (_form.Mode == GateMode.Paths)
                             {
-                                <MudTextField T="string" Label="Paths that need sign-in" @bind-Value="_form.PathPrefixes" HelperText="For example /admin, /settings." />
+                                <MudTextField T="string" Immediate="true" Label="Paths that need sign-in" @bind-Value="_form.PathPrefixes" HelperText="For example /admin, /settings." />
                             }
                             <MudSwitch T="bool" @bind-Value="_form.PreserveHost" Label="Send the public host name to the app" />
                             <MudSwitch T="bool" @bind-Value="_form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
@@ -167,7 +167,7 @@
                             </MudRadioGroup>
                             @if (_form.Framing != GateFraming.AppDecides)
                             {
-                                <MudTextField T="string" Label="Other sites allowed to embed it" @bind-Value="_form.ExtraFrameAncestors"
+                                <MudTextField T="string" Immediate="true" Label="Other sites allowed to embed it" @bind-Value="_form.ExtraFrameAncestors"
                                               HelperText="@AncestorsHelp" />
                                 <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2 hp-gate-warn">
                                     Anyone who can run code on HomePort's own address could then show this app in a frame and trick clicks on it,
@@ -205,7 +205,7 @@
                             <MudSwitch T="bool" @bind-Value="_form.Maintenance" Color="Color.Warning" Label="Maintenance (show a maintenance page)" />
                             @if (_form.Maintenance)
                             {
-                                <MudTextField T="string" Label="Maintenance message" @bind-Value="_form.MaintenanceMessage" MaxLength="500" />
+                                <MudTextField T="string" Immediate="true" Label="Maintenance message" @bind-Value="_form.MaintenanceMessage" MaxLength="500" />
                             }
                         </MudCardContent>
                         <MudCardActions>

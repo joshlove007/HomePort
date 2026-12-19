@@ -13,7 +13,7 @@
     <MudPaper Outlined="true" Class="pa-3 mb-6 hp-admin-placement">
         @foreach (var row in _rows)
         {
-            <div class="d-flex align-center flex-wrap gap-3 hp-admin-widget-row">
+            <div class="hp-admin-widget-row">
                 <span class="hp-list-tile"><TabIconView Icon="@(row.Widget is { } widget ? TabIcons.Known(widget.Icon) : TabIcon.Fallback)" /></span>
                 <div class="hp-admin-card-body" style="min-width: 10rem">
                     <div class="hp-admin-card-title">@row.Title</div>

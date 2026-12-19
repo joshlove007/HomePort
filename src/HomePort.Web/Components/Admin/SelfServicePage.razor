@@ -40,7 +40,7 @@
                         <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
                             Off by default: anyone who can read an admin's mailbox could take over HomePort. Two-factor sign-in still applies.
                         </MudText>
-                        <MudTextField T="string" @bind-Value="_settings.RecoveryText" Label="Text on the reset page (optional)" Lines="2"
+                        <MudTextField T="string" Immediate="true" @bind-Value="_settings.RecoveryText" Label="Text on the reset page (optional)" Lines="2"
                                       MaxLength="SelfServiceAdmin.RecoveryTextLimit" Counter="SelfServiceAdmin.RecoveryTextLimit" />
                     </MudCardContent>
                 </MudCard>
@@ -56,7 +56,7 @@
 
                         @if (_settings.Registration == SelfServiceSettings.RegistrationPassword)
                         {
-                            <MudTextField T="string" @bind-Value="_registrationPassword" Label="Registration password" InputType="InputType.Password" Class="mt-2" autocomplete="new-password"
+                            <MudTextField T="string" Immediate="true" @bind-Value="_registrationPassword" Label="Registration password" InputType="InputType.Password" Class="mt-2" autocomplete="new-password"
                                           HelperText="Write-only. Share it with the people you want to let in. Leave as is to keep the stored one." />
                         }
 

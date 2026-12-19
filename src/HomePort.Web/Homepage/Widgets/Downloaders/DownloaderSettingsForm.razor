@@ -32,20 +32,20 @@
                     {
                         <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">Only admins can change the connection or test it.</MudAlert>
                     }
-                    <MudTextField T="string" @bind-Value="_form.Url" Label="URL" Placeholder="@App.UrlExample" Class="mt-2" Disabled="!_isAdmin"
+                    <MudTextField T="string" Immediate="true" @bind-Value="_form.Url" Label="URL" Placeholder="@App.UrlExample" Class="mt-2" Disabled="!_isAdmin"
                                   MaxLength="DownloaderAdmin.MaxUrlLength" HelperText="@($"The address HomePort's server uses to reach {App.Title}.")" />
                     @if (_form is RTorrentSettings endpoint)
                     {
-                        <MudTextField T="string" @bind-Value="endpoint.UrlOverride" Label="XML-RPC address (optional)" Placeholder="http://rtorrent.lan/rutorrent/plugins/httprpc/action.php"
+                        <MudTextField T="string" Immediate="true" @bind-Value="endpoint.UrlOverride" Label="XML-RPC address (optional)" Placeholder="http://rtorrent.lan/rutorrent/plugins/httprpc/action.php"
                                       Class="mt-4" Disabled="!_isAdmin" MaxLength="DownloaderAdmin.MaxUrlLength"
                                       HelperText="The full address of rTorrent's XML-RPC when it isn't the URL plus /RPC2. Used instead of the URL." />
                     }
                     @if (DownloaderAdmin.Username(_form) is not null)
                     {
-                        <MudTextField T="string" @bind-Value="_username" Label="Username" Class="mt-4" Disabled="!_isAdmin"
+                        <MudTextField T="string" Immediate="true" @bind-Value="_username" Label="Username" Class="mt-4" Disabled="!_isAdmin"
                                       MaxLength="DownloaderAdmin.MaxUsernameLength" autocomplete="off" />
                     }
-                    <MudTextField T="string" @bind-Value="_secret" Label="@App.SecretLabel" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
+                    <MudTextField T="string" Immediate="true" @bind-Value="_secret" Label="@App.SecretLabel" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
                                   autocomplete="new-password"
                                   HelperText="Write-only. Leave as is to keep the stored value, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
                     <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
@@ -78,14 +78,13 @@
                             }
                         </MudSelect>
                         <MudSwitch T="bool" @bind-Value="rtorrent.ReverseSorting" Color="Color.Primary" Class="mt-2" Label="Reverse the order" />
-                        <MudTextField T="string" @bind-Value="rtorrent.IgnoreLabel" Label="Labels to hide" Class="mt-4" MaxLength="DownloaderAdmin.MaxLabelLength"
+                        <MudTextField T="string" Immediate="true" @bind-Value="rtorrent.IgnoreLabel" Label="Labels to hide" Class="mt-4" MaxLength="DownloaderAdmin.MaxLabelLength"
                                       HelperText="Torrents with one of these labels (as ruTorrent shows them, separated by commas) are left out of the card." />
-                        <MudNumericField T="int" @bind-Value="rtorrent.Limit" Label="Most torrents listed" Min="0" Class="mt-4"
+                        <MudNumericField T="int" Immediate="true" @bind-Value="rtorrent.Limit" Label="Most torrents listed" Min="0" Class="mt-4"
                                          HideSpinButtons="true" HelperText="After hiding; 0 lists up to 1,000. The card shows the first ones and counts the rest." />
                     }
                     <MudSwitch T="bool" @bind-Value="_form.Combine" Color="Color.Primary" Class="mt-2" Label="Title the card &quot;Downloaders&quot;" />
-                    <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
-                                     HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+                    <RefreshField @bind-Seconds="_refreshSeconds" DefaultSeconds="DownloaderSettings.DefaultRefreshMs / 1000" Class="mt-4" />
                     @if (_form is SabnzbdSettings { SocksEnabled: true } or NzbgetSettings { SocksEnabled: true })
                     {
                         <MudAlert Severity="Severity.Info" Class="mt-4">

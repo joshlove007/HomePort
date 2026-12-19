@@ -32,10 +32,10 @@
                             @if (_emby is not null)
                             {
                                 <MudItem xs="12" md="6">
-                                    <MudTextField T="string" Label="Emby URL" @bind-Value="_emby.Url" Disabled="!_isAdmin" HelperText="The address HomePort's server uses, for example http://emby.lan:8096" />
+                                    <MudTextField T="string" Immediate="true" Label="Emby URL" @bind-Value="_emby.Url" Disabled="!_isAdmin" HelperText="The address HomePort's server uses, for example http://emby.lan:8096" />
                                 </MudItem>
                                 <MudItem xs="12" md="6">
-                                    <MudTextField T="string" Label="API key" @bind-Value="_apiKey" InputType="InputType.Password" Disabled="!_isAdmin"
+                                    <MudTextField T="string" Immediate="true" Label="API key" @bind-Value="_apiKey" InputType="InputType.Password" Disabled="!_isAdmin"
                                                   HelperText="Write-only: leave as it is to keep it, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
                                 </MudItem>
                                 <MudItem xs="12">
@@ -55,21 +55,21 @@
                                 </MudItem>
                             }
                             <MudItem xs="12" md="6">
-                                <MudTextField T="string" Label="Library account (optional)" @bind-Value="_form.LibraryUser" Disabled="!_isAdmin"
+                                <MudTextField T="string" Immediate="true" Label="Library account (optional)" @bind-Value="_form.LibraryUser" Disabled="!_isAdmin"
                                               HelperText="@($"Whose libraries the card shows. Empty: the first {_app.Title} administrator. Pick an account without your private libraries to keep them off the homepage.")" />
                             </MudItem>
                             <MudItem xs="12" md="6" Class="d-flex align-center gap-2 flex-wrap">
                                 <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="@(_busy || (_emby is not null && !_isAdmin))">Test connection</MudButton>
                             </MudItem>
                             <MudItem xs="12" md="6">
-                                <MudTextField T="string" Label="@($"{_app.Title} tab URL (optional)")" @bind-Value="_form.TabUrl" Disabled="!_isAdmin"
+                                <MudTextField T="string" Immediate="true" Label="@($"{_app.Title} tab URL (optional)")" @bind-Value="_form.TabUrl" Disabled="!_isAdmin"
                                               HelperText="@($"Where people open {_app.Title}, for links, for example https://{_app.Type}.example.com")" />
                             </MudItem>
                             <MudItem xs="12" md="6">
-                                <MudTextField T="string" Label="@($"{_app.Title} tab name (optional)")" @bind-Value="_form.TabName" Disabled="!_isAdmin" />
+                                <MudTextField T="string" Immediate="true" Label="@($"{_app.Title} tab name (optional)")" @bind-Value="_form.TabName" Disabled="!_isAdmin" />
                             </MudItem>
                             <MudItem xs="12">
-                                <MudTextField T="string" Label="Link template (optional)" @bind-Value="_form.Link" Disabled="!_isAdmin"
+                                <MudTextField T="string" Immediate="true" Label="Link template (optional)" @bind-Value="_form.Link" Disabled="!_isAdmin"
                                               HelperText="An http(s) address with {id} and {serverId}. Empty: HomePort links to the item in the web client." />
                             </MudItem>
                         </MudGrid>

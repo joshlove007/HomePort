@@ -1,0 +1,111 @@
+@using HomePort.Web.Homepage
+
+@* How often a homepage card reloads, the same control everywhere: a number and seconds / minutes / hours (like
+   DurationField), in whole seconds as the widgets' refresh settings keep them, with the default in words. A stored
+   value is shown in the largest unit that holds it exactly, so opening and saving never changes it. *@
+<div class="hp-duration hp-refresh @Class">
+    <MudNumericField T="decimal" Immediate="Immediate" Label="@Label" Value="_amount" ValueChanged="AmountChangedAsync" Min="0" Max="MaxAmount(_unit)"
+                     HideSpinButtons="true" HelperText="@Help" Disabled="Disabled" Class="hp-duration-amount" aria-label="@AriaLabel" />
+    <MudSelect T="DurationUnit" Label="Unit" Value="_unit" ValueChanged="UnitChangedAsync" Disabled="Disabled" Class="hp-duration-unit"
+               aria-label="@($"{AriaLabel ?? Label}: unit")">
+        @foreach (var unit in Units)
+        {
+            <MudSelectItem T="DurationUnit" Value="unit">@Durations.Name(unit, _amount)</MudSelectItem>
+        }
+    </MudSelect>
+</div>
+
+@code {
+    private static readonly DurationUnit[] Units = [DurationUnit.Seconds, DurationUnit.Minutes, DurationUnit.Hours];
+
+    private decimal _amount;
+    private DurationUnit _unit = DurationUnit.Seconds;
+
+    /// <summary>The interval in seconds; 0 loads once.</summary>
+    [Parameter]
+    public int Seconds { get; set; }
+
+    [Parameter]
+    public EventCallback<int> SecondsChanged { get; set; }
+
+    /// <summary>The widget's own interval, said in words under the field ("Default: 1 minute").</summary>
+    [Parameter]
+    public int? DefaultSeconds { get; set; }
+
+    [Parameter]
+    public string Label { get; set; } = "Refresh";
+
+    /// <summary>Said after the default. Empty for nothing more.</summary>
+    [Parameter]
+    public string HelperText { get; set; } = $"{HomepageCards.MinRefreshMs / 1000} seconds or more; 0 loads once when the page opens.";
+
+    [Parameter]
+    public string? AriaLabel { get; set; }
+
+    /// <summary>
+    /// Settings forms with the unsaved-changes bar take every keystroke; a field that saves as soon as it changes (the
+    /// Homepage page's widget list) waits until it's left.
+    /// </summary>
+    [Parameter]
+    public bool Immediate { get; set; } = true;
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    private string? Help
+    {
+        get
+        {
+            var parts = new[] { DefaultSeconds is { } seconds ? $"Default: {InWords(seconds)}." : null, HelperText };
+            var help = string.Join(" ", parts.Where(part => !string.IsNullOrEmpty(part)));
+            return help.Length == 0 ? null : help;
+        }
+    }
+
+    /// <summary>"1 minute", "90 seconds", "2 hours"; 0 is "load once".</summary>
+    internal static string InWords(int seconds)
+    {
+        if (seconds <= 0)
+        {
+            return "load once";
+        }
+
+        var (amount, unit) = Durations.FromMilliseconds(seconds * 1000);
+        return $"{amount.ToString(System.Globalization.CultureInfo.InvariantCulture)} {Durations.Name(unit, amount)}";
+    }
+
+    internal static decimal MaxAmount(DurationUnit unit) => Math.Floor(HomepageRules.MaxRefreshSeconds * 1000m / (int)unit);
+
+    /// <summary>What a typed amount (or the same amount in a new unit) stores: whole seconds, at most a day.</summary>
+    internal static (decimal Amount, int Seconds) Edit(decimal amount, DurationUnit unit)
+    {
+        var bounded = Math.Clamp(amount, 0, MaxAmount(unit));
+        return (bounded, (int)Math.Round(bounded * (int)unit / 1000m, MidpointRounding.AwayFromZero));
+    }
+
+    // Only re-split when the value changed from outside (loaded, discarded), so "90 seconds" typed stays that way.
+    protected override void OnParametersSet()
+    {
+        if (Edit(_amount, _unit).Seconds != Seconds)
+        {
+            (_amount, _unit) = Durations.FromMilliseconds(Math.Max(0, Seconds) * 1000);
+        }
+    }
+
+    private Task AmountChangedAsync(decimal amount)
+    {
+        (_amount, var seconds) = Edit(amount, _unit);
+        return SecondsChanged.InvokeAsync(seconds);
+    }
+
+    // Changing the unit keeps the number ("5", then "minutes", means five minutes), as far as a day holds it.
+    private Task UnitChangedAsync(DurationUnit unit)
+    {
+        _unit = unit;
+        (_amount, var seconds) = Edit(_amount, _unit);
+        return SecondsChanged.InvokeAsync(seconds);
+    }
+}

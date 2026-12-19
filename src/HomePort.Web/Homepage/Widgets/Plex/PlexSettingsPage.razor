@@ -31,14 +31,14 @@
                         }
                         <MudGrid>
                             <MudItem xs="12" md="6">
-                                <MudTextField T="string" Label="Plex URL" @bind-Value="_form.Url" Disabled="!_isAdmin" HelperText="For example http://plex.lan:32400" />
+                                <MudTextField T="string" Immediate="true" Label="Plex URL" @bind-Value="_form.Url" Disabled="!_isAdmin" HelperText="For example http://plex.lan:32400" />
                             </MudItem>
                             <MudItem xs="12" md="6">
-                                <MudTextField T="string" Label="Plex token" @bind-Value="_token" InputType="InputType.Password" Disabled="!_isAdmin"
+                                <MudTextField T="string" Immediate="true" Label="Plex token" @bind-Value="_token" InputType="InputType.Password" Disabled="!_isAdmin"
                                               HelperText="Stored encrypted and never shown again. Leave as it is to keep it." />
                             </MudItem>
                             <MudItem xs="12" md="6">
-                                <MudTextField T="string" Label="Server machine ID" @bind-Value="_machineId" Disabled="!_isAdmin"
+                                <MudTextField T="string" Immediate="true" Label="Server machine ID" @bind-Value="_machineId" Disabled="!_isAdmin"
                                               HelperText="Plex web links name the server by it. Test the connection to fill it in." />
                             </MudItem>
                             <MudItem xs="12" md="6" Class="d-flex align-center gap-2 flex-wrap">
@@ -50,11 +50,11 @@
                                            Label="Check the certificate against the custom CA (uploaded on Homepage widgets)" />
                             </MudItem>
                             <MudItem xs="12" md="6">
-                                <MudTextField T="string" Label="Plex tab URL (optional)" @bind-Value="_form.TabUrl" Disabled="!_isAdmin"
+                                <MudTextField T="string" Immediate="true" Label="Plex tab URL (optional)" @bind-Value="_form.TabUrl" Disabled="!_isAdmin"
                                               HelperText="Links open Plex web here instead of app.plex.tv, for example https://plex.example.com" />
                             </MudItem>
                             <MudItem xs="12" md="6">
-                                <MudTextField T="string" Label="Plex tab name (optional)" @bind-Value="_form.TabName" Disabled="!_isAdmin" />
+                                <MudTextField T="string" Immediate="true" Label="Plex tab name (optional)" @bind-Value="_form.TabName" Disabled="!_isAdmin" />
                             </MudItem>
                         </MudGrid>
                     </MudCardContent>
@@ -81,7 +81,7 @@
                                 </MudSelect>
                             </MudItem>
                             <MudItem xs="12" md="6">
-                                <MudNumericField T="int" Label="Refresh now playing (seconds, 0 = once)" @bind-Value="_streamRefreshSeconds" Min="0" Max="86400" />
+                                <RefreshField @bind-Seconds="_streamRefreshSeconds" Label="Refresh now playing" DefaultSeconds="new PlexSettings().StreamRefreshMs / 1000" />
                             </MudItem>
                             <MudItem xs="12">
                                 @ExclusionPicker("Hide sessions from these libraries", _streamsExcluded, values => _streamsExcluded = values)
@@ -98,11 +98,11 @@
                                     }
                                 </MudSelect>
                             </MudItem>
-                            <MudItem xs="12" md="2">
-                                <MudNumericField T="int" Label="Refresh (seconds, 0 = once)" @bind-Value="_recentRefreshSeconds" Min="0" Max="86400" />
+                            <MudItem xs="12" md="6">
+                                <RefreshField @bind-Seconds="_recentRefreshSeconds" Label="Refresh recently added" DefaultSeconds="new PlexSettings().RecentRefreshMs / 1000" />
                             </MudItem>
-                            <MudItem xs="12" md="2">
-                                <MudNumericField T="int" Label="Items per type" @bind-Value="_form.RecentLimit" Min="1" Max="PlexSource.MaxRecentPerType" />
+                            <MudItem xs="12" md="6">
+                                <MudNumericField T="int" Immediate="true" Label="Items per type" @bind-Value="_form.RecentLimit" Min="1" Max="PlexSource.MaxRecentPerType" />
                             </MudItem>
                             <MudItem xs="12">
                                 @ExclusionPicker("Hide these libraries from recently added", _recentExcluded, values => _recentExcluded = values)
@@ -220,7 +220,7 @@
     {
         if (_sections is null)
         {
-            <MudTextField T="string" Label="@label" Value="@string.Join(", ", selected)" ValueChanged="text => changed(PlexSettings.SectionIds(text))"
+            <MudTextField T="string" Immediate="true" Label="@label" Value="@string.Join(", ", selected)" ValueChanged="text => changed(PlexSettings.SectionIds(text))"
                           HelperText="Library section ids, comma separated. Load libraries to pick them by name." />
         }
         else

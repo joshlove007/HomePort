@@ -227,10 +227,10 @@
                             </div>
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Label="Test user name" @bind-Value="_testUser" />
+                            <MudTextField T="string" Immediate="true" Label="Test user name" @bind-Value="_testUser" />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Label="Test password" @bind-Value="_testPassword" InputType="InputType.Password" />
+                            <MudTextField T="string" Immediate="true" Label="Test password" @bind-Value="_testPassword" InputType="InputType.Password" />
                         </MudItem>
                         <MudItem xs="12" Class="d-flex align-center gap-2">
                             <MudButton Variant="Variant.Outlined" OnClick="TestConnectionAsync" Disabled="_busy">Test LDAP</MudButton>

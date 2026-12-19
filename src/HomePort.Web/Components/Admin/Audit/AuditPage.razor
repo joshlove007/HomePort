@@ -61,10 +61,10 @@ else
                 <MudDatePicker Label="To (UTC day)" @bind-Date="_to" DateFormat="yyyy-MM-dd" Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
             </MudItem>
             <MudItem xs="12" sm="6" md="3">
-                <MudTextField T="string" Label="User name" @bind-Value="_user" Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudTextField T="string" Immediate="true" Label="User name" @bind-Value="_user" Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
             </MudItem>
             <MudItem xs="12" sm="6" md="3">
-                <MudTextField T="string" Label="Action starts with" @bind-Value="_action" Placeholder="signin." Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudTextField T="string" Immediate="true" Label="Action starts with" @bind-Value="_action" Placeholder="signin." Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
             </MudItem>
             <MudItem xs="12" sm="6" md="2">
                 <MudSelect T="AuditResult" Label="Result" @bind-Value="_result" Variant="Variant.Outlined" Margin="Margin.Dense">
@@ -132,7 +132,7 @@ else
             @if (_isAdmin)
             {
                 <MudStack Row="true" AlignItems="AlignItems.Center">
-                    <MudNumericField T="int" Label="Keep entries for" @bind-Value="_retentionDays" Min="0" Max="AuditSettings.MaxRetentionDays"
+                    <MudNumericField T="int" Immediate="true" Label="Keep entries for" @bind-Value="_retentionDays" Min="0" Max="AuditSettings.MaxRetentionDays"
                                      Adornment="Adornment.End" AdornmentText="days"
                                      HelperText="0 keeps them forever. Older entries are deleted once a day." Style="max-width: 20rem" />
                 </MudStack>

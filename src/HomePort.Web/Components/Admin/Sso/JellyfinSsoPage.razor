@@ -41,7 +41,7 @@
                 <MudCardContent>
                     <MudForm Disabled="@(!_isAdmin)">
                         <MudSwitch @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Sign people in to Jellyfin when they sign in to HomePort" />
-                        <MudTextField @bind-Value="_settings.Url" Label="Jellyfin API URL" Placeholder="http://jellyfin:8096" Class="mt-4"
+                        <MudTextField Immediate="true" @bind-Value="_settings.Url" Label="Jellyfin API URL" Placeholder="http://jellyfin:8096" Class="mt-4"
                                       HelperText="Where HomePort reaches Jellyfin. People's passwords are sent here at sign-in, so prefer https unless it's on a private network." />
                         @if (SsoUrls.IsHttpsIpAddress(_settings.Url) && !_settings.DisableCertCheck)
                         {
@@ -50,16 +50,16 @@
                                 this IP address, unless you check it against the uploaded CA or turn the certificate check off below.
                             </MudAlert>
                         }
-                        <MudTextField @bind-Value="_settings.PublicUrl" Label="Public Jellyfin URL" Placeholder="https://jellyfin.example.com" Class="mt-4"
+                        <MudTextField Immediate="true" @bind-Value="_settings.PublicUrl" Label="Public Jellyfin URL" Placeholder="https://jellyfin.example.com" Class="mt-4"
                                       HelperText="The address browsers use. Leave empty to use the API URL." />
-                        <MudTextField @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4"
+                        <MudTextField Immediate="true" @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4"
                                       HelperText="Write-only. Needed for Quick Connect and the plugin install. Leave as is to keep the stored key, clear it to remove it." />
-                        <MudTextField @bind-Value="_settings.ApiKeyFile" Label="Or read the API key from a file" Placeholder="file:/run/secrets/jellyfin_api_key" Class="mt-4" />
+                        <MudTextField Immediate="true" @bind-Value="_settings.ApiKeyFile" Label="Or read the API key from a file" Placeholder="file:/run/secrets/jellyfin_api_key" Class="mt-4" />
                         <MudSwitch @bind-Value="_settings.QuickConnectForOidc" Color="Color.Primary" Class="mt-4"
                                    Label="Sign single sign-on users in to Jellyfin and Seerr with Quick Connect (their Jellyfin account is found by the names their identity provider or an admin confirmed)" />
                         <MudSwitch @bind-Value="_settings.DisableCertCheck" Color="Color.Warning" Class="mt-2" Label="Accept any TLS certificate from the API URL" />
                         <MudSwitch @bind-Value="_settings.UseCustomCertificate" Color="Color.Primary" Class="mt-2" Label="Check the API URL's certificate against the CA uploaded in the homepage settings" />
-                        <MudTextField @bind-Value="_settings.PluginRepository" Label="Plugin repository" Class="mt-4"
+                        <MudTextField Immediate="true" @bind-Value="_settings.PluginRepository" Label="Plugin repository" Class="mt-4"
                                       HelperText="The manifest the plugin install adds to Jellyfin. Jellyfin runs code from it, so only use one you trust." />
                     </MudForm>
                 </MudCardContent>

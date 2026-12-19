@@ -49,7 +49,7 @@
                         <MudSelectItem T="string" Value="@("last")">The latest season</MudSelectItem>
                     </MudSelect>
                     <MudSwitch @bind-Value="_form.Prefer4k" Color="Color.Primary" Class="mt-4" Label="Request in 4K when Seerr has a 4K server" />
-                    <MudNumericField T="int" @bind-Value="_form.Limit" Label="Requests listed" Min="1" Max="Requests.RequestOptions.MaxLimit" Class="mt-2" HideSpinButtons="true" />
+                    <MudNumericField T="int" Immediate="true" @bind-Value="_form.Limit" Label="Requests listed" Min="1" Max="Requests.RequestOptions.MaxLimit" Class="mt-2" HideSpinButtons="true" />
 
                     <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mt-4">Show</MudText>
                     <MudSwitch @bind-Value="_form.DefaultFilterAvailable" Color="Color.Primary" Label="Available" />
@@ -58,8 +58,7 @@
                     <MudSwitch @bind-Value="_form.DefaultFilterUnapproved" Color="Color.Primary" Label="Waiting for approval" />
                     <MudSwitch @bind-Value="_form.DefaultFilterDenied" Color="Color.Primary" Label="Declined" />
 
-                    <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
-                                     HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+                    <RefreshField @bind-Seconds="_refreshSeconds" DefaultSeconds="new HomePort.Integrations.Seerr.OverseerrSettings().RefreshMs / 1000" Class="mt-4" />
                 </MudCardContent>
                 <MudCardActions>
                     <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" >Test connection</MudButton>

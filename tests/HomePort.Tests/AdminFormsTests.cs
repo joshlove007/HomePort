@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
@@ -90,6 +91,15 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public void A_refresh_is_said_in_words_and_stored_in_whole_seconds_up_to_a_day()
+    {
+        Assert.Equal(["1 minute", "90 seconds", "1 hour", "load once"], [RefreshField.InWords(60), RefreshField.InWords(90), RefreshField.InWords(3600), RefreshField.InWords(0)]);
+        Assert.Equal((1.5m, 90), RefreshField.Edit(1.5m, DurationUnit.Minutes));
+        Assert.Equal((24m, 86_400), RefreshField.Edit(100, DurationUnit.Hours));
+        Assert.Equal((0m, 0), RefreshField.Edit(-3, DurationUnit.Seconds));
+    }
+
+    [Fact]
     public void A_form_is_dirty_only_after_a_change_and_discard_puts_back_what_was_saved()
     {
         var snapshot = new FormSnapshot();
@@ -173,17 +183,46 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
-    public void Every_saved_text_and_number_field_on_the_sign_in_page_updates_as_you_type()
+    public void Every_text_and_number_field_on_a_page_with_the_unsaved_changes_bar_updates_as_you_type()
     {
-        // Deferred binding would only update the form on blur, so closing the tab while typing would skip the warning.
-        var page = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "HomePort.Web", "Components", "Admin", "SigninSettingsPage.razor"));
-        var fields = System.Text.RegularExpressions.Regex.Matches(page, "<(MudTextField|MudNumericField)[^>]*@bind-Value=\"(?<field>[^\"]+)\"[^>]*>")
-            .Where(match => !match.Groups["field"].Value.StartsWith("_test", StringComparison.Ordinal))
+        // Deferred binding only updates the form on blur: the bar wouldn't show while someone types, and closing the tab
+        // mid-word would skip the warning. Pages with the bar count, and every component they're built from (forms,
+        // cards, DurationField), found by the tags they use.
+        var web = Path.Combine(RepositoryRoot(), "src", "HomePort.Web");
+        var sources = Directory.EnumerateFiles(web, "*.razor", SearchOption.AllDirectories)
+            .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal) &&
+                           !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
+            .ToLookup(Path.GetFileNameWithoutExtension, File.ReadAllText);
+        var pending = new Stack<string>(sources.Where(source => source.Any(text => text.Contains("<UnsavedChangesBar", StringComparison.Ordinal))).Select(source => source.Key!));
+        var scanned = new HashSet<string>(StringComparer.Ordinal);
+        while (pending.TryPop(out var name))
+        {
+            if (!scanned.Add(name))
+            {
+                continue;
+            }
+
+            foreach (var tag in sources[name].SelectMany(text => Regex.Matches(text, @"(?<![\w.])<([A-Z]\w+)")).Select(match => match.Groups[1].Value))
+            {
+                if (sources.Contains(tag))
+                {
+                    pending.Push(tag);
+                }
+            }
+        }
+
+        // The calendar's settings page is being reworked on its own branch; it joins once that lands.
+        scanned.Remove("CalendarSettingsPage");
+        var deferred = scanned
+            .SelectMany(name => sources[name].SelectMany(text => Regex.Matches(text, "<Mud(?:TextField|NumericField)\\b(?:[^>\"]|\"[^\"]*\")*>"))
+                .Where(field => !Regex.IsMatch(field.Value, "\\bImmediate=\"(?!false\")"))
+                .Select(field => $"{name}: {Regex.Replace(field.Value, "\\s+", " ")[..Math.Min(100, field.Value.Length)]}"))
             .ToList();
 
-        Assert.True(fields.Count >= 10, $"Found {fields.Count} fields");
-        Assert.All(fields, match => Assert.Contains("Immediate=\"true\"", match.Value, StringComparison.Ordinal));
-        Assert.Contains("Immediate=\"true\"", File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "HomePort.Web", "Components", "Admin", "DurationField.razor")), StringComparison.Ordinal);
+        Assert.Contains("EmailSettingsPage", scanned);
+        Assert.Contains("DownloaderSettingsForm", scanned);
+        Assert.Contains("DurationField", scanned);
+        Assert.Empty(deferred);
     }
 
     private static string RepositoryRoot()

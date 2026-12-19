@@ -47,7 +47,7 @@
                 <MudCardContent>
                     <MudForm Disabled="@(!_isAdmin)">
                         <MudSwitch @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Sign people in to Seerr when they sign in to HomePort" />
-                        <MudTextField @bind-Value="_settings.Url" Label="Seerr URL" Placeholder="http://seerr:5055" Class="mt-4"
+                        <MudTextField Immediate="true" @bind-Value="_settings.Url" Label="Seerr URL" Placeholder="http://seerr:5055" Class="mt-4"
                                       HelperText="Where HomePort reaches Seerr. People's passwords are sent here at sign-in, so prefer https unless it's on a private network." />
                         @if (SsoUrls.IsHttpsIpAddress(_settings.Url) && !_settings.DisableCertCheck)
                         {
@@ -61,14 +61,14 @@
                             <MudSelectItem Value="@SeerrSsoSettings.AuthJellyfin">Their Jellyfin name and password</MudSelectItem>
                             <MudSelectItem Value="@SeerrSsoSettings.AuthLocal">Their email address and password (Seerr's local accounts), or their linked Plex account when Seerr uses Plex</MudSelectItem>
                         </MudSelect>
-                        <MudTextField @bind-Value="_settings.FallbackUser" Label="Fallback account" Placeholder="requests@example.com" Class="mt-4"
+                        <MudTextField Immediate="true" @bind-Value="_settings.FallbackUser" Label="Fallback account" Placeholder="requests@example.com" Class="mt-4"
                                       HelperText="Optional. A Seerr local account (email) for people whose own sign-in fails. Everyone who falls back shares it." />
-                        <MudTextField @bind-Value="_fallbackPassword" Label="Fallback account password" InputType="InputType.Password" Class="mt-4"
+                        <MudTextField Immediate="true" @bind-Value="_fallbackPassword" Label="Fallback account password" InputType="InputType.Password" Class="mt-4"
                                       HelperText="Write-only. Leave as is to keep the stored password, clear it to remove it." />
-                        <MudTextField @bind-Value="_settings.FallbackPasswordFile" Label="Or read the fallback password from a file" Placeholder="file:/run/secrets/seerr_fallback_password" Class="mt-4" />
-                        <MudTextField @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4"
+                        <MudTextField Immediate="true" @bind-Value="_settings.FallbackPasswordFile" Label="Or read the fallback password from a file" Placeholder="file:/run/secrets/seerr_fallback_password" Class="mt-4" />
+                        <MudTextField Immediate="true" @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4"
                                       HelperText="Write-only. Not needed for sign-in; kept for the homepage. Leave as is to keep the stored key, clear it to remove it." />
-                        <MudTextField @bind-Value="_settings.ApiKeyFile" Label="Or read the API key from a file" Placeholder="file:/run/secrets/seerr_api_key" Class="mt-4" />
+                        <MudTextField Immediate="true" @bind-Value="_settings.ApiKeyFile" Label="Or read the API key from a file" Placeholder="file:/run/secrets/seerr_api_key" Class="mt-4" />
                         <MudSwitch @bind-Value="_settings.DisableCertCheck" Color="Color.Warning" Class="mt-4" Label="Accept any TLS certificate from the Seerr URL" />
                         <MudSwitch @bind-Value="_settings.UseCustomCertificate" Color="Color.Primary" Class="mt-2" Label="Check the Seerr URL's certificate against the CA uploaded in the homepage settings" />
                     </MudForm>

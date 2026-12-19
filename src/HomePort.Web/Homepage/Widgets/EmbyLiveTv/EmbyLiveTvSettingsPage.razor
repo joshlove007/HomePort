@@ -25,15 +25,15 @@
                 <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
                 <MudGrid Class="mt-1">
                     <MudItem xs="12" sm="4">
-                        <MudNumericField T="int" @bind-Value="_form.DaysShown" Label="Scheduled recordings" Min="1" Max="60" HideSpinButtons="true"
+                        <MudNumericField T="int" Immediate="true" @bind-Value="_form.DaysShown" Label="Scheduled recordings" Min="1" Max="60" HideSpinButtons="true"
                                          Adornment="Adornment.End" AdornmentText="days" HelperText="How far ahead the Scheduled list looks" />
                     </MudItem>
                     <MudItem xs="12" sm="4">
-                        <MudNumericField T="int" @bind-Value="_form.MaxItems" Label="Longest list" Min="1" Max="EmbyLiveTvSettings.MaxListItems" HideSpinButtons="true"
+                        <MudNumericField T="int" Immediate="true" @bind-Value="_form.MaxItems" Label="Longest list" Min="1" Max="EmbyLiveTvSettings.MaxListItems" HideSpinButtons="true"
                                          HelperText="Recordings shown now and scheduled" />
                     </MudItem>
                     <MudItem xs="12" sm="4">
-                        <MudNumericField T="int" @bind-Value="_form.MaxCompletedItems" Label="Finished recordings" Min="0" Max="EmbyLiveTvSettings.MaxListItems" HideSpinButtons="true"
+                        <MudNumericField T="int" Immediate="true" @bind-Value="_form.MaxCompletedItems" Label="Finished recordings" Min="0" Max="EmbyLiveTvSettings.MaxListItems" HideSpinButtons="true"
                                          HelperText="How many of the latest to show" />
                     </MudItem>
                 </MudGrid>

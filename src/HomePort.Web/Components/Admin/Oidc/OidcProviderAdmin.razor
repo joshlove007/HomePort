@@ -40,16 +40,16 @@ else if (_provider is not null)
         <MudCardContent>
             <MudForm Disabled="@(!_isAdmin)">
             <MudSwitch @bind-Value="_provider.Enabled" Color="Color.Primary" Label="Show this provider on the sign-in page" />
-            <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.Name" Label="Button name" Placeholder="@_preset.DefaultName" Class="mt-4" />
+            <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.Name" Label="Button name" Placeholder="@_preset.DefaultName" Class="mt-4" />
             @if (_preset.IsEntra)
             {
-                <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.TenantId" Label="Tenant id" HelperText="Directory (tenant) id or primary domain. Required unless a discovery URL is set." Class="mt-4" />
+                <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.TenantId" Label="Tenant id" HelperText="Directory (tenant) id or primary domain. Required unless a discovery URL is set." Class="mt-4" />
             }
-            <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.DiscoveryUrl" Label="Discovery URL" Class="mt-4"
+            <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.DiscoveryUrl" Label="Discovery URL" Class="mt-4"
                           Placeholder="@(_preset.DiscoveryUrlFor(new OidcProviderSettings { TenantId = _provider.TenantId }) ?? "https://idp.example.com/.well-known/openid-configuration")"
                           HelperText="@DiscoveryHelp" />
-            <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.ClientId" Label="Client id" Class="mt-4" />
-            <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" Value="@RedirectUri" Label="Redirect URI to register at the provider" ReadOnly="true" Class="mt-4" />
+            <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.ClientId" Label="Client id" Class="mt-4" />
+            <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" Value="@RedirectUri" Label="Redirect URI to register at the provider" ReadOnly="true" Class="mt-4" />
 
             <MudSelect Variant="Variant.Outlined" Margin="Margin.Dense" T="string" @bind-Value="_provider.ClientAuth" Label="HomePort proves itself with" Class="mt-4">
                 @if (_preset.IsEntra)
@@ -66,15 +66,15 @@ else if (_provider is not null)
 
             @if (!(_preset.IsEntra && _provider.UsesCertificate) && !_provider.IsPublicClient)
             {
-                <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_secret" Label="Client secret" InputType="InputType.Password" Class="mt-4"
+                <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_secret" Label="Client secret" InputType="InputType.Password" Class="mt-4"
                               HelperText="Write-only. Leave as is to keep the stored secret, clear it to remove it." />
-                <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.ClientSecretFile" Label="Or read the secret from a file" Placeholder="file:/run/secrets/oidc_client_secret" Class="mt-4" />
+                <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.ClientSecretFile" Label="Or read the secret from a file" Placeholder="file:/run/secrets/oidc_client_secret" Class="mt-4" />
                 <MudDatePicker Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Date="_secretExpires" Label="Client secret expires" Editable="true" Clearable="true" Class="mt-4"
                                HelperText="Admins are warned 30 days before." />
             }
 
-            <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_scopes" Label="Scopes" Placeholder="@_preset.DefaultScopes" HelperText="Comma-separated." Class="mt-4" />
-            <MudTextField Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.GroupClaim" Label="Group claim" Placeholder="@(_preset.DefaultGroupClaim == "groups" ? "" : _preset.DefaultGroupClaim)" HelperText="Leave empty to use the global group claim." Class="mt-4" />
+            <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_scopes" Label="Scopes" Placeholder="@_preset.DefaultScopes" HelperText="Comma-separated." Class="mt-4" />
+            <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.GroupClaim" Label="Group claim" Placeholder="@(_preset.DefaultGroupClaim == "groups" ? "" : _preset.DefaultGroupClaim)" HelperText="Leave empty to use the global group claim." Class="mt-4" />
             <MudText Typo="Typo.subtitle1" HtmlTag="h2" Class="mt-6">Group mappings</MudText>
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
                 Only for people signing in with @_preset.NameFor(_provider). Leave this empty to use the <MudLink Href="/admin/oidc">global mappings</MudLink>.

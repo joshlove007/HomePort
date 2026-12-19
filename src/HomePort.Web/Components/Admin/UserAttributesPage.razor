@@ -60,7 +60,7 @@
                                                    Label="@UserIdentity.Describe(field)" />
                                     </div>
                                     <div style="flex:1;min-width:16rem">
-                                        <MudTextField T="string" Value="card.Text[field]" ValueChanged="@(text => card.Text[field] = text)"
+                                        <MudTextField T="string" Immediate="true" Value="card.Text[field]" ValueChanged="@(text => card.Text[field] = text)"
                                                       Label="@(card.IsDirectory ? "Attributes" : "Claims")" Placeholder="@card.Defaults.Describe(field)"
                                                       HelperText="@Help(card, field)" Disabled="!card.Syncs[field]" Variant="Variant.Outlined" Margin="Margin.Dense" />
                                     </div>
@@ -88,7 +88,7 @@
                                     these fields are shown, nothing is saved, and every lookup is in the audit log.
                                 </MudText>
                                 <div class="d-flex align-center gap-2">
-                                    <MudTextField T="string" @bind-Value="card.PreviewName" Label="Short user name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:20rem" />
+                                    <MudTextField T="string" Immediate="true" @bind-Value="card.PreviewName" Label="Short user name" Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width:20rem" />
                                     <MudButton Variant="Variant.Outlined" OnClick="@(() => PreviewDirectoryAsync(card))" Disabled="@(_busy || string.IsNullOrWhiteSpace(card.PreviewName))">Preview</MudButton>
                                 </div>
                             }

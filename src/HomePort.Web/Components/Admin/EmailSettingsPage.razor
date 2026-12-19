@@ -33,14 +33,14 @@
                 <MudCard Outlined="true">
                     <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Mail server (SMTP)</MudText></MudCardHeader>
                     <MudCardContent>
-                        <MudTextField T="string" @bind-Value="_settings.Host" Label="Server" Placeholder="smtp.example.com"
+                        <MudTextField T="string" Immediate="true" @bind-Value="_settings.Host" Label="Server" Placeholder="smtp.example.com"
                                       HelperText="Leave empty to switch email off." />
                         <MudSelect T="string" Value="_settings.Security" ValueChanged="SecurityChanged" Label="Security" Class="mt-4">
                             <MudSelectItem Value="@MailSettings.SecurityStartTls">STARTTLS (usually port 587)</MudSelectItem>
                             <MudSelectItem Value="@MailSettings.SecurityTls">TLS (usually port 465)</MudSelectItem>
                             <MudSelectItem Value="@MailSettings.SecurityNone">None (a relay on your own network, port 25)</MudSelectItem>
                         </MudSelect>
-                        <MudNumericField T="int" @bind-Value="_settings.Port" Label="Port" Min="1" Max="65535" Class="mt-4" />
+                        <MudNumericField T="int" Immediate="true" @bind-Value="_settings.Port" Label="Port" Min="1" Max="65535" Class="mt-4" />
                         <MudSwitch T="bool" @bind-Value="_settings.UseCustomCertificate" Color="Color.Primary" Class="mt-4"
                                    Label="Check the server's certificate against the CA uploaded on the Homepage settings page" />
                         <MudText Typo="Typo.body2" Class="mud-text-secondary">
@@ -53,21 +53,21 @@
                 <MudCard Outlined="true">
                     <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Sign in to the server</MudText></MudCardHeader>
                     <MudCardContent>
-                        <MudTextField T="string" @bind-Value="_settings.Username" Label="User name" autocomplete="off"
+                        <MudTextField T="string" Immediate="true" @bind-Value="_settings.Username" Label="User name" autocomplete="off"
                                       HelperText="Leave empty for a relay that doesn't ask. Never sent unencrypted." />
-                        <MudTextField T="string" @bind-Value="_password" Label="Password" InputType="InputType.Password" Class="mt-4" autocomplete="new-password"
+                        <MudTextField T="string" Immediate="true" @bind-Value="_password" Label="Password" InputType="InputType.Password" Class="mt-4" autocomplete="new-password"
                                       HelperText="Write-only. Leave as is to keep the stored password, clear it to remove it. For Gmail or Microsoft 365, use an app password." />
-                        <MudTextField T="string" @bind-Value="_settings.PasswordFile" Label="Or read the password from a file" Placeholder="file:/run/secrets/smtp_password" Class="mt-4" />
+                        <MudTextField T="string" Immediate="true" @bind-Value="_settings.PasswordFile" Label="Or read the password from a file" Placeholder="file:/run/secrets/smtp_password" Class="mt-4" />
                     </MudCardContent>
                 </MudCard>
 
                 <MudCard Outlined="true">
                     <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Sender and links</MudText></MudCardHeader>
                     <MudCardContent>
-                        <MudTextField T="string" @bind-Value="_settings.FromAddress" Label="From address" Placeholder="homeport@example.com"
+                        <MudTextField T="string" Immediate="true" @bind-Value="_settings.FromAddress" Label="From address" Placeholder="homeport@example.com"
                                       HelperText="Many servers only accept the address you sign in with, or one of its aliases." />
-                        <MudTextField T="string" @bind-Value="_settings.FromName" Label="From name" Class="mt-4" />
-                        <MudTextField T="string" @bind-Value="_settings.PortalUrl" Label="Address for links in emails" Placeholder="https://homepage.example.com" Class="mt-4"
+                        <MudTextField T="string" Immediate="true" @bind-Value="_settings.FromName" Label="From name" Class="mt-4" />
+                        <MudTextField T="string" Immediate="true" @bind-Value="_settings.PortalUrl" Label="Address for links in emails" Placeholder="https://homepage.example.com" Class="mt-4"
                                       HelperText="@PortalUrlHelp" />
                     </MudCardContent>
                 </MudCard>
@@ -79,7 +79,7 @@
                     <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Test</MudText></MudCardHeader>
                     <MudCardContent>
                         <MudText Class="mb-2">Sends a short email with the saved settings. Up to @MailAdmin.TestsPerWindow tests every @((int)MailAdmin.TestWindow.TotalMinutes) minutes.</MudText>
-                        <MudTextField T="string" @bind-Value="_testTo" Label="Send a test email to" InputType="InputType.Email" />
+                        <MudTextField T="string" Immediate="true" @bind-Value="_testTo" Label="Send a test email to" InputType="InputType.Email" />
                         @if (_testResult is { } result)
                         {
                             <MudAlert Severity="@(result.Sent ? Severity.Success : Severity.Warning)" Dense="true" Class="mt-3" role="status">@result.Message</MudAlert>

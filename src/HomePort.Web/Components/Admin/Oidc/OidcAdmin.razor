@@ -102,7 +102,7 @@ else
                 <MudSelectItem Value="@OidcSettings.ModeHighest">Use the most privileged</MudSelectItem>
                 <MudSelectItem Value="@OidcSettings.ModeLowest">Use the least privileged</MudSelectItem>
             </MudSelect>
-            <MudTextField @bind-Value="_settings.GroupClaim" Label="Group claim" HelperText="The ID token claim that lists someone's groups, usually groups." Class="mt-4" ReadOnly="@(!_isAdmin)" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            <MudTextField Immediate="true" @bind-Value="_settings.GroupClaim" Label="Group claim" HelperText="The ID token claim that lists someone's groups, usually groups." Class="mt-4" ReadOnly="@(!_isAdmin)" Variant="Variant.Outlined" Margin="Margin.Dense" />
             <MudSwitch @bind-Value="_settings.UpdateGroupsOnLogin" Color="Color.Primary" Label="Update people's group on every sign-in when a mapping matches" Class="mt-4" Disabled="@(!_isAdmin)" />
         </MudCardContent>
     </MudCard>

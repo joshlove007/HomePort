@@ -26,10 +26,10 @@
         else
         {
             <MudPaper Outlined="true" Class="pa-4">
-                <MudTextField @bind-Value="_form.ApiKey" Label="YouTube Data API key" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
+                <MudTextField Immediate="true" @bind-Value="_form.ApiKey" Label="YouTube Data API key" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
                               MaxLength="MiscAdmin.MaxKeyLength"
                               HelperText="From the Google Cloud console (YouTube Data API v3). Write-only: leave as is to keep it, clear it to remove it." />
-                <MudNumericField T="int" @bind-Value="_form.DailySearches" Label="Searches a day" Min="0" Max="YouTubeSettings.MaxDailySearches" Class="mt-4"
+                <MudNumericField T="int" Immediate="true" @bind-Value="_form.DailySearches" Label="Searches a day" Min="0" Max="YouTubeSettings.MaxDailySearches" Class="mt-4"
                                  Disabled="!_isAdmin" HideSpinButtons="true" Adornment="Adornment.End" AdornmentText="per 24 hours"
                                  HelperText="@($"Searches that may reach YouTube, everyone together; repeated searches come from HomePort's cache. A search costs 100 of the 10,000 quota units Google gives a day, so the free quota is about 100. Each person may also search {YouTubeCompat.PerPersonPerDay} times a day. 0 turns searching off.")" />
                 @if (!_isAdmin)
