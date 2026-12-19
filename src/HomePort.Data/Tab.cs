@@ -84,7 +84,10 @@ public sealed class Tab
     [MaxLength(1000)]
     public string? Image { get; set; }
 
-    /// <summary>Show on the splash/launcher grid.</summary>
+    /// <summary>
+    /// Organizr's "show on the splash page" flag. Kept for the compat routes and the importer; HomePort's app launcher
+    /// shows every tab, so nothing in the portal reads it and the tab editor doesn't offer it.
+    /// </summary>
     public bool Splash { get; set; }
 
     /// <summary>Show up/down status using <see cref="PingUrl"/>.</summary>
