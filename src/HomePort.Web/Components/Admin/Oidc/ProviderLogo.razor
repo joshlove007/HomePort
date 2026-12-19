@@ -1,0 +1,19 @@
+@* A single sign-on provider's mark: Microsoft's four squares (as on the sign-in page, per Microsoft's sign-in branding
+   guidelines) and a neutral key (Material icon, Apache-2.0) for everyone else, whose logo licences are unclear. *@
+
+@if (ProviderId == OidcPresets.Entra)
+{
+    <svg class="hp-access-logo" viewBox="0 0 21 21" width="@Size" height="@Size" aria-hidden="true" focusable="false"><rect x="1" y="1" width="9" height="9" fill="#f25022" /><rect x="11" y="1" width="9" height="9" fill="#7fba00" /><rect x="1" y="11" width="9" height="9" fill="#00a4ef" /><rect x="11" y="11" width="9" height="9" fill="#ffb900" /></svg>
+}
+else
+{
+    <svg class="hp-access-logo" viewBox="0 0 24 24" width="@Size" height="@Size" fill="currentColor" aria-hidden="true" focusable="false">@((MarkupString)Icons.Material.Outlined.Key)</svg>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string ProviderId { get; set; } = string.Empty;
+
+    [Parameter]
+    public int Size { get; set; } = 20;
+}
