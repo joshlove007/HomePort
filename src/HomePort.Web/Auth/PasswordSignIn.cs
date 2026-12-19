@@ -601,6 +601,11 @@ internal sealed partial class PasswordSignIn(
         var lockedNow = throttle.RecordFailure(ip, account, settings);
         // Only name real accounts: a mistyped "user name" is sometimes a password.
         Audit(user, "signin.failed", $"ip={ip}");
+        if (lockedNow)
+        {
+            Audit(user, SecurityAlerts.AuditAlerts.LockoutAction, $"ip={ip}");
+        }
+
         await db.SaveChangesAsync(cancellationToken);
         LogFailed(logger, user?.Id, ip);
         return lockedNow ? PasswordCheck.LockedOut : PasswordCheck.Failed;

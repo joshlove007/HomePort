@@ -1,0 +1,52 @@
+namespace HomePort.Web.SecurityAlerts;
+
+/// <summary>The kinds of event that alert the admins, each with its own switch on the Security alerts page.</summary>
+internal enum SecurityEvent
+{
+    NewAdmin,
+    FailedSignIns,
+    NewDevice,
+    ProtectionOff,
+    ImportRun,
+    Test,
+}
+
+/// <summary>
+/// One alert, as every channel sends it. Built only from account names, addresses, counts and HomePort's own words,
+/// never from a value that could be a secret (passwords, tokens, keys, audit details that might hold one).
+/// </summary>
+/// <param name="ThrottleKey">One alert per key per <see cref="SecurityAlertThrottle.Window"/>: the event and its account or address.</param>
+internal sealed record SecurityAlert(
+    SecurityEvent Event,
+    string Title,
+    string Text,
+    DateTime Time,
+    string ThrottleKey,
+    string? Account = null,
+    string? Address = null)
+{
+    public Guid Id { get; init; } = Guid.NewGuid();
+
+    /// <summary>How many events this alert stands for: more than one for a summary of alerts held back.</summary>
+    public int Count { get; init; } = 1;
+
+    public static string Key(SecurityEvent kind) => kind switch
+    {
+        SecurityEvent.NewAdmin => "new-admin",
+        SecurityEvent.FailedSignIns => "failed-signins",
+        SecurityEvent.NewDevice => "new-device",
+        SecurityEvent.ProtectionOff => "protection-off",
+        SecurityEvent.ImportRun => "import",
+        _ => "test",
+    };
+
+    public static string Words(SecurityEvent kind) => kind switch
+    {
+        SecurityEvent.NewAdmin => "New admin",
+        SecurityEvent.FailedSignIns => "Failed sign-ins",
+        SecurityEvent.NewDevice => "New device",
+        SecurityEvent.ProtectionOff => "Protection turned off",
+        SecurityEvent.ImportRun => "Import",
+        _ => "Test",
+    };
+}

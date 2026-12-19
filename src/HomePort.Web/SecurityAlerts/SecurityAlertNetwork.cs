@@ -1,0 +1,78 @@
+using System.Net;
+using HomePort.Web.Tabs;
+
+namespace HomePort.Web.SecurityAlerts;
+
+/// <summary>
+/// How alerts reach webhooks and ntfy servers: the frame check's connection rules (no loopback, link-local, multicast or
+/// cloud metadata addresses, checked on the address actually dialled, so DNS can't sneak past them), and private LAN
+/// addresses only for a channel whose "allow LAN" is on. No cookies, proxy or redirects; certificates checked. Tests
+/// register their own handler.
+/// </summary>
+internal sealed record SecurityAlertNetwork(Func<bool, HttpMessageHandler> CreateHandler)
+{
+    /// <summary>The named clients (<see cref="IHttpClientFactory"/>) without and with LAN addresses.</summary>
+    public const string Client = "security-alerts";
+    public const string LanClient = "security-alerts-lan";
+
+    public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(15);
+
+    public static SecurityAlertNetwork Default { get; } =
+        new(allowLan => FrameCheck.CreateHandler(address => IsAllowed(address, allowLan), static () => { }));
+
+    private static readonly IPNetwork[] PrivateNetworks =
+    [
+        IPNetwork.Parse("10.0.0.0/8"),
+        IPNetwork.Parse("172.16.0.0/12"),
+        IPNetwork.Parse("192.168.0.0/16"),
+        IPNetwork.Parse("100.64.0.0/10"),
+        IPNetwork.Parse("fc00::/7"),
+        IPNetwork.Parse("fec0::/10"),
+    ];
+
+    /// <summary>Whether an alert may be sent to <paramref name="address"/>.</summary>
+    public static bool IsAllowed(IPAddress address, bool allowLan)
+    {
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+
+        return FrameCheck.IsAllowedAddress(address) && (allowLan || !PrivateNetworks.Any(network => network.Contains(address)));
+    }
+
+    /// <summary>What's wrong with <paramref name="url"/> as a place to send alerts, or null: https only, no user name or password, no fragment.</summary>
+    public static string? Problem(string url, string what, bool allowLan)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        {
+            return $"The {what} must be an https:// address.";
+        }
+
+        if (uri.UserInfo.Length > 0 || uri.Fragment.Length > 0)
+        {
+            return $"The {what} can't hold a user name, password or #fragment.";
+        }
+
+        if (uri.IsLoopback || uri.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"HomePort doesn't send alerts to this computer ({what}).";
+        }
+
+        if (IPAddress.TryParse(uri.Host.Trim('[', ']'), out var literal) && !IsAllowed(literal, allowLan))
+        {
+            return IsAllowed(literal, allowLan: true)
+                ? $"The {what} is on your local network: turn on \"Allow LAN addresses\" to send alerts there."
+                : $"HomePort doesn't send alerts to loopback, link-local, multicast or cloud metadata addresses ({what}).";
+        }
+
+        return null;
+    }
+
+    /// <summary>The connection refused the address (see <see cref="FrameCheck.IsBlockedAddress"/>).</summary>
+    public static bool IsBlockedAddress(Exception exception) => FrameCheck.IsBlockedAddress(exception);
+
+    /// <summary>Only the host, for the delivery list and the audit log: a webhook's path can carry a token.</summary>
+    public static string HostOf(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : "an invalid address";
+}
