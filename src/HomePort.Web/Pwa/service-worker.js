@@ -9,9 +9,9 @@ const PREFIX = 'homeport-static-';
 const CACHE = PREFIX + VERSION;
 const OFFLINE_URL = '/pwa/offline.html';
 
-// Never answered by this worker, not even passed through it: the API, forward auth and sign-in, the gate's own paths,
-// Blazor's live connection and framework files, and sign-out.
-const BYPASS = ['/api/', '/auth/', '/.homeport/', '/_blazor', '/_framework/', '/signin', '/signout', '/sso/'];
+// Never answered by this worker, not even passed through it: the API, forward auth and sign-in, the gate's own paths
+// and handshake, Blazor's live connection and framework files, and sign-out.
+const BYPASS = ['/api/', '/auth/', '/.homeport/', '/gate/', '/_blazor', '/_framework/', '/signin', '/signout', '/sso/'];
 
 // MapStaticAssets names fingerprinted files <name>.<10 letters and digits>.<ext> and serves them as immutable.
 const FINGERPRINTED = /\.[a-z0-9]{10}\.(?:css|js|mjs|woff2?|ttf|otf|png|svg|webp|gif|jpe?g|ico)$/;

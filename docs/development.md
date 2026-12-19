@@ -999,8 +999,8 @@ Tables `Announcements` and `AnnouncementDismissals`.
 
 ### Installable app
 
-HomePort is a small progressive web app, on by default; *Admin > Portal > Installable app* (`/admin/app`, Admins only,
-settings section `pwa`, `enabled`) turns it off.
+HomePort is a small progressive web app, on by default; the "Installable app" card on *Admin > Portal > Menu*
+(shown to Admins only; settings section `pwa`, `enabled`) turns it off.
 
 - **On:** `App.razor` links the manifest and loads `js/pwa.js`, which registers `/sw.js` (scope `/`,
   `updateViaCache: 'none'`) from the top window only, and only on the origin of `HomePort__PublicUrl` when that is set.
@@ -1011,7 +1011,7 @@ settings section `pwa`, `enabled`) turns it off.
   when it activates. It stores only same-origin `GET`s without a query or `Authorization` header for files whose name
   carries `MapStaticAssets`' fingerprint (`app.<10 letters and digits>.css`) and whose answer is a 200 marked
   `immutable` and not `private`, `no-store`, varying by cookie or setting one; plus the offline page
-  (`wwwroot/pwa/offline.html`, self-contained) at install. It never answers `/api/`, `/auth/`, `/.homeport/`,
+  (`wwwroot/pwa/offline.html`, self-contained) at install. It never answers `/api/`, `/auth/`, `/.homeport/`, `/gate/`,
   `/_blazor`, `/_framework/`, `/signin`, `/signout` or `/sso/`, never stores a page, and only steps into top-level page
   loads (never a tab's iframe) to show the offline page when the network fails. Because it only ever serves files that
   can't change, it takes over at once (`skipWaiting`, `clients.claim`) without mixing versions.

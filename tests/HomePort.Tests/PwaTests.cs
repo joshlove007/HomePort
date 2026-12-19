@@ -34,7 +34,7 @@ public sealed class PwaTests(HomePortFactory factory) : IClassFixture<HomePortFa
         var script = PwaEndpoints.Worker;
 
         var bypass = Assert.Single(script.Split('\n'), line => line.StartsWith("const BYPASS", StringComparison.Ordinal));
-        foreach (var path in new[] { "'/api/'", "'/auth/'", "'/.homeport/'", "'/_blazor'", "'/_framework/'", "'/signin'", "'/signout'", "'/sso/'" })
+        foreach (var path in new[] { "'/api/'", "'/auth/'", "'/.homeport/'", "'/gate/'", "'/_blazor'", "'/_framework/'", "'/signin'", "'/signout'", "'/sso/'" })
         {
             Assert.Contains(path, bypass, StringComparison.Ordinal);
         }

@@ -4,6 +4,7 @@
 @attribute [AdminNav("Menu", Icon = Icons.Material.Filled.Apps, Group = "Portal", Order = 30)]
 @inherits AdminPage
 @using HomePort.Web.Admin
+@using HomePort.Web.Pwa
 @using HomePort.Web.Tabs
 
 <PageTitle>Menu · Admin · HomePort</PageTitle>
@@ -57,7 +58,20 @@
                     }
                 </MudStack>
             </MudPaper>
-            <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+            @if (_pwa is not null)
+            {
+                @* Admins only: the installable app (Pwa/) changes what every browser keeps. *@
+                <MudPaper Outlined="true" Class="pa-4 mt-4">
+                    <MudText Typo="Typo.subtitle1" HtmlTag="h2">Installable app</MudText>
+                    <MudSwitch T="bool" @bind-Value="_pwa.Enabled" Disabled="_busy" Color="Color.Primary" Label="Offer HomePort as an installable app" />
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                        People can add HomePort to their home screen or desktop. A small service worker keeps only HomePort's own versioned
+                        files and an offline page, never pages, sign-in or your apps. Turning it off removes it from each browser the next
+                        time it opens HomePort.
+                    </MudText>
+                </MudPaper>
+            }
+            <UnsavedChangesBar Dirty="_saved.IsDirty(_settings) || _pwaSaved.IsDirty(_pwa)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
         }
     </ChildContent>
 </AdminPageShell>
@@ -66,6 +80,8 @@
     private PortalSettings? _settings;
     private List<string> _invalidSources = [];
     private readonly FormSnapshot _saved = new();
+    private PwaSettings? _pwa;
+    private readonly FormSnapshot _pwaSaved = new();
     private bool _busy;
 
     private protected override async Task LoadAsync()
@@ -77,26 +93,59 @@
         settings.FrameSources = settings.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
         _settings = settings;
         _saved.Take(settings);
+        if (Caller.GroupId == GroupLevels.Admin)
+        {
+            _pwa = await ReadAsync(db => PwaSettings.ReadAsync(new SettingsStore(db, Time), CancellationToken.None));
+            _pwaSaved.Take(_pwa);
+        }
     }
 
-    private void Discard() => _settings = _saved.Restore<PortalSettings>();
+    private void Discard()
+    {
+        _settings = _saved.Restore<PortalSettings>();
+        _pwa = _pwa is null ? null : _pwaSaved.Restore<PwaSettings>();
+    }
+
+    // The menu and the installable app are separate sections; each is saved only when it changed. The installable app's
+    // choice is read first, since saving the menu reloads the page.
+    private async Task SaveAsync()
+    {
+        bool? pwa = _pwa is not null && _pwaSaved.IsDirty(_pwa) ? _pwa.Enabled : null;
+        if (_saved.IsDirty(_settings) && !await SaveMenuAsync())
+        {
+            return;
+        }
+
+        if (pwa is { } enabled)
+        {
+            _busy = true;
+            try
+            {
+                await ChangeInScopeAsync((services, caller) => PwaSettings.SaveAsync(services, caller, Time, enabled), "Saved the installable app setting");
+            }
+            finally
+            {
+                _busy = false;
+            }
+        }
+    }
 
     // Only these change; the rest of the section (sandbox, iframe permissions, Organizr's other keys) is kept. The
     // controls are off while it saves: the reload after saving replaces the form, so nothing edited meanwhile is lost.
-    private async Task SaveAsync()
+    private async Task<bool> SaveMenuAsync()
     {
         var edited = FormSnapshot.Copy(_settings!);
         _invalidSources = [];
         var extra = edited.ExtraFrameSources(_invalidSources);
         if (edited.LimitsFrameSources && _invalidSources.Count > 0)
         {
-            return;
+            return false;
         }
 
         _busy = true;
         try
         {
-            await ChangeInScopeAsync(async (services, caller) =>
+            return await ChangeInScopeAsync(async (services, caller) =>
             {
                 var store = services.GetRequiredService<SettingsStore>();
                 var stored = await store.GetAsync<Dictionary<string, System.Text.Json.Nodes.JsonNode?>>(PortalSettings.Section);
@@ -114,7 +163,7 @@
                     FrameSourcesAudit(before, frameSources, extra));
                 await store.SaveAsync(PortalSettings.Section, stored);
                 return null;
-            }, "Saved the menu settings");
+            }, "Saved the menu settings") is null;
         }
         finally
         {
