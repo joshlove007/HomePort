@@ -414,11 +414,11 @@ public sealed class SpeedtestWidgetTests : IDisposable
     [Fact]
     public async Task A_tracker_that_stalls_after_the_headers_times_out_and_frees_the_feed()
     {
-        // The fetch's own timeout runs on a timer the test fires once the body stalls, and the request timeout is far
-        // away, so how fast a busy machine sends the headers doesn't matter.
+        // The fetch's own timeout runs on a timer the test fires once the client's body read stalls, and the request
+        // timeout is far away, so how fast a busy machine sends the headers doesn't matter.
         var clock = new ManualTimers { StoppedAt = DateTimeOffset.UtcNow };
         var calls = 0;
-        var stalled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var body = new BodyWatch();
         var builder = WebApplication.CreateSlimBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         await using var tracker = builder.Build();
@@ -434,7 +434,6 @@ public sealed class SpeedtestWidgetTests : IDisposable
             // The first call sends the headers and part of the body, then never finishes it.
             await http.Response.WriteAsync("{\"data\":", http.RequestAborted);
             await http.Response.Body.FlushAsync(http.RequestAborted);
-            stalled.TrySetResult();
             await Task.Delay(Timeout.Infinite, http.RequestAborted);
         });
         await tracker.StartAsync(Cancel);
@@ -442,9 +441,16 @@ public sealed class SpeedtestWidgetTests : IDisposable
 
         using var factory = new HomePortFactory
         {
-            TestServices = services => services
-                .Configure<IntegrationHttpOptions>(options => options.RequestTimeout = IntegrationHttp.MaxTimeout)
-                .AddSingleton(provider => new SpeedtestFeed(clock, provider.GetRequiredService<ILogger<SpeedtestFeed>>())),
+            TestServices = services =>
+            {
+                services
+                    .Configure<IntegrationHttpOptions>(options => options.RequestTimeout = IntegrationHttp.MaxTimeout)
+                    .AddSingleton(provider => new SpeedtestFeed(clock, provider.GetRequiredService<ILogger<SpeedtestFeed>>()));
+                foreach (var tls in Enum.GetValues<IntegrationTls>())
+                {
+                    services.AddHttpClient(IntegrationHttp.ClientName(SpeedtestFeed.ClientName, tls)).AddHttpMessageHandler(() => new WatchingHandler(body));
+                }
+            },
         };
         await factory.UpdateAsync(async db =>
         {
@@ -456,7 +462,11 @@ public sealed class SpeedtestWidgetTests : IDisposable
         guest.Timeout = Timeout.InfiniteTimeSpan;
 
         var load = guest.GetHomepageDataAsync(new Uri("/homepage/data/speedtest", UriKind.Relative), Cancel);
-        await stalled.Task.WaitAsync(Cancel);
+        // The client got part of the body and is waiting on the rest. The time limit only turns a fetch that failed
+        // before getting there into a failure instead of a hang.
+        await body.Stalled.Task.WaitAsync(TimeSpan.FromMinutes(2), Cancel);
+        // The fetch's timeout is on the test's clock, which only the feed has: exactly one timer.
+        Assert.Equal(1, clock.Count);
         clock.FireAll();
         // Ended by the fired fetch timeout: the request timeout is two minutes away, and nothing else ends the body (the
         // guard only turns a hang into a failure).
@@ -464,6 +474,8 @@ public sealed class SpeedtestWidgetTests : IDisposable
         {
             Assert.Equal(HttpStatusCode.BadGateway, card.StatusCode);
         }
+
+        Assert.True(body.StalledReadCancelled.Task.IsCompleted, "The stalled body read wasn't cancelled.");
 
         // The feed is free again: once the failure's cache runs out, the next viewer gets a fresh call and its answer.
         clock.Advance(SpeedtestFeed.FailureCacheFor);
@@ -590,6 +602,126 @@ public sealed class SpeedtestWidgetTests : IDisposable
             }
 
             return tracker.Respond(request);
+        }
+    }
+
+    /// <summary>What the speedtest client's body read did: waited after part of the body arrived, and was cancelled there.</summary>
+    private sealed class BodyWatch
+    {
+        public TaskCompletionSource Stalled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource StalledReadCancelled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    /// <summary>Hands the client every response body through a <see cref="WatchedStream"/>.</summary>
+    private sealed class WatchingHandler(BodyWatch watch) : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            response.Content = new WatchedContent(response.Content, watch);
+            return response;
+        }
+    }
+
+    private sealed class WatchedContent : HttpContent
+    {
+        private readonly HttpContent _inner;
+        private readonly BodyWatch _watch;
+
+        public WatchedContent(HttpContent inner, BodyWatch watch)
+        {
+            (_inner, _watch) = (inner, watch);
+            foreach (var header in inner.Headers)
+            {
+                Headers.TryAddWithoutValidation(header.Key, header.Value);
+            }
+        }
+
+        protected override async Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken) =>
+            new WatchedStream(await _inner.ReadAsStreamAsync(cancellationToken), _watch);
+
+        protected override Task<Stream> CreateContentReadStreamAsync() => CreateContentReadStreamAsync(CancellationToken.None);
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => _inner.CopyToAsync(stream);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _inner.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
+    }
+
+    /// <summary>A body as the client reads it: a read still waiting once some of the body has arrived is a stall.</summary>
+    private sealed class WatchedStream(Stream inner, BodyWatch watch) : Stream
+    {
+        private long _received;
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            var read = inner.ReadAsync(buffer, cancellationToken);
+            var stalled = _received > 0 && !read.IsCompleted;
+            if (stalled)
+            {
+                watch.Stalled.TrySetResult();
+            }
+
+            try
+            {
+                var count = await read;
+                _received += count;
+                return count;
+            }
+            catch (OperationCanceledException) when (stalled)
+            {
+                watch.StalledReadCancelled.TrySetResult();
+                throw;
+            }
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException("Read asynchronously.");
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                inner.Dispose();
+            }
+
+            base.Dispose(disposing);
         }
     }
 }

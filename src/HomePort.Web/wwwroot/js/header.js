@@ -115,9 +115,11 @@
   // and a 16px fade at the bottom edge (data-hp-more) shows while there are more tiles below. Measured from layout
   // offsets, which the opening animation's scale doesn't change.
   const launcherBody = () => launcher()?.querySelector('.hp-launcher-body') ?? null;
+  // Set by fitRows when the shown tiles are one row, shown whole: what the body cuts off below it is padding, not tiles.
+  let loneRow = false;
   const updateMore = () => {
     const body = launcherBody();
-    launcher()?.toggleAttribute('data-hp-more', Boolean(body) && body.scrollTop + body.clientHeight < body.scrollHeight - 1);
+    launcher()?.toggleAttribute('data-hp-more', Boolean(body) && !loneRow && body.scrollTop + body.clientHeight < body.scrollHeight - 1);
   };
   const fitRows = () => {
     const panel = launcher();
@@ -125,6 +127,7 @@
     if (!panel || !body || panel.hidden) {
       return;
     }
+    loneRow = false;
     panel.style.maxHeight = '';
     body.style.maxHeight = '';
     const style = getComputedStyle(panel);
@@ -152,16 +155,22 @@
       const ends = tops.map((top, i) => Math.min(rows.get(top) + 8, tops[i + 1] ?? Infinity)).filter(end => end <= room);
       if (ends.length > 0) {
         body.style.maxHeight = `${Math.max(...ends)}px`;
+        loneRow = tops.length === 1;
       } else if (tops.length > 0) {
         // A short window: the cap (70vh) leaves no room for even the first whole row (say, filtered down to a category
-        // under its heading). When the window has room below the button, the cap rises just enough for that row,
-        // never past the window's bottom less 8px.
-        const first = Math.min(rows.get(tops[0]) + 8, tops[1] ?? Infinity);
+        // under its heading). When the window has room below the button for that row, the cap rises just enough for
+        // it, its 8px below cut short rather than the row left out, never past the window's bottom less 8px. A lone
+        // row gets the whole body, its padding included, when there's room for it.
+        const rowEnd = rows.get(tops[0]);
         const anchor = panel.offsetParent;
         const panelTop = anchor ? anchor.getBoundingClientRect().top + panel.offsetTop : panel.offsetTop;
-        if (panelTop + borders + bodyTop + first <= window.innerHeight - 8) {
-          panel.style.maxHeight = `${borders + bodyTop + first}px`;
-          body.style.maxHeight = `${first}px`;
+        const available = window.innerHeight - 8 - (panelTop + borders + bodyTop);
+        if (rowEnd <= available) {
+          const wanted = tops.length === 1 ? body.scrollHeight : Math.min(rowEnd + 8, tops[1]);
+          const height = Math.min(wanted, available);
+          panel.style.maxHeight = `${borders + bodyTop + height}px`;
+          body.style.maxHeight = `${height}px`;
+          loneRow = tops.length === 1;
         }
       }
     }
