@@ -129,12 +129,12 @@ public sealed class NetdataWidgetTests : IDisposable
     }
 
     [Fact]
-    public async Task Points_without_data_keep_their_place_and_an_empty_newest_one_is_no_current_value()
+    public async Task Points_without_data_keep_their_place_and_the_current_value_is_the_newest_with_data()
     {
         _app.Upstream.Respond = request =>
             System.Web.HttpUtility.ParseQueryString(request.RequestUri!.Query)["chart"] switch
             {
-                "system.cpu" => FakeUpstream.Json("[null, 50, 40]"),
+                "system.cpu" => FakeUpstream.Json("[null, null, 50, 40]"),
                 _ => FakeUpstream.Json("[2500, null, 5000, 1000]"),
             };
         await SetUpAsync(charts: [Chart("cpu", "gauge"), Chart("net-out", "line")]);
@@ -145,16 +145,16 @@ public sealed class NetdataWidgetTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, status);
         var charts = JsonElement.Parse(body).GetProperty("charts").EnumerateArray().ToList();
-        // The older 50% isn't shown as the CPU's current value.
-        Assert.Equal((JsonValueKind.Null, "No current value.", string.Empty), (charts[0].GetProperty("value").ValueKind,
-            charts[0].GetProperty("problem").GetString(), charts[0].GetProperty("arc").GetString()));
+        // Netdata hadn't filled its newest points yet: the CPU's current value is the 50% before them, not "no value" or 0.
+        Assert.Equal(("50.0%", JsonValueKind.Null, NetdataGraphics.Gauge(0.5)), (charts[0].GetProperty("value").GetString(),
+            charts[0].GetProperty("problem").ValueKind, charts[0].GetProperty("arc").GetString()));
         // Oldest first: 1000, 5000, a gap, then 2500 alone (a dot), at their own times.
         Assert.Equal("2.5 Mbit/s", charts[1].GetProperty("value").GetString());
         Assert.Equal("M 0,30.8 L 33.33,2 M 100,20 L 100,20", charts[1].GetProperty("points").GetString());
 
         compat.AssertSuccess(null);
         var cpu = compat.Data[0];
-        Assert.Equal((JsonValueKind.Null, JsonValueKind.Null, 100.0), (cpu.GetProperty("value").ValueKind, cpu.GetProperty("percent").ValueKind, cpu.GetProperty("max").GetDouble()));
+        Assert.Equal((50.0, 50.0, 100.0), (cpu.GetProperty("value").GetDouble(), cpu.GetProperty("percent").GetDouble(), cpu.GetProperty("max").GetDouble()));
         Assert.Equal((2500.0, 5000.0, 50.0), (compat.Data[1].GetProperty("value").GetDouble(), compat.Data[1].GetProperty("max").GetDouble(),
             compat.Data[1].GetProperty("percent").GetDouble()));
     }
