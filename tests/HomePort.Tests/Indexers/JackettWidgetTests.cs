@@ -232,6 +232,26 @@ public sealed class JackettWidgetTests : IDisposable
         Assert.Empty(_app.Upstream.Requests);
     }
 
+    [Theory]
+    [InlineData("https://tracker.example.test/details.php?id=1", "https://tracker.example.test/details.php?id=1")]
+    [InlineData("https://tracker.example.test/torrents.php?ID=1&torrentid=2#comments", "https://tracker.example.test/torrents.php?ID=1&torrentid=2")]
+    [InlineData("https://forum.example.test/viewtopic.php?t=42", "https://forum.example.test/viewtopic.php?t=42")]
+    [InlineData("https://public.example.test/torrent/1", "https://public.example.test/torrent/1")]
+    [InlineData("https://tracker.example.test/details.php?id=1&sessionid=abc", null)]
+    [InlineData("https://tracker.example.test/details.php?id=1&PHPSESSID=abc", null)]
+    [InlineData("https://tracker.example.test/details.php?id=1&session=abc", null)]
+    [InlineData("https://tracker.example.test/details.php?id=1&s=abc", null)]
+    [InlineData("https://tracker.example.test/details.php?id=1&cookie=abc", null)]
+    [InlineData("https://tracker.example.test/details.php?id=1;sid=abc", null)]
+    [InlineData("https://tracker.example.test/details.php?id=1&ApiKey=abc", null)]
+    [InlineData("https://tracker.example.test/details.php?id=1&torrent_pass=abc", null)]
+    [InlineData("https://tracker.example.test/details.php?id=1&u%69d=7", null)]
+    [InlineData("https://tracker.example.test/details;jsessionid=abc?id=1", null)]
+    [InlineData("https://user:pw@tracker.example.test/details.php?id=1", null)]
+    [InlineData("ftp://tracker.example.test/details?id=1", null)]
+    public void Details_links_only_keep_parameters_that_name_a_torrent(string url, string? expected) =>
+        Assert.Equal(expected, IndexerLinks.SafeDetails(url));
+
     [Fact]
     public void A_blackhole_link_is_rebuilt_from_its_parts_on_the_configured_base()
     {

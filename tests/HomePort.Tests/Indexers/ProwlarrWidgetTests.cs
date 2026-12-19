@@ -144,6 +144,29 @@ public sealed class ProwlarrWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task Status_stats_and_health_that_fail_still_leave_the_indexer_list()
+    {
+        var answer = _app.Upstream.Respond;
+        _app.Upstream.Respond = request => request.RequestUri!.AbsolutePath switch
+        {
+            "/api/v1/indexerstats" => throw new TaskCanceledException("timed out"),
+            "/api/v1/indexerstatus" or "/api/v1/health" => throw new HttpRequestException(FakeUpstream.ErrorDetail),
+            _ => answer(request),
+        };
+        await SetUpAsync();
+        using var user = await _app.UserAsync();
+
+        var (status, body) = await MonitorTestApp.CardAsync(user, Type);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        var data = JsonElement.Parse(body);
+        Assert.Equal("3 indexers · 2 on", data.GetProperty("summary").GetString());
+        Assert.Empty(data.GetProperty("health").EnumerateArray());
+        Assert.All(data.GetProperty("indexers").EnumerateArray(), row => Assert.Equal(string.Empty, row.GetProperty("meta").GetString()));
+        Assert.DoesNotContain("leaky-detail", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_search_never_shows_guids_or_proxied_links_and_only_admins_get_a_token()
     {
         await SetUpAsync();

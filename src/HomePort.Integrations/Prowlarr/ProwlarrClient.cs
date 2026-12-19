@@ -66,9 +66,9 @@ public sealed class ProwlarrClient(HttpClient http)
     public async Task<ProwlarrOverview> GetOverviewAsync(string apiKey, DateTime statsFrom, CancellationToken cancellationToken)
     {
         var indexers = GetAsync("api/v1/indexer", apiKey, cancellationToken);
-        var status = GetAsync("api/v1/indexerstatus", apiKey, cancellationToken);
-        var stats = GetAsync($"api/v1/indexerstats?startDate={Uri.EscapeDataString(statsFrom.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture))}", apiKey, cancellationToken);
-        var health = GetAsync("api/v1/health", apiKey, cancellationToken);
+        var status = OptionalAsync("api/v1/indexerstatus", apiKey, cancellationToken);
+        var stats = OptionalAsync($"api/v1/indexerstats?startDate={Uri.EscapeDataString(statsFrom.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture))}", apiKey, cancellationToken);
+        var health = OptionalAsync("api/v1/health", apiKey, cancellationToken);
         await Task.WhenAll(indexers, status, stats, health);
 
         var (indexerStatus, indexerBody) = indexers.Result;
@@ -78,7 +78,7 @@ public sealed class ProwlarrClient(HttpClient http)
         }
 
         var disabled = new Dictionary<int, DateTime>();
-        foreach (var entry in JsonFields.Objects(status.Result.Body))
+        foreach (var entry in JsonFields.Objects(status.Result))
         {
             if (JsonFields.Int(entry, "indexerId") is { } id && JsonFields.Date(entry, "disabledTill") is { } until)
             {
@@ -93,7 +93,7 @@ public sealed class ProwlarrClient(HttpClient http)
             .Select(i => new ProwlarrIndexer(i.Id!.Value, JsonFields.Text(i.Element, "name", 100) ?? $"Indexer {i.Id}", JsonFields.Text(i.Element, "protocol", 20),
                 JsonFields.Bool(i.Element, "enable") ?? false, disabled.TryGetValue(i.Id.Value, out var until) ? until : null))
             .ToList();
-        return new ProwlarrOverview(indexerStatus, rows, Stats(stats.Result.Body), Health(health.Result.Body));
+        return new ProwlarrOverview(indexerStatus, rows, Stats(stats.Result), Health(health.Result));
     }
 
     /// <summary>A search over every enabled indexer. Throws when Prowlarr can't be reached or doesn't finish in time.</summary>
@@ -131,6 +131,22 @@ public sealed class ProwlarrClient(HttpClient http)
         return (answer.Status, JsonFields.Parse(answer.Body));
     }
 
+    /// <summary>
+    /// A read the overview can do without (status, stats, health): its JSON, or null when Prowlarr didn't answer it in
+    /// time, couldn't be reached for it or answered something else. Only the caller cancelling still throws.
+    /// </summary>
+    private async Task<JsonElement?> OptionalAsync(string pathAndQuery, string apiKey, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var (status, body) = await GetAsync(pathAndQuery, apiKey, cancellationToken);
+            return (int)status is >= 200 and <= 299 ? body : null;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or IOException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
     private static HttpRequestMessage Request(HttpMethod method, string pathAndQuery, string apiKey)
     {
         var request = new HttpRequestMessage(method, new Uri(pathAndQuery, UriKind.Relative));

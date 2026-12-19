@@ -61,7 +61,19 @@ public sealed partial class OctoPrintClient(HttpClient http)
         var details = JsonFields.Get(answer, "job") ?? default;
         var file = JsonFields.Get(details, "file") ?? default;
         var progress = JsonFields.Get(answer, "progress") ?? default;
-        var (flags, temperatures) = printer.Result.Body is { ValueKind: JsonValueKind.Object } printerBody ? Printer(printerBody) : (null, null);
+        // Only 409 means "no printer connected"; any other failure, or a printer answer without its state flags, fails the reading.
+        OctoPrintFlags? flags = null;
+        List<OctoPrintTemperature>? temperatures = null;
+        if (printer.Result.Status != HttpStatusCode.Conflict)
+        {
+            if (printer.Result.Body is not { ValueKind: JsonValueKind.Object } printerBody || Printer(printerBody) is not ({ } readFlags, var readTemperatures))
+            {
+                return new OctoPrintStatus(printer.Result.Status, false);
+            }
+
+            (flags, temperatures) = (readFlags, readTemperatures);
+        }
+
         return new OctoPrintStatus(
             status,
             true,

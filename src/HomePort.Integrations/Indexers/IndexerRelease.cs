@@ -58,31 +58,40 @@ public static class IndexerLinks
 {
     public const int MaxUrlLength = 2000;
 
-    private static readonly string[] SecretWords = ["key", "pass", "token", "auth", "secret", "sid", "rss", "uid", "hash", "sig"];
+    /// <summary>
+    /// The only query parameters a details link may have: the ones trackers and indexers use to name a torrent or a page.
+    /// Anything else (<c>passkey</c>, <c>sid</c>, <c>PHPSESSID</c>, <c>torrent_pass</c>, <c>cookie</c>, or a name nobody
+    /// thought of) could be a credential, so a link with one isn't kept at all.
+    /// </summary>
+    private static readonly HashSet<string> AllowedParameters = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "id", "t", "tid", "torrentid", "torrent_id", "topic", "topicid", "page", "action", "view", "mode", "do", "cat", "category",
+    };
 
     /// <summary>
-    /// <paramref name="url"/> when it's an absolute http(s) URL without user info and without a query parameter that
-    /// could be a credential (<c>apikey</c>, <c>passkey</c>, <c>torrent_pass</c>, <c>authkey</c>...); else null.
+    /// <paramref name="url"/> when it's an absolute http(s) URL without user info, without path parameters
+    /// (<c>;jsessionid=</c>) and whose query only names a torrent or page (<see cref="AllowedParameters"/>); else null.
+    /// The fragment is dropped.
     /// </summary>
     public static string? SafeDetails(string? url)
     {
         if (string.IsNullOrWhiteSpace(url) || url.Length > MaxUrlLength ||
             !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
-            uri.UserInfo.Length > 0 || string.IsNullOrEmpty(uri.Host))
+            uri.UserInfo.Length > 0 || string.IsNullOrEmpty(uri.Host) || uri.AbsolutePath.Contains(';', StringComparison.Ordinal))
         {
             return null;
         }
 
-        foreach (var pair in uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var pair in uri.Query.TrimStart('?').Split(['&', ';'], StringSplitOptions.RemoveEmptyEntries))
         {
-            var name = Uri.UnescapeDataString(pair.Split('=', 2)[0].Replace('+', ' '));
-            if (SecretWords.Any(word => name.Contains(word, StringComparison.OrdinalIgnoreCase)))
+            var name = Uri.UnescapeDataString(pair.Split('=', 2)[0].Replace('+', ' ')).Trim();
+            if (!AllowedParameters.Contains(name))
             {
                 return null;
             }
         }
 
-        return uri.AbsoluteUri;
+        return uri.GetLeftPart(UriPartial.Query);
     }
 }

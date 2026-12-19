@@ -136,6 +136,23 @@ public sealed class OctoprintWidgetTests : IDisposable
         Assert.Equal(JsonValueKind.Null, compat.Data.GetProperty("printer").ValueKind);
     }
 
+    [Theory]
+    [InlineData(500, "{}")]
+    [InlineData(404, "{}")]
+    [InlineData(200, "<html>not json</html>")]
+    [InlineData(200, """{"temperature": {}}""")]
+    public async Task A_printer_answer_other_than_409_that_cant_be_read_fails_the_reading(int status, string printer)
+    {
+        _app.Upstream.Respond = request => request.RequestUri!.AbsolutePath == "/octo/api/job"
+            ? FakeUpstream.Json(Job)
+            : new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(printer, System.Text.Encoding.UTF8, "application/json") };
+        await SetUpAsync();
+        using var user = await _app.UserAsync();
+
+        Assert.Equal(HttpStatusCode.BadGateway, (await MonitorTestApp.CardAsync(user, Type)).Status);
+        (await CompatCalls.GetAsync(user, CompatPath)).AssertError(HttpStatusCode.Conflict, OctoprintCompat.ConnectionError);
+    }
+
     [Fact]
     public async Task The_compat_route_returns_octoprints_shapes_and_shares_one_reading()
     {
