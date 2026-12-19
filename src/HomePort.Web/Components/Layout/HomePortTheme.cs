@@ -34,6 +34,9 @@ internal static class HomePortTheme
             LinesDefault = "#e2e8f0", // --hp-border
             Divider = "#e2e8f0",
             TableLines = "#e2e8f0",
+            // MudBlazor's amber is under 4.5:1 with white on it; dark text on it is over 8:1 (warning snackbars, filled
+            // warning alerts and buttons).
+            WarningContrastText = "#0f172a",
         },
         PaletteDark = new PaletteDark
         {
@@ -53,6 +56,8 @@ internal static class HomePortTheme
             LinesDefault = "#1e293b",
             Divider = "#1e293b",
             TableLines = "#1e293b",
+            // As in the light theme: dark text on the amber.
+            WarningContrastText = "#0f172a",
         },
         LayoutProperties = new LayoutProperties
         {

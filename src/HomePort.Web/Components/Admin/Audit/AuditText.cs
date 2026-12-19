@@ -289,12 +289,12 @@ internal static partial class AuditText
     // runs to the quote that ends the detail or comes just before a colon (AdminAudit.Describe writes "'name': fields"),
     // a new account's "; in group 4" (AdminAudit.InGroup) at the very end, or an invite redemption's whole metadata
     // (InviteRules: " created with invite 3 (1 of 5 used); in group 4; ip=…"), also at the very end, so the same words
-    // inside a name never end it.
-    [GeneratedRegex(@"\b([A-Z][a-z]+(?: [a-z]+)?) [0-9]+ ('.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=\S*$|$))")]
+    // inside a name never end it. An address never holds an apostrophe, so "ip=…" can't swallow the one closing a name.
+    [GeneratedRegex(@"\b([A-Z][a-z]+(?: [a-z]+)?) [0-9]+ ('.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=[^\s']*$|$))")]
     private static partial Regex IdBeforeName();
 
     // Split keeps the captured names, so they're the odd parts.
-    [GeneratedRegex(@"('.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=\S*$|$))")]
+    [GeneratedRegex(@"('.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=[^\s']*$|$))")]
     private static partial Regex Quoted();
 
     [GeneratedRegex(@"\benabled (True|False)\b")]
