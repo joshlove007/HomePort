@@ -1,5 +1,6 @@
 using HomePort.Integrations;
 using HomePort.Web.Hosting;
+using Microsoft.Extensions.Http;
 
 namespace HomePort.Web.Homepage;
 
@@ -10,6 +11,10 @@ internal static class HomepageSetup
     {
         var widgets = HomepageWidgets.Discover();
         builder.Services.AddSingleton(widgets);
+        builder.Services.AddSingleton<WidgetHealth>();
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.ConfigureAll<HttpClientFactoryOptions>(options => options.HttpMessageHandlerBuilderActions.Add(handlers =>
+            handlers.AdditionalHandlers.Add(new UpstreamReads.Mark(handlers.Services.GetRequiredService<IHttpContextAccessor>()))));
         builder.Services.AddIntegrationHttp();
         builder.Services.Configure<HomepageImageOptions>(builder.Configuration.GetSection(HomePortOptions.SectionName));
         builder.Services.Configure<IntegrationHttpOptions>(http => http.CustomCaPath = CustomCaPath(options));

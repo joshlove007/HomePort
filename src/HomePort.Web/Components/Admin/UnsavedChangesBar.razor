@@ -1,0 +1,52 @@
+@* The admin form save model (docs/development.md, "Settings forms"): a sticky bar at the bottom of the page, shown
+   only while the form has unsaved changes, with Discard and Save. Leaving the page with changes asks first. *@
+@inject IDialogService Dialogs
+
+@if (Dirty)
+{
+    <div class="hp-unsaved" role="region" aria-label="Unsaved changes">
+        <span class="hp-unsaved-text" role="status">
+            <MudIcon Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-hidden="true" />
+            Unsaved changes
+        </span>
+        <span class="hp-unsaved-actions">
+            <MudButton Variant="Variant.Text" OnClick="OnDiscard" Disabled="Busy" Class="hp-unsaved-discard">Discard</MudButton>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="OnSave" Disabled="Busy" Class="hp-unsaved-save">
+                @(Busy ? "Saving…" : "Save")
+            </MudButton>
+        </span>
+    </div>
+}
+<NavigationLock ConfirmExternalNavigation="Dirty" OnBeforeInternalNavigation="ConfirmLeaveAsync" />
+
+@code {
+    /// <summary>Whether the form differs from what was saved (<see cref="FormSnapshot.IsDirty"/>).</summary>
+    [Parameter]
+    public bool Dirty { get; set; }
+
+    /// <summary>A save is running: both buttons wait.</summary>
+    [Parameter]
+    public bool Busy { get; set; }
+
+    [Parameter]
+    public EventCallback OnSave { get; set; }
+
+    /// <summary>Puts the saved values back (<see cref="FormSnapshot.Restore{T}"/>).</summary>
+    [Parameter]
+    public EventCallback OnDiscard { get; set; }
+
+    private async Task ConfirmLeaveAsync(LocationChangingContext context)
+    {
+        if (!Dirty)
+        {
+            return;
+        }
+
+        var leave = await Dialogs.ShowMessageBoxAsync("Discard unsaved changes?", "You changed this page without saving.",
+            yesText: "Discard", cancelText: "Keep editing");
+        if (leave != true)
+        {
+            context.PreventNavigation();
+        }
+    }
+}
