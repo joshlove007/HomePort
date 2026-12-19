@@ -4,6 +4,7 @@ using HomePort.Data;
 using HomePort.Tests.SelfService;
 using HomePort.Web.Mail;
 using HomePort.Web.Plugins.ShuckStop;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Plugins;
 
@@ -133,6 +134,32 @@ public sealed class ShuckStopTests : IClassFixture<StubPluginNetwork>, IAsyncLif
         Assert.Equal((1, 1), (retried.Data.GetProperty("newMatches").GetInt32(), retried.Data.GetProperty("queued").GetInt32()));
         Assert.Contains("https://shop.example.test/d1", mail.Body, StringComparison.Ordinal);
         Assert.Equal((0, 0), (done.Data.GetProperty("newMatches").GetInt32(), done.Data.GetProperty("queued").GetInt32()));
+    }
+
+    [Fact]
+    public async Task Runs_queued_behind_a_slow_mail_server_send_each_deal_once()
+    {
+        await UseMailAsync(_smtp.Port);
+        await SaveAsync(ShuckStopSettings.Section, new ShuckStopSettings
+        {
+            Enabled = true, FeedUrl = "https://deals.example.test/feed.json", Emails = "backlog@example.test", Easystore = true, Tb14 = true,
+        });
+        _network.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Feed, Encoding.UTF8, "application/json") };
+        using var admin = await SignInAsync(GroupLevels.CoAdmin);
+        var outbox = Factory.Services.GetRequiredService<MailOutbox>();
+        var blocked = new TaskCompletionSource();
+        var drained = new TaskCompletionSource();
+
+        // The outbox sends one email at a time: hold it, so both runs queue before anything is delivered.
+        Assert.True(outbox.TryQueue((_, ct) => blocked.Task.WaitAsync(ct)));
+        var first = await CompatCalls.GetAsync(admin, RunPath);
+        var second = await CompatCalls.GetAsync(admin, RunPath);
+        Assert.True(outbox.TryQueue((_, _) => { drained.TrySetResult(); return Task.CompletedTask; }));
+        blocked.SetResult();
+        await drained.Task.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+
+        Assert.Equal((1, 1), (first.Data.GetProperty("queued").GetInt32(), second.Data.GetProperty("queued").GetInt32()));
+        Assert.Single(_smtp.Messages, m => m.To == "backlog@example.test");
     }
 
     [Fact]

@@ -138,19 +138,23 @@ internal sealed class ShuckStopSent
     {
         var store = new SettingsStore(db, time);
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
-        ShuckStopSent sent;
-        try
-        {
-            sent = await store.GetAsync<ShuckStopSent>(Section, cancellationToken);
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            sent = new ShuckStopSent();
-        }
-
+        var sent = await ReadAsync(store, cancellationToken);
         change(sent);
         await store.SaveAsync(Section, sent, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return sent;
+    }
+
+    /// <summary>What's recorded; a section that can't be read counts as nothing sent.</summary>
+    public static async Task<ShuckStopSent> ReadAsync(SettingsStore store, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await store.GetAsync<ShuckStopSent>(Section, cancellationToken);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return new ShuckStopSent();
+        }
     }
 }

@@ -91,9 +91,7 @@ internal sealed partial class ShuckStopRunner(PluginHttp http, HomePortDb db, Pl
                 }
 
                 // Marked sent only once the server took the email, so a failed delivery is tried again next run.
-                var mail = Email(to, due);
-                var ids = due.Select(deal => deal.Id).ToList();
-                if (outbox.TryQueue((services, ct) => DeliverAsync(services, mail, ids, ct)))
+                if (outbox.TryQueue((services, ct) => DeliverAsync(services, to, due, ct)))
                 {
                     queued++;
                 }
@@ -104,14 +102,26 @@ internal sealed partial class ShuckStopRunner(PluginHttp http, HomePortDb db, Pl
         return new ShuckStopRun(null, deals.Count, matches, fresh.Count, queued);
     }
 
-    /// <summary>Sends one recipient's email and, when the mail server took it, remembers those deals as sent to them.</summary>
-    private static async Task DeliverAsync(IServiceProvider services, OutgoingMail mail, IReadOnlyList<string> ids, CancellationToken cancellationToken)
+    /// <summary>
+    /// Sends one recipient's email and, when the mail server took it, remembers those deals as sent to them. Deals an
+    /// earlier email already delivered (one queued by an earlier run, waiting behind a slow mail server) are left out,
+    /// and nothing is sent when none are left; the outbox runs one email at a time, so that earlier one has recorded.
+    /// </summary>
+    private static async Task DeliverAsync(IServiceProvider services, string to, IReadOnlyList<ShuckStopDeal> deals, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
         var time = services.GetRequiredService<TimeProvider>();
+        var recipient = ShuckStopSent.KeyOf(to);
+        var sent = await ShuckStopSent.ReadAsync(new SettingsStore(db, time), cancellationToken);
+        var due = deals.Where(deal => !sent.Has(recipient, deal.Id)).ToList();
+        if (due.Count == 0)
+        {
+            return;
+        }
+
         try
         {
-            await services.GetRequiredService<Mailer>().SendAsync(mail, cancellationToken);
+            await services.GetRequiredService<Mailer>().SendAsync(Email(to, due), cancellationToken);
         }
         catch (MailException exception)
         {
@@ -120,7 +130,7 @@ internal sealed partial class ShuckStopRunner(PluginHttp http, HomePortDb db, Pl
             return;
         }
 
-        await ShuckStopSent.RecordAsync(db, time, ShuckStopSent.KeyOf(mail.To), ids, cancellationToken);
+        await ShuckStopSent.RecordAsync(db, time, recipient, due.Select(deal => deal.Id), cancellationToken);
     }
 
     private static ShuckStopRun Failed(string problem) => new(problem, 0, [], 0, 0);
