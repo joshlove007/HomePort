@@ -17,21 +17,24 @@ public sealed partial class DonateWidget
 
     public const string CheckoutPath = "/homepage/donate/checkout";
 
+    public const string OldPageMessage = "This page is out of date. Reload it, then donate again.";
+
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
         var (settings, _) = await DonateFeed.ReadSavedAsync(context);
         var currency = settings.Currency.Trim().ToUpperInvariant();
         var decimals = DonateFeed.Decimals(currency);
+        if (!DonateFeed.IsSupported(currency))
+        {
+            // Before any history lookup, so a currency the widget can't take is never masked by Stripe's answer.
+            return new { failure = HomepageCardFailure.Settings };
+        }
+
         var signedIn = CurrentUser.From(context.Http).Id is not null;
         var (outcome, donations) = settings.ShowUserHistory && signedIn ? await DonateFeed.HistoryAsync(context) : (UpstreamOutcome.Ok, []);
         if (outcome == UpstreamOutcome.Refused)
         {
             return new { failure = HomepageCardFailure.Credentials };
-        }
-
-        if (!DonateFeed.IsSupported(currency))
-        {
-            return new { failure = HomepageCardFailure.Settings };
         }
 
         return new
@@ -92,12 +95,14 @@ public sealed partial class DonateWidget
             using var body = await JsonDocument.ParseAsync(http.Request.Body, cancellationToken: http.RequestAborted);
             if (body.RootElement.ValueKind == JsonValueKind.Object && body.RootElement.TryGetProperty("amount", out var value))
             {
-                text = value.ValueKind switch
+                // Only text: a card from before the amount was sent as typed sent cents as a number, which would
+                // read as 100 times the amount. Its page has to be reloaded.
+                if (value.ValueKind == JsonValueKind.Number)
                 {
-                    JsonValueKind.String => value.GetString(),
-                    JsonValueKind.Number => value.GetRawText(),
-                    _ => null,
-                };
+                    return Results.Json(new { error = OldPageMessage }, statusCode: StatusCodes.Status409Conflict);
+                }
+
+                text = value.ValueKind == JsonValueKind.String ? value.GetString() : null;
             }
         }
         catch (JsonException)

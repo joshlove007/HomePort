@@ -336,6 +336,39 @@ public sealed partial class DonateWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task A_numeric_amount_from_an_old_page_is_refused_not_read_as_units()
+    {
+        await SetUpAsync();
+        using var donor = await DonorAsync();
+
+        // The card before amounts were sent as typed sent cents: 750 meant 7.50, and must never become 750.00.
+        var (status, body) = await CheckoutAsync(donor, new { amount = 750 });
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal(DonateWidget.OldPageMessage, body.GetProperty("error").GetString());
+        Assert.Empty(_forms);
+        // The Organizr-compatible routes still take cents.
+        (await CompatCalls.PostAsync(donor, "/api/v2/homepage/donate", new { amount = 750 })).AssertSuccess(null);
+        Assert.Contains("line_items[0][price_data][unit_amount]=750&", Assert.Single(_forms), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_unsupported_currency_is_reported_before_any_history_lookup()
+    {
+        await SetUpAsync();
+        using var donor = await DonorAsync();
+        await CheckoutAsync(donor, new { amount = "5.00" });
+        await _app.SaveAsync(DonateSettings.Section, new DonateSettings { ProductId = "prod_Synthetic1", Minimum = 1000, ShowUserHistory = true, Currency = "kwd" });
+        // A refused key would otherwise hide the currency behind a credentials failure.
+        await _app.SetSecretAsync(DonateSettings.SecretKeySecret, "sk_test_wrong-synthetic");
+
+        var card = JsonElement.Parse((await MonitorTestApp.CardAsync(donor, Type)).Body);
+
+        Assert.Equal("settings", card.GetProperty("failure").GetString());
+        Assert.DoesNotContain(_app.Upstream.Requests, request => request.Method == HttpMethod.Get);
+    }
+
+    [Fact]
     public async Task Three_decimal_currencies_are_refused_when_saving_and_at_checkout()
     {
         await SetUpAsync(s => s.Currency = "kwd");
