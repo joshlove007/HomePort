@@ -57,7 +57,7 @@ else
                     </div>
                 </div>
                 <MudIcon Icon="@Icons.Material.Filled.ChevronRight" Class="hp-access-provider-go" aria-hidden="true" />
-                @if (_config.IsUsable(preset.Id) && !_myLinks.Any(l => l.Provider == preset.Id))
+                @if (state.Status == AdminStatus.Ok && _config.IsUsable(preset.Id) && !_myLinks.Any(l => l.Provider == preset.Id))
                 {
                     <div class="hp-access-provider-actions">
                         <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="@(() => Link(preset.Id))" aria-label="@($"Link my account to {name}")">Link my account</MudButton>
@@ -178,7 +178,7 @@ else
         !provider.Enabled ? new(AdminStatus.Off, "Off")
         : string.IsNullOrWhiteSpace(provider.ClientId) ? new(AdminStatus.NeedsSetup, "Needs a client ID")
         : !ssoEnabled ? new(AdminStatus.Off, "Off", "single sign-on is paused")
-        : credentialExpired ? new(AdminStatus.Problem, "Error", "credential expired")
+        : credentialExpired ? new(AdminStatus.Problem, "Error")
         : new(AdminStatus.Ok, "Ready");
 
     private ProviderState State(string providerId, OidcProviderSettings provider) =>

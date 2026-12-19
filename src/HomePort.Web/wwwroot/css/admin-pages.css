@@ -297,12 +297,16 @@
   min-width: 0;
 }
 
+/* Up to two lines, so a phone still shows what a folded line touched ("Calendar, Custom HTML 1, Pi-hole +5"). */
 .hp-activity-detail {
+  display: -webkit-box;
   overflow: hidden;
   color: var(--mud-palette-text-secondary);
   font-size: .8125rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .hp-activity time {
@@ -577,7 +581,7 @@
 
 .hp-radio-title {
   display: block;
-  padding-top: 8px;
+  padding-top: 10px;
 }
 
 .hp-radio-hint {

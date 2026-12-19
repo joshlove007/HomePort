@@ -327,7 +327,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         // Each card is one link, named after its provider; the generic one isn't titled like the page.
         Assert.Matches("(?s)<a class=\"hp-access-provider-name hp-access-provider-link\" href=\"/admin/oidc/synology\">Synology</a>", oidc);
         Assert.Contains(">Other OpenID Connect</a>", oidc, StringComparison.Ordinal);
-        Assert.Matches("synology\\.svg\"[^>]* width=\"32\"", oidc);
+        Assert.Matches("synology-dsm\\.svg\"[^>]* width=\"32\"", oidc);
         Assert.DoesNotContain(">Edit</", oidc, StringComparison.Ordinal);
         Assert.Equal(TabIcon.Fallback, TabIcons.Logo("no-such-app-logo"));
         Assert.Equal(TabIcon.Fallback, TabIcons.Known(TabIcons.Resolve("dashboard-icons::no-such-app-logo")));
