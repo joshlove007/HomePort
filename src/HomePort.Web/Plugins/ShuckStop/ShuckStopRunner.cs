@@ -75,7 +75,8 @@ internal sealed partial class ShuckStopRunner(PluginHttp http, HomePortDb db, Pl
             return Failed("The deal feed isn't JSON HomePort understands");
         }
 
-        var matches = deals.Where(deal => settings.Watches(deal.Family) && settings.Watches(deal.CapacityTb)).ToList();
+        // A feed can list a deal twice; each goes in an email once.
+        var matches = deals.Where(deal => settings.Watches(deal.Family) && settings.Watches(deal.CapacityTb)).DistinctBy(deal => deal.Id, StringComparer.Ordinal).ToList();
         var recipients = settings.EmailList().Where(MailAddresses.IsUsable).Select(ShuckStopSent.KeyOf).Distinct(StringComparer.Ordinal).ToList();
         var sent = await ShuckStopSent.PruneAsync(db, time, recipients, deals.Select(deal => deal.Id).ToHashSet(StringComparer.Ordinal), cancellationToken);
         var fresh = matches.Where(deal => recipients.Count == 0 || recipients.Any(to => !sent.Has(to, deal.Id))).ToList();

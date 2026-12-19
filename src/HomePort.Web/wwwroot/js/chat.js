@@ -9,6 +9,7 @@
   const api = root.dataset.api;
   const me = root.dataset.me ? Number(root.dataset.me) : null;
   const canDelete = root.dataset.canDelete === 'true';
+  const limit = Number(root.dataset.limit) > 0 ? Number(root.dataset.limit) : 200;
   const log = root.querySelector('[data-chat-log]');
   const empty = root.querySelector('[data-chat-empty]');
   const form = root.querySelector('[data-chat-form]');
@@ -80,8 +81,21 @@
       return;
     }
 
+    // Messages can arrive out of order (a late event or send answer): keep them in id order, and like the history
+    // keep only the newest the settings allow, so a late old one never pushes out newer ones.
+    const id = Number(message.id);
+    const items = Array.from(log.children);
+    if (items.length >= limit && items.every((item) => Number(item.dataset.id) > id)) {
+      return;
+    }
+
     const follow = atBottom() || message.userId === me;
-    log.appendChild(render(message));
+    const next = items.find((item) => Number(item.dataset.id) > id);
+    log.insertBefore(render(message), next ?? null);
+    while (log.children.length > limit) {
+      log.firstElementChild.remove();
+    }
+
     updateEmpty();
     if (follow) {
       scrollToEnd(true);
@@ -98,15 +112,42 @@
   let reloading = false;
   let pending = [];
 
+  // A message's event can arrive after the delete or clear that removed it (saving and telling aren't one step), so
+  // deletes leave tombstones and a clear leaves the newest id it covered; message events they cover are stale.
+  const deleted = new Set();
+  let clearedUpTo = 0;
+  const isStale = (id) => Number(id) <= clearedUpTo || deleted.has(String(id));
+
+  function bury(id) {
+    deleted.add(String(id));
+    if (deleted.size > 1000) {
+      deleted.delete(deleted.values().next().value);
+    }
+  }
+
   function apply(type, data) {
     if (reloading) {
       pending.push([type, data]);
     } else if (type === 'message') {
-      append(data);
+      if (!isStale(data.id)) {
+        append(data);
+      }
     } else if (type === 'delete') {
+      bury(data.id);
       removeMessage(data.id);
     } else if (type === 'clear') {
-      log.replaceChildren();
+      const upTo = data && Number.isFinite(data.upTo) ? data.upTo : null;
+      if (upTo === null) {
+        log.replaceChildren();
+      } else {
+        clearedUpTo = Math.max(clearedUpTo, upTo);
+        log.querySelectorAll('.hp-chat-message').forEach((item) => {
+          if (Number(item.dataset.id) <= upTo) {
+            item.remove();
+          }
+        });
+      }
+
       updateEmpty();
     }
   }
@@ -158,12 +199,17 @@
     }
   }
 
+  // One send at a time: Enter while one is on its way would post the same text twice.
+  let sending = false;
+
   async function send() {
-    const text = input.value.trim();
-    if (!text) {
+    const typed = input.value;
+    const text = typed.trim();
+    if (!text || sending) {
       return;
     }
 
+    sending = true;
     form.querySelector('button').disabled = true;
     try {
       const response = await fetch(`${api}/messages`, {
@@ -173,7 +219,11 @@
         body: JSON.stringify({ text }),
       });
       if (response.ok) {
-        input.value = '';
+        // Whatever was typed while it was sent stays.
+        if (input.value === typed) {
+          input.value = '';
+        }
+
         setStatus('');
         apply('message', await response.json());
       } else {
@@ -192,6 +242,7 @@
     } catch {
       setStatus('The message wasn\'t sent. Check your connection and try again.');
     } finally {
+      sending = false;
       form.querySelector('button').disabled = false;
       input.focus();
     }
@@ -219,7 +270,7 @@
   });
   events.addEventListener('message', (event) => apply('message', JSON.parse(event.data)));
   events.addEventListener('delete', (event) => apply('delete', JSON.parse(event.data)));
-  events.addEventListener('clear', () => apply('clear', null));
+  events.addEventListener('clear', (event) => apply('clear', JSON.parse(event.data)));
   events.addEventListener('end', () => {
     events.close();
     setStatus('You\'re no longer signed in to the chat. Reload the page.');

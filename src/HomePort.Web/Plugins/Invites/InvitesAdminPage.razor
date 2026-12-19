@@ -74,7 +74,8 @@
                     <MudNumericField T="int" Immediate="true" @bind-Value="_form.Days" Label="Works for" Min="1" Max="InvitesSettings.MaxExpiryDays" Adornment="Adornment.End" AdornmentText="days" />
                 </MudItem>
                 <MudItem xs="6" sm="4">
-                    <MudNumericField T="int" Immediate="true" @bind-Value="_form.Uses" Label="Accounts it can create" Min="1" Max="InvitesSettings.MaxUsesLimit" />
+                    <MudNumericField T="int" Immediate="true" @bind-Value="_form.Uses" Label="Accounts it can create" Min="1" Max="InvitesSettings.MaxUsesLimit"
+                                     Disabled="_form.HasEmail" HelperText="@(_form.HasEmail ? "One, with an email address" : null)" />
                 </MudItem>
                 <MudItem xs="12">
                     <MudSwitch T="bool" @bind-Value="_form.SendEmail" Color="Color.Primary" Disabled="!_canEmail"
@@ -196,20 +197,6 @@
     private InviteForm _form = new();
     private (string Code, string? Link, bool Emailed)? _created;
 
-    private sealed class InviteForm
-    {
-        public string? Name { get; set; }
-
-        public string? Email { get; set; }
-
-        public int GroupId { get; set; }
-
-        public int Days { get; set; }
-
-        public int Uses { get; set; } = 1;
-
-        public bool SendEmail { get; set; }
-    }
 
     private protected override async Task LoadAsync()
     {

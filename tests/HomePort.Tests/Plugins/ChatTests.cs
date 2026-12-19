@@ -4,6 +4,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Plugins.Chat;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Plugins;
 
@@ -39,6 +40,8 @@ public sealed class ChatTests : IClassFixture<HomePortFactory>
         Assert.Equal(HttpStatusCode.BadRequest, noHeader.StatusCode);
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
         Assert.Contains($"href=\"{ChatPage.Path}\"", portal, StringComparison.Ordinal);
+        // The page keeps only as many messages as the history shows (chat.js trims to it).
+        Assert.Contains("data-limit=\"200\"", portal, StringComparison.Ordinal);
         Assert.DoesNotContain($"href=\"{ChatPage.Path}\"", userPortal, StringComparison.Ordinal);
     }
 
@@ -191,6 +194,53 @@ public sealed class ChatTests : IClassFixture<HomePortFactory>
         {
             ChatEndpoints.RecheckInterval = interval;
         }
+    }
+
+    [Fact]
+    public async Task A_clear_tells_pages_the_newest_message_it_covered()
+    {
+        await UseAsync(new ChatSettings { Enabled = true, GroupId = GroupLevels.User });
+        using var listener = await SignInAsync(GroupLevels.User);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        using var stream = await listener.GetAsync(new Uri($"{ChatEndpoints.BasePath}/stream", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var reader = new StreamReader(await stream.Content.ReadAsStreamAsync(timeout.Token));
+        await ReadUntilAsync(reader, "event: ready", timeout.Token);
+        using var posted = await SendAsync(listener, HttpMethod.Post, "messages", new { text = "before the clear" });
+        var id = JsonElement.Parse(await posted.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetInt64();
+
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            await ChatRules.ClearAsync(scope.ServiceProvider, new HomePort.Web.Auth.CurrentUser(null, "clear-test", GroupLevels.Admin, null), Cancel);
+        }
+
+        await ReadUntilAsync(reader, "event: clear", timeout.Token);
+        var data = await ReadUntilAsync(reader, "data: ", timeout.Token);
+
+        Assert.True(JsonElement.Parse(data["data: ".Length..]).GetProperty("upTo").GetInt64() >= id);
+        Assert.False(await _factory.QueryAsync(db => db.ChatMessages.AnyAsync(m => m.Id <= id, Cancel)));
+    }
+
+    [Fact]
+    public void A_listener_too_far_behind_is_cut_off_instead_of_losing_events()
+    {
+        var hub = new ChatHub();
+        using var slow = hub.Listen(1)!;
+        using var reading = hub.Listen(2)!;
+
+        for (var i = 0; i < ChatHub.Pending; i++)
+        {
+            hub.Publish(new ChatEvent("message", i));
+            Assert.True(reading.Reader.TryRead(out _));
+        }
+
+        Assert.False(slow.Lost);
+        hub.Publish(new ChatEvent("delete", new { id = 1 }));
+
+        Assert.True(slow.Lost);
+        Assert.False(reading.Lost);
+        Assert.True(reading.Reader.TryRead(out var delete));
+        Assert.Equal("delete", delete.Type);
     }
 
     [Fact]
