@@ -16,15 +16,10 @@ public sealed class DonateWidgetTests : IDisposable
     private const string Type = DonateWidget.TypeId;
     private const string CheckoutUrl = "https://checkout.stripe.com/c/pay/cs_test_synthetic";
 
-    private const string Sessions = """
-        {"object": "list", "has_more": false, "data": [
-          {"id": "cs_test_1", "object": "checkout.session", "amount_total": 500, "currency": "usd", "created": 1765000000, "payment_status": "paid", "status": "complete"},
-          {"id": "cs_test_2", "object": "checkout.session", "amount_total": 1250, "currency": "usd", "created": 1765100000, "payment_status": "paid", "status": "complete"}
-        ]}
-        """;
 
     private readonly MonitorTestApp _app = new(DonateFeed.ClientName, TimeSpan.FromMinutes(2));
     private readonly List<string> _forms = [];
+    private int _donorId;
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -48,12 +43,47 @@ public sealed class DonateWidgetTests : IDisposable
             }
 
             return request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath == "/v1/checkout/sessions"
-                ? FakeUpstream.Json(Sessions)
+                ? FakeUpstream.Json(Sessions(_donorId))
                 : FakeUpstream.Status(HttpStatusCode.NotFound);
         };
     }
 
     public void Dispose() => _app.Dispose();
+
+    // Stripe's newest completed checkouts: two the donor made through HomePort, and others that must never show as theirs:
+    // someone else's, theirs for another product, one claiming their reference without HomePort's metadata, and one
+    // that only has their email address.
+    private static string Sessions(int donorId) => $$"""
+        {"object": "list", "has_more": false, "data": [
+          {{Session("cs_own_1", 500, $"homeport-user-{donorId}", $"homeport-user-{donorId}", "prod_Synthetic1")}},
+          {{Session("cs_other", 9900, "homeport-user-999999", "homeport-user-999999", "prod_Synthetic1")}},
+          {{Session("cs_own_2", 1250, $"homeport-user-{donorId}", $"homeport-user-{donorId}", "prod_Synthetic1")}},
+          {{Session("cs_other_product", 777, $"homeport-user-{donorId}", $"homeport-user-{donorId}", "prod_Elsewhere")}},
+          {{Session("cs_forged", 333, $"homeport-user-{donorId}", null, "prod_Synthetic1")}},
+          {{Session("cs_email_only", 4242, null, null, null)}}
+        ]}
+        """;
+
+    private static string Session(string id, long amount, string? reference, string? donor, string? product)
+    {
+        var metadata = new Dictionary<string, string>();
+        if (donor is not null)
+        {
+            metadata[StripeClient.DonorKey] = donor;
+        }
+
+        if (product is not null)
+        {
+            metadata[StripeClient.ProductKey] = product;
+        }
+
+        return JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["id"] = id, ["object"] = "checkout.session", ["amount_total"] = amount, ["currency"] = "usd", ["created"] = 1765000000, ["payment_status"] = "paid",
+            ["status"] = "complete", ["client_reference_id"] = reference, ["metadata"] = metadata,
+            ["customer_details"] = new Dictionary<string, string> { ["email"] = "donor@example.test" },
+        });
+    }
 
     private async Task SetUpAsync(Action<DonateSettings>? change = null, string? secretKey = SecretKey, int groupId = GroupLevels.User)
     {
@@ -70,9 +100,15 @@ public sealed class DonateWidgetTests : IDisposable
     private async Task<HttpClient> DonorAsync()
     {
         var user = await _app.Factory.AddUserAsync(CompatCalls.Unique("donor"), GroupLevels.User);
+        _donorId = user.Id;
+        return await UserWithEmailAsync(user, "donor@example.test");
+    }
+
+    private async Task<HttpClient> UserWithEmailAsync(User user, string email)
+    {
         await _app.Factory.UpdateAsync(async db =>
         {
-            (await db.Users.FindAsync([user.Id], Cancel))!.Email = "donor@example.test";
+            (await db.Users.FindAsync([user.Id], Cancel))!.Email = email;
             await db.SaveChangesAsync(Cancel);
         });
         return await _app.Factory.SignedInClientAsync(user);
@@ -108,7 +144,7 @@ public sealed class DonateWidgetTests : IDisposable
         var data = JsonElement.Parse(body);
         Assert.Equal(("3.00", "USD", "At least 3.00 USD"), (data.GetProperty("minimum").GetString(), data.GetProperty("currency").GetString(), data.GetProperty("minimumText").GetString()));
         Assert.Equal(["5.00 USD", "12.50 USD"], data.GetProperty("history").EnumerateArray().Select(d => d.GetProperty("amount").GetString()));
-        Assert.Contains("customer_details[email]=donor@example.test", Uri.UnescapeDataString(Assert.Single(_app.Upstream.Requests).RequestUri!.Query), StringComparison.Ordinal);
+        Assert.Equal("?status=complete&limit=100", Assert.Single(_app.Upstream.Requests).RequestUri!.Query);
         Assert.DoesNotContain(SecretKey, body, StringComparison.Ordinal);
         Assert.DoesNotContain("donor@example.test", body, StringComparison.Ordinal);
     }
@@ -130,7 +166,10 @@ public sealed class DonateWidgetTests : IDisposable
         Assert.Contains("line_items[0][price_data][unit_amount]=750", form, StringComparison.Ordinal);
         Assert.Contains("line_items[0][price_data][product]=prod_Synthetic1", form, StringComparison.Ordinal);
         Assert.Contains("line_items[0][price_data][currency]=usd", form, StringComparison.Ordinal);
-        Assert.Contains("customer_email=donor@example.test", form, StringComparison.Ordinal);
+        Assert.Contains($"client_reference_id=homeport-user-{_donorId}", form, StringComparison.Ordinal);
+        Assert.Contains($"metadata[homeport_donor]=homeport-user-{_donorId}", form, StringComparison.Ordinal);
+        Assert.Contains("metadata[homeport_product]=prod_Synthetic1", form, StringComparison.Ordinal);
+        Assert.DoesNotContain("email", form, StringComparison.Ordinal);
         Assert.Contains("success_url=http://localhost/api/v2/homepage/donate/success", form, StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, low);
         Assert.Equal("That amount isn't allowed. Check the minimum.", lowBody.GetProperty("error").GetString());
@@ -164,8 +203,30 @@ public sealed class DonateWidgetTests : IDisposable
         tooLow.AssertError(HttpStatusCode.UnprocessableEntity, DonateCompat.AmountError);
         Assert.Equal([500L, 1250L], history.Data.EnumerateArray().Select(d => d.GetProperty("amount").GetInt64()));
         Assert.Empty(guestHistory.Data.EnumerateArray());
-        // A guest has no email, so their checkout doesn't name one.
-        Assert.DoesNotContain("customer_email", _forms[1], StringComparison.Ordinal);
+        // A guest has no user id, so their checkout carries no donor and no history can ever find it.
+        Assert.DoesNotContain("client_reference_id", _forms[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("homeport_donor", _forms[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Taking_a_donors_email_address_shows_none_of_their_donations()
+    {
+        await SetUpAsync();
+        using var donor = await DonorAsync();
+        var attacker = await _app.Factory.AddUserAsync(CompatCalls.Unique("taker"), GroupLevels.User);
+        using var taker = await UserWithEmailAsync(attacker, "donor@example.test");
+
+        var (status, body) = await MonitorTestApp.CardAsync(taker, Type);
+        var compat = await CompatCalls.GetAsync(taker, "/api/v2/homepage/donate");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Empty(JsonElement.Parse(body).GetProperty("history").EnumerateArray());
+        Assert.True(JsonElement.Parse(body).GetProperty("historyEmpty").GetBoolean());
+        Assert.Empty(compat.Data.EnumerateArray());
+        // The donor still sees exactly their own, for this product: never someone else's, another product's, an untagged
+        // session or one whose reference wasn't set by HomePort.
+        var own = await CompatCalls.GetAsync(donor, "/api/v2/homepage/donate");
+        Assert.Equal(["cs_own_1", "cs_own_2"], own.Data.EnumerateArray().Select(d => d.GetProperty("id").GetString()));
     }
 
     [Fact]

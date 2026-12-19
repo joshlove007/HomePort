@@ -2,6 +2,8 @@ using System.Net;
 using HomePort.Data;
 using HomePort.Integrations.YouTube;
 using HomePort.Tests.Monitors;
+using HomePort.Web.SelfService;
+using Microsoft.Extensions.DependencyInjection;
 using HomePort.Web.Homepage.Widgets.Misc;
 
 namespace HomePort.Tests.HomepageExtras;
@@ -48,6 +50,37 @@ public sealed class YouTubeSearchTests : IDisposable
         Assert.False(item.GetProperty("snippet").GetProperty("thumbnails").TryGetProperty("high", out _));
         Assert.DoesNotContain(ApiKey, result.Data.GetRawText(), StringComparison.Ordinal);
         Assert.Contains("q=Some%20Movie%20trailer", Assert.Single(_app.Upstream.Requests).RequestUri!.Query, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Repeated_searches_come_from_the_cache_and_searches_are_limited_per_person_and_overall()
+    {
+        await _app.SetSecretAsync(YouTubeClient.ApiKeySecret, ApiKey);
+        using var user = await _app.UserAsync();
+        using var other = await _app.UserAsync();
+
+        (await CompatCalls.GetAsync(user, Path)).AssertSuccess(null);
+        (await CompatCalls.GetAsync(other, "/api/v2/homepage/youtube/some%20%20MOVIE%20trailer%20")).AssertSuccess(null);
+        Assert.Single(_app.Upstream.Requests);
+
+        for (var i = 1; i < YouTubeCompat.PerPersonPerMinute; i++)
+        {
+            (await CompatCalls.GetAsync(user, $"/api/v2/homepage/youtube/query{i}")).AssertSuccess(null);
+        }
+
+        (await CompatCalls.GetAsync(user, "/api/v2/homepage/youtube/one-too-many")).AssertError(HttpStatusCode.TooManyRequests, YouTubeCompat.TooMany);
+        (await CompatCalls.GetAsync(user, Path)).AssertSuccess(null);
+        Assert.Equal(YouTubeCompat.PerPersonPerMinute, _app.Upstream.Requests.Count);
+
+        // Everyone together: once the hour's searches are used up, nobody reaches YouTube, cached answers still come back.
+        var limits = _app.Factory.Services.GetRequiredService<RequestLimits>();
+        while (limits.TryHit("youtube-all", YouTubeCompat.AllPerHour, TimeSpan.FromHours(1)))
+        {
+        }
+
+        (await CompatCalls.GetAsync(other, "/api/v2/homepage/youtube/fresh")).AssertError(HttpStatusCode.TooManyRequests, YouTubeCompat.TooMany);
+        (await CompatCalls.GetAsync(other, "/api/v2/homepage/youtube/query1")).AssertSuccess(null);
+        Assert.Equal(YouTubeCompat.PerPersonPerMinute, _app.Upstream.Requests.Count);
     }
 
     [Fact]

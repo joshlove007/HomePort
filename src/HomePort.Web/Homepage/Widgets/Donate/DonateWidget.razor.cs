@@ -8,7 +8,7 @@ namespace HomePort.Web.Homepage.Widgets.Donate;
 
 /// <summary>
 /// The Donate card (docs/spec/homepage.md, item 40): a donation through Stripe's hosted checkout, and for signed-in
-/// people, the donations they made with their email address. Stripe's secret key never leaves the server; the card
+/// people, the donations they made while signed in (matched by their user id, never their email). Stripe's secret key never leaves the server; the card
 /// only ever gets the checkout page's address.
 /// </summary>
 public sealed partial class DonateWidget
@@ -22,7 +22,7 @@ public sealed partial class DonateWidget
         var (settings, _) = await DonateFeed.ReadSavedAsync(context);
         var currency = settings.Currency.Trim().ToUpperInvariant();
         var decimals = DonateFeed.Decimals(currency);
-        var signedIn = await DonateFeed.CallerEmailAsync(context.Http) is not null;
+        var signedIn = DonateFeed.DonorTag(context.Http) is not null;
         var (outcome, donations) = settings.ShowUserHistory && signedIn ? await DonateFeed.HistoryAsync(context) : (UpstreamOutcome.Ok, []);
         if (outcome == UpstreamOutcome.Refused)
         {

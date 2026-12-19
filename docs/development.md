@@ -882,7 +882,10 @@ How it fits together:
   `/homepage/customhtml/<type>/preview` serves the saved block to co-admins and up for the settings page, whether it's on.
 - **Routes without a card.** Organizr's Misc settings only hold the YouTube key for `/api/v2/homepage/youtube/{query}`;
   `HomepageSetup` registers its client and `HomepageCompatEndpoints` maps it (`Homepage/Widgets/Misc/`); admins set the
-  key on *Admin > Settings > YouTube* (`/admin/youtube`).
+  key on *Admin > Settings > YouTube* (`/admin/youtube`). Answers are cached by query for an hour, and searches that reach
+  YouTube are limited per person (5 a minute) and overall (60 an hour) with `RequestLimits`, so the quota can't be drained.
+- **Donation history** is matched only by the tag HomePort puts on each checkout it creates (`client_reference_id` and
+  `metadata[homeport_donor]` = the user id, `metadata[homeport_product]`), never by email, which people can change.
 `Homepage/Widgets/UptimeKuma/` is a small complete example; the homepage tests use their own widgets
 (`tests/HomePort.Tests/HomepageTestWidgets.cs`).
 

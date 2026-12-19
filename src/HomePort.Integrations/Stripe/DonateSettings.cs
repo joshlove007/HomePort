@@ -26,7 +26,7 @@ public sealed class DonateSettings
     /// <summary>The smallest donation, in the currency's smallest unit (cents).</summary>
     public int Minimum { get; set; } = 100;
 
-    /// <summary>Show signed-in people the donations they made with their email address.</summary>
+    /// <summary>Show signed-in people the donations they made while signed in to HomePort.</summary>
     public bool ShowUserHistory { get; set; }
 
     /// <summary>HomePort's own (Organizr has no setting): a three-letter ISO currency code Stripe accepts.</summary>

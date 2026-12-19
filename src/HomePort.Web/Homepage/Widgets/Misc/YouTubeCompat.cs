@@ -1,14 +1,17 @@
 using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.YouTube;
+using HomePort.Web.Auth;
 using HomePort.Web.Compat;
+using HomePort.Web.SelfService;
 
 namespace HomePort.Web.Homepage.Widgets.Misc;
 
 /// <summary>
 /// <c>GET /api/v2/homepage/youtube/{query}</c> (docs/spec/api/index.md, "YouTube search (trailers)"), with the key from
 /// Organizr's Misc settings (<c>youtubeAPI</c>). Organizr leaves it open to anyone; HomePort asks for a signed-in caller on
-/// its own pages, since every call spends the admin's YouTube quota. The data keeps YouTube's own shape for the fields it
+/// its own pages, since every call spends the admin's YouTube quota, caches answers by query for an hour and limits searches
+/// per person and overall (429). The data keeps YouTube's own shape for the fields it
 /// passes on: <c>{"items": [{"id": {"kind", "videoId"}, "snippet": {"title", "channelTitle", "publishedAt",
 /// "thumbnails": {"default": {"url"}, ...}}}]}</c>, so a client reading <c>items[0].id.videoId</c> works.
 /// </summary>
@@ -22,10 +25,18 @@ internal static partial class YouTubeCompat
 
     public const string BadQuery = "YouTube search query is not valid";
 
+    public const string TooMany = "Too many YouTube searches. Try again later.";
+
+    // A person's searches a minute, and everyone's an hour: YouTube's free quota is about a hundred searches a day.
+    public const int PerPersonPerMinute = 5;
+
+    public const int AllPerHour = 60;
+
     public static void Map(RouteGroupBuilder api) =>
         api.MapGet("/homepage/youtube/{query}", SearchAsync).RequireCompatGroup(GroupLevels.AnySignedIn);
 
-    internal static async Task<IResult> SearchAsync(string query, HttpContext http, SecretStore secrets, IntegrationClients clients, ILoggerFactory loggers)
+    internal static async Task<IResult> SearchAsync(
+        string query, HttpContext http, SecretStore secrets, IntegrationClients clients, YouTubeSearchCache cache, RequestLimits limits, ILoggerFactory loggers)
     {
         http.Response.Headers.CacheControl = "private, no-store";
         if (!CompatFormKey.IsSameOrigin(http.Request))
@@ -44,12 +55,29 @@ internal static partial class YouTubeCompat
             return OrganizrResponse.Error(BadQuery, StatusCodes.Status422UnprocessableEntity);
         }
 
+        if (cache.Find(text) is { } cached)
+        {
+            return Success(cached);
+        }
+
+        // Only searches that reach YouTube count; the per-person limit goes first, so one person can't use up everyone's.
+        var caller = CurrentUser.From(http).Id?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "api";
+        if (!limits.TryHit("youtube-user:" + caller, PerPersonPerMinute, TimeSpan.FromMinutes(1)) ||
+            !limits.TryHit("youtube-all", AllPerHour, TimeSpan.FromHours(1)))
+        {
+            return OrganizrResponse.Error(TooMany, StatusCodes.Status429TooManyRequests);
+        }
+
         try
         {
             var answer = await clients.Create<YouTubeClient>(ClientName, YouTubeClient.Server).SearchAsync(key, text, http.RequestAborted);
-            return answer.Videos is { } videos
-                ? OrganizrResponse.Success(new { items = videos.Select(Item).ToList() })
-                : OrganizrResponse.Error(ConnectionError, StatusCodes.Status409Conflict);
+            if (answer.Videos is not { } videos)
+            {
+                return OrganizrResponse.Error(ConnectionError, StatusCodes.Status409Conflict);
+            }
+
+            cache.Keep(text, videos);
+            return Success(videos);
         }
         catch (Exception exception) when (HomepageEndpoints.IsWidgetFailure(exception, http))
         {
@@ -58,6 +86,8 @@ internal static partial class YouTubeCompat
             return OrganizrResponse.Error(ConnectionError, StatusCodes.Status500InternalServerError);
         }
     }
+
+    private static IResult Success(IReadOnlyList<YouTubeVideo> videos) => OrganizrResponse.Success(new { items = videos.Select(Item).ToList() });
 
     private static object Item(YouTubeVideo video) => new
     {

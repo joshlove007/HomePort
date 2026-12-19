@@ -25,6 +25,7 @@ internal static class HomepageSetup
 
         // Organizr's Misc homepage settings: the YouTube search route, which belongs to no card.
         builder.Services.AddIntegrationClient(Widgets.Misc.YouTubeCompat.ClientName);
+        builder.Services.AddSingleton<Widgets.Misc.YouTubeSearchCache>();
     }
 
     /// <summary>Where the uploaded CA lives: <c>&lt;DataPath&gt;/certs/custom-ca.pem</c>. Public certificates only, never keys.</summary>

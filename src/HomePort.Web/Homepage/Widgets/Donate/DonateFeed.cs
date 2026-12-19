@@ -62,18 +62,15 @@ internal static partial class DonateFeed
         return value.ToString(decimals == 0 ? "0" : "0.00", CultureInfo.InvariantCulture) + " " + currency.ToUpperInvariant();
     }
 
-    /// <summary>The signed-in caller's email, the one Stripe pairs their donations with; null for guests and the API key.</summary>
-    public static async Task<string?> CallerEmailAsync(HttpContext http)
-    {
-        if (CurrentUser.From(http).Id is not { } id)
-        {
-            return null;
-        }
+    public const int HistoryLimit = 20;
 
-        var email = await http.RequestServices.GetRequiredService<HomePortDb>().Users.AsNoTracking()
-            .Where(user => user.Id == id).Select(user => user.Email).FirstOrDefaultAsync(http.RequestAborted);
-        return string.IsNullOrWhiteSpace(email) || User.IsReservedEmail(email) || !email.Contains('@', StringComparison.Ordinal) ? null : email.Trim();
-    }
+    /// <summary>
+    /// The tag a signed-in caller's checkouts carry (<c>client_reference_id</c>), and the only thing their history is
+    /// matched by: their HomePort user id, which they can't change. Never their email, which they can. Null for guests
+    /// and the API key, who have no history.
+    /// </summary>
+    public static string? DonorTag(HttpContext http) =>
+        CurrentUser.From(http).Id is { } id ? "homeport-user-" + id.ToString(CultureInfo.InvariantCulture) : null;
 
     /// <summary>A hosted checkout for <paramref name="amount"/> (smallest unit; null for the minimum). Throws nothing a caller has to catch.</summary>
     public static async Task<(StripeCheckout? Checkout, CheckoutProblem Problem)> CheckoutAsync(HomepageWidgetContext context, long? amount)
@@ -91,11 +88,10 @@ internal static partial class DonateFeed
         }
 
         var root = OidcFlow.BaseUrl(context.Http);
-        var email = await CallerEmailAsync(context.Http);
         try
         {
             var answer = await Client(context.Services).CreateCheckoutAsync(secretKey, settings.ProductId, value, settings.Currency.Trim().ToLowerInvariant(),
-                new Uri(root + SuccessPath), new Uri(root + CancelPath), email, context.Aborted);
+                new Uri(root + SuccessPath), new Uri(root + CancelPath), DonorTag(context.Http), context.Aborted);
             return answer.Value is { } checkout ? ((StripeCheckout?)checkout, CheckoutProblem.None)
                 : Upstream.Failure(answer.Status) == UpstreamOutcome.Refused ? (null, CheckoutProblem.Refused)
                 : (null, CheckoutProblem.BadAnswer);
@@ -108,19 +104,22 @@ internal static partial class DonateFeed
     }
 
     /// <summary>
-    /// The caller's own completed donations (matched by their email), or an empty list when history is off or they have no
-    /// email. Throws when Stripe can't be reached; the outcome says whether it answered.
+    /// The caller's own completed donations to the configured product: the checkouts among Stripe's newest
+    /// <see cref="StripeClient.RecentWindow"/> that HomePort tagged with their <see cref="DonorTag"/> and the product. Empty
+    /// when history is off or the caller isn't a signed-in user. Throws when Stripe can't be reached; the outcome says whether it answered.
     /// </summary>
     public static async Task<(UpstreamOutcome Outcome, IReadOnlyList<StripeDonation> Donations)> HistoryAsync(HomepageWidgetContext context)
     {
         var (settings, secretKey) = await ReadSavedAsync(context);
-        if (!settings.ShowUserHistory || string.IsNullOrEmpty(secretKey) || await CallerEmailAsync(context.Http) is not { } email)
+        if (!settings.ShowUserHistory || string.IsNullOrEmpty(secretKey) || string.IsNullOrWhiteSpace(settings.ProductId) || DonorTag(context.Http) is not { } donor)
         {
             return (UpstreamOutcome.Ok, []);
         }
 
-        var answer = await Client(context.Services).ListDonationsAsync(secretKey, email, context.Aborted);
-        return answer.Value is { } donations ? (UpstreamOutcome.Ok, donations) : (Upstream.Failure(answer.Status), []);
+        var answer = await Client(context.Services).ListRecentAsync(secretKey, context.Aborted);
+        return answer.Value is { } recent
+            ? (UpstreamOutcome.Ok, [.. recent.Where(d => d.Donor == donor && d.Product == settings.ProductId.Trim()).Take(HistoryLimit)])
+            : (Upstream.Failure(answer.Status), []);
     }
 
     private static StripeClient Client(IServiceProvider services) =>

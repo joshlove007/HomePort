@@ -3,6 +3,7 @@ using System.Text;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Layout;
+using HomePort.Web.Hosting;
 
 namespace HomePort.Web.Homepage.Widgets.CustomHtml;
 
@@ -26,8 +27,11 @@ internal static class CustomHtmlFrame
     public static string Sandbox(bool allowScripts) =>
         allowScripts ? "allow-scripts allow-popups allow-popups-to-escape-sandbox" : "allow-popups allow-popups-to-escape-sandbox";
 
-    /// <summary>The block document's own policy, which replaces HomePort's for that response.</summary>
-    public static string ContentSecurityPolicy(bool allowScripts) =>
+    /// <summary>
+    /// The block document's own policy, which replaces HomePort's for that response. It may be framed wherever HomePort
+    /// itself may (<c>HomePort:FrameAncestors</c>), since its frame sits in HomePort's page.
+    /// </summary>
+    public static string ContentSecurityPolicy(bool allowScripts, IEnumerable<string> frameAncestors) =>
         $"sandbox {Sandbox(allowScripts)}; " +
         "default-src 'none'; " +
         (allowScripts ? "script-src 'unsafe-inline' http: https:; connect-src http: https:; " : "script-src 'none'; ") +
@@ -38,7 +42,7 @@ internal static class CustomHtmlFrame
         "frame-src http: https:; " +
         "form-action 'none'; " +
         "base-uri 'none'; " +
-        "frame-ancestors 'self'";
+        "frame-ancestors " + string.Join(' ', ["'self'", .. frameAncestors.Select(SecurityHeaders.NormalizeOrigin)]);
 
     /// <summary>The frame's address, relative to the page's base, with a version that changes whenever the block does.</summary>
     public static string Url(string type, CustomHtmlSettings settings) => $"{FramePath[1..]}{type}?v={Version(settings)}";
@@ -129,7 +133,7 @@ internal static class CustomHtmlFrame
     private static void Headers(HttpContext http, bool allowScripts)
     {
         var headers = http.Response.Headers;
-        headers.ContentSecurityPolicy = ContentSecurityPolicy(allowScripts);
+        headers.ContentSecurityPolicy = ContentSecurityPolicy(allowScripts, http.RequestServices.GetRequiredService<HomePortOptions>().FrameAncestors);
         headers.CacheControl = "no-store";
         headers["Referrer-Policy"] = "no-referrer";
     }

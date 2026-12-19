@@ -202,6 +202,28 @@ public sealed partial class CustomHtmlWidgetTests : IDisposable
             .GetAsync<CustomHtmlSettings>(CustomHtmlSettings.SectionFor(2), Cancel)).Html);
     }
 
+    [Fact]
+    public async Task The_frame_may_be_framed_wherever_homeport_itself_may()
+    {
+        using var embedded = new HomePortFactory { Settings = [("HomePort:FrameAncestors:0", "https://dashboard.example.test")] };
+        await embedded.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "customhtml01", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await using (var scope = embedded.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(CustomHtmlSettings.SectionFor(1), new CustomHtmlSettings { Html = "<p>hi</p>" }, Cancel);
+        }
+
+        using var guest = embedded.AnonymousClient();
+        using var response = await guest.GetAsync(new Uri("/homepage/customhtml/customhtml01", UriKind.Relative), Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.EndsWith("frame-ancestors 'self' https://dashboard.example.test", response.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        Assert.StartsWith("sandbox allow-popups", response.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+    }
+
     [GeneratedRegex("<iframe [^>]*data-hp-customhtml[^>]*>")]
     private static partial Regex Frame();
 }
