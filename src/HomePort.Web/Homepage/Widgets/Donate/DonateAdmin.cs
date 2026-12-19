@@ -59,6 +59,11 @@ internal static partial class DonateAdmin
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "The currency is a three-letter code such as usd or eur.");
         }
 
+        if (!DonateFeed.IsSupported(settings.Currency))
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, DonateFeed.UnsupportedCurrency);
+        }
+
         if (settings.Minimum is < 1 or > DonateSettings.MaxAmount)
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "The minimum must be at least 1 (in cents).");

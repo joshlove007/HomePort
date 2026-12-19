@@ -8,13 +8,11 @@
 
 <PageTitle>Overview · Admin · HomePort</PageTitle>
 
-<div class="hp-page-header">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Overview</MudText>
-        <MudText Class="mud-text-secondary">What's left to set up, how HomePort is doing and what changed lately.</MudText>
-    </div>
+<AdminPageShell Title="Overview" Wide="true" Description="What's left to set up, how HomePort is doing and what changed lately.">
+<Actions>
     <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Refresh" OnClick="RefreshAsync" Disabled="_loading">Refresh</MudButton>
-</div>
+</Actions>
+<ChildContent>
 
 @if (_ended)
 {
@@ -160,6 +158,8 @@ else
         </div>
     </div>
 }
+</ChildContent>
+</AdminPageShell>
 
 @code {
     // The most used pages, in this order; each only if the caller may open it.

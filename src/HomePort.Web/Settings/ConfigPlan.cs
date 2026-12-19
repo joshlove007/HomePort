@@ -6,6 +6,7 @@ using HomePort.Import;
 using HomePort.Integrations.Netdata;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Plugins.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Settings;
@@ -129,7 +130,7 @@ internal sealed class ConfigPlan
     /// </summary>
     private static JsonNode? Normalise(SettingRule rule, JsonNode? value)
     {
-        var setting = SettingsMap.ToSetting(rule, ConfigUpdate.Raw(value), out var valid);
+        var setting = SettingsMap.ToSetting(rule, ConfigUpdate.Raw(rule, value), out var valid);
         if (!valid || (rule.Property == "groupMappings" && setting is JsonObject mappings && !GroupMappings(mappings)))
         {
             return null;
@@ -291,6 +292,7 @@ internal sealed class ConfigPlan
             }
         }
 
+        List<int>? groupIds = null;
         foreach (var (rule, value) in _settings)
         {
             if (!IsCurrent(rule, Section(rule.Section), value))
@@ -300,6 +302,22 @@ internal sealed class ConfigPlan
                 if (rule.Key == "netdataCustom" && !NetdataMetrics.AllValid(value as JsonObject))
                 {
                     return AdminError.Invalid(rule.Key);
+                }
+
+                // The HealthChecks plugin's services are requested and pinged, so a changed list must be one it can run.
+                if (rule.Key == HealthCheckItem.ConfigKey && !HealthCheckItem.TryParseStrict(value?.GetValue<string>(), out _))
+                {
+                    return AdminError.Invalid(rule.Key);
+                }
+
+                // A plugin's "who may" group must be one its admin page would accept.
+                if (Plugins.PluginGroups.ForConfigKey(rule.Key) is { } allowed)
+                {
+                    groupIds ??= await db.Groups.Select(g => g.Id).ToListAsync(cancellationToken);
+                    if (SettingsMap.Scalar(value) is not long group || group is < int.MinValue or > int.MaxValue || !allowed((int)group, groupIds))
+                    {
+                        return AdminError.Invalid(rule.Key);
+                    }
                 }
 
                 Change(rule.Section)[rule.Property] = value;

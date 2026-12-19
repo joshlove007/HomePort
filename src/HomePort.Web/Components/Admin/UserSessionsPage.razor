@@ -18,18 +18,17 @@
     </ol>
 </nav>
 
-<div class="hp-access-head">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Sessions@(_user is null ? null : $" of {_user.Username}")</MudText>
-        <MudText Typo="Typo.body2" Class="mud-text-secondary">Where they're signed in now. Signing out a session makes that device sign in again.</MudText>
-    </div>
+<AdminPageShell Title="@($"Sessions{(_user is null ? null : $" of {_user.Username}")}")" Wide="true"
+                Description="Where they're signed in now. Signing out a session makes that device sign in again.">
+<Actions>
     @if (_user is not null)
     {
         <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Logout" Disabled="!_canRevoke" OnClick="SignOutEverywhereAsync">
             Sign out everywhere
         </MudButton>
     }
-</div>
+</Actions>
+<ChildContent>
 
 @if (Loaded && _user is null)
 {
@@ -96,6 +95,8 @@ else
         </NoRecordsContent>
     </MudTable>
 }
+</ChildContent>
+</AdminPageShell>
 </BrowserZone>
 
 @code {

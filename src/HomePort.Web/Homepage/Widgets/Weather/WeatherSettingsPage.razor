@@ -12,73 +12,71 @@
 
 <PageTitle>Weather &amp; Air · Homepage · Admin · HomePort</PageTitle>
 
-<div class="hp-page-header">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Weather &amp; Air</MudText>
-        <MudText Class="mud-text-secondary">
-            The weather, a five-day forecast, air quality and pollen for one place, from
-            <MudLink Href="https://open-meteo.com/" Target="_blank" rel="noopener noreferrer">Open-Meteo</MudLink>. It needs no key: the free
-            service is for non-commercial use and asks for credit, which the card gives. HomePort's server asks it at most every
-            ten minutes, whoever is looking.
-        </MudText>
-    </div>
-</div>
-
-@if (_form is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudPaper Outlined="true" Class="pa-4 mb-4">
-        <MudText Typo="Typo.h6" HtmlTag="h2">Place</MudText>
-        <MudStack Spacing="3" Class="mt-2">
-            <div class="d-flex gap-2 align-start flex-wrap">
-                <MudTextField @bind-Value="_search" Immediate="true" Label="Find a place" Placeholder="Austin, Texas" Class="flex-grow-1" MaxLength="WeatherFeed.MaxPlaceNameLength"
-                              HelperText="Looks the name up with Open-Meteo and fills in the coordinates." OnKeyDown="SearchKeyAsync" />
-                <MudButton Variant="Variant.Outlined" OnClick="FindAsync" Disabled="_busy" Class="mt-1">Find</MudButton>
-            </div>
-            @if (_message is { } message)
-            {
-                <MudAlert Severity="Severity.Info" role="status">@message</MudAlert>
-            }
-            @if (_places.Count > 0)
-            {
-                <MudList T="Place" Dense="true" Class="hp-weather-places" aria-label="Places found">
-                    @foreach (var place in _places)
+<AdminPageShell Title="Weather &amp; Air">
+    <DescriptionContent>
+        The weather, a five-day forecast, air quality and pollen for one place, from
+        <MudLink Href="https://open-meteo.com/" Target="_blank" rel="noopener noreferrer">Open-Meteo</MudLink>. It needs no key: the free
+        service is for non-commercial use and asks for credit, which the card gives. HomePort's server asks it at most every
+        ten minutes, whoever is looking.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_form is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudPaper Outlined="true" Class="pa-4 mb-4">
+                <MudText Typo="Typo.h6" HtmlTag="h2">Place</MudText>
+                <MudStack Spacing="3" Class="mt-2">
+                    <div class="d-flex gap-2 align-start flex-wrap">
+                        <MudTextField @bind-Value="_search" Immediate="true" Label="Find a place" Placeholder="Austin, Texas" Class="flex-grow-1" MaxLength="WeatherFeed.MaxPlaceNameLength"
+                                      HelperText="Looks the name up with Open-Meteo and fills in the coordinates." OnKeyDown="SearchKeyAsync" />
+                        <MudButton Variant="Variant.Outlined" OnClick="FindAsync" Disabled="_busy" Class="mt-1">Find</MudButton>
+                    </div>
+                    @if (_message is { } message)
                     {
-                        <MudListItem T="Place" OnClick="() => Pick(place)" Icon="@Icons.Material.Outlined.Place">
-                            @PlaceName(place)
-                        </MudListItem>
+                        <MudAlert Severity="Severity.Info" role="status">@message</MudAlert>
                     }
-                </MudList>
-            }
-            <div class="d-flex gap-3 flex-wrap">
-                <MudTextField @bind-Value="_form.Latitude" Label="Latitude" Placeholder="30.26715" HelperText="Decimal degrees, -90 to 90." />
-                <MudTextField @bind-Value="_form.Longitude" Label="Longitude" Placeholder="-97.74306" HelperText="Decimal degrees, -180 to 180." />
-            </div>
-            <MudSelect T="string" @bind-Value="_form.Units" Label="Units"
-                       HelperText="Imperial uses °F, mph, inches and the US air quality index; metric °C, km/h, mm and the European one.">
-                <MudSelectItem T="string" Value="@("imperial")">Imperial</MudSelectItem>
-                <MudSelectItem T="string" Value="@("metric")">Metric</MudSelectItem>
-            </MudSelect>
-        </MudStack>
-    </MudPaper>
+                    @if (_places.Count > 0)
+                    {
+                        <MudList T="Place" Dense="true" Class="hp-weather-places" aria-label="Places found">
+                            @foreach (var place in _places)
+                            {
+                                <MudListItem T="Place" OnClick="() => Pick(place)" Icon="@Icons.Material.Outlined.Place">
+                                    @PlaceName(place)
+                                </MudListItem>
+                            }
+                        </MudList>
+                    }
+                    <div class="d-flex gap-3 flex-wrap">
+                        <MudTextField @bind-Value="_form.Latitude" Label="Latitude" Placeholder="30.26715" HelperText="Decimal degrees, -90 to 90." />
+                        <MudTextField @bind-Value="_form.Longitude" Label="Longitude" Placeholder="-97.74306" HelperText="Decimal degrees, -180 to 180." />
+                    </div>
+                    <MudSelect T="string" @bind-Value="_form.Units" Label="Units"
+                               HelperText="Imperial uses °F, mph, inches and the US air quality index; metric °C, km/h, mm and the European one.">
+                        <MudSelectItem T="string" Value="@("imperial")">Imperial</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("metric")">Metric</MudSelectItem>
+                    </MudSelect>
+                </MudStack>
+            </MudPaper>
 
-    <MudPaper Outlined="true" Class="pa-4">
-        <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
-        <MudStack Spacing="3" Class="mt-2">
-            <MudSwitch T="bool" @bind-Value="_form.WeatherEnabled" Color="Color.Primary" Label="Weather and forecast" />
-            <MudSwitch T="bool" @bind-Value="_form.AirQualityEnabled" Color="Color.Primary" Label="Air quality" />
-            <MudSwitch T="bool" @bind-Value="_form.PollenEnabled" Color="Color.Primary" Label="Pollen (Europe only, in season)" />
-            <MudTextField @bind-Value="_form.Header" Label="Title" MaxLength="WeatherAdmin.MaxHeaderLength" HelperText="Empty shows Weather & Air." />
-            <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Label="Show the title" />
-            <DurationField Label="Refresh" @bind-Milliseconds="_form.RefreshMs" HelperText="How often the card reloads. 0 loads once when the page opens." />
-        </MudStack>
-    </MudPaper>
+            <MudPaper Outlined="true" Class="pa-4">
+                <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
+                <MudStack Spacing="3" Class="mt-2">
+                    <MudSwitch T="bool" @bind-Value="_form.WeatherEnabled" Color="Color.Primary" Label="Weather and forecast" />
+                    <MudSwitch T="bool" @bind-Value="_form.AirQualityEnabled" Color="Color.Primary" Label="Air quality" />
+                    <MudSwitch T="bool" @bind-Value="_form.PollenEnabled" Color="Color.Primary" Label="Pollen (Europe only, in season)" />
+                    <MudTextField @bind-Value="_form.Header" Label="Title" MaxLength="WeatherAdmin.MaxHeaderLength" HelperText="Empty shows Weather & Air." />
+                    <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Label="Show the title" />
+                    <DurationField Label="Refresh" @bind-Milliseconds="_form.RefreshMs" HelperText="How often the card reloads. 0 loads once when the page opens." />
+                </MudStack>
+            </MudPaper>
 
-    <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
-}
+            <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+        }
+    </ChildContent>
+</AdminPageShell>
 
 @code {
     private WeatherSettings? _form;

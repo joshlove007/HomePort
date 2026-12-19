@@ -9,63 +9,72 @@
 
 <PageTitle>Speedtest · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Speedtest</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    The homepage card shows the latest result from <MudLink Href="https://docs.speedtest-tracker.dev/" Target="_blank" rel="noopener">Speedtest-Tracker</MudLink>
-    and a chart of the tests HomePort has seen since it started. Leave the address empty to show results from the
-    Speedtest plugin instead: everyone the plugin lets run the test sees their own results (their connection to
-    HomePort), nobody else's. Switch the card on and choose who sees it on the
-    <MudLink Href="/admin/homepage">Widgets</MudLink> page.
-</MudText>
+<AdminPageShell Title="Speedtest">
+    <DescriptionContent>
+        The homepage card shows the latest result from <MudLink Href="https://docs.speedtest-tracker.dev/" Target="_blank" rel="noopener">Speedtest-Tracker</MudLink>
+        and a chart of the tests HomePort has seen since it started. Leave the address empty to show results from the
+        Speedtest plugin instead: everyone the plugin lets run the test sees their own results (their connection to
+        HomePort), nobody else's.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_form is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudCard Outlined="true">
+                <MudCardContent>
+                    <MudGrid>
+                        <MudItem xs="12">
+                            <MudTextField T="string" Label="Speedtest-Tracker address" @bind-Value="_form.Url" MaxLength="SpeedtestRules.MaxUrlLength"
+                                          HelperText="For example http://speedtest.lan:8080. HomePort reads api/speedtest/latest there; no API key is needed." />
+                        </MudItem>
+                        <MudItem xs="12" md="6">
+                            <MudTextField T="string" Label="Title" @bind-Value="_form.Header" MaxLength="SpeedtestRules.MaxHeaderLength" />
+                        </MudItem>
+                        <MudItem xs="12" md="6">
+                            <MudNumericField T="int" Label="Refresh (seconds)" @bind-Value="_refreshSeconds" Min="0" Max="HomepageRules.MaxRefreshSeconds"
+                                             HelperText="0 loads it once. Speedtest-Tracker usually tests every hour or so." />
+                        </MudItem>
+                        <MudItem xs="12">
+                            <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Label="Show the title" />
+                        </MudItem>
+                        <MudItem xs="12">
+                            <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Primary" Disabled="!_isAdmin"
+                                       Label="Don't check the HTTPS certificate" />
+                            <MudSwitch T="bool" @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
+                                       Label="Check it against the custom certificate authority (uploaded on the Widgets page)" />
+                            @if (!_isAdmin)
+                            {
+                                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change the certificate options.</MudText>
+                            }
+                        </MudItem>
+                    </MudGrid>
+                </MudCardContent>
+                <MudCardActions Class="gap-2 flex-wrap">
+                    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
+                </MudCardActions>
+            </MudCard>
 
-@if (_form is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudCard Outlined="true">
-        <MudCardContent>
-            <MudGrid>
-                <MudItem xs="12">
-                    <MudTextField T="string" Label="Speedtest-Tracker address" @bind-Value="_form.Url" MaxLength="SpeedtestRules.MaxUrlLength"
-                                  HelperText="For example http://speedtest.lan:8080. HomePort reads api/speedtest/latest there; no API key is needed." />
-                </MudItem>
-                <MudItem xs="12" md="6">
-                    <MudTextField T="string" Label="Title" @bind-Value="_form.Header" MaxLength="SpeedtestRules.MaxHeaderLength" />
-                </MudItem>
-                <MudItem xs="12" md="6">
-                    <MudNumericField T="int" Label="Refresh (seconds)" @bind-Value="_refreshSeconds" Min="0" Max="HomepageRules.MaxRefreshSeconds"
-                                     HelperText="0 loads it once. Speedtest-Tracker usually tests every hour or so." />
-                </MudItem>
-                <MudItem xs="12">
-                    <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Label="Show the title" />
-                </MudItem>
-                <MudItem xs="12">
-                    <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Primary" Disabled="!_isAdmin"
-                               Label="Don't check the HTTPS certificate" />
-                    <MudSwitch T="bool" @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
-                               Label="Check it against the custom certificate authority (uploaded on the Widgets page)" />
-                    @if (!_isAdmin)
-                    {
-                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change the certificate options.</MudText>
-                    }
-                </MudItem>
-            </MudGrid>
-        </MudCardContent>
-        <MudCardActions Class="gap-2 flex-wrap">
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.NetworkCheck" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
-        </MudCardActions>
-    </MudCard>
+            @if (_testResult is { } result)
+            {
+                <MudAlert Severity="@(result.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@result.Message</MudAlert>
+            }
+        }
 
-    @if (_testResult is { } result)
-    {
-        <MudAlert Severity="@(result.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@result.Message</MudAlert>
-    }
-}
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _form, _refreshSeconds };
+
+    private Task DiscardAsync() => LoadAsync();
+
     private SpeedtestSettings? _form;
     private int _refreshSeconds;
     private bool _isAdmin;
@@ -77,6 +86,7 @@ else
         _form = await ReadAsync(db => new SettingsStore(db, Time).GetAsync<SpeedtestSettings>(SpeedtestWidget.SettingsSection));
         _refreshSeconds = _form.RefreshMs / 1000;
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
+        _saved.Take(Snapshot);
     }
 
     private SpeedtestSettings Submitted()

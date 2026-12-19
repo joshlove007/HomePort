@@ -2,24 +2,6 @@
    visible action per row and the rest in a kebab menu. Colours come from MudBlazor's palette, which follows the
    shared light/dark choice (HomePortTheme.cs mirrors app.css). */
 
-.hp-page-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  margin-bottom: 4px;
-}
-
-.hp-page-head h1 {
-  flex: 1;
-  margin: 0;
-}
-
-.hp-page-intro {
-  max-width: 72ch;
-  margin: 0 0 16px;
-  color: var(--mud-palette-text-secondary);
-}
 
 .hp-list-toolbar {
   display: flex;

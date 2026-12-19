@@ -13,116 +13,118 @@
 
 <PageTitle>Import from Organizr · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Import from Organizr</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    Upload a copy of Organizr's database and its <code>config.php</code>. HomePort reads them as data only (the PHP
-    file is never run), shows what it would import, and writes nothing until you confirm. Uploaded files are deleted
-    afterwards. Run it again any time; rows are matched by their Organizr ids.
-</MudText>
+<AdminPageShell Title="Import from Organizr">
+    <DescriptionContent>
+        Upload a copy of Organizr's database and its <code>config.php</code>. HomePort reads them as data only (the PHP
+        file is never run), shows what it would import, and writes nothing until you confirm. Uploaded files are deleted
+        afterwards. Run it again any time; rows are matched by their Organizr ids.
+    </DescriptionContent>
+    <ChildContent>
+        <MudCard Outlined="true" Class="mb-4">
+            <MudCardContent>
+                <MudStack Spacing="3">
+                    <div>
+                        <MudText Typo="Typo.subtitle1">Organizr database</MudText>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">The <code>.db</code> file named by <code>dbLocation</code> and <code>dbName</code>, up to @(MaxDatabaseBytes / 1024 / 1024) MB.</MudText>
+                        <div class="mt-2">
+                            <DropZone Id="import-database" What="organizr.db" Accept=".db,.sqlite,.sqlite3" Hint=".db, .sqlite or .sqlite3"
+                                      MaxBytes="MaxDatabaseBytes" Disabled="_busy" OnChange="UploadDatabaseAsync" Selected="@_databaseName" />
+                        </div>
+                    </div>
+                    <div>
+                        <MudText Typo="Typo.subtitle1">config.php</MudText>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">From <code>data/config/</code> in Organizr's web root.</MudText>
+                        <div class="mt-2">
+                            <DropZone Id="import-config" What="config.php" Accept=".php" Hint="The .php file"
+                                      MaxBytes="MaxConfigBytes" Disabled="_busy" OnChange="UploadConfigAsync" Selected="@_configName" />
+                        </div>
+                    </div>
+                    <div>
+                        <MudText Typo="Typo.subtitle1">Images (optional)</MudText>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                            Your own tab images from <code>data/userTabs/</code> and avatars from <code>plugins/images/userAvatars/</code>,
+                            up to @MaxImages files of @(MaxImageBytes / 1024 / 1024) MB each. Organizr's bundled images aren't needed.
+                        </MudText>
+                        <MudText Typo="Typo.body2" Class="mt-2">Tab images (<code>data/userTabs/</code>)</MudText>
+                        <InputFile OnChange="e => UploadImagesAsync(e, ImportImageKind.TabImage)" multiple accept="image/*" disabled="@_busy" />
+                        <MudText Typo="Typo.body2" Class="mt-2">Avatars (<code>plugins/images/userAvatars/</code>)</MudText>
+                        <InputFile OnChange="e => UploadImagesAsync(e, ImportImageKind.Avatar)" multiple accept="image/*" disabled="@_busy" />
+                        @if (_uploads.Images.Count > 0)
+                        {
+                            <MudText Typo="Typo.body2" Color="Color.Success">@_uploads.Images.Count image(s) uploaded</MudText>
+                        }
+                    </div>
+                    <MudCheckBox T="bool" Value="_includeSessions" ValueChanged="SetIncludeSessions" Disabled="_busy"
+                                 Label="Keep people signed in (carry over Organizr's unexpired sessions). Not recommended if the old server may have been compromised." />
+                    <MudCheckBox T="bool" Value="_skipSecrets" ValueChanged="SetSkipSecrets" Disabled="_busy"
+                                 Label="Don't import passwords, tokens and API keys; I'll enter them again." />
+                </MudStack>
+            </MudCardContent>
+            <MudCardActions>
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _databaseName is null || _configName is null)" OnClick="DryRunAsync">
+                    Check what would be imported
+                </MudButton>
+            </MudCardActions>
+        </MudCard>
 
-<MudCard Outlined="true" Class="mb-4">
-    <MudCardContent>
-        <MudStack Spacing="3">
-            <div>
-                <MudText Typo="Typo.subtitle1">Organizr database</MudText>
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">The <code>.db</code> file named by <code>dbLocation</code> and <code>dbName</code>, up to @(MaxDatabaseBytes / 1024 / 1024) MB.</MudText>
-                <div class="mt-2">
-                    <DropZone Id="import-database" What="organizr.db" Accept=".db,.sqlite,.sqlite3" Hint=".db, .sqlite or .sqlite3"
-                              MaxBytes="MaxDatabaseBytes" Disabled="_busy" OnChange="UploadDatabaseAsync" Selected="@_databaseName" />
-                </div>
-            </div>
-            <div>
-                <MudText Typo="Typo.subtitle1">config.php</MudText>
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">From <code>data/config/</code> in Organizr's web root.</MudText>
-                <div class="mt-2">
-                    <DropZone Id="import-config" What="config.php" Accept=".php" Hint="The .php file"
-                              MaxBytes="MaxConfigBytes" Disabled="_busy" OnChange="UploadConfigAsync" Selected="@_configName" />
-                </div>
-            </div>
-            <div>
-                <MudText Typo="Typo.subtitle1">Images (optional)</MudText>
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">
-                    Your own tab images from <code>data/userTabs/</code> and avatars from <code>plugins/images/userAvatars/</code>,
-                    up to @MaxImages files of @(MaxImageBytes / 1024 / 1024) MB each. Organizr's bundled images aren't needed.
-                </MudText>
-                <MudText Typo="Typo.body2" Class="mt-2">Tab images (<code>data/userTabs/</code>)</MudText>
-                <InputFile OnChange="e => UploadImagesAsync(e, ImportImageKind.TabImage)" multiple accept="image/*" disabled="@_busy" />
-                <MudText Typo="Typo.body2" Class="mt-2">Avatars (<code>plugins/images/userAvatars/</code>)</MudText>
-                <InputFile OnChange="e => UploadImagesAsync(e, ImportImageKind.Avatar)" multiple accept="image/*" disabled="@_busy" />
-                @if (_uploads.Images.Count > 0)
-                {
-                    <MudText Typo="Typo.body2" Color="Color.Success">@_uploads.Images.Count image(s) uploaded</MudText>
-                }
-            </div>
-            <MudCheckBox T="bool" Value="_includeSessions" ValueChanged="SetIncludeSessions" Disabled="_busy"
-                         Label="Keep people signed in (carry over Organizr's unexpired sessions). Not recommended if the old server may have been compromised." />
-            <MudCheckBox T="bool" Value="_skipSecrets" ValueChanged="SetSkipSecrets" Disabled="_busy"
-                         Label="Don't import passwords, tokens and API keys; I'll enter them again." />
-        </MudStack>
-    </MudCardContent>
-    <MudCardActions>
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" Disabled="@(_busy || _databaseName is null || _configName is null)" OnClick="DryRunAsync">
-            Check what would be imported
-        </MudButton>
-    </MudCardActions>
-</MudCard>
+        @if (_busy)
+        {
+            <MudProgressLinear Indeterminate="true" Class="mb-4" />
+        }
 
-@if (_busy)
-{
-    <MudProgressLinear Indeterminate="true" Class="mb-4" />
-}
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-4">@_error</MudAlert>
+        }
 
-@if (_error is not null)
-{
-    <MudAlert Severity="Severity.Error" Class="mb-4">@_error</MudAlert>
-}
-
-@if (_report is not null)
-{
-    <MudCard Outlined="true" Class="mb-4">
-        <MudCardContent>
-            <MudText Typo="Typo.h6" HtmlTag="h2">@(_report.Applied ? "Imported" : "Dry run: nothing written yet")</MudText>
-            <MudSimpleTable Dense="true" Class="my-3">
-                <thead><tr><th>What</th><th>Read</th><th>New</th><th>Updated</th><th>Skipped</th></tr></thead>
-                <tbody>
-                    @foreach (var count in _report.Counts)
-                    {
-                        <tr><td>@count.What</td><td>@count.Read</td><td>@count.Created</td><td>@count.Updated</td><td>@count.Skipped</td></tr>
-                    }
-                </tbody>
-            </MudSimpleTable>
-            @foreach (var warning in _report.Warnings)
-            {
-                <MudAlert Dense="true" Class="mb-1" Severity="@(warning.Severity == ImportSeverity.Warning ? Severity.Warning : Severity.Info)">@warning.Message</MudAlert>
-            }
-            <MudExpansionPanels Class="mt-3" Outlined="false">
-                <MudExpansionPanel Text="@($"What maps where ({_report.Mappings.Count})")">
-                    <MudSimpleTable Dense="true">
+        @if (_report is not null)
+        {
+            <MudCard Outlined="true" Class="mb-4">
+                <MudCardContent>
+                    <MudText Typo="Typo.h6" HtmlTag="h2">@(_report.Applied ? "Imported" : "Dry run: nothing written yet")</MudText>
+                    <MudSimpleTable Dense="true" Class="my-3">
+                        <thead><tr><th>What</th><th>Read</th><th>New</th><th>Updated</th><th>Skipped</th></tr></thead>
                         <tbody>
-                            @foreach (var mapping in _report.Mappings)
+                            @foreach (var count in _report.Counts)
                             {
-                                <tr><td><code>@mapping.From</code></td><td>@mapping.To</td></tr>
+                                <tr><td>@count.What</td><td>@count.Read</td><td>@count.Created</td><td>@count.Updated</td><td>@count.Skipped</td></tr>
                             }
                         </tbody>
                     </MudSimpleTable>
-                </MudExpansionPanel>
-                <MudExpansionPanel Text="@($"Secrets stored encrypted ({_report.Secrets.Count})")">
-                    <MudText Typo="Typo.body2">@string.Join(", ", _report.Secrets)</MudText>
-                </MudExpansionPanel>
-                <MudExpansionPanel Text="@($"Kept as they are in the unmapped settings ({_report.UnmappedKeys.Count})")">
-                    <MudText Typo="Typo.body2">@string.Join(", ", _report.UnmappedKeys)</MudText>
-                </MudExpansionPanel>
-            </MudExpansionPanels>
-        </MudCardContent>
-        @if (!_report.Applied)
-        {
-            <MudCardActions>
-                <MudCheckBox T="bool" @bind-Value="_confirmed" Disabled="_busy" Label="I've read the report; import it." />
-                <MudButton Variant="Variant.Filled" Color="Color.Warning" Disabled="@(_busy || !_confirmed)" OnClick="ApplyAsync">Import</MudButton>
-            </MudCardActions>
+                    @foreach (var warning in _report.Warnings)
+                    {
+                        <MudAlert Dense="true" Class="mb-1" Severity="@(warning.Severity == ImportSeverity.Warning ? Severity.Warning : Severity.Info)">@warning.Message</MudAlert>
+                    }
+                    <MudExpansionPanels Class="mt-3" Outlined="false">
+                        <MudExpansionPanel Text="@($"What maps where ({_report.Mappings.Count})")">
+                            <MudSimpleTable Dense="true">
+                                <tbody>
+                                    @foreach (var mapping in _report.Mappings)
+                                    {
+                                        <tr><td><code>@mapping.From</code></td><td>@mapping.To</td></tr>
+                                    }
+                                </tbody>
+                            </MudSimpleTable>
+                        </MudExpansionPanel>
+                        <MudExpansionPanel Text="@($"Secrets stored encrypted ({_report.Secrets.Count})")">
+                            <MudText Typo="Typo.body2">@string.Join(", ", _report.Secrets)</MudText>
+                        </MudExpansionPanel>
+                        <MudExpansionPanel Text="@($"Kept as they are in the unmapped settings ({_report.UnmappedKeys.Count})")">
+                            <MudText Typo="Typo.body2">@string.Join(", ", _report.UnmappedKeys)</MudText>
+                        </MudExpansionPanel>
+                    </MudExpansionPanels>
+                </MudCardContent>
+                @if (!_report.Applied)
+                {
+                    <MudCardActions>
+                        <MudCheckBox T="bool" @bind-Value="_confirmed" Disabled="_busy" Label="I've read the report; import it." />
+                        <MudButton Variant="Variant.Filled" Color="Color.Warning" Disabled="@(_busy || !_confirmed)" OnClick="ApplyAsync">Import</MudButton>
+                    </MudCardActions>
+                }
+            </MudCard>
         }
-    </MudCard>
-}
+    </ChildContent>
+</AdminPageShell>
 
 @code {
     private const long MaxDatabaseBytes = 256L * 1024 * 1024;

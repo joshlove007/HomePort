@@ -53,7 +53,7 @@
             <kbd data-hp-palette-key>Ctrl K</kbd>
         </button>
     }
-    @if (Model.ShowAdmin)
+    @if (Model.ShowAdmin && Model.ShowAdminButton)
     {
         <a href="/admin" class="hp-icon-button" aria-label="Admin" title="Admin">
             @Svg(Icons.Material.Outlined.Settings)
@@ -82,6 +82,10 @@
                 @if (Model.ShowSpeedtest)
                 {
                     <a href="@SpeedtestPage.Path">Test server speed</a>
+                }
+                @if (Model.ShowChat)
+                {
+                    <a href="@HomePort.Web.Plugins.Chat.ChatPage.Path">Chat</a>
                 }
                 @ThemeChoice
                 <form method="post" action="@SignOutEndpoints.SignOutPath">

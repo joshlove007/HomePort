@@ -67,13 +67,14 @@ internal static partial class TraktFeed
         var services = context.Services;
         var saved = await ReadSavedAsync(context);
         var window = Window(services, saved.Settings);
-        var clients = services.GetRequiredService<IntegrationClients>();
+        // The read is shared and can outlive this request: it gets its services from the root, never from the request.
+        var scopes = services.GetRequiredService<IServiceScopeFactory>();
         var keeper = services.GetRequiredService<TraktTokenKeeper>();
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(TraktFeed));
         var key = Upstream.Key(Server, saved.AccessToken, saved.Settings.ClientId.Trim(), CalendarEvent.DateText(window.First), CalendarEvent.DateText(window.Last), window.Zone.Id);
         var reading = await services.GetRequiredService<UpstreamCache<TraktReading>>().GetAsync(
             key,
-            token => FetchAsync(clients, keeper, saved, window, token),
+            token => FetchAsync(scopes, keeper, saved, window, token),
             exception => Failed(logger, exception),
             result => result.Result.AnyOk ? CacheFor : FailureCacheFor,
             context.Aborted);
@@ -87,15 +88,17 @@ internal static partial class TraktFeed
     /// One uncached read of the whole window. A refused token is renewed once and the read tried again; what can't be
     /// read throws (unreachable, timed out, not a calendar), which the cache turns into a failed reading.
     /// </summary>
-    internal static async Task<TraktReading> FetchAsync(IntegrationClients clients, TraktTokenKeeper keeper, TraktSaved saved, CalendarWindow window, CancellationToken cancellationToken)
+    internal static async Task<TraktReading> FetchAsync(IServiceScopeFactory scopes, TraktTokenKeeper keeper, TraktSaved saved, CalendarWindow window, CancellationToken cancellationToken)
     {
+        await using var scope = scopes.CreateAsyncScope();
+        var clients = scope.ServiceProvider.GetRequiredService<IntegrationClients>();
         var clientId = saved.Settings.ClientId.Trim();
         var client = clients.Create<TraktClient>(ClientName, Server);
-        var token = await keeper.AccessTokenAsync(clients, saved, refused: false, cancellationToken);
+        var token = await keeper.AccessTokenAsync(saved, refused: false, cancellationToken);
         var (outcome, events) = token is null ? (ArrOutcome.Rejected, []) : await ReadWindowAsync(client, clientId, token, window, cancellationToken);
         if (outcome == ArrOutcome.Rejected && token is not null)
         {
-            token = await keeper.AccessTokenAsync(clients, saved, refused: true, cancellationToken);
+            token = await keeper.AccessTokenAsync(saved, refused: true, cancellationToken);
             if (token is not null)
             {
                 (outcome, events) = await ReadWindowAsync(client, clientId, token, window, cancellationToken);
