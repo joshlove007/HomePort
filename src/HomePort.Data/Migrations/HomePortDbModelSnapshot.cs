@@ -15,7 +15,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261218145732_AddGatedApps";
+    public override string LastMigrationId => "20261219030746_AddUserIdentityAttributes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -180,6 +180,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER");
 
+                b.Property<bool>("IdentifiersVouched")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("Issuer")
                     .IsRequired()
                     .HasMaxLength(500)
@@ -265,6 +268,16 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("Enabled")
+                    .HasColumnType("INTEGER");
+
+                b.PrimitiveCollection<string>("ExtraFrameAncestors")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("FixHttpRedirects")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Framing")
                     .HasColumnType("INTEGER");
 
                 b.Property<string>("Host")
@@ -612,6 +625,10 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<bool>("Disabled")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("DisplayName")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("Email")
                     .HasMaxLength(254)
                     .HasColumnType("TEXT")
@@ -633,9 +650,18 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<bool>("Locked")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("OtherEmails")
+                    .HasMaxLength(4000)
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("PasswordHash")
                     .HasMaxLength(500)
                     .HasColumnType("TEXT");
+
+                b.Property<string>("PrincipalName")
+                    .HasMaxLength(254)
+                    .HasColumnType("TEXT")
+                    .UseCollation("NOCASE");
 
                 b.Property<string>("SecurityStamp")
                     .IsRequired()
@@ -658,6 +684,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.HasIndex("Email");
+
+                b.HasIndex("PrincipalName")
+                    .IsUnique();
 
                 b.HasIndex("Username")
                     .IsUnique();

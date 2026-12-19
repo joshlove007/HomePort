@@ -5,6 +5,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Users.Avatars;
 
+/// <summary>How a directory photo refresh went: pictures changed, and whether it stopped early (a failed lookup bind, changed settings).</summary>
+internal sealed record DirectoryPhotoRefresh(int Updated, bool Stopped);
+
 internal enum AvatarOutcome
 {
     /// <summary>The user now has the new picture.</summary>
@@ -85,7 +88,13 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
     /// the directory doesn't answer with success, so a stale lookup password costs one failed bind, not one per user
     /// (which could lock the account).
     /// </summary>
-    public async Task<int> RefreshDirectoryPhotosAsync(CancellationToken cancellationToken)
+    public async Task<int> RefreshDirectoryPhotosAsync(CancellationToken cancellationToken) => (await RefreshPhotosAsync(cancellationToken)).Updated;
+
+    /// <summary>
+    /// <see cref="RefreshDirectoryPhotosAsync"/>, also saying whether it stopped early because the lookup account's bind
+    /// failed or the directory settings changed, so the rest of the scheduled refresh doesn't try the same bind again.
+    /// </summary>
+    internal async Task<DirectoryPhotoRefresh> RefreshPhotosAsync(CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
@@ -94,7 +103,7 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
         var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
         if (!settings.Sync || !ldap.Enabled || !ldap.IsConfigured || string.IsNullOrWhiteSpace(ldap.BaseDn))
         {
-            return 0;
+            return new DirectoryPhotoRefresh(0, Stopped: false);
         }
 
         var db = services.GetRequiredService<HomePortDb>();
@@ -127,14 +136,14 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
             if (bindStatus != LdapBindStatus.Ok)
             {
                 LogRefreshStopped(logger, bindStatus);
-                return updated;
+                return new DirectoryPhotoRefresh(updated, Stopped: true);
             }
 
             var current = await store.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
             if (!current.Enabled || PasswordSignIn.DirectoryIssuer(current) != issuer)
             {
                 LogRefreshDirectoryChanged(logger);
-                return updated;
+                return new DirectoryPhotoRefresh(updated, Stopped: true);
             }
 
             if (photo is not null && await ApplyAsync(db, user.Id, photo, null, settings.Overwrite, cancellationToken, groupImages) == AvatarOutcome.Updated)
@@ -144,7 +153,7 @@ internal sealed partial class AvatarSync(IServiceScopeFactory scopes, AvatarFile
         }
 
         LogRefreshed(logger, users.Count, updated);
-        return updated;
+        return new DirectoryPhotoRefresh(updated, Stopped: false);
     }
 
     /// <summary>
