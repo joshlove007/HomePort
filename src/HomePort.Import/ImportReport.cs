@@ -52,6 +52,12 @@ public sealed class ImportReport
     /// <summary>Names of the secrets stored in HomePort's secret store (never their values).</summary>
     public List<string> Secrets { get; } = [];
 
+    /// <summary>
+    /// Names of stored secrets HomePort doesn't read (<see cref="SecretsInUse.IsKeptButUnused"/>): kept so nothing is
+    /// lost, and an Admin can delete them.
+    /// </summary>
+    public List<string> UnusedSecrets { get; } = [];
+
     public ImportCount Count(string what)
     {
         var count = Counts.Find(c => c.What == what);
@@ -83,6 +89,7 @@ public sealed class ImportReport
         Section(text, "Warnings", Warnings.Where(w => w.Severity == ImportSeverity.Warning).Select(w => w.Message));
         Section(text, "Notes", Warnings.Where(w => w.Severity == ImportSeverity.Info).Select(w => w.Message));
         Section(text, "Secrets stored (values not shown)", Secrets);
+        Section(text, "Secrets kept but unused by HomePort (values not shown)", UnusedSecrets);
         Section(text, "Mapped", Mappings.Select(m => $"{m.From} -> {m.To}"));
         Section(text, "Kept in the unmapped settings bag", UnmappedKeys.Count == 0 ? [] : [string.Join(", ", UnmappedKeys)]);
         return text.ToString();

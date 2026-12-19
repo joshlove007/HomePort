@@ -12,4 +12,6 @@ config key lives in which settings section, secret or homepage widget.
 - The database is copied with SQLite's online backup API (`OrganizrSnapshot`) and only the copy is read.
 - Imported secrets are re-protected with `SecretStore` straight away; nothing is kept in Organizr's encryption (`OrganizrCrypto` only decrypts).
 - `OrganizrImport` runs the whole import in one transaction; a dry run rolls it back and returns the same `ImportReport`.
+- `SecretsInUse` is the one list of imported secrets HomePort reads; anything else the import keeps is "kept but
+  unused". `SettingsMap.Ignored` lists the Organizr settings HomePort doesn't act on, for the report.
 - Tests use a synthetic fixture database built from the spec. Never commit a real Organizr database, config or export.
