@@ -28,6 +28,7 @@ internal sealed class GateAppForm
     public bool PreserveHost { get; set; } = true;
     public bool PassPortalCookies { get; set; }
     public bool HostOnlyCookie { get; set; }
+    public bool InjectBar { get; set; }
     public bool Enabled { get; set; } = true;
     public bool Maintenance { get; set; }
     public string? MaintenanceMessage { get; set; }
@@ -174,6 +175,7 @@ internal static class GateAdmin
         app.PreserveHost = form.PreserveHost;
         app.PassPortalCookies = form.PassPortalCookies;
         app.HostOnlyCookie = form.HostOnlyCookie;
+        app.InjectBar = form.InjectBar;
         app.Enabled = form.Enabled;
         app.Maintenance = form.Maintenance;
         app.MaintenanceMessage = string.IsNullOrEmpty(message) ? null : message;
@@ -226,6 +228,7 @@ internal static class GateAdmin
         PreserveHost = app.PreserveHost,
         PassPortalCookies = app.PassPortalCookies,
         HostOnlyCookie = app.HostOnlyCookie,
+        InjectBar = app.InjectBar,
         Enabled = app.Enabled,
         Maintenance = app.Maintenance,
         MaintenanceMessage = app.MaintenanceMessage,

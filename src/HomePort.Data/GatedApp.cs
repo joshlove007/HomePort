@@ -63,6 +63,12 @@ public sealed class GatedApp
     /// <summary>Uses a cookie of the app's own host, set through a redirect handshake, instead of the shared portal session.</summary>
     public bool HostOnlyCookie { get; set; }
 
+    /// <summary>
+    /// Experimental: adds a small HomePort button to the app's pages when they're opened in a window of their own
+    /// (docs/gate.md). Off by default.
+    /// </summary>
+    public bool InjectBar { get; set; }
+
     public bool Enabled { get; set; } = true;
 
     /// <summary>Shows a maintenance page (503) instead of proxying.</summary>
