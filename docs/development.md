@@ -945,7 +945,9 @@ How it fits together:
   When the app answered but the card has nothing to show, return 200 with a `failure` field (`HomepageCardFailure`):
   `credentials` (the app refused the saved key or password) and `settings` (the settings can't work as they are) are
   red and not retried, `unavailable` (try again later) is amber and retried. homepage.js words the panel itself; keep a
-  `problem` line for the widget's own markup if you like. A card that shows some data with a note (one of two servers
+  `problem` line for the widget's own markup if you like. A card made of several sources may add `failureNames`, the
+  names HomePort gives the ones that failed (app names, an admin's labels; never an address, a key or an app's text),
+  and the panel names them instead of the card: "Sonarr and Holidays didn't answer." A card that shows some data with a note (one of two servers
   down) has no `failure`.
 - **Markup.** Mark elements with `data-hp-*` and `homepage.js` fills them in from the JSON (text and checked attribute
   values only, never HTML): `data-hp-text="path"`, `data-hp-datetime`, `data-hp-attr="href:url; title:name"`
@@ -1075,7 +1077,11 @@ replaces the refresh token each time), and the card says `failure: credentials` 
 merges Sonarr, Radarr and Lidarr (through `ArrSource`), every other app's `CalendarFeed` (CouchPotato, SickRage, Trakt)
 and the admin's iCal feeds, in the `homepage.calendar` window. Each app is only read for callers who pass that app's own
 card gate, and an app feed's events (Trakt reads its own window) are trimmed to the calendar's; an app or feed that
-fails, or throws, is that source's "couldn't be read", never the whole card's. Any set-up app counts as a source when
+fails, or throws, is that source's failure, never the whole card's: the grid stays and one line under it names the
+failed sources with Retry ("Sonarr and Holidays didn't answer"; "Work needs a look in settings" for a refused key).
+Only when every source fails does the card show its problem panel, `unavailable` (or `credentials`/`settings`) with
+`failureNames`, the sources' labels, so it says "Sonarr and Holidays didn't answer." Labels are app names and the
+admin's feed names, never a feed's address. Any set-up app counts as a source when
 the calendar decides whether it's set up. Settings (`CalendarSettings`, merged into the section the *arr pages share):
 `defaultView` (`month`, `week`, `agenda`; Organizr's FullCalendar names are mapped), `firstDay` (0 Sunday), `timeFormat`
 (`h(:mm)t` and the other moment-style tokens in `CalendarTimeFormat`), `limit` (the events nearest today are kept),

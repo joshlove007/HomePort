@@ -413,6 +413,36 @@
     list.hidden = state.sources.size === 0;
   };
 
+  // "Sonarr", "Sonarr and Holidays", "Sonarr, Radarr and Holidays", "Sonarr, Radarr and 3 more".
+  const names = list => (list.length > 3 ? `${list.slice(0, 2).join(', ')} and ${list.length - 2} more`
+    : list.length === 1 ? list[0] : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
+
+  // The sources that failed while others answered, in one line under the grid with Retry (homepage.js reloads the card
+  // for [data-hp-retry]): "Sonarr and Holidays didn't answer", "Radarr needs a look in settings". Names are the labels
+  // HomePort gives its sources, never an address. When the line goes away with focus on its Retry, focus moves to the
+  // card's refresh button.
+  const unanswered = (card, state) => {
+    const line = card.querySelector('[data-cal-failed]');
+    const words = card.querySelector('[data-cal-failed-text]');
+    if (!line || !words) {
+      return;
+    }
+
+    const failed = [...state.sources.values()].filter(source => source.failed && source.label);
+    const quiet = failed.filter(source => !source.fix).map(source => source.label);
+    const fix = failed.filter(source => source.fix).map(source => source.label);
+    const parts = [
+      quiet.length > 0 ? `${names(quiet)} didn't answer` : '',
+      fix.length > 0 ? `${names(fix)} ${fix.length === 1 ? 'needs' : 'need'} a look in settings` : '',
+    ].filter(Boolean);
+    const hadFocus = line.contains(document.activeElement);
+    words.textContent = parts.join('; ');
+    line.hidden = parts.length === 0;
+    if (line.hidden && hadFocus) {
+      card.querySelector('[data-hp-refresh]')?.focus();
+    }
+  };
+
   document.addEventListener('hp:data', event => {
     const card = event.target;
     if (!(card instanceof Element) || !card.matches('.hp-widget-calendar')) {
@@ -428,6 +458,7 @@
       label: text(source.label),
       color: text(source.color),
       failed: source.failed === true,
+      fix: source.fix === true,
     }]));
     const view = previous?.view || storedView() || (window.matchMedia(phone).matches ? 'agenda' : views.includes(data.view) ? data.view : 'month');
     let selected = previous?.selected || today;
@@ -439,6 +470,7 @@
     states.set(card, state);
     const hadFocus = card.querySelector('[data-cal-body]')?.contains(document.activeElement);
     legend(card, state);
+    unanswered(card, state);
     render(card, hadFocus);
   });
 

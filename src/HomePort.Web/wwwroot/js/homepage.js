@@ -16,8 +16,9 @@
 // button, the skeleton until the first load and a problem panel with Retry. A refresh never brings the skeleton back:
 // the card keeps its data or its problem and the refresh icon spins. After three temporary failures in a row the card
 // collapses to a "not answering since" chip in the "Not answering" strip under the grid. The panel says what went wrong in plain
-// words chosen here from the status code, or from a 200 answer's `failure` field (HomepageCardFailure.cs); it never
-// shows text from the response, so nothing an app said (or a URL with a token in it) can end up on the page. The page header's greeting uses the browser's own clock.
+// words chosen here from the status code, or from a 200 answer's `failure` field (HomepageCardFailure.cs, with the
+// names of the parts that failed when the card gives them, as the calendar does); it never
+// shows other text from the response, so nothing an app said (or a URL with a token in it) can end up on the page. The page header's greeting uses the browser's own clock.
 (() => {
   'use strict';
 
@@ -209,11 +210,13 @@
     }
   }
 
-  // A 200 answer whose "failure" field says the card has nothing to show (HomepageCardFailure.cs).
+  // A 200 answer whose "failure" field says the card has nothing to show (HomepageCardFailure.cs); "failureNames" can
+  // name the parts of a card that failed (the calendar's sources), by the names HomePort gave them.
   class CardFailure extends Error {
-    constructor(kind) {
+    constructor(kind, names) {
       super(`Card failure ${kind}`);
       this.kind = kind;
+      this.names = names;
     }
   }
 
@@ -249,17 +252,34 @@
     }
   };
 
-  const failureCause = (kind, title) => {
+  // "Sonarr", "Sonarr and Holidays", "Sonarr, Radarr and Holidays", "Sonarr, Radarr and 3 more"; null without names.
+  const namesOf = names => {
+    const list = (Array.isArray(names) ? names : [])
+      .filter(name => typeof name === 'string' && name.trim() !== '')
+      .map(name => name.trim().slice(0, 60));
+    if (list.length === 0) {
+      return null;
+    }
+
+    if (list.length > 3) {
+      return `${list.slice(0, 2).join(', ')} and ${list.length - 2} more`;
+    }
+
+    return list.length === 1 ? list[0] : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+  };
+
+  const failureCause = (kind, title, names) => {
+    const who = namesOf(names);
     switch (kind) {
-      case 'credentials': return { severity: 'error', text: `${title} didn't accept the sign-in details saved in HomePort.` };
-      case 'settings': return { severity: 'error', text: `${title}'s settings in HomePort need a look.` };
-      case 'unavailable': return { severity: 'warn', text: `${title} isn't ready to answer right now.` };
+      case 'credentials': return { severity: 'error', text: `${who ?? title} didn't accept the sign-in details saved in HomePort.` };
+      case 'settings': return { severity: 'error', text: who ? `The settings for ${who} in HomePort need a look.` : `${title}'s settings in HomePort need a look.` };
+      case 'unavailable': return { severity: 'warn', text: who ? `${who} didn't answer.` : `${title} isn't ready to answer right now.` };
       default: return { severity: 'warn', text: `${title} couldn't load.` };
     }
   };
 
   const problemOf = (error, title) =>
-    error instanceof CardFailure ? failureCause(error.kind, title)
+    error instanceof CardFailure ? failureCause(error.kind, title, error.names)
     : cause(error instanceof LoadError ? error.status : error instanceof UnreadableError ? -2 : error?.name === 'AbortError' ? -1 : 0, title);
 
   const setStatus = (card, status, label = statusLabels[status]) => {
@@ -654,7 +674,7 @@
         throw error?.name === 'AbortError' ? error : new UnreadableError();
       });
       if (data && typeof data === 'object' && typeof data.failure === 'string' && data.failure !== '') {
-        throw new CardFailure(data.failure);
+        throw new CardFailure(data.failure, data.failureNames);
       }
 
       entry.blocked = false;
