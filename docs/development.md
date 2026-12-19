@@ -1015,50 +1015,69 @@ replaces the refresh token each time), and the card says `failure: credentials` 
 ### Calendar card and iCal feeds
 
 `Homepage/Widgets/Calendar/` is Organizr's calendar item (`calendar`, `homepageCalendarEnabled`/`Auth`): one card that
-merges Sonarr, Radarr and Lidarr (each only for callers who pass that app's own card gate) with the admin's iCal feeds,
-in the `homepage.calendar` window. Settings (`CalendarSettings`, merged into the section the *arr pages share):
+merges Sonarr, Radarr and Lidarr (through `ArrSource`), every other app's `CalendarFeed` (CouchPotato, SickRage, Trakt)
+and the admin's iCal feeds, in the `homepage.calendar` window. Each app is only read for callers who pass that app's own
+card gate, and an app feed's events (Trakt reads its own window) are trimmed to the calendar's; an app or feed that
+fails, or throws, is that source's "couldn't be read", never the whole card's. Any set-up app counts as a source when
+the calendar decides whether it's set up. Settings (`CalendarSettings`, merged into the section the *arr pages share):
 `defaultView` (`month`, `week`, `agenda`; Organizr's FullCalendar names are mapped), `firstDay` (0 Sunday), `timeFormat`
 (`h(:mm)t` and the other moment-style tokens in `CalendarTimeFormat`), `limit` (the events nearest today are kept),
-`refreshMs`, a colour per app, and per feed a name, colour and group (`icalFeeds`, by position). The feed addresses
-are the secret `homepage.calendar.ical` (comma separated, as Organizr's `calendariCal`), since a private calendar
-address carries its own key: they're write-only on *Admin > Homepage > Calendar* (only the host is shown) and never
-logged. Only admins add, remove or re-address feeds or change their certificate options; co-admins change the rest.
+`refreshMs`, a colour per app (labels and defaults in `CalendarColors.Apps`), and per feed a name, colour and group
+(`icalFeeds`, by position). The feed addresses are the secret `homepage.calendar.ical` (comma separated, as Organizr's
+`calendariCal`), since a private calendar address carries its own key: they're write-only on *Admin > Homepage >
+Calendar* (only the host is shown) and never logged. Only admins add, remove or re-address feeds or change their
+certificate options; co-admins change the rest.
 
-- **Routes.** `GET /homepage/data/calendar` is the card. `GET /api/v2/homepage/calendar` (everything) and
-  `GET /api/v2/homepage/ical/calendar` (feeds only; 422 `calendariCal was not supplied` without one) answer a sorted
-  list of `CalendarEvent`s; 409 or 500 `Calendar connection error` when no source could be read.
+- **Routes.** `GET /homepage/data/calendar` is the card. `GET /api/v2/homepage/calendar` (every source, behind the same
+  gates) and `GET /api/v2/homepage/ical/calendar` (feeds only; 422 `calendariCal was not supplied` without one) answer a
+  sorted list of `CalendarEvent`s; 409 or 500 `Calendar connection error` when no source could be read.
 - **Fetching.** One GET per feed through the `ical` integration client (HomePort's User-Agent, no cookies, the feeds'
   certificate switches), 10 seconds at most (or the integrations' timeout when shorter), 2 MB at most, up to 3
-  redirects on the same host (http to https allowed). `webcal://` means https; a user name and password in the address
-  go as basic authentication. Each feed's events for the window are shared by every viewer (`IcalFeedCache`) for 5
-  minutes (a failure for 1), keyed by the address hash, certificate options and window.
-- **What's read** (`IcalReader`, `IcalRule`, `IcalZones`, `IcalCalendar`, RFC 5545): VEVENT `DTSTART`, `DTEND` or
-  `DURATION` (its days are calendar days, so a `P1D` event keeps its time of day across a clock change), `SUMMARY`, `LOCATION`, `UID`, `STATUS:CANCELLED` (left out), `CLASS:PRIVATE`/`CONFIDENTIAL` (shown as
-  "Busy" without a location), `RRULE` (`FREQ` DAILY/WEEKLY/MONTHLY/YEARLY with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`
-  incl. ordinals within a month, `BYMONTHDAY` (with WEEKLY too, as a filter on every day of the week), `BYMONTH`, `WKST`), `RDATE`, `EXDATE` and `RECURRENCE-ID` (changed or
-  cancelled instances). All-day dates, UTC, `TZID` (a system zone by IANA or Windows name, else the feed's own
-  `VTIMEZONE` with yearly rules) and floating times (`X-WR-TIMEZONE`, the feed's own zone of that name first, else HomePort's zone).
-  A repeat that falls in an hour the clocks skip is left out and doesn't count towards `COUNT`; a `VTIMEZONE` part whose
-  `TZOFFSETTO` is beyond ±14 hours is left out and marks the feed partial (a `TZOFFSETFROM` that far, like the local
-  mean times old histories start with, is brought within range); each distinct `TZID` looked up among the system's
-  zones costs 250 steps of the budget; work on a feed's own zones counts against the
-  budget below. UIDs are kept whole (one longer than 1,000 characters is replaced by its hash). A rule using anything
-  else (`BYSETPOS`, `BYWEEKNO`, `BYYEARDAY`, `BYHOUR`..., HOURLY and finer, or a `BY` list longer than a rule can need:
-  53 days, 31 month days, 12 months; repeats are dropped) shows only its first occurrence, and so does a rule with
-  `COUNT` that would take more than 20,000 steps to walk from its start to the window. An `RDATE` that repeats an instance is shown once. Bounded so a hostile feed
-  can't tie up the server: 10,000 VEVENTs per feed (more mark the feed partial), 10,000 periods per rule, and one budget of 500,000 steps (rule
-  periods, candidate days, events, exception dates) and 5,000 events per feed, after which it stops and the card says
-  the feed is too big to show in full; a rule stops after 1,000 periods in a row that give no day once 8 years have passed without one (leap days still work), and a period costs
-  what building its candidate days does. A `VTIMEZONE` is read up to 100 parts with 100 `RDATE`s each; its fixed
-  changes are sorted once and its yearly rules worked out only for the window's years and one either side (a time
-  further away, such as an old `EXDATE`, only looks at the fixed changes). The expansion checks the fetch's cancellation as it goes, and the settings page's test
-  stops after 30 seconds. Lines it can't read are skipped.
+  redirects on the same host (http to https allowed), in a service scope of its own. `webcal://` means https; a user
+  name and password in the address go as basic authentication. Each feed's events for the window are shared by every
+  viewer (`IcalFeedCache`) for 5 minutes (a failure for 1), keyed by the address hash, certificate options and window.
+- **What's read** (`IcalReader`, `IcalRule`, `IcalZones`, `IcalCalendar`, RFC 5545):
+  - VEVENT `DTSTART`, `DTEND` or `DURATION` (its days are calendar days, so a `P1D` event keeps its time of day across a
+    clock change), `SUMMARY`, `LOCATION`, `UID` (kept whole; one over 1,000 characters is replaced by its hash),
+    `STATUS:CANCELLED` (left out), `CLASS:PRIVATE`/`CONFIDENTIAL` (shown as "Busy" without a location), `RDATE` (one
+    repeating an instance is shown once), `EXDATE` and `RECURRENCE-ID` (changed or cancelled instances; an exception
+    keeps the id of the instance it replaces, and one without `DTSTART` starts there). Lengths aren't capped: the API
+    reports an event's real end and a long event overlaps the window it reaches into; only the card caps how many days
+    it draws.
+  - `RRULE`: `FREQ` DAILY/WEEKLY/MONTHLY/YEARLY with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY` (ordinals within a month),
+    `BYMONTHDAY` (with WEEKLY too, as a filter on every day of the week), `BYMONTH`, `WKST`. Anything else (`BYSETPOS`,
+    `BYWEEKNO`, `BYYEARDAY`, `BYHOUR`..., HOURLY and finer), a `COUNT` or `INTERVAL` that can't be read, or a `BY` list
+    longer than a rule can need (53 days, 31 month days, 12 months; repeats are dropped) shows only the first instance.
+    A repeat in a time the clocks skip is left out and doesn't count towards `COUNT`.
+  - Times: all-day dates, UTC, `TZID` (a system zone by IANA or Windows name, or the last three or two parts of a
+    Mozilla-style id; else the feed's own `VTIMEZONE`) and floating times (`X-WR-TIMEZONE`, the feed's own zone of that
+    name first, else HomePort's zone). An explicit time the clocks skip is read with the offset from before the change,
+    so it lands as far past the change as it is past its start (30 minutes on Lord Howe Island).
+  - `VTIMEZONE`: up to 100 `STANDARD`/`DAYLIGHT` parts with 100 `RDATE`s each (more mark the feed partial); yearly rules
+    honour `INTERVAL`, `COUNT` (the changes that happen, from the part's start: a 29 February rule with `COUNT=2`
+    changes in 2024 and 2028) and `UNTIL`. A `TZOFFSETTO` beyond ±14 hours leaves that part out and marks the feed
+    partial; a `TZOFFSETFROM` that far (the local mean times old histories start with) is brought within range. Fixed
+    changes are sorted once; yearly rules are worked out for the window's years and one either side, and exactly for an
+    event's instances, their ends and its `RDATE`s whatever their year (a long event can start years before the window).
+    An `EXDATE` or `RECURRENCE-ID` on the event's own clock is matched by wall-clock time, any other one by the exact
+    moment.
+  - Bounds, so a hostile feed can't tie up the server: 10,000 VEVENTs per feed (more mark it partial), 10,000 periods per
+    rule, a rule stops after 1,000 empty periods in a row once 8 years have passed without a day (leap days still
+    work), and a `COUNT` that would take more than 20,000 steps to reach the window shows only its first instance (the
+    feed is partial unless the rule plainly ended before the window). One budget of 500,000 steps per feed covers rule
+    periods (each costs what building its candidate days does), candidate days, events, exception dates, system zone
+    lookups (250 each, once per `TZID`) and the feed's own zones, with 5,000 events at most; after that it stops and the
+    card says the feed is too big to show in full. The expansion checks the fetch's cancellation as it goes, and the
+    settings page's test stops after 30 seconds. Lines it can't read are skipped.
 - **Card.** `js/widgets/calendar.js` draws month (a keyboard grid: arrows, Home/End, Page Up/Down; the chosen day's
   events listed below it; titles in the cells once the card is 600px wide), week and agenda views from the card's
-  JSON (days and times worked out on the server, in HomePort's zone). Phones start in the agenda; each browser
-  remembers the last view chosen (`localStorage` `homeport.calendar.view`). Every event names its source in text
-  beside its colour, and the palette (`CalendarColors`) keeps 3:1 against the card in both themes.
-
+  JSON (days and times worked out on the server, in HomePort's zone; an overnight event shows "from 11p" and
+  "until 1a", a stretch of days ending at midnight no "until" on its last day). Rendering is bounded: the agenda lists
+  an event once, on its first day from today, with its whole span ("Fri 18 Dec – Sun 20 Dec", "11p – Sat 19 Dec 1a"),
+  150 rows at a time with "Show more" (offered only when something is left; it moves focus to the first new row); a
+  day in the month or week view shows what the event is that day, 40 rows and "and N more". Phones start in the agenda; each browser remembers the last view chosen
+  (`localStorage` `homeport.calendar.view`). Every event names its source in text beside its colour, and the palette
+  (`CalendarColors`) keeps 3:1 against the card in both themes.
 ### Database changes and migrations
 
 **Only the coordinator adds migrations.** Feature branches that need a schema change must not add or edit files in
