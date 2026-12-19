@@ -175,8 +175,10 @@ internal static class AdminCommands
 
         var username = command.User!.Trim();
         var email = string.IsNullOrWhiteSpace(command.Email) ? null : command.Email.Trim();
-        if (await InScopeAsync(services, (_, db) => db.Users.AnyAsync(u => u.Username == username || u.Email == username ||
-                                                                         (email != null && (u.Username == email || u.Email == email)))))
+        // The same collision rule as saving it (UserRules.CreateAsync): anyone's user name, principal name or address.
+        if (await InScopeAsync(services, async (_, db) =>
+                await Users.Identity.UserIdentity.TakenByAsync(db, username, 0, CancellationToken.None) is not null ||
+                (email is not null && await Users.Identity.UserIdentity.TakenByAsync(db, email, 0, CancellationToken.None) is not null)))
         {
             return await RefuseAsync(services, command, output, Taken(username, email));
         }
@@ -273,7 +275,7 @@ internal static class AdminCommands
 
     private static string Taken(string username, string? email) =>
         email is null
-            ? $"The user name '{username}' is already used by another account (as a user name or email)."
+            ? $"The user name '{username}' is already used by another account (as a user name, principal name or email)."
             : $"The user name '{username}' or the email '{email}' is already used by another account.";
 
     /// <summary>Why a password typed for the command can't be used, or null. Never repeats the password.</summary>
