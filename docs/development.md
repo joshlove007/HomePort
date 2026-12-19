@@ -144,6 +144,55 @@ into words; pass the `Group` rows the page read (any order):
 Only role words are made plural (`User` → `Users`, `Co-Admin` → `Co-Admins`); a custom name like `Family` or `Staff` is
 used as typed. A level that no longer has a group counts as the next group up ("Users and above" for a deleted 5).
 
+### Identity attributes
+
+An account has four identity attributes: the **display name** (`User.DisplayName`, shown wherever a person is named;
+`User.NameToShow` falls back to `Username`), the **short user name** (`User.Username`: what forward auth, the
+Organizr-compatible routes and cookies, the directory link and SSO into other apps match on), the **principal name**
+(`User.PrincipalName`, unique) and **email addresses** (`User.Email`, the primary one, plus `User.OtherEmails`, one
+per line, lower case). Code lives in `Users/Identity/`; the mapping is edited on *Admin > Sign-in & SSO > User
+attributes* (`Components/Admin/UserAttributesPage.razor`).
+
+- **Where they come from.** The `attributes` property of the `ldap` section and of each `oidc.<provider>` section
+  (`IdentityMapping`) names the LDAP attributes or claims per field; empty uses the source's default (AD:
+  `displayName`, `sAMAccountName`, `userPrincipalName`, `mail`, `otherMailbox`; OIDC: `name`, the preset's login claim
+  or `preferred_username`, `upn` then `preferred_username`, `email`, none). Several names are tried in order;
+  multi-valued attributes all count, and from `proxyAddresses` only `smtp:` entries do. Names that could hold
+  secrets (passwords, LAPS, keys, tokens, hashes) are refused. Entra can also read `otherMails` from Graph's `/me`
+  (only `User.Read`, which its default scopes ask for).
+- **Managed fields.** A field is managed when the account is linked to a source that is on (the directory under its
+  current servers and base DN, a usable OIDC provider) and that source's mapping reads the field; the directory wins
+  over OIDC providers, which go in sign-in button order. The user name, principal name and addresses additionally need
+  a source that vouches for names (the directory, presets with a login claim, generic providers with "trust
+  usernames"; Entra per account, recorded on the link as `ExternalLogin.IdentifiersVouched` at each sign-in, so a
+  guest only ever manages the display name). A source that doesn't vouch never makes them read-only, so a later one
+  that does can manage them. Managed fields are read-only for everyone: `UserRules`
+  (`CheckUsernameAsync`, `CheckEmailAsync`, `CheckEmailChangeAsync` for clearing) and `UserIdentityEdits` refuse
+  changes with a 409 naming the source; sending the stored value back is fine. `UserIdentity.ManagedFieldsAsync`
+  tells a page which fields to show read-only and their source's label ("Active Directory", "Microsoft Entra",
+  "Synology", ...). Unmanaged fields stay editable and sync never touches them.
+  The Users page's dialog (`Users/UserForm.cs`, `UserFormSave`) and the account Profile page (`/account`: display
+  name, principal name and other addresses for the person themselves; user name and email stay an admin's) show
+  managed fields read-only with "From <source>" and save the rest through these rules.
+- **Sync** (`IdentitySync`) runs after every directory sign-in (with the entry the sign-in read), after every OIDC
+  sign-in (with its claims) and in the scheduled directory refresh (`DirectoryAttributeRefresh`, run with the
+  directory photo refresh). It only writes the fields that source manages, only through the link that sign-in used,
+  in its own scope and write transaction; failures never affect the sign-in. A value the source no longer has clears
+  the field; an entry that couldn't be read changes nothing. It never renames an account (`Username`), and never takes
+  a principal name or address another account has as user name, principal name or address: the old value stays and a
+  warning and a `user.attributes-collision` audit entry say so. Changes are audited as `user.attributes`. OIDC
+  providers only fill the principal name and addresses when they vouch for their names (Entra members of the
+  configured tenant, presets with a login claim, generic providers with "trust usernames"), and the standard `email`
+  claim only when the provider vouches for that address.
+- **Sign-in names.** The password sign-in finds the account by user name, else by principal name, primary or other
+  address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
+  same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
+  directory link and the lockout counter (`id:<user id>`) are the same whatever was typed. Account creation, edits
+  and new SSO accounts refuse a user name or address that is another account's user name, principal name or address
+  (`UserIdentity.TakenByAsync`). Both compare identifiers with one rule, `UserIdentity.Key` (trimmed, Unicode NFC,
+  invariant lower case), in code rather than in SQLite, whose NOCASE only folds ASCII. An account single sign-on creates only gets an email the provider vouches for
+  (`OidcIdentity.TrustedEmail`) and no other account has; otherwise it starts without one.
+
 ### Sign-in hooks
 
 Sign-in methods and the things that happen around a sign-in (OIDC buttons, SSO cookies for Jellyfin/Seerr/Plex,
@@ -178,6 +227,44 @@ both. That cookie's token carries the claims of docs/spec/auth-and-sso.md §3 pl
 HomePort session it belongs to (`Auth/CompatToken.cs`). A feature that
 protects other hosts (a gate) lists them with `builder.SignInReturnHosts().Add(...)` so the
 sign-in page may send people back there (`?rd=`); any other host is refused.
+
+### Email, password reset and registration
+
+- **Sending email**: `Mail/Mailer.cs` (scoped) with the saved `MailSettings` (section `mail`, secret `mail.password`
+  or a `file:` reference in `passwordFile`, edited on `/admin/email`, Admins only). `await mailer.SendAsync(new
+  OutgoingMail(to, subject, body), ct)` sends one plain-text email in one SMTP conversation (`Mail/SmtpConnection.cs`,
+  HomePort's own client: STARTTLS, implicit TLS or none, AUTH PLAIN/LOGIN, at most 30 s) and throws `MailException`
+  whose message is safe to show and log (built from the failure kind and reply code, never the server's text). The
+  certificate and host name are always checked; `useCustomCertificate` checks the chain against the Homepage page's
+  uploaded CA instead of the system roots (host name still checked). A password is never sent unencrypted. Never log
+  or audit a message body: reset and confirmation emails carry tokens.
+- **Links in emails** use `mailer.LinkBase(settings)`: the email page's `portalUrl`, else `HomePort__PublicUrl`;
+  never the request's host. `CanSendLinksAsync` says whether email and a link base are both there.
+- **Background work**: `MailOutbox.TryQueue((services, ct) => ...)` runs work (in its own scope) one item at a time.
+  Anything whose answer must not depend on an account existing queues the whole job there, lookup included.
+- **Tokens** (`SelfService/AccountTokens.cs`, table `AccountTokens`): 32 random bytes, only SHA-256 stored, deleted
+  when used inside the caller's write transaction. A reset row carries the account's email and security stamp and
+  only works while both are unchanged; a registration row carries the asked-for name, email and password hash (the
+  account only exists once the link is used).
+- **Password reset** (`SelfService/PasswordRecovery.cs`): `/signin/recover` and the compat `POST /api/v2/users/recover`
+  call `RequestAsync`, which only checks the per-address limit and queues `ProcessAsync`. `RecoveryKind` decides per
+  account (eligible, directory, single sign-on, admin while `recoveryForAdmins` is off, blocked, no usable email),
+  reusing `PasswordChange.OfferAsync`. `/signin/reset?token=` shows the form (a GET changes nothing); `ResetAsync`
+  re-checks the link in one `BEGIN IMMEDIATE` transaction, sets the hash, `UserRules.RevokeSessionsAsync` (signs out
+  everywhere, rotates the stamp), leaves two-factor alone and audits `user.password_reset`.
+- **Registration** (`SelfService/Registration.cs`, section `signin.selfservice`, secret `signin.registrationPassword`):
+  off by default. New accounts get `AuthSource = "register"` (`Registration.AuthSource`), `IdentifiersTrusted =
+  false`, and a group from `Registration.GroupAsync` (never Admin, Co-Admin or Guest; null closes registration). Name
+  checks go through `UserRules.CheckUsernameAsync`/`CheckEmailAsync` plus directory link subjects. Directory sign-in
+  refuses to reach a `register` account unless it is linked to it (`PasswordSignIn.UseExistingAccountAsync`).
+- **Limits**: `SelfService/RequestLimits.cs` (singleton, sliding windows per key, bounded memory): `recover-ip:`,
+  `recover-user:`, `link-ip:`, `register-ip:` and `mail-test:<admin id>`.
+- **Sign-in page links**: `SelfServiceLinks.ForSignInAsync` picks "Forgot password?" (HomePort's reset page while it
+  works, else `loginResetUrl`) and "Create account" (`loginRegisterUrl` when set, else HomePort's form while open).
+- The pages (`Components/Portal/RecoverPassword.razor`, `ResetPassword.razor`, `Register.razor`,
+  `ConfirmRegistration.razor`) are static sign-in pages. Blazor only runs a form handler when that form is on the
+  page, so each renders its form on every POST before the handler decides what to show. Admin docs:
+  [email-and-self-service.md](email-and-self-service.md).
 
 ### UI
 
@@ -317,6 +404,11 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   runs in a write transaction taken before the read, so none is lost). The portal reads it with `var hints = await TabFrameHints.LoadAsync(settings, ct)` once per page and
   `hints.IsBlocked(tab)` per tab, which is false as soon as the tab's `Url` changes; it sets
   `data-frame-hint="blocked"` on that tab's pane.
+- Gated apps add a second, live source: the built-in gate notes hosts whose full HTML answer (`200`) to a
+  signed-in, allowed person's frame load (`Sec-Fetch-Dest: iframe`) leaves out HomePort's origin (`Gate/Proxy/GateFrameHints.cs`, a singleton, in memory for
+  an hour, forgotten on any gate reload or a later passing load). Inject `GateFrameHints` and call
+  `IsBlockedUrl(tab.Url)` (or `IsBlocked(host)`); it's false for hosts that aren't gated right now. Treat either source
+  as "blocked".
 - The icon picker (`Components/Admin/IconPicker.razor`) is one control: a preview tile, one search over app logos and
   icon fonts, Upload and an "Image address" field. Logo names come from `Icons/DashboardIcons/dashboard-icons.txt`
   (homarr-labs/dashboard-icons, names only; `update-dashboard-icons.py` next to it refreshes them); leaving a tab's
@@ -427,6 +519,22 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Scrollbars.** The sidebar, launcher and quick switcher share thin overlay-style scrollbars (`app.css`): 8px with a
   kept gutter (`scrollbar-gutter: stable`, no shift when scrolling starts), a rounded thumb in the text colour at low
   opacity, no track or arrows; `scrollbar-width`/`scrollbar-color` for Firefox only.
+
+### Built-in gate responses
+
+`Gate/Proxy/GateTransforms.cs` is the one place that changes what a gated app sends back. Besides caching, it always
+drops `Set-Cookie` fields for HomePort's credential cookies (`DropCredentialSetCookies`, the same names `KeptCookies`
+never forwards, plus `organizr_token_*`), and, except on `101`, applies the app's "Showing inside HomePort" settings
+(`GateFramingRewrite`: `Apply` for `frame-ancestors`, `FixHttpRedirect` for `Location`, `Allows` for the frame hint).
+The rewrite reads only the response and the route (`GateRoute.Framing`, `PortalOrigin` from `HomePort__PublicUrl`,
+`ExtraFrameOrigins` with `HomePort__FrameAncestors` folded in), never request headers, so caches can't mix variants;
+the http redirect fix also needs an https request. On `304`/`206`/`HEAD` (which browsers may merge over the stored
+page) it only rewrites policies already present and never adds one. `GateFramingRewrite.Origin(Uri)` builds origins
+(punycode, IPv6 brackets, non-default port); a missing HomePort origin turns framing off, never the routes. All of this is header work in the response-header phase, before any
+body transform. Anything it drops or can't read is counted in `GateResponseIssues`
+(per app per hour, shown on Admin > Gate) and logged at most once an hour per app, never with a cookie value. A new
+response change belongs there too, with a test in `tests/HomePort.Tests/Gate/GateFramingTests.cs` (the fake backend
+`GateBackend` sends any header with `h=Name:Value` and any status with `status=`).
 
 ### Header
 

@@ -179,7 +179,7 @@ internal sealed class PortalMenu
         return new PortalMenu
         {
             Caller = caller,
-            DisplayName = user?.Username ?? caller.Username ?? string.Empty,
+            DisplayName = user?.NameToShow ?? caller.Username ?? string.Empty,
             Avatar = AvatarUrl(user?.Image),
             Settings = settings,
             Navigation = navigation,

@@ -13,6 +13,12 @@ internal sealed record OidcIdentity(
     string Issuer, string Subject, string Username, string? Email, string? Picture, IReadOnlyList<string> Groups, string? TrustedUsername = null, string? TrustedEmail = null)
 {
     /// <summary>
+    /// The provider vouches for the names it sends (Entra members of the configured tenant, presets with their own login
+    /// claim, generic providers an admin trusts), so they may fill the account's principal name and addresses.
+    /// </summary>
+    public bool IdentifiersVouched { get; init; }
+
+    /// <summary>
     /// Builds the identity. The link key is <c>(issuer, sub)</c>, except for Entra where it is <c>(tenant issuer, oid)</c>
     /// because Entra's <c>sub</c> differs per application.
     /// </summary>
@@ -44,7 +50,10 @@ internal sealed record OidcIdentity(
 
         var username = trustedUsername ?? preferred ?? NonEmpty(claims, "username") ?? email ?? subject;
         return new OidcIdentity(
-            issuer, subject, username.Trim(), email, NonEmpty(claims, "picture"), GroupValues(claims, groupClaim), trustedUsername?.Trim(), trustedEmail);
+            issuer, subject, username.Trim(), email, NonEmpty(claims, "picture"), GroupValues(claims, groupClaim), trustedUsername?.Trim(), trustedEmail)
+        {
+            IdentifiersVouched = preset.IsEntra ? IsHomeTenantUser(claims, issuer, provider) : preset.LoginClaim is not null || provider.TrustUsernames,
+        };
     }
 
     /// <summary>
