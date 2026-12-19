@@ -19,11 +19,12 @@ internal sealed class IcalBudget(int units, CancellationToken cancellationToken)
     /// <summary>Units spent between looks at the cancellation token.</summary>
     internal const int CheckEvery = 4096;
 
+    private readonly long _total = units;
     private long _left = units;
     private int _sinceCheck;
 
     /// <summary>Units spent so far, including the take that ran out (so tests can measure work instead of time).</summary>
-    public long Used => units - _left;
+    public long Used => _total - _left;
 
     /// <summary>The budget ran out: whatever was being expanded was cut short.</summary>
     public bool Spent { get; private set; }
