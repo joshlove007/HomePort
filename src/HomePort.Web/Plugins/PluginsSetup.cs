@@ -25,6 +25,7 @@ internal static class PluginsSetup
         services.AddSingleton<ChatHub>();
         services.AddScoped<HealthChecksRunner>();
         services.AddScoped<ShuckStopRunner>();
+        services.AddSingleton<SchedulerHeartbeat>();
         services.AddHostedService<PluginScheduler>();
     }
 

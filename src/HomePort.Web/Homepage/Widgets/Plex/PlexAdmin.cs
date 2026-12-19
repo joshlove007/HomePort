@@ -96,7 +96,18 @@ internal static partial class PlexAdmin
         var token = SecretStore.KeepsStored(typedToken)
             ? await services.GetRequiredService<SecretStore>().GetAsync(PlexSettings.TokenSecret, cancellationToken)
             : typedToken.Trim();
-        return await ConnectAsync(services, typed, token, includeMachineId: true, cancellationToken);
+        var (result, error, _) = await ConnectAsync(services, typed, token, includeMachineId: true, cancellationToken);
+        return (result, error);
+    }
+
+    /// <summary>
+    /// <c>POST /api/v2/test/plex</c>: the same test against the saved server and token, which co-admins may run since
+    /// they can't change where the token goes. Null when the URL or the token isn't set up.
+    /// </summary>
+    public static async Task<UpstreamOutcome?> TestSavedAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var saved = await PlexSource.ReadSavedAsync(services, cancellationToken);
+        return (await ConnectAsync(services, saved.Settings, saved.Token, includeMachineId: true, cancellationToken)).Outcome;
     }
 
     /// <summary>The libraries of the saved server, for the exclusion lists; co-admins may use it, it only uses saved settings.</summary>
@@ -109,7 +120,8 @@ internal static partial class PlexAdmin
 
         // The saved server and its token from one snapshot, so a save in between can't send the new token to the old address.
         var saved = await PlexSource.ReadSavedAsync(services, cancellationToken);
-        return await ConnectAsync(services, saved.Settings, saved.Token, includeMachineId: false, cancellationToken);
+        var (result, error, _) = await ConnectAsync(services, saved.Settings, saved.Token, includeMachineId: false, cancellationToken);
+        return (result, error);
     }
 
     /// <summary>A comma list of section ids, cleaned up; null when an entry isn't a section id.</summary>
@@ -119,17 +131,18 @@ internal static partial class PlexAdmin
         return ids.All(id => SectionId().IsMatch(id)) ? string.Join(',', ids.Distinct(StringComparer.Ordinal)) : null;
     }
 
-    private static async Task<(PlexTestResult? Result, string? Error)> ConnectAsync(
+    /// <summary>The server's machine id and libraries, or what went wrong in words and as an outcome (null when the URL or the token is missing).</summary>
+    private static async Task<(PlexTestResult? Result, string? Error, UpstreamOutcome? Outcome)> ConnectAsync(
         IServiceProvider services, PlexSettings settings, string? token, bool includeMachineId, CancellationToken cancellationToken)
     {
         if (IntegrationServer.Create(settings.Url, settings.DisableCertCheck, settings.UseCustomCertificate, TestTimeout) is not { } server)
         {
-            return (null, "Enter the Plex server's URL first.");
+            return (null, "Enter the Plex server's URL first.", null);
         }
 
         if (string.IsNullOrEmpty(token))
         {
-            return (null, "Enter the Plex token first.");
+            return (null, "Enter the Plex token first.", null);
         }
 
         var client = services.GetRequiredService<IntegrationClients>().Create<PlexClient>(PlexSource.ClientName, server);
@@ -137,18 +150,18 @@ internal static partial class PlexAdmin
         {
             var machineId = includeMachineId ? await client.GetMachineIdAsync(token, cancellationToken) : null;
             var sections = await client.GetSectionsAsync(token, cancellationToken);
-            return (new PlexTestResult(machineId, sections), null);
+            return (new PlexTestResult(machineId, sections), null, UpstreamOutcome.Ok);
         }
         catch (HttpRequestException exception) when (exception.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
         {
-            return (null, "Plex refused the token.");
+            return (null, "Plex refused the token.", UpstreamOutcome.Refused);
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // Never the exception's text: it can hold the URL.
-            return (null, exception is HttpRequestException { StatusCode: { } status }
-                ? $"Plex answered {(int)status}."
-                : "Couldn't connect to Plex. Check the URL and the certificate options.");
+            return exception is HttpRequestException { StatusCode: { } status }
+                ? (null, $"Plex answered {(int)status}.", UpstreamOutcome.BadAnswer)
+                : (null, "Couldn't connect to Plex. Check the URL and the certificate options.", Upstream.OutcomeOf(exception));
         }
     }
 
