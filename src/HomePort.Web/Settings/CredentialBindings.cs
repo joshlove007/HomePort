@@ -49,6 +49,9 @@ internal static class CredentialBindings
         new("homepage.sickrage", ["homepage.sickrage.token"], [], ArrAddresses),
         new("homepage.jellystat", ["homepage.jellystat.apiKey"], [], IntegrationAddress),
         new("homepage.jellystat", ["homepage.jellystat.apiKey"], [], IntegrationAddress, "internalUrl"),
+        new("homepage.jackett", ["homepage.jackett.apiKey"], [], IntegrationAddress),
+        new("homepage.prowlarr", ["homepage.prowlarr.apiKey"], [], IntegrationAddress),
+        new("homepage.octoprint", ["homepage.octoprint.apiKey"], [], IntegrationAddress),
         new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"], SsoAddress),
         new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress),
     ];

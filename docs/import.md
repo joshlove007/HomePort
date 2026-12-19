@@ -680,6 +680,32 @@ HomePort-only properties (no Organizr key, edited on the admin page): `showTopBl
 HomePort-only properties (no Organizr key, edited on the admin page): `disableCertCheck` (`false`),
 `useCustomCertificate` (`false`).
 
+#### `homepage.jackett`, `homepage.prowlarr`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `jackettURL`, `prowlarrURL` | empty |
+| `disableCertCheck` | bool | `jackettDisableCertCheck`, `prowlarrDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `jackettUseCustomCertificate`, `prowlarrUseCustomCertificate` | `false` |
+| `blackholeDownload` | bool | `homepageJackettBackholeDownload`, `homepageProwlarrBackholeDownload` | `false` |
+
+For Prowlarr the lower-case keys are the ones Organizr reads; its defaults file also has `ProwlarrURL`, `ProwlarrToken`,
+`ProwlarrDisableCertCheck` and `ProwlarrUseCustomCertificate`, which stay in the unmapped bag (the token as the secret
+`unmapped.ProwlarrToken`). `blackholeDownload` lets Admins and Co-Admins send a search result on: Jackett saves it in
+its blackhole folder, Prowlarr hands it to its download client. `refreshMs` (how often the card reloads; unset uses the
+widget's default) is HomePort's own and has no Organizr key.
+
+#### `homepage.octoprint`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `octoprintURL` | empty |
+| `header` | string | `octoprintHeader` | `Octoprint` |
+| `headerToggle` | bool | `octoprintHeaderToggle` | `true` |
+| `disableCertCheck` | bool | `octoprintDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `octoprintUseCustomCertificate` | `false` |
+| `refreshMs` | int | `homepageOctoprintRefresh` | `10000` |
+
 #### `bookmarks`
 
 | Property | Type | From | Organizr default |
@@ -773,6 +799,9 @@ importer never creates it.
 | `trakt` | `homepageTraktEnabled` | `homepageTraktAuth` | none (as Sonarr's) |
 | `embylivetvtracker` | `homepageEmbyLiveTVTrackerEnabled` | `homepageEmbyLiveTVTrackerAuth` | `homepageOrderEmbyLiveTVTracker` (46) |
 | `jellystat` | `homepageJellyStatEnabled` | `homepageJellyStatAuth` | `homepageOrderJellyStat` (48) |
+| `octoprint` | `homepageOctoprintEnabled` | `homepageOctoprintAuth` | `homepageOrderOctoprint` (28) |
+| `jackett` | `homepageJackettEnabled` | `homepageJackettAuth` | `homepageOrderJackett` (31) |
+| `prowlarr` | `homepageProwlarrEnabled` | `homepageProwlarrAuth` | `homepageOrderProwlarr` (43) |
 
 ## Secrets
 
@@ -810,6 +839,9 @@ secrets are skipped).
 | `homepage.couchpotato.token`, `homepage.sickrage.token` | `couchpotatoToken`, `sickrageToken` (one key per URL, comma separated) |
 | `homepage.trakt.clientSecret`, `homepage.trakt.accessToken`, `homepage.trakt.refreshToken` | `traktClientSecret`, `traktAccessToken`, `traktRefreshToken` |
 | `homepage.jellystat.apiKey` | `jellyStatApikey` |
+| `homepage.jackett.apiKey` | `jackettToken` |
+| `homepage.prowlarr.apiKey` | `prowlarrToken` |
+| `homepage.octoprint.apiKey` | `octoprintToken` |
 | `compat.organizrHash` | `organizrHash` (signs and verifies Organizr-compatible session tokens) |
 | `compat.apiKey` | `organizrAPI` (the global API key scripts and the gate may send) |
 | `users.<id>.totpSecret`, `users.<id>.plexToken` | `users.auth_service`, `users.plex_token` |
@@ -857,11 +889,11 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).
   Like the settings pages, a stored credential only follows its app's URL while the URL stays the same and the
   certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `tautulliURL`, `piholeURL`,
-  `adguardURL`, `ombiURL`, `embyURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL` or `healthChecksURL` (any URL in
-  its list) (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA) needs
+  `adguardURL`, `ombiURL`, `embyURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL`, `jackettURL`, `prowlarrURL`,
+  `octoprintURL` or `healthChecksURL` (any URL in its list) (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA) needs
   `qBittorrentPassword`, `unifiPassword`, `plexToken`, `tautulliApikey`, `piholeToken`, `adGuardPassword`,
-  `ombiToken`, `embyToken`, `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken` and
-  `healthChecksToken` (whichever are stored) sent again or cleared in the same request,
+  `ombiToken`, `embyToken`, `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken`,
+  `jackettToken`, `prowlarrToken`, `octoprintToken` and `healthChecksToken` (whichever are stored) sent again or cleared in the same request,
   else it's refused with 422, for Admins and the API key too. The download clients follow the same rule: `sabnzbdURL`
   with `sabnzbdToken`, `nzbgetURL` with `nzbgetPassword`, `transmissionURL` with `transmissionPassword` and
   `delugeURL` with `delugePassword`. A URL counts as unchanged only when the app's client
