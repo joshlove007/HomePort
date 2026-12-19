@@ -12,12 +12,14 @@
     .hp-widget-weather .hp-wx-unit { font-size: 1.1rem; font-weight: 500; color: var(--hp-muted); vertical-align: top; }
     .hp-widget-weather .hp-wx-condition { margin: 0; font-weight: 600; }
     .hp-widget-weather .hp-wx-sub { margin: 0; color: var(--hp-muted); font-size: .85rem; }
-    .hp-widget-weather .hp-wx-days { list-style: none; margin: .75rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(4.25rem, 1fr)); gap: .4rem; }
+    .hp-widget-weather .hp-wx-days { list-style: none; margin: .75rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .3rem; }
     .hp-widget-weather .hp-wx-day { display: grid; gap: .1rem; justify-items: center; text-align: center; padding: .4rem .25rem;
-        border: 1px solid var(--hp-border); border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); font-size: .8rem; }
+        border: 1px solid var(--hp-border); border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); font-size: .75rem; min-width: 0; }
     .hp-widget-weather .hp-wx-day-name { font-weight: 600; }
     .hp-widget-weather .hp-wx-day-condition { color: var(--hp-muted); line-height: 1.2; min-height: 2.4em; }
-    .hp-widget-weather .hp-wx-day-temps { font-variant-numeric: tabular-nums; }
+    .hp-widget-weather .hp-wx-day-rain { color: var(--hp-muted); min-height: 1.2em; }
+    .hp-widget-weather .hp-wx-day-temps { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .hp-widget-weather .hp-wx-day-low { color: var(--hp-muted); }
     .hp-widget-weather .hp-wx-section { margin-top: .9rem; padding-top: .75rem; border-top: 1px solid var(--hp-border); }
     .hp-widget-weather .hp-wx-section h3 { margin: 0 0 .35rem; font-size: .8rem; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--hp-muted); }
     .hp-widget-weather .hp-wx-aqi { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
@@ -48,8 +50,8 @@
             <li class="hp-wx-day" data-hp-attr="title:label">
                 <span class="hp-wx-day-name" data-hp-text="day"></span>
                 <span class="hp-wx-day-condition" data-hp-text="condition"></span>
-                <span class="hp-wx-day-temps" data-hp-text="temps"></span>
-                <span class="hp-muted" data-hp-text="rain" data-hp-show="rain"></span>
+                <span class="hp-wx-day-temps"><strong data-hp-text="high"></strong> <span class="hp-wx-day-low" data-hp-text="low"></span></span>
+                <span class="hp-wx-day-rain" data-hp-text="rain"></span>
             </li>
         </template>
     </ul>

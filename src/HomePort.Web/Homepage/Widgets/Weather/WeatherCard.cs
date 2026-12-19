@@ -118,9 +118,10 @@ internal static class WeatherCard
             days = forecast.Days.Select(day => new
             {
                 day = day.Date == today ? "Today" : day.Date.ToString("ddd", CultureInfo.InvariantCulture),
-                condition = Condition(day.WeatherCode),
-                temps = $"{Degrees(day.High) ?? "–"}° / {Degrees(day.Low) ?? "–"}°",
-                rain = day.RainChance is > 0 and var chance ? string.Create(CultureInfo.InvariantCulture, $"{chance}%") : null,
+                condition = ShortCondition(day.WeatherCode),
+                high = $"{Degrees(day.High) ?? "–"}°",
+                low = $"{Degrees(day.Low) ?? "–"}°",
+                rain = day.RainChance is > 0 and var chance ? string.Create(CultureInfo.InvariantCulture, $"{chance}%") : string.Empty,
                 label = $"{(day.Date == today ? "Today" : day.Date.ToString("dddd", CultureInfo.InvariantCulture))}: {Condition(day.WeatherCode)}, " +
                         $"high {Degrees(day.High)}{unit}, low {Degrees(day.Low)}{unit}" + (day.RainChance is > 0 ? string.Create(CultureInfo.InvariantCulture, $", {day.RainChance}% chance of rain") : string.Empty),
             }).ToList(),
@@ -224,6 +225,18 @@ internal static class WeatherCard
         95 => "Thunderstorm",
         96 or 99 => "Thunderstorm with hail",
         _ => "Unknown",
+    };
+
+    /// <summary>A forecast tile's few words; the tile's title has <see cref="Condition"/> in full.</summary>
+    internal static string ShortCondition(int? code) => code switch
+    {
+        3 => "Cloudy",
+        56 or 57 => "Icy drizzle",
+        66 or 67 => "Icy rain",
+        80 or 81 or 82 => "Showers",
+        95 => "Storms",
+        96 or 99 => "Hail",
+        _ => Condition(code),
     };
 
     private static string? Degrees(double? value) => value is { } number ? Math.Round(number).ToString("0", CultureInfo.InvariantCulture) : null;

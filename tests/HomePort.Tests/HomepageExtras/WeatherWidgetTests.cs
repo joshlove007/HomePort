@@ -97,7 +97,8 @@ public sealed class WeatherWidgetTests : IDisposable
         Assert.Equal("Humidity 86% · Wind 5 mph", weather.GetProperty("details").GetString());
         var days = weather.GetProperty("days").EnumerateArray().ToList();
         Assert.Equal(["Today", "Sun", "Mon"], days.Select(d => d.GetProperty("day").GetString()));
-        Assert.Equal(("Light rain", "45° / 38°", "48%"), (days[0].GetProperty("condition").GetString(), days[0].GetProperty("temps").GetString(), days[0].GetProperty("rain").GetString()));
+        Assert.Equal(("Light rain", "45°", "38°", "48%"), (days[0].GetProperty("condition").GetString(), days[0].GetProperty("high").GetString(),
+            days[0].GetProperty("low").GetString(), days[0].GetProperty("rain").GetString()));
         var air = data.GetProperty("air");
         Assert.Equal(("73", "US AQI", "Moderate", true), (air.GetProperty("index").GetString(), air.GetProperty("scale").GetString(),
             air.GetProperty("category").GetString(), air.GetProperty("moderate").GetBoolean()));

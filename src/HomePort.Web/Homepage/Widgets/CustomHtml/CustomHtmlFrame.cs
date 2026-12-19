@@ -134,6 +134,6 @@ internal static class CustomHtmlFrame
         headers["Referrer-Policy"] = "no-referrer";
     }
 
-    private static string Version(CustomHtmlSettings settings) =>
+    internal static string Version(CustomHtmlSettings settings) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{settings.AllowScripts}|{settings.Html}")))[..12];
 }

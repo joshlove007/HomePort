@@ -93,7 +93,7 @@ else
         _saved.Take(_form);
         _stored = FormSnapshot.Copy(_form);
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
-        _previewUrl = $"homepage/customhtml/{CustomHtmlSettings.TypeFor(block)}/preview?t={Time.GetUtcNow().ToUnixTimeMilliseconds()}";
+        _previewUrl = $"homepage/customhtml/{CustomHtmlSettings.TypeFor(block)}/preview?v={CustomHtmlFrame.Version(_form)}";
     }
 
     private async Task ChooseBlockAsync(int block)
