@@ -9,6 +9,25 @@
 {
     <link rel="stylesheet" href="@Assets["css/speedtest.css"]" />
 }
+@if (_access == SpeedtestAccessResult.Disabled)
+{
+    @* Off: the shared empty state, with the way to turn it on for those who can. Everyone else doesn't get the tab while
+       it's off (PortalMenu), so this is only a fallback for them. *@
+    <section class="hp-internal-page hp-speedtest hp-speedtest-off" aria-labelledby="@TitleId">
+        <h2 id="@TitleId" class="hp-visually-hidden">Speed test</h2>
+        @if (CurrentUser.From(HttpContext).Meets(GroupLevels.CoAdmin))
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.Speed" Text="The speed test is turned off. Turn it on to let people measure their connection to HomePort.">
+                <Action><a class="hp-button" href="@AdminPath">Speed test settings</a></Action>
+            </EmptyState>
+        }
+        else
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.Speed" Text="The speed test isn't available right now." />
+        }
+    </section>
+    return;
+}
 <section class="hp-card hp-internal-page hp-speedtest" aria-labelledby="@TitleId">
     <h2 id="@TitleId">Speed test</h2>
     @switch (_access)
@@ -59,16 +78,6 @@
             {
                 @* Deferred so it runs after every card on the page exists. *@
                 <script src="@Assets["js/speedtest.js"]" defer></script>
-            }
-            break;
-        case SpeedtestAccessResult.Disabled:
-            @if (CurrentUser.From(HttpContext).Meets(GroupLevels.CoAdmin))
-            {
-                <p class="hp-muted hp-st-off">The speed test is turned off. <a href="@AdminPath">Turn it on in the speed test settings</a>.</p>
-            }
-            else
-            {
-                <p class="hp-muted">The speed test isn't available right now.</p>
             }
             break;
         case SpeedtestAccessResult.SignInRequired:

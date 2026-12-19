@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Plugins.Speedtest;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Tabs;
@@ -170,6 +171,13 @@ internal sealed class PortalMenu
             .Select(tab => ToMenuTab(tab, variables))
             .OfType<MenuTab>()
             .ToList();
+
+        // While the speed test is off its tab only shows to those who can turn it on (its empty state links them there).
+        if (visible.Any(tab => tab.Kind == TabKind.Speedtest) && !caller.Meets(GroupLevels.CoAdmin) &&
+            !(await settingsStore.GetAsync<SpeedtestSettings>(SpeedtestSettings.Section, cancellationToken)).Enabled)
+        {
+            visible.RemoveAll(tab => tab.Kind == TabKind.Speedtest);
+        }
 
         // Category 0 is "Unsorted"; tabs pointing at a deleted category are shown as unsorted too.
         var sorted = categories.Where(c => c.CategoryId != 0).OrderBy(c => c.Order).ThenBy(c => c.Id).ToList();

@@ -86,7 +86,13 @@ public sealed class HomepageChromeTests
         using var user = await factory.SignedInClientAsync(await factory.AddUserAsync("chrome-user", GroupLevels.User));
 
         var adminCard = Card(await coAdmin.GetStringAsync(Home, Cancel), "data-hp-widget=\"test-broken\"");
-        var userCard = Card(await user.GetStringAsync(Home, Cancel), "data-hp-widget=\"test-broken\"");
+        var userPage = await user.GetStringAsync(Home, Cancel);
+        var userCard = Card(userPage, "data-hp-widget=\"test-broken\"");
+
+        // Cards that stop answering leave the grid for one strip under it, empty and hidden until homepage.js fills it.
+        Assert.Matches("</article>\\s*</div>\\s*<section class=\"hp-down-strip\" data-hp-down hidden>\\s*<h2 class=\"hp-down-title\">", userPage);
+        Assert.Contains("<span>Not answering (<span data-hp-down-count>0</span>)</span>", userPage, StringComparison.Ordinal);
+        Assert.Contains("<ul class=\"hp-down-list\" data-hp-down-list></ul>", userPage, StringComparison.Ordinal);
 
         foreach (var card in new[] { adminCard, userCard })
         {

@@ -29,6 +29,8 @@ public sealed partial class SigninLookTests
         Assert.Contains("homeport-logo", page, StringComparison.Ordinal);
         Assert.Contains("<span class=\"hp-signin-brand-name\">HomePort</span>", page, StringComparison.Ordinal);
         Assert.Contains("data-hp-theme=\"system\" aria-pressed=\"true\"", page, StringComparison.Ordinal);
+        // One box: the theme choice is a text row under the card, never a second control floating over the page.
+        Assert.Matches("</section>\\s*<div class=\"hp-signin-theme\" role=\"group\" aria-label=\"Theme\"><button type=\"button\" data-hp-theme=\"light\"[^>]*>Light</button>.*?>Dark</button>.*?>Auto</button></div>\\s*</main>", page);
         Assert.DoesNotContain("hp-header", page, StringComparison.Ordinal);
         Assert.DoesNotContain("hp-sidebar", page, StringComparison.Ordinal);
         Assert.DoesNotContain("class=\"hp-portal\"", page, StringComparison.Ordinal);
