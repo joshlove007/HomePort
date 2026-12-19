@@ -38,6 +38,17 @@ internal sealed class JellyfinSsoSettings
     /// <summary>Optional <c>file:/run/secrets/...</c> to read the API key from instead of storing it.</summary>
     public string ApiKeyFile { get; set; } = string.Empty;
 
+    /// <summary>The most <see cref="CookieMinutes"/> can be: 30 days.</summary>
+    public const int MaxCookieMinutes = 43_200;
+
+    /// <summary>
+    /// HomePort's own: how long the script-readable <c>jellyfin_credentials</c> cookie on the parent domain may live, in
+    /// minutes; 0 means as long as the HomePort session. Every sibling app's scripts can read that cookie, so a short
+    /// lifetime shortens the time a Jellyfin token sits there. The plugin drops the session it handed over once the cookie
+    /// is gone, so it's also how long people stay signed in to Jellyfin that way. The gate's host-only hand-off ignores it.
+    /// </summary>
+    public int CookieMinutes { get; set; }
+
     /// <summary>Properties other code (or a newer version) wrote, kept when this section is saved again.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? Other { get; set; }

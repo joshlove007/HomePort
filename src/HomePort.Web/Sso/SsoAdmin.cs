@@ -53,6 +53,9 @@ internal static class SsoAdmin
         var problem = SsoUrls.Problem("The Jellyfin API URL", submitted.Url)
             ?? SsoUrls.Problem("The public Jellyfin URL", submitted.PublicUrl)
             ?? FileProblem(submitted.ApiKeyFile)
+            ?? (submitted.CookieMinutes is < 0 or > JellyfinSsoSettings.MaxCookieMinutes
+                ? $"The cookie lifetime must be 0 (as long as the HomePort session) to {JellyfinSsoSettings.MaxCookieMinutes} minutes."
+                : null)
             ?? (Uri.TryCreate(submitted.PluginRepository, UriKind.Absolute, out var repository) && repository.Scheme == Uri.UriSchemeHttps
                 ? null
                 : "The plugin repository must be an https:// address: Jellyfin installs code from it.");

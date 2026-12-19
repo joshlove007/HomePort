@@ -160,7 +160,9 @@ sign-out or revocation) deletes it too. Saving the Jellyfin settings, on the adm
 `jellyfin_credentials` to its app and deletes a host-only copy the browser sends (one an earlier hand-off left before
 Jellyfin's address moved, possibly another person's); a parent-domain copy, for a Jellyfin the gate doesn't serve,
 stays. Scripts on Jellyfin's own host can still read the token, as they can read
-the one Jellyfin keeps in its own storage. A Jellyfin the gate doesn't serve gets the parent-domain cookie as before.
+the one Jellyfin keeps in its own storage. A Jellyfin the gate doesn't serve gets the parent-domain cookie as before
+(for at most the *Shared cookie lifetime* set on its card, see
+[forward-auth.md](forward-auth.md#jellyfins-cookie-without-the-built-in-gate)).
 
 On the way back, HomePort drops every `Set-Cookie` the app sends for one of HomePort's own credentials: the session
 cookie and its `C1`, `C2`, ... chunks, the gate's handshake and host cookies, Jellyfin's hand-off, the antiforgery cookie and

@@ -206,6 +206,46 @@ to its config:
   per-path rules from a small import file. These endpoints decide by group only; LAN-only and path rules exist only in
   the built-in gate.
 
+### Jellyfin's cookie without the built-in gate
+
+With an nginx gate (or no gate) in front of Jellyfin, HomePort hands Jellyfin's session over the way Organizr did:
+`jellyfin_credentials` on the shared cookie domain, readable by scripts because the Organizr SSO plugin reads it with
+`document.cookie` ([sso.md](sso.md#jellyfins-cookie)). Every host under that domain gets it, so the scripts of every
+app there, and any XSS in any of them, can read a working Jellyfin access token. The gate doesn't help: it only
+decides who reaches an app, while the cookie sits in the browser for every sibling host. HomePort can't make it
+host-only from its side either, since a browser only takes a host-only cookie from the host itself, and HomePort
+answers as the portal; only a response from Jellyfin's own host can set one, which is what the built-in gate does.
+
+In order of how much they help:
+
+1. **Put Jellyfin behind the built-in gate** ([gate.md](gate.md#headers-and-cookies)), even if every other app stays
+   on nginx: one host on HomePort's gate is enough. Then the token never reaches the parent domain; only Jellyfin's
+   host gets a host-only copy. Pick the mode that matches its nginx rule (`lan` for `satisfy any`).
+2. **Narrow the cookie domain.** `HomePort__CookieDomain` decides where every shared cookie goes. Only the portal, the
+   apps forward auth protects and Jellyfin and Seerr need it; hosts outside it (a wiki, a test app, anything you
+   trust less) never see the token. Moving apps under their own parent (`homepage.apps.example.com`,
+   `jellyfin.apps.example.com`, cookie domain `.apps.example.com`) is the way to do that, at the cost of new host
+   names, certificates and redirect URIs.
+3. **Shorten its life.** *Shared cookie lifetime* on *Admin > App sign-on* (`/admin/sso/apps`, Jellyfin; `cookieMinutes` in
+   `sso.jellyfin`, 0 to 43,200 minutes; 0 keeps it as long as the HomePort session). The cookie then expires after
+   that many minutes; the plugin drops the Jellyfin session it handed over when the cookie is gone, so people are
+   signed out of Jellyfin then and signed back in at their next HomePort sign-in. It shortens the time a token sits
+   where other apps' scripts can read it, not the token's own life: a token read meanwhile keeps working until
+   Jellyfin ends that session (sign the device `HomePort_...` out on Jellyfin's *Dashboard > Devices*). The gate's
+   host-only hand-off ignores this setting.
+
+Seerr's `connect.sid` is HttpOnly, so scripts can't read it; any app server under the domain still receives it (see
+[which cookies an app sees](gate.md#headers-and-cookies)).
+
+### Trying it next to Organizr
+
+While Organizr still runs on the same parent domain, keep `HomePort__CookieDomain` empty. After the import HomePort
+writes `organizr_token_<uuid>` under Organizr's own name, and `jellyfin_credentials` and `connect.sid` under the names
+Organizr uses: on the shared domain each sign-in to HomePort would replace Organizr's (signing people out of Organizr,
+or into Jellyfin and Seerr as whoever last signed in to HomePort in that browser), and a HomePort sign-out would delete
+them. What you can check before the switch, and how, is in
+[cutover.md](cutover.md#forward-auth-the-gate-and-app-sign-on-before-the-switch).
+
 ## Speed and caching
 
 A proxy asks about every request a browser makes, images and scripts included, so the checks skip HomePort's usual

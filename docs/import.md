@@ -352,6 +352,9 @@ the unmapped bag: HomePort writes its own plain-text emails. The keys mapped her
 | `useCustomCertificate` | bool | `jellyfinUseCustomCertificate` | `false` |
 | `pluginRepository` | string | `jellyfinPluginRepository` | (left out when missing) |
 
+HomePort's own: `cookieMinutes` (0, the shared `jellyfin_credentials` cookie lives as long as the HomePort session;
+see [forward-auth.md](forward-auth.md#jellyfins-cookie-without-the-built-in-gate)).
+
 #### `sso.seerr`
 
 | Property | Type | From | Organizr default |

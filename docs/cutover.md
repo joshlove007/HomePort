@@ -264,6 +264,38 @@ A `404` means the build has no forward auth: don't switch while a gate depends o
 
 **Admin pages respond** (buttons work, no "reconnecting"): proves the WebSocket header.
 
+### Forward auth, the gate and app sign-on before the switch
+
+`HOMEPORT_COOKIE_DOMAIN` stays empty for as long as Organizr runs on the same parent domain: HomePort writes cookies
+under the names Organizr uses, so on the shared domain it would sign people out of Organizr, or into Jellyfin and
+Seerr as the wrong person ([why](forward-auth.md#trying-it-next-to-organizr)). Without it HomePort's cookies stay on
+the test host, which decides what you can try now:
+
+- **Forward auth.** The gate's hosts can't see HomePort's session yet, so ask HomePort directly in the browser signed
+  in on the test host: `https://homeport-test.example.com/auth/check?group=0` answers `200` for an Admin and `403` for
+  anyone else signed in, `/api/v2/auth/4` `200` for a User (and `401` signed out, in a private window). The gate's
+  config change itself waits for the switch (step 9).
+- **The built-in gate, on a test name per app.** Give one app a second name for the test (`sonarr-test.example.com`:
+  DNS, a certificate that covers it and a reverse proxy rule to `localhost:8090`), turn the gate on at `/admin/gate`
+  and add the app for that name with **Host-only cookie** on: without the shared domain that's how the app's host gets
+  a session (a short handshake through the test portal). Use the mode, group and path rules you plan, then check it
+  as in [step 11](#11-later-homeports-own-gate-instead-of-nginx), at home and from outside, signed out, as Admin and as
+  a low group. Organizr's gate keeps serving the real name meanwhile. Afterwards delete the test app and rule, or
+  rename the app to the real host when its turn comes.
+- **Jellyfin and Seerr sign-on.** HomePort only signs people in to them when it can write the shared cookies, so with
+  the cookie domain empty nothing happens at sign-in. Check what doesn't need it: *Test saved settings* on each card
+  at `/admin/sso/apps`, the plugin (`/api/v2/sso/jellyfin/plugin`), that Quick Connect is on in Jellyfin for single
+  sign-on users, and that people's Jellyfin accounts have their HomePort user names (password sign-ins send both to
+  Jellyfin). The cookies themselves are checked after the switch (step 10).
+- **A full rehearsal, optional,** needs a domain that isn't under Organizr's: a second domain you own
+  (`example.net`), never a subdomain such as `test.example.com`, whose hosts would still get Organizr's `.example.com`
+  cookies (two `organizr_token_<uuid>` and two `jellyfin_credentials` with the same names). Run the test portal as
+  `https://homeport.example.net` with `HOMEPORT_COOKIE_DOMAIN=.example.net`, add reverse proxy names for Jellyfin and
+  Seerr there (`jellyfin.example.net`, `seerr.example.net`), set Jellyfin's public URL on `/admin/sso/apps` to the
+  test name and register the test host's redirect URIs at the identity providers. Browsers keep the two domains'
+  cookies apart, and Jellyfin keeps its session per address, so nothing reaches Organizr or the real Jellyfin
+  session. Before the switch, put the public URL, cookie domain and Jellyfin's public URL back to the real names.
+
 ## 8. Final re-import
 
 Right before the switch, if anything changed in Organizr since the first import: copy the files again (stop Organizr
@@ -308,7 +340,10 @@ kept the install's `uuid`), so the gate's config needs no other change. Its LAN 
   `homeport_session` are on `.example.com`.
 - **Jellyfin plugin**: sign out of HomePort and in again (the hand-off happens at sign-in), then open the Jellyfin host:
   you're signed in as yourself. `jellyfin_credentials` is on `.example.com`. Sign out of HomePort, reload Jellyfin:
-  signed out. Entra sign-ins reach Jellyfin through Quick Connect, so Quick Connect must be on in Jellyfin.
+  signed out. Entra sign-ins reach Jellyfin through Quick Connect, so Quick Connect must be on in Jellyfin. That
+  cookie is readable by the scripts of every app under `.example.com`, as it was with Organizr; put Jellyfin behind
+  the built-in gate (step 11) as soon as you can, or see the
+  [other mitigations](forward-auth.md#jellyfins-cookie-without-the-built-in-gate).
 - **Seerr**: opens signed in (`connect.sid` on `.example.com`).
 - **Plex**: people link their Plex account once on `/account/security`; see [sso.md](sso.md#plex) for what that can and
   can't do.

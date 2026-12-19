@@ -311,6 +311,26 @@ public sealed class SsoSignInTests : IClassFixture<SsoFixture>
     }
 
     [Fact]
+    public async Task A_shared_cookie_lifetime_cuts_only_the_script_readable_jellyfin_cookie_short()
+    {
+        await _app.ResetAsync();
+        await EnableBothAsync();
+        await _app.SaveAsync(new JellyfinSsoSettings { Enabled = true, Url = SsoFixture.JellyfinUrl, PublicUrl = SsoFixture.JellyfinPublicUrl, CookieMinutes = 30 });
+        AcceptAnyJellyfinPassword("u-shortcookie");
+        await _app.AddUserAsync("shortcookie", "alice-password");
+        using var browser = _app.Browser();
+
+        using var response = await PasswordSignInAsync(browser, "shortcookie", "alice-password");
+
+        var setCookies = SigninFixture.SetCookies(response).ToList();
+        var credentials = CookiesNamed(setCookies, JellyfinSso.CredentialsCookie);
+        Assert.Equal(2, credentials.Count);
+        Assert.All(credentials, c => Assert.InRange(ExpiresOf(c) - DateTimeOffset.UtcNow, TimeSpan.FromMinutes(25), TimeSpan.FromMinutes(30)));
+        // Seerr's HttpOnly cookie keeps the session's lifetime.
+        Assert.All(CookiesNamed(setCookies, SeerrSso.SessionCookie), c => Assert.InRange(ExpiresOf(c) - DateTimeOffset.UtcNow, TimeSpan.FromHours(23), TimeSpan.FromDays(1)));
+    }
+
+    [Fact]
     public async Task A_remembered_sign_in_keeps_the_cookies_as_long_as_its_session()
     {
         await _app.ResetAsync();

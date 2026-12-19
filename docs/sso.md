@@ -108,7 +108,10 @@ plugin needs a script-readable value; the cookie can't be HttpOnly). Like every 
   off, another address), or the address names a port the gate doesn't serve, that sign-in hands nothing over.
 - **Jellyfin elsewhere**: `jellyfin_credentials` is written on the cookie domain and HomePort's host, as Organizr
   does. **The risk you accept:** any page on any sibling subdomain, and so any XSS in any app under that domain, can
-  read the Jellyfin token. Put Jellyfin behind the gate if the other apps aren't all trusted.
+  read the Jellyfin token. Put Jellyfin behind the gate if the other apps aren't all trusted; the other mitigations
+  (a narrower cookie domain, and *Shared cookie lifetime* on the Jellyfin card, `cookieMinutes` in `sso.jellyfin`,
+  which ends the cookie, and with it the plugin's Jellyfin session, after that many minutes) are in
+  [forward-auth.md](forward-auth.md#jellyfins-cookie-without-the-built-in-gate).
 
 ## Seerr with a linked Plex account
 
