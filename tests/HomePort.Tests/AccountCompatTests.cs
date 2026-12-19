@@ -47,7 +47,10 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
     {
         public TimeSpan Offset { get; set; }
 
-        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Offset;
+        /// <summary>When set, the time stands still here.</summary>
+        public DateTimeOffset? FrozenAt { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => FrozenAt ?? base.GetUtcNow() + Offset;
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -108,12 +111,22 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         var user = await AddUserAsync(CompatCalls.Unique("tfa-step"));
         using var client = await Factory.SignedInClientAsync(user);
         var secret = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google")).Data.GetProperty("secret").GetString()!;
-        var step = Totp.StepAt(DateTimeOffset.UtcNow);
 
-        // The current code, then the previous one (still inside the window), then save.
-        (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa", new { secret, code = Totp.Code(secret, step) })).AssertSuccess("2FA code verified");
-        (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa", new { secret, code = Totp.Code(secret, step - 1) })).AssertSuccess("2FA code verified");
-        (await SendAsync(client, HttpMethod.Put, "/api/v2/2fa", new { secret })).AssertSuccess("2FA enabled");
+        // The server's clock stands still mid-step, so "the previous step" stays inside the window whatever the real time does.
+        var frozen = DateTimeOffset.FromUnixTimeSeconds((Totp.StepAt(DateTimeOffset.UtcNow) * Totp.StepSeconds) + 10);
+        var step = Totp.StepAt(frozen);
+        fixture.Clock.FrozenAt = frozen;
+        try
+        {
+            // The current code, then the previous one (still inside the window), then save.
+            (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa", new { secret, code = Totp.Code(secret, step) })).AssertSuccess("2FA code verified");
+            (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa", new { secret, code = Totp.Code(secret, step - 1) })).AssertSuccess("2FA code verified");
+            (await SendAsync(client, HttpMethod.Put, "/api/v2/2fa", new { secret })).AssertSuccess("2FA enabled");
+        }
+        finally
+        {
+            fixture.Clock.FrozenAt = null;
+        }
 
         Assert.Equal(step, await Factory.QueryAsync(db => db.Users.Where(u => u.Id == user.Id).Select(u => u.TotpLastStep).SingleAsync(Ct)));
     }
@@ -280,13 +293,22 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         var user = await AddUserAsync(CompatCalls.Unique("locker"), GroupLevels.CoAdmin);
         using var client = Factory.AnonymousClient();
         var ip = SigninFixture.NewIp();
+        (string Name, string Value) compatCookie;
         using (var login = await SigninFixture.CompatLoginAsync(client, ip, ("username", user.Username), ("password", Password)))
         {
             Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+            compatCookie = SigninFixture.FindCookie(login, CompatKeys.CookiePrefix)!.Value;
         }
 
         (await SendAsync(client, HttpMethod.Get, "/api/v2/users")).AssertSuccess(null);
+
+        // Forward auth keeps allowed sessions for a few seconds: warm that for both cookies (the browser's, and a proxy
+        // forwarding only the compat cookie), so the checks after the lock prove the lock drops what was kept.
+        Assert.Equal(HttpStatusCode.OK, await GateAsync(client, null));
+        Assert.Equal(HttpStatusCode.OK, await GateAsync(null, compatCookie));
         (await SendAsync(client, HttpMethod.Post, "/api/v2/users/lock", ip: ip)).AssertSuccess("User locked");
+        Assert.Equal(HttpStatusCode.Unauthorized, await GateAsync(client, null));
+        Assert.Equal(HttpStatusCode.Unauthorized, await GateAsync(null, compatCookie));
         Assert.True(await Factory.QueryAsync(db => db.Sessions.AnyAsync(s => s.UserId == user.Id && s.ScreenLocked, Ct)));
 
         // The API, forward auth and the portal all treat the browser as signed out, but its session cookie stays.
@@ -295,11 +317,6 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         {
             Assert.Contains("\"loggedin\":false", await me.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
             Assert.DoesNotContain(SigninFixture.SetCookies(me), c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal) || c.StartsWith(CompatKeys.CookiePrefix, StringComparison.Ordinal));
-        }
-
-        using (var gate = await client.GetAsync(new Uri("/api/v2/auth/4", UriKind.Relative), Ct))
-        {
-            Assert.Equal(HttpStatusCode.Unauthorized, gate.StatusCode);
         }
 
         using (var page = await client.GetAsync(new Uri("/account", UriKind.Relative), Ct))
@@ -314,10 +331,8 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         (await SendAsync(client, HttpMethod.Post, "/api/v2/users/unlock", new { password = Password }, ip)).AssertSuccess("User unlocked");
 
         (await SendAsync(client, HttpMethod.Get, "/api/v2/users")).AssertSuccess(null);
-        using (var gate = await client.GetAsync(new Uri("/api/v2/auth/4", UriKind.Relative), Ct))
-        {
-            Assert.Equal(HttpStatusCode.OK, gate.StatusCode);
-        }
+        Assert.Equal(HttpStatusCode.OK, await GateAsync(client, null));
+        Assert.Equal(HttpStatusCode.OK, await GateAsync(null, compatCookie));
 
         Assert.Contains(await Factory.AuditAsync(LockCompatEndpoints.LockAction), a => a.UserId == user.Id);
         Assert.Contains(await Factory.AuditAsync(LockCompatEndpoints.UnlockAction), a => a.UserId == user.Id);
@@ -759,6 +774,20 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
     {
         fixture.Ldap.DuringBind = null;
         await SaveSectionAsync(LdapSettings.Section, new LdapSettings());
+    }
+
+    /// <summary>A forward-auth check (<c>/api/v2/auth/4</c>) with <paramref name="client"/>'s cookies, or with only <paramref name="cookie"/>.</summary>
+    private async Task<HttpStatusCode> GateAsync(HttpClient? client, (string Name, string Value)? cookie)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/v2/auth/4", UriKind.Relative));
+        using var other = client is null ? Factory.AnonymousClient() : null;
+        if (cookie is { } only)
+        {
+            request.Headers.Add("Cookie", $"{only.Name}={only.Value}");
+        }
+
+        using var response = await (client ?? other!).SendAsync(request, Ct);
+        return response.StatusCode;
     }
 
     private async Task<T> WithScopeAsync<T>(Func<IServiceProvider, Task<T>> work)
