@@ -17,6 +17,8 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
         _factory = factory;
         factory.App.Requests.Clear();
         factory.App.Respond = null;
+        // A new minute for the limit, and past every tab's last probe.
+        factory.Clock.Advance(TimeSpan.FromMinutes(2));
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -27,9 +29,13 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
 
         public HomePortFactory Host { get; }
 
+        internal ManualClock Clock { get; } = new(DateTimeOffset.UtcNow);
+
         public Factory() => Host = new HomePortFactory
         {
-            TestServices = services => services.AddSingleton(new FrameCheckSettings(TimeSpan.FromMilliseconds(500), _ => App)),
+            TestServices = services => services
+                .AddSingleton(new FrameCheckSettings(TimeSpan.FromMilliseconds(500), _ => App))
+                .AddSingleton<TimeProvider>(Clock),
         };
 
         public void Dispose() => Host.Dispose();
@@ -166,7 +172,7 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
     }
 
     [Fact]
-    public async Task Answers_are_kept_for_everyone_and_try_again_asks_afresh()
+    public async Task Answers_are_kept_for_everyone_and_try_again_asks_afresh_but_not_twice_in_a_row()
     {
         var tab = await AddTabAsync("kept.example.test");
         using var first = await UserAsync();
@@ -176,11 +182,53 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
         (await AskAsync(second, tab.Id)).Response.Dispose();
         var kept = _factory.App.Requests.Count;
         (await AskAsync(first, tab.Id, "?fresh=1")).Response.Dispose();
+        var tooSoon = _factory.App.Requests.Count;
+        _factory.Clock.Advance(TabReachability.MinGap);
+        (await AskAsync(second, tab.Id, "?fresh=1")).Response.Dispose();
 
         Assert.Equal(1, kept);
+        Assert.Equal(1, tooSoon);
         Assert.Equal(2, _factory.App.Requests.Count);
     }
 
+    [Fact]
+    public async Task Guests_cannot_skip_the_kept_answer()
+    {
+        var tab = await AddTabAsync("guest-fresh.example.test", GroupLevels.Guest);
+        using var guest = _factory.Host.AnonymousClient();
+
+        (await AskAsync(guest, tab.Id)).Response.Dispose();
+        _factory.Clock.Advance(TabReachability.MinGap);
+        (await AskAsync(guest, tab.Id, "?fresh=1")).Response.Dispose();
+
+        Assert.Single(_factory.App.Requests);
+    }
+
+    [Theory]
+    [InlineData("http://{domain}:8989/")]
+    [InlineData("https://{username}.example.test/")]
+    [InlineData("https://app.example.test/{username}/")]
+    [InlineData("//app.example.test/")]
+    [InlineData("/local/app/")]
+    public async Task Addresses_the_caller_could_steer_are_never_contacted(string url)
+    {
+        var tab = new Tab { Name = "Steer " + Guid.NewGuid().ToString("N")[..8], Url = url, Type = TabType.Iframe, Enabled = true, GroupId = GroupLevels.Guest, Order = 1 };
+        await _factory.Host.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+        });
+        using var guest = _factory.Host.AnonymousClient();
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(TabsEndpoints.ReachablePath(tab.Id), UriKind.Relative));
+        request.Headers.Host = "10.0.0.7";
+        request.Headers.Add("X-Forwarded-Host", "10.0.0.7");
+
+        using var response = await guest.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("{\"up\":true}", await response.Content.ReadAsStringAsync(Ct));
+        Assert.Empty(_factory.App.Requests);
+    }
     [Fact]
     public async Task Only_iframe_tabs_the_caller_can_see_are_checked()
     {
@@ -222,29 +270,66 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
     [Fact]
     public async Task Each_caller_starts_only_so_many_checks_a_minute()
     {
-        var tab = await AddTabAsync("limited.example.test");
+        var tabs = new List<Tab>();
+        for (var i = 0; i <= TabReachability.ChecksPerMinute; i++)
+        {
+            tabs.Add(await AddTabAsync($"limited-{i}.example.test"));
+        }
+
         using var busy = await UserAsync();
         using var other = await UserAsync();
 
-        for (var i = 0; i < TabReachability.ChecksPerMinute; i++)
+        foreach (var tab in tabs.Take(TabReachability.ChecksPerMinute))
         {
-            var (status, _, response) = await AskAsync(busy, tab.Id, "?fresh=1");
+            var (status, _, response) = await AskAsync(busy, tab.Id);
             response.Dispose();
             Assert.Equal(HttpStatusCode.OK, status);
         }
 
-        var (limited, body, limitedResponse) = await AskAsync(busy, tab.Id, "?fresh=1");
+        var (limited, body, limitedResponse) = await AskAsync(busy, tabs[^1].Id);
         limitedResponse.Dispose();
-        var (otherStatus, _, otherResponse) = await AskAsync(other, tab.Id, "?fresh=1");
+        var (otherStatus, _, otherResponse) = await AskAsync(other, tabs[^1].Id);
         otherResponse.Dispose();
+        _factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        var (nextMinute, _, nextResponse) = await AskAsync(busy, tabs[0].Id);
+        nextResponse.Dispose();
 
         Assert.Equal(HttpStatusCode.TooManyRequests, limited);
         Assert.False(body.TryGetProperty("up", out _));
         Assert.Equal(HttpStatusCode.OK, otherStatus);
-        Assert.Equal(TabReachability.ChecksPerMinute + 1, _factory.App.Requests.Count);
+        Assert.Equal(HttpStatusCode.OK, nextMinute);
+        Assert.Equal(TabReachability.ChecksPerMinute + 2, _factory.App.Requests.Count);
     }
-}
 
+    [Fact]
+    public async Task The_limit_counts_a_bounded_number_of_callers_a_minute()
+    {
+        var reachability = _factory.Host.Services.GetRequiredService<TabReachability>();
+        var app = new Uri("https://bounded.example.test/");
+
+        for (var i = 0; i < TabReachability.MaxCallers; i++)
+        {
+            Assert.NotNull(await reachability.IsUpAsync(1_000_000 + i, app, $"guest:caller-{i}", fresh: false, Ct));
+        }
+
+        var newcomer = await reachability.IsUpAsync(2_000_000, app, "guest:newcomer", fresh: false, Ct);
+        var known = await reachability.IsUpAsync(2_000_001, app, "guest:caller-0", fresh: false, Ct);
+        _factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        var nextMinute = await reachability.IsUpAsync(2_000_002, app, "guest:newcomer", fresh: false, Ct);
+
+        Assert.Null(newcomer);
+        Assert.NotNull(known);
+        Assert.NotNull(nextMinute);
+    }
+
+    [Theory]
+    [InlineData("2001:db8:1:2::1", "2001:db8:1:2:ffff:eeee:dddd:cccc", true)]
+    [InlineData("2001:db8:1:2::1", "2001:db8:1:3::1", false)]
+    [InlineData("::ffff:203.0.113.7", "203.0.113.7", true)]
+    [InlineData("203.0.113.7", "203.0.113.8", false)]
+    public void Guests_on_one_ipv6_network_share_a_budget(string a, string b, bool same) =>
+        Assert.Equal(same, TabReachability.CallerKey(null, IPAddress.Parse(a)) == TabReachability.CallerKey(null, IPAddress.Parse(b)));
+}
 /// <summary>The reachability check with HomePort's real handler: loopback and metadata addresses are never contacted.</summary>
 public sealed class TabReachabilityAddressTests : IClassFixture<HomePortFactory>
 {

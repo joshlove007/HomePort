@@ -385,16 +385,20 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Is the app answering?** Iframe panes carry `data-tab-id`. After the first `load` of another site's page (the app
   stays covered while it asks, for 1.5 seconds at most) and when a tab times out, `portal.js` asks
   `GET /api/tabs/{id}/reachable` (`Tabs/TabReachability.cs`) and shows the `down` card on `{"up": false}`; any other
-  answer, an error or a 429 changes nothing. Try again and the header's reload add `?fresh=1`. The server only ever
-  checks the tab's own address (filled in for the caller, never a URL from the request), and only for an enabled
+  answer, an error or a 429 changes nothing. Try again and the header's reload add `?fresh=1` (ignored for guests).
+  The server only ever checks the tab's stored address, and only an absolute http(s) one without URL variables:
+  `{domain}` is the request's Host and the others are the caller's own values, so a tab using any of them, or a
+  relative or protocol-relative address, is never contacted and reads as up. Only for an enabled
   iframe tab the caller can see (404 otherwise, guests included for guest tabs). One HEAD, then a GET when HEAD gets
   405/501 or a hang-up, or when a proxy answers 502/503/504; 3 seconds in all; the frame check's handler (no cookies or
   proxy, no redirects followed, never loopback, link-local, multicast or cloud metadata addresses). Any answer is up
   except 502, 503 and 504 after the GET; a timeout, refusal or unknown name is down; an address it won't contact or a
   certificate it doesn't trust can't be judged and reads as up. A tab whose host is on the built-in gate uses the
-  gate's own health check (`GateHealth`, once a minute) and contacts nothing. Answers are kept 30 seconds per tab and
-  address, shared by everyone; each caller (user, or address for guests) may start 20 checks a minute (429 after
-  that). The answer is only `{"up": true|false}`, never a status code, body or timing, and nothing is audited.
+  gate's own health check (`GateHealth`, once a minute) and contacts nothing. Answers are kept 30 seconds per tab,
+  shared by everyone, and a tab is probed at most once every 5 seconds whoever asks (`fresh` included). Each caller (a
+  user by id, a guest by address, IPv6 by its /64) may start 20 checks a minute; the counts start afresh each minute
+  and hold at most 4096 callers (newcomers past that get 429 until the next minute). The answer is only
+  `{"up": true|false}`, never a status code, body or timing, and nothing is audited.
 - **Server hint (TODO, tab editor).** An admin-only, cached check of a *saved* tab URL's `X-Frame-Options` and
   `Content-Security-Policy: frame-ancestors` belongs with the tab editor. When it knows a tab can't be framed by the
   portal's origin, render `data-frame-hint="blocked"` on that tab's `section.hp-pane` in `Home.razor`: `portal.js`

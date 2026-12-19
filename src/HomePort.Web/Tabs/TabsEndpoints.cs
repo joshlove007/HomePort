@@ -66,19 +66,21 @@ internal static class TabsEndpoints
                 }
 
                 http.Response.Headers.CacheControl = "no-store";
-                var page = new Uri($"{http.Request.Scheme}://{http.Request.Host}/");
 
-                // A page on HomePort itself is one portal.js can look into; nothing to ask.
-                if (!Uri.TryCreate(page, tab.Url, out var resolved) || !FrameCheck.IsCheckableUrl(resolved.AbsoluteUri, out var target) ||
-                    string.Equals(target.GetLeftPart(UriPartial.Authority), page.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase))
+                // Only the address as stored decides what is contacted: one with variables ({domain} is the request's
+                // Host, the others the caller's own values), a relative or a protocol-relative one would let the caller
+                // pick the host, port or scheme, so those aren't checked. Relative ones are HomePort's own pages, which
+                // portal.js can look into anyway.
+                var stored = (string.IsNullOrWhiteSpace(tab.Tab.Url) ? tab.Tab.LocalUrl : tab.Tab.Url)?.Trim();
+                if (stored is null || stored.Contains('{', StringComparison.Ordinal) || !FrameCheck.IsCheckableUrl(stored, out var target))
                 {
                     return Results.Ok(new { up = true });
                 }
 
-                var caller = menu.Caller.Id is { } userId
-                    ? $"user:{userId.ToString(CultureInfo.InvariantCulture)}"
-                    : $"address:{http.Connection.RemoteIpAddress}";
-                return await reachability.IsUpAsync(id, target, caller, fresh == "1", http.RequestAborted) is { } up
+                // Guests can't skip the kept answer: Try again is for people with an account to count against.
+                var signedIn = menu.Caller.Id is not null;
+                var caller = TabReachability.CallerKey(menu.Caller.Id, http.Connection.RemoteIpAddress);
+                return await reachability.IsUpAsync(id, target, caller, signedIn && fresh == "1", http.RequestAborted) is { } up
                     ? Results.Ok(new { up })
                     : Results.Json(new { message = FrameCheckGate.LimitMessage }, statusCode: StatusCodes.Status429TooManyRequests);
             });
