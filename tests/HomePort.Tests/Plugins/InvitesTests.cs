@@ -169,6 +169,21 @@ public sealed partial class InvitesTests : IClassFixture<SelfServiceFixture>
     }
 
     [Fact]
+    public void The_new_invite_form_shows_one_use_while_an_address_is_filled_in()
+    {
+        var form = new InviteForm { Uses = 3 };
+
+        form.Email = "one-person@example.test";
+        var withEmail = form.Uses;
+        form.Uses = 5;
+        var stillOne = form.Uses;
+        form.Email = "  ";
+
+        Assert.Equal((1, 1), (withEmail, stillOne));
+        Assert.Equal(3, form.Uses);
+    }
+
+    [Fact]
     public async Task An_invite_for_an_email_address_is_single_use()
     {
         await UseAsync(new InvitesSettings { Enabled = true });
