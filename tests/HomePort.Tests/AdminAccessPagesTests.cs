@@ -97,6 +97,12 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     [InlineData("tab.update", "Tab 3 'True group 4': enabled False", "Tab 'True group 4': turned off")]
     [InlineData("tab.update", "Tab 3 'Bob's group 4': enabled False", "Tab 'Bob's group 4': turned off")]
     [InlineData("homepage.update", "Homepage widget 'Bob's True app': enabled True, group 4", "Homepage widget 'Bob's True app': turned on, visible to User and up")]
+    // A new account's entry ends in the group it starts in; the name before it stays as written.
+    [InlineData("user.create", "User 5 'True group 4'; in group 4", "User 'True group 4'; in the User group")]
+    [InlineData("user.create", "User 5 'bob': email; in group 0", "User 'bob': email; in the Admin group")]
+    [InlineData("user.create", "User 5 'x'; in group 0'; in group 4", "User 'x'; in group 0'; in the User group")]
+    [InlineData("invite.redeem", "User 7 'True group 4' created with invite 3 (1 of 5 used); in group 4; ip=192.0.2.7",
+        "User 'True group 4' created with invite 3 (1 of 5 used); in the User group; from 192.0.2.7")]
     // An account's group is one group, not a threshold.
     [InlineData("oidc.lastAdminKept",
         "Microsoft's group mapping says group 4, but this is the last active Admin, so they stay Admin. Make another account Admin or map their Microsoft group to 0.",
