@@ -1,0 +1,131 @@
+using System.Globalization;
+using HomePort.Data;
+using HomePort.Integrations;
+using HomePort.Integrations.Stripe;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Homepage.Widgets.Donate;
+
+/// <summary>Why a checkout couldn't be made.</summary>
+internal enum CheckoutProblem
+{
+    None,
+
+    /// <summary>Below the minimum, above the maximum, or not a whole number of cents.</summary>
+    Amount,
+
+    /// <summary>Stripe refused the secret key.</summary>
+    Refused,
+
+    /// <summary>Stripe answered, but not with a checkout.</summary>
+    BadAnswer,
+
+    /// <summary>Stripe couldn't be reached.</summary>
+    Unreachable,
+}
+
+/// <summary>Stripe calls for the Donate widget, with the saved settings and secret key read in one snapshot.</summary>
+internal static partial class DonateFeed
+{
+    public const string ClientName = "stripe";
+
+    public const string SuccessPath = "api/v2/homepage/donate/success";
+
+    public const string CancelPath = "api/v2/homepage/donate/cancel";
+
+    // Currencies Stripe counts in whole units (no cents), from its documentation.
+    private static readonly HashSet<string> ZeroDecimal = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf",
+    };
+
+    public static Task<(DonateSettings Settings, string? SecretKey)> ReadSavedAsync(IServiceProvider services, CancellationToken cancellationToken) =>
+        SettingsSnapshot.ReadAsync(services.GetRequiredService<HomePortDb>(), async () =>
+        (
+            await services.GetRequiredService<SettingsStore>().GetAsync<DonateSettings>(DonateSettings.Section, cancellationToken),
+            await services.GetRequiredService<SecretStore>().GetAsync(DonateSettings.SecretKeySecret, cancellationToken)
+        ), cancellationToken);
+
+    public static Task<(DonateSettings Settings, string? SecretKey)> ReadSavedAsync(HomepageWidgetContext context) =>
+        context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
+
+    /// <summary>Digits after the decimal point for the currency (0 or 2).</summary>
+    public static int Decimals(string currency) => ZeroDecimal.Contains(currency) ? 0 : 2;
+
+    /// <summary>An amount in the smallest unit as text, with the currency code: <c>5.00 USD</c>.</summary>
+    public static string Format(long amount, string currency)
+    {
+        var decimals = Decimals(currency);
+        var value = decimals == 0 ? amount : amount / 100m;
+        return value.ToString(decimals == 0 ? "0" : "0.00", CultureInfo.InvariantCulture) + " " + currency.ToUpperInvariant();
+    }
+
+    /// <summary>The signed-in caller's email, the one Stripe pairs their donations with; null for guests and the API key.</summary>
+    public static async Task<string?> CallerEmailAsync(HttpContext http)
+    {
+        if (CurrentUser.From(http).Id is not { } id)
+        {
+            return null;
+        }
+
+        var email = await http.RequestServices.GetRequiredService<HomePortDb>().Users.AsNoTracking()
+            .Where(user => user.Id == id).Select(user => user.Email).FirstOrDefaultAsync(http.RequestAborted);
+        return string.IsNullOrWhiteSpace(email) || User.IsReservedEmail(email) || !email.Contains('@', StringComparison.Ordinal) ? null : email.Trim();
+    }
+
+    /// <summary>A hosted checkout for <paramref name="amount"/> (smallest unit; null for the minimum). Throws nothing a caller has to catch.</summary>
+    public static async Task<(StripeCheckout? Checkout, CheckoutProblem Problem)> CheckoutAsync(HomepageWidgetContext context, long? amount)
+    {
+        var (settings, secretKey) = await ReadSavedAsync(context);
+        var value = amount ?? settings.Minimum;
+        if (value < settings.Minimum || value > DonateSettings.MaxAmount)
+        {
+            return (null, CheckoutProblem.Amount);
+        }
+
+        if (string.IsNullOrEmpty(secretKey))
+        {
+            return (null, CheckoutProblem.Refused);
+        }
+
+        var root = OidcFlow.BaseUrl(context.Http);
+        var email = await CallerEmailAsync(context.Http);
+        try
+        {
+            var answer = await Client(context.Services).CreateCheckoutAsync(secretKey, settings.ProductId, value, settings.Currency.Trim().ToLowerInvariant(),
+                new Uri(root + SuccessPath), new Uri(root + CancelPath), email, context.Aborted);
+            return answer.Value is { } checkout ? ((StripeCheckout?)checkout, CheckoutProblem.None)
+                : Upstream.Failure(answer.Status) == UpstreamOutcome.Refused ? (null, CheckoutProblem.Refused)
+                : (null, CheckoutProblem.BadAnswer);
+        }
+        catch (Exception exception) when (HomepageEndpoints.IsWidgetFailure(exception, context.Http))
+        {
+            LogFailed(context.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(DonateFeed)), exception.GetType().Name);
+            return (null, Upstream.OutcomeOf(exception) == UpstreamOutcome.Unreachable ? CheckoutProblem.Unreachable : CheckoutProblem.BadAnswer);
+        }
+    }
+
+    /// <summary>
+    /// The caller's own completed donations (matched by their email), or an empty list when history is off or they have no
+    /// email. Throws when Stripe can't be reached; the outcome says whether it answered.
+    /// </summary>
+    public static async Task<(UpstreamOutcome Outcome, IReadOnlyList<StripeDonation> Donations)> HistoryAsync(HomepageWidgetContext context)
+    {
+        var (settings, secretKey) = await ReadSavedAsync(context);
+        if (!settings.ShowUserHistory || string.IsNullOrEmpty(secretKey) || await CallerEmailAsync(context.Http) is not { } email)
+        {
+            return (UpstreamOutcome.Ok, []);
+        }
+
+        var answer = await Client(context.Services).ListDonationsAsync(secretKey, email, context.Aborted);
+        return answer.Value is { } donations ? (UpstreamOutcome.Ok, donations) : (Upstream.Failure(answer.Status), []);
+    }
+
+    private static StripeClient Client(IServiceProvider services) =>
+        services.GetRequiredService<IntegrationClients>().Create<StripeClient>(ClientName, StripeClient.Server);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Stripe couldn't create a checkout ({Error}).")]
+    private static partial void LogFailed(ILogger logger, string error);
+}
