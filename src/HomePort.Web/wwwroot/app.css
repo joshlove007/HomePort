@@ -1103,8 +1103,17 @@ details[open] > .hp-icon-button,
   color: var(--hp-muted);
 }
 
-.hp-palette-field:focus-within {
+.hp-palette-field:has(input:focus) {
   box-shadow: inset 0 -2px 0 var(--hp-focus);
+}
+
+/* Close (Escape does the same), on every screen size. */
+.hp-palette-close {
+  margin-right: -8px;
+}
+
+.hp-palette-close:hover {
+  color: var(--hp-text);
 }
 
 .hp-palette-field svg {
@@ -1245,8 +1254,7 @@ details[open] > .hp-icon-button,
 
 /* Touch screens: no keyboard hints; the box sits near the top, above an on-screen keyboard. */
 @media (hover: none), (max-width: 700px) {
-  .hp-palette-hint,
-  .hp-palette-esc {
+  .hp-palette-hint {
     display: none;
   }
 
