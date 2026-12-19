@@ -248,7 +248,32 @@ internal sealed class IcalZones
             dates.RemoveAt(MaxDatesPerObservance);
         }
 
-        return new ZoneObservance(start.Value, from ?? to.Value, to.Value, rule is { Supported: true, Frequency: IcalFrequency.Yearly } ? rule : null, dates);
+        var yearly = rule is { Supported: true, Frequency: IcalFrequency.Yearly } ? rule : null;
+        return new ZoneObservance(start.Value, from ?? to.Value, to.Value, yearly, dates, yearly is { Count: { } count } ? Counted(start.Value, yearly, count) : null);
+    }
+
+    /// <summary>
+    /// The changes a yearly rule with COUNT makes: its start and then each year's change that happens, COUNT in all (a
+    /// rule for 29 February changes in leap years only, so COUNT=2 from 2024 means 2024 and 2028). Each year looked at
+    /// costs the budget; when it's gone, the changes found so far are kept.
+    /// </summary>
+    private List<DateTime> Counted(DateTime start, IcalRule rule, int count)
+    {
+        var changes = new List<DateTime> { start };
+        for (long year = start.Year; changes.Count < count && year <= 9998 && (rule.Until is null || year <= rule.Until.Value.Year); year += rule.Interval)
+        {
+            if (!_budget.Take(OnsetCost))
+            {
+                break;
+            }
+
+            if (rule.YearlyOnset(start, (int)year) is { } onset && onset > start && (rule.Until is null || onset <= rule.Until.Value.AddDays(1)))
+            {
+                changes.Add(onset);
+            }
+        }
+
+        return changes;
     }
 
     /// <summary>A UTC offset such as <c>-0500</c> or <c>+053000</c>, within the ±14 hours a clock can be off UTC.</summary>
@@ -275,12 +300,13 @@ internal sealed class IcalZones
     /// <summary>A change of offset at a wall-clock time (as it was before the change).</summary>
     private sealed record Change(DateTime Onset, TimeSpan OffsetFrom, TimeSpan OffsetTo);
 
-    private sealed record ZoneObservance(DateTime Start, TimeSpan OffsetFrom, TimeSpan OffsetTo, IcalRule? Rule, IReadOnlyList<DateTime> Dates)
+    /// <summary>A STANDARD or DAYLIGHT part; <see cref="Counted"/> lists a COUNT rule's changes, worked out once.</summary>
+    private sealed record ZoneObservance(DateTime Start, TimeSpan OffsetFrom, TimeSpan OffsetTo, IcalRule? Rule, IReadOnlyList<DateTime> Dates, IReadOnlyList<DateTime>? Counted)
     {
         /// <summary>
         /// The rule's changes that can be the latest one at some moment of <paramref name="year"/>: its last change in or
-        /// before that year and the one before it. The rule changes every INTERVAL years from its start, COUNT times at
-        /// most, until UNTIL.
+        /// before that year and the one before it. The rule changes every INTERVAL years from its start until UNTIL, or
+        /// as listed in <see cref="Counted"/> when it has a COUNT.
         /// </summary>
         public IEnumerable<DateTime> RuleOnsets(int year)
         {
@@ -290,9 +316,14 @@ internal sealed class IcalZones
             }
 
             long lastYear = Rule.Until is { } until ? Math.Min(year, until.Value.Year) : year;
-            if (Rule.Count is { } count)
+            if (Counted is not null)
             {
-                lastYear = Math.Min(lastYear, Start.Year + (long)(count - 1) * Rule.Interval);
+                foreach (var change in Counted.Where(c => c.Year <= lastYear).TakeLast(2))
+                {
+                    yield return change;
+                }
+
+                yield break;
             }
 
             // The last year of the rule's own in range, and the one before it.
