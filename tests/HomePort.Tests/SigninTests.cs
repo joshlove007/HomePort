@@ -215,7 +215,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     public async Task Repeated_failures_lock_the_account_out_on_the_server()
     {
         await UseSettingsAsync(s => s.MaxLoginAttempts = 3);
-        await _fixture.AddUserAsync("target", "Correct-horse-1");
+        var target = await _fixture.AddUserAsync("target", "Correct-horse-1");
         await _fixture.AddUserAsync("bystander", "Correct-horse-1");
         var ip = SigninFixture.NewIp();
         var statuses = new List<HttpStatusCode>();
@@ -233,6 +233,10 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         Assert.Equal(HttpStatusCode.Forbidden, correct.StatusCode);
         Assert.Contains("User is locked out", await correct.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, other.StatusCode);
+        // The lockout itself is in the audit log once, for the security alerts.
+        var lockouts = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().AuditLog
+            .Where(a => a.Action == HomePort.Web.SecurityAlerts.AuditAlerts.LockoutAction && a.UserId == target.Id).CountAsync(Cancel));
+        Assert.Equal(1, lockouts);
     }
 
     [Fact]

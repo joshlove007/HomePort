@@ -39,6 +39,7 @@ internal static partial class AuditText
         new("shuckstop.", "ShuckStop", MudBlazor.Icons.Material.Outlined.Storage),
         new("import.", "Import", MudBlazor.Icons.Material.Outlined.Upload),
         new("audit.", "Audit log", MudBlazor.Icons.Material.Outlined.ManageSearch),
+        new("alerts.", "Security alerts", MudBlazor.Icons.Material.Outlined.NotificationsActive),
         new("admin-cli.", "Command line", MudBlazor.Icons.Material.Outlined.Terminal),
         new("database.", "Database", MudBlazor.Icons.Material.Outlined.Backup),
     ];
@@ -49,6 +50,7 @@ internal static partial class AuditText
     {
         ["signin.ok"] = "Signed in",
         ["signin.failed"] = "Sign-in failed",
+        ["signin.blocked"] = "Sign-in locked out after failures",
         ["signin.oidc"] = "Signed in with single sign-on",
         ["signin.recovery-code"] = "Signed in with a recovery code",
         ["signin.directory-refused"] = "Directory sign-in refused",
@@ -120,6 +122,11 @@ internal static partial class AuditText
         ["gate.app.update"] = "Changed gated app",
         ["gate.app.delete"] = "Deleted gated app",
         ["config.update"] = "Changed settings",
+        ["config.apikey"] = "Generated a new API key",
+        ["alerts.settings"] = "Changed security alerts",
+        ["alerts.test"] = "Sent a test security alert",
+        ["alerts.test.failed"] = "Test security alert failed",
+        ["alerts.delivery-failed"] = "Security alert not delivered",
         ["ldap.ca"] = "Changed directory certificate",
         ["speedtest.settings"] = "Changed speed test",
         ["speedtest.clear"] = "Cleared speed test results",

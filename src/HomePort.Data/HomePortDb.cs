@@ -47,6 +47,10 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<HealthCheckResult> HealthCheckResults => Set<HealthCheckResult>();
 
+    public DbSet<SecurityAlertDelivery> SecurityAlertDeliveries => Set<SecurityAlertDelivery>();
+
+    public DbSet<KnownDevice> KnownDevices => Set<KnownDevice>();
+
     public DbSet<ApiToken> ApiTokens => Set<ApiToken>();
 
     /// <summary>
@@ -167,6 +171,14 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         });
 
         modelBuilder.Entity<HealthCheckResult>().HasIndex(r => new { r.Uuid, r.Time });
+
+        modelBuilder.Entity<SecurityAlertDelivery>().HasIndex(d => d.Time);
+
+        modelBuilder.Entity<KnownDevice>(device =>
+        {
+            device.HasIndex(d => new { d.UserId, d.Key }).IsUnique();
+            device.HasOne<User>().WithMany().HasForeignKey(d => d.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
 
         modelBuilder.Entity<ApiToken>(token =>
         {

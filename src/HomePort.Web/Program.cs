@@ -14,6 +14,7 @@ using HomePort.Web.Import;
 using HomePort.Web.Mail;
 using HomePort.Web.Plugins;
 using HomePort.Web.Plugins.Speedtest;
+using HomePort.Web.SecurityAlerts;
 using HomePort.Web.SelfService;
 using HomePort.Web.Sso;
 using HomePort.Web.Sso.Plex;
@@ -60,6 +61,7 @@ builder.AddHomePortTabs();
 builder.AddHomePortAudit();
 builder.AddHomepage(options);
 builder.AddHomePortPlugins();
+builder.AddHomePortSecurityAlerts();
 builder.AddHomePortApiTokens();
 
 var app = builder.Build();

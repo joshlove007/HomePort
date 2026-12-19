@@ -761,6 +761,8 @@
 
         _newApiKey = await CompatKeys.GenerateApiKeyAsync(CancellationToken.None);
         _hasApiKey = true;
+        AdminAudit.Add(Db, _caller, Time, HomePort.Web.SecurityAlerts.AuditAlerts.ApiKeyAction, "New API key generated");
+        await Db.SaveChangesAsync();
     }
 
     private async Task<bool> RequireAdminAsync()

@@ -919,6 +919,61 @@ days in the viewer's time zone, from `BrowserZone`; `AuditFilter` carries the zo
 Area (a multi-select of `AuditText.Areas`, sent as repeated `area=` prefixes; an entry in any of them matches), user
 name, action prefix and result.
 
+### Security alerts
+
+`SecurityAlerts/` tells admins about security events at once, built on the audit log so nothing on the request path
+waits for it. *Admin > System > Security alerts* (`/admin/security-alerts`, Admins only) switches each event and
+channel; settings section `securityAlerts`. The webhook address (Discord and Slack put a token in it), its signing
+secret, the ntfy topic (on ntfy.sh, a read credential) and token are write-only secrets (`securityAlerts.webhookUrl`,
+`.webhookSecret`, `.ntfyTopic`, `.ntfyToken`); the section only keeps the webhook's host and the ntfy server.
+`SecurityAlertSettings.LoadAsync` moves a plain address or topic an older version saved into the secret store. A
+topic or token only stays with the ntfy server it was saved for (scheme and host compared without case, the path (a
+trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
+
+- **Watcher** (`SecurityAlertWatcher`, a hosted service): every 5 seconds it reads the audit entries after its cursor
+  in order (`AuditAlerts` turns them into alerts, and follows `user.create`/`user.update`/`invite.redeem`/`user.delete`
+  group changes and `gate.proxy` switches, so a change undone before the next look still alerts). Then, as a fallback
+  for changes no entry describes, it compares the Admin and Co-Admin accounts (group mapping at sign-in, an import),
+  `gate.proxyEnabled` (the config API; audit retention can't hide it) and the stored `ldap`, `sso.jellyfin` and
+  `sso.seerr` sections (a save that `CredentialBindings.WeakensTls` calls weaker, https to plain http included, is
+  "protection turned off") with what it last saw. Its checkpoint, `<DataPath>/security-alerts.json` (not the database,
+  so its bookkeeping never reads as a changed setting), holds the cursor, those snapshots, and the alerts the sender
+  hasn't finished plus its held-back count, which are sent again after a restart. It's saved again on the next look
+  whenever that set changed (a delivery finished), and right after a restart takes it up, so only an alert finished in
+  the last few seconds before a crash can go out twice. So a restart (an import run, or a weaker TLS setting saved, while HomePort was stopped) neither
+  repeats nor skips events; entries more than a day old when it catches up don't alert. A look that fails part way
+  still queues what it raised and moves the cursor only past the entries it finished. Failed sign-ins are counted by
+  their own times, and old ones only dropped once the backlog is read.
+- **Events**: a new Admin or Co-Admin; N failed sign-ins (`signin.failed`) for one account or from one address within
+  a window, and every lockout (`signin.blocked`, written by the sign-in when failures lock it); an Admin's sign-in
+  (`signin.ok`, `signin.oidc`) with a browser family and network (IPv4 /24, IPv6 /64) not in `KnownDevices` for them
+  (the first check seeds it from their earlier sessions, and an admin with nothing to go on learns the first one
+  quietly); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), the built-in gate switched
+  from on to off, a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
+  import (`import.organizr`). A feature whose change should alert writes an audit entry with one of these keys.
+- **Throttle**: one alert per event and account (or address, IPv6 by /64) per 10 minutes; what's held back follows as
+  one summary with a count. Failed sign-ins and lockouts are capped across keys too: a look with 4 or more failing
+  accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window; the
+  first one over that goes out at once as a note naming it, and the window's summary names the rest. Those about an
+  Admin or Co-Admin are never capped or merged (always their own alert, queued as urgent), and merged alerts list them
+  first, so decoys can't hide an attack on an admin. A summary only goes out while its event is still switched on.
+  In memory.
+- **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
+  protection off, an admin's failed sign-ins or lockout) may take, read before everything else; what doesn't fit is
+  counted into one "held back" summary sent as soon as there's room (also when deliveries finish), never silently
+  dropped. The bound counts every alert not finished: queued, being sent or waiting to retry. A few at a time, each delivery
+  with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never
+  sends one server's token to another. Two retries with backoff, waited out without holding a worker, through email
+  (`Mailer`, to each chosen account still in the Admin group separately, so only a refused address is retried and
+  audited; each try first checks the account is still an Admin, enabled, unlocked and at that address), a webhook (JSON `POST`, header
+  `X-HomePort-Signature-256: sha256=<hex HMAC-SHA256 of the body>`) and ntfy (JSON publish, optional bearer token).
+  Webhook and ntfy are https only and go through `SecurityAlertNetwork`: the frame check's connection rules, plus
+  private LAN addresses only with the channel's "Allow LAN addresses". Each delivery is listed on the page
+  (`SecurityAlertDeliveries`, 30 days); a failure is audited as `alerts.delivery-failed` with the channel and reason,
+  never the payload. "Send test" sends one right away with the saved settings (10 per admin per 10 minutes).
+- Alert text is built from account names (through `AuditRedaction`), addresses, counts and HomePort's own words; never
+  an audit detail, password, token or key.
+
 ### Integrations
 
 One folder per app in `HomePort.Integrations`, written from that app's public API docs. Register the client from the

@@ -120,6 +120,21 @@ internal static class CredentialBindings
             (IsOn(after("disableCertCheck")), IsOn(after("useCustomCertificate"))));
 
     /// <summary>
+    /// Whether <paramref name="after"/> (a section as stored) checks TLS less strictly than <paramref name="before"/>,
+    /// by the same rule as <see cref="NeedsSecretsAgain(Binding, Func{string, JsonNode?}, Func{string, JsonNode?})"/>,
+    /// address aside. False for a section without a binding. The security alerts use it.
+    /// </summary>
+    public static bool WeakensTls(string section, JsonObject before, JsonObject after) =>
+        All.FirstOrDefault(b => b.Section == section) is { } binding &&
+        ((binding.Weakens ?? CertificateOptionsWeaken)(property => before[property], property => after[property]) ||
+         LeavesHttps(binding, property => before[property], property => after[property]));
+
+    // An https address saved as plain http (a bare host counts as http, as SsoUrls reads it): no TLS at all any more.
+    private static bool LeavesHttps(Binding binding, Func<string, JsonNode?> before, Func<string, JsonNode?> after) =>
+        Target(binding, before).Address?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true &&
+        Target(binding, after).Address?.StartsWith("http://", StringComparison.OrdinalIgnoreCase) == true;
+
+    /// <summary>
     /// The importer's side of the rule (<see cref="KeepCredentialAddresses"/>): for each binding of <paramref name="section"/>
     /// with a credential HomePort keeps (one of <paramref name="storedSecrets"/>, or a file reference in the saved
     /// section, which wins at runtime whatever the import stores), the properties <see cref="NeedsSecretsAgain"/> reads

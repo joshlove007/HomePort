@@ -39,7 +39,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         Assert.Equal(["Sign-in", "Single sign-on", "App sign-on", "Recovery & sign-up", "Email", "User attributes", "API tokens"], signIn);
         Assert.DoesNotContain(menu.SelectMany(g => g.Items), item => item.Title is "YouTube" or "Plex" or "Jellyfin" or "Seerr");
         // Plugins grow with what's installed; the rest of the menu stays short enough to scan.
-        Assert.InRange(menu.Where(g => g.Group != "Plugins").Sum(g => g.Items.Count), 12, 19);
+        Assert.InRange(menu.Where(g => g.Group != "Plugins").Sum(g => g.Items.Count), 12, 20);
     }
 
     [Theory]
@@ -357,6 +357,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     [InlineData("/admin/oidc/keycloak")]
     [InlineData("/admin/signin")]
     [InlineData("/admin/email")]
+    [InlineData("/admin/security-alerts")]
     [InlineData("/admin/forward-auth")]
     [InlineData("/admin/recovery")]
     [InlineData("/admin/avatars")]

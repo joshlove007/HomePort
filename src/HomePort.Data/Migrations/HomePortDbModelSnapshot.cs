@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219193259_AddGatePathRules";
+    public override string LastMigrationId => "20261219202424_AddSecurityAlerts";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -680,6 +680,34 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.ToTable("Invites");
             });
 
+        modelBuilder.Entity("HomePort.Data.KnownDevice", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("FirstSeen")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Key")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("LastSeen")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("UserId")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId", "Key")
+                    .IsUnique();
+
+                b.ToTable("KnownDevices");
+            });
+
         modelBuilder.Entity("HomePort.Data.Secret", b =>
             {
                 b.Property<string>("Name")
@@ -696,6 +724,48 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.HasKey("Name");
 
                 b.ToTable("Secrets");
+            });
+
+        modelBuilder.Entity("HomePort.Data.SecurityAlertDelivery", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Attempts")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Channel")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Delivered")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Detail")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Event")
+                    .IsRequired()
+                    .HasMaxLength(30)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Time")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Title")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Time");
+
+                b.ToTable("SecurityAlertDeliveries");
             });
 
         modelBuilder.Entity("HomePort.Data.Session", b =>
@@ -1011,6 +1081,15 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .IsRequired();
 
                 b.Navigation("User");
+            });
+
+        modelBuilder.Entity("HomePort.Data.KnownDevice", b =>
+            {
+                b.HasOne("HomePort.Data.User", null)
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("HomePort.Data.Session", b =>

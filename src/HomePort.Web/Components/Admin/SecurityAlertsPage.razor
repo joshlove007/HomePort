@@ -1,0 +1,313 @@
+@page "/admin/security-alerts"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Security alerts", Icon = Icons.Material.Filled.NotificationsActive, Group = "System", Order = 62)]
+@inherits AdminPage
+@using System.Security.Cryptography
+@using HomePort.Web.Mail
+@using HomePort.Web.SecurityAlerts
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Security alerts · Admin · HomePort</PageTitle>
+
+<link rel="stylesheet" href="@Assets["css/security-alerts.css"]" />
+
+<BrowserZone>
+<AdminPageShell Title="Security alerts" Description="Tell admins at once about new admins, attacks on sign-in and protection being turned off. Only Admins see this page.">
+    <Help>
+        <p>
+            HomePort reads its own audit log every few seconds and sends an alert for the events switched on below, in the
+            background: nothing anyone does waits for it. Each kind of alert goes out at most once every
+            @((int)SecurityAlertThrottle.Window.TotalMinutes) minutes for the same account or address; anything held back
+            in that time follows as one summary with a count. Alerts name accounts, addresses and what happened, never a
+            password, token or key.
+        </p>
+        <p>
+            The webhook gets a JSON <code>POST</code> with the header <code>@SecurityAlertPayload.SignatureHeader: sha256=&lt;hex&gt;</code>,
+            the HMAC-SHA256 of the exact body under the signing secret. Check it before trusting the body. Webhooks and ntfy
+            must use https; HomePort never sends alerts to this computer, link-local or cloud metadata addresses, and only to
+            your local network when "Allow LAN addresses" is on.
+        </p>
+    </Help>
+    <ChildContent>
+        @if (_settings is null)
+        {
+            <MudStack Spacing="4" aria-busy="true">
+                <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="200px" Class="hp-overview-skeleton" />
+                <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="160px" Class="hp-overview-skeleton" />
+            </MudStack>
+        }
+        else
+        {
+            <MudStack Spacing="4">
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">What to alert on</MudText></MudCardHeader>
+                    <MudCardContent>
+                        <MudSwitch T="bool" @bind-Value="_settings.NewAdmin" Color="Color.Primary" Label="A new Admin or Co-Admin" />
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">An account created in, or moved into, the Admin or Co-Admin group, however it happened.</MudText>
+
+                        <MudSwitch T="bool" @bind-Value="_settings.FailedSignIns" Color="Color.Primary" Label="Repeated failed sign-ins and lockouts" />
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-2">Many failures for one account or from one address, and every sign-in lockout.</MudText>
+                        @if (_settings.FailedSignIns)
+                        {
+                            <div class="hp-alert-threshold mb-3">
+                                <MudNumericField T="int" Immediate="true" @bind-Value="_settings.FailedSignInCount" Label="Failures" Min="2" Max="1000"
+                                                 HelperText="Alert at this many." />
+                                <MudNumericField T="int" Immediate="true" @bind-Value="_settings.FailedSignInMinutes" Label="Within" Min="1" Max="1440"
+                                                 Adornment="Adornment.End" AdornmentText="minutes" />
+                            </div>
+                        }
+
+                        <MudSwitch T="bool" @bind-Value="_settings.NewDevice" Color="Color.Primary" Label="An Admin signs in from a new device" />
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                            The first sign-in of an Admin with a browser and network (the address's /24, or /64 for IPv6) HomePort hasn't seen for them.
+                        </MudText>
+
+                        <MudSwitch T="bool" @bind-Value="_settings.ProtectionOff" Color="Color.Primary" Label="Protection turned off" />
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                            Two-factor sign-in removed from an Admin, the built-in gate switched off, the directory or app sign-on saved with a weaker TLS check, the API key replaced.
+                        </MudText>
+
+                        <MudSwitch T="bool" @bind-Value="_settings.ImportRun" Color="Color.Primary" Label="An Organizr import ran" />
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">An import can add accounts and change groups and settings.</MudText>
+                    </MudCardContent>
+                </MudCard>
+
+                <MudCard Outlined="true">
+                    <MudCardHeader>
+                        <CardHeaderContent><MudText Typo="Typo.h6" HtmlTag="h2">Email</MudText></CardHeaderContent>
+                        <CardHeaderActions><StatusBadge Status="Status(AlertChannel.Email)" Label="@StatusLabel(AlertChannel.Email)" /></CardHeaderActions>
+                    </MudCardHeader>
+                    <MudCardContent>
+                        @if (!_mailConfigured)
+                        {
+                            <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+                                Email isn't set up yet. <MudLink Href="/admin/email">Set up email</MudLink>
+                            </MudAlert>
+                        }
+
+                        <MudSwitch T="bool" @bind-Value="_settings.Email.Enabled" Color="Color.Primary" Label="Email these admins" />
+                        <MudSelect T="int" Label="Admins" MultiSelection="true" @bind-SelectedValues="_settings.Email.UserIds" Class="mt-2"
+                                   HelperText="Only Admins with an email address are listed." Disabled="!_settings.Email.Enabled">
+                            @foreach (var admin in _admins)
+                            {
+                                <MudSelectItem T="int" Value="admin.Id">@admin.Label</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudCardContent>
+                    <MudCardActions>
+                        @TestAction(AlertChannel.Email)
+                    </MudCardActions>
+                </MudCard>
+
+                <MudCard Outlined="true">
+                    <MudCardHeader>
+                        <CardHeaderContent><MudText Typo="Typo.h6" HtmlTag="h2">Webhook</MudText></CardHeaderContent>
+                        <CardHeaderActions><StatusBadge Status="Status(AlertChannel.Webhook)" Label="@StatusLabel(AlertChannel.Webhook)" /></CardHeaderActions>
+                    </MudCardHeader>
+                    <MudCardContent>
+                        <MudSwitch T="bool" @bind-Value="_settings.Webhook.Enabled" Color="Color.Primary" Label="Call a webhook" />
+                        <MudTextField T="string" Immediate="true" @bind-Value="_webhookUrl" Label="Webhook address" Placeholder="https://hooks.example.com/homeport"
+                                      InputType="InputType.Password" autocomplete="off" Class="mt-2" HelperText="@WebhookHelp" />
+                        <div class="hp-secret-row mt-4">
+                            <MudTextField T="string" Immediate="true" @bind-Value="_webhookSecret" Label="Signing secret" autocomplete="new-password"
+                                          InputType="@(_showSecret ? InputType.Text : InputType.Password)"
+                                          HelperText="@(_showSecret ? "Copy it into the receiving app now: once saved, it can't be shown again." : "Write-only. Leave as is to keep the stored secret.")" />
+                            <MudButton Variant="Variant.Outlined" OnClick="GenerateSecret" Disabled="_busy">Generate</MudButton>
+                        </div>
+                        <MudSwitch T="bool" @bind-Value="_settings.Webhook.AllowLan" Color="Color.Warning" Label="Allow LAN addresses" Class="mt-3" />
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">For a receiver on your own network (10.x, 172.16-31.x, 192.168.x, fc00::/7).</MudText>
+                    </MudCardContent>
+                    <MudCardActions>
+                        @TestAction(AlertChannel.Webhook)
+                    </MudCardActions>
+                </MudCard>
+
+                <MudCard Outlined="true">
+                    <MudCardHeader>
+                        <CardHeaderContent><MudText Typo="Typo.h6" HtmlTag="h2">ntfy</MudText></CardHeaderContent>
+                        <CardHeaderActions><StatusBadge Status="Status(AlertChannel.Ntfy)" Label="@StatusLabel(AlertChannel.Ntfy)" /></CardHeaderActions>
+                    </MudCardHeader>
+                    <MudCardContent>
+                        <MudSwitch T="bool" @bind-Value="_settings.Ntfy.Enabled" Color="Color.Primary" Label="Publish to ntfy" />
+                        <MudTextField T="string" Immediate="true" @bind-Value="_settings.Ntfy.Server" Label="Server" Placeholder="https://ntfy.sh" Class="mt-2"
+                                      HelperText="ntfy.sh or your own server, https only." />
+                        <MudTextField T="string" Immediate="true" @bind-Value="_ntfyTopic" Label="Topic" InputType="InputType.Password" autocomplete="off" Class="mt-4"
+                                      HelperText="Write-only: on ntfy.sh anyone who knows the topic can read it. Letters, digits, - and _; pick a long, random one, or use a token." />
+                        <MudTextField T="string" Immediate="true" @bind-Value="_ntfyToken" Label="Access token (optional)" InputType="InputType.Password" Class="mt-4" autocomplete="new-password"
+                                      HelperText="Write-only. Leave as is to keep the stored token, clear it to remove it." />
+                        <MudSwitch T="bool" @bind-Value="_settings.Ntfy.AllowLan" Color="Color.Warning" Label="Allow LAN addresses" Class="mt-3" />
+                    </MudCardContent>
+                    <MudCardActions>
+                        @TestAction(AlertChannel.Ntfy)
+                    </MudCardActions>
+                </MudCard>
+
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Recent deliveries</MudText></MudCardHeader>
+                    <MudCardContent>
+                        @if (_deliveries.Count == 0)
+                        {
+                            <EmptyState Icon="@Icons.Material.Outlined.NotificationsNone" Text="No alerts sent yet. Send a test to see one here." />
+                        }
+                        else
+                        {
+                            <MudTable T="SecurityAlertDelivery" Items="_deliveries" Dense="true" Elevation="0" Breakpoint="Breakpoint.Sm" Class="hp-alert-deliveries">
+                                <HeaderContent>
+                                    <MudTh>Alert</MudTh>
+                                    <MudTh>Result</MudTh>
+                                </HeaderContent>
+                                <RowTemplate>
+                                    <MudTd DataLabel="Alert">
+                                        <div>
+                                            <div class="hp-alert-title">@context.Title</div>
+                                            <div class="hp-alert-meta">@ChannelWords(context.Channel) · <LocalTime Value="context.Time" /></div>
+                                        </div>
+                                    </MudTd>
+                                    <MudTd DataLabel="Result">
+                                        <div>
+                                            <StatusBadge Status="@(context.Delivered ? AdminStatus.Ok : AdminStatus.Problem)" Label="@(context.Delivered ? "Sent" : "Failed")" />
+                                            <div class="hp-alert-meta">@context.Detail@(context.Attempts > 1 ? $" · {context.Attempts} tries" : string.Empty)</div>
+                                        </div>
+                                    </MudTd>
+                                </RowTemplate>
+                            </MudTable>
+                        }
+                    </MudCardContent>
+                </MudCard>
+            </MudStack>
+        }
+
+        <UnsavedChangesBar Dirty="IsDirty" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
+    </ChildContent>
+</AdminPageShell>
+</BrowserZone>
+
+@code {
+    private readonly FormSnapshot _saved = new();
+    private SecurityAlertSettings? _settings;
+    private SecurityAlertSettings? _stored;
+    private string? _webhookUrl;
+    private string? _webhookSecret;
+    private string? _ntfyTopic;
+    private string? _ntfyToken;
+    private bool _showSecret;
+    private bool _busy;
+    private bool _mailConfigured;
+    private bool _hasWebhookSecret;
+    private bool _hasWebhookUrl;
+    private bool _hasNtfyTopic;
+    private List<(int Id, string Label)> _admins = [];
+    private List<SecurityAlertDelivery> _deliveries = [];
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _settings, _webhookUrl, _webhookSecret, _ntfyTopic, _ntfyToken };
+
+    private bool IsDirty => _saved.IsDirty(Snapshot);
+
+    private string WebhookHelp => _hasWebhookUrl && _stored is { Webhook.Host.Length: > 0 }
+        ? $"Write-only (it can hold a token). Sends to {_stored.Webhook.Host}. Leave as is to keep it, clear it to remove it."
+        : "Write-only: it can hold a token. https only; gets a signed JSON POST for every alert.";
+
+    private protected override async Task LoadAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomePortDb>();
+        var secrets = services.GetRequiredService<SecretStore>();
+        _settings = await SecurityAlertSettings.LoadAsync(services.GetRequiredService<SettingsStore>(), secrets, CancellationToken.None);
+        _stored = FormSnapshot.Copy(_settings);
+        _hasWebhookSecret = await secrets.ExistsAsync(SecurityAlertSettings.WebhookSecretName);
+        _webhookSecret = _hasWebhookSecret ? SecretStore.Masked : string.Empty;
+        _ntfyToken = await secrets.ExistsAsync(SecurityAlertSettings.NtfyTokenName) ? SecretStore.Masked : string.Empty;
+        _hasWebhookUrl = await secrets.ExistsAsync(SecurityAlertSettings.WebhookUrlName);
+        _webhookUrl = _hasWebhookUrl ? SecretStore.Masked : string.Empty;
+        _hasNtfyTopic = await secrets.ExistsAsync(SecurityAlertSettings.NtfyTopicName);
+        _ntfyTopic = _hasNtfyTopic ? SecretStore.Masked : string.Empty;
+        _showSecret = false;
+        _mailConfigured = (await services.GetRequiredService<Mailer>().GetSettingsAsync(CancellationToken.None)).IsConfigured;
+        var admins = await db.Users.AsNoTracking()
+            .Where(u => u.GroupId == GroupLevels.Admin && !u.Disabled)
+            .OrderBy(u => u.Username)
+            .Select(u => new { u.Id, u.Username, u.Email })
+            .ToListAsync();
+        _admins = [.. admins.Where(a => MailAddresses.IsUsable(a.Email) && !User.IsReservedEmail(a.Email)).Select(a => (a.Id, $"{a.Username} ({a.Email})"))];
+        _deliveries = await db.SecurityAlertDeliveries.AsNoTracking().OrderByDescending(d => d.Time).ThenByDescending(d => d.Id).Take(20).ToListAsync();
+        _saved.Take(Snapshot);
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            // A copy, so edits made while the save is running can't slip in between its checks and the write.
+            var settings = FormSnapshot.Copy(_settings!);
+            var typed = new SecurityAlertSecrets(_webhookUrl, _webhookSecret, _ntfyTopic, _ntfyToken);
+            await ChangeInScopeAsync((services, caller) => SecurityAlertsAdmin.SaveAsync(services, caller, settings, typed), "Security alerts saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void GenerateSecret()
+    {
+        _webhookSecret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        _showSecret = true;
+    }
+
+    private async Task SendTestAsync(AlertChannel channel)
+    {
+        _busy = true;
+        try
+        {
+            var (sent, message) = await SecurityAlertsAdmin.SendTestAsync(Scopes, Caller, channel, CancellationToken.None);
+            Snackbar.Add(message, sent ? Severity.Success : Severity.Warning);
+            _deliveries = await ReadAsync(db => db.SecurityAlertDeliveries.AsNoTracking().OrderByDescending(d => d.Time).ThenByDescending(d => d.Id).Take(20).ToListAsync());
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    /// <summary>Off, Needs setup (on but missing something, as saved), Problem (its latest delivery failed) or OK.</summary>
+    private AdminStatus Status(AlertChannel channel)
+    {
+        var settings = _stored!;
+        var (enabled, ready) = channel switch
+        {
+            AlertChannel.Email => (settings.Email.Enabled, _mailConfigured && settings.Email.UserIds.Count > 0),
+            AlertChannel.Webhook => (settings.Webhook.Enabled, _hasWebhookSecret && _hasWebhookUrl),
+            _ => (settings.Ntfy.Enabled, _hasNtfyTopic),
+        };
+        var name = SecurityAlertChannels.Name(channel);
+        return !enabled ? AdminStatus.Off
+            : !ready ? AdminStatus.NeedsSetup
+            : _deliveries.FirstOrDefault(d => d.Channel == name) is { Delivered: false } ? AdminStatus.Problem
+            : AdminStatus.Ok;
+    }
+
+    // Set up but nothing sent through it yet: ready, not known to work.
+    private string? StatusLabel(AlertChannel channel) =>
+        Status(channel) == AdminStatus.Ok && !_deliveries.Any(d => d.Channel == SecurityAlertChannels.Name(channel)) ? "Ready" : null;
+
+    // Tests use the saved settings, so they wait for unsaved changes to be saved or discarded.
+    private RenderFragment TestAction(AlertChannel channel) =>
+        @<div class="hp-alert-test">
+            <MudButton Variant="Variant.Outlined" OnClick="() => SendTestAsync(channel)" Disabled="@(_busy || IsDirty)">Send test</MudButton>
+            @if (IsDirty)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">Save first: a test uses the saved settings.</MudText>
+            }
+        </div>;
+
+    private static string ChannelWords(string channel) => channel switch
+    {
+        "email" => "Email",
+        "webhook" => "Webhook",
+        _ => "ntfy",
+    };
+}

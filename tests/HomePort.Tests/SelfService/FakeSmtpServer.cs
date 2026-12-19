@@ -47,6 +47,9 @@ internal sealed class FakeSmtpServer : IAsyncDisposable
     /// <summary>Only offer AUTH LOGIN (as some providers do).</summary>
     public bool LoginOnly { get; set; }
 
+    /// <summary>Recipients the server refuses (550) at RCPT TO.</summary>
+    public Func<string, bool>? RefuseRecipient { get; set; }
+
     public ConcurrentQueue<ReceivedMail> Messages { get; } = new();
 
     /// <summary>Every AUTH that arrived, decoded.</summary>
@@ -206,7 +209,7 @@ internal sealed class FakeSmtpServer : IAsyncDisposable
                     break;
                 case "RCPT":
                     to = Between(line);
-                    await session.WriteAsync("250 OK");
+                    await session.WriteAsync(RefuseRecipient?.Invoke(to) == true ? "550 mailbox unavailable" : "250 OK");
                     break;
                 case "DATA":
                     await session.WriteAsync("354 go on");
