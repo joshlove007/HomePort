@@ -94,7 +94,6 @@ internal static partial class OidcErrors
                 <body>
                 <div class="hp-signin-page{photo.Class}"{theme}{photo.Style}>
                 {photo.Backdrop}
-                {SignInChrome.ThemeSwitcher(themeChoice)}
                 <main class="hp-signin-main">
                 {SignInChrome.Brand(root + "/homeport-logo.svg")}
                 <section class="hp-card hp-signin">
@@ -103,6 +102,7 @@ internal static partial class OidcErrors
                 <a class="hp-button hp-signin-continue" href="{encoder.Encode(root + AuthSetup.SignInPath)}">Try again</a>
                 <p class="hp-signin-links"><a href="{encoder.Encode(root + "/")}">Back to HomePort</a></p>
                 </section>
+                {SignInChrome.ThemeSwitcher(themeChoice)}
                 </main>
                 </div>
                 <script src="{encoder.Encode(root + "/signin.js")}"></script>

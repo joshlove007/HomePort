@@ -1,4 +1,4 @@
-// Sign-in pages (Components/Layout/SignInLayout.razor): the System / Light / Dark switch, a busy state for submitted
+// Sign-in pages (Components/Layout/SignInLayout.razor): the Light / Dark / Auto row, a busy state for submitted
 // forms, and on the sign-in page itself the password field's helpers, #local and auto-redirect.
 // An address ending in #local shows the password form (SSO-first and SSO-only layouts), whether the page was opened
 // that way or #local was added afterwards. With auto-redirect on, the page goes straight on to the single sign-on
@@ -6,7 +6,7 @@
 (function () {
   var page = document.querySelector('.hp-signin-page');
 
-  // System / Light / Dark, in the same homeport_theme cookie the portal reads; System deletes it. The browser's
+  // Light / Dark / Auto, in the same homeport_theme cookie the portal reads; Auto deletes it. The browser's
   // <meta name="theme-color"> follows, as js/header.js does it: one tag for a choice, a light and a dark one for System.
   function setThemeColor(choice) {
     var colors = { light: '#ffffff', dark: '#0b1220' };

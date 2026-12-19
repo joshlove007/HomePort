@@ -14,8 +14,8 @@ internal static class TabsEndpoints
     public const string FrameCheckPath = "/api/tabs/frame-check";
 
     /// <summary>
-    /// <c>GET /api/tabs/{id}/reachable</c> (<c>?fresh=1</c> skips the kept answer): <c>{"up": true|false}</c> for an iframe
-    /// tab the caller can see (<see cref="TabReachability"/>), 404 for any other id, 429 past the caller's limit.
+    /// <c>GET /api/tabs/{id}/reachable</c> (<c>?fresh=1</c> skips the kept answer): <c>{"state": "up"|"down"|"unknown"}</c>
+    /// for an iframe tab the caller can see (<see cref="TabReachability"/>), 404 for any other id, 429 past the caller's limit.
     /// </summary>
     public static string ReachablePath(int tabId) => $"/api/tabs/{tabId.ToString(CultureInfo.InvariantCulture)}/reachable";
 
@@ -66,22 +66,29 @@ internal static class TabsEndpoints
 
                 // Only the address as stored decides what is contacted: one with variables ({domain} is the request's
                 // Host, the others the caller's own values), a relative or a protocol-relative one would let the caller
-                // pick the host, port or scheme, so those aren't checked. Relative ones are HomePort's own pages, which
-                // portal.js can look into anyway.
+                // pick the host, port or scheme, so those aren't checked and are unknown. Relative ones are HomePort's
+                // own pages, which portal.js can look into anyway.
                 var stored = (string.IsNullOrWhiteSpace(tab.Tab.Url) ? tab.Tab.LocalUrl : tab.Tab.Url)?.Trim();
                 if (stored is null || stored.Contains('{', StringComparison.Ordinal) || !FrameCheck.IsCheckableUrl(stored, out var target))
                 {
-                    return Results.Ok(new { up = true });
+                    return Results.Ok(new { state = StateName(Reachability.Unknown) });
                 }
 
                 // Guests can't skip the kept answer: Try again is for people with an account to count against.
                 var signedIn = menu.Caller.Id is not null;
                 var caller = TabReachability.CallerKey(menu.Caller.Id, http.Connection.RemoteIpAddress);
-                return await reachability.IsUpAsync(id, target, caller, signedIn && fresh == "1", http.RequestAborted) is { } up
-                    ? Results.Ok(new { up })
+                return await reachability.CheckAsync(id, target, caller, signedIn && fresh == "1", http.RequestAborted) is { } state
+                    ? Results.Ok(new { state = StateName(state) })
                     : Results.Json(new { message = FrameCheckGate.LimitMessage }, statusCode: StatusCodes.Status429TooManyRequests);
             });
     }
+
+    private static string StateName(Reachability state) => state switch
+    {
+        Reachability.Up => "up",
+        Reachability.Down => "down",
+        _ => "unknown",
+    };
 
     internal sealed record FrameCheckRequest(string? Url, int? TabId = null);
 

@@ -192,6 +192,7 @@
 
   const fail = (pane, reason) => {
     stopWatch(pane);
+    clearHint(pane);
     pane.dataset.reason = reason;
     pane.querySelectorAll('.hp-pane-failed [data-hp-reason]').forEach(element => {
       element.hidden = !element.dataset.hpReason.split(' ').includes(reason);
@@ -202,15 +203,17 @@
   // --- Is the app answering? ---------------------------------------------------------------------------------------
   // Chromium fires load for its own error page inside a cross-origin frame, so an app that is down would look loaded.
   // After load (and when a tab times out) the server is asked whether the tab's app answers (Tabs/TabReachability.cs,
-  // by tab id only). Only a clear "down" counts: no answer from HomePort, or too many questions, changes nothing.
-  // Each navigation gets a number, so an answer about an earlier one is dropped.
+  // by tab id only): "up", "down", or "unknown" for an app it won't contact (on this computer, say). Only a clear
+  // "down" shows the failure card; "unknown" leaves the app showing and, 8 seconds after it started loading, adds a
+  // bar with the ways out unless someone has clicked into the app by then. No answer from HomePort, or too many
+  // questions, changes nothing. Each navigation gets a number, so an answer about an earlier one is dropped.
   const askGrace = 1500;
   const navigations = new WeakMap();
   const fresh = new WeakSet();
   const askServer = pane => {
     const id = pane.dataset.tabId;
     if (!id) {
-      return Promise.resolve(true);
+      return Promise.resolve('up');
     }
     const again = fresh.has(pane);
     fresh.delete(pane);
@@ -219,9 +222,40 @@
       headers: { Accept: 'application/json' },
     })
       .then(response => (response.ok ? response.json() : null))
-      .then(body => body?.up !== false)
-      .catch(() => true);
+      .then(body => (body?.state === 'down' || body?.state === 'unknown' ? body.state : 'up'))
+      .catch(() => 'up');
   };
+
+  // --- "Not loading?" bar (unknown apps) ---------------------------------------------------------------------------
+  const hints = new Map();
+  const clearHint = pane => {
+    clearTimeout(hints.get(pane));
+    hints.delete(pane);
+    delete pane.dataset.hint;
+  };
+  const offerHint = pane => {
+    const navigation = navigations.get(pane);
+    if (!navigation || navigation.touched || hints.has(pane) || pane.dataset.hint) {
+      return;
+    }
+    hints.set(pane, setTimeout(() => {
+      hints.delete(pane);
+      if (navigations.get(pane) === navigation && !navigation.touched && pane.dataset.state === 'loaded') {
+        pane.dataset.hint = 'unknown';
+      }
+    }, Math.max(0, navigation.started + loadTimeout - Date.now())));
+  };
+  // A click into an app takes focus away from this page: it's working, so no bar for this load.
+  window.addEventListener('blur', () => {
+    setTimeout(() => {
+      const pane = document.activeElement instanceof HTMLIFrameElement ? document.activeElement.closest('.hp-pane') : null;
+      const navigation = pane ? navigations.get(pane) : null;
+      if (navigation) {
+        navigation.touched = true;
+        clearHint(pane);
+      }
+    }, 0);
+  });
 
   // Another site's page (or a sandboxed one) can't be looked into: contentDocument is null.
   const crossOrigin = frame => {
@@ -235,8 +269,8 @@
   const timedOut = pane => {
     const navigation = navigations.get(pane);
     fail(pane, 'timeout');
-    askServer(pane).then(up => {
-      if (!up && navigations.get(pane) === navigation && pane.dataset.state === 'failed' && pane.dataset.reason === 'timeout') {
+    askServer(pane).then(state => {
+      if (state === 'down' && navigations.get(pane) === navigation && pane.dataset.state === 'failed' && pane.dataset.reason === 'timeout') {
         fail(pane, 'down');
       }
     });
@@ -244,7 +278,8 @@
 
   const watch = pane => {
     stopWatch(pane);
-    navigations.set(pane, {});
+    clearHint(pane);
+    navigations.set(pane, { started: Date.now() });
     pane.dataset.state = 'pending';
     watches.set(pane, [
       setTimeout(() => {
@@ -303,14 +338,17 @@
       // A late page from another site may be the browser's own error page: the timeout card stays while the server
       // is asked, and only an app that answers is shown.
       const navigation = navigations.get(pane);
-      askServer(pane).then(up => {
+      askServer(pane).then(state => {
         if (navigations.get(pane) !== navigation || pane.dataset.state !== 'failed' || pane.dataset.reason !== 'timeout') {
           return;
         }
-        if (up) {
-          pane.dataset.state = 'loaded';
-        } else {
+        if (state === 'down') {
           fail(pane, 'down');
+        } else {
+          pane.dataset.state = 'loaded';
+          if (state === 'unknown') {
+            offerHint(pane);
+          }
         }
       });
       return;
@@ -335,15 +373,18 @@
         }
       }, askGrace),
     ]);
-    askServer(pane).then(up => {
+    askServer(pane).then(state => {
       if (!stillAsking()) {
         return;
       }
-      if (up) {
+      if (state === 'down') {
+        fail(pane, 'down');
+      } else {
         stopWatch(pane);
         pane.dataset.state = 'loaded';
-      } else {
-        fail(pane, 'down');
+        if (state === 'unknown') {
+          offerHint(pane);
+        }
       }
     });
   };
@@ -393,6 +434,7 @@
     const frame = frameOf(pane);
     if (frame && frame.dataset.loaded === 'true') {
       stopWatch(pane);
+      clearHint(pane);
       navigations.set(pane, {});
       delete pane.dataset.state;
       frame.src = 'about:blank';
@@ -423,15 +465,23 @@
   shell.addEventListener('click', event => {
     const target = event.target instanceof Element ? event.target : null;
     const pane = target?.closest('.hp-pane');
-    if (!pane) {
+    // Only an app's pane: a homepage card's Retry is homepage.js's.
+    if (!pane || !frameOf(pane)) {
       return;
     }
     if (target.closest('[data-hp-retry]')) {
       navigate(pane, true);
     } else if (target.closest('[data-hp-show-anyway]')) {
       stopWatch(pane);
-      navigations.set(pane, {});
+      navigations.set(pane, { touched: true });
       pane.dataset.state = 'loaded';
+    } else if (target.closest('[data-hp-hint-close]')) {
+      const navigation = navigations.get(pane);
+      if (navigation) {
+        navigation.touched = true;
+      }
+      clearHint(pane);
+      frameOf(pane).focus();
     }
   });
 

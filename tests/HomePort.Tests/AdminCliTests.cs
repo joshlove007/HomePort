@@ -466,6 +466,35 @@ public sealed class AdminCliTests : IDisposable
         Assert.StartsWith("create-admin root: The user name 'root' or the email 'root@example.test' is already used", audit.Detail, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("root@corp.example.test", null)]
+    [InlineData("root", "alias@example.test")]
+    public async Task Create_admin_refuses_a_principal_name_or_other_address_before_asking_for_the_password(string username, string? email)
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Users.Add(new User
+            {
+                Username = "someone", Email = "someone@example.test", PrincipalName = "Root@Corp.example.test",
+                OtherEmails = "alias@example.test", Created = DateTime.UtcNow,
+            });
+            await db.SaveChangesAsync(Ct);
+        });
+        var asked = false;
+        using var input = new InputThen(() =>
+        {
+            asked = true;
+            return Task.CompletedTask;
+        }, "Good-pass-word-1");
+
+        var (code, output) = await RunAsync(input, ["create-admin", username, .. email is null ? Array.Empty<string>() : ["--email", email]]);
+
+        Assert.Equal(1, code);
+        Assert.Contains("is already used by another account", output, StringComparison.Ordinal);
+        Assert.False(asked);
+        await _factory.UpdateAsync(async db => Assert.Equal("someone", (await db.Users.SingleAsync(Ct)).Username));
+    }
+
     /// <summary>Runs <paramref name="meanwhile"/> while the password is being typed, then answers with it.</summary>
     private sealed class InputThen(Func<Task> meanwhile, string password) : TextReader
     {

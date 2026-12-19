@@ -116,8 +116,8 @@ internal static class SignInMethods
     /// <summary>
     /// Whether sign-in would accept <paramref name="link"/> now: its provider is switched on, has the client id and
     /// discovery URL the flow needs (<see cref="OidcFlow.StartAsync"/>) and the credential the token exchange sends (for
-    /// Entra with a certificate, a certificate HomePort can read; in public-client mode, nothing; otherwise its client
-    /// secret, stored or in its file, readable; while no mode was chosen, nothing either when there's no secret at all),
+    /// Entra with a certificate, a certificate HomePort can read; set to public-client mode, nothing; otherwise, a
+    /// confidential client or one whose mode no Admin chose yet, its client secret, stored or in its file, readable),
     /// and the discovery document sign-in has cached (what it checks the
     /// tokens' issuer against, and so what links are matched on) is complete and names the link's issuer. Without a
     /// cached document the issuer isn't known, so the link doesn't count.
@@ -148,7 +148,10 @@ internal static class SignInMethods
         }
 
         // A public client proves itself with PKCE alone. Anything else is a confidential client, which the provider only
-        // lets in with its secret: the file named in the settings, else the stored one, readable now.
+        // lets in with its secret: the file named in the settings, else the stored one, readable now. A provider whose
+        // mode no Admin chose yet (an imported one) only counts with a readable secret too: sign-in would send none
+        // without one, and whether the provider then lets it in depends on how the client is registered there, which
+        // HomePort can't see. Only an explicit public client counts without a secret.
         if (provider.IsPublicClient)
         {
             return true;
@@ -156,12 +159,6 @@ internal static class SignInMethods
 
         var secretName = OidcProviderSettings.SecretName(preset.Id);
         var fileReference = SecretFileReference(provider);
-        // Not chosen yet: sign-in then sends a secret only if there is one, so with no secret stored and no file it
-        // signs in as a public client would.
-        if (!provider.ClientAuthChosen && fileReference is null && !await secrets.ExistsAsync(secretName, cancellationToken))
-        {
-            return true;
-        }
 
         // The file as read before the transaction, and only while the settings still name that same file.
         return fileReference is { } reference
