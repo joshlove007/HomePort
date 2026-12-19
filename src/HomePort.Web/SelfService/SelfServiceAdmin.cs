@@ -38,6 +38,12 @@ internal static class SelfServiceAdmin
         }
 
         var secrets = services.GetRequiredService<SecretStore>();
+        if (!SecretStore.KeepsStored(registrationPassword) && registrationPassword.Length > PasswordSignIn.MaxPasswordLength)
+        {
+            // The form never accepts anything longer, so it could never be typed.
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, $"The registration password can be at most {PasswordSignIn.MaxPasswordLength} characters.");
+        }
+
         var willHavePassword = SecretStore.KeepsStored(registrationPassword)
             ? await secrets.ExistsAsync(SelfServiceSettings.RegistrationPasswordSecret)
             : registrationPassword.Length > 0;

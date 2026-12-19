@@ -3,6 +3,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.SelfService;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -141,6 +142,21 @@ public sealed class RegistrationTests : IClassFixture<SelfServiceFixture>
 
         var right = await RegisterAsync(client, SigninFixture.NewIp(), "code-person", "code-person@example.test", "family-only");
         Assert.Contains("Account created", right, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_registration_password_too_long_to_type_is_refused_on_save()
+    {
+        var admin = new CurrentUser(1, "setup-admin", GroupLevels.Admin, null);
+        var settings = new SelfServiceSettings { Registration = SelfServiceSettings.RegistrationPassword };
+
+        var tooLong = await _fixture.Signin.WithScopeAsync(services =>
+            SelfServiceAdmin.SaveAsync(services, admin, settings, new string('x', PasswordSignIn.MaxPasswordLength + 1)));
+        var longest = await _fixture.Signin.WithScopeAsync(services =>
+            SelfServiceAdmin.SaveAsync(services, admin, settings, new string('x', PasswordSignIn.MaxPasswordLength)));
+
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, tooLong!.Status);
+        Assert.Null(longest);
     }
 
     [Fact]

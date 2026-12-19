@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Integrations;
+using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 
 namespace HomePort.Web.Mail;
@@ -10,7 +11,7 @@ namespace HomePort.Web.Mail;
 /// message or the password is ever logged.
 /// </summary>
 internal sealed partial class Mailer(
-    SettingsStore settings, SecretStore secrets, HomePortOptions options, CustomCertificateAuthority authority, TimeProvider time, ILogger<Mailer> logger)
+    HomePortDb db, SettingsStore settings, SecretStore secrets, HomePortOptions options, CustomCertificateAuthority authority, TimeProvider time, ILogger<Mailer> logger)
 {
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
@@ -33,21 +34,32 @@ internal sealed partial class Mailer(
     /// <summary>Sends <paramref name="mail"/>. Throws <see cref="MailException"/> when it can't.</summary>
     public async Task SendAsync(OutgoingMail mail, CancellationToken cancellationToken)
     {
-        var saved = await GetSettingsAsync(cancellationToken);
-        if (!saved.IsConfigured)
-        {
-            throw new MailException(MailFailure.NotConfigured);
-        }
-
         if (!MailAddresses.IsUsable(mail.To))
         {
             throw new MailException(MailFailure.RecipientRefused);
         }
 
+        // The settings and the stored password from one snapshot, so a save in between can't pair the old server with
+        // the new password. The snapshot ends before connecting; a file reference (from the same snapshot) is read after.
+        var (saved, stored) = await SettingsSnapshot.ReadAsync(db, async () =>
+        {
+            var current = await GetSettingsAsync(cancellationToken);
+            var secret = current.Username.Length > 0 && current.PasswordFile.Trim().Length == 0
+                ? await secrets.GetAsync(MailSettings.PasswordSecret, cancellationToken)
+                : null;
+            return (current, secret);
+        }, cancellationToken);
+        if (!saved.IsConfigured)
+        {
+            throw new MailException(MailFailure.NotConfigured);
+        }
+
         string? password = null;
         if (saved.Username.Length > 0)
         {
-            password = await secrets.ResolveAsync(MailSettings.PasswordSecret, saved.PasswordFile.Trim() is { Length: > 0 } file ? file : null, cancellationToken);
+            password = saved.PasswordFile.Trim() is { Length: > 0 } file
+                ? await secrets.ResolveAsync(MailSettings.PasswordSecret, file, cancellationToken)
+                : stored;
             if (string.IsNullOrEmpty(password))
             {
                 throw new MailException(MailFailure.NoPassword);

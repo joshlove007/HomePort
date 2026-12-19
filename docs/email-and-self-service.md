@@ -24,7 +24,9 @@ if you want, create their own accounts. All of it is set up by an **Admin** (Co-
    password is write-only: the page shows `***Secure***` when one is stored; leave it as it is to keep it, clear it
    to remove it. With Docker secrets, put `file:/run/secrets/<name>` in *Or read the password from a file* instead
    (the file is read each time and nothing is stored). HomePort never sends a password over an unencrypted
-   connection, so *None* only works without one.
+   connection, so *None* only works without one. Like every stored credential, the password only goes to the server
+   it was saved for: changing the server, port or security, or trusting the uploaded CA, needs it typed again (or
+   cleared). A password file has to be cleared and saved, then set again.
 4. **From address** (many servers only accept the address you sign in with, or one of its aliases) and **From name**.
 5. **Address for links in emails**: the address people use to reach HomePort, for example
    `https://homepage.example.com`. Empty uses the `HomePort__PublicUrl` setting. It is never taken from the request,

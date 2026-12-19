@@ -171,6 +171,27 @@ public sealed class PasswordRecoveryTests : IClassFixture<SelfServiceFixture>
     }
 
     [Fact]
+    public async Task Changing_the_email_away_and_back_does_not_revive_a_link()
+    {
+        await UseDefaultsAsync();
+        var user = await _fixture.AddUserAsync("reset-aba", Password, email: "reset-aba@example.test");
+        var admin = await _fixture.AddUserAsync("reset-aba-admin", Password, GroupLevels.Admin);
+        using var adminClient = await _fixture.Factory.SignedInClientAsync(admin);
+        await RequestAsync("reset-aba", SigninFixture.NewIp());
+        var token = SelfServiceFixture.TokenIn((await _fixture.Smtp.WaitForAsync(m => m.To == "reset-aba@example.test")).Body);
+
+        foreach (var email in new[] { "elsewhere@example.test", "reset-aba@example.test" })
+        {
+            using var put = await adminClient.PutAsJsonAsync(new Uri($"/api/v2/users/{user.Id}", UriKind.Relative), new { email }, Cancel);
+            Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+        }
+
+        Assert.Empty(await TokensAsync(user.Id));
+        using var client = _fixture.Factory.AnonymousClient();
+        Assert.Contains("This link doesn't work", await SelfServiceFixture.GetPageAsync(client, SigninFixture.NewIp(), $"{PasswordRecovery.ResetPath}?token={token}"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Admins_are_told_to_ask_another_admin_unless_allowed()
     {
         await UseDefaultsAsync();

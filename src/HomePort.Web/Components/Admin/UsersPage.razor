@@ -360,7 +360,7 @@
                 UserRules.NoteIdentifierChange(caller, user);
             }
 
-            user.Email = email;
+            await UserRules.SetEmailAsync(db, user, email, CancellationToken.None);
             changed.Add("email");
         }
 

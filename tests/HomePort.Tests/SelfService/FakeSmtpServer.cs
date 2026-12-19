@@ -38,6 +38,9 @@ internal sealed class FakeSmtpServer : IAsyncDisposable
     /// <summary>When set, AUTH must carry exactly these.</summary>
     public (string User, string Password)? Credentials { get; set; }
 
+    /// <summary>Never answer QUIT (and keep the connection open), as a stuck server would after taking the message.</summary>
+    public bool SilentQuit { get; set; }
+
     /// <summary>Only offer AUTH LOGIN (as some providers do).</summary>
     public bool LoginOnly { get; set; }
 
@@ -127,7 +130,7 @@ internal sealed class FakeSmtpServer : IAsyncDisposable
                 await session.WriteAsync("220 fake.example.test ESMTP");
                 await ConverseAsync(session);
             }
-            catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or System.Security.Authentication.AuthenticationException)
+            catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or OperationCanceledException or System.Security.Authentication.AuthenticationException)
             {
             }
         }
@@ -196,6 +199,9 @@ internal sealed class FakeSmtpServer : IAsyncDisposable
                     Messages.Enqueue(Parse(from!, to!, raw.ToString()));
                     await session.WriteAsync("250 queued");
                     break;
+                case "QUIT" when SilentQuit:
+                    await Task.Delay(Timeout.Infinite, _stop.Token);
+                    return;
                 case "QUIT":
                     await session.WriteAsync("221 bye");
                     return;

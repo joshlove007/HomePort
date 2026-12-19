@@ -14,6 +14,11 @@ internal static class MailAdmin
 {
     public const string AdminOnly = "Only Admins can change email settings or send a test email.";
     public const string TooManyTests = "That's a lot of test emails. Try again in a few minutes.";
+    public const string ReenterPassword =
+        "Enter the mail password again (or clear it) when you change the server, port or security, or trust the uploaded CA.";
+    public const string ReenterPasswordFile =
+        "The mail password is read from a file. To send it to another server (or trust the uploaded CA), clear the file " +
+        "reference and save, then set it again.";
 
     public const int TestsPerWindow = 5;
     public static readonly TimeSpan TestWindow = TimeSpan.FromMinutes(10);
@@ -80,14 +85,42 @@ internal static class MailAdmin
             return new AdminError(StatusCodes.Status422UnprocessableEntity, problem);
         }
 
-        await services.GetRequiredService<SettingsStore>().SaveAsync(MailSettings.Section, submitted);
-        await services.GetRequiredService<SecretStore>().ApplyAsync(MailSettings.PasswordSecret, password);
+        var store = services.GetRequiredService<SettingsStore>();
+        var secrets = services.GetRequiredService<SecretStore>();
+        var saved = await store.GetAsync<MailSettings>(MailSettings.Section);
+        if (submitted.Host.Length > 0 && MovesCredential(saved, submitted))
+        {
+            // The stored password, or the file it's read from, would go to another server or with a weaker check.
+            if (SecretStore.KeepsStored(password) && await secrets.ExistsAsync(MailSettings.PasswordSecret))
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterPassword);
+            }
+
+            if (saved.PasswordFile.Length > 0 && string.Equals(saved.PasswordFile, submitted.PasswordFile, StringComparison.Ordinal))
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterPasswordFile);
+            }
+        }
+
+        await store.SaveAsync(MailSettings.Section, submitted);
+        await secrets.ApplyAsync(MailSettings.PasswordSecret, password);
         var db = services.GetRequiredService<HomePortDb>();
         AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "mail.update",
             SecretStore.KeepsStored(password) ? "Email settings saved" : "Email settings saved; password changed");
         await db.SaveChangesAsync();
         return null;
     }
+
+    /// <summary>
+    /// The credential-binding rule (<see cref="Settings.CredentialBindings"/>) for the mail server: the stored password
+    /// only goes to the server, port and kind of connection it was saved for, with at least as strict a certificate
+    /// check. Anything else needs it sent again, so changing settings can't make HomePort hand it to another server.
+    /// </summary>
+    internal static bool MovesCredential(MailSettings before, MailSettings after) =>
+        !string.Equals(before.Host.Trim(), after.Host.Trim(), StringComparison.OrdinalIgnoreCase) ||
+        before.Port != after.Port ||
+        !string.Equals(before.Security, after.Security, StringComparison.Ordinal) ||
+        Homepage.CertificateCheck.Weakens((false, before.UseCustomCertificate), (false, after.UseCustomCertificate));
 
     /// <summary>Sends a test email with the saved settings to <paramref name="to"/>. Returns whether it worked and what to show.</summary>
     public static async Task<(bool Sent, string Message)> SendTestAsync(IServiceScopeFactory scopes, CurrentUser caller, string? to, CancellationToken cancellationToken)

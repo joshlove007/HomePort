@@ -1,5 +1,6 @@
 using System.Net;
 using HomePort.Data;
+using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
@@ -79,12 +80,12 @@ public sealed class MailTests : IClassFixture<SelfServiceFixture>
             await File.WriteAllTextAsync(HomepageSetup.CustomCaPath(options), authority.ExportCertificatePem(), Cancel);
             try
             {
-                await SaveAsync(admin, Settings(startTls.Port, MailSettings.SecurityStartTls, customCa: true), SecretStore.Masked);
+                await SaveAsync(admin, Settings(startTls.Port, MailSettings.SecurityStartTls, customCa: true), SmtpPassword);
                 Assert.True((await SendTestAsync(admin, "tls@example.test")).Sent);
                 await startTls.WaitForAsync(m => m.To == "tls@example.test");
                 Assert.Equal(("mailer@example.test", SmtpPassword), Assert.Single(startTls.SignIns));
 
-                await SaveAsync(admin, Settings(implicitTls.Port, MailSettings.SecurityTls, customCa: true), SecretStore.Masked);
+                await SaveAsync(admin, Settings(implicitTls.Port, MailSettings.SecurityTls, customCa: true), SmtpPassword);
                 Assert.True((await SendTestAsync(admin, "implicit@example.test")).Sent);
                 await implicitTls.WaitForAsync(m => m.To == "implicit@example.test");
 
@@ -133,6 +134,75 @@ public sealed class MailTests : IClassFixture<SelfServiceFixture>
     }
 
     [Fact]
+    public async Task The_stored_password_only_goes_to_the_server_it_was_saved_for()
+    {
+        var admin = await SignedInAdminAsync("mail-binding");
+        var saved = Settings(2525, MailSettings.SecurityStartTls, customCa: false);
+        await SaveAsync(admin, saved, SmtpPassword);
+
+        MailSettings Changed(Action<MailSettings> change)
+        {
+            var next = Settings(2525, MailSettings.SecurityStartTls, customCa: false);
+            change(next);
+            return next;
+        }
+
+        foreach (var moved in new[]
+        {
+            Changed(s => s.Host = "smtp.elsewhere.example.test"),
+            Changed(s => s.Port = 465),
+            Changed(s => s.Security = MailSettings.SecurityTls),
+            Changed(s => s.UseCustomCertificate = true),
+        })
+        {
+            Assert.Equal(MailAdmin.ReenterPassword, (await TrySaveAsync(admin, moved, SecretStore.Masked))!.Message);
+            Assert.Equal(MailAdmin.ReenterPassword, (await TrySaveAsync(admin, moved, null))!.Message);
+        }
+
+        Assert.Equal(SmtpPassword, await SecretAsync());
+        Assert.Equal("127.0.0.1", (await SavedAsync()).Host);
+        // Same server: the mask keeps it. Another server: typing it again (or clearing it) is fine.
+        await SaveAsync(admin, Changed(s => s.Username = "other@example.test"), SecretStore.Masked);
+        await SaveAsync(admin, Changed(s => s.Host = "smtp.elsewhere.example.test"), "Typed-again-1");
+        await SaveAsync(admin, Settings(2525, MailSettings.SecurityStartTls, customCa: false), string.Empty);
+        Assert.Null(await SecretAsync());
+
+        // A password read from a file is bound the same way: the reference has to be cleared and set again.
+        var withFile = Changed(s => s.PasswordFile = "file:/run/secrets/smtp_password");
+        await SaveAsync(admin, withFile, string.Empty);
+        var fileMoved = Changed(s =>
+        {
+            s.PasswordFile = "file:/run/secrets/smtp_password";
+            s.Host = "smtp.elsewhere.example.test";
+        });
+        Assert.Equal(MailAdmin.ReenterPasswordFile, (await TrySaveAsync(admin, fileMoved, string.Empty))!.Message);
+        Assert.Equal("127.0.0.1", (await SavedAsync()).Host);
+        await SaveAsync(admin, Changed(s => s.Host = "smtp.elsewhere.example.test"), string.Empty);
+        await SaveAsync(admin, fileMoved, string.Empty);
+    }
+
+    [Fact]
+    public async Task An_accepted_email_counts_as_sent_even_when_the_server_never_says_goodbye()
+    {
+        await _fixture.UseMailAsync();
+        var admin = await SignedInAdminAsync("mail-quit");
+        _fixture.Smtp.SilentQuit = true;
+        try
+        {
+            var started = DateTime.UtcNow;
+            var (sent, message) = await SendTestAsync(admin, "slow-goodbye@example.test");
+
+            Assert.True(sent, message);
+            Assert.True(DateTime.UtcNow - started < Mailer.Timeout);
+            await _fixture.Smtp.WaitForAsync(m => m.To == "slow-goodbye@example.test");
+        }
+        finally
+        {
+            _fixture.Smtp.SilentQuit = false;
+        }
+    }
+
+    [Fact]
     public void Header_values_cannot_add_headers()
     {
         var text = MailText.Build("homeport@example.test", "Home\r\nBcc: evil@example.test", new OutgoingMail("to@example.test", "Hi\r\nBcc: evil@example.test", "Body"), DateTimeOffset.UnixEpoch);
@@ -169,11 +239,14 @@ public sealed class MailTests : IClassFixture<SelfServiceFixture>
         return new CurrentUser(user.Id, user.Username, groupId, sessionId);
     }
 
-    private async Task SaveAsync(CurrentUser admin, MailSettings settings, string? password)
-    {
-        var error = await _fixture.Signin.WithScopeAsync(services => MailAdmin.SaveAsync(services, admin, settings, password));
-        Assert.Null(error);
-    }
+    private async Task SaveAsync(CurrentUser admin, MailSettings settings, string? password) =>
+        Assert.Null(await TrySaveAsync(admin, settings, password));
+
+    private Task<AdminError?> TrySaveAsync(CurrentUser admin, MailSettings settings, string? password) =>
+        _fixture.Signin.WithScopeAsync(services => MailAdmin.SaveAsync(services, admin, settings, password));
+
+    private Task<MailSettings> SavedAsync() =>
+        _fixture.Signin.WithScopeAsync(services => services.GetRequiredService<SettingsStore>().GetAsync<MailSettings>(MailSettings.Section, Cancel));
 
     private Task<(bool Sent, string Message)> SendTestAsync(CurrentUser admin, string to) =>
         MailAdmin.SendTestAsync(_fixture.Factory.Services.GetRequiredService<IServiceScopeFactory>(), admin, to, Cancel);

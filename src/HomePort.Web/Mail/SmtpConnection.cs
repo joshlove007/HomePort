@@ -101,16 +101,22 @@ internal sealed class SmtpConnection : IAsyncDisposable
         await WriteAsync(MailText.Build(target.FromAddress, target.FromName, mail, now) + "\r\n.\r\n", cancellationToken);
         Expect(await ReadReplyAsync(cancellationToken), MailFailure.MessageRefused, 250);
 
+        // The email is accepted. Say goodbye politely, but nothing after this (a server that hangs up, never answers or
+        // takes until the deadline) makes it a failure.
         try
         {
-            await WriteAsync("QUIT\r\n", cancellationToken);
-            await ReadReplyAsync(cancellationToken);
+            using var goodbye = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            goodbye.CancelAfter(QuitTimeout);
+            await WriteAsync("QUIT\r\n", goodbye.Token);
+            await ReadReplyAsync(goodbye.Token);
         }
-        catch (Exception exception) when (exception is IOException or MailException)
+        catch (Exception exception) when (exception is IOException or SocketException or ObjectDisposedException or MailException or OperationCanceledException)
         {
-            // The email is accepted; a server that hangs up without a goodbye doesn't change that.
         }
     }
+
+    /// <summary>How long to wait for the server's goodbye once the email is accepted.</summary>
+    internal static readonly TimeSpan QuitTimeout = TimeSpan.FromSeconds(5);
 
     private async Task<HashSet<string>> HelloAsync(CancellationToken cancellationToken)
     {
