@@ -1,6 +1,8 @@
 @inherits AdminPage
 @implements IDisposable
 @using HomePort.Web.Homepage
+@using HomePort.Web.Components.Portal
+@using HomePort.Web.Tabs
 @inject HomepageWidgets Widgets
 
 @* At the top of a widget's settings page (AdminLayout puts it there): whether its widgets are on the homepage, who
@@ -12,9 +14,10 @@
         @foreach (var row in _rows)
         {
             <div class="d-flex align-center flex-wrap gap-3 hp-admin-widget-row">
+                <span class="hp-list-tile"><TabIconView Icon="@(row.Widget is { } widget ? TabIcons.Known(widget.Icon) : TabIcon.Fallback)" /></span>
                 <div class="hp-admin-card-body" style="min-width: 10rem">
                     <div class="hp-admin-card-title">@row.Title</div>
-                    <WidgetStatusBadge Status="row.Status" />
+                    <StatusBadge Status="row.Status" />
                 </div>
                 <WidgetRowControls Title="@row.Title" Enabled="row.Enabled" GroupId="row.GroupId" RefreshSeconds="row.RefreshSeconds"
                                    DefaultRefreshSeconds="row.Widget?.Attribute.RefreshSeconds" ShowRefresh="ShowRefresh" GroupChoices="_groupChoices"

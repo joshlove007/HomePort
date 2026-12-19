@@ -1,0 +1,34 @@
+@* The one status vocabulary of the admin pages (docs/development.md, "Admin page template"): Off, Needs setup, OK or
+   Problem, each with its own colour from the shared status tokens and a dot, so it never depends on colour alone. An
+   optional detail follows in muted text ("OK · 200"). *@
+<span class="@($"hp-status hp-status-{Css}")" title="@Title">@Text@if (Detail is not null){<span class="hp-status-detail"> · @Detail</span>}</span>
+
+@code {
+    [Parameter, EditorRequired]
+    public AdminStatus Status { get; set; }
+
+    [Parameter]
+    public string? Detail { get; set; }
+
+    /// <summary>A longer explanation on hover.</summary>
+    [Parameter]
+    public string? Title { get; set; }
+
+    private string Css => Status switch
+    {
+        AdminStatus.Ok => "ok",
+        AdminStatus.NeedsSetup => "setup",
+        AdminStatus.Problem => "problem",
+        _ => "off",
+    };
+
+    internal static string Words(AdminStatus status) => status switch
+    {
+        AdminStatus.Ok => "OK",
+        AdminStatus.NeedsSetup => "Needs setup",
+        AdminStatus.Problem => "Problem",
+        _ => "Off",
+    };
+
+    private string Text => Words(Status);
+}

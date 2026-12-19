@@ -9,91 +9,101 @@
 
 <PageTitle>Email · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Email</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    The mail server HomePort sends password reset links and account confirmations through. Only Admins see this page.
-    Turn those on under <MudLink Href="/admin/recovery">Sign-in &amp; SSO › Recovery &amp; sign-up</MudLink>.
-</MudText>
-
-@if (_settings is not null)
-{
-    <MudStack Spacing="4">
-        @if (!_savedConfigured)
+<AdminPageShell Title="Email">
+    <DescriptionContent>
+        The mail server HomePort sends password reset links and account confirmations through. Only Admins see this page.
+        Turn those on under <MudLink Href="/admin/recovery">Sign-in &amp; SSO › Recovery &amp; sign-up</MudLink>.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_settings is not null)
         {
-            <MudAlert Severity="Severity.Info">Email isn't set up yet. Enter a mail server and a sender address, then save and send a test email.</MudAlert>
-        }
-        else if (_linkBase is null)
-        {
-            <MudAlert Severity="Severity.Warning">
-                Enter the address people use to reach HomePort below (or set <code>HomePort__PublicUrl</code>): emails can't
-                carry reset or confirmation links without it.
-            </MudAlert>
-        }
-
-        <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Mail server (SMTP)</MudText></MudCardHeader>
-            <MudCardContent>
-                <MudTextField T="string" @bind-Value="_settings.Host" Label="Server" Placeholder="smtp.example.com"
-                              HelperText="Leave empty to switch email off." />
-                <MudSelect T="string" Value="_settings.Security" ValueChanged="SecurityChanged" Label="Security" Class="mt-4">
-                    <MudSelectItem Value="@MailSettings.SecurityStartTls">STARTTLS (usually port 587)</MudSelectItem>
-                    <MudSelectItem Value="@MailSettings.SecurityTls">TLS (usually port 465)</MudSelectItem>
-                    <MudSelectItem Value="@MailSettings.SecurityNone">None (a relay on your own network, port 25)</MudSelectItem>
-                </MudSelect>
-                <MudNumericField T="int" @bind-Value="_settings.Port" Label="Port" Min="1" Max="65535" Class="mt-4" />
-                <MudSwitch T="bool" @bind-Value="_settings.UseCustomCertificate" Color="Color.Primary" Class="mt-4"
-                           Label="Check the server's certificate against the CA uploaded on the Homepage settings page" />
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">
-                    HomePort always checks the server's certificate and its host name. Turn this on for a server whose
-                    certificate comes from your own certificate authority.
-                </MudText>
-            </MudCardContent>
-        </MudCard>
-
-        <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Sign in to the server</MudText></MudCardHeader>
-            <MudCardContent>
-                <MudTextField T="string" @bind-Value="_settings.Username" Label="User name" autocomplete="off"
-                              HelperText="Leave empty for a relay that doesn't ask. Never sent unencrypted." />
-                <MudTextField T="string" @bind-Value="_password" Label="Password" InputType="InputType.Password" Class="mt-4" autocomplete="new-password"
-                              HelperText="Write-only. Leave as is to keep the stored password, clear it to remove it. For Gmail or Microsoft 365, use an app password." />
-                <MudTextField T="string" @bind-Value="_settings.PasswordFile" Label="Or read the password from a file" Placeholder="file:/run/secrets/smtp_password" Class="mt-4" />
-            </MudCardContent>
-        </MudCard>
-
-        <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Sender and links</MudText></MudCardHeader>
-            <MudCardContent>
-                <MudTextField T="string" @bind-Value="_settings.FromAddress" Label="From address" Placeholder="homeport@example.com"
-                              HelperText="Many servers only accept the address you sign in with, or one of its aliases." />
-                <MudTextField T="string" @bind-Value="_settings.FromName" Label="From name" Class="mt-4" />
-                <MudTextField T="string" @bind-Value="_settings.PortalUrl" Label="Address for links in emails" Placeholder="https://homepage.example.com" Class="mt-4"
-                              HelperText="@PortalUrlHelp" />
-            </MudCardContent>
-        </MudCard>
-
-        <div>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-        </div>
-
-        <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Test</MudText></MudCardHeader>
-            <MudCardContent>
-                <MudText Class="mb-2">Sends a short email with the saved settings. Up to @MailAdmin.TestsPerWindow tests every @((int)MailAdmin.TestWindow.TotalMinutes) minutes.</MudText>
-                <MudTextField T="string" @bind-Value="_testTo" Label="Send a test email to" InputType="InputType.Email" />
-                @if (_testResult is { } result)
+            <MudStack Spacing="4">
+                @if (!_savedConfigured)
                 {
-                    <MudAlert Severity="@(result.Sent ? Severity.Success : Severity.Warning)" Dense="true" Class="mt-3" role="status">@result.Message</MudAlert>
+                    <MudAlert Severity="Severity.Info">Email isn't set up yet. Enter a mail server and a sender address, then save and send a test email.</MudAlert>
                 }
-            </MudCardContent>
-            <MudCardActions>
-                <MudButton Variant="Variant.Outlined" OnClick="SendTestAsync" Disabled="@(_busy || !_savedConfigured)">Send test email</MudButton>
-            </MudCardActions>
-        </MudCard>
-    </MudStack>
-}
+                else if (_linkBase is null)
+                {
+                    <MudAlert Severity="Severity.Warning">
+                        Enter the address people use to reach HomePort below (or set <code>HomePort__PublicUrl</code>): emails can't
+                        carry reset or confirmation links without it.
+                    </MudAlert>
+                }
+
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Mail server (SMTP)</MudText></MudCardHeader>
+                    <MudCardContent>
+                        <MudTextField T="string" @bind-Value="_settings.Host" Label="Server" Placeholder="smtp.example.com"
+                                      HelperText="Leave empty to switch email off." />
+                        <MudSelect T="string" Value="_settings.Security" ValueChanged="SecurityChanged" Label="Security" Class="mt-4">
+                            <MudSelectItem Value="@MailSettings.SecurityStartTls">STARTTLS (usually port 587)</MudSelectItem>
+                            <MudSelectItem Value="@MailSettings.SecurityTls">TLS (usually port 465)</MudSelectItem>
+                            <MudSelectItem Value="@MailSettings.SecurityNone">None (a relay on your own network, port 25)</MudSelectItem>
+                        </MudSelect>
+                        <MudNumericField T="int" @bind-Value="_settings.Port" Label="Port" Min="1" Max="65535" Class="mt-4" />
+                        <MudSwitch T="bool" @bind-Value="_settings.UseCustomCertificate" Color="Color.Primary" Class="mt-4"
+                                   Label="Check the server's certificate against the CA uploaded on the Homepage settings page" />
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                            HomePort always checks the server's certificate and its host name. Turn this on for a server whose
+                            certificate comes from your own certificate authority.
+                        </MudText>
+                    </MudCardContent>
+                </MudCard>
+
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Sign in to the server</MudText></MudCardHeader>
+                    <MudCardContent>
+                        <MudTextField T="string" @bind-Value="_settings.Username" Label="User name" autocomplete="off"
+                                      HelperText="Leave empty for a relay that doesn't ask. Never sent unencrypted." />
+                        <MudTextField T="string" @bind-Value="_password" Label="Password" InputType="InputType.Password" Class="mt-4" autocomplete="new-password"
+                                      HelperText="Write-only. Leave as is to keep the stored password, clear it to remove it. For Gmail or Microsoft 365, use an app password." />
+                        <MudTextField T="string" @bind-Value="_settings.PasswordFile" Label="Or read the password from a file" Placeholder="file:/run/secrets/smtp_password" Class="mt-4" />
+                    </MudCardContent>
+                </MudCard>
+
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Sender and links</MudText></MudCardHeader>
+                    <MudCardContent>
+                        <MudTextField T="string" @bind-Value="_settings.FromAddress" Label="From address" Placeholder="homeport@example.com"
+                                      HelperText="Many servers only accept the address you sign in with, or one of its aliases." />
+                        <MudTextField T="string" @bind-Value="_settings.FromName" Label="From name" Class="mt-4" />
+                        <MudTextField T="string" @bind-Value="_settings.PortalUrl" Label="Address for links in emails" Placeholder="https://homepage.example.com" Class="mt-4"
+                                      HelperText="@PortalUrlHelp" />
+                    </MudCardContent>
+                </MudCard>
+
+                <div>
+                </div>
+
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Test</MudText></MudCardHeader>
+                    <MudCardContent>
+                        <MudText Class="mb-2">Sends a short email with the saved settings. Up to @MailAdmin.TestsPerWindow tests every @((int)MailAdmin.TestWindow.TotalMinutes) minutes.</MudText>
+                        <MudTextField T="string" @bind-Value="_testTo" Label="Send a test email to" InputType="InputType.Email" />
+                        @if (_testResult is { } result)
+                        {
+                            <MudAlert Severity="@(result.Sent ? Severity.Success : Severity.Warning)" Dense="true" Class="mt-3" role="status">@result.Message</MudAlert>
+                        }
+                    </MudCardContent>
+                    <MudCardActions>
+                        <MudButton Variant="Variant.Outlined" OnClick="SendTestAsync" Disabled="@(_busy || !_savedConfigured)">Send test email</MudButton>
+                    </MudCardActions>
+                </MudCard>
+            </MudStack>
+        }
+
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _settings, _password };
+
+    private Task DiscardAsync() => LoadAsync();
+
     private MailSettings? _settings;
     private string? _password;
     private string? _testTo;
@@ -116,6 +126,7 @@
         _linkBase = mailer.LinkBase(_settings);
         _password = await services.GetRequiredService<SecretStore>().ExistsAsync(MailSettings.PasswordSecret) ? SecretStore.Masked : string.Empty;
         _testTo ??= await ReadAsync(db => db.Users.Where(u => u.Id == Caller.Id).Select(u => u.Email).FirstOrDefaultAsync());
+        _saved.Take(Snapshot);
     }
 
     // A port that was the previous choice's usual one follows the new choice.

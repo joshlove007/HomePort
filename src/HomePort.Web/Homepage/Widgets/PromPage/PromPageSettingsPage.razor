@@ -13,60 +13,58 @@
 
 <PageTitle>PromPage · Homepage · Admin · HomePort</PageTitle>
 
-<div class="hp-page-header">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">PromPage</MudText>
-        <MudText Class="mud-text-secondary">
-            Shows the services on a PromPage status page, read from its API (<code>/api/services</code>). PromPage has no sign-in
-            of its own; add a token only when a proxy in front of it asks for one. HomePort sends it from the server.
-        </MudText>
-    </div>
-</div>
+<AdminPageShell Title="PromPage">
+    <DescriptionContent>
+        Shows the services on a PromPage status page, read from its API (<code>/api/services</code>). PromPage has no sign-in
+        of its own; add a token only when a proxy in front of it asks for one. HomePort sends it from the server.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_form is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudPaper Outlined="true" Class="pa-4 mb-4">
+                <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+                <MudStack Spacing="3" Class="mt-2">
+                    <MudTextField @bind-Value="_form.Settings.Url" Label="PromPage URL" Placeholder="http://status.lan:3000" Disabled="!_isAdmin"
+                                  MaxLength="PromPageAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach PromPage." />
+                    <MudTextField @bind-Value="_form.Token" Label="Bearer token" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
+                                  MaxLength="PromPageAdmin.MaxTokenLength"
+                                  HelperText="Optional and write-only. Leave as is to keep the stored token, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
+                    <MudSwitch T="bool" @bind-Value="_form.Settings.DisableCertCheck" Color="Color.Warning" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+                    <MudSwitch T="bool" @bind-Value="_form.Settings.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
+                               Label="Check the HTTPS certificate against the custom CA uploaded under Widgets" />
+                    @if (!_isAdmin)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change the connection.</MudText>
+                    }
+                    <div>
+                        <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
+                    </div>
+                    @if (_test is { } test)
+                    {
+                        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
+                    }
+                </MudStack>
+            </MudPaper>
 
-@if (_form is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudPaper Outlined="true" Class="pa-4 mb-4">
-        <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-        <MudStack Spacing="3" Class="mt-2">
-            <MudTextField @bind-Value="_form.Settings.Url" Label="PromPage URL" Placeholder="http://status.lan:3000" Disabled="!_isAdmin"
-                          MaxLength="PromPageAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach PromPage." />
-            <MudTextField @bind-Value="_form.Token" Label="Bearer token" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
-                          MaxLength="PromPageAdmin.MaxTokenLength"
-                          HelperText="Optional and write-only. Leave as is to keep the stored token, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
-            <MudSwitch T="bool" @bind-Value="_form.Settings.DisableCertCheck" Color="Color.Warning" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
-            <MudSwitch T="bool" @bind-Value="_form.Settings.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
-                       Label="Check the HTTPS certificate against the custom CA uploaded under Widgets" />
-            @if (!_isAdmin)
-            {
-                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change the connection.</MudText>
-            }
-            <div>
-                <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
-            </div>
-            @if (_test is { } test)
-            {
-                <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
-            }
-        </MudStack>
-    </MudPaper>
+            <MudPaper Outlined="true" Class="pa-4">
+                <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
+                <MudStack Spacing="3" Class="mt-2">
+                    <MudTextField @bind-Value="_form.Settings.Header" Label="Title" MaxLength="PromPageAdmin.MaxHeaderLength" />
+                    <MudSwitch T="bool" @bind-Value="_form.Settings.HeaderToggle" Color="Color.Primary" Label="Show the title" />
+                    <MudSwitch T="bool" @bind-Value="_form.Settings.Compact" Color="Color.Primary" Label="Compact tiles" />
+                    <MudSwitch T="bool" @bind-Value="_form.Settings.ShowUptime" Color="Color.Primary" Label="Show uptime" />
+                    <DurationField Label="Refresh" @bind-Milliseconds="_form.Settings.RefreshMs" HelperText="How often the card asks PromPage again. 0 loads once when the page opens." />
+                </MudStack>
+            </MudPaper>
 
-    <MudPaper Outlined="true" Class="pa-4">
-        <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
-        <MudStack Spacing="3" Class="mt-2">
-            <MudTextField @bind-Value="_form.Settings.Header" Label="Title" MaxLength="PromPageAdmin.MaxHeaderLength" />
-            <MudSwitch T="bool" @bind-Value="_form.Settings.HeaderToggle" Color="Color.Primary" Label="Show the title" />
-            <MudSwitch T="bool" @bind-Value="_form.Settings.Compact" Color="Color.Primary" Label="Compact tiles" />
-            <MudSwitch T="bool" @bind-Value="_form.Settings.ShowUptime" Color="Color.Primary" Label="Show uptime" />
-            <DurationField Label="Refresh" @bind-Milliseconds="_form.Settings.RefreshMs" HelperText="How often the card asks PromPage again. 0 loads once when the page opens." />
-        </MudStack>
-    </MudPaper>
-
-    <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
-}
+            <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+        }
+    </ChildContent>
+</AdminPageShell>
 
 @code {
     private Form? _form;

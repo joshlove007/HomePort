@@ -172,7 +172,7 @@ internal static partial class AuditText
     /// <summary>
     /// The detail without the bits that read like code: "User 5 'bob': email" is "User 'bob': email", "enabled True" is
     /// "turned on", "group 4" is who can see it for a widget or tab and the group's name for an account or a group
-    /// mapping, "method=local ip=…" is "Password · from …".
+    /// mapping, "method=local ip=…" is "Password · from …" ("Password · this computer" for a loopback address).
     /// </summary>
     public static string Detail(string action, string? detail, IReadOnlyDictionary<int, string> groupNames)
     {
@@ -195,9 +195,9 @@ internal static partial class AuditText
                     : visibility ? "visible to " + Visibility(level, groupNames)
                     : GroupName(level, groupNames)
                 : m.Value);
-            text = MethodAndAddress().Replace(text, m => $"{Method(m.Groups[1].Value)} · from {m.Groups[2].Value}");
+            text = MethodAndAddress().Replace(text, m => $"{Method(m.Groups[1].Value)} · {Address(m.Groups[2].Value)}");
             text = SignInMethod().Replace(text, m => Method(m.Groups[1].Value));
-            parts[i] = ClientAddress().Replace(text, "from $1");
+            parts[i] = ClientAddress().Replace(text, m => Address(m.Groups[1].Value));
         }
 
         // "Signed in with entra" under "Signed in with single sign-on": the provider is what's left to say.
@@ -227,6 +227,11 @@ internal static partial class AuditText
     };
 
     private static string ProviderName(string id) => Auth.Oidc.OidcPresets.Find(id)?.DefaultName ?? id;
+
+    // "this computer" for the machine HomePort runs on (a browser on the server itself, or a proxy there that didn't
+    // pass the address on); "from 192.0.2.7" for anything else.
+    private static string Address(string ip) =>
+        System.Net.IPAddress.TryParse(ip, out var address) && System.Net.IPAddress.IsLoopback(address) ? "this computer" : $"from {ip}";
 
     private static string Words(string key) => key.Replace('-', ' ').Replace('_', ' ');
 

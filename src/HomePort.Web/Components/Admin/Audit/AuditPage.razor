@@ -12,16 +12,14 @@
 <link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
 <BrowserZone>
-<div class="hp-access-head">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Audit log</MudText>
-        <MudText Typo="Typo.body2" Class="mud-text-secondary">Every sign-in and every change to HomePort's settings, people and access, newest first.</MudText>
-    </div>
+<AdminPageShell Title="Audit log" Wide="true" Description="Every sign-in and every change to HomePort's settings, people and access, newest first.">
+<Actions>
     @if (_isAdmin && !_ended)
     {
         <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Href="@ExportUrl" UserAttributes="Download">Export CSV</MudButton>
     }
-</div>
+</Actions>
+<ChildContent>
 
 @if (_ended)
 {
@@ -134,9 +132,9 @@ else
             @if (_isAdmin)
             {
                 <MudStack Row="true" AlignItems="AlignItems.Center">
-                    <MudNumericField T="int" Label="Keep entries for (days)" @bind-Value="_retentionDays" Min="0" Max="AuditSettings.MaxRetentionDays"
-                                     HelperText="0 keeps them forever. Older entries are deleted once a day." Style="max-width: 20rem" Variant="Variant.Outlined" Margin="Margin.Dense" />
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveRetentionAsync">Save</MudButton>
+                    <MudNumericField T="int" Label="Keep entries for" @bind-Value="_retentionDays" Min="0" Max="AuditSettings.MaxRetentionDays"
+                                     Adornment="Adornment.End" AdornmentText="days"
+                                     HelperText="0 keeps them forever. Older entries are deleted once a day." Style="max-width: 20rem" />
                 </MudStack>
             }
             else
@@ -148,7 +146,11 @@ else
             }
         </MudCardContent>
     </MudCard>
+
+    <UnsavedChangesBar Dirty="@(_isAdmin && _retentionDays != _savedRetention)" OnSave="SaveRetentionAsync" OnDiscard="() => _retentionDays = _savedRetention" />
 }
+</ChildContent>
+</AdminPageShell>
 </BrowserZone>
 
 @code {
