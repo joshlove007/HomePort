@@ -117,7 +117,7 @@ internal static class ConfigView
     private static JsonObject SectionOf(Dictionary<string, JsonObject> sections, string name) =>
         sections.TryGetValue(name, out var section) ? section : [];
 
-    /// <summary>A widget without a row reads as Organizr's default: off, group 1, its default position.</summary>
+    /// <summary>A widget without a row reads as Organizr's default: off, its default group (1 for most), its default position.</summary>
     private static async Task AddWidgetsAsync(HomePortDb db, SortedDictionary<string, JsonNode?> config, CancellationToken cancellationToken)
     {
         // The live row of a type is the first by order, then id, as the homepage picks it (HomepageGate, HomepageCards).
@@ -126,7 +126,7 @@ internal static class ConfigView
         {
             var item = items.Find(i => i.Type == widget.Type);
             config[widget.EnabledKey] = item?.Enabled ?? false;
-            config[widget.GroupKey] = item?.RequiredGroupId ?? GroupLevels.CoAdmin;
+            config[widget.GroupKey] = item?.RequiredGroupId ?? widget.DefaultGroupId;
             foreach (var order in widget.OrderKeys)
             {
                 config[order.Key] = item?.Order ?? order.Default;
