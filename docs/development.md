@@ -372,7 +372,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   section `portal.user.<id>` (`UserPortalSettings`). `PortalNavigation.Resolve` decides; guests get the default.
   The launcher on wide screens is a 472px popover, four tiles to a row, `max-height: min(70vh, 640px)`; its tiles
   scroll in `.hp-launcher-body`, which shades an edge with more tiles beyond it (CSS only, `--hp-scroll-shadow`). On
-  opening, `header.js` sizes the body to whole rows (it ends 8px under the last row that fits, never through a tile)
+  opening, `header.js` sizes the body to whole rows (the tallest grid cell of each row counts; it ends 8px under the
+  last row that fits, or where the next row starts if that's sooner, never through a tile)
   and, while more tiles wait below, sets `data-hp-more` on the panel for a 16px fade into the surface at the bottom
   edge (clear of the scrollbar gutter). Names
   wrap to two lines. With more than 12 tabs (`AppLauncher.FilterFrom`) a "Filter apps" field sits at the top: it takes

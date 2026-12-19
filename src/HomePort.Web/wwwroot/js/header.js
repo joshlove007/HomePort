@@ -137,9 +137,19 @@
     const bodyTop = offset(body);
     const room = parseFloat(style.maxHeight) - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth) - bodyTop;
     if (Number.isFinite(room) && body.scrollHeight > room) {
-      const rows = tiles().map(tile => offset(tile) + tile.offsetHeight - bodyTop).filter(bottom => bottom + 8 <= room);
-      if (rows.length > 0) {
-        body.style.maxHeight = `${Math.max(...rows) + 8}px`;
+      // Whole rows: each grid cell's bottom (a one-line name's cell and a two-line one's end together), the tallest
+      // per row, so a row only fits when every cell in it does. The body ends 8px under it, or where the next row
+      // starts if that's sooner, so no sliver of the next row shows.
+      const rows = new Map();
+      tiles().forEach(tile => {
+        const cell = tile.closest('li') ?? tile;
+        const top = offset(cell) - bodyTop;
+        rows.set(top, Math.max(rows.get(top) ?? 0, top + cell.offsetHeight));
+      });
+      const tops = [...rows.keys()].sort((a, b) => a - b);
+      const ends = tops.map((top, i) => Math.min(rows.get(top) + 8, tops[i + 1] ?? Infinity)).filter(end => end <= room);
+      if (ends.length > 0) {
+        body.style.maxHeight = `${Math.max(...ends)}px`;
       }
     }
     updateMore();
