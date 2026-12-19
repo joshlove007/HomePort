@@ -295,7 +295,7 @@ public sealed class OrganizrImportTests
         using var organizr = new OrganizrFixture();
         await factory.UpdateAsync(async db =>
         {
-            db.Users.Add(new User { Id = 1, Username = "local-admin", GroupId = GroupLevels.User, Created = DateTime.UtcNow, Disabled = true, LastLogin = DateTime.UtcNow, DisplayName = "Old Owner", PrincipalName = "old.owner@example.test", OtherEmails = "old.alias@example.test" });
+            db.Users.Add(new User { Id = 1, Username = "local-admin", GroupId = GroupLevels.User, Created = DateTime.UtcNow, Disabled = true, LastLogin = DateTime.UtcNow, DisplayName = "Old Owner", PrincipalName = "old.owner@example.test", OtherEmails = "old.alias@example.test", DonorId = "old-owners-donor-id" });
             db.Sessions.Add(new Session { Id = "old-session", UserId = 1, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
             db.ExternalLogins.Add(new ExternalLogin { Provider = "entra", Issuer = "https://issuer.example.test", Subject = "old-person", UserId = 1, Linked = DateTime.UtcNow });
             db.SpeedtestResults.Add(new SpeedtestResult { UserId = 1, Username = "local-admin", Time = DateTime.UtcNow, DownloadMbps = 1 });
@@ -319,7 +319,9 @@ public sealed class OrganizrImportTests
             Assert.Null(admin.DisplayName);
             Assert.Null(admin.PrincipalName);
             Assert.Null(admin.OtherEmails);
+            Assert.Null(admin.DonorId);
             admin.DisplayName = "Kept By The Same Person";
+            admin.DonorId = "same-persons-donor-id";
             admin.OtherEmails = "same.person@example.test";
             Assert.Equal(DirectoryIdentity.Provider, admin.AuthSource);
             (await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled = true;
@@ -344,6 +346,7 @@ public sealed class OrganizrImportTests
             var same = await db.Users.SingleAsync(u => u.Id == 1, Cancel);
             Assert.Equal("Kept By The Same Person", same.DisplayName);
             Assert.Equal("same.person@example.test", same.OtherEmails);
+            Assert.Equal("same-persons-donor-id", same.DonorId);
         });
     }
 

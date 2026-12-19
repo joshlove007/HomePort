@@ -196,6 +196,8 @@ public sealed partial class OrganizrImport
                     user.DisplayName = null;
                     user.PrincipalName = null;
                     user.OtherEmails = null;
+                    // And whatever tied payments to them: the new owner must never see the old one's donations.
+                    user.DonorId = null;
                 }
 
                 idsByName.Remove(FoldAscii(user.Username));

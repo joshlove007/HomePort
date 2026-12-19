@@ -879,6 +879,29 @@ How it fits together:
   `ImageCacheScopeAsync` to return the server's identity (Plex: its URL and machine id); it's part of the cache file's
   hash, so after the app moves or is replaced, the old server's artwork is never served.
 
+- **Admin HTML (custom HTML blocks).** `Homepage/Widgets/CustomHtml/` holds Organizr's eight `customHTML01`...`08` blocks,
+  one widget each (`customhtml01`...), so every block has its own switch, group and place. Their HTML is never put into a
+  HomePort page: it's its own document at `/homepage/customhtml/<type>` (same gate as the card), shown in an
+  `<iframe sandbox>` and served with `Content-Security-Policy: sandbox ...` that replaces HomePort's policy for that
+  response. Neither ever has `allow-same-origin`, so the block runs in an opaque origin (no HomePort cookies, storage or
+  DOM, and its requests to HomePort are cross-site, so the `SameSite` session cookie stays home), even when the URL is
+  opened directly; there's no `allow-top-navigation` and no `allow-forms`. By default there's no `allow-scripts` and the
+  policy says `script-src 'none'`, so scripts, inline event handlers and `javascript:` links don't run at all. An admin can
+  allow scripts per block (`allowScripts`): then they run, still in the opaque origin, and a small script reports the
+  content's height so `js/widgets/customhtml.js` fits the frame (messages are matched by `event.source`, only a clamped
+  number is read). Links open in a new tab (`<base target="_blank">`, `allow-popups-to-escape-sandbox`); images, styles,
+  fonts, media and frames load from any http(s) address. Only admins change a block's HTML or its script switch (the
+  page ignores a co-admin's, the config API refuses `customHTML0n` from them); every save is audited by field name.
+  `/homepage/customhtml/<type>/preview` serves the saved block to co-admins and up for the settings page, whether it's on.
+- **Routes without a card.** Organizr's Misc settings only hold the YouTube key for `/api/v2/homepage/youtube/{query}`;
+  `HomepageSetup` registers its client and `HomepageCompatEndpoints` maps it (`Homepage/Widgets/Misc/`); admins set the
+  key on *Admin > Settings > YouTube* (`/admin/youtube`). Answers are cached by query for an hour, and searches that reach
+  YouTube are limited per person (5 a minute with `RequestLimits`, 20 a day) and for everyone together (90 a day by default,
+  set on that page; `YouTubeQuota`), so the free quota of about 100 searches a day can't be drained.
+- **Donation history** is matched only by the tag HomePort puts on each checkout it creates (`client_reference_id` and
+  `metadata[homeport_donor]` = `homeport-<install>-<donor>`, plus `metadata[homeport_product]`). Both ids are random: the
+  donor id is `Users.DonorId`, made on a person's first donation and cleared by the importer when it gives the row to
+  someone new; the install id is in the settings section `homepage.donate.install`. Never the user id or the email.
 `Homepage/Widgets/UptimeKuma/` is a small complete example; the homepage tests use their own widgets
 (`tests/HomePort.Tests/HomepageTestWidgets.cs`).
 

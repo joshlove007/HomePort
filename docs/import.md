@@ -740,6 +740,73 @@ HomePort-only properties (no Organizr key, edited on the admin page): `showTopBl
 HomePort-only properties (no Organizr key, edited on the admin page): `disableCertCheck` (`false`),
 `useCustomCertificate` (`false`).
 
+#### `homepage.customhtml01` ... `homepage.customhtml08`
+
+One section per custom HTML block `<nn>` (01 to 08):
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `html` | string | `customHTML<nn>` | empty |
+
+HomePort-only properties (no Organizr key, edited on the admin page): `title` (empty), `allowScripts` (`false`) and
+`height` (`240`, pixels). HomePort shows each block in its own sandboxed frame instead of in the page (see
+[development.md](development.md#homepage-widgets)), so a block's scripts only run when an admin turns `allowScripts` on.
+
+#### `homepage.weather`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `latitude` | string | `homepageWeatherAndAirLatitude` | empty |
+| `longitude` | string | `homepageWeatherAndAirLongitude` | empty |
+| `units` | string | `homepageWeatherAndAirUnits` | `imperial` |
+| `weatherEnabled` | bool | `homepageWeatherAndAirWeatherEnabled` | `false` |
+| `airQualityEnabled` | bool | `homepageWeatherAndAirAirQualityEnabled` | `false` |
+| `pollenEnabled` | bool | `homepageWeatherAndAirPollenEnabled` | `false` |
+| `header` | string | `homepageWeatherAndAirWeatherHeader` | empty |
+| `headerToggle` | bool | `homepageWeatherAndAirWeatherHeaderToggle` | `false` |
+| `refreshMs` | int | `homepageWeatherAndAirRefresh` | `3600000` |
+
+HomePort reads the weather from Open-Meteo, which needs no key, so `breezometerToken` isn't mapped (it stays an
+`unmapped.breezometerToken` secret). A section nobody saved runs with the weather and air quality on and pollen off.
+
+#### `homepage.monitorr`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `monitorrURL` | empty |
+| `header` | string | `monitorrHeader` | `Monitorr` |
+| `headerToggle` | bool | `monitorrHeaderToggle` | `true` |
+| `compact` | bool | `monitorrCompact` | `false` |
+| `disableCertCheck` | bool | `monitorrDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `monitorrUseCustomCertificate` | `false` |
+| `refreshMs` | int | `homepageMonitorrRefresh` | `60000` |
+
+#### `homepage.prompage`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `promPageURL` | empty |
+| `header` | string | `homepagePromPageHeader` | `Status Page` |
+| `headerToggle` | bool | `homepagePromPageHeaderToggle` | `true` |
+| `compact` | bool | `homepagePromPageCompact` | `true` |
+| `showUptime` | bool | `homepagePromPageShowUptime` | `true` |
+| `refreshMs` | int | `homepagePromPageRefresh` | `60000` |
+
+HomePort-only properties (no Organizr key, edited on the admin page): `disableCertCheck` (`false`),
+`useCustomCertificate` (`false`).
+
+#### `homepage.donate`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `productId` | string | `homepageDonateProductID` | empty |
+| `heading` | string | `homepageDonateCustomizeHeading` | (left out when missing) |
+| `description` | string | `homepageDonateCustomizeDescription` | (left out when missing) |
+| `minimum` | int | `homepageDonateMinimum` (cents) | `100` |
+| `showUserHistory` | bool | `homepageDonateShowUserHistory` | `false` |
+
+HomePort-only property (no Organizr key, edited on the admin page): `currency` (`usd`).
+
 #### `homepage.jackett`, `homepage.prowlarr`
 
 | Property | Type | From | Organizr default |
@@ -863,9 +930,19 @@ importer never creates it.
 | `trakt` | `homepageTraktEnabled` | `homepageTraktAuth` | none (as Sonarr's) |
 | `embylivetvtracker` | `homepageEmbyLiveTVTrackerEnabled` | `homepageEmbyLiveTVTrackerAuth` | `homepageOrderEmbyLiveTVTracker` (46) |
 | `jellystat` | `homepageJellyStatEnabled` | `homepageJellyStatAuth` | `homepageOrderJellyStat` (48) |
+| `customhtml01` ... `customhtml08` | `homepageCustomHTML<nn>Enabled` | `homepageCustomHTML<nn>Auth` | `homepageOrdercustomhtml<nn>` (01: 1, 02: 2, 03 to 08: 32 to 37) |
+| `weather` | `homepageWeatherAndAirEnabled` | `homepageWeatherAndAirAuth` | `homepageOrderWeatherAndAir` (23) |
+| `monitorr` | `homepageMonitorrEnabled` | `homepageMonitorrAuth` | `homepageOrderMonitorr` (22) |
+| `prompage` | `homepagePromPageEnabled` | `homepagePromPageAuth` (HomePort's, default 999) | `homepageOrderPromPage` (45) |
+| `donate` | `homepageDonateEnabled` | `homepageDonateAuth` (default 999) | `homepageOrderDonate` (41) |
 | `octoprint` | `homepageOctoprintEnabled` | `homepageOctoprintAuth` | `homepageOrderOctoprint` (28) |
 | `jackett` | `homepageJackettEnabled` | `homepageJackettAuth` | `homepageOrderJackett` (31) |
 | `prowlarr` | `homepageProwlarrEnabled` | `homepageProwlarrAuth` | `homepageOrderProwlarr` (43) |
+
+Organizr's PromPage route only checks its switch, so everyone sees it; HomePort gives it a group like every widget, under
+the key `homepagePromPageAuth`, which reads 999 (everyone) until set. Donate's group defaults to 999 in Organizr too, so
+a left-out `homepageDonateAuth` imports as 999, not 1. Organizr's Misc settings have no widget: they only hold the
+YouTube key below.
 
 ## Secrets
 
@@ -907,6 +984,9 @@ secrets are skipped).
 | `homepage.couchpotato.token`, `homepage.sickrage.token` | `couchpotatoToken`, `sickrageToken` (one key per URL, comma separated) |
 | `homepage.trakt.clientSecret`, `homepage.trakt.accessToken`, `homepage.trakt.refreshToken` | `traktClientSecret`, `traktAccessToken`, `traktRefreshToken` |
 | `homepage.jellystat.apiKey` | `jellyStatApikey` |
+| `homepage.prompage.token` | `promPageToken` |
+| `homepage.donate.secretKey`, `homepage.donate.publicKey` | `homepageDonateSecretToken`, `homepageDonatePublicToken` |
+| `homepage.misc.youtubeApiKey` | `youtubeAPI` |
 | `homepage.jackett.apiKey` | `jackettToken` |
 | `homepage.prowlarr.apiKey` | `prowlarrToken` |
 | `homepage.octoprint.apiKey` | `octoprintToken` |
@@ -957,7 +1037,7 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).
   Like the settings pages, a stored credential only follows its app's URL while the URL stays the same and the
   certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `tautulliURL`, `piholeURL`,
-  `adguardURL`, `ombiURL`, `embyURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL`, `jackettURL`, `prowlarrURL`,
+  `adguardURL`, `ombiURL`, `embyURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL`, `promPageURL`, `jackettURL`, `prowlarrURL`,
   `octoprintURL` or `healthChecksURL` (any URL in its list) (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA) needs
   `qBittorrentPassword`, `unifiPassword`, `plexToken`, `tautulliApikey`, `piholeToken`, `adGuardPassword`,
   `ombiToken`, `embyToken`, `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken`,
