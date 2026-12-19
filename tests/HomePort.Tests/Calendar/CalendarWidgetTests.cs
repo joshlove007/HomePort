@@ -1,0 +1,311 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using HomePort.Data;
+using HomePort.Integrations;
+using HomePort.Integrations.Arr;
+using HomePort.Tests.Arr;
+using HomePort.Web.Homepage;
+using HomePort.Web.Homepage.Widgets.Arr;
+using HomePort.Web.Homepage.Widgets.Calendar;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Calendar;
+
+public sealed class CalendarWidgetTests : IDisposable
+{
+    private const string Token = "s3cr3t-feed-token-0123456789";
+    private const string FamilyFeed = "https://cal.test/family.ics?token=" + Token;
+    private const string WorkFeed = "https://work.test/work.ics";
+
+    private readonly FakeCalendarServers _servers = new();
+    private readonly HomePortFactory _factory;
+
+    public CalendarWidgetTests()
+    {
+        _factory = new HomePortFactory
+        {
+            TestServices = services =>
+            {
+                foreach (var name in ArrApp.All.Select(app => app.ClientName).Append(IcalSource.ClientName))
+                {
+                    foreach (var tls in Enum.GetValues<IntegrationTls>())
+                    {
+                        services.AddHttpClient(IntegrationHttp.ClientName(name, tls)).ConfigurePrimaryHttpMessageHandler(() => _servers);
+                    }
+                }
+
+                // Short, so the stalled feed doesn't hold the test for long.
+                services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromSeconds(1));
+            },
+        };
+    }
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private static DateTimeOffset Now => DateTimeOffset.UtcNow;
+
+    public void Dispose()
+    {
+        _factory.Dispose();
+        _servers.Dispose();
+    }
+
+    private static string Utc(DateTimeOffset at) => at.UtcDateTime.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
+
+    private static string Ics(params (string Uid, DateTimeOffset Start, string Summary)[] events) =>
+        string.Join("\r\n", ["BEGIN:VCALENDAR", "VERSION:2.0",
+            .. events.SelectMany(e => new[] { "BEGIN:VEVENT", $"UID:{e.Uid}", $"DTSTART:{Utc(e.Start)}", $"DTEND:{Utc(e.Start.AddHours(1))}", $"SUMMARY:{e.Summary}", "END:VEVENT" }),
+            "END:VCALENDAR"]);
+
+    private async Task SetUpAsync(string? addresses, IEnumerable<IcalFeedSettings>? feeds = null, int groupId = GroupLevels.User, bool enabled = true)
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        db.HomepageItems.Add(new HomepageItem { Type = CalendarWidget.TypeId, Enabled = enabled, Order = 14, RequiredGroupId = groupId });
+        await db.SaveChangesAsync(Cancel);
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(CalendarSettings.Section, new CalendarSettings { IcalFeeds = [.. feeds ?? []] }, Cancel);
+        if (addresses is not null)
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(CalendarSettings.IcalSecret, addresses, Cancel);
+        }
+    }
+
+    private async Task SetUpAppAsync(ArrApp app, string host, JsonArray calendar, int groupId = GroupLevels.User, Action<ArrSettings>? change = null)
+    {
+        _servers.ArrCalendars[host] = calendar.ToJsonString();
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        db.HomepageItems.Add(new HomepageItem { Type = app.CalendarType, Enabled = true, Order = 14, RequiredGroupId = groupId });
+        await db.SaveChangesAsync(Cancel);
+        var settings = new ArrSettings { Url = $"http://{host}" };
+        change?.Invoke(settings);
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(app.Section, settings, Cancel);
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(app.TokenSecret, FakeCalendarServers.ApiKey, Cancel);
+    }
+
+    private async Task<HttpClient> UserAsync(int groupId = GroupLevels.User) =>
+        await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("cal"), groupId));
+
+    private static async Task<(HttpStatusCode Status, JsonElement Body)> CardAsync(HttpClient client)
+    {
+        using var response = await client.GetHomepageDataAsync(new Uri("/homepage/data/calendar", UriKind.Relative), Cancel);
+        var text = await response.Content.ReadAsStringAsync(Cancel);
+        return (response.StatusCode, JsonElement.Parse(text.Length == 0 ? "{}" : text));
+    }
+
+    private static List<string> Titles(JsonElement events) => [.. events.EnumerateArray().Select(e => e.GetProperty("title").GetString()!)];
+
+    [Fact]
+    public void The_widget_is_registered_with_organizrs_keys()
+    {
+        var widget = HomepageWidgets.Discover().Find("calendar")!;
+
+        Assert.Equal(("homepageCalendarEnabled", "homepage.calendar", "refreshMs", "/admin/homepage/calendar"),
+            (widget.EnabledKey, widget.SettingsSection, widget.Attribute.RefreshSetting, widget.Attribute.SettingsPage));
+    }
+
+    [Fact]
+    public async Task The_routes_run_the_calendar_gate_and_the_ical_route_needs_a_feed()
+    {
+        using var guest = _factory.AnonymousClient();
+        (await CompatCalls.GetAsync(guest, "/api/v2/homepage/calendar")).AssertError(HttpStatusCode.Conflict, "homepageCalendarEnabled module is not enabled");
+
+        await SetUpAsync(addresses: null, groupId: GroupLevels.PowerUser);
+        using var user = await UserAsync();
+        using var power = await UserAsync(GroupLevels.PowerUser);
+        (await CompatCalls.GetAsync(guest, "/api/v2/homepage/calendar")).AssertError(HttpStatusCode.Unauthorized, "User not approved to view this homepage item");
+        Assert.Equal(HttpStatusCode.Forbidden, (await CardAsync(user)).Status);
+        (await CompatCalls.GetAsync(power, "/api/v2/homepage/calendar")).AssertError(HttpStatusCode.UnprocessableEntity, "calendariCal was not supplied");
+
+        // An app alone sets the calendar up, but the iCal route still wants a feed.
+        await SetUpAppAsync(ArrApp.Sonarr, "sonarr.test", []);
+        (await CompatCalls.GetAsync(power, "/api/v2/homepage/calendar")).AssertSuccess(null);
+        (await CompatCalls.GetAsync(power, "/api/v2/homepage/ical/calendar")).AssertError(HttpStatusCode.UnprocessableEntity, "calendariCal was not supplied");
+    }
+
+    [Fact]
+    public async Task The_apps_and_feeds_are_merged_and_sorted_by_start()
+    {
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Now, TimeZoneInfo.Local).DateTime);
+        await SetUpAppAsync(ArrApp.Sonarr, "sonarr.test", [FakeArr.Episode(1, "Synthetic Show", 1, 2, "Second", Now.AddDays(2).AddHours(1))]);
+        await SetUpAppAsync(ArrApp.Radarr, "radarr.test", [FakeArr.Movie(7, "Synthetic Movie", 2026, physical: today.AddDays(4))]);
+        await SetUpAppAsync(ArrApp.Lidarr, "lidarr.test", [FakeArr.Album(9, "Synthetic Band", "First Album", today.AddDays(3))]);
+        _servers.Feed("cal.test/family.ics", Ics(("dentist", Now.AddDays(1), "Dentist"), ("far", Now.AddDays(60), "Too far ahead"), ("past", Now.AddDays(-2), "Yesterday-ish")));
+        await SetUpAsync(FamilyFeed, [new IcalFeedSettings { Name = "Family", Color = CalendarColors.Pink }]);
+        using var user = await UserAsync();
+
+        var result = await CompatCalls.GetAsync(user, "/api/v2/homepage/calendar");
+
+        result.AssertSuccess(null);
+        var events = result.Data.EnumerateArray().ToList();
+        Assert.Equal(["Yesterday-ish", "Dentist", "Synthetic Show", "Synthetic Band", "Synthetic Movie (2026)"], Titles(result.Data));
+        Assert.Equal(["ical", "ical", "sonarr", "lidarr", "radarr"], events.Select(e => e.GetProperty("source").GetString()));
+        var dentist = events[1];
+        Assert.Equal(("event", false), (dentist.GetProperty("kind").GetString(), dentist.GetProperty("allDay").GetBoolean()));
+        Assert.StartsWith("ical-0-", dentist.GetProperty("id").GetString(), StringComparison.Ordinal);
+        Assert.EndsWith("Z", dentist.GetProperty("end").GetString(), StringComparison.Ordinal);
+        Assert.False(events[2].TryGetProperty("end", out _));
+        Assert.Equal(["source", "kind", "id", "title", "subtitle", "start", "allDay", "hasFile", "monitored", "releaseType"], events[2].EnumerateObject().Select(p => p.Name));
+
+        var ical = await CompatCalls.GetAsync(user, "/api/v2/homepage/ical/calendar");
+        Assert.Equal(["Yesterday-ish", "Dentist"], Titles(ical.Data));
+
+        var (status, card) = await CardAsync(user);
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(("month", 1), (card.GetProperty("view").GetString(), card.GetProperty("firstDay").GetInt32()));
+        Assert.Equal(today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), card.GetProperty("today").GetString());
+        Assert.Equal(
+            [("sonarr", "Sonarr", CalendarColors.Blue), ("radarr", "Radarr", CalendarColors.Orange), ("lidarr", "Lidarr", CalendarColors.Green), ("ical-0", "Family", CalendarColors.Pink)],
+            card.GetProperty("sources").EnumerateArray().Select(s => (s.GetProperty("key").GetString(), s.GetProperty("label").GetString(), s.GetProperty("color").GetString())));
+        var row = card.GetProperty("events").EnumerateArray().Single(e => e.GetProperty("title").GetString() == "Dentist");
+        Assert.Equal("ical-0", row.GetProperty("source").GetString());
+        Assert.False(string.IsNullOrEmpty(row.GetProperty("time").GetString()));
+        Assert.Equal(JsonValueKind.Null, card.GetProperty("problem").ValueKind);
+        Assert.False(card.TryGetProperty("failure", out _));
+    }
+
+    [Fact]
+    public async Task Each_source_follows_its_own_group()
+    {
+        await SetUpAppAsync(ArrApp.Sonarr, "sonarr.test", [FakeArr.Episode(1, "Power Show", 1, 1, "Pilot", Now.AddDays(1))], groupId: GroupLevels.PowerUser);
+        _servers.Feed("cal.test/family.ics", Ics(("a", Now.AddHours(30), "Family dinner")));
+        _servers.Feed("work.test/work.ics", Ics(("b", Now.AddHours(26), "Board meeting")));
+        await SetUpAsync($"{FamilyFeed},{WorkFeed}",
+            [new IcalFeedSettings { Name = "Family" }, new IcalFeedSettings { Name = "Work", GroupId = GroupLevels.CoAdmin }]);
+        using var user = await UserAsync();
+        using var power = await UserAsync(GroupLevels.PowerUser);
+        using var coAdmin = await UserAsync(GroupLevels.CoAdmin);
+
+        Assert.Equal(["Family dinner"], Titles((await CompatCalls.GetAsync(user, "/api/v2/homepage/calendar")).Data));
+        Assert.Equal(["Power Show", "Family dinner"], Titles((await CompatCalls.GetAsync(power, "/api/v2/homepage/calendar")).Data));
+        Assert.Equal(["Power Show", "Board meeting", "Family dinner"], Titles((await CompatCalls.GetAsync(coAdmin, "/api/v2/homepage/calendar")).Data));
+        Assert.Equal(["Family"], (await CardAsync(user)).Body.GetProperty("sources").EnumerateArray().Select(s => s.GetProperty("label").GetString()));
+
+        // A feed nobody here may see isn't even downloaded for them.
+        Assert.Equal(1, _servers.Count("work.test"));
+    }
+
+    [Fact]
+    public async Task Feeds_are_read_within_the_size_and_time_limits_and_shared_between_viewers()
+    {
+        _servers.Feeds["big.test/stream.ics"] = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new FakeCalendarServers.EndlessContent(3L * 1024 * 1024) };
+        _servers.Feeds["big.test/claims.ics"] = _ =>
+        {
+            var response = FakeCalendarServers.Text("BEGIN:VCALENDAR");
+            response.Content.Headers.ContentLength = 64L * 1024 * 1024;
+            return response;
+        };
+        _servers.Feeds["slow.test/stall.ics"] = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new FakeCalendarServers.StallingStream()) };
+        _servers.Feed("cal.test/family.ics", Ics(("a", Now.AddHours(30), "Family dinner")));
+        await SetUpAsync($"https://big.test/stream.ics,https://big.test/claims.ics,https://slow.test/stall.ics,{FamilyFeed}");
+        using var user = await UserAsync();
+        var watch = Stopwatch.StartNew();
+
+        var (status, card) = await CardAsync(user);
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(15), watch.Elapsed.ToString());
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(["Family dinner"], Titles(card.GetProperty("events")));
+        Assert.Equal("3 calendars couldn't be read.", card.GetProperty("problem").GetString());
+        Assert.Equal([true, true, true, false], card.GetProperty("sources").EnumerateArray().Select(s => s.GetProperty("failed").GetBoolean()));
+
+        await CardAsync(user);
+        await CompatCalls.GetAsync(user, "/api/v2/homepage/calendar");
+        Assert.Equal(1, _servers.Count("cal.test/family.ics"));
+        Assert.Equal(1, _servers.Count("slow.test"));
+    }
+
+    [Fact]
+    public async Task Feeds_get_no_cookies_and_their_addresses_stay_on_the_server()
+    {
+        _servers.Feed("cal.test/family.ics", Ics(("a", Now.AddHours(30), "Family dinner")));
+        _servers.Feed("auth.test/basic.ics", Ics(("b", Now.AddHours(31), "Private but shared")));
+        await SetUpAsync($"{FamilyFeed},https://alice:pw%2Fsecret@auth.test/basic.ics");
+        using var user = await UserAsync();
+
+        var (_, card) = await CardAsync(user);
+        var compat = await CompatCalls.GetAsync(user, "/api/v2/homepage/calendar");
+
+        Assert.Equal(["Family dinner", "Private but shared"], Titles(compat.Data));
+        Assert.All(_servers.Requests, r => Assert.False(r.Cookie));
+        Assert.Contains(_servers.Requests, r => r.Url == $"cal.test/family.ics?token={Token}" && r.Authorization is null);
+        Assert.Contains(_servers.Requests, r => r.Url == "auth.test/basic.ics" && r.Authorization == "Basic YWxpY2U6cHcvc2VjcmV0");
+        foreach (var text in new[] { card.GetRawText(), compat.Data.GetRawText(), string.Join('\n', _factory.Logs.Entries.Select(e => e.Message)) })
+        {
+            Assert.DoesNotContain(Token, text, StringComparison.Ordinal);
+            Assert.DoesNotContain("pw/secret", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("pw%2Fsecret", text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task Redirects_are_followed_on_the_same_host_only()
+    {
+        _servers.Feeds["cal.test/old.ics"] = _ => new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri("/family.ics?token=" + Token, UriKind.Relative) } };
+        _servers.Feeds["cal.test/away.ics"] = _ => new HttpResponseMessage(HttpStatusCode.Found) { Headers = { Location = new Uri("http://internal.test/admin") } };
+        _servers.Feed("cal.test/family.ics", Ics(("a", Now.AddHours(30), "Family dinner")));
+        await SetUpAsync("http://cal.test/old.ics,https://cal.test/away.ics");
+        using var user = await UserAsync();
+
+        var (_, card) = await CardAsync(user);
+
+        Assert.Equal(["Family dinner"], Titles(card.GetProperty("events")));
+        Assert.Equal(0, _servers.Count("internal.test"));
+        Assert.Equal("Calendar 2 couldn't be read.", card.GetProperty("problem").GetString());
+    }
+
+    [Fact]
+    public async Task A_shared_read_outlives_the_request_that_started_it()
+    {
+        using var hold = new ManualResetEventSlim();
+        _servers.Feeds["cal.test/old.ics"] = _ =>
+        {
+            hold.Wait(TimeSpan.FromSeconds(10), Cancel);
+            return new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri("/family.ics", UriKind.Relative) } };
+        };
+        _servers.Feed("cal.test/family.ics", Ics(("a", Now.AddHours(30), "Family dinner")));
+        var feed = new IcalFeed(0, "http://cal.test/old.ics", new IcalFeedSettings());
+        var window = CalendarWindow.For(Now, TimeZoneInfo.Utc, 14, 14);
+
+        // The first viewer leaves while the feed is still redirecting: their request's scope is gone.
+        var request = _factory.Services.CreateAsyncScope();
+        using var leaving = new CancellationTokenSource();
+        var first = Task.Run(() => IcalSource.ReadAsync(request.ServiceProvider, feed, new CalendarSettings(), window, leaving.Token), Cancel);
+        SpinWait.SpinUntil(() => _servers.Count("cal.test/old.ics") == 1, TimeSpan.FromSeconds(10));
+        await leaving.CancelAsync();
+        await request.DisposeAsync();
+        hold.Set();
+        // Whether the first viewer saw it end or had already stopped waiting, the read itself carried on.
+        var firstOutcome = await first.ContinueWith(t => t.IsCompletedSuccessfully ? t.Result.Outcome : (UpstreamOutcome?)null, TaskScheduler.Default);
+        Assert.NotEqual(UpstreamOutcome.Unreachable, firstOutcome);
+
+        await using var next = _factory.Services.CreateAsyncScope();
+        var reading = await IcalSource.ReadAsync(next.ServiceProvider, feed, new CalendarSettings(), window, Cancel);
+
+        Assert.Equal(UpstreamOutcome.Ok, reading.Outcome);
+        Assert.Equal(["Family dinner"], reading.Events.Select(e => e.Title));
+        Assert.Equal(1, _servers.Count("cal.test/old.ics"));
+    }
+
+    [Fact]
+    public async Task Nothing_readable_is_a_card_failure_or_the_usual_unreachable_answer()
+    {
+        _servers.Feeds["cal.test/family.ics"] = _ => new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        await SetUpAsync(FamilyFeed);
+        using var user = await UserAsync();
+
+        var (status, card) = await CardAsync(user);
+        Assert.Equal((HttpStatusCode.OK, "credentials"), (status, card.GetProperty("failure").GetString()));
+        (await CompatCalls.GetAsync(user, "/api/v2/homepage/calendar")).AssertError(HttpStatusCode.Conflict, CalendarCompat.ConnectionError);
+
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(CalendarSettings.IcalSecret, "https://down.test/x.ics", Cancel);
+        }
+
+        Assert.Equal(HttpStatusCode.BadGateway, (await CardAsync(user)).Status);
+    }
+}

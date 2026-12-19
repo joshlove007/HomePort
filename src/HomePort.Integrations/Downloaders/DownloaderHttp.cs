@@ -66,6 +66,22 @@ public static class DownloaderHttp
         return new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
     }
 
+    /// <summary>UTF-8 bytes as a JSON tree read like <see cref="ReadJsonAsync"/>, nested at most <paramref name="maxDepth"/> deep; null when it isn't.</summary>
+    public static JsonNode? ParseJson(byte[] body, int maxDepth)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        try
+        {
+            var node = JsonNode.Parse(body, documentOptions: new JsonDocumentOptions { MaxDepth = maxDepth });
+            Materialize(node);
+            return node;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>HTTP basic authentication, or null when there's neither a username nor a password.</summary>
     public static AuthenticationHeaderValue? Basic(string? username, string? password) =>
         string.IsNullOrEmpty(username) && string.IsNullOrEmpty(password)
@@ -90,8 +106,18 @@ public static class DownloaderHttp
             return double.IsFinite(number) ? number : 0;
         }
 
-        return 0;
+        // A value HomePort made from a long (rTorrent's XML-RPC integers) only reads as a long.
+        return value.TryGetValue<long>(out var whole) ? whole : 0;
     }
+
+    /// <summary>
+    /// A number from an app's JSON exactly as the app wrote it (a large byte counter keeps every digit), or null when it
+    /// isn't a number or doesn't fit a finite double.
+    /// </summary>
+    public static JsonNode? RawNumber(JsonNode? node) =>
+        node is JsonValue value && value.GetValueKind() == JsonValueKind.Number && value.TryGetValue<double>(out var number) && double.IsFinite(number)
+            ? value.DeepClone()
+            : null;
 
     /// <summary>A byte count, speed or duration: negative reads as 0, anything past <see cref="long.MaxValue"/> as that.</summary>
     public static long Count(JsonObject? json, string name) => Clamp(Number(json, name));
