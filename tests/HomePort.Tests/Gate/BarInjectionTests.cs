@@ -499,7 +499,7 @@ public sealed class BarSettingsTests : IClassFixture<HomePortFactory>
 
         var audit = await QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Action == "gate.app.update").OrderBy(a => a.Id).Select(a => a.Detail).ToListAsync(Cancel));
         Assert.Contains("InjectBar", audit[^1], StringComparison.Ordinal);
-        Assert.True(GateConfig.ToRoute(await QueryAsync(db => db.GatedApps.SingleAsync(a => a.Id == id, Cancel)), [], 1)!.InjectBar);
+        Assert.True(GateConfig.ToRoute(await QueryAsync(db => db.GatedApps.SingleAsync(a => a.Id == id, Cancel)), [], null, [], 1)!.InjectBar);
         Assert.True(GateAdmin.ToForm(await QueryAsync(db => db.GatedApps.SingleAsync(a => a.Id == id, Cancel)), new HashSet<int>(), new HashSet<int>()).InjectBar);
     }
 

@@ -34,14 +34,20 @@ public sealed class UptimeKumaWidgetTests : IDisposable
         monitor_response_time{monitor_name="Backups",monitor_type="push",monitor_url="https://",monitor_hostname="null",monitor_port="null"} -1
         """;
 
-    private readonly MonitorTestApp _app = new(UptimeKumaFeed.ClientName, TimeSpan.FromSeconds(1));
+    private readonly MonitorTestApp _app = new(UptimeKumaFeed.ClientName, TimeSpan.FromMinutes(2));
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    public UptimeKumaWidgetTests() => _app.Upstream.Respond = request =>
-        request.RequestUri!.AbsolutePath == "/kuma/metrics" && request.Headers.Authorization?.ToString() == Basic(ApiKey)
-            ? FakeUpstream.Text(Metrics)
-            : FakeUpstream.Status(HttpStatusCode.Unauthorized);
+    public UptimeKumaWidgetTests()
+    {
+        _app.Upstream.Respond = request =>
+            request.RequestUri!.AbsolutePath == "/kuma/metrics" && request.Headers.Authorization?.ToString() == Basic(ApiKey)
+                ? FakeUpstream.Text(Metrics)
+                : FakeUpstream.Status(HttpStatusCode.Unauthorized);
+        // A busy machine can't make a fake's instant answer time out (the request timeout above is far away) or a cached
+        // reading run out between a test's requests (its clock stands still).
+        _app.Configure = services => services.AddSingleton(new UpstreamCache<UptimeKumaReading>(new ManualTimers { StoppedAt = DateTimeOffset.UtcNow }));
+    }
 
     public void Dispose() => _app.Dispose();
 
@@ -161,15 +167,16 @@ public sealed class UptimeKumaWidgetTests : IDisposable
     [Fact]
     public async Task A_stalled_body_times_out_instead_of_holding_the_request()
     {
+        _app.RequestTimeout = TimeSpan.FromSeconds(1);
         _app.Upstream.StallBody = true;
         await SetUpAsync();
         using var user = await _app.UserAsync();
 
-        var started = DateTime.UtcNow;
+        // The body never ends, so answering at all means HomePort gave up reading it.
         var (status, _) = await MonitorTestApp.CardAsync(user, Type);
 
         Assert.Equal(HttpStatusCode.BadGateway, status);
-        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(15));
+        Assert.True(_app.Upstream.StalledReadsCancelled > 0);
         (await CompatCalls.GetAsync(user, CompatPath)).AssertError(HttpStatusCode.InternalServerError, UptimeKumaCompat.ConnectionError);
     }
 

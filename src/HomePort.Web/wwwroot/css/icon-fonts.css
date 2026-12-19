@@ -168,7 +168,7 @@
 
 .hp-icon-picker-tile .hp-glyph,
 .hp-icon-choice .hp-glyph {
-  color: #0f172a;
+  color: var(--hp-icon-tile-glyph);
 }
 
 .hp-icon-choice:hover {

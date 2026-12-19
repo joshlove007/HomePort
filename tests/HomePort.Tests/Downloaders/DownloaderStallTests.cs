@@ -1,41 +1,52 @@
 using System.Net;
 using System.Web;
 using HomePort.Data;
+using HomePort.Integrations;
 using HomePort.Integrations.Downloaders;
 using HomePort.Integrations.Sabnzbd;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace HomePort.Tests.Downloaders;
 
-/// <summary>A stalled app costs each caller one request timeout at most, and only one attempt reaches it.</summary>
+/// <summary>A stalled app costs each caller one wait of its own at most, and only one attempt reaches it.</summary>
 public sealed class DownloaderStallTests : IDisposable
 {
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(3);
+    // The callers' waits run on timers only the test fires, and the request timeout is far away, so nothing here depends
+    // on how fast a busy machine is: the held attempt can only end when the test lets it.
+    private readonly ManualTimers _waits = new();
+    private readonly DownloaderTestApp _app;
 
-    private readonly DownloaderTestApp _app = new(Timeout);
+    public DownloaderStallTests() =>
+        _app = new(TimeSpan.FromMinutes(2), services => services.AddSingleton(provider =>
+            new DownloaderSessions(_waits, provider.GetRequiredService<IOptions<IntegrationHttpOptions>>())));
 
     public void Dispose() => _app.Dispose();
 
     private static CancellationToken Cancel => DownloaderTestApp.Cancel;
 
     [Fact]
-    public async Task Concurrent_loads_share_one_attempt_and_each_finishes_in_about_one_timeout()
+    public async Task Concurrent_loads_share_one_attempt_and_each_finishes_after_its_own_wait()
     {
         await _app.SetUpAsync("sabnzbd", new SabnzbdSettings { Url = FakeSabnzbd.BaseUrl }, SabnzbdSettings.ApiKeySecret, FakeSabnzbd.ApiKey);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _app.Sabnzbd.Hold = hold;
-        // Ends the hold after ten timeouts, so a load that waits for the attempt finishes (late) instead of hanging.
-        using var backstop = new CancellationTokenSource(Timeout * 10);
-        backstop.Token.Register(() => hold.TrySetResult());
         using var user = await _app.UserAsync();
         try
         {
-            var cards = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => DownloaderTestApp.DataAsync(user, "sabnzbd")));
+            var loads = Enumerable.Range(0, 6).Select(_ => DownloaderTestApp.DataAsync(user, "sabnzbd")).ToList();
 
-            // Every card gave up after its own wait, long before the held attempt could end: none waited for the attempt
-            // or for another card (one after another they would take six timeouts), and none sent its own request.
+            // All six wait at once (one after another, only one wait would exist at a time) on the one held attempt.
+            await _app.Sabnzbd.Held.WaitAsync(Cancel);
+            await _waits.WaitForTimersAsync(6, Cancel);
+            Assert.DoesNotContain(loads, load => load.IsCompleted);
+            _waits.FireAll();
+            var cards = await Task.WhenAll(loads);
+
+            // Every card gave up after its own wait while the attempt was still held: none waited for the attempt or for
+            // another card, and none sent its own request.
             Assert.All(cards, card => Assert.Equal(HttpStatusCode.BadGateway, card.Status));
-            Assert.False(backstop.IsCancellationRequested);
+            Assert.False(hold.Task.IsCompleted);
             Assert.Equal(1, _app.Sabnzbd.Calls);
         }
         finally
@@ -50,30 +61,27 @@ public sealed class DownloaderStallTests : IDisposable
         await _app.SetUpAsync("sabnzbd", new SabnzbdSettings { Url = FakeSabnzbd.BaseUrl }, SabnzbdSettings.ApiKeySecret, "old-synthetic-key");
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         _app.Sabnzbd.Hold = hold;
-        // Ends the hold after ten timeouts, so a load that waits for the attempt finishes (late) instead of hanging.
-        using var backstop = new CancellationTokenSource(Timeout * 10);
-        backstop.Token.Register(() => hold.TrySetResult());
         _app.Sabnzbd.DelayWhen = request => HttpUtility.ParseQueryString(request.RequestUri!.Query)["apikey"] == "old-synthetic-key";
         using var user = await _app.UserAsync();
         try
         {
             var stalled = DownloaderTestApp.DataAsync(user, "sabnzbd");
-            while (_app.Sabnzbd.Calls == 0)
-            {
-                await Task.Delay(10, Cancel);
-            }
+            await _app.Sabnzbd.Held.WaitAsync(Cancel);
+            await _waits.WaitForTimersAsync(1, Cancel);
 
             await using (var scope = _app.Factory.Services.CreateAsyncScope())
             {
                 await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(SabnzbdSettings.ApiKeySecret, FakeSabnzbd.ApiKey, Cancel);
             }
 
-            var fresh = await DownloaderTestApp.DataAsync(user, "sabnzbd");
+            // No wait ends before this answers, so a load that waited for the held attempt or joined it would never
+            // answer (the guard only stops a hang).
+            var fresh = await DownloaderTestApp.DataAsync(user, "sabnzbd").WaitAsync(TimeSpan.FromMinutes(2), Cancel);
+            _waits.FireAll();
 
-            // The old attempt is held, so a load that waited for it or joined it couldn't have answered OK.
             Assert.Equal(HttpStatusCode.OK, fresh.Status);
             Assert.Equal(HttpStatusCode.BadGateway, (await stalled).Status);
-            Assert.False(backstop.IsCancellationRequested);
+            Assert.False(hold.Task.IsCompleted);
         }
         finally
         {

@@ -28,6 +28,12 @@ internal sealed class GateAppForm
     public bool PreserveHost { get; set; } = true;
     public bool PassPortalCookies { get; set; }
     public bool HostOnlyCookie { get; set; }
+    public GateFraming Framing { get; set; }
+
+    /// <summary>Origins, separated by commas, spaces or lines.</summary>
+    public string? ExtraFrameAncestors { get; set; }
+
+    public bool FixHttpRedirects { get; set; }
     public bool InjectBar { get; set; }
     public bool Enabled { get; set; } = true;
     public bool Maintenance { get; set; }
@@ -41,6 +47,8 @@ internal sealed class GateAppForm
 /// </summary>
 internal static class GateAdmin
 {
+    public const int MaxFrameAncestors = 20;
+
     public static async Task<AdminError?> SaveSettingsAsync(HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, bool proxyEnabled, string? lanText)
     {
         if (caller.GroupId != GroupLevels.Admin)
@@ -131,6 +139,12 @@ internal static class GateAdmin
             return Invalid("Paths mode needs at least one path prefix, such as /admin.");
         }
 
+        var (ancestors, badAncestor) = ParseFrameAncestors(form.ExtraFrameAncestors);
+        if (badAncestor is not null)
+        {
+            return Invalid($"Not a site address: {badAncestor}. Use an origin like https://dash.example.com, at most {MaxFrameAncestors}.");
+        }
+
         var message = form.MaintenanceMessage?.Trim();
         if (message?.Length > 500)
         {
@@ -175,14 +189,20 @@ internal static class GateAdmin
         app.PreserveHost = form.PreserveHost;
         app.PassPortalCookies = form.PassPortalCookies;
         app.HostOnlyCookie = form.HostOnlyCookie;
+        app.Framing = Enum.IsDefined(form.Framing) ? form.Framing : GateFraming.AppDecides;
+        app.ExtraFrameAncestors = ancestors;
+        app.FixHttpRedirects = form.FixHttpRedirects;
         app.InjectBar = form.InjectBar;
         app.Enabled = form.Enabled;
         app.Maintenance = form.Maintenance;
         app.MaintenanceMessage = string.IsNullOrEmpty(message) ? null : message;
 
-        var changed = db.Entry(app).State == EntityState.Added
+        var entry = db.Entry(app);
+        var changed = entry.State == EntityState.Added
             ? null
-            : db.Entry(app).Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name).ToList();
+            : entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name == nameof(GatedApp.Framing)
+                ? $"Framing ({p.OriginalValue} -> {p.CurrentValue})"
+                : p.Metadata.Name).ToList();
         await db.SaveChangesAsync();
         AdminAudit.Add(db, caller, time, form.Id is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app.Id, app.Host, changed));
         await db.SaveChangesAsync();
@@ -228,11 +248,37 @@ internal static class GateAdmin
         PreserveHost = app.PreserveHost,
         PassPortalCookies = app.PassPortalCookies,
         HostOnlyCookie = app.HostOnlyCookie,
+        Framing = app.Framing,
+        ExtraFrameAncestors = string.Join(", ", app.ExtraFrameAncestors),
+        FixHttpRedirects = app.FixHttpRedirects,
         InjectBar = app.InjectBar,
         Enabled = app.Enabled,
         Maintenance = app.Maintenance,
         MaintenanceMessage = app.MaintenanceMessage,
     };
+
+    /// <summary>
+    /// The extra origins for "Other sites allowed to embed it": bare http(s) origins, normalized, once each, at most
+    /// <see cref="MaxFrameAncestors"/>. Returns the first entry that isn't one.
+    /// </summary>
+    public static (List<string> Origins, string? Invalid) ParseFrameAncestors(string? text)
+    {
+        var origins = new List<string>();
+        foreach (var item in GateRules.SplitList(text))
+        {
+            if (GateFramingRewrite.NormalizeOrigin(item) is not { } origin || origins.Count >= MaxFrameAncestors)
+            {
+                return ([], item);
+            }
+
+            if (!origins.Contains(origin, StringComparer.OrdinalIgnoreCase))
+            {
+                origins.Add(origin);
+            }
+        }
+
+        return (origins, null);
+    }
 
     /// <summary>The ids, once each, when there are at most <see cref="GateRules.MaxAllowed"/> and every one is in <paramref name="existing"/>.</summary>
     private static async Task<List<int>?> ExistingIdsAsync(IEnumerable<int>? ids, IQueryable<int> existing)

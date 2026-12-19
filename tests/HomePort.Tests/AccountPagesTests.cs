@@ -85,6 +85,33 @@ public sealed class AccountPagesTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task This_device_is_listed_even_behind_more_recently_used_sessions_than_the_list_shows()
+    {
+        var user = await _factory.AddUserAsync("account-many-sessions", GroupLevels.User);
+        using var client = await _factory.SignedInClientAsync(user);
+        await _factory.UpdateAsync(async db =>
+        {
+            var now = DateTime.UtcNow;
+            for (var i = 0; i < SessionConsole.MaxListed; i++)
+            {
+                db.Sessions.Add(new Session
+                {
+                    Id = $"account-many-{i}", UserId = user.Id, Created = now.AddDays(-1), Expires = now.AddDays(4), LastSeen = now.AddHours(1),
+                    IpAddress = "192.168.1.30", UserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
+                });
+            }
+
+            await db.SaveChangesAsync(Ct);
+        });
+
+        var html = await client.GetStringAsync(new Uri("/account/sessions", UriKind.Relative), Ct);
+
+        var thisDevice = html.IndexOf(">This device<", StringComparison.Ordinal);
+        Assert.InRange(thisDevice, 0, html.IndexOf("Safari on iOS", StringComparison.Ordinal));
+        Assert.Equal(SessionConsole.MaxListed, Count(html, "class=\"hp-session\""));
+    }
+
+    [Fact]
     public async Task The_profile_picture_upload_is_a_drop_zone_in_a_plain_form()
     {
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("account-dropper", GroupLevels.User));

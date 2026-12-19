@@ -32,12 +32,16 @@ internal static class SessionConsole
     /// <summary>At most this many sessions are listed (most recent first); "sign out all other sessions" ends the rest too.</summary>
     public const int MaxListed = 200;
 
-    /// <summary>The user's sessions that are still valid, most recently used first.</summary>
+    /// <summary>
+    /// The user's sessions that are still valid: <paramref name="currentSessionId"/> first, then the most recently used.
+    /// The current session is pinned before the <see cref="MaxListed"/> limit, so it's always listed.
+    /// </summary>
     public static async Task<List<SessionRow>> ListAsync(HomePortDb db, int userId, string? currentSessionId, DateTime now, CancellationToken cancellationToken)
     {
         var sessions = await ActiveSessions(db, userId, now)
             .AsNoTracking()
-            .OrderByDescending(s => s.LastSeen)
+            .OrderByDescending(s => s.Id == currentSessionId)
+            .ThenByDescending(s => s.LastSeen)
             .ThenByDescending(s => s.Created)
             .Take(MaxListed)
             .ToListAsync(cancellationToken);

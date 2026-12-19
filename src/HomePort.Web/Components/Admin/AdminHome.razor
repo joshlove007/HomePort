@@ -2,50 +2,214 @@
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
 @attribute [AdminNav("Overview", Icon = Icons.Material.Filled.SpaceDashboard, Order = 0)]
+@inherits AdminPage
+@using System.Globalization
+@using HomePort.Web.Admin.Overview
 
-<PageTitle>Admin · HomePort</PageTitle>
+<PageTitle>Overview · Admin · HomePort</PageTitle>
 
-<HomePort.Web.Components.Admin.Oidc.OidcExpiryAlerts />
-
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Admin</MudText>
-<MudText Class="mud-text-secondary mb-6">Everything HomePort lets you set up, the same as in the menu.</MudText>
-
-@* The menu's groups, so a new admin page shows up here too. *@
-<div class="hp-admin-cards">
-    @foreach (var (group, items) in _sections)
-    {
-        <section class="hp-admin-card hp-admin-section" aria-labelledby="@SectionId(group)">
-            <div class="hp-admin-card-body">
-                <MudText Typo="Typo.subtitle1" HtmlTag="h2" id="@SectionId(group)" Class="hp-admin-card-title">@group</MudText>
-                <ul class="hp-admin-section-links">
-                    @foreach (var item in items)
-                    {
-                        <li>
-                            <a href="@item.Href">
-                                <MudIcon Icon="@(item.Icon ?? Icons.Material.Filled.ChevronRight)" Size="Size.Small" aria-hidden="true" />
-                                <span>@item.Title</span>
-                            </a>
-                        </li>
-                    }
-                </ul>
-            </div>
-        </section>
-    }
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Overview</MudText>
+        <MudText Class="mud-text-secondary">What's left to set up, how HomePort is doing and what changed lately.</MudText>
+    </div>
+    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Refresh" OnClick="RefreshAsync" Disabled="_loading">Refresh</MudButton>
 </div>
 
+@if (_ended)
+{
+    <MudAlert Severity="Severity.Warning">Your session ended or you can no longer open the admin pages. Sign in again.</MudAlert>
+}
+else if (Overview is null)
+{
+    <div class="hp-overview" aria-busy="true" aria-label="Loading the overview">
+        <div class="hp-overview-main">
+            <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="220px" Class="hp-overview-skeleton" />
+            <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="320px" Class="hp-overview-skeleton" />
+        </div>
+        <div class="hp-overview-side">
+            <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="260px" Class="hp-overview-skeleton" />
+        </div>
+    </div>
+}
+else
+{
+    <div class="hp-overview">
+        <div class="hp-overview-main">
+            @if (!Overview.SetupDone)
+            {
+                var done = Overview.Setup.Count(step => step.Done && !step.Optional);
+                var required = Overview.Setup.Count(step => !step.Optional);
+                <section class="hp-overview-card" aria-labelledby="overview-setup">
+                    <div class="hp-overview-card-head">
+                        <MudText Typo="Typo.h6" HtmlTag="h2" id="overview-setup">Finish setting up</MudText>
+                        <span class="hp-overview-count">@done of @required done</span>
+                    </div>
+                    <MudProgressLinear Value="@(100.0 * done / required)" Color="Color.Primary" Rounded="true" Class="mb-3"
+                                       aria-label="@($"{done} of {required} setup steps done")" />
+                    <ul class="hp-checklist">
+                        @foreach (var step in Overview.Setup)
+                        {
+                            <li class="@(step.Done ? "hp-checklist-done" : null)">
+                                <a href="@step.Href">
+                                    <span class="hp-checklist-mark" aria-hidden="true">
+                                        <MudIcon Icon="@(step.Done ? Icons.Material.Filled.CheckCircle : Icons.Material.Outlined.Circle)" Size="Size.Small" />
+                                    </span>
+                                    <span class="hp-checklist-text">
+                                        <span class="hp-checklist-title">@step.Title<span class="hp-visually-hidden">@(step.Done ? " (done)" : " (to do)")</span></span>
+                                        <span class="hp-checklist-hint">@step.Hint</span>
+                                    </span>
+                                    <MudIcon Icon="@Icons.Material.Filled.ChevronRight" Size="Size.Small" Class="hp-checklist-go" aria-hidden="true" />
+                                </a>
+                            </li>
+                        }
+                    </ul>
+                </section>
+            }
+
+            <section class="hp-overview-card" aria-labelledby="overview-activity">
+                <div class="hp-overview-card-head">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" id="overview-activity">Recent activity</MudText>
+                    <MudLink Href="/admin/audit" Typo="Typo.body2">Audit log</MudLink>
+                </div>
+                @if (Overview.Activity.Count == 0)
+                {
+                    <div class="hp-overview-empty">
+                        <MudIcon Icon="@Icons.Material.Outlined.History" aria-hidden="true" />
+                        <p>Nothing has happened yet. Sign-ins and changes show up here.</p>
+                    </div>
+                }
+                else
+                {
+                    <ol class="hp-activity">
+                        @foreach (var line in Overview.Activity)
+                        {
+                            <li class="@(line.Failed ? "hp-activity-failed" : null)">
+                                <MudIcon Icon="@(line.Failed ? Icons.Material.Outlined.ReportProblem : Icons.Material.Outlined.History)" Size="Size.Small"
+                                         Class="hp-activity-icon" aria-hidden="true" />
+                                <div class="hp-activity-text">
+                                    <span>@line.Text</span>
+                                    @if (line.Detail is not null)
+                                    {
+                                        <span class="hp-activity-detail">@line.Detail</span>
+                                    }
+                                </div>
+                                <time datetime="@line.Time.ToString("o", CultureInfo.InvariantCulture)"
+                                      title="@($"{line.Time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC")">@HumanText.Ago(line.Time, Now)</time>
+                            </li>
+                        }
+                    </ol>
+                }
+            </section>
+        </div>
+
+        <div class="hp-overview-side">
+            <section class="hp-overview-card" aria-labelledby="overview-health">
+                <div class="hp-overview-card-head">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" id="overview-health">Health</MudText>
+                    @if (Overview.SetupDone)
+                    {
+                        <span class="hp-overview-count">Setup complete</span>
+                    }
+                </div>
+                <dl class="hp-health">
+                    @foreach (var row in Overview.Health)
+                    {
+                        <div class="@($"hp-health-row hp-health-{row.Level.ToString().ToLowerInvariant()}")">
+                            <dt>@row.Label</dt>
+                            <dd>
+                                <span class="hp-health-value">
+                                    @if (row.Level == HealthLevel.Warn)
+                                    {
+                                        <MudIcon Icon="@Icons.Material.Outlined.WarningAmber" Size="Size.Small" aria-hidden="true" />
+                                    }
+                                    @row.Value
+                                </span>
+                                @if (row.Detail is not null)
+                                {
+                                    <span class="hp-health-detail">@row.Detail</span>
+                                }
+                                @if (row.Href is not null)
+                                {
+                                    var external = row.Href.StartsWith("https://", StringComparison.Ordinal);
+                                    <a class="hp-health-link" href="@row.Href" target="@(external ? "_blank" : null)" rel="@(external ? "noopener" : null)">@row.LinkText</a>
+                                }
+                            </dd>
+                        </div>
+                    }
+                </dl>
+            </section>
+
+            @if (_links.Count > 0)
+            {
+                <section class="hp-overview-card" aria-labelledby="overview-links">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" id="overview-links" Class="mb-2">Quick links</MudText>
+                    <ul class="hp-quicklinks">
+                        @foreach (var link in _links)
+                        {
+                            <li>
+                                <a href="@link.Href">
+                                    <MudIcon Icon="@(link.Icon ?? Icons.Material.Filled.ChevronRight)" Size="Size.Small" aria-hidden="true" />
+                                    <span>@link.Title</span>
+                                </a>
+                            </li>
+                        }
+                    </ul>
+                </section>
+            }
+        </div>
+    </div>
+}
+
 @code {
-    [CascadingParameter]
-    private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
+    // The most used pages, in this order; each only if the caller may open it.
+    private static readonly string[] QuickLinks =
+        ["/admin/tabs", "/admin/users", "/admin/homepage", "/admin/signin", "/admin/oidc", "/admin/gate", "/admin/audit", "/admin/import"];
 
-    private List<(string Group, IReadOnlyList<AdminNavItem> Items)> _sections = [];
+    private bool _loading;
+    private bool _ended;
+    private IReadOnlyList<AdminNavItem> _links = [];
 
-    protected override async Task OnInitializedAsync()
+    /// <summary>Read while prerendering and carried over to the live connection, so the page doesn't load twice.</summary>
+    [PersistentState]
+    public AdminOverview? Overview { get; set; }
+
+    private DateTime Now => Time.GetUtcNow().UtcDateTime;
+
+    private protected override async Task LoadAsync()
     {
-        var user = CurrentUser.From((await AuthenticationState).User);
-        _sections = [.. AdminNav.Arrange(AdminNav.Items.Where(item => user.Meets(item.MaxLevel)))
-            .Where(section => section.Group is not null)
-            .Select(section => (section.Group!, section.Items))];
+        _links = [.. QuickLinks
+            .Select(href => AdminNav.Items.FirstOrDefault(item => item.Href == href))
+            .OfType<AdminNavItem>()
+            .Where(item => Caller.Meets(item.MaxLevel))];
+        if (Overview is not null)
+        {
+            return;
+        }
+
+        _loading = true;
+        try
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            // The page stays open as long as its connection, so a refresh checks the caller again.
+            if (await ResolveCallerAsync(db, Caller, Now, CancellationToken.None) is not { } caller)
+            {
+                (_ended, Overview) = (true, null);
+                return;
+            }
+
+            Overview = await AdminOverview.LoadAsync(scope.ServiceProvider, caller, CancellationToken.None);
+        }
+        finally
+        {
+            _loading = false;
+        }
     }
 
-    private static string SectionId(string group) => "admin-section-" + string.Concat(group.Where(char.IsLetterOrDigit)).ToLowerInvariant();
+    private Task RefreshAsync()
+    {
+        Overview = null;
+        return LoadAsync();
+    }
 }
