@@ -1,3 +1,4 @@
+using System.Globalization;
 using HomePort.Web.Admin.Audit;
 
 namespace HomePort.Web.Admin.Overview;
@@ -6,7 +7,7 @@ namespace HomePort.Web.Admin.Overview;
 /// An audit entry as a short sentence for the Overview ("bob added a tab"). Known actions have their own words; any
 /// other <c>area.verb</c> falls back to the verb and area, and anything else to the action key itself.
 /// </summary>
-internal static class ActivityText
+internal static partial class ActivityText
 {
     private static readonly Dictionary<string, string> Phrases = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -40,12 +41,136 @@ internal static class ActivityText
         ["speedtest.clear"] = "cleared the speed test results",
     };
 
-    /// <summary>"bob added a tab"; "Someone failed to sign in" and "HomePort cleared old audit entries" without a user.</summary>
+    /// <summary>
+    /// "bob added a tab"; "HomePort cleared old audit entries" without a user; a failed sign-in without one is "Failed
+    /// sign-in (unknown account)" (the name typed matched no account) and any other sign-in "Someone ...".
+    /// </summary>
     public static string Describe(string action, string? username)
     {
+        if (username is null && action.Equals("signin.failed", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Failed sign-in (unknown account)";
+        }
+
         var who = username ?? (action.StartsWith("signin.", StringComparison.OrdinalIgnoreCase) ? "Someone" : "HomePort");
         return $"{who} {Phrase(action)}";
     }
+
+    /// <summary>
+    /// <paramref name="total"/> entries of one kind (<see cref="Family"/>) by one person, about <paramref name="things"/>
+    /// different things: "bob changed 8 homepage widgets", "bob changed a tab 3 times", "3 failed sign-ins (unknown
+    /// account)", "bob reordered the tabs 2 times".
+    /// </summary>
+    public static string DescribeMany(string family, string? username, int total, int things)
+    {
+        if (family.Equals("signin.failed", StringComparison.OrdinalIgnoreCase))
+        {
+            var failures = HumanText.Count(total, "failed sign-in");
+            return username is null ? $"{failures} (unknown account)" : $"{failures} for {username}";
+        }
+
+        if (Counted(family) is { } counted)
+        {
+            var who = username ?? "HomePort";
+            return things > 1
+                ? $"{who} {counted.Verb} {things.ToString(CultureInfo.InvariantCulture)} {Plural(counted.Noun)}"
+                : $"{who} {counted.Verb} {Article(counted.Noun)} {counted.Noun} {HumanText.Count(total, "time")}";
+        }
+
+        return $"{Describe(family, username)} {HumanText.Count(total, "time")}";
+    }
+
+    /// <summary>
+    /// What an action counts as when entries are folded together: a widget's own settings page (homepage.plex.update) and
+    /// the homepage list's switch (homepage.update) both change a homepage widget; anything else is its own kind.
+    /// </summary>
+    public static string Family(string action)
+    {
+        var parts = action.Split('.');
+        return parts is ["homepage", "update"] or ["homepage", _, "update"] or ["homepage", "unifi"] ? "homepage.update" : action;
+    }
+
+    /// <summary>
+    /// Entries the Overview never folds into a run of changes: anything about access, sign-in or secrets. Groups, single
+    /// sign-on, app sign-on, the gate, the directory, settings, email, the audit log, the command line and imports; every
+    /// sign-in entry but a failed one (those fold into "3 failed sign-ins", still shown as failures); every change to
+    /// people except an ordinary edit or new account (one that changes a group, a password, a lock or admin rights stands
+    /// alone, and so does a new account in the Admin or Co-Admin group or whose group the entry doesn't say); and any
+    /// change that names a password, key, token, secret or certificate, in words or as a field name (apiKey, client_secret).
+    /// </summary>
+    public static bool StandsAlone(string action, string? detail)
+    {
+        if (CreationActions.Contains(action))
+        {
+            // UserFormSave and the users API write "...; in group 4", invites "... in group 4; ip=...".
+            if (detail is null || CreatedIn().Match(detail) is not { Success: true } created ||
+                !int.TryParse(created.Groups[1].ValueSpan, System.Globalization.NumberStyles.None, CultureInfo.InvariantCulture, out var group) ||
+                group <= HomePort.Data.GroupLevels.CoAdmin)
+            {
+                return true;
+            }
+
+            detail = detail.Remove(created.Index, created.Length);
+        }
+
+        if (StandaloneAreas.Any(area => action.StartsWith(area, StringComparison.OrdinalIgnoreCase)) ||
+            action.Equals("homepage.customca", StringComparison.OrdinalIgnoreCase) ||
+            (action.StartsWith("signin.", StringComparison.OrdinalIgnoreCase) && !action.Equals("signin.failed", StringComparison.OrdinalIgnoreCase)) ||
+            (action.StartsWith("user.", StringComparison.OrdinalIgnoreCase) &&
+                !action.Equals("user.update", StringComparison.OrdinalIgnoreCase) && !action.Equals("user.create", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return detail is not null && (Secret().IsMatch(detail) ||
+            (action.StartsWith("user.", StringComparison.OrdinalIgnoreCase) && Privilege().IsMatch(detail)));
+    }
+
+    // New accounts, with the group they start in.
+    private static readonly HashSet<string> CreationActions = new(StringComparer.OrdinalIgnoreCase) { "user.create", "invite.redeem" };
+
+    private static readonly string[] StandaloneAreas =
+        ["group.", "oidc.", "sso.", "gate.", "ldap.", "config.", "mail.", "audit.", "admin-cli.", "import.", "session.", "selfservice."];
+
+    // A secret's name as a word ("password", "API key", "KEY") or as part of a field name: camelCase ("apiKey",
+    // "clientSecret", "bindPassword", "piholeToken") or snake_case ("api_key"). Not inside a word: "Keycloak", "monkey".
+    [System.Text.RegularExpressions.GeneratedRegex(
+        @"(?<![A-Za-z])(?:[Pp]assword|PASSWORD|[Kk]ey|KEY|[Tt]oken|TOKEN|[Ss]ecret|SECRET|[Cc]ertificate|CERTIFICATE)[Ss]?(?![a-z])" +
+        @"|(?<=[a-z0-9])(?:Password|Key|Token|Secret|Certificate)s?(?![a-z])" +
+        @"|\bCA\b")]
+    private static partial System.Text.RegularExpressions.Regex Secret();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\bin group ([0-9]+)\b")]
+    private static partial System.Text.RegularExpressions.Regex CreatedIn();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\b(group|group_id|locked|disabled|admin|two-factor)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
+    private static partial System.Text.RegularExpressions.Regex Privilege();
+
+    // Kinds whose entries are about one thing each, so several read as "changed 3 tabs".
+    private static (string Verb, string Noun)? Counted(string family)
+    {
+        if (family.Equals("homepage.update", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("changed", "homepage widget");
+        }
+
+        var dot = family.LastIndexOf('.');
+        if (dot <= 0 || family[..dot].Contains('.', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var noun = family[..dot].Replace('-', ' ');
+        return family[(dot + 1)..].ToLowerInvariant() switch
+        {
+            "create" => ("added", noun),
+            "update" => ("changed", noun),
+            "delete" => ("deleted", noun),
+            _ => null,
+        };
+    }
+
+    private static string Article(string noun) => "aeiou".Contains(noun[0], StringComparison.Ordinal) ? "an" : "a";
 
     private static string Phrase(string action)
     {

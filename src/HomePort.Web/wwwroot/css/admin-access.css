@@ -223,7 +223,9 @@
   list-style: none;
 }
 
+/* The whole card opens the provider: its name is a link whose ::after covers the card. */
 .hp-access-provider {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -232,6 +234,42 @@
   border: 1px solid var(--mud-palette-lines-default);
   border-radius: 12px;
   background: var(--mud-palette-surface);
+}
+
+.hp-access-provider:hover {
+  background: var(--mud-palette-action-default-hover);
+}
+
+.hp-access-provider-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.hp-access-provider-link::after {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  content: "";
+}
+
+.hp-access-provider-link:focus-visible {
+  outline: none;
+}
+
+.hp-access-provider:has(.hp-access-provider-link:focus-visible) {
+  outline: 2px solid var(--mud-palette-primary);
+  outline-offset: 2px;
+}
+
+.hp-access-provider-go {
+  align-self: center;
+  color: var(--mud-palette-text-secondary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hp-access-provider {
+    transition: background-color var(--hp-motion-fast) var(--hp-ease);
+  }
 }
 
 .hp-access-provider-body {
@@ -244,11 +282,13 @@
 }
 
 .hp-access-provider-actions {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-basis: 100%;
   flex-wrap: wrap;
   gap: 8px;
-  padding-left: 52px;
+  padding-left: 60px;
 }
 
 .hp-access-skeleton {
@@ -417,4 +457,15 @@
   .hp-access-actions {
     width: auto;
   }
+}
+
+/* Audit filters: the time zone the days are in, and Clear filters. */
+.hp-access-audit-filter-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 36px;
+  margin-top: 8px;
 }
