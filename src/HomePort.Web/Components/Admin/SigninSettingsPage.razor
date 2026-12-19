@@ -165,7 +165,7 @@
                     }
                     <MudGrid>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Immediate="true" Label="Servers" @bind-Value="_hosts" HelperText="ldaps://dc1.example.com, ldaps://dc2.example.com" />
+                            <MudTextField T="string" Immediate="true" Label="Servers" @bind-Value="_hosts" Disabled="_busy" HelperText="ldaps://dc1.example.com, ldaps://dc2.example.com" />
                         </MudItem>
                         <MudItem xs="12" md="6">
                             <MudTextField T="string" Immediate="true" Label="Base DN" @bind-Value="_ldap.BaseDn" HelperText="DC=example,DC=com" />
@@ -197,9 +197,10 @@
                             </MudSelect>
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudSwitch T="bool" @bind-Value="_ldap.UseSsl" Color="Color.Primary" Label="LDAPS" />
-                            <MudSwitch T="bool" @bind-Value="_ldap.UseStartTls" Color="Color.Primary" Label="StartTLS" />
-                            <MudSwitch T="bool" @bind-Value="_ldap.VerifyCertificate" Color="Color.Primary" Label="Check the server certificate (turning this off only works on Windows)" />
+                            @* Off while busy, like the servers: a running test must not see TLS change under it. *@
+                            <MudSwitch T="bool" @bind-Value="_ldap.UseSsl" Disabled="_busy" Color="Color.Primary" Label="LDAPS" />
+                            <MudSwitch T="bool" @bind-Value="_ldap.UseStartTls" Disabled="_busy" Color="Color.Primary" Label="StartTLS" />
+                            <MudSwitch T="bool" @bind-Value="_ldap.VerifyCertificate" Disabled="_busy" Color="Color.Primary" Label="Check the server certificate (turning this off only works on Windows)" />
                         </MudItem>
                         @if (!_ldap.VerifyCertificate && !LdapGateway.CanSkipCertificateCheck)
                         {
@@ -497,31 +498,41 @@
         try
         {
             _ldap!.Hosts = Split(_hosts);
-            var bindPassword = _bindPassword;
-            if (SecretStore.KeepsStored(bindPassword))
+            if (await ConnectionTestAsync(Db, Settings, Secrets, _ldap, _bindPassword, CancellationToken.None) is not { } test)
             {
-                // The settings the password was saved for and the password itself from one snapshot, so a save in
-                // between can't pair it with servers it wasn't meant for.
-                var form = FormSnapshot.Copy(_ldap);
-                var (mayKeep, stored) = await HomePort.Web.Homepage.SettingsSnapshot.ReadAsync(Db, async () => (
-                    await MayKeepBindPasswordAsync(Settings, Secrets, form, bindPassword, CancellationToken.None),
-                    await Secrets.GetAsync(LdapSettings.BindPasswordSecret)), CancellationToken.None);
-                if (!mayKeep)
-                {
-                    Snackbar.Add(ReenterBindPassword, Severity.Error);
-                    return;
-                }
-
-                bindPassword = stored ?? string.Empty;
+                Snackbar.Add(ReenterBindPassword, Severity.Error);
+                return;
             }
 
-            var result = await Directory.TestConnectionAsync(_ldap, CancellationToken.None, bindPassword);
+            var result = await Directory.TestConnectionAsync(test.Ldap, CancellationToken.None, test.BindPassword);
             Report(result, "Connected and bound.");
         }
         finally
         {
             _busy = false;
         }
+    }
+
+    /// <summary>
+    /// What the connection test binds with: a copy of <paramref name="form"/> (the gateway reads its TLS options per host
+    /// on another thread, so it must never see the live form change mid-test) and the password typed, or the stored one
+    /// while that copy still goes to the directory it was saved for. Null when the stored password may not go there.
+    /// </summary>
+    internal static async Task<(LdapSettings Ldap, string BindPassword)?> ConnectionTestAsync(
+        HomePortDb db, SettingsStore settings, SecretStore secrets, LdapSettings form, string? bindPassword, CancellationToken cancellationToken)
+    {
+        var ldap = FormSnapshot.Copy(form);
+        if (!SecretStore.KeepsStored(bindPassword))
+        {
+            return (ldap, bindPassword);
+        }
+
+        // The settings the password was saved for and the password itself from one snapshot, so a save in between
+        // can't pair it with servers it wasn't meant for.
+        var (mayKeep, stored) = await HomePort.Web.Homepage.SettingsSnapshot.ReadAsync(db, async () => (
+            await MayKeepBindPasswordAsync(settings, secrets, ldap, bindPassword, cancellationToken),
+            await secrets.GetAsync(LdapSettings.BindPasswordSecret, cancellationToken)), cancellationToken);
+        return mayKeep ? (ldap, stored ?? string.Empty) : null;
     }
 
     private async Task TestLoginAsync()
@@ -541,7 +552,7 @@
         try
         {
             _ldap!.Hosts = Split(_hosts);
-            var result = await Directory.TestLoginAsync(_ldap, _testUser, _testPassword, CancellationToken.None);
+            var result = await Directory.TestLoginAsync(FormSnapshot.Copy(_ldap), _testUser, _testPassword, CancellationToken.None);
             _testPassword = null;
             Report(result, "The directory accepted that user name and password.");
         }

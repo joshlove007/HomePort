@@ -351,6 +351,32 @@ public sealed class ConfigTrustTests : IDisposable
         Assert.True(await MayKeepAsync(Form("ldap://evil.example.test"), password: string.Empty));
     }
 
+    [Fact]
+    public async Task The_connection_test_binds_with_a_copy_checked_before_the_stored_password_is_read()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
+        await settings.SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Hosts = ["ldap://dc1.example.test"], UseStartTls = true }, Cancel);
+        await secrets.SetAsync(LdapSettings.BindPasswordSecret, "synthetic-bind", Cancel);
+        var live = new LdapSettings { Enabled = true, Hosts = ["ldap://dc1.example.test"], UseStartTls = true };
+
+        var test = await SigninSettingsPage.ConnectionTestAsync(db, settings, secrets, live, SecretStore.Masked, Cancel);
+
+        Assert.NotNull(test);
+        Assert.Equal("synthetic-bind", test.Value.BindPassword);
+        // The page's form may change while the test runs; what the test binds with may not.
+        Assert.NotSame(live, test.Value.Ldap);
+        live.UseStartTls = false;
+        Assert.True(test.Value.Ldap.UseStartTls);
+
+        Assert.Null(await SigninSettingsPage.ConnectionTestAsync(db, settings, secrets, live, SecretStore.Masked, Cancel));
+        var typed = await SigninSettingsPage.ConnectionTestAsync(db, settings, secrets, live, "synthetic-typed", Cancel);
+        Assert.Equal("synthetic-typed", typed!.Value.BindPassword);
+        Assert.NotSame(live, typed.Value.Ldap);
+    }
+
     [Theory]
     // An entry without a host is skipped by the directory client, so the next one decides the port.
     [InlineData("ldap://dc.example.test", "file:///ignored,ldap://dc.example.test:1389", false)]
