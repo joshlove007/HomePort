@@ -8,19 +8,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Components.Admin;
 
-/// <summary>Where a widget stands: switched off, switched on but missing a setting, or on the homepage.</summary>
-public enum WidgetStatus
-{
-    Off,
-    NeedsSetup,
-    On,
-}
-
 /// <summary>
 /// A widget (installed or not) as the admin pages show it: its item, if it has one yet, its refresh setting, and its
-/// settings page and icon from the page's [AdminNav] registration.
+/// settings page and icon from the page's [AdminNav] registration. Its status is Off (switched off), Needs setup (on but
+/// missing a setting), Problem (on, and its latest load since HomePort started failed) or OK.
 /// </summary>
-internal sealed record WidgetRow(string Type, string Title, HomepageWidgetInfo? Widget, HomepageItem? Item, int? RefreshSeconds, WidgetStatus Status)
+internal sealed record WidgetRow(string Type, string Title, HomepageWidgetInfo? Widget, HomepageItem? Item, int? RefreshSeconds, AdminStatus Status)
 {
     public bool Enabled => Item?.Enabled ?? false;
 
@@ -52,7 +45,7 @@ internal static class HomepageWidgetRows
             var section = await settings.GetAsync<Dictionary<string, JsonNode?>>(widget.SettingsSection);
             var refreshMs = HomepageCards.ConfiguredMs(section.GetValueOrDefault(widget.Attribute.RefreshSetting));
             var item = items.FirstOrDefault(i => i.Type == widget.Type);
-            var status = item is { Enabled: true } ? await StatusAsync(services, widget, item, caller) : WidgetStatus.Off;
+            var status = item is { Enabled: true } ? await StatusAsync(services, widget, item, caller) : AdminStatus.Off;
             rows.Add(new WidgetRow(widget.Type, widget.Title, widget, item, refreshMs / 1000, status));
         }
 
@@ -61,27 +54,35 @@ internal static class HomepageWidgetRows
             // Items whose widget isn't in this version (imported ones, for example) keep their place in the order.
             foreach (var item in items.Where(i => widgets.Find(i.Type)?.Type != i.Type).DistinctBy(i => i.Type))
             {
-                rows.Add(new WidgetRow(item.Type, item.Type, null, item, null, WidgetStatus.Off));
+                rows.Add(new WidgetRow(item.Type, item.Type, null, item, null, AdminStatus.Off));
             }
         }
 
         return [.. rows.OrderBy(r => r.Order).ThenBy(r => r.Item?.Id ?? int.MaxValue)];
     }
 
-    /// <summary>On, unless the widget's own check (the same one the homepage uses) says a setting is missing.</summary>
-    private static async Task<WidgetStatus> StatusAsync(IServiceProvider services, HomepageWidgetInfo widget, HomepageItem item, ClaimsPrincipal caller)
+    /// <summary>
+    /// OK, unless the widget's own check (the same one the homepage uses) says a setting is missing, or its latest load
+    /// failed (<see cref="WidgetHealth"/>).
+    /// </summary>
+    private static async Task<AdminStatus> StatusAsync(IServiceProvider services, HomepageWidgetInfo widget, HomepageItem item, ClaimsPrincipal caller)
     {
         // A stand-in request: the live connection has none, but the checks read the services and the caller from one.
         var http = new DefaultHttpContext { RequestServices = services, User = caller };
         try
         {
             var context = new HomepageWidgetContext(http, item, widget.SettingsSection, CurrentUser.From(caller).GroupId);
-            return await widget.Create().MissingSettingAsync(context) is null ? WidgetStatus.On : WidgetStatus.NeedsSetup;
+            if (await widget.Create().MissingSettingAsync(context) is not null)
+            {
+                return AdminStatus.NeedsSetup;
+            }
+
+            return services.GetService<WidgetHealth>()?.Snapshot().GetValueOrDefault(widget.Type) is { Failing: true } ? AdminStatus.Problem : AdminStatus.Ok;
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             // A broken check shouldn't break the admin page; the homepage reports the widget's own error.
-            return WidgetStatus.On;
+            return AdminStatus.Ok;
         }
     }
 
