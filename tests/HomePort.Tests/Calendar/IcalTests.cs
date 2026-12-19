@@ -1,0 +1,657 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using HomePort.Data;
+using HomePort.Web.Homepage.Widgets.Arr;
+using HomePort.Web.Homepage.Widgets.Calendar;
+
+namespace HomePort.Tests.Calendar;
+
+/// <summary>The iCal reader and its expansion (synthetic feeds only), and the small helpers around the calendar card.</summary>
+public sealed class IcalTests
+{
+    private static readonly TimeZoneInfo NewYork = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+
+    private static string Ics(params string[] lines) =>
+        string.Join("\r\n", ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//HomePort tests//EN", .. lines, "END:VCALENDAR"]) + "\r\n";
+
+    private static string[] Event(string uid, string start, string? end = null, string summary = "Event", params string[] more) =>
+        ["BEGIN:VEVENT", $"UID:{uid}", start, .. end is null ? Array.Empty<string>() : [end], $"SUMMARY:{summary}", .. more, "END:VEVENT"];
+
+    private static DateOnly Day(string text) => DateOnly.Parse(text, CultureInfo.InvariantCulture);
+
+    private static CalendarWindow Window(string first, string last, TimeZoneInfo? zone = null) =>
+        new(Day(first), Day(first), Day(last), zone ?? TimeZoneInfo.Utc);
+
+    private static List<CalendarEvent> Expand(string ics, CalendarWindow window) =>
+        [.. IcalCalendar.Read(ics)!.Expand(0, window, CancellationToken.None).Events.OrderBy(e => e.StartsAt(window.Zone)).ThenBy(e => e.Title, StringComparer.Ordinal)];
+
+    private static List<string> Starts(string ics, CalendarWindow window) => [.. Expand(ics, window).Select(e => e.Start)];
+
+    private static string IdOf(string uid, string start) =>
+        "ical-0-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{uid}|{start}")))[..16];
+
+    [Fact]
+    public void All_day_events_keep_their_dates_and_end_the_day_before_dtend()
+    {
+        var ics = Ics(
+            [.. Event("a", "DTSTART;VALUE=DATE:20261218", "DTEND;VALUE=DATE:20261219", "Party"),
+             .. Event("b", "DTSTART;VALUE=DATE:20261220", "DTEND;VALUE=DATE:20261223", "Trip"),
+             .. Event("c", "DTSTART:20261224", null, "Bare date"),
+             .. Event("d", "DTSTART;VALUE=DATE:20261212", "DTEND;VALUE=DATE:20261216", "Started before the window"),
+             .. Event("e", "DTSTART;VALUE=DATE:20261201", "DTEND;VALUE=DATE:20261205", "Over before the window")]);
+
+        var events = Expand(ics, Window("2026-12-15", "2026-12-31", NewYork));
+
+        Assert.Equal(["2026-12-12", "2026-12-18", "2026-12-20", "2026-12-24"], events.Select(e => e.Start));
+        Assert.All(events, e => Assert.True(e.AllDay));
+        Assert.All(events, e => Assert.Equal(("ical", "event"), (e.Source, e.Kind)));
+        Assert.Equal([null, "2026-12-23", null], events.Skip(1).Select(e => e.End));
+        Assert.Equal(IdOf("b", "2026-12-20"), events[2].Id);
+        var trip = CalendarCard.Days(events[2], new CalendarSettings(), Window("2026-12-15", "2026-12-31", NewYork));
+        Assert.Equal((Day("2026-12-20"), Day("2026-12-22"), Day("2026-12-22"), (string?)null), (trip.Date, trip.LastDate, trip.EndDate, trip.Time));
+    }
+
+    [Fact]
+    public void Times_in_utc_system_zones_a_feeds_own_zone_and_floating_become_utc()
+    {
+        string[] customZone =
+        [
+            "BEGIN:VTIMEZONE", "TZID:Custom Eastern",
+            "BEGIN:STANDARD", "DTSTART:19701101T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500", "END:STANDARD",
+            "BEGIN:DAYLIGHT", "DTSTART:19700308T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0400", "END:DAYLIGHT",
+            "END:VTIMEZONE",
+        ];
+        var ics = Ics(
+            [.. customZone,
+             .. Event("utc", "DTSTART:20261218T150000Z", "DTEND:20261218T160000Z"),
+             .. Event("ny-winter", "DTSTART;TZID=America/New_York:20261218T100000"),
+             .. Event("ny-summer", "DTSTART;TZID=America/New_York:20260718T100000"),
+             .. Event("custom-winter", "DTSTART;TZID=\"Custom Eastern\":20261218T100000"),
+             .. Event("custom-summer", "DTSTART;TZID=Custom Eastern:20260718T100000"),
+             .. Event("mozilla", "DTSTART;TZID=/mozilla.org/20050126_1/Europe/Berlin:20261218T100000"),
+             .. Event("unknown-zone", "DTSTART;TZID=Nowhere/Special:20261219T100000"),
+             .. Event("floating", "DTSTART:20260720T100000")]);
+
+        var events = Expand(ics, Window("2026-07-01", "2026-12-31")).ToDictionary(e => e.Id);
+
+        Assert.Equal(
+            new[]
+            {
+                IdOf("utc", "2026-12-18T15:00:00Z"), IdOf("ny-winter", "2026-12-18T15:00:00Z"), IdOf("ny-summer", "2026-07-18T14:00:00Z"),
+                IdOf("custom-winter", "2026-12-18T15:00:00Z"), IdOf("custom-summer", "2026-07-18T14:00:00Z"), IdOf("mozilla", "2026-12-18T09:00:00Z"),
+                IdOf("unknown-zone", "2026-12-19T10:00:00Z"), IdOf("floating", "2026-07-20T10:00:00Z"),
+            }.Order(),
+            events.Keys.Order());
+        Assert.Equal("2026-12-18T16:00:00Z", events[IdOf("utc", "2026-12-18T15:00:00Z")].End);
+    }
+
+    [Fact]
+    public void Floating_times_use_the_calendars_own_zone_when_it_names_one()
+    {
+        var ics = Ics(["X-WR-TIMEZONE:Europe/London", .. Event("f", "DTSTART:20260720T100000")]);
+
+        Assert.Equal(["2026-07-20T09:00:00Z"], Starts(ics, Window("2026-07-01", "2026-07-31", NewYork)));
+    }
+
+    [Fact]
+    public void Weekly_rules_with_days_and_count_keep_the_wall_clock_time_across_a_clock_change()
+    {
+        var ics = Ics(
+            [.. Event("w", "DTSTART;TZID=America/New_York:20261019T100000", "DTEND;TZID=America/New_York:20261019T110000", "Standup",
+                "RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=6")]);
+
+        // Daylight saving ends on 1 November 2026: 10:00 is 14:00 UTC before and 15:00 UTC after.
+        Assert.Equal(
+            ["2026-10-19T14:00:00Z", "2026-10-21T14:00:00Z", "2026-10-26T14:00:00Z", "2026-10-28T14:00:00Z", "2026-11-02T15:00:00Z", "2026-11-04T15:00:00Z"],
+            Starts(ics, Window("2026-10-01", "2026-12-31", NewYork)));
+    }
+
+    [Fact]
+    public void Monthly_yearly_and_daily_rules_with_until_interval_and_month_ends()
+    {
+        var ics = Ics(
+            [.. Event("second-tuesday", "DTSTART:20260113T180000Z", null, "Club", "RRULE:FREQ=MONTHLY;BYDAY=2TU"),
+             .. Event("month-end", "DTSTART;VALUE=DATE:20260131", null, "Rent", "RRULE:FREQ=MONTHLY;BYMONTHDAY=-1"),
+             .. Event("birthday", "DTSTART;VALUE=DATE:19900105", null, "Birthday", "RRULE:FREQ=YEARLY"),
+             .. Event("every-other", "DTSTART:20261214T080000Z", null, "Gym", "RRULE:FREQ=DAILY;INTERVAL=2;UNTIL=20261220T235959Z"),
+             .. Event("thanksgiving", "DTSTART;VALUE=DATE:20201126", null, "Thanksgiving", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=4TH")]);
+        var events = Expand(ics, Window("2026-11-01", "2027-01-31"));
+
+        string[] Of(string title) => [.. events.Where(e => e.Title == title).Select(e => e.Start)];
+        Assert.Equal(["2026-11-10T18:00:00Z", "2026-12-08T18:00:00Z", "2027-01-12T18:00:00Z"], Of("Club"));
+        Assert.Equal(["2026-11-30", "2026-12-31", "2027-01-31"], Of("Rent"));
+        Assert.Equal(["2027-01-05"], Of("Birthday"));
+        Assert.Equal(["2026-12-14T08:00:00Z", "2026-12-16T08:00:00Z", "2026-12-18T08:00:00Z", "2026-12-20T08:00:00Z"], Of("Gym"));
+        Assert.Equal(["2026-11-26"], Of("Thanksgiving"));
+    }
+
+    [Fact]
+    public void Exdates_and_changed_or_cancelled_instances_replace_the_rules_own()
+    {
+        var ics = Ics(
+            [.. Event("series", "DTSTART:20261201T090000Z", "DTEND:20261201T093000Z", "Daily", "RRULE:FREQ=DAILY;COUNT=5", "EXDATE:20261202T090000Z"),
+             .. Event("series", "DTSTART:20261203T150000Z", "DTEND:20261203T153000Z", "Daily, moved", "RECURRENCE-ID:20261203T090000Z"),
+             .. Event("series", "DTSTART:20261204T090000Z", null, "Daily", "RECURRENCE-ID:20261204T090000Z", "STATUS:CANCELLED"),
+             .. Event("gone", "DTSTART:20261210T090000Z", null, "Cancelled", "STATUS:CANCELLED")]);
+
+        var events = Expand(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.Equal(
+            [("Daily", "2026-12-01T09:00:00Z"), ("Daily, moved", "2026-12-03T15:00:00Z"), ("Daily", "2026-12-05T09:00:00Z")],
+            events.Select(e => (e.Title, e.Start)));
+    }
+
+    [Fact]
+    public void A_rule_from_long_ago_is_expanded_only_around_the_window()
+    {
+        var ics = Ics([.. Event("old", "DTSTART:19900101T070000Z", null, "Since 1990", "RRULE:FREQ=DAILY")]);
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var starts = Starts(ics, Window("2026-12-15", "2026-12-31"));
+
+        Assert.Equal(17, starts.Count);
+        Assert.Equal("2026-12-15T07:00:00Z", starts[0]);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), watch.Elapsed.ToString());
+    }
+
+    [Fact]
+    public void Rules_it_doesnt_understand_show_the_first_occurrence_only()
+    {
+        var ics = Ics(
+            [.. Event("setpos", "DTSTART:20261201T090000Z", null, "Last workday", "RRULE:FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1"),
+             .. Event("hourly", "DTSTART:20261202T090000Z", null, "Hourly", "RRULE:FREQ=HOURLY"),
+             .. Event("nonsense", "DTSTART:20261203T090000Z", null, "Nonsense", "RRULE:FREQ=SOMETIMES;COUNT=x")]);
+
+        Assert.Equal(["2026-12-01T09:00:00Z", "2026-12-02T09:00:00Z", "2026-12-03T09:00:00Z"], Starts(ics, Window("2026-12-01", "2026-12-31")));
+    }
+
+    [Fact]
+    public void Malformed_input_is_refused_or_skipped_line_by_line()
+    {
+        Assert.Null(IcalCalendar.Read("<html><body>Sign in</body></html>"));
+        Assert.Null(IcalCalendar.Read(string.Empty));
+        Assert.Null(IcalCalendar.Read("BEGIN:VEVENT\nDTSTART:20261201T090000Z\nEND:VEVENT"));
+
+        // Bare LF line ends, a folded and escaped summary, lines without a colon, events without a usable start, a nested
+        // alarm, a start at the very edge of the calendar, a private event and an event that never ends.
+        var text = string.Join("\n",
+            "BEGIN:VCALENDAR",
+            "this line means nothing",
+            "BEGIN:VEVENT", "UID:good", "DTSTART:20261201T090000Z", "SUMMARY:Line one\\, two\\nthree an",
+            " d more", "LOCATION:Room \\;1", "BEGIN:VALARM", "SUMMARY:Alarm text", "END:VALARM", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:no-start", "SUMMARY:No start", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:bad-start", "DTSTART:2026-12-01", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:edge", "DTSTART;TZID=Europe/Berlin:00010101T000000", "SUMMARY:Before year one in UTC", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:private", "DTSTART:20261202T090000Z", "SUMMARY:Doctor", "LOCATION:Clinic", "CLASS:PRIVATE", "END:VEVENT",
+            "BEGIN:VEVENT", "UID:unfinished", "DTSTART:20261203T090000Z", "SUMMARY:Unfinished");
+
+        var events = Expand(text, Window("2026-12-01", "2026-12-31"));
+
+        Assert.Equal(["Line one, two three and more", "Busy", "Unfinished"], events.Select(e => e.Title));
+        Assert.Equal("Room ;1", events[0].Subtitle);
+        Assert.Null(events[1].Subtitle);
+    }
+
+    [Fact]
+    public void Durations_and_offsets_read_the_rfc_forms()
+    {
+        var ics = Ics([.. Event("d", "DTSTART:20261201T090000Z", null, "Long", "DURATION:P1DT2H30M")]);
+
+        Assert.Equal("2026-12-02T11:30:00Z", Assert.Single(Expand(ics, Window("2026-12-01", "2026-12-31"))).End);
+        Assert.Null(IcalReader.Duration("P1Y"));
+        Assert.Equal(new IcalDuration(14, TimeSpan.Zero), IcalReader.Duration("P2W"));
+        Assert.Equal(new IcalDuration(0, TimeSpan.FromMinutes(-15)), IcalReader.Duration("-PT15M"));
+        Assert.Equal(new IcalDuration(1, TimeSpan.FromHours(2)), IcalReader.Duration("P1DT2H"));
+        Assert.Equal(new TimeSpan(5, 30, 0), IcalZones.Offset("+0530"));
+        Assert.Null(IcalZones.Offset("0530"));
+    }
+
+    [Theory]
+    [InlineData("h(:mm)t", 19, 0, "7p")]
+    [InlineData("h(:mm)t", 19, 30, "7:30p")]
+    [InlineData("h(:mm)a", 0, 5, "12:05am")]
+    [InlineData("h:mm A", 7, 0, "7:00 AM")]
+    [InlineData("HH:mm", 19, 0, "19:00")]
+    [InlineData("", 9, 0, "9a")]
+    public void Times_follow_the_configured_format(string format, int hour, int minute, string expected) =>
+        Assert.Equal(expected, CalendarTimeFormat.Format(new TimeOnly(hour, minute), format));
+
+    [Theory]
+    [InlineData("month", "month")]
+    [InlineData("basicWeek", "week")]
+    [InlineData("listWeek", "agenda")]
+    [InlineData("agendaDay", "agenda")]
+    [InlineData("", "month")]
+    [InlineData("something", "month")]
+    public void Organizrs_view_names_map_to_the_cards_views(string stored, string view) =>
+        Assert.Equal(view, new CalendarSettings { DefaultView = stored }.View());
+
+    [Fact]
+    public void The_shared_window_has_one_set_of_defaults_and_the_palette_reads_in_both_themes()
+    {
+        var window = new HomePort.Integrations.Arr.CalendarWindowSettings();
+        Assert.Equal((window.PastDays, window.FutureDays), (new CalendarSettings().PastDays, new CalendarSettings().FutureDays));
+
+        // Non-text contrast (3:1) against the card surface and the page background, light and dark (app.css).
+        string[] backgrounds = ["#ffffff", "#f6f8fb", "#111a2e", "#0b1220"];
+        foreach (var (color, name) in CalendarColors.Palette)
+        {
+            foreach (var background in backgrounds)
+            {
+                Assert.True(Contrast(color, background) >= 3, $"{name} on {background}: {Contrast(color, background):0.00}");
+            }
+        }
+    }
+
+    [Fact]
+    public void Feeds_pair_with_their_settings_by_place_and_addresses_are_read_safely()
+    {
+        var settings = new CalendarSettings
+        {
+            IcalFeeds = [new IcalFeedSettings { Name = "Family", Color = "#123456", GroupId = GroupLevels.User }, new IcalFeedSettings { Color = "red" }],
+        };
+
+        var feeds = settings.Feeds(CalendarSettings.Addresses("https://a.test/a.ics, ,https://c.test/c.ics"));
+
+        Assert.Equal([(0, "Family", "#123456", GroupLevels.User), (2, "Calendar 3", CalendarColors.ForFeed(2), GroupLevels.Guest)],
+            feeds.Select(f => (f.Index, f.Settings.Name, f.Settings.Color, f.Settings.GroupId)));
+        Assert.True(IcalAddress.TryParse("webcal://cal.test/x.ics", out var address, out _));
+        Assert.Equal("https://cal.test/x.ics", address.AbsoluteUri);
+        Assert.True(IcalAddress.TryParse("https://user:p%40ss@cal.test/x.ics#frag", out address, out var basic));
+        Assert.Equal(("https://cal.test/x.ics", Convert.ToBase64String(Encoding.UTF8.GetBytes("user:p@ss"))), (address.AbsoluteUri, basic));
+        Assert.False(IcalAddress.TryParse("ftp://cal.test/x.ics", out _, out _));
+        Assert.False(IcalAddress.TryParse("https://cal.test/a,b.ics", out _, out _));
+        Assert.Equal("cal.test", IcalAddress.Host("https://cal.test/private/token123/basic.ics"));
+    }
+
+    private static string Many(int count, Func<int, IEnumerable<string>> lines, params string[] head) =>
+        Ics([.. head, .. Enumerable.Range(0, count).SelectMany(lines)]);
+
+    private static (IcalExpansion Result, TimeSpan Took) Timed(string ics, CalendarWindow window)
+    {
+        var calendar = IcalCalendar.Read(ics)!;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var result = calendar.Expand(0, window, TestContext.Current.CancellationToken);
+        return (result, watch.Elapsed);
+    }
+
+    [Fact]
+    public void Count_rules_from_long_ago_and_long_by_lists_cost_little()
+    {
+        const string allDays = "MO,TU,WE,TH,FR,SA,SU";
+        var ics = Many(10_000, i => Event($"e{i}", "DTSTART:00010102T000000Z", null, "Ancient",
+            (i % 3) switch
+            {
+                0 => $"RRULE:FREQ=WEEKLY;BYDAY={allDays};COUNT=2000000000",
+                1 => $"RRULE:FREQ=YEARLY;BYDAY={allDays};COUNT=2000000000",
+                _ => "RRULE:FREQ=WEEKLY;COUNT=2000000000;BYDAY=" + string.Join(",", Enumerable.Repeat("MO", 500)),
+            }));
+
+        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.Empty(result.Events);
+
+        // Repeats are dropped; more different entries than a rule can have make it unsupported.
+        Assert.Single(IcalRule.Parse("FREQ=WEEKLY;BYDAY=" + string.Join(",", Enumerable.Repeat("MO", 1000))).ByDay);
+        Assert.False(IcalRule.Parse("FREQ=MONTHLY;BYMONTHDAY=" + string.Join(",", Enumerable.Range(1, 31).Concat(Enumerable.Range(1, 31).Select(d => -d)))).Supported);
+
+        // A COUNT rule that reaches the window cheaply is still expanded.
+        var near = Ics([.. Event("n", "DTSTART:20200106T090000Z", null, "Near", "RRULE:FREQ=WEEKLY;COUNT=400")]);
+        Assert.Equal(["2026-12-07T09:00:00Z", "2026-12-14T09:00:00Z", "2026-12-21T09:00:00Z", "2026-12-28T09:00:00Z"], Starts(near, Window("2026-12-01", "2026-12-31")));
+    }
+
+    [Fact]
+    public void A_feed_that_needs_too_much_work_stops_at_its_budget_and_says_so()
+    {
+        var ics = Many(20_000, i => Event($"d{i}", "DTSTART:20260101T090000Z", null, $"Daily {i}", "RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR,SA,SU"));
+
+        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.True(result.Partial);
+        Assert.InRange(result.Events.Count, 1, IcalCalendar.MaxOccurrences);
+
+        // A normal feed isn't partial.
+        Assert.False(Timed(Ics([.. Event("x", "DTSTART:20261201T090000Z", null, "One", "RRULE:FREQ=DAILY")]), Window("2026-12-01", "2026-12-31")).Result.Partial);
+    }
+
+    [Fact]
+    public void A_feed_defined_zone_with_huge_lists_converts_cheaply()
+    {
+        var rdates = "RDATE:" + string.Join(",", Enumerable.Range(0, 65_000).Select(i => new DateTime(1900, 1, 1).AddHours(i * 7).ToString("yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture)));
+        string[] observances =
+        [
+            .. Enumerable.Range(0, 150).SelectMany(i => new[]
+            {
+                "BEGIN:STANDARD", $"DTSTART:{1900 + i}1101T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500", rdates, "END:STANDARD",
+            }),
+            "BEGIN:DAYLIGHT", "DTSTART:19700308T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0400", "END:DAYLIGHT",
+        ];
+        var exdates = "EXDATE;TZID=Evil:" + string.Join(",", Enumerable.Range(0, 1000).Select(i => new DateTime(2020, 1, 1).AddDays(i).ToString("yyyyMMdd'T'090000", CultureInfo.InvariantCulture)));
+        var ics = Ics(["BEGIN:VTIMEZONE", "TZID:Evil", .. observances, "END:VTIMEZONE",
+            .. Enumerable.Range(0, 100).SelectMany(i => Event($"z{i}", "DTSTART;TZID=Evil:20261201T090000", null, $"Zoned {i}", "RRULE:FREQ=DAILY", exdates))]);
+
+        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.Contains(result.Events, e => e.Start == "2026-12-01T14:00:00Z");
+    }
+
+    [Fact]
+    public void Exdates_spread_over_centuries_in_a_feeds_own_zone_cost_little()
+    {
+        string[] observances =
+        [
+            .. Enumerable.Range(0, 100).SelectMany(i => new[]
+            {
+                "BEGIN:STANDARD", $"DTSTART:{1000 + i}1101T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500",
+                "RDATE:" + string.Join(",", Enumerable.Range(0, 100).Select(d => new DateTime(1000 + i * 10 + d, 6, 1).ToString("yyyyMMdd'T'020000", CultureInfo.InvariantCulture))),
+                "END:STANDARD",
+            }),
+            "BEGIN:DAYLIGHT", "DTSTART:19700308T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0400", "END:DAYLIGHT",
+        ];
+        var events = Enumerable.Range(0, 120).SelectMany(i => Event($"c{i}", "DTSTART;TZID=Evil:20261201T090000", null, $"Spread {i}", "RRULE:FREQ=WEEKLY",
+            "EXDATE;TZID=Evil:" + string.Join(",", Enumerable.Range(0, 1000).Select(n => new DateTime(1001 + (i * 1000 + n) * 7 % 8000, 3, 1).ToString("yyyyMMdd'T'090000", CultureInfo.InvariantCulture)))));
+        var ics = Ics(["BEGIN:VTIMEZONE", "TZID:Evil", .. observances, "END:VTIMEZONE", .. events]);
+
+        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.InRange(result.Events.Count, 1, IcalCalendar.MaxOccurrences);
+        // The rules still decide the offset inside the window: 09:00 in December is standard time, UTC-5.
+        Assert.Contains(result.Events, e => e.Start == "2026-12-01T14:00:00Z");
+    }
+
+    [Fact]
+    public void Rules_whose_filters_never_meet_stop_early_and_pay_for_their_work()
+    {
+        string[] weekdays = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+        var byDay = string.Join(",", weekdays.Select(d => "1" + d).Concat(weekdays.Select(d => "2" + d)));
+        var rule = $"RRULE:FREQ=YEARLY;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYDAY={byDay};BYMONTHDAY={string.Join(",", Enumerable.Range(15, 17))}";
+        var ics = Many(5_000, i => Event($"n{i}", "DTSTART:20200101T090000Z", null, $"Never {i}", rule));
+
+        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.Empty(result.Events);
+        Assert.True(result.Partial);
+
+        // Alone, such a rule stops after its run of empty periods instead of walking all of them.
+        Assert.Empty(Expand(Ics([.. Event("one", "DTSTART:20200101T090000Z", null, "Never", rule)]), Window("2026-12-01", "2026-12-31")));
+    }
+    [Theory]
+    [InlineData("FREQ=DAILY;BYMONTH=2;BYMONTHDAY=29;COUNT=3")]
+    [InlineData("FREQ=WEEKLY;BYMONTH=2;BYMONTHDAY=29;COUNT=3")]
+    public void Leap_day_rules_find_days_years_apart(string rule)
+    {
+        var ics = Ics([.. Event("leap", "DTSTART:20010101T090000Z", null, "Leap day", "RRULE:" + rule)]);
+
+        Assert.Equal(["2001-01-01T09:00:00Z", "2004-02-29T09:00:00Z", "2008-02-29T09:00:00Z"], Starts(ics, Window("2001-01-01", "2013-12-31")));
+        Assert.Equal(
+            ["2004-02-29T09:00:00Z", "2008-02-29T09:00:00Z", "2012-02-29T09:00:00Z"],
+            Starts(Ics([.. Event("leap", "DTSTART:20040229T090000Z", null, "Leap day", "RRULE:" + rule)]), Window("2001-01-01", "2013-12-31")));
+    }
+    [Fact]
+    public void Long_events_are_drawn_from_where_they_enter_the_window_and_keep_their_real_end()
+    {
+        var window = Window("2026-12-04", "2027-01-01");
+        var season = new CalendarEvent("ical", "event", "ical-0-a", "Season", null, "2026-09-01", true, false, true, null, "2027-01-02");
+        var late = new CalendarEvent("ical", "event", "ical-0-b", "Late show", null, "2026-12-18T23:00:00Z", false, false, true, null, "2026-12-19T01:00:00Z");
+        var settings = new CalendarSettings();
+
+        Assert.Equal((Day("2026-09-01"), Day("2027-01-01"), Day("2027-01-01")), Pick(CalendarCard.Days(season, settings, window)));
+        var show = CalendarCard.Days(late, settings, window);
+        Assert.Equal((Day("2026-12-18"), Day("2026-12-19"), Day("2026-12-19"), "11p", "1a"), (show.Date, show.LastDate, show.EndDate, show.Time, show.EndTime));
+
+        // A long stretch inside the window is still capped, from its first visible day, with its real end kept.
+        var year = new CalendarEvent("ical", "event", "ical-0-c", "Year", null, "2026-12-10", true, false, true, null, "2027-12-10");
+        Assert.Equal((Day("2026-12-10"), Day("2026-12-10").AddDays(CalendarCard.MaxSpanDays), Day("2027-12-09")), Pick(CalendarCard.Days(year, settings, Window("2026-12-01", "2027-12-31"))));
+
+        static (DateOnly, DateOnly, DateOnly) Pick((DateOnly Date, DateOnly LastDate, DateOnly EndDate, string? Time, string? EndTime) days) => (days.Date, days.LastDate, days.EndDate);
+    }
+
+    [Fact]
+    public void An_rdate_repeating_an_instance_is_shown_once()
+    {
+        var ics = Ics(
+            [.. Event("t", "DTSTART:20261201T090000Z", null, "Timed", "RRULE:FREQ=DAILY;COUNT=2", "RDATE:20261201T090000Z,20261202T090000Z,20261210T090000Z"),
+             .. Event("d", "DTSTART;VALUE=DATE:20261203", null, "Dated", "RDATE;VALUE=DATE:20261203,20261211")]);
+
+        Assert.Equal(
+            ["2026-12-01T09:00:00Z", "2026-12-02T09:00:00Z", "2026-12-03", "2026-12-10T09:00:00Z", "2026-12-11"],
+            Starts(ics, Window("2026-12-01", "2026-12-31")));
+    }
+
+    [Fact]
+    public void Duration_days_are_nominal_across_a_clock_change()
+    {
+        var ics = Ics([.. Event("p", "DTSTART;TZID=America/New_York:20261031T090000", null, "Day long", "DURATION:P1DT1H")]);
+
+        // 09:00 EDT on 31 October to 10:00 EST on 1 November: 26 hours, not 25.
+        var e = Assert.Single(Expand(ics, Window("2026-10-01", "2026-11-30", NewYork)));
+        Assert.Equal(("2026-10-31T13:00:00Z", "2026-11-01T15:00:00Z"), (e.Start, e.End));
+    }
+
+    [Fact]
+    public void Every_exdate_counts_and_a_cut_short_feed_says_so()
+    {
+        var exdates = string.Join(",", Enumerable.Range(0, 1500).Select(i => new DateTime(2022, 1, 1).AddDays(i).ToString("yyyyMMdd'T'090000'Z'", CultureInfo.InvariantCulture)).Append("20261205T090000Z"));
+        var ics = Ics([.. Event("x", "DTSTART:20261201T090000Z", null, "Daily", "RRULE:FREQ=DAILY;COUNT=7", "EXDATE:" + exdates)]);
+        Assert.DoesNotContain("2026-12-05T09:00:00Z", Starts(ics, Window("2026-12-01", "2026-12-31")));
+
+        // More VEVENTs than are read.
+        var many = Many(IcalCalendar.MaxEvents + 1, i => Event($"m{i}", "DTSTART:20261201T090000Z", null, "Many"));
+        Assert.True(Timed(many, Window("2026-12-01", "2026-12-31")).Result.Partial);
+
+        // A COUNT rule whose instances in the window are out of reach shows its first instance and marks the feed partial.
+        var far = Timed(Ics([.. Event("f", "DTSTART:19900101T090000Z", null, "Since 1990", "RRULE:FREQ=DAILY;COUNT=20000")]), Window("2026-12-01", "2026-12-31"));
+        Assert.Empty(far.Result.Events);
+        Assert.True(far.Result.Partial);
+        Assert.False(Timed(Ics([.. Event("n", "DTSTART:20261101T090000Z", null, "Near", "RRULE:FREQ=DAILY;COUNT=100")]), Window("2026-12-01", "2026-12-31")).Result.Partial);
+    }
+
+    [Theory]
+    [InlineData("19980105T090000Z", "FREQ=DAILY;COUNT=5")]
+    [InlineData("19730101T090000Z", "FREQ=MONTHLY;BYDAY=1MO;COUNT=6")]
+    [InlineData("19600101T090000Z", "FREQ=DAILY;COUNT=15000")]
+    [InlineData("19700105T090000Z", "FREQ=WEEKLY;COUNT=2000")]
+    public void Count_rules_that_ended_long_ago_are_not_a_partial_feed(string start, string rule)
+    {
+        var (result, _) = Timed(Ics([.. Event("old", "DTSTART:" + start, null, "History", "RRULE:" + rule)]), Window("2026-12-01", "2026-12-31"));
+
+        Assert.Empty(result.Events);
+        Assert.False(result.Partial);
+    }
+    [Fact]
+    public void A_zone_rule_with_byday_and_bymonthday_changes_on_the_day_both_pick()
+    {
+        string[] zone =
+        [
+            "BEGIN:VTIMEZONE", "TZID:Second Sunday",
+            "BEGIN:STANDARD", "DTSTART:19701101T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=SU;BYMONTHDAY=1,2,3,4,5,6,7", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500", "END:STANDARD",
+            "BEGIN:DAYLIGHT", "DTSTART:19700308T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=SU;BYMONTHDAY=8,9,10,11,12,13,14", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0400", "END:DAYLIGHT",
+            "END:VTIMEZONE",
+        ];
+        // In 2026 the second Sunday of March is the 8th; the 1st (the first Sunday) is still standard time.
+        var ics = Ics([.. zone, .. Event("a", "DTSTART;TZID=Second Sunday:20260302T090000"), .. Event("b", "DTSTART;TZID=Second Sunday:20260309T090000")]);
+
+        Assert.Equal(["2026-03-02T14:00:00Z", "2026-03-09T13:00:00Z"], Starts(ics, Window("2026-03-01", "2026-03-31")));
+    }
+    private static readonly string[] CustomEastern =
+    [
+        "BEGIN:VTIMEZONE", "TZID:Custom Eastern",
+        "BEGIN:STANDARD", "DTSTART:19701101T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500", "END:STANDARD",
+        "BEGIN:DAYLIGHT", "DTSTART:19700308T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0400", "END:DAYLIGHT",
+        "END:VTIMEZONE",
+    ];
+
+    [Theory]
+    [InlineData("America/New_York")]
+    [InlineData("Custom Eastern")]
+    public void Times_the_clocks_skip_are_left_out_without_counting(string zone)
+    {
+        // Clocks go forward at 02:00 on 8 March 2026, so 02:30 that day doesn't exist.
+        var ics = Ics([.. CustomEastern, .. Event("gap", $"DTSTART;TZID={zone}:20260306T023000", null, "Night shift", "RRULE:FREQ=DAILY;COUNT=4")]);
+
+        Assert.Equal(["2026-03-06T07:30:00Z", "2026-03-07T07:30:00Z", "2026-03-09T06:30:00Z", "2026-03-10T06:30:00Z"], Starts(ics, Window("2026-03-01", "2026-03-31")));
+    }
+
+    [Fact]
+    public void Offsets_no_clock_has_drop_that_part_of_the_zone_not_the_feed()
+    {
+        Assert.Equal(TimeSpan.FromHours(14), IcalZones.Offset("+1400"));
+        Assert.Equal(TimeSpan.FromHours(-14), IcalZones.Offset("-1400"));
+        Assert.Null(IcalZones.Offset("+1430"));
+        Assert.Null(IcalZones.Offset("-1500"));
+
+        var ics = Ics(
+            ["BEGIN:VTIMEZONE", "TZID:Odd",
+             "BEGIN:STANDARD", "DTSTART:19700101T000000", "TZOFFSETFROM:+1500", "TZOFFSETTO:+1500", "END:STANDARD",
+             "BEGIN:DAYLIGHT", "DTSTART:19800101T000000", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0200", "END:DAYLIGHT",
+             "END:VTIMEZONE",
+             .. Event("o", "DTSTART;TZID=Odd:20261201T090000"),
+             .. Event("u", "DTSTART:20261202T090000Z")]);
+
+        var (result, _) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.Equal(["2026-12-01T07:00:00Z", "2026-12-02T09:00:00Z"], result.Events.Select(e => e.Start).Order());
+        Assert.True(result.Partial);
+    }
+
+    [Fact]
+    public void Long_uids_keep_series_apart()
+    {
+        var prefix = new string('u', 300);
+        var ics = Ics(
+            [.. Event(prefix + "-one", "DTSTART:20261201T090000Z", null, "One", "RRULE:FREQ=DAILY;COUNT=2"),
+             .. Event(prefix + "-two", "DTSTART:20261201T100000Z", null, "Two", "RRULE:FREQ=DAILY;COUNT=2"),
+             .. Event(prefix + "-one", "DTSTART:20261202T090000Z", null, "One", "RECURRENCE-ID:20261202T090000Z", "STATUS:CANCELLED"),
+             .. Event(new string('x', 2000), "DTSTART:20261203T090000Z", null, "Huge uid")]);
+
+        Assert.Equal([("One", "2026-12-01T09:00:00Z"), ("Two", "2026-12-01T10:00:00Z"), ("Two", "2026-12-02T10:00:00Z"), ("Huge uid", "2026-12-03T09:00:00Z")],
+            Expand(ics, Window("2026-12-01", "2026-12-31")).Select(e => (e.Title, e.Start)));
+        Assert.StartsWith("sha256:", IcalCalendar.Read(ics)!.Events[^1].Uid, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Floating_times_use_the_feeds_own_zone_named_by_x_wr_timezone()
+    {
+        var ics = Ics(["X-WR-TIMEZONE:Custom Eastern", .. CustomEastern, .. Event("f", "DTSTART:20261218T100000")]);
+
+        Assert.Equal(["2026-12-18T15:00:00Z"], Starts(ics, Window("2026-12-01", "2026-12-31")));
+    }
+
+    [Fact]
+    public void Mozilla_ids_with_three_part_names_find_their_zone()
+    {
+        Assert.Equal("2026-12-18T13:00:00Z",
+            Assert.Single(Starts(Ics([.. Event("b", "DTSTART;TZID=/mozilla.org/20050126_1/America/Argentina/Buenos_Aires:20261218T100000")]), Window("2026-12-01", "2026-12-31"))));
+    }
+
+    [Fact]
+    public void An_events_own_start_and_end_are_resolved_exactly_whatever_their_year()
+    {
+        // Started in EST and ended in EDT in 2015: every instance lasts six months less an hour.
+        var ics = Ics([.. CustomEastern, .. Event("s", "DTSTART;TZID=Custom Eastern:20150110T090000", "DTEND;TZID=Custom Eastern:20150710T090000", "Season", "RRULE:FREQ=YEARLY")]);
+
+        var e = Assert.Single(Expand(ics, Window("2026-01-01", "2026-01-31")));
+        Assert.Equal(("2026-01-10T14:00:00Z", "2026-07-10T13:00:00Z"), (e.Start, e.End));
+    }
+
+    [Fact]
+    public void Feed_zone_work_is_charged_to_the_budget()
+    {
+        string[] zone =
+        [
+            "BEGIN:VTIMEZONE", "TZID:Busy",
+            .. Enumerable.Range(0, 100).SelectMany(i => new[]
+            {
+                "BEGIN:STANDARD", $"DTSTART:{1000 + i}1101T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500", "END:STANDARD",
+            }),
+            "END:VTIMEZONE",
+        ];
+        // Every event starts in a year of its own, and its start and end are resolved exactly.
+        var ics = Ics([.. zone, .. Enumerable.Range(0, 8000).SelectMany(i =>
+            Event($"y{i}", $"DTSTART;TZID=Busy:{1001 + i:0000}0601T090000", $"DTEND;TZID=Busy:{1001 + i:0000}0601T100000", "Yearly", "RRULE:FREQ=YEARLY"))]);
+
+        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.True(result.Partial);
+    }
+    [Fact]
+    public void A_full_history_zone_with_local_mean_time_offsets_is_not_partial()
+    {
+        // Like Juneau's: local mean time +15:02:19 before 1867, then -08:57:41, then standard and daylight time.
+        string[] juneau =
+        [
+            "BEGIN:VTIMEZONE", "TZID:Juneau History",
+            "BEGIN:STANDARD", "DTSTART:18671018T000000", "TZOFFSETFROM:+150219", "TZOFFSETTO:-085741", "END:STANDARD",
+            "BEGIN:STANDARD", "DTSTART:19001001T000000", "TZOFFSETFROM:-085741", "TZOFFSETTO:-0800", "END:STANDARD",
+            "BEGIN:STANDARD", "DTSTART:19831106T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "TZOFFSETFROM:-0800", "TZOFFSETTO:-0900", "END:STANDARD",
+            "BEGIN:DAYLIGHT", "DTSTART:19840311T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "TZOFFSETFROM:-0900", "TZOFFSETTO:-0800", "END:DAYLIGHT",
+            "END:VTIMEZONE",
+        ];
+
+        var (result, _) = Timed(Ics([.. juneau, .. Event("j", "DTSTART;TZID=Juneau History:20261201T090000")]), Window("2026-12-01", "2026-12-31"));
+
+        Assert.Equal("2026-12-01T18:00:00Z", Assert.Single(result.Events).Start);
+        Assert.False(result.Partial);
+    }
+
+    [Fact]
+    public void Many_unknown_tzids_cost_little()
+    {
+        var junk = string.Join('/', Enumerable.Range(0, 48).Select(i => $"p{i}"));
+        var ics = Many(5_000, i => Event($"t{i}", $"DTSTART;TZID=/{junk}/zone{i}:20261201T090000", null, "Unknown zone"));
+
+        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.True(result.Partial);
+        Assert.NotEmpty(result.Events);
+    }
+    [Fact]
+    public void Cancelling_stops_an_expansion_promptly()
+    {
+        var calendar = IcalCalendar.Read(Many(20_000, i => Event($"d{i}", "DTSTART:20260101T090000Z", null, "Daily", "RRULE:FREQ=DAILY")))!;
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        Assert.ThrowsAny<OperationCanceledException>(() => calendar.Expand(0, Window("2026-12-01", "2026-12-31"), cancelled.Token));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), watch.Elapsed.ToString());
+    }
+
+    [Fact]
+    public void The_card_says_which_feeds_were_cut_short()
+    {
+        CalendarSourceResult Source(string label, CalendarOutcome outcome, bool partial = false) => new(label, label, CalendarColors.Blue, outcome, [], partial);
+        var window = Window("2026-12-01", "2026-12-31");
+
+        Assert.Equal("Family is too big to show in full.",
+            CalendarCard.Notes(new CalendarResult(window, new CalendarSettings(), [Source("Family", CalendarOutcome.Ok, partial: true)], [], 0)));
+        Assert.Equal("Sonarr couldn't be read. 2 calendars are too big to show in full.",
+            CalendarCard.Notes(new CalendarResult(window, new CalendarSettings(),
+                [Source("Sonarr", CalendarOutcome.Unreachable), Source("A", CalendarOutcome.Ok, true), Source("B", CalendarOutcome.Ok, true)], [], 0)));
+        Assert.Null(CalendarCard.Notes(new CalendarResult(window, new CalendarSettings(), [Source("Family", CalendarOutcome.Ok)], [], 0)));
+    }
+    private static double Contrast(string a, string b)
+    {
+        static double Luminance(string hex)
+        {
+            double Channel(int i)
+            {
+                var c = Convert.ToInt32(hex.Substring(1 + i * 2, 2), 16) / 255.0;
+                return c <= 0.03928 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+            }
+
+            return 0.2126 * Channel(0) + 0.7152 * Channel(1) + 0.0722 * Channel(2);
+        }
+
+        var (x, y) = (Luminance(a), Luminance(b));
+        return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05);
+    }
+}

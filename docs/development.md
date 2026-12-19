@@ -895,14 +895,15 @@ Apps that have a calendar (Sonarr, Radarr and Lidarr so far, in `Homepage/Widget
 
 | Field | Meaning |
 | --- | --- |
-| `source` | The app (`sonarr`, `radarr`, `lidarr`). |
-| `kind` | `episode`, `movie` or `album`. |
-| `id` | Unique across apps and servers: `<source>-<server index>-<app's id>`, plus `-<releaseType>` for movies. |
+| `source` | The app (`sonarr`, `radarr`, `lidarr`), or `ical` for an iCal feed. |
+| `kind` | `episode`, `movie`, `album` or `event` (iCal). |
+| `id` | Unique across apps and servers: `<source>-<server index>-<app's id>`, plus `-<releaseType>` for movies; iCal: `ical-<feed index>-<hash of UID and start>`. |
 | `title`, `subtitle` | The main line (series, movie with year, artist) and the second one (episode code and title, release type, album), or null. |
 | `start` | A UTC time (`2026-12-18T01:00:00Z`), or a date (`2026-12-18`) when `allDay`. |
 | `allDay` | The app only knows the day (movie and album releases). |
 | `hasFile`, `monitored` | Already downloaded; the app is looking out for it. |
 | `releaseType` | Movies: `cinema`, `digital` or `physical` (one event each, as Radarr's settings choose); else null. |
+| `end` | iCal events that last only: when they end, exclusive, in the same form as `start`. Left out otherwise. |
 
 The window is the `homepage.calendar` section (`pastDays`, `futureDays`: Organizr's `calendarStart` and `calendarEnd`),
 whole days in HomePort's time zone (`TimeProvider.LocalTimeZone`, the container's `TZ`); `CalendarWindow` works it out
@@ -910,6 +911,53 @@ and `CalendarEvent.StartsAt(zone)` / `Day(zone)` sort and group events in that z
 `ArrSource.CalendarAsync(services, ArrApp.Sonarr, ct)` (and Radarr, Lidarr) for each source whose own gate passes,
 concatenates the `Items` and sorts by `StartsAt`. Reads are shared and cached per app (`ArrFeed`), so that costs the
 apps nothing extra.
+
+### Calendar card and iCal feeds
+
+`Homepage/Widgets/Calendar/` is Organizr's calendar item (`calendar`, `homepageCalendarEnabled`/`Auth`): one card that
+merges Sonarr, Radarr and Lidarr (each only for callers who pass that app's own card gate) with the admin's iCal feeds,
+in the `homepage.calendar` window. Settings (`CalendarSettings`, merged into the section the *arr pages share):
+`defaultView` (`month`, `week`, `agenda`; Organizr's FullCalendar names are mapped), `firstDay` (0 Sunday), `timeFormat`
+(`h(:mm)t` and the other moment-style tokens in `CalendarTimeFormat`), `limit` (the events nearest today are kept),
+`refreshMs`, a colour per app, and per feed a name, colour and group (`icalFeeds`, by position). The feed addresses
+are the secret `homepage.calendar.ical` (comma separated, as Organizr's `calendariCal`), since a private calendar
+address carries its own key: they're write-only on *Admin > Homepage > Calendar* (only the host is shown) and never
+logged. Only admins add, remove or re-address feeds or change their certificate options; co-admins change the rest.
+
+- **Routes.** `GET /homepage/data/calendar` is the card. `GET /api/v2/homepage/calendar` (everything) and
+  `GET /api/v2/homepage/ical/calendar` (feeds only; 422 `calendariCal was not supplied` without one) answer a sorted
+  list of `CalendarEvent`s; 409 or 500 `Calendar connection error` when no source could be read.
+- **Fetching.** One GET per feed through the `ical` integration client (HomePort's User-Agent, no cookies, the feeds'
+  certificate switches), 10 seconds at most (or the integrations' timeout when shorter), 2 MB at most, up to 3
+  redirects on the same host (http to https allowed). `webcal://` means https; a user name and password in the address
+  go as basic authentication. Each feed's events for the window are shared by every viewer (`IcalFeedCache`) for 5
+  minutes (a failure for 1), keyed by the address hash, certificate options and window.
+- **What's read** (`IcalReader`, `IcalRule`, `IcalZones`, `IcalCalendar`, RFC 5545): VEVENT `DTSTART`, `DTEND` or
+  `DURATION` (its days are calendar days, so a `P1D` event keeps its time of day across a clock change), `SUMMARY`, `LOCATION`, `UID`, `STATUS:CANCELLED` (left out), `CLASS:PRIVATE`/`CONFIDENTIAL` (shown as
+  "Busy" without a location), `RRULE` (`FREQ` DAILY/WEEKLY/MONTHLY/YEARLY with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`
+  incl. ordinals within a month, `BYMONTHDAY` (with WEEKLY too, as a filter on every day of the week), `BYMONTH`, `WKST`), `RDATE`, `EXDATE` and `RECURRENCE-ID` (changed or
+  cancelled instances). All-day dates, UTC, `TZID` (a system zone by IANA or Windows name, else the feed's own
+  `VTIMEZONE` with yearly rules) and floating times (`X-WR-TIMEZONE`, the feed's own zone of that name first, else HomePort's zone).
+  A repeat that falls in an hour the clocks skip is left out and doesn't count towards `COUNT`; a `VTIMEZONE` part whose
+  `TZOFFSETTO` is beyond ±14 hours is left out and marks the feed partial (a `TZOFFSETFROM` that far, like the local
+  mean times old histories start with, is brought within range); each distinct `TZID` looked up among the system's
+  zones costs 250 steps of the budget; work on a feed's own zones counts against the
+  budget below. UIDs are kept whole (one longer than 1,000 characters is replaced by its hash). A rule using anything
+  else (`BYSETPOS`, `BYWEEKNO`, `BYYEARDAY`, `BYHOUR`..., HOURLY and finer, or a `BY` list longer than a rule can need:
+  53 days, 31 month days, 12 months; repeats are dropped) shows only its first occurrence, and so does a rule with
+  `COUNT` that would take more than 20,000 steps to walk from its start to the window. An `RDATE` that repeats an instance is shown once. Bounded so a hostile feed
+  can't tie up the server: 10,000 VEVENTs per feed (more mark the feed partial), 10,000 periods per rule, and one budget of 500,000 steps (rule
+  periods, candidate days, events, exception dates) and 5,000 events per feed, after which it stops and the card says
+  the feed is too big to show in full; a rule stops after 1,000 periods in a row that give no day once 8 years have passed without one (leap days still work), and a period costs
+  what building its candidate days does. A `VTIMEZONE` is read up to 100 parts with 100 `RDATE`s each; its fixed
+  changes are sorted once and its yearly rules worked out only for the window's years and one either side (a time
+  further away, such as an old `EXDATE`, only looks at the fixed changes). The expansion checks the fetch's cancellation as it goes, and the settings page's test
+  stops after 30 seconds. Lines it can't read are skipped.
+- **Card.** `js/widgets/calendar.js` draws month (a keyboard grid: arrows, Home/End, Page Up/Down; the chosen day's
+  events listed below it; titles in the cells once the card is 600px wide), week and agenda views from the card's
+  JSON (days and times worked out on the server, in HomePort's zone). Phones start in the agenda; each browser
+  remembers the last view chosen (`localStorage` `homeport.calendar.view`). Every event names its source in text
+  beside its colour, and the palette (`CalendarColors`) keeps 3:1 against the card in both themes.
 
 ### Database changes and migrations
 
