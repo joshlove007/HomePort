@@ -6,6 +6,7 @@
 @using HomePort.Integrations
 @using HomePort.Web.Admin
 @using HomePort.Web.Homepage
+@using HomePort.Web.Homepage.Widgets.Misc
 @using HomePort.Web.Hosting
 @using HomePort.Web.Components.Portal
 @using HomePort.Web.Tabs
@@ -33,13 +34,13 @@
             }
             else
             {
-                <MudDropContainer T="WidgetRow" @ref="_container" Items="_shown" ItemsSelector="@((_, _) => true)" ItemDropped="OnDroppedAsync" Class="d-flex flex-column mb-8">
+                <MudDropContainer T="WidgetRow" @ref="_container" Items="_shown" ItemsSelector="@((_, _) => true)" ItemDropped="OnDroppedAsync" Class="d-flex flex-column mb-8 hp-widget-list">
                     <ChildContent>
                         <MudDropZone T="WidgetRow" Identifier="widgets" AllowReorder="true" Class="d-flex flex-column gap-2" />
                     </ChildContent>
                     <ItemRenderer>
                         @{ var (href, _) = WidgetSettingsLinks.For(context.Widget, _visible); }
-                        <MudPaper Outlined="true" Class="d-flex align-center flex-wrap gap-3 pa-2 hp-admin-widget-row" aria-label="@context.Title">
+                        <MudPaper Outlined="true" Class="pa-2 hp-admin-widget-row hp-widget-list-row" aria-label="@context.Title">
                             <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" aria-hidden="true" />
                             <span class="hp-list-tile"><TabIconView Icon="Logo(context)" /></span>
                             <div class="hp-admin-card-body" style="min-width: 10rem">
@@ -53,12 +54,22 @@
                                     <StatusBadge Status="context.Status" />
                                 }
                             </div>
-                            <WidgetRowControls Title="@context.Title" Enabled="context.Enabled" GroupId="context.GroupId" RefreshSeconds="context.RefreshSeconds" DefaultRefreshSeconds="context.Widget?.Attribute.RefreshSeconds" GroupChoices="_groupChoices" EnabledChanged="enabled => SetEnabledAsync(context, enabled)"
-                                               GroupChanged="groupId => SetGroupAsync(context, groupId)" RefreshChanged="seconds => SetRefreshAsync(context, seconds)" />
-                            @if (href is not null)
+                            @if (context.Parts is { } parts)
                             {
-                                <MudButton Href="@href" Variant="Variant.Outlined" Size="Size.Small" aria-label="@($"{context.Title} settings")">Settings</MudButton>
+                                <div class="hp-widget-summary">@PartsSummary(parts)</div>
                             }
+                            else
+                            {
+                                <WidgetRowControls Title="@context.Title" Enabled="context.Enabled" GroupId="context.GroupId" RefreshSeconds="context.RefreshSeconds" DefaultRefreshSeconds="context.Widget?.Attribute.RefreshSeconds" GroupChoices="_groupChoices" EnabledChanged="enabled => SetEnabledAsync(context, enabled)"
+                                                   GroupChanged="groupId => SetGroupAsync(context, groupId)" RefreshChanged="seconds => SetRefreshAsync(context, seconds)" />
+                            }
+                            @* Always there, so the controls of a widget without settings (Welcome) line up with the others. *@
+                            <div class="hp-widget-settings">
+                                @if (href is not null)
+                                {
+                                    <MudButton Href="@href" Variant="Variant.Outlined" Size="Size.Small" aria-label="@($"{context.Title} settings")">Settings</MudButton>
+                                }
+                            </div>
                         </MudPaper>
                     </ItemRenderer>
                 </MudDropContainer>
@@ -129,6 +140,16 @@
             }
         }
 
+        @if (Caller.GroupId == GroupLevels.Admin)
+        {
+            @* Keys for homepage features without a card; the old /admin/youtube lands here. *@
+            <section id="integrations" class="mt-8 hp-form-column" aria-labelledby="hp-integrations-heading">
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1" id="hp-integrations-heading">Integrations and API keys</MudText>
+                <MudText Class="mud-text-secondary mb-3">Keys for homepage features that have no card of their own.</MudText>
+                <YouTubeSettingsCard />
+            </section>
+        }
+
         <MudPaper Outlined="true" Class="pa-4 mt-8 hp-form-column">
             <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Custom certificate authority</MudText>
             <MudText Class="mud-text-secondary mb-2">
@@ -195,7 +216,7 @@
         _unclaimed = WidgetSettingsLinks.Unclaimed(_visible, Widgets.All);
         await using (var scope = Scopes.CreateAsyncScope())
         {
-            _rows = await HomepageWidgetRows.LoadAsync(scope.ServiceProvider, Widgets, CallerPrincipal);
+            _rows = HomepageWidgetRows.Bundle(await HomepageWidgetRows.LoadAsync(scope.ServiceProvider, Widgets, CallerPrincipal), AdminNav.Items);
             _groupChoices = await HomepageWidgetRows.GroupChoicesAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>());
         }
 
@@ -205,8 +226,19 @@
         _container?.Refresh();
     }
 
-    private Task SetEnabledAsync(WidgetRow row, bool enabled) =>
-        ChangeAsync(HomepageWidgetRows.SaveItem(row, enabled, row.GroupId, Time), enabled ? $"{row.Title} is on the homepage" : $"{row.Title} is off");
+    // A row of several widgets (Custom HTML) is only ever added from the gallery: that switches its first free one on.
+    private Task SetEnabledAsync(WidgetRow row, bool enabled)
+    {
+        var target = row.Parts is { } parts ? parts.FirstOrDefault(part => !part.Enabled) ?? parts[0] : row;
+        return ChangeAsync(HomepageWidgetRows.SaveItem(target, enabled, target.GroupId, Time), enabled ? $"{row.Title} is on the homepage" : $"{row.Title} is off");
+    }
+
+    private static string PartsSummary(IReadOnlyList<WidgetRow> parts) => parts.Count(part => part.Enabled) switch
+    {
+        0 => "No blocks shown",
+        1 => "1 block shown; choose who sees each one on its page",
+        var count => $"{count} blocks shown; choose who sees each one on its page",
+    };
 
     private Task SetGroupAsync(WidgetRow row, int groupId) =>
         ChangeAsync(HomepageWidgetRows.SaveItem(row, row.Enabled, groupId, Time), $"Saved who sees {row.Title}");
@@ -224,7 +256,8 @@
         _shown.Remove(drop.Item);
         _shown.Insert(Math.Clamp(drop.IndexInZone, 0, _shown.Count), drop.Item);
         // The widgets that are off keep their places after the ones on the homepage.
-        var order = _shown.Concat(_rows.Except(_shown)).Select(r => r.Type).ToList();
+        // A row of several widgets moves them all, in their order.
+        var order = _shown.Concat(_rows.Except(_shown)).SelectMany(r => r.Parts?.Select(part => part.Type) ?? [r.Type]).ToList();
         await ChangeAsync(async (db, caller) =>
         {
             await HomepageRules.ReorderAsync(db, Widgets, order, CancellationToken.None);

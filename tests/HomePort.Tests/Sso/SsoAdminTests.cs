@@ -173,13 +173,13 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
     }
 
     [Theory]
-    [InlineData("/admin/sso/jellyfin", "Jellyfin API URL")]
-    [InlineData("/admin/sso/seerr", "Seerr URL")]
+    [InlineData("/admin/sso/apps", "Jellyfin API URL")]
+    [InlineData("/admin/sso/apps", "Seerr URL")]
     public async Task The_pages_render_for_co_admins_and_are_in_the_menu(string path, string text)
     {
         await _app.ResetAsync();
-        using var coAdmin = await _app.SignedInBrowserAsync(await _app.AddUserAsync($"page-coadmin{path.Replace('/', '-')}", groupId: GroupLevels.CoAdmin));
-        using var user = await _app.SignedInBrowserAsync(await _app.AddUserAsync($"page-user{path.Replace('/', '-')}"));
+        using var coAdmin = await _app.SignedInBrowserAsync(await _app.AddUserAsync($"page-coadmin-{text.Replace(' ', '-')}", groupId: GroupLevels.CoAdmin));
+        using var user = await _app.SignedInBrowserAsync(await _app.AddUserAsync($"page-user-{text.Replace(' ', '-')}"));
 
         using var allowed = await coAdmin.GetAsync(new Uri(path, UriKind.Relative), Ct);
         using var denied = await user.GetAsync(new Uri(path, UriKind.Relative), Ct);
@@ -245,7 +245,7 @@ public sealed class SsoAdminTests : IClassFixture<SsoFixture>
         await _app.SaveAsync(new JellyfinSsoSettings { Url = url, DisableCertCheck = disableCertCheck });
         using var admin = await _app.SignedInBrowserAsync(await _app.AddUserAsync($"hint-admin-{url.Length}-{disableCertCheck}", groupId: GroupLevels.Admin));
 
-        var html = await admin.GetStringAsync(new Uri("/admin/sso/jellyfin", UriKind.Relative), Ct);
+        var html = await admin.GetStringAsync(new Uri("/admin/sso/apps", UriKind.Relative), Ct);
 
         Assert.Equal(hint, html.Contains("the certificate must name", StringComparison.Ordinal));
     }

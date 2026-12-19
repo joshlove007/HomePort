@@ -32,15 +32,15 @@
                     }
                     <MudGrid>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Label="Controller URL" @bind-Value="_url" MaxLength="UnifiRules.MaxUrlLength" Disabled="!_isAdmin"
+                            <MudTextField T="string" Immediate="true" Label="Controller URL" @bind-Value="_url" MaxLength="UnifiRules.MaxUrlLength" Disabled="!_isAdmin"
                                           HelperText="For example https://unifi.example.com:8443, or https://192.168.1.1 for a UniFi OS console" />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Label="User name" @bind-Value="_username" MaxLength="UnifiRules.MaxUsernameLength" Disabled="!_isAdmin"
+                            <MudTextField T="string" Immediate="true" Label="User name" @bind-Value="_username" MaxLength="UnifiRules.MaxUsernameLength" Disabled="!_isAdmin"
                                           HelperText="A local account; user names are case-sensitive" autocomplete="off" />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Label="Password" @bind-Value="_password" InputType="InputType.Password" MaxLength="UnifiRules.MaxPasswordLength" Disabled="!_isAdmin"
+                            <MudTextField T="string" Immediate="true" Label="Password" @bind-Value="_password" InputType="InputType.Password" MaxLength="UnifiRules.MaxPasswordLength" Disabled="!_isAdmin"
                                           HelperText="@(_hasPassword ? "Stored. Leave it to keep it, clear it to remove it." : "Not stored yet.")" autocomplete="new-password" />
                         </MudItem>
                         <MudItem xs="12" md="6" Class="d-flex align-start gap-2">
@@ -50,7 +50,7 @@
                             }
                             else
                             {
-                                <MudTextField T="string" Label="Site" @bind-Value="_site" Placeholder="default" Class="flex-grow-1"
+                                <MudTextField T="string" Immediate="true" Label="Site" @bind-Value="_site" Placeholder="default" Class="flex-grow-1"
                                               HelperText="Classic controllers only: the site's short name. UniFi OS consoles use default." />
                             }
                             <MudButton Variant="Variant.Text" OnClick="FindSitesAsync" Disabled="_busy" Class="mt-3">Find sites</MudButton>

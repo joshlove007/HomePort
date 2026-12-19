@@ -56,10 +56,18 @@ internal static class OverseerrSource
                 await store.GetAsync<OverseerrSettings>(OverseerrSettings.Section, cancellationToken));
         }, cancellationToken);
 
-    public static async Task<OverseerrConnection> OpenAsync(IServiceProvider services, CancellationToken cancellationToken)
+    /// <summary>
+    /// The request's snapshot of <see cref="ReadSavedAsync(IServiceProvider, CancellationToken)"/>
+    /// (<see cref="HomepageWidgetContext.SnapshotAsync"/>): read in the gate's own snapshot (by the setup check and the
+    /// request rule), so the card and the routes talk to Seerr with exactly the address and key the gate authorized.
+    /// </summary>
+    public static Task<(SeerrSsoSettings Sso, string? ApiKey, OverseerrSettings Options)> ReadSavedAsync(HomepageWidgetContext context) =>
+        context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
+
+    public static async Task<OverseerrConnection> OpenAsync(HomepageWidgetContext context)
     {
-        var (sso, apiKey, options) = await ReadSavedAsync(services, cancellationToken);
-        return Connect(services, sso, apiKey, options);
+        var (sso, apiKey, options) = await ReadSavedAsync(context);
+        return Connect(context.Services, sso, apiKey, options);
     }
 
     /// <summary>

@@ -32,7 +32,7 @@ public partial class SpeedtestWidget
 
     public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
-        var settings = await context.GetSettingsAsync<SpeedtestSettings>();
+        var settings = await ReadSavedAsync(context);
         if (SpeedtestFeed.ServerFor(settings) is null)
         {
             // Checked again here rather than trusting the gate's earlier read: no plugin access, no results.
@@ -54,9 +54,13 @@ public partial class SpeedtestWidget
     /// the plugin's group). For anyone else the card stays hidden and its routes answer 422 for the URL.
     /// </summary>
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context) =>
-        SpeedtestFeed.ServerFor(await context.GetSettingsAsync<SpeedtestSettings>()) is not null || await PluginCallerAsync(context) is not null
+        SpeedtestFeed.ServerFor(await ReadSavedAsync(context)) is not null || await PluginCallerAsync(context) is not null
             ? null
             : "speedtestURL";
+
+    /// <summary>The settings as the gate read them (<see cref="HomepageWidgetContext.SnapshotAsync"/>): the tracker the card then calls.</summary>
+    internal static Task<SpeedtestSettings> ReadSavedAsync(HomepageWidgetContext context) =>
+        context.SnapshotAsync(() => context.GetSettingsAsync<SpeedtestSettings>());
 
     /// <summary>The caller's user id when the Speedtest plugin is on and lets them run the test, else null.</summary>
     internal static async Task<int?> PluginCallerAsync(HomepageWidgetContext context)
@@ -88,13 +92,13 @@ public partial class SpeedtestWidget
             return failure.ToCompatResult();
         }
 
-        var settings = await context!.GetSettingsAsync<SpeedtestSettings>();
+        var settings = await ReadSavedAsync(context!);
         if (SpeedtestFeed.ServerFor(settings) is null)
         {
             return OrganizrResponse.Error("speedtestURL was not supplied", StatusCodes.Status422UnprocessableEntity);
         }
 
-        var reading = await ReadAsync(context, settings);
+        var reading = await ReadAsync(context!, settings);
         return reading switch
         {
             { Outcome: SpeedtestOutcome.Ok, Body: { } body } => OrganizrResponse.Success(SpeedtestView.Compat(settings, body)),
@@ -105,7 +109,7 @@ public partial class SpeedtestWidget
 
     private static Task<SpeedtestReading> ReadAsync(HomepageWidgetContext context, SpeedtestSettings settings)
     {
-        // The gate already checked the URL; a change between the two reads counts as not set up.
+        // Callers checked the URL already, on the settings the gate read.
         var server = SpeedtestFeed.ServerFor(settings) ?? throw new HttpRequestException("Speedtest-Tracker isn't set up.");
         return context.Services.GetRequiredService<SpeedtestFeed>()
             .GetAsync(context.Services.GetRequiredService<IntegrationClients>(), server, context.Aborted);

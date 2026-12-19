@@ -212,7 +212,7 @@ public sealed class DownloaderSettingsTests : IDisposable
             """);
         await using var scope = _app.Factory.Services.CreateAsyncScope();
 
-        await ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider)
+        await HomePort.Web.Import.ImportRunner.Create(scope.ServiceProvider)
             .ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, _app.Factory.DataPath, null, Cancel);
 
         var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();

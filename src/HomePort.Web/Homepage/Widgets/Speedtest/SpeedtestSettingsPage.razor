@@ -27,15 +27,14 @@
                 <MudCardContent>
                     <MudGrid>
                         <MudItem xs="12">
-                            <MudTextField T="string" Label="Speedtest-Tracker address" @bind-Value="_form.Url" MaxLength="SpeedtestRules.MaxUrlLength"
+                            <MudTextField T="string" Immediate="true" Label="Speedtest-Tracker address" @bind-Value="_form.Url" MaxLength="SpeedtestRules.MaxUrlLength"
                                           HelperText="For example http://speedtest.lan:8080. HomePort reads api/speedtest/latest there; no API key is needed." />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Label="Title" @bind-Value="_form.Header" MaxLength="SpeedtestRules.MaxHeaderLength" />
+                            <MudTextField T="string" Immediate="true" Label="Title" @bind-Value="_form.Header" MaxLength="SpeedtestRules.MaxHeaderLength" />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudNumericField T="int" Label="Refresh (seconds)" @bind-Value="_refreshSeconds" Min="0" Max="HomepageRules.MaxRefreshSeconds"
-                                             HelperText="0 loads it once. Speedtest-Tracker usually tests every hour or so." />
+                            <RefreshField @bind-Seconds="_refreshSeconds" DefaultSeconds="SpeedtestSettings.DefaultRefreshMs / 1000" HelperText="0 loads it once. Speedtest-Tracker usually tests every hour or so." />
                         </MudItem>
                         <MudItem xs="12">
                             <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Label="Show the title" />
