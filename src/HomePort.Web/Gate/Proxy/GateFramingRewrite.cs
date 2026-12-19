@@ -11,7 +11,7 @@ internal enum FramingOutcome
     Unchanged,
     Rewritten,
 
-    /// <summary>A <c>Content-Security-Policy</c> it couldn't read: left as it was, so the app stays unframable.</summary>
+    /// <summary>A <c>Content-Security-Policy</c> it couldn't read: kept as it was (with <see cref="GateFraming.OnlyHomePort"/>, a narrowing policy is added next to it).</summary>
     Unreadable,
 }
 
@@ -151,9 +151,10 @@ internal static class GateFramingRewrite
 
     /// <summary>
     /// Whether these (final) headers let <paramref name="origin"/> frame the page: true, false, or null when the policy
-    /// can't be read. Used for the portal's "refuses framing" hint, so a doubtful source counts as not matching.
+    /// can't be read. <paramref name="pageScheme"/> is the gated page's own scheme, which a source without one inherits.
+    /// Used for the portal's "refuses framing" hint, so a doubtful source counts as not matching.
     /// </summary>
-    public static bool? Allows(IHeaderDictionary headers, string origin)
+    public static bool? Allows(IHeaderDictionary headers, string origin, string pageScheme)
     {
         if (Parse(headers.ContentSecurityPolicy) is not { } fields || !Uri.TryCreate(origin, UriKind.Absolute, out var target))
         {
@@ -163,7 +164,7 @@ internal static class GateFramingRewrite
         var lists = fields.SelectMany(policies => policies).Select(FirstAncestors).OfType<string[]>().ToList();
         if (lists.Count > 0)
         {
-            return lists.All(sources => sources.Any(source => Matches(source, target)));
+            return lists.All(sources => sources.Any(source => Matches(source, target, pageScheme)));
         }
 
         // The gated host is never HomePort's own, so SAMEORIGIN refuses HomePort too.
@@ -211,7 +212,7 @@ internal static class GateFramingRewrite
     {
         if (Parse(new StringValues(seen.Policies)) is not { } fields)
         {
-            return "Sends a Content-Security-Policy HomePort can't read, so the gate leaves it as it is (the app can't be shown inside HomePort).";
+            return "Sends a Content-Security-Policy HomePort can't read, so the gate keeps it exactly as it is.";
         }
 
         var parts = new List<string>();
@@ -225,8 +226,12 @@ internal static class GateFramingRewrite
         return parts.Count == 0 ? "Sends no framing headers: any site may show it." : $"Sends {string.Join(" and ", parts)}";
     }
 
-    /// <summary>The <c>frame-ancestors</c> the gate would send for <paramref name="seen"/> with these settings, or null when it would change nothing.</summary>
-    public static string? Preview(GateFramingHeaders seen, GateFraming framing, string portalOrigin, IReadOnlyList<string> extraOrigins)
+    /// <summary>
+    /// The <c>frame-ancestors</c> the gate would send for <paramref name="seen"/> with these settings, or null when it would
+    /// change nothing. <see cref="FramingPreview.SeparatePolicy"/> when it goes into a policy of its own next to the
+    /// app's unreadable one (<see cref="GateFraming.OnlyHomePort"/>).
+    /// </summary>
+    public static FramingPreview? Preview(GateFramingHeaders seen, GateFraming framing, string portalOrigin, IReadOnlyList<string> extraOrigins)
     {
         IHeaderDictionary headers = new HeaderDictionary();
         if (seen.FrameOptions.Length > 0)
@@ -239,9 +244,15 @@ internal static class GateFramingRewrite
             headers.ContentSecurityPolicy = seen.Policies;
         }
 
-        return Apply(headers, framing, portalOrigin, extraOrigins) == FramingOutcome.Rewritten && Parse(headers.ContentSecurityPolicy) is { } fields
-            ? fields.SelectMany(policies => policies).SelectMany(policy => policy).First(IsAncestors).Text
-            : null;
+        var before = headers.ContentSecurityPolicy.Count;
+        return Apply(headers, framing, portalOrigin, extraOrigins) switch
+        {
+            FramingOutcome.Rewritten when Parse(headers.ContentSecurityPolicy) is { } fields =>
+                new FramingPreview(fields.SelectMany(policies => policies).SelectMany(policy => policy).First(IsAncestors).Text, SeparatePolicy: false),
+            FramingOutcome.Unreadable when headers.ContentSecurityPolicy.Count > before =>
+                new FramingPreview(headers.ContentSecurityPolicy[^1]!, SeparatePolicy: true),
+            _ => null,
+        };
     }
 
     private sealed record Directive(string Name, string Text, string[] Sources);
@@ -311,8 +322,11 @@ internal static class GateFramingRewrite
         source.Length > 1 && source[^1] == ':' && char.IsAsciiLetter(source[0]) &&
         source[..^1].All(c => char.IsAsciiLetterOrDigit(c) || c is '+' or '-' or '.');
 
-    /// <summary>CSP source matching, enough for a hint: <c>*</c>, scheme-only, and host sources with <c>*.</c> and ports.</summary>
-    private static bool Matches(string source, Uri target)
+    /// <summary>
+    /// CSP source matching, enough for a hint: <c>*</c>, scheme-only, and host sources with <c>*</c> or <c>*.</c> hosts and
+    /// ports. A host source without a scheme takes <paramref name="pageScheme"/>'s (an http page's also allows https).
+    /// </summary>
+    private static bool Matches(string source, Uri target, string pageScheme)
     {
         if (source == "*")
         {
@@ -330,7 +344,7 @@ internal static class GateFramingRewrite
         }
 
         var rest = source;
-        string? scheme = null;
+        var scheme = pageScheme;
         if (rest.IndexOf("://", StringComparison.Ordinal) is var separator and > 0)
         {
             scheme = rest[..separator];
@@ -350,16 +364,17 @@ internal static class GateFramingRewrite
             port = rest[(colon + 1)..];
         }
 
-        var hostMatches = host.StartsWith("*.", StringComparison.Ordinal)
-            ? target.IdnHost.EndsWith(host[1..], StringComparison.OrdinalIgnoreCase)
-            : target.IdnHost.Equals(host, StringComparison.OrdinalIgnoreCase);
+        var hostMatches = host == "*" ||
+                          (host.StartsWith("*.", StringComparison.Ordinal)
+                              ? target.IdnHost.EndsWith(host[1..], StringComparison.OrdinalIgnoreCase)
+                              : target.IdnHost.Equals(host, StringComparison.OrdinalIgnoreCase));
         var portMatches = port switch
         {
             null => target.IsDefaultPort,
             "*" => true,
             _ => int.TryParse(port, out var number) && number == target.Port,
         };
-        return (scheme is null || SchemeMatches(scheme, target.Scheme)) && hostMatches && portMatches;
+        return SchemeMatches(scheme, target.Scheme) && hostMatches && portMatches;
     }
 
     private static bool SchemeMatches(string scheme, string target) =>
@@ -368,3 +383,6 @@ internal static class GateFramingRewrite
 
 /// <summary>The framing headers the health check saw on an app's start page.</summary>
 internal sealed record GateFramingHeaders(string[] FrameOptions, string[] Policies);
+
+/// <summary>What the admin page shows the gate would send: the <c>frame-ancestors</c> directive, and whether it is a policy of its own.</summary>
+internal sealed record FramingPreview(string Directive, bool SeparatePolicy);

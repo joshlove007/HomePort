@@ -1,0 +1,153 @@
+using System.Text.Json;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Gate;
+using HomePort.Web.Gate.Proxy;
+using HomePort.Web.Hosting;
+using Microsoft.AspNetCore.DataProtection;
+
+namespace HomePort.Web.Sso.Jellyfin;
+
+/// <summary>
+/// Keeps the Jellyfin token off the parent domain when Jellyfin is an app behind the built-in gate (docs/sso.md, Jellyfin).
+/// The Organizr SSO plugin reads <c>jellyfin_credentials</c> with <c>document.cookie</c> on Jellyfin's host, so that
+/// cookie has to stay script-readable; written on the parent domain, every sibling app's scripts (or an XSS in any of
+/// them) could read it too. Instead HomePort writes <see cref="Cookie"/>: HttpOnly, encrypted, bound to the HomePort
+/// session and naming Jellyfin's host. The gate, on that host only, turns it into a host-only
+/// <c>jellyfin_credentials</c> (<see cref="Apply"/>), and removes that cookie again once the session is gone. The gate
+/// never passes <see cref="Cookie"/> to any app.
+/// </summary>
+internal static class JellyfinHandoff
+{
+    public const string Cookie = "homeport_sso_jellyfin";
+
+    private const string Purpose = "HomePort.Sso.JellyfinHandoff.v1";
+
+    /// <summary>
+    /// The host name of Jellyfin's browser address (<see cref="JellyfinSsoSettings.BrowserUrl"/>) when it's on the default
+    /// port (the gate serves no other), else null; and whether Jellyfin SSO is on.
+    /// </summary>
+    public static async Task<(string? Host, bool Enabled)> HostAsync(SettingsStore settings, CancellationToken cancellationToken)
+    {
+        var jellyfin = await settings.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, cancellationToken);
+        return (HostOf(jellyfin.BrowserUrl), jellyfin.Enabled);
+    }
+
+    internal static string? HostOf(string? browserUrl) =>
+        Uri.TryCreate(browserUrl, UriKind.Absolute, out var url) && url.Scheme is "http" or "https" && url.IsDefaultPort
+            ? GateSettings.NormalizeHostName(url.IdnHost)
+            : null;
+
+    /// <summary>
+    /// The gated host that serves Jellyfin's browser address, or null when the gate doesn't (then the plain cookie is
+    /// used). The gate must have read the same settings (<see cref="GateRoute.JellyfinHost"/>), or it wouldn't hand it over.
+    /// </summary>
+    public static string? GatedHost(HttpContext http, JellyfinSsoSettings settings) =>
+        HostOf(settings.BrowserUrl) is { } host &&
+        http.RequestServices.GetRequiredService<GateConfig>().Match(new HostString(host)) is { JellyfinHost: true, JellyfinSsoEnabled: true } route
+            ? route.Host
+            : null;
+
+    /// <summary>Writes the hand-off for the caller's (new) session at sign-in.</summary>
+    public static async Task SetAsync(HttpContext http, string host, string credentialsJson, CancellationToken cancellationToken)
+    {
+        var sessionId = CurrentUser.From(http).SessionId ?? throw new InvalidOperationException("Jellyfin's hand-off needs a session.");
+        var expires = await SsoCookies.ExpiresAsync(http, cancellationToken);
+        var payload = JsonSerializer.Serialize(new Payload(sessionId, host, expires.ToUnixTimeSeconds(), credentialsJson));
+        await SsoCookies.SetAsync(http, Cookie, Protector(http).Protect(payload), scriptReadable: false, cancellationToken);
+    }
+
+    /// <summary>
+    /// On a gated answer: on Jellyfin's host, with SSO on, for the session the hand-off was made for, makes sure the
+    /// browser holds exactly that <c>jellyfin_credentials</c>, host-only (a parent-domain copy is deleted, it would shadow
+    /// this one). On Jellyfin's host (or the host a hand-off names) without a valid hand-off (signed out, another session,
+    /// SSO turned off), deletes <c>jellyfin_credentials</c> so the plugin drops the session it handed over. Elsewhere it
+    /// does nothing.
+    /// </summary>
+    public static void Apply(HttpContext http, GateRoute route, string? sessionId)
+    {
+        var request = http.Request;
+        var handoff = request.Cookies.TryGetValue(Cookie, out var raw) && !string.IsNullOrEmpty(raw) ? Read(http, raw) : null;
+        var forThisHost = handoff?.Host == route.Host;
+        if (!forThisHost && !route.JellyfinHost)
+        {
+            return;
+        }
+
+        var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds();
+        var valid = forThisHost && route is { JellyfinHost: true, JellyfinSsoEnabled: true } &&
+                    sessionId is not null && handoff!.SessionId == sessionId && handoff.Expires > now;
+        var present = CredentialValues(request.Headers.Cookie);
+        if (valid)
+        {
+            if (present is [var only] && only == handoff!.Credentials)
+            {
+                return;
+            }
+
+            DeleteParentCopy(http);
+            http.Response.Cookies.Append(JellyfinSso.CredentialsCookie, handoff!.Credentials, HostOnly(http, DateTimeOffset.FromUnixTimeSeconds(handoff.Expires)));
+        }
+        else if (present.Count > 0)
+        {
+            DeleteParentCopy(http);
+            http.Response.Cookies.Append(JellyfinSso.CredentialsCookie, string.Empty, HostOnly(http, DateTimeOffset.UnixEpoch));
+        }
+    }
+
+    private static Payload? Read(HttpContext http, string raw)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<Payload>(Protector(http).Unprotect(raw)) is { SessionId.Length: > 0, Host.Length: > 0, Credentials.Length: > 0 } payload ? payload : null;
+        }
+        catch (Exception exception) when (exception is System.Security.Cryptography.CryptographicException or JsonException or FormatException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Every <c>jellyfin_credentials</c> the browser sent (a host-only and a parent-domain copy both arrive), decoded.</summary>
+    private static List<string> CredentialValues(IEnumerable<string?> cookieHeaders)
+    {
+        var values = new List<string>();
+        foreach (var header in cookieHeaders)
+        {
+            foreach (var pair in (header ?? string.Empty).Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (pair.Split('=', 2) is [var name, var value] && name.Trim() == JellyfinSso.CredentialsCookie)
+                {
+                    values.Add(Uri.UnescapeDataString(value.Trim()));
+                }
+            }
+        }
+
+        return values;
+    }
+
+    /// <summary>Deletes the parent-domain copy an older sign-in (or a Jellyfin that wasn't gated then) left.</summary>
+    private static void DeleteParentCopy(HttpContext http)
+    {
+        if (http.RequestServices.GetRequiredService<HomePortOptions>().CookieDomain is { Length: > 0 } domain && !string.IsNullOrWhiteSpace(domain))
+        {
+            var options = HostOnly(http, DateTimeOffset.UnixEpoch);
+            options.Domain = domain.Trim();
+            http.Response.Cookies.Append(JellyfinSso.CredentialsCookie, string.Empty, options);
+        }
+    }
+
+    // Script-readable on purpose: the plugin reads it with document.cookie. Only this host gets it.
+    private static CookieOptions HostOnly(HttpContext http, DateTimeOffset expires) => new()
+    {
+        Path = "/",
+        Expires = expires,
+        Secure = http.Request.IsHttps,
+        SameSite = SameSiteMode.Lax,
+        HttpOnly = false,
+    };
+
+    private static IDataProtector Protector(HttpContext http) =>
+        http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(Purpose);
+
+    private sealed record Payload(string SessionId, string Host, long Expires, string Credentials);
+}

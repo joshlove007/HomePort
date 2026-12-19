@@ -58,11 +58,24 @@ internal static class SsoAdmin
                 : "The plugin repository must be an https:// address: Jellyfin installs code from it.");
         return problem is not null
             ? Task.FromResult<string?>(problem)
-            : SaveAsync(scopes, caller, "sso.jellyfin.update", async services =>
+            : SaveAndReloadGateAsync(scopes, caller, "sso.jellyfin.update", async services =>
             {
                 await services.GetRequiredService<SettingsStore>().SaveAsync(JellyfinSsoSettings.Section, submitted, cancellationToken);
                 await services.GetRequiredService<SecretStore>().ApplyAsync(JellyfinSsoSettings.ApiKeySecret, apiKey, cancellationToken);
             }, cancellationToken);
+    }
+
+    // The gate knows Jellyfin's host (it hands the session to it, JellyfinHandoff), so it reads the settings again.
+    private static async Task<string?> SaveAndReloadGateAsync(IServiceScopeFactory scopes, CurrentUser caller, string action, Func<IServiceProvider, Task> save, CancellationToken cancellationToken)
+    {
+        if (await SaveAsync(scopes, caller, action, save, cancellationToken) is { } refused)
+        {
+            return refused;
+        }
+
+        await using var scope = scopes.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<Gate.Proxy.GateConfig>().ReloadAsync(cancellationToken);
+        return null;
     }
 
     public static Task<string?> SaveSeerrAsync(

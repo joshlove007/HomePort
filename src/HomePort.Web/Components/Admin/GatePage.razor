@@ -12,6 +12,7 @@
 @inject GateHealth Health
 @inject GateDenials Denials
 @inject GateResponseIssues Issues
+@inject GateAppCookies AppCookies
 
 <PageTitle>Gate · Admin · HomePort</PageTitle>
 
@@ -82,7 +83,7 @@
             <RowTemplate>
                 <MudTd DataLabel="Host">@context.Host</MudTd>
                 <MudTd DataLabel="Backend"><code>@context.BackendUrl</code></MudTd>
-                <MudTd DataLabel="Mode">@context.Mode.ToString().ToLowerInvariant()@(context.HostOnlyCookie ? ", host cookie" : string.Empty)@FramingLabel(context.Framing)</MudTd>
+                <MudTd DataLabel="Mode">@context.Mode.ToString().ToLowerInvariant()@(context.HostOnlyCookie ? ", host cookie" : string.Empty)@(context.ForwardCookies == GateCookieForwarding.OnlyNamed ? ", named cookies only" : string.Empty)@FramingLabel(context.Framing)</MudTd>
                 <MudTd DataLabel="Group">@GroupName(context.MinGroupId)</MudTd>
                 <MudTd DataLabel="Status">@StatusText(context)</MudTd>
                 <MudTd DataLabel="Denied this hour">@Denials.ThisHour(context.Id)</MudTd>
@@ -150,6 +151,24 @@
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2">@formWarning</MudAlert>
                     }
                     <MudSwitch T="bool" @bind-Value="_form.PassPortalCookies" Label="Pass the Organizr-compatible cookie (organizr_token_...) to the app (only for apps that read it)" />
+                    <MudSelect T="GateCookieForwarding" Label="Cookies the app gets" @bind-Value="_form.ForwardCookies" Class="mt-2">
+                        <MudSelectItem Value="GateCookieForwarding.All">All the browser sends (default)</MudSelectItem>
+                        <MudSelectItem Value="GateCookieForwarding.OnlyNamed">Only the cookies named below</MudSelectItem>
+                    </MudSelect>
+                    @if (_form.ForwardCookies == GateCookieForwarding.OnlyNamed)
+                    {
+                        <MudTextField T="string" Label="Cookie names the app gets" @bind-Value="_form.CookieAllowList"
+                                      HelperText="Names like SonarrAuth or connect.sid, separated by commas; a name ending in * covers every cookie starting with it. List every cookie the app itself uses, or it signs people out." />
+                        @if (_form.Id is { } cookieAppId && AppCookies.Seen(cookieAppId) is { Count: > 0 } seenCookies)
+                        {
+                            <MudText Typo="Typo.body2" Class="mt-1">Cookies this app set since HomePort started: <code>@string.Join(", ", seenCookies)</code></MudText>
+                        }
+                    }
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary mb-1">
+                        HomePort's own sign-in cookies never reach the app. With a shared cookie domain every other parent-domain cookie
+                        does, other apps' sessions (Seerr's connect.sid) included; naming the cookies keeps those out. Safest is no shared
+                        cookie domain, with a host-only cookie for each app (see docs/gate.md).
+                    </MudText>
 
                     <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mt-4" id="gate-framing-label">Showing inside HomePort</MudText>
                     <MudRadioGroup T="GateFraming" Value="_form.Framing" ValueChanged="SetFraming" aria-labelledby="gate-framing-label">
@@ -181,9 +200,13 @@
                             @if (Health.Status(editedId)?.Framing is { } seen)
                             {
                                 <MudText Typo="Typo.body2">Last health check: @GateFramingRewrite.Describe(seen)</MudText>
-                                @if (_form.Framing != GateFraming.AppDecides && PreviewText(seen) is { } preview)
+                                @if (_form.Framing != GateFraming.AppDecides && PreviewText(seen) is { SeparatePolicy: true } added)
                                 {
-                                    <MudText Typo="Typo.body2">With these settings the gate sends <code>@preview</code> (other directives and X-Frame-Options unchanged).</MudText>
+                                    <MudText Typo="Typo.body2">With these settings the gate keeps that policy and adds a second one, <code>@added.Directive</code> (browsers enforce both, so it can only narrow who may show the app).</MudText>
+                                }
+                                else if (_form.Framing != GateFraming.AppDecides && PreviewText(seen) is { } preview)
+                                {
+                                    <MudText Typo="Typo.body2">With these settings the gate sends <code>@preview.Directive</code> (other directives and X-Frame-Options unchanged).</MudText>
                                 }
                                 else if (_form.Framing != GateFraming.AppDecides)
                                 {
@@ -311,7 +334,7 @@
         _form.Framing = value;
     }
 
-    private string? PreviewText(GateFramingHeaders seen)
+    private FramingPreview? PreviewText(GateFramingHeaders seen)
     {
         var (extra, invalid) = GateAdmin.ParseFrameAncestors(_form?.ExtraFrameAncestors);
         return Config.PortalOrigin is { } portal && invalid is null && _form is not null

@@ -19,6 +19,7 @@ internal static partial class GateMiddleware
     private const string RouteItem = "homeport:gate-route";
     private const string IdentityItem = "homeport:gate-identity";
     private const string PrivateItem = "homeport:gate-private";
+    private const string SessionItem = "homeport:gate-session";
 
     // What HomePort's own middleware put on every response; the app's response brings its own.
     private static readonly string[] HomePortResponseHeaders =
@@ -88,6 +89,9 @@ internal static partial class GateMiddleware
     /// <summary>The response is gated content, so browsers must check access again before reusing it.</summary>
     public static bool IsPrivate(HttpContext http) => http.Items.ContainsKey(PrivateItem);
 
+    /// <summary>The HomePort session of the caller the gate let through (allowed or not, when the mode let them pass), or null for a guest. Server-side only.</summary>
+    public static string? SessionId(HttpContext http) => http.Items.TryGetValue(SessionItem, out var value) ? value as string : null;
+
     /// <summary>
     /// The first step of every gate route's YARP pipeline: maintenance, then the access decision for the app's mode, then
     /// forwarding, then a friendly page if the app couldn't be reached.
@@ -137,6 +141,11 @@ internal static partial class GateMiddleware
         if (allowed)
         {
             http.Items[IdentityItem] = caller;
+        }
+
+        if (caller.SessionId is { } sessionId)
+        {
+            http.Items[SessionItem] = sessionId;
         }
 
         // Only an anonymous request for an open path may keep the app's public caching: anything gated, anything carrying

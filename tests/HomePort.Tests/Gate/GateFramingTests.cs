@@ -181,6 +181,12 @@ public sealed class GateFramingRewriteTests
         Assert.Null(invalid);
         Assert.Equal("https://a.example/x", GateAdmin.ParseFrameAncestors("https://b.example https://a.example/x").Invalid);
         Assert.NotNull(GateAdmin.ParseFrameAncestors(string.Join(' ', Enumerable.Range(1, GateAdmin.MaxFrameAncestors + 1).Select(i => $"https://a{i}.example"))).Invalid);
+
+        // The limit counts sites, not how often they were typed.
+        var full = Enumerable.Range(1, GateAdmin.MaxFrameAncestors).Select(i => $"https://a{i}.example").ToList();
+        var repeated = GateAdmin.ParseFrameAncestors(string.Join(' ', full.Append("HTTPS://A1.example/").Append(full[^1])));
+        Assert.Null(repeated.Invalid);
+        Assert.Equal(full, repeated.Origins);
     }
 
     [Theory]
@@ -232,30 +238,49 @@ public sealed class GateFramingRewriteTests
     }
 
     [Theory]
-    [InlineData(null, null, true)]
-    [InlineData("SAMEORIGIN", null, false)]
-    [InlineData("DENY", $"frame-ancestors {P}", true)]
-    [InlineData(null, "frame-ancestors 'self'", false)]
-    [InlineData(null, "frame-ancestors https://*.example.com", true)]
-    [InlineData(null, "frame-ancestors https:", true)]
-    [InlineData(null, "frame-ancestors https://portal.example.com:8443", false)]
-    [InlineData(null, "frame-ancestors *, frame-ancestors 'none'", false)]
-    [InlineData(null, "fr@me-ancestors *", null)]
-    public void The_frame_hint_reads_whether_homeport_may_frame_the_answer(string? xfo, string? csp, bool? allowed) =>
-        Assert.Equal(allowed, GateFramingRewrite.Allows(Headers(xfo, csp), P));
+    [InlineData(null, null, "https", true)]
+    [InlineData("SAMEORIGIN", null, "https", false)]
+    [InlineData("DENY", $"frame-ancestors {P}", "https", true)]
+    [InlineData(null, "frame-ancestors 'self'", "https", false)]
+    [InlineData(null, "frame-ancestors https://*.example.com", "https", true)]
+    [InlineData(null, "frame-ancestors https:", "https", true)]
+    [InlineData(null, "frame-ancestors https://portal.example.com:8443", "https", false)]
+    [InlineData(null, "frame-ancestors *, frame-ancestors 'none'", "https", false)]
+    [InlineData(null, "fr@me-ancestors *", "https", null)]
+    // A wildcard host matches any host of that scheme.
+    [InlineData(null, "frame-ancestors https://*", "https", true)]
+    [InlineData(null, "frame-ancestors https://*:*", "https", true)]
+    [InlineData(null, "frame-ancestors wss://*", "https", false)]
+    // A source without a scheme takes the gated page's: an https page's doesn't cover http, an http page's covers both.
+    [InlineData(null, "frame-ancestors portal.example.com", "https", true)]
+    [InlineData(null, "frame-ancestors portal.example.com", "http", true)]
+    [InlineData(null, "frame-ancestors *.example.com", "https", true)]
+    [InlineData(null, "frame-ancestors portal.example.com", "wss", false)]
+    public void The_frame_hint_reads_whether_homeport_may_frame_the_answer(string? xfo, string? csp, string pageScheme, bool? allowed) =>
+        Assert.Equal(allowed, GateFramingRewrite.Allows(Headers(xfo, csp), P, pageScheme));
+
+    [Fact]
+    public void A_scheme_less_source_on_an_https_page_doesnt_match_an_http_portal() =>
+        Assert.False(GateFramingRewrite.Allows(Headers(null, "frame-ancestors portal.example.com"), "http://portal.example.com", "https"));
 
     [Fact]
     public void The_admin_page_describes_what_the_app_sends_and_what_the_gate_would_send()
     {
         var sameOrigin = new GateFramingHeaders(["SAMEORIGIN"], []);
         var vaultwarden = new GateFramingHeaders(["SAMEORIGIN"], ["default-src 'self'; frame-ancestors 'self' chrome-extension://a"]);
+        var unreadable = new GateFramingHeaders(["DENY"], ["fr@me-ancestors 'none'"]);
 
         Assert.Equal("Sends X-Frame-Options: SAMEORIGIN", GateFramingRewrite.Describe(sameOrigin));
         Assert.Equal("Sends X-Frame-Options: SAMEORIGIN and Content-Security-Policy frame-ancestors 'self' chrome-extension://a", GateFramingRewrite.Describe(vaultwarden));
         Assert.Equal("Sends no framing headers: any site may show it.", GateFramingRewrite.Describe(new GateFramingHeaders([], [])));
-        Assert.Equal($"frame-ancestors 'self' {P}", GateFramingRewrite.Preview(sameOrigin, GateFraming.AllowHomePort, P, []));
-        Assert.Equal($"frame-ancestors 'self' {P} chrome-extension://a", GateFramingRewrite.Preview(vaultwarden, GateFraming.OnlyHomePort, P, []));
+        // An unreadable policy: the description doesn't guess what browsers make of it.
+        Assert.Equal("Sends a Content-Security-Policy HomePort can't read, so the gate keeps it exactly as it is.", GateFramingRewrite.Describe(unreadable));
+        Assert.Equal(new FramingPreview($"frame-ancestors 'self' {P}", false), GateFramingRewrite.Preview(sameOrigin, GateFraming.AllowHomePort, P, []));
+        Assert.Equal(new FramingPreview($"frame-ancestors 'self' {P} chrome-extension://a", false), GateFramingRewrite.Preview(vaultwarden, GateFraming.OnlyHomePort, P, []));
         Assert.Null(GateFramingRewrite.Preview(new GateFramingHeaders([], []), GateFraming.AllowHomePort, P, []));
+        // "Only HomePort" adds a policy of its own next to the unreadable one; "Allow" changes nothing.
+        Assert.Equal(new FramingPreview($"frame-ancestors {P} https://x.example", true), GateFramingRewrite.Preview(unreadable, GateFraming.OnlyHomePort, P, ["https://x.example"]));
+        Assert.Null(GateFramingRewrite.Preview(unreadable, GateFraming.AllowHomePort, P, []));
     }
 
     private static IHeaderDictionary Headers(string? xfo, string? csp)
@@ -481,6 +506,35 @@ public sealed class GateFramingTests(GateFramingFixture fixture) : IClassFixture
         Assert.Equal("frame-ancestors 'self' https://[2001:db8::1]", Header(response, "Content-Security-Policy"));
     }
 
+    [Fact]
+    public async Task A_framing_choice_tags_the_apps_validators_so_a_settings_change_never_ends_in_a_stale_304()
+    {
+        var tag = fixture.Factory.Services.GetRequiredService<GateConfig>().Match(new HostString("allow.example.com"))!.ValidatorTag!;
+        const string Validators = "/x?h=ETag:%22v1%22&h=Last-Modified:Sat,%2019%20Dec%202026%2001:00:00%20GMT";
+
+        using var framed = await SendAsync("allow.example.com", Validators);
+        using var decide = await SendAsync("decide.example.com", Validators);
+
+        Assert.Equal($"\"v1-hpf{tag}\"", framed.Headers.ETag?.Tag);
+        Assert.Null(framed.Content.Headers.LastModified);
+        Assert.Equal("\"v1\"", decide.Headers.ETag?.Tag);
+        Assert.NotNull(decide.Content.Headers.LastModified);
+
+        // The app sees its own tag back only from a copy made under the current settings, and never a date.
+        Assert.Equal("\"v1\"", await SeenAsync("allow.example.com", "If-None-Match", $"\"v1-hpf{tag}\""));
+        Assert.Null(await SeenAsync("allow.example.com", "If-None-Match", "\"v1\""));
+        Assert.Null(await SeenAsync("allow.example.com", "If-Modified-Since", "Sat, 19 Dec 2026 01:00:00 GMT"));
+        Assert.Null(await SeenAsync("decide.example.com", "If-None-Match", $"\"v1-hpf{tag}\""));
+        Assert.Equal("\"v1\"", await SeenAsync("decide.example.com", "If-None-Match", "\"v1\""));
+    }
+
+    private async Task<string?> SeenAsync(string host, string name, string value)
+    {
+        using var response = await SendAsync(host, "/x", headers: [(name, value)]);
+        using var echo = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(Cancel));
+        return echo.RootElement.GetProperty("headers").TryGetProperty(name.ToLowerInvariant(), out var seen) ? seen.GetString() : null;
+    }
+
     private async Task<string> SessionAsync()
     {
         var user = await fixture.Factory.AddUserAsync("framer-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
@@ -545,6 +599,21 @@ public sealed class GateFramingAdminTests
         Assert.Contains("ExtraFrameAncestors", detail, StringComparison.Ordinal);
         Assert.Contains("FixHttpRedirects", detail, StringComparison.Ordinal);
         Assert.DoesNotContain("ha.example.com", detail, StringComparison.Ordinal);
+
+        // Cookie forwarding: names are checked (never HomePort's own), saved and audited without the names themselves.
+        var cookies = GateAdmin.ToForm(saved, new HashSet<int>(), new HashSet<int>());
+        (cookies.ForwardCookies, cookies.CookieAllowList) = (GateCookieForwarding.OnlyNamed, "SonarrAuth, homeport_session");
+        Assert.Equal(StatusCodes.Status422UnprocessableEntity, (await SaveAsync(cookies))?.Status);
+        cookies.CookieAllowList = "SonarrAuth app_*";
+        Assert.Null(await SaveAsync(cookies));
+        var named = await factory.QueryAsync(db => db.GatedApps.AsNoTracking().SingleAsync(a => a.Id == app.Id, Cancel));
+        var cookieDetail = await factory.QueryAsync(db => db.AuditLog.AsNoTracking().Where(a => a.Action == "gate.app.update").OrderByDescending(a => a.Id).Select(a => a.Detail).FirstAsync(Cancel));
+        Assert.Equal(GateCookieForwarding.OnlyNamed, named.ForwardCookies);
+        Assert.Equal(["SonarrAuth", "app_*"], named.CookieAllowList);
+        Assert.Contains("ForwardCookies (All -> OnlyNamed)", cookieDetail, StringComparison.Ordinal);
+        Assert.Contains("CookieAllowList", cookieDetail, StringComparison.Ordinal);
+        Assert.DoesNotContain("SonarrAuth", cookieDetail, StringComparison.Ordinal);
+        Assert.Equal("SonarrAuth, app_*", GateAdmin.ToForm(named, new HashSet<int>(), new HashSet<int>()).CookieAllowList);
 
         async Task<AdminError?> SaveAsync(GateAppForm form)
         {

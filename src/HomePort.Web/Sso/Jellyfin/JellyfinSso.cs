@@ -12,7 +12,8 @@ namespace HomePort.Web.Sso.Jellyfin;
 /// <summary>
 /// Signs people in to Jellyfin when they sign in to HomePort and hands the session to Jellyfin's web client through the
 /// <c>jellyfin_credentials</c> cookie, which Josh's Organizr SSO plugin reads on Jellyfin's own subdomain
-/// (docs/spec/compatibility.md §B). Password sign-ins use the person's password; single sign-on uses Quick Connect,
+/// (docs/spec/compatibility.md §B). When Jellyfin is behind the built-in gate only its own host gets that cookie
+/// (<see cref="JellyfinHandoff"/>); otherwise it is written on the parent domain. Password sign-ins use the person's password; single sign-on uses Quick Connect,
 /// approved with the API key (<see cref="JellyfinAccounts"/>). Each sign-in produces a new Jellyfin access token,
 /// which is how the plugin notices a new session.
 /// </summary>
@@ -79,8 +80,16 @@ internal static class JellyfinSso
             throw new IntegrationException(JellyfinClient.App, "the sign-in", null);
         }
 
+        var credentials = CredentialsJson(settings.BrowserUrl!, result);
+        if (JellyfinHandoff.GatedHost(http, settings) is { } host)
+        {
+            // Jellyfin is behind the built-in gate: only its own host gets the readable cookie (JellyfinHandoff).
+            await JellyfinHandoff.SetAsync(http, host, credentials, cancellationToken);
+            return how + ", handed to " + host + " through the gate";
+        }
+
         // Script-readable: the plugin reads it with document.cookie on Jellyfin's subdomain.
-        await SsoCookies.SetAsync(http, CredentialsCookie, CredentialsJson(settings.BrowserUrl!, result), scriptReadable: true, cancellationToken);
+        await SsoCookies.SetAsync(http, CredentialsCookie, credentials, scriptReadable: true, cancellationToken);
         return how;
     }
 

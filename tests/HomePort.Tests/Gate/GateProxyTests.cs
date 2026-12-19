@@ -70,6 +70,7 @@ public sealed class GateFixture : IAsyncLifetime
                 App("iso2.example.com", configure: a => a.HostOnlyCookie = true),
                 App("sso.example.com", configure: a => a.PassPortalCookies = true),
                 App("rewrite.example.com", configure: a => a.PreserveHost = false),
+                App("named.example.com", configure: a => (a.ForwardCookies, a.CookieAllowList) = (GateCookieForwarding.OnlyNamed, ["SonarrAuth", "app_*"])),
                 App("off.example.com", configure: a => a.Enabled = false));
             await db.SaveChangesAsync();
             foreach (var app in await db.GatedApps.ToListAsync())
@@ -215,6 +216,22 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         // The organizr cookie doesn't count cross-site, so an app that already varies on the cookie still needs the fetch site.
         Assert.Equal(["cookie", "Sec-Fetch-Site"], alreadyCookie.Headers.Vary);
         Assert.Equal(["*"], everything.Headers.Vary);
+    }
+
+    [Fact]
+    public async Task An_app_set_to_named_cookies_gets_only_those_and_its_own_cookie_names_are_offered_to_the_admin()
+    {
+        var user = await AddUserAsync("named", GroupLevels.User);
+        var session = await SessionCookieAsync(user);
+
+        using var response = await SendAsync("named.example.com", "/?h=Set-Cookie:SonarrAuth=new;%20HttpOnly&h=Set-Cookie:other-app=x",
+            $"{session}; SonarrAuth=keep; app_theme=dark; connect.sid=seerr; jellyfin_credentials=token; Other=1");
+        var echo = await EchoAsync(response);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(user.Username, EchoHeader(echo, "remote-user"));
+        Assert.Equal("SonarrAuth=keep; app_theme=dark", EchoHeader(echo, "cookie"));
+        Assert.Equal(["SonarrAuth", "other-app"], Factory.Services.GetRequiredService<GateAppCookies>().Seen(fixture.Apps["named.example.com"]));
     }
 
     [Fact]

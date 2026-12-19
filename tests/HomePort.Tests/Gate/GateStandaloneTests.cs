@@ -481,6 +481,96 @@ public sealed class GateRulesTests
     }
 
     [Fact]
+    public void Only_named_cookies_reach_an_app_that_lists_them_and_homeports_own_never_do()
+    {
+        string[] headers =
+        [
+            "homeport_session=a; organizr_token_x=b; SonarrAuth=1; sonarrauth=2; app_a=3; app=4",
+            "connect.sid=5; jellyfin_credentials=6; homeport_sso_jellyfin=7; mpt=8",
+        ];
+        IReadOnlyList<string> named = ["SonarrAuth", "app_*", "homeport_session"];
+
+        Assert.Equal("SonarrAuth=1; app_a=3", GateTransforms.KeptCookies(headers, passCompatCookie: false, null, named));
+        // The Organizr cookie has its own switch, which a list doesn't need to repeat.
+        Assert.Equal("organizr_token_x=b; SonarrAuth=1; app_a=3", GateTransforms.KeptCookies(headers, passCompatCookie: true, null, named));
+        Assert.Equal("", GateTransforms.KeptCookies(headers, passCompatCookie: false, null, []));
+        // Jellyfin's gate hand-off is HomePort's, so even "all cookies" leaves it out.
+        Assert.DoesNotContain("homeport_sso_jellyfin", GateTransforms.KeptCookies(headers, passCompatCookie: false, null), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("SonarrAuth, connect.sid\napp_*", null)]
+    [InlineData("*", "Not a cookie name: *.")]
+    [InlineData("a b=c", "Not a cookie name: b=c.")]
+    [InlineData("Homeport_Session", "Homeport_Session is one of HomePort's own cookies")]
+    [InlineData("organizr_token_abc", "organizr_token_abc is one of HomePort's own cookies")]
+    public void Cookie_allow_lists_take_cookie_names_and_prefixes_but_not_homeports_own(string text, string? problem)
+    {
+        var (names, error) = GateCookiePolicy.Parse(text);
+
+        if (problem is null)
+        {
+            Assert.Null(error);
+            Assert.Equal(["SonarrAuth", "connect.sid", "app_*"], names);
+        }
+        else
+        {
+            Assert.StartsWith(problem, error, StringComparison.Ordinal);
+        }
+
+        Assert.NotNull(GateCookiePolicy.Parse(string.Join(' ', Enumerable.Range(0, GateCookiePolicy.MaxNames + 1).Select(i => $"c{i}"))).Problem);
+    }
+
+    [Fact]
+    public void Validators_carry_a_tag_of_the_framing_settings_and_lose_it_on_the_way_in()
+    {
+        var allow = GateValidators.Tag(GateFraming.AllowHomePort, "https://portal.example.com", [])!;
+        Assert.Null(GateValidators.Tag(GateFraming.AppDecides, "https://portal.example.com", []));
+        Assert.Null(GateValidators.Tag(GateFraming.AllowHomePort, null, []));
+        Assert.NotEqual(allow, GateValidators.Tag(GateFraming.OnlyHomePort, "https://portal.example.com", []));
+        Assert.NotEqual(allow, GateValidators.Tag(GateFraming.AllowHomePort, "https://portal.example.com", ["https://dash.example.com"]));
+        Assert.Equal(allow, GateValidators.Tag(GateFraming.AllowHomePort, "https://portal.example.com", []));
+
+        IHeaderDictionary response = new HeaderDictionary { ["ETag"] = "W/\"a,b\"", ["Last-Modified"] = "Sat, 19 Dec 2026 01:00:00 GMT" };
+        GateValidators.TagResponse(response, allow);
+        Assert.Equal($"W/\"a,b-hpf{allow}\"", response.ETag.ToString());
+        Assert.False(response.ContainsKey("Last-Modified"));
+
+        var unreadable = new HeaderDictionary { ["ETag"] = "abc" };
+        GateValidators.TagResponse(unreadable, allow);
+        Assert.False(unreadable.ContainsKey("ETag"));
+
+        Assert.Equal(["\"a\"", "W/\"b,c\"", "*"], GateValidators.Parse(" \"a\" ,W/\"b,c\", *"));
+        Assert.Null(GateValidators.Parse("\"a\" b"));
+        Assert.Null(GateValidators.Parse("\"a"));
+    }
+
+    [Theory]
+    // With a framing choice: only validators issued under the same settings reach the app, without the tag; dates never do.
+    [InlineData(true, "If-None-Match", "\"x-hpf{tag}\", \"y\", W/\"z-hpf{tag}\"", "\"x\", W/\"z\"")]
+    [InlineData(true, "If-None-Match", "\"y\", \"x-hpf00000000\"", null)]
+    [InlineData(true, "If-None-Match", "*", "*")]
+    [InlineData(true, "If-Modified-Since", "Sat, 19 Dec 2026 01:00:00 GMT", null)]
+    [InlineData(true, "If-Range", "\"x-hpf{tag}\"", "\"x\"")]
+    [InlineData(true, "If-Range", "Sat, 19 Dec 2026 01:00:00 GMT", null)]
+    [InlineData(true, "If-Match", "\"x-hpf00000000\", \"y\"", "\"x\", \"y\"")]
+    // Without one (Let the app decide): a tagged validator is from when the gate rewrote it, so it goes.
+    [InlineData(false, "If-None-Match", "\"x-hpf{tag}\", \"y\"", "\"y\"")]
+    [InlineData(false, "If-Modified-Since", "Sat, 19 Dec 2026 01:00:00 GMT", "Sat, 19 Dec 2026 01:00:00 GMT")]
+    [InlineData(false, "If-Range", "\"x-hpf{tag}\"", null)]
+    [InlineData(false, "If-None-Match", "not a tag", null)]
+    public void Request_validators_reach_the_app_only_when_they_were_issued_under_the_current_settings(bool framed, string name, string sent, string? expected)
+    {
+        var tag = GateValidators.Tag(GateFraming.OnlyHomePort, "https://portal.example.com", [])!;
+        using var request = new HttpRequestMessage();
+        request.Headers.TryAddWithoutValidation(name, sent.Replace("{tag}", tag, StringComparison.Ordinal));
+
+        GateValidators.CleanRequest(request.Headers, framed ? tag : null);
+
+        Assert.Equal(expected, request.Headers.TryGetValues(name, out var values) ? string.Join(", ", values) : null);
+    }
+
+    [Fact]
     public void Only_homeports_own_credentials_are_dropped_and_the_organizr_cookie_only_on_request()
     {
         string[] headers =

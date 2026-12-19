@@ -28,6 +28,16 @@ public enum GateFraming
     OnlyHomePort = 2,
 }
 
+/// <summary>Which of the browser's cookies the gate passes on to a <see cref="GatedApp"/> (stored as the number). HomePort's own sign-in cookies never pass.</summary>
+public enum GateCookieForwarding
+{
+    /// <summary>Every cookie except HomePort's own, including other apps' cookies on a shared parent domain.</summary>
+    All = 0,
+
+    /// <summary>Only the cookies named in <see cref="GatedApp.CookieAllowList"/>.</summary>
+    OnlyNamed = 1,
+}
+
 /// <summary>
 /// A host the built-in gate proxies to a backend app (Gate/Proxy). Edited on Admin > Gate; only used while the
 /// <c>gate.proxyEnabled</c> setting is on.
@@ -72,6 +82,16 @@ public sealed class GatedApp
 
     /// <summary>Passes the Organizr-compatible <c>organizr_token_*</c> cookie to the backend, for Organizr-era apps that read it. Off by default.</summary>
     public bool PassPortalCookies { get; set; }
+
+    /// <summary>Which of the browser's cookies reach the app. <see cref="GateCookieForwarding.All"/> (the default) is how the gate always worked.</summary>
+    public GateCookieForwarding ForwardCookies { get; set; }
+
+    /// <summary>
+    /// For <see cref="GateCookieForwarding.OnlyNamed"/>: the cookie names the app gets, such as <c>SonarrAuth</c> or
+    /// <c>connect.sid</c>; a name ending in <c>*</c> covers every cookie starting with it. Compared exactly (cookie
+    /// names are case-sensitive).
+    /// </summary>
+    public List<string> CookieAllowList { get; set; } = [];
 
     /// <summary>Uses a cookie of the app's own host, set through a redirect handshake, instead of the shared portal session.</summary>
     public bool HostOnlyCookie { get; set; }

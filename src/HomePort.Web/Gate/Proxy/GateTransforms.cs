@@ -82,10 +82,13 @@ internal sealed partial class GateTransforms : ITransformProvider
         headers.Remove(HeaderNames.Cookie);
         var route = GateMiddleware.Route(http);
         var antiforgery = http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name;
-        if (KeptCookies(http.Request.Headers.Cookie, route?.PassPortalCookies == true, antiforgery) is { Length: > 0 } cookies)
+        var onlyNamed = route?.ForwardCookies == Data.GateCookieForwarding.OnlyNamed ? route.CookieAllowList : null;
+        if (KeptCookies(http.Request.Headers.Cookie, route?.PassPortalCookies == true, antiforgery, onlyNamed) is { Length: > 0 } cookies)
         {
             headers.TryAddWithoutValidation(HeaderNames.Cookie, cookies);
         }
+
+        GateValidators.CleanRequest(headers, route?.ValidatorTag);
 
         if (GateMiddleware.Identity(http) is { } identity)
         {
@@ -150,12 +153,20 @@ internal sealed partial class GateTransforms : ITransformProvider
             }
         }
 
+        var appCookies = services.GetRequiredService<GateAppCookies>();
+        foreach (var field in headers.SetCookie)
+        {
+            appCookies.Record(route.Id, SetCookieName(field ?? string.Empty));
+        }
+
         var status = http.Response.StatusCode;
         if (status == StatusCodes.Status101SwitchingProtocols)
         {
             return;
         }
 
+        Sso.Jellyfin.JellyfinHandoff.Apply(http, route, GateMiddleware.SessionId(http));
+        GateValidators.TagResponse(headers, route.ValidatorTag);
         if (route.FixHttpRedirects && http.Request.IsHttps)
         {
             GateFramingRewrite.FixHttpRedirect(headers, route.Host);
@@ -176,7 +187,7 @@ internal sealed partial class GateTransforms : ITransformProvider
             LogUnreadablePolicy(logger, route.Host);
         }
 
-        if (IsFramedDocument(http) && GateFramingRewrite.Allows(headers, portal) is { } allowed)
+        if (IsFramedDocument(http) && GateFramingRewrite.Allows(headers, portal, http.Request.Scheme) is { } allowed)
         {
             services.GetRequiredService<GateFrameHints>().Record(route, refused: !allowed);
         }
@@ -261,24 +272,29 @@ internal sealed partial class GateTransforms : ITransformProvider
         GateHandshake.StateCookie,
         GateHandshake.SecurePrefix + GateHandshake.HostCookie,
         GateHandshake.SecurePrefix + GateHandshake.StateCookie,
+        Sso.Jellyfin.JellyfinHandoff.Cookie,
     };
 
     /// <summary>
     /// The request's cookies without HomePort's own credentials: the session cookie, the Organizr-compatible token
     /// (unless <paramref name="passCompatCookie"/>, for Organizr-era apps that read it), the gate's handshake and host
-    /// cookies, and the antiforgery cookie (<paramref name="antiforgeryCookie"/>). Everything else passes, including the
+    /// cookies, Jellyfin's gate hand-off, and the antiforgery cookie (<paramref name="antiforgeryCookie"/>). With
+    /// <paramref name="onlyNamed"/> (<see cref="Data.GateCookieForwarding.OnlyNamed"/>) only those names pass (and the
+    /// Organizr token when <paramref name="passCompatCookie"/>); otherwise everything else passes, including the
     /// SSO cookies HomePort sets for the apps (<c>connect.sid</c>, <c>jellyfin_credentials</c>, <c>mpt</c>). HomePort's
     /// names, and their <c>C1</c>, <c>C2</c>, ... chunks (<see cref="ChunkBase"/>), are compared ignoring case, as <c>Request.Cookies</c> (which authenticates the caller) reads them, so a
     /// <c>HOMEPORT_SESSION</c> that signs someone in is never handed to the app.
     /// </summary>
-    internal static string KeptCookies(IEnumerable<string?> cookieHeaders, bool passCompatCookie, string? antiforgeryCookie)
+    internal static string KeptCookies(IEnumerable<string?> cookieHeaders, bool passCompatCookie, string? antiforgeryCookie, IReadOnlyList<string>? onlyNamed = null)
     {
         var kept = new List<string>();
         foreach (var header in cookieHeaders)
         {
             foreach (var pair in (header ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                if (CredentialKind(pair.Split('=', 2)[0].Trim(), antiforgeryCookie, includeCompat: !passCompatCookie) is null)
+                var name = pair.Split('=', 2)[0].Trim();
+                if (CredentialKind(name, antiforgeryCookie, includeCompat: !passCompatCookie) is null &&
+                    (onlyNamed is null || GateCookiePolicy.IsNamed(name, onlyNamed) || (passCompatCookie && name.StartsWith(CompatKeys.CookiePrefix, StringComparison.OrdinalIgnoreCase))))
                 {
                     kept.Add(pair);
                 }
@@ -289,7 +305,7 @@ internal sealed partial class GateTransforms : ITransformProvider
     }
 
     /// <summary>Which of HomePort's credentials <paramref name="name"/> is (for logs: session, gate, antiforgery, organizr), or null for any other cookie.</summary>
-    private static string? CredentialKind(string name, string? antiforgeryCookie, bool includeCompat)
+    internal static string? CredentialKind(string name, string? antiforgeryCookie, bool includeCompat)
     {
         var baseName = ChunkBase(name);
         if (baseName.Equals(AuthSetup.CookieName, StringComparison.OrdinalIgnoreCase))
