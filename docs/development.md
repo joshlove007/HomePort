@@ -524,10 +524,12 @@ How it fits together:
   timeouts and network errors are `warn` (amber, earlier data stays visible below, retried after 5 s and then twice as long each time up to 5 minutes, even on a card that loads once); 401, 403, 409 and
   422 need someone to act, so they're `error` (red) and wait for Retry. The page header (`PageHeader` widget) greets
   "Good morning/afternoon/evening, <name>" with today's date from the browser's clock. The grid is columns of at least
-  320px, 16px apart, at most 1600px wide; a card body taller than 36rem scrolls. A card with its own `data-hp-src`
+  320px, 16px apart, at most 1600px wide, filled in the configured order (no dense backfilling, so a narrow card never
+  jumps ahead of a wide one and Tab order matches what you see); a card body taller than 36rem scrolls. A card with its own `data-hp-src`
   regions inside (Plex, Emby, Jellyfin) shows its body from the start instead of the skeleton, so they load on their own.
   The card's status, "Updated" time and panel come from every region that carries data: its own answer (unless it's
-  an empty `{}` framing regions, as Emby's and Jellyfin's) and each region inside. All fine is green; all failed shows
+  an empty `{}` framing regions, as Emby's and Jellyfin's, and Plex's when now playing is off or hidden) and each region
+  inside. "Updated" is the latest success of any of them, so it never goes back when one region then fails. All fine is green; all failed shows
   the panel; some failed is amber "Part of this couldn't refresh", the failed regions saying so in their own line. A
   200 answer whose body can't be read (or times out while it's read) is a failure too, not empty data.
 - **Data.** `homepage.js` fetches `GET /homepage/data/<type>` when the card is shown and then every refresh interval
