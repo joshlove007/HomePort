@@ -175,6 +175,7 @@ public sealed partial class OrganizrImport
                 count.Created++;
                 // Results left by an account deleted before HomePort detached them on delete aren't this person's.
                 await db.SpeedtestResults.Where(r => r.UserId == userId).ExecuteUpdateAsync(s => s.SetProperty(r => r.UserId, (int?)null), cancellationToken);
+                await DetachPluginRowsAsync(userId, cancellationToken);
             }
             else
             {
@@ -315,6 +316,7 @@ public sealed partial class OrganizrImport
         db.AccessChanged();
         // Speed test history stays (admins see it) but no longer belongs to the account's new owner.
         await db.SpeedtestResults.Where(r => r.UserId == id).ExecuteUpdateAsync(s => s.SetProperty(r => r.UserId, (int?)null), cancellationToken);
+        await DetachPluginRowsAsync(id, cancellationToken);
         run.Report.Warn($"HomePort account '{oldName}' (id {id}) is replaced by Organizr's user '{newName}'; its {sessions} session(s), {links} SSO link(s) and {secretCount} stored secret(s) were removed.");
     }
 

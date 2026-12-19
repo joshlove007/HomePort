@@ -68,6 +68,12 @@ public sealed partial class OrganizrImport
                 sections[rule.Section] = section = [];
             }
 
+            // A text setting given as a PHP array (HEALTHCHECKS-all-items) is kept as its JSON.
+            if (raw is OrderedDictionary<string, object?> nested && rule.Kind == ValueKind.Text)
+            {
+                raw = ToJson(nested)!.ToJsonString();
+            }
+
             section[rule.Property] = ToSetting(rule, present ? raw : rule.Default, run.Report);
             if (present)
             {

@@ -329,6 +329,7 @@ public static partial class SettingsMap
 
         new("speedtest", "enabled", "SPEEDTEST-enabled", Flag, false),
         new("speedtest", "menuGroupId", "SPEEDTEST-Auth-include", Number, 1),
+        .. PluginSettings(),
 
         new("compat", "uuid", "uuid", Text, null),
         new("compat", "forwardAuthRedirect", "traefikAuthEnable", Flag, false),
