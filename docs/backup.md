@@ -22,7 +22,8 @@ backup is useless without it. The flip side is that a database restored *somewhe
 - **Moving to a new server**, or recovering from a lost data folder: include the key ring in the export, or be ready
   to enter every integration's API key, the SMTP password, the directory and single sign-on secrets again.
   The Entra certificate travels with the key ring; without it, make a new certificate on the single sign-on page and
-  upload it to the app registration.
+  upload it to the app registration. The archive's keys are only used during the restore, to read its secrets back;
+  they never join this server's key ring (see below).
 
 An export **with** the key ring is as sensitive as the whole data folder: anyone with the file and the passphrase can
 read every stored secret. Use a long, unique passphrase (a few random words), store the file where only you can
@@ -62,9 +63,10 @@ Restoring takes three steps on the page and a restart:
    entries, images and certificates. A wrong passphrase and a damaged or altered file are told apart.
 2. **Rehearse.** HomePort restores the archive's database into a throwaway folder, applies this version's migrations
    there, runs SQLite's integrity and foreign key checks, reads the main tables through its own model, checks that the
-   settings are valid JSON and counts how many stored secrets can be decrypted with the key ring the install will have
-   after the restore. Then it deletes the folder. Problems stop the restore; notes (secrets that will need entering
-   again, no enabled Admin account) are shown.
+   settings are valid JSON and checks that every stored secret (and the Entra certificate) can be read, with this
+   install's key ring or the archive's own, the same way the restore will. Then it deletes the folder. Problems stop
+   the restore; notes (the names of secrets that will need entering again, no enabled Admin account) are shown.
+   An archive whose manifest says it was made more than 5 minutes in the future is refused when it's opened.
 3. **Restore at the next start.** Only after a rehearsal passed. The checked files are moved to `<data>/restore-pending/`
    and a marker is written last. Nothing changes yet; the page says "Restart HomePort to finish the restore" and can
    cancel it.
@@ -76,14 +78,17 @@ At the next start, before anything opens the database:
   `<data>/restore-previous/<time>/` (the newest three are kept);
 - the archive's database and files take their place, with its sessions, password reset links and sign-in codes
   removed, so everyone signs in again and nothing revoked since the export comes back;
-- the archive's keys are **added** to the key ring for decrypting only (none are removed, so the copy from before the
-  restore can still read its secrets); the Entra certificate is replaced. Key files are stored unencrypted, so
-  whoever made the archive knows its keys: copied as they are, a planted key with a far-off expiration would become
-  the default for every new secret. So each key is parsed strictly and written again from its parts (only the
-  standard AES descriptor with an unencrypted master key, its id matching its file name, made and activated no later
-  than the archive), with its expiration moved to the moment of the restore at the latest; a key whose id is already
-  in the ring is left out. Data Protection still decrypts with an expired key but never protects with one, and if the
-  install has no active key of its own after the merge, a new one is made. The rehearsal applies the same rules;
+- the stored secrets and the Entra certificate are **protected again with this server's key ring**. The archive's
+  keys never go into `keys/`: key files are stored unencrypted, so whoever made the archive knows them, and Data
+  Protection chooses the key that protects new data by dates in those files, so a planted key could end up protecting
+  everything saved later. Instead HomePort opens the archive's keys in a separate, throwaway key ring (each key file
+  checked strictly first: no DTD, size cap, only the standard AES descriptor with an unencrypted master key, its id
+  matching its file name), reads every stored secret with this server's ring or, failing that, the archive's, writes
+  it back protected with this server's ring, does the same for the Entra certificate (the current one moves to
+  `restore-previous/`), and deletes the throwaway ring, on failure too. Values neither ring can read stay as they are
+  and are named (never shown) in the log, on the page and in the audit entry, to be entered again. Without a key
+  ring in the archive, only secrets this server protected itself can be read. Everything else HomePort protects
+  (cookies, pending sign-ins, short-lived links) isn't restored;
 - the security alerts checkpoint (`security-alerts.json`) moves aside with them: it belongs to the replaced database
   (its audit cursor can be past the restored log's end, which would skip new entries), so the watcher takes a fresh
   baseline from the restored database;

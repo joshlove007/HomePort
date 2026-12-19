@@ -1,20 +1,21 @@
 using System.Text.RegularExpressions;
 using System.Xml;
 using System.Xml.Linq;
+using HomePort.Web.Hosting;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.AuthenticatedEncryption.ConfigurationModel;
 
 namespace HomePort.Web.Backups;
 
 /// <summary>
-/// Brings Data Protection keys from an archive into a key ring, for decrypting only. Key files are stored unencrypted,
-/// so whoever made the archive knows them: copied as they are, a planted key with a later activation and a far
-/// expiration would become the default key for every new secret. So each key is parsed strictly and written again
-/// from its parts: only the standard AES descriptor with an unencrypted master key, an id matching its file name, made
-/// and activated no later than the archive, and expiring no later than the import, so Data Protection can still
-/// decrypt with it but never picks it to protect anything. A key whose id is already in the ring is left out (the
-/// ring's own key wins).
+/// The key ring that came with an archive, opened on its own, only to read the archive's protected values back
+/// (<see cref="ArchiveSecrets"/>). Its keys never join the live key ring: key files are stored unencrypted, so whoever
+/// made the archive knows them, and Data Protection picks keys to protect new data by their (attacker-written) dates.
+/// Each key file is checked strictly before Data Protection reads it (no DTD, size cap, only the standard AES
+/// descriptor with an unencrypted master key, id matching the file name) and written again from its parts into an
+/// owner-only folder in <c>backup-work/</c>, which is deleted when this is disposed.
 /// </summary>
-internal static partial class KeyRingImport
+internal sealed partial class ArchiveKeyRing : IDisposable
 {
     private static readonly XNamespace DataProtection = "http://schemas.asp.net/2015/03/dataProtection";
     private static readonly string[] Encryptions = ["AES_128_CBC", "AES_192_CBC", "AES_256_CBC", "AES_128_GCM", "AES_192_GCM", "AES_256_GCM"];
@@ -22,48 +23,81 @@ internal static partial class KeyRingImport
     private static readonly string DeserializerName = typeof(AuthenticatedEncryptorDescriptorDeserializer).FullName!;
     private static readonly string[] KeyElements = ["creationDate", "activationDate", "expirationDate", "descriptor"];
 
-    /// <summary>
-    /// Adds the keys in <paramref name="source"/> to the key ring folder <paramref name="target"/> (see the class) and
-    /// returns how many it added. Keys it refuses are named in <paramref name="warnings"/>.
-    /// </summary>
-    public static int Merge(string source, string target, DateTime archiveCreated, DateTime now, List<string> warnings)
+    private readonly ServiceProvider _services;
+
+    private ArchiveKeyRing(string folder, ServiceProvider services)
     {
-        if (!Directory.Exists(source))
-        {
-            return 0;
-        }
-
-        var existing = ExistingIds(target);
-        var added = 0;
-        foreach (var file in Directory.EnumerateFiles(source, "key-*.xml").Order(StringComparer.Ordinal))
-        {
-            var name = Path.GetFileName(file);
-            if (Sanitize(file, archiveCreated, now) is not { } key)
-            {
-                warnings.Add($"The key {name} from the archive was left out: it isn't a plain Data Protection key made before the archive.");
-                continue;
-            }
-
-            if (!existing.Add(key.Id))
-            {
-                continue;
-            }
-
-            var temporary = Path.Combine(target, $".{Guid.NewGuid():N}.tmp");
-            using (var stream = BackupFolders.CreatePrivate(temporary))
-            {
-                key.Xml.Save(stream);
-            }
-
-            File.Move(temporary, Path.Combine(target, $"key-{key.Id:D}.xml"));
-            added++;
-        }
-
-        return added;
+        Folder = folder;
+        _services = services;
+        Provider = services.GetRequiredService<IDataProtectionProvider>();
     }
 
-    /// <summary>The key in <paramref name="path"/> rebuilt for decrypting only, or null when it breaks any rule.</summary>
-    internal static (Guid Id, XElement Xml)? Sanitize(string path, DateTime archiveCreated, DateTime now)
+    /// <summary>The temporary key folder.</summary>
+    public string Folder { get; }
+
+    /// <summary>Only ever used to unprotect.</summary>
+    public IDataProtectionProvider Provider { get; }
+
+    /// <summary>
+    /// Opens the keys in <paramref name="archiveKeys"/> (an archive's <c>keys/</c>), or null when it has none that pass
+    /// the checks. Refused key files are named in <paramref name="warnings"/>.
+    /// </summary>
+    public static ArchiveKeyRing? Open(string archiveKeys, string dataPath, List<string> warnings)
+    {
+        if (!Directory.Exists(archiveKeys))
+        {
+            return null;
+        }
+
+        var folder = PrivateDirectory.Ensure(Path.Combine(BackupFolders.Work(dataPath), $"keyring-{Guid.NewGuid():N}")).FullName;
+        try
+        {
+            var count = 0;
+            foreach (var file in Directory.EnumerateFiles(archiveKeys, "key-*.xml").Order(StringComparer.Ordinal))
+            {
+                if (Sanitize(file) is not { } key)
+                {
+                    warnings.Add($"The key {Path.GetFileName(file)} in the archive isn't a plain Data Protection key, so it wasn't used.");
+                    continue;
+                }
+
+                using (var stream = BackupFolders.CreatePrivate(Path.Combine(folder, $"key-{key.Id:D}.xml")))
+                {
+                    key.Xml.Save(stream);
+                }
+
+                count++;
+            }
+
+            if (count == 0)
+            {
+                BackupFolders.TryDelete(folder);
+                return null;
+            }
+
+            // HomePort's application name, so the archive's payloads open; no logging, no XML encryption. If none of its
+            // keys can be a default, Data Protection may add one, in the throwaway folder; this ring never protects anything.
+            var services = new ServiceCollection();
+            services.AddDataProtection()
+                .SetApplicationName(HostingSetup.DataProtectionApplicationName)
+                .PersistKeysToFileSystem(new DirectoryInfo(folder));
+            return new ArchiveKeyRing(folder, services.BuildServiceProvider());
+        }
+        catch
+        {
+            BackupFolders.TryDelete(folder);
+            throw;
+        }
+    }
+
+    public void Dispose()
+    {
+        _services.Dispose();
+        BackupFolders.TryDelete(Folder);
+    }
+
+    /// <summary>The key in <paramref name="path"/> rebuilt from its parts, or null when it breaks any rule.</summary>
+    internal static (Guid Id, XElement Xml)? Sanitize(string path)
     {
         if (KeyFileName().Match(Path.GetFileName(path)) is not { Success: true } match || new FileInfo(path).Length > 64 * 1024 ||
             Load(path) is not { } root)
@@ -80,13 +114,6 @@ internal static partial class KeyRingImport
             return null;
         }
 
-        // Made or activated after the archive: it can't have protected anything in it.
-        var newest = new DateTimeOffset(DateTime.SpecifyKind(archiveCreated, DateTimeKind.Utc));
-        if (created > newest || activated > newest)
-        {
-            return null;
-        }
-
         var outer = root.Element("descriptor")!;
         if (!OnlyAttributes(outer, "deserializerType") || !IsStandardDeserializer((string?)outer.Attribute("deserializerType")) ||
             outer.Elements().ToList() is not [{ Name.LocalName: "descriptor", Name.NamespaceName: "" } inner] || inner.HasAttributes ||
@@ -95,13 +122,12 @@ internal static partial class KeyRingImport
             return null;
         }
 
-        var importedAt = new DateTimeOffset(DateTime.SpecifyKind(now, DateTimeKind.Utc));
         var xml = new XElement("key",
             new XAttribute("id", id.ToString("D")),
             new XAttribute("version", 1),
             new XElement("creationDate", created),
             new XElement("activationDate", activated),
-            new XElement("expirationDate", expires < importedAt ? expires : importedAt),
+            new XElement("expirationDate", expires),
             new XElement("descriptor",
                 new XAttribute("deserializerType", typeof(AuthenticatedEncryptorDescriptorDeserializer).AssemblyQualifiedName!),
                 new XElement("descriptor",
@@ -110,7 +136,6 @@ internal static partial class KeyRingImport
                     new XElement("masterKey",
                         new XAttribute(XNamespace.Xmlns + "p4", DataProtection),
                         new XAttribute(DataProtection + "requiresEncryption", "true"),
-                        new XComment(" Warning: the key below is in an unencrypted form. "),
                         new XElement("value", Convert.ToBase64String(descriptor.MasterKey))))));
         return (id, xml);
     }
@@ -193,26 +218,6 @@ internal static partial class KeyRingImport
         {
             return null;
         }
-    }
-
-    // Ids already in the ring, from the file names and from the keys themselves.
-    private static HashSet<Guid> ExistingIds(string folder)
-    {
-        var ids = new HashSet<Guid>();
-        foreach (var file in Directory.EnumerateFiles(folder, "*.xml"))
-        {
-            if (KeyFileName().Match(Path.GetFileName(file)) is { Success: true } match)
-            {
-                ids.Add(Guid.Parse(match.Groups[1].ValueSpan));
-            }
-
-            if (Load(file) is { Name.LocalName: "key" } key && Guid.TryParse((string?)key.Attribute("id"), out var id))
-            {
-                ids.Add(id);
-            }
-        }
-
-        return ids;
     }
 
     [GeneratedRegex(@"^key-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.xml\z", RegexOptions.CultureInvariant)]

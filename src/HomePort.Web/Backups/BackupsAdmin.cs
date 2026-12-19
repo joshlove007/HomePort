@@ -204,7 +204,8 @@ internal static class BackupsAdmin
         RestorePreview preview;
         try
         {
-            preview = await Task.Run(() => RestoreChecks.OpenAsync(upload, passphrase, known, cancellationToken), cancellationToken);
+            var now = time.GetUtcNow().UtcDateTime;
+            preview = await Task.Run(() => RestoreChecks.OpenAsync(upload, passphrase, known, now, cancellationToken), cancellationToken);
         }
         catch (BackupArchiveException exception)
         {
@@ -244,7 +245,7 @@ internal static class BackupsAdmin
         RehearsalReport report;
         try
         {
-            report = await Task.Run(() => RestoreChecks.RehearseAsync(upload, dataPath, keys, time, cancellationToken), cancellationToken);
+            report = await Task.Run(() => RestoreChecks.RehearseAsync(upload, dataPath, keys, cancellationToken), cancellationToken);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException)
         {

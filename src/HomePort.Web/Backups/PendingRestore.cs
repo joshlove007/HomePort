@@ -5,7 +5,7 @@ using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
 using HomePort.Web.Hosting;
 using HomePort.Web.SecurityAlerts;
-using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.Sqlite;
 
 namespace HomePort.Web.Backups;
@@ -19,7 +19,7 @@ internal enum RestoreStep
     Copied,
     Swapped,
     FilesMoved,
-    KeysMerged,
+    SecretsReprotected,
     AlertsReset,
 
     /// <summary>In the restored audit log; only the clean-up is left.</summary>
@@ -123,17 +123,18 @@ internal static partial class PendingRestore
     /// <summary>
     /// Applies a staged restore, if there is one: a copy of the current database goes to <c>backups/</c>, the current
     /// database, images and certificates move to <c>restore-previous/&lt;time&gt;/</c>, the staged ones take their
-    /// place, the archive's Data Protection keys join the key ring for decrypting only (<see cref="KeyRingImport"/>),
-    /// and the security alerts checkpoint moves aside too. Each step is recorded in the marker as soon as it's done
+    /// place, the stored secrets and the Entra certificate are re-protected with the live key ring (read with the
+    /// archive's own keys where needed, which never join the live ring: <see cref="ArchiveSecrets"/>), and the security
+    /// alerts checkpoint moves aside too. Each step is recorded in the marker as soon as it's done
     /// (<see cref="RestoreStep"/>), so a start after a crash carries on where the last one stopped; the marker goes once
     /// the restore is in the audit log (<see cref="Complete"/>). A failure before the database was swapped leaves
     /// everything as it was and the marker renamed to <see cref="FailedMarkerName"/>; if the old database can't even be
     /// put back, startup stops rather than run on an empty one.
     /// </summary>
-    /// <param name="keys">The app's key manager, to make sure the install keeps an active key of its own.</param>
+    /// <param name="protection">The app's Data Protection, which re-protects what the archive's keys protected.</param>
     /// <param name="stopAfter">Tests only: return right after recording this step, as a crash would.</param>
     public static async Task<RestoreOutcome?> ApplyAsync(
-        string dataPath, TimeProvider time, ILogger logger, IKeyManager? keys, RestoreStep? stopAfter = null)
+        string dataPath, TimeProvider time, ILogger logger, IDataProtectionProvider? protection, RestoreStep? stopAfter = null)
     {
         var folder = Folder(dataPath);
         var markerPath = Path.Combine(folder, MarkerName);
@@ -228,10 +229,10 @@ internal static partial class PendingRestore
             marker = Record(folder, marker, RestoreStep.FilesMoved, logger);
         }
 
-        if (marker.Step < RestoreStep.KeysMerged)
+        if (marker.Step < RestoreStep.SecretsReprotected && protection is not null)
         {
-            MergeKeyRing(dataPath, files, previous, marker.ArchiveCreated, time.GetUtcNow().UtcDateTime, keys, warnings);
-            marker = Record(folder, marker, RestoreStep.KeysMerged, logger);
+            Reprotect(dataPath, files, previous, protection, warnings);
+            marker = Record(folder, marker, RestoreStep.SecretsReprotected, logger);
         }
 
         if (marker.Step < RestoreStep.AlertsReset)
@@ -414,40 +415,30 @@ internal static partial class PendingRestore
         }
     }
 
-    // The archive's keys join the ring for decrypting only (KeyRingImport); the Entra certificate, protected with them,
-    // replaces the current one. Then the install must still have an active key of its own to protect new secrets with.
-    private static void MergeKeyRing(
-        string dataPath, string files, string previous, DateTime archiveCreated, DateTime now, IKeyManager? keys, List<string> warnings)
+    // The restored database is in place but not open yet: re-protect its secrets and the Entra certificate with the live
+    // key ring, reading them with the archive's keys (in a throwaway ring) where the live ring can't. The archive's keys
+    // never go into keys/.
+    private static void Reprotect(string dataPath, string files, string previous, IDataProtectionProvider live, List<string> warnings)
     {
-        var restored = Path.Combine(files, "keys");
-        var ring = PrivateDirectory.Ensure(Path.Combine(dataPath, "keys")).FullName;
+        var archiveKeys = Path.Combine(files, "keys");
         try
         {
-            if (Directory.Exists(restored))
+            using var ring = ArchiveKeyRing.Open(archiveKeys, dataPath, warnings);
+            var secrets = ArchiveSecrets.Secrets(Path.Combine(dataPath, DatabaseSetup.DatabaseFileName), ring?.Provider, live, rewrite: true);
+            if (secrets.Unreadable.Count > 0)
             {
-                KeyRingImport.Merge(restored, ring, archiveCreated, now, warnings);
-                var certificate = Path.Combine(restored, EntraCertificate.FileName);
-                if (File.Exists(certificate))
-                {
-                    var target = Path.Combine(ring, EntraCertificate.FileName);
-                    if (File.Exists(target))
-                    {
-                        File.Move(target, Path.Combine(PrivateDirectory.Ensure(Path.Combine(previous, "keys")).FullName, EntraCertificate.FileName), overwrite: true);
-                    }
-
-                    File.Move(certificate, target);
-                }
+                warnings.Add($"These stored secrets couldn't be read and have to be entered again: {ArchiveSecrets.Names(secrets.Unreadable)}.");
             }
 
-            var at = new DateTimeOffset(DateTime.SpecifyKind(now, DateTimeKind.Utc));
-            if (keys is not null && !keys.GetAllKeys().Any(key => !key.IsRevoked && key.ActivationDate <= at && key.ExpirationDate > at))
+            var liveCertificate = Path.Combine(PrivateDirectory.Ensure(Path.Combine(dataPath, "keys")).FullName, EntraCertificate.FileName);
+            if (ArchiveSecrets.Certificate(Path.Combine(archiveKeys, EntraCertificate.FileName), liveCertificate, previous, ring?.Provider, live, install: true) == false)
             {
-                keys.CreateNewKey(at, at.AddDays(90));
+                warnings.Add("The Entra sign-in certificate in the archive couldn't be read; make a new one on the single sign-on page.");
             }
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException)
         {
-            warnings.Add("Not every key from the archive could be added to the key ring; some secrets may have to be entered again.");
+            warnings.Add($"The stored secrets couldn't all be re-protected ({exception.GetType().Name}); some may have to be entered again.");
         }
     }
 

@@ -22,7 +22,10 @@ public sealed partial class SecretStore(HomePortDb db, IDataProtectionProvider p
     /// </summary>
     public const string Masked = "***Secure***";
 
-    private readonly IDataProtector _protector = protection.CreateProtector("HomePort.Secrets");
+    /// <summary>The Data Protection purpose of stored secrets (a restore re-protects them with it).</summary>
+    public const string Purpose = "HomePort.Secrets";
+
+    private readonly IDataProtector _protector = protection.CreateProtector(Purpose);
 
     public async Task SetAsync(string name, string plaintext, CancellationToken cancellationToken = default)
     {

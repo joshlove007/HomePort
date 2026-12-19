@@ -20,45 +20,25 @@ public sealed class RestoreApplyTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Keys_from_an_archive_decrypt_its_secrets_but_never_protect_new_ones()
+    public async Task Archive_keys_never_join_the_live_ring_and_their_secrets_are_protected_again_with_the_install_keys()
     {
         using var data = new TempDirectory();
         using var foreign = new TempDirectory();
-        Guid planted, later;
+        Guid planted;
+        HashSet<string> ownKeys;
         using (var before = Factory(data))
         {
             var admin = await AdminAsync(before, "keys-admin");
 
-            // Another server's key ring, made by Data Protection itself after this install's own key: a key its author
-            // planted to expire in ten years (it would win as the newest active key), and one activated after the archive.
-            string protectedValue;
-            var services = new ServiceCollection();
-            services.AddDataProtection().SetApplicationName("HomePort").PersistKeysToFileSystem(new DirectoryInfo(foreign.Path));
-            await using (var provider = services.BuildServiceProvider())
-            {
-                var manager = provider.GetRequiredService<IKeyManager>();
-                var now = DateTimeOffset.UtcNow;
-                planted = manager.CreateNewKey(now, now.AddYears(10)).KeyId;
-                later = manager.CreateNewKey(now.AddDays(1), now.AddYears(10)).KeyId;
-                protectedValue = provider.GetRequiredService<IDataProtectionProvider>().CreateProtector("HomePort.Secrets").Protect("synthetic-foreign-value");
-            }
+            // Another server's key ring, made by Data Protection itself: a key its author planted to expire in ten years,
+            // activated after this install's own key and dated freely, which would win any default-key choice.
+            var (keys, protectedValue) = await ForeignRingAsync(foreign.Path, "synthetic-foreign-value", now => (now.AddDays(-3), now.AddYears(10)));
+            planted = keys[0];
+            await AddSecretAsync(before, "foreign.token", protectedValue);
+            ownKeys = KeyFilesIn(Path.Combine(data.Path, "keys"));
 
-            Assert.Equal(planted, KeyIdOf(protectedValue));
-            await before.UpdateAsync(async db =>
-            {
-                db.Secrets.Add(new HomePort.Data.Secret { Name = "foreign.token", ProtectedValue = protectedValue, Updated = DateTime.UtcNow });
-                await db.SaveChangesAsync(Ct);
-            });
-
-            var copy = Path.Combine(foreign.Path, "archive.db");
-            DatabaseSetup.BackUp(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName), copy);
-            using var archive = new MemoryStream();
-            await BackupArchive.WriteAsync(archive, Passphrase, copy,
-                [(KeyEntry(planted), Path.Combine(foreign.Path, KeyFile(planted))), (KeyEntry(later), Path.Combine(foreign.Path, KeyFile(later)))],
-                new BackupManifest { Created = DateTime.UtcNow, HomePortVersion = "test" }, Ct, BackupCrypto.MinIterations);
-
-            var report = await StageAsync(before, admin, archive.ToArray());
-            Assert.Contains(report.Notes, note => note.Contains(KeyFile(later), StringComparison.Ordinal));
+            var archive = await ArchiveAsync(data, foreign.Path, keys, DateTime.UtcNow);
+            var report = await StageAsync(before, admin, archive);
             Assert.Equal(report.SecretsTotal, report.SecretsReadable);
         }
 
@@ -66,21 +46,72 @@ public sealed class RestoreApplyTests
         using var after = Factory(data);
         _ = after.Services;
 
+        // The live key folder holds only the install's own keys, and the archive's temporary ring is gone.
+        Assert.Equal(ownKeys, KeyFilesIn(Path.Combine(data.Path, "keys")));
+        Assert.DoesNotContain(after.Services.GetRequiredService<IKeyManager>().GetAllKeys(), k => k.KeyId == planted);
+        Assert.Empty(Directory.EnumerateDirectories(Path.Combine(data.Path, BackupFolders.WorkFolderName), "keyring-*"));
+
+        // The archive's secret reads through the live ring, protected again with an install key; so is anything new.
         await using (var scope = after.Services.CreateAsyncScope())
         {
             Assert.Equal("synthetic-foreign-value", await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync("foreign.token", Ct));
         }
 
-        Assert.False(File.Exists(Path.Combine(data.Path, "keys", KeyFile(later))));
-        var imported = XElement.Load(Path.Combine(data.Path, "keys", KeyFile(planted)));
-        Assert.True((DateTimeOffset)imported.Element("expirationDate")! <= DateTimeOffset.UtcNow);
-        var keys = after.Services.GetRequiredService<IKeyManager>().GetAllKeys();
-        Assert.True(Assert.Single(keys, k => k.KeyId == planted).ExpirationDate <= DateTimeOffset.UtcNow);
-        Assert.Contains(keys, k => k.KeyId != planted && k.ExpirationDate > DateTimeOffset.UtcNow);
+        var stored = await after.QueryAsync(db => db.Secrets.Where(x => x.Name == "foreign.token").Select(x => x.ProtectedValue).SingleAsync(Ct));
+        Assert.Contains(KeyFile(KeyIdOf(stored)), ownKeys);
+        var fresh = after.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector(SecretStore.Purpose).Protect("new value");
+        Assert.Contains(KeyFile(KeyIdOf(fresh)), ownKeys);
+    }
 
-        // New secrets are protected with the install's own key, never the planted one.
-        var fresh = after.Services.GetRequiredService<IDataProtectionProvider>().CreateProtector("HomePort.Secrets").Protect("new value");
-        Assert.NotEqual(planted, KeyIdOf(fresh));
+    [Fact]
+    public async Task Secrets_the_archive_keys_cannot_read_are_named_and_left_for_re_entry()
+    {
+        using var data = new TempDirectory();
+        using var foreign = new TempDirectory();
+        using (var before = Factory(data))
+        {
+            var admin = await AdminAsync(before, "missing-keys-admin");
+
+            // The secret is protected with the first key, but the archive only carries the second.
+            var (keys, protectedValue) = await ForeignRingAsync(foreign.Path, "synthetic-lost-value", now => (now.AddDays(-3), now.AddYears(1)), extraKey: true);
+            await AddSecretAsync(before, "lost.token", protectedValue);
+
+            var archive = await ArchiveAsync(data, foreign.Path, [keys[1]], DateTime.UtcNow);
+            var report = await StageAsync(before, admin, archive);
+            Assert.Contains(report.Notes, note => note.Contains("lost.token", StringComparison.Ordinal));
+            Assert.Equal(report.SecretsTotal - 1, report.SecretsReadable);
+        }
+
+        SqliteConnection.ClearAllPools();
+        using var after = Factory(data);
+        _ = after.Services;
+
+        var outcome = after.Services.GetRequiredService<RestoreOutcomes>().Last!;
+        Assert.True(outcome.Applied);
+        Assert.Contains(outcome.Warnings, warning => warning.Contains("lost.token", StringComparison.Ordinal));
+        Assert.DoesNotContain(outcome.Warnings, warning => warning.Contains("synthetic-lost-value", StringComparison.Ordinal));
+        Assert.Contains("lost.token", Assert.Single(await after.AuditAsync("database.restore")).Detail, StringComparison.Ordinal);
+        await using var scope = after.Services.CreateAsyncScope();
+        Assert.Null(await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync("lost.token", Ct));
+        Assert.True(await scope.ServiceProvider.GetRequiredService<SecretStore>().ExistsAsync("lost.token", Ct));
+    }
+
+    [Fact]
+    public async Task An_archive_dated_in_the_future_is_refused()
+    {
+        using var data = new TempDirectory();
+        using var before = Factory(data);
+        var admin = await AdminAsync(before, "future-admin");
+        var archive = await ArchiveAsync(data, data.Path, [], DateTime.UtcNow.AddHours(1));
+        await using var scope = before.Services.CreateAsyncScope();
+        using var upload = new RestoreUpload(data.Path);
+        await upload.SaveAsync(new MemoryStream(archive), Ct);
+
+        var (preview, error) = await BackupsAdmin.OpenAsync(scope.ServiceProvider, admin, upload, Passphrase, Ct);
+
+        Assert.Null(preview);
+        Assert.Contains("future", error!.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(upload.ExtractedPath));
     }
 
     [Theory]
@@ -88,7 +119,6 @@ public sealed class RestoreApplyTests
     [InlineData("element")]
     [InlineData("deserializer")]
     [InlineData("encrypted")]
-    [InlineData("activation")]
     [InlineData("algorithm")]
     public void Key_files_that_are_not_plain_standard_keys_are_refused(string breakage)
     {
@@ -103,11 +133,9 @@ public sealed class RestoreApplyTests
         }
 
         var path = Path.Combine(folder.Path, KeyFile(id));
-        var archived = DateTimeOffset.UtcNow;
-        var sound = KeyRingImport.Sanitize(path, archived.UtcDateTime, archived.UtcDateTime);
+        var sound = ArchiveKeyRing.Sanitize(path);
         Assert.NotNull(sound);
         Assert.Equal(id, sound.Value.Id);
-        Assert.Equal(archived, (DateTimeOffset)sound.Value.Xml.Element("expirationDate")!);
 
         var key = XElement.Load(path);
         var masterKey = key.Descendants("masterKey").Single();
@@ -125,16 +153,13 @@ public sealed class RestoreApplyTests
             case "encrypted":
                 masterKey.ReplaceNodes(new XElement("encryptedSecret", new XAttribute("decryptorType", "Evil.Decryptor, Evil")));
                 break;
-            case "activation":
-                key.Element("activationDate")!.Value = System.Xml.XmlConvert.ToString(archived.AddHours(1));
-                break;
             default:
                 key.Descendants("encryption").Single().SetAttributeValue("algorithm", "DES");
                 break;
         }
 
         key.Save(path);
-        Assert.Null(KeyRingImport.Sanitize(path, archived.UtcDateTime, archived.UtcDateTime));
+        Assert.Null(ArchiveKeyRing.Sanitize(path));
     }
 
     [Fact]
@@ -160,7 +185,7 @@ public sealed class RestoreApplyTests
         SqliteConnection.ClearAllPools();
 
         // The first start swaps the database and stops there, as a crash would.
-        Assert.Null(await PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, keys: null, stopAfter: RestoreStep.Swapped));
+        Assert.Null(await PendingRestore.ApplyAsync(data.Path, TimeProvider.System, NullLogger.Instance, protection: null, stopAfter: RestoreStep.Swapped));
         Assert.Equal(RestoreStep.Swapped, PendingRestore.Read(data.Path)!.Step);
         Assert.True(File.Exists(Path.Combine(tabs, "upload-later.png")));
         Assert.True(File.Exists(Path.Combine(data.Path, SecurityAlertState.FileName)));
@@ -182,6 +207,43 @@ public sealed class RestoreApplyTests
         var safety = Assert.Single(await after.QueryAsync(db => Task.FromResult(BackupCatalog.List(db))), b => b.Note.Kind == BackupNote.BeforeRestore);
         Assert.Equal(outcome!.SafetyBackup, safety.Name);
     }
+
+    private static async Task<(Guid[] Keys, string ProtectedValue)> ForeignRingAsync(
+        string folder, string value, Func<DateTimeOffset, (DateTimeOffset Activation, DateTimeOffset Expiration)> dates, bool extraKey = false)
+    {
+        var services = new ServiceCollection();
+        services.AddDataProtection().SetApplicationName("HomePort").PersistKeysToFileSystem(new DirectoryInfo(folder));
+        await using var provider = services.BuildServiceProvider();
+        var manager = provider.GetRequiredService<IKeyManager>();
+        var (activation, expiration) = dates(DateTimeOffset.UtcNow);
+        var first = manager.CreateNewKey(activation, expiration).KeyId;
+        var protectedValue = provider.GetRequiredService<IDataProtectionProvider>().CreateProtector(SecretStore.Purpose).Protect(value);
+        Assert.Equal(first, KeyIdOf(protectedValue));
+        Guid[] keys = extraKey ? [first, manager.CreateNewKey(activation, expiration).KeyId] : [first];
+        return (keys, protectedValue);
+    }
+
+    private static Task AddSecretAsync(HomePortFactory on, string name, string protectedValue) =>
+        on.UpdateAsync(async db =>
+        {
+            db.Secrets.Add(new HomePort.Data.Secret { Name = name, ProtectedValue = protectedValue, Updated = DateTime.UtcNow });
+            await db.SaveChangesAsync(Ct);
+        });
+
+    // An archive of the live database with the given keys from the foreign ring's folder.
+    private static async Task<byte[]> ArchiveAsync(TempDirectory data, string keyFolder, Guid[] keys, DateTime created)
+    {
+        var copy = Path.Combine(data.Path, $"archive-{Guid.NewGuid():N}.db");
+        DatabaseSetup.BackUp(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName), copy);
+        using var archive = new MemoryStream();
+        await BackupArchive.WriteAsync(archive, Passphrase, copy, [.. keys.Select(id => (KeyEntry(id), Path.Combine(keyFolder, KeyFile(id))))],
+            new BackupManifest { Created = created, HomePortVersion = "test" }, Ct, BackupCrypto.MinIterations);
+        File.Delete(copy);
+        return archive.ToArray();
+    }
+
+    private static HashSet<string> KeyFilesIn(string folder) =>
+        [.. Directory.EnumerateFiles(folder, "key-*.xml").Select(Path.GetFileName).OfType<string>()];
 
     private static HomePortFactory Factory(TempDirectory data) => new()
     {

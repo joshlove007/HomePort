@@ -20,7 +20,10 @@ internal sealed class EntraCertificate(HomePortOptions options, IDataProtectionP
 
     private static readonly TimeSpan ValidFor = TimeSpan.FromDays(730);
 
-    private readonly IDataProtector _protector = protection.CreateProtector("HomePort.Oidc.EntraCertificate");
+    /// <summary>The Data Protection purpose of the certificate file (a restore re-protects it with it).</summary>
+    public const string Purpose = "HomePort.Oidc.EntraCertificate";
+
+    private readonly IDataProtector _protector = protection.CreateProtector(Purpose);
     private readonly Lock _lock = new();
     private X509Certificate2? _current;
 
