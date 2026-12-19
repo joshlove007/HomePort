@@ -72,3 +72,4 @@
 @media (prefers-reduced-motion: no-preference) {
     .hp-cal-view, .hp-cal-day { transition: background-color var(--hp-motion-fast, 120ms) var(--hp-ease, ease); }
 }
+.hp-cal-more-button { justify-self: start; }

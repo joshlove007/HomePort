@@ -11,6 +11,10 @@
   const phone = '(max-width: 599px)';
   const day = 86400000;
   const maxMarks = 3;
+  // Rendered-row budgets, so thousands of events (some lasting weeks) never become hundreds of thousands of rows: the
+  // agenda shows this many rows, then "Show more"; a single day in the month or week view this many, then "and N more".
+  const agendaPageRows = 150;
+  const dayRows = 40;
   const hex = /^#[0-9a-f]{6}$/i;
   const states = new WeakMap();
 
@@ -133,6 +137,18 @@
     return item;
   };
 
+  // A day's list, at most dayRows rows and a line saying how many more there are.
+  const dayList = (state, events, dayKey) => {
+    const list = eventList(state, events.slice(0, dayRows), dayKey);
+    if (events.length <= dayRows) {
+      return list;
+    }
+
+    const wrapper = element('div');
+    wrapper.append(list, element('p', 'hp-muted hp-cal-none', `and ${events.length - dayRows} more`));
+    return wrapper;
+  };
+
   const eventList = (state, events, dayKey) => {
     const list = element('ul', 'hp-cal-list');
     events.forEach(event => list.append(eventItem(state, event, dayKey)));
@@ -232,7 +248,7 @@
     const panel = element('section', 'hp-cal-dayview');
     panel.setAttribute('aria-live', 'polite');
     panel.append(element('h4', 'hp-cal-dayhead', dayLabel(state.selected, state.today)));
-    panel.append(selectedEvents.length > 0 ? eventList(state, selectedEvents, selectedKey) : element('p', 'hp-muted hp-cal-none', 'Nothing on this day.'));
+    panel.append(selectedEvents.length > 0 ? dayList(state, selectedEvents, selectedKey) : element('p', 'hp-muted hp-cal-none', 'Nothing on this day.'));
     return {
       label: words(anchor, { month: 'long', year: 'numeric' }),
       nodes: [table, panel],
@@ -256,7 +272,7 @@
       }
 
       const head = element('h4', 'hp-cal-dayhead', words(date, { weekday: 'short', day: 'numeric', month: 'short' }));
-      item.append(head, events.length > 0 ? eventList(state, events, key) : element('p', 'hp-muted hp-cal-none', 'Nothing planned'));
+      item.append(head, events.length > 0 ? dayList(state, events, key) : element('p', 'hp-muted hp-cal-none', 'Nothing planned'));
       list.append(item);
     }
 
@@ -270,24 +286,36 @@
   };
 
   // --- Agenda: today onwards, day by day -----------------------------------------------------------------------------
+  // Today onwards; an event lasting several days is listed once, on its first day from today. At most state.agendaRows
+  // rows (agendaPageRows more for each "Show more").
   const agenda = (card, state) => {
     const wrapper = element('div', 'hp-cal-agenda');
+    const todayKey = iso(state.today);
     let shown = 0;
-    for (let date = state.today; date <= state.last; date = add(date, 1)) {
+    let more = false;
+    for (let date = state.today; date <= state.last && !more; date = add(date, 1)) {
       const key = iso(date);
-      const events = state.byDay.get(key) || [];
+      const events = (state.byDay.get(key) || []).filter(event => (event.date < todayKey ? todayKey : event.date) === key);
       if (events.length === 0) {
         continue;
       }
 
+      const room = state.agendaRows - shown;
+      const listed = events.slice(0, room);
       const section = element('section', 'hp-cal-agenda-day');
-      section.append(element('h4', 'hp-cal-dayhead', dayLabel(date, state.today)), eventList(state, events, key));
+      section.append(element('h4', 'hp-cal-dayhead', dayLabel(date, state.today)), eventList(state, listed, key));
       wrapper.append(section);
-      shown += events.length;
+      shown += listed.length;
+      more = listed.length < events.length || (shown >= state.agendaRows && date < state.last);
     }
 
     if (shown === 0) {
       wrapper.append(element('p', 'hp-muted hp-cal-none', text(state.data.emptyText) || 'Nothing coming up.'));
+    } else if (more) {
+      const button = element('button', 'hp-cal-today hp-cal-more-button', 'Show more');
+      button.type = 'button';
+      button.dataset.calMore = '';
+      wrapper.append(button);
     }
 
     return { label: 'Coming up', nodes: [wrapper], canBack: false, canForward: false, still: true };
@@ -371,7 +399,7 @@
       selected = today;
     }
 
-    const state = { data, today, first, last, sources, view, selected, firstDay: Number(data.firstDay) % 7 || 0, byDay: index(data) };
+    const state = { data, today, first, last, sources, view, selected, firstDay: Number(data.firstDay) % 7 || 0, byDay: index(data), agendaRows: previous?.agendaRows || agendaPageRows };
     states.set(card, state);
     const hadFocus = card.querySelector('[data-cal-body]')?.contains(document.activeElement);
     legend(card, state);
@@ -411,6 +439,12 @@
       const direction = step.dataset.calStep === '-1' ? -1 : 1;
       const date = state.view === 'month' ? shiftMonths(state.selected, direction) : add(state.selected, 7 * direction);
       select(card, date, false);
+      return;
+    }
+
+    if (target.closest('[data-cal-more]')) {
+      state.agendaRows += agendaPageRows;
+      render(card, false);
       return;
     }
 
