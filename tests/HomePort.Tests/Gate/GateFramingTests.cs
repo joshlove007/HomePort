@@ -323,7 +323,7 @@ public sealed class GateFramingFixture : IAsyncLifetime
         // Paths mode with nothing under /x protected: no sign-in needed for these tests.
         GatedApp App(string host, Action<GatedApp>? configure = null)
         {
-            var app = new GatedApp { Host = host, BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.Paths, PathPrefixes = ["/admin"] };
+            var app = new GatedApp { Host = host, BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.Paths, PathPrefixes = ["/admin"], MinGroupId = GroupLevels.User };
             configure?.Invoke(app);
             return app;
         }

@@ -329,8 +329,8 @@ For the built-in gate:
 1. **Turn the gate on.** On *Admin > Gate* (`/admin/gate`) switch on *Proxy the hosts below*, fill in *LAN networks*,
    and save with the bar at the bottom of the page. The gate is off by default, and saving an app doesn't turn it on:
    while it's off nothing is proxied, so a host you point at HomePort gets HomePort's own pages instead of the app.
-2. **Add the app** for one host, mapping the nginx rule. New apps start at group 4 (User), so always set *Highest group
-   allowed* to the old threshold, or an Admin-only host or path opens to every User:
+2. **Add the app** for one host, mapping the nginx rule. New apps start at group 0 (Admins only), so set *Highest
+   group allowed* to the old threshold, or only Admins get in (the form says who the chosen group lets in):
 
    | nginx gate | Built-in gate |
    | --- | --- |

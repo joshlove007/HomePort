@@ -94,8 +94,8 @@ public sealed class GatedApp
 
     public GateMode Mode { get; set; } = GateMode.Gate;
 
-    /// <summary>The highest group allowed (0 Admin ... 998 anyone signed in).</summary>
-    public int MinGroupId { get; set; } = GroupLevels.User;
+    /// <summary>The highest group allowed (0 Admin ... 998 anyone signed in). Admins only unless someone chooses otherwise.</summary>
+    public int MinGroupId { get; set; } = GroupLevels.Admin;
 
     /// <summary>Users allowed even when their group is above <see cref="MinGroupId"/>.</summary>
     public List<int> AllowedUserIds { get; set; } = [];

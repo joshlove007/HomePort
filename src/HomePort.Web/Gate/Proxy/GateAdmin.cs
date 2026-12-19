@@ -15,7 +15,9 @@ internal sealed class GateAppForm
     public bool AllowLocalBackend { get; set; }
     public bool AcceptAnyCertificate { get; set; }
     public GateMode Mode { get; set; } = GateMode.Gate;
-    public int MinGroupId { get; set; } = GroupLevels.User;
+
+    /// <summary>A new app starts as Admins only, the safest group: the form makes whoever adds it choose who else gets in.</summary>
+    public int MinGroupId { get; set; } = GroupLevels.Admin;
 
     /// <summary>User ids (the page shows their names), never names parsed from text.</summary>
     public IReadOnlyCollection<int> AllowedUserIds { get; set; } = [];
@@ -60,6 +62,27 @@ internal sealed class GateAppForm
 internal static class GateAdmin
 {
     public const int MaxFrameAncestors = 20;
+
+    /// <summary>
+    /// Who <paramref name="minGroupId"/> lets in, in words, for the form: the group and every group with a lower number
+    /// (<paramref name="groups"/> gives their names), or anyone signed in.
+    /// </summary>
+    public static string WhoGetsIn(int minGroupId, IReadOnlyList<(int Id, string Name)> groups)
+    {
+        if (minGroupId == GroupLevels.AnySignedIn)
+        {
+            return "Anyone signed in can open it, whatever their group.";
+        }
+
+        if (minGroupId == GroupLevels.Admin)
+        {
+            return "Only Admins can open it, plus the users and groups allowed below. Choose a higher group to let more people in.";
+        }
+
+        var names = groups.Where(g => g.Id <= minGroupId).OrderBy(g => g.Id).Select(g => g.Name).ToList();
+        var who = names.Count > 0 ? string.Join(", ", names) : $"Groups 0 to {minGroupId}";
+        return $"{who} can open it (group {minGroupId} and every group with a lower number), plus the users and groups allowed below.";
+    }
 
     public static async Task<AdminError?> SaveSettingsAsync(HomePortDb db, CurrentUser caller, TimeProvider time, HomePortOptions options, bool proxyEnabled, string? lanText)
     {
