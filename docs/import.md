@@ -40,6 +40,8 @@ first (safe even while Organizr is running) and the folder is deleted afterwards
 
 To check that the imported admins can sign in, and fix it if not (set a password, link the directory or single
 sign-on, reset two-factor sign-in), use the [admin command](admin-cli.md#cutover-signing-in-as-an-imported-admin).
+For the whole switch from a running Organizr (backups, checks, the reverse proxy and gate, rollback), see
+[cutover.md](cutover.md).
 
 ## Dry run and report
 
