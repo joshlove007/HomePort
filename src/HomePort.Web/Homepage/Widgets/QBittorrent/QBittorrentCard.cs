@@ -30,6 +30,7 @@ internal static class QBittorrentCard
             {
                 title,
                 ok = false,
+                failure = HomepageCardFailure.Credentials,
                 problem = "qBittorrent didn't accept the username and password.",
                 torrents = Array.Empty<object>(),
             };

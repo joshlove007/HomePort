@@ -6,6 +6,7 @@ using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.HealthChecks;
 using HomePort.Web.Auth;
+using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.HealthChecks;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -179,6 +180,7 @@ public sealed class HealthChecksWidgetTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal("Healthchecks didn't accept the API key.", JsonElement.Parse(body).GetProperty("problem").GetString());
+        Assert.Equal(HomepageCardFailure.Credentials, JsonElement.Parse(body).GetProperty("failure").GetString());
     }
 
     [Theory]

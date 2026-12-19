@@ -6,6 +6,7 @@ using HomePort.Integrations.Deluge;
 using HomePort.Integrations.Downloaders;
 using HomePort.Integrations.Nzbget;
 using HomePort.Integrations.Transmission;
+using HomePort.Web.Homepage;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Downloaders;
@@ -116,6 +117,7 @@ public sealed class DownloaderClientTests : IDisposable
         var card = JsonElement.Parse((await DownloaderTestApp.DataAsync(user, "transmission")).Body);
 
         Assert.False(card.GetProperty("ok").GetBoolean());
+        Assert.Equal(HomepageCardFailure.Credentials, card.GetProperty("failure").GetString());
         Assert.Single(_app.Transmission.Requests);
     }
 
@@ -170,6 +172,7 @@ public sealed class DownloaderClientTests : IDisposable
         (await CompatCalls.GetAsync(user, "/api/v2/homepage/deluge/queue")).AssertError(HttpStatusCode.Conflict, "Deluge is not connected to a daemon");
         Assert.Contains("isn't connected to a Deluge daemon",
             JsonElement.Parse((await DownloaderTestApp.DataAsync(user, "deluge")).Body).GetProperty("problem").GetString(), StringComparison.Ordinal);
+            Assert.Equal(HomepageCardFailure.Unavailable, JsonElement.Parse((await DownloaderTestApp.DataAsync(user, "deluge")).Body).GetProperty("failure").GetString());
 
         await using (var scope = _app.Factory.Services.CreateAsyncScope())
         {

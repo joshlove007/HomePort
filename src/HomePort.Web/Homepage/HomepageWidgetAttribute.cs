@@ -40,4 +40,16 @@ internal sealed class HomepageWidgetAttribute(string type, string title) : Attri
 
     /// <summary>An extra script under wwwroot for richer rendering, for example <c>js/widgets/plex.js</c>. Most widgets don't need one.</summary>
     public string? Script { get; set; }
+
+    /// <summary>
+    /// The app logo in the card's header, as an icon reference (<c>dashboard-icons::sonarr</c>, <c>materialize::bookmark</c>).
+    /// When not set, the dashboard-icons logo named after the type (without a <c>queue</c> suffix) is used.
+    /// </summary>
+    public string? Icon { get; set; }
+
+    /// <summary>
+    /// Rendered at the top of the homepage as its page header, without the card chrome and without loading data
+    /// (the Welcome greeting). Its item still decides whether, and for whom, it's shown.
+    /// </summary>
+    public bool PageHeader { get; set; }
 }
