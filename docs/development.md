@@ -367,7 +367,10 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   the default, set on *Admin > Portal > Menu*; signed-in people can pick their own on `/account/preferences`, stored in their own
   section `portal.user.<id>` (`UserPortalSettings`). `PortalNavigation.Resolve` decides; guests get the default.
   The launcher on wide screens is a 472px popover, four tiles to a row, `max-height: min(70vh, 640px)`; its tiles
-  scroll in `.hp-launcher-body`, which shades an edge with more tiles beyond it (CSS only, `--hp-scroll-shadow`). Names
+  scroll in `.hp-launcher-body`, which shades an edge with more tiles beyond it (CSS only, `--hp-scroll-shadow`). On
+  opening, `header.js` sizes the body to whole rows (it ends 8px under the last row that fits, never through a tile)
+  and, while more tiles wait below, sets `data-hp-more` on the panel for a 16px fade into the surface at the bottom
+  edge (clear of the scrollbar gutter). Names
   wrap to two lines. With more than 12 tabs (`AppLauncher.FilterFrom`) a "Filter apps" field sits at the top: it takes
   focus on opening on wide screens (on phones the current tile does, so no keyboard pops up), matches tab and category
   names, Enter opens the first match, Down moves to the tiles, Up from the top row and typing on a tile go back to it.

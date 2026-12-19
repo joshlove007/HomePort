@@ -111,6 +111,40 @@
     }
   };
 
+  // The tiles scroll in whole rows: the panel's height stops 8px under the last row that fits, never through a tile,
+  // and a 16px fade at the bottom edge (data-hp-more) shows while there are more tiles below. Measured from layout
+  // offsets, which the opening animation's scale doesn't change.
+  const launcherBody = () => launcher()?.querySelector('.hp-launcher-body') ?? null;
+  const updateMore = () => {
+    const body = launcherBody();
+    launcher()?.toggleAttribute('data-hp-more', Boolean(body) && body.scrollTop + body.clientHeight < body.scrollHeight - 1);
+  };
+  const fitRows = () => {
+    const panel = launcher();
+    const body = launcherBody();
+    if (!panel || !body || panel.hidden) {
+      return;
+    }
+    body.style.maxHeight = '';
+    const style = getComputedStyle(panel);
+    const offset = element => {
+      let y = 0;
+      for (let node = element; node && node !== panel; node = node.offsetParent) {
+        y += node.offsetTop;
+      }
+      return y;
+    };
+    const bodyTop = offset(body);
+    const room = parseFloat(style.maxHeight) - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth) - bodyTop;
+    if (Number.isFinite(room) && body.scrollHeight > room) {
+      const rows = tiles().map(tile => offset(tile) + tile.offsetHeight - bodyTop).filter(bottom => bottom + 8 <= room);
+      if (rows.length > 0) {
+        body.style.maxHeight = `${Math.max(...rows) + 8}px`;
+      }
+    }
+    updateMore();
+  };
+
   const setLauncherOpen = (open, returnFocus) => {
     const panel = launcher();
     if (!panel || launcherOpen() === open) {
@@ -130,6 +164,7 @@
       if (body) {
         body.scrollTop = 0;
       }
+      fitRows();
       const all = tiles();
       // A phone's on-screen keyboard would cover the tiles, so the field only takes focus on wide screens.
       (field && wide.matches ? field : all.find(tile => tile.getAttribute('aria-current') === 'page') || all[0])?.focus();
@@ -257,6 +292,19 @@
   document.addEventListener('input', event => {
     if (event.target instanceof Element && event.target.matches('[data-hp-launcher-filter]')) {
       filterLauncher();
+      updateMore();
+    }
+  });
+
+  // Scroll events don't bubble: caught on the way down.
+  document.addEventListener('scroll', event => {
+    if (event.target instanceof Element && event.target.matches('.hp-launcher-body')) {
+      updateMore();
+    }
+  }, true);
+  window.addEventListener('resize', () => {
+    if (launcherOpen()) {
+      fitRows();
     }
   });
 

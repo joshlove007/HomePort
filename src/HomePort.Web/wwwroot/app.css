@@ -620,6 +620,24 @@ details[open] > .hp-icon-button,
   display: none;
 }
 
+/* While more tiles wait below (header.js sets data-hp-more, and sizes the body to whole rows), the bottom 16px fade
+   into the surface, clear of the scrollbar's gutter. */
+.hp-launcher::after {
+  content: "";
+  position: absolute;
+  right: 8px;
+  bottom: 0;
+  left: 0;
+  height: 16px;
+  background: linear-gradient(transparent, var(--hp-surface));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hp-launcher[data-hp-more]::after {
+  opacity: 1;
+}
+
 .hp-launcher-filter {
   display: flex;
   flex-shrink: 0;
@@ -668,6 +686,7 @@ details[open] > .hp-icon-button,
 .hp-launcher-body {
   flex: 1;
   min-height: 0;
+  box-sizing: border-box;
   overflow-y: auto;
   overscroll-behavior: contain;
   /* The scrollbar's gutter (below) makes up the right-hand padding. */
