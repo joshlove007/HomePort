@@ -302,7 +302,12 @@
   document.addEventListener('input', event => {
     if (event.target instanceof Element && event.target.matches('[data-hp-launcher-filter]')) {
       filterLauncher();
-      updateMore();
+      // Filtering changes the rows: the matches start at the top, and the height fits whole rows of them again.
+      const body = launcherBody();
+      if (body) {
+        body.scrollTop = 0;
+      }
+      fitRows();
     }
   });
 
