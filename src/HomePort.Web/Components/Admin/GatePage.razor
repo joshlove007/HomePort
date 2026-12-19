@@ -21,9 +21,10 @@
     .hp-gate-warn.mud-alert { color: var(--hp-warn); background-color: var(--hp-warn-bg); }
     .hp-gate-warn .mud-alert-icon { color: var(--hp-warn); }
     .hp-gate-empty { border: 1px solid var(--mud-palette-lines-default); border-radius: 12px; background: var(--mud-palette-surface); }
-    .hp-gate-rule { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(12rem, 1.3fr) minmax(12rem, 1.3fr) auto; gap: 12px; align-items: end; margin-bottom: 8px; }
-    .hp-gate-import-text textarea { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.8125rem; }
-    @@media (max-width: 720px) { .hp-gate-rule { grid-template-columns: 1fr auto; } }
+    .hp-gate-rule { display: grid; grid-template-columns: minmax(8rem, 1fr) minmax(11rem, 1.2fr) minmax(10rem, 1fr) auto; gap: 12px; align-items: start; margin-bottom: 8px; }
+    .hp-gate-rule > .mud-icon-button { margin-top: 4px; }
+    .hp-gate-import-text .mud-input > textarea.mud-input-root { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.8125rem; }
+    @@media (max-width: 720px) { .hp-gate-rule { grid-template-columns: 1fr; padding-bottom: 8px; border-bottom: 1px solid var(--mud-palette-lines-default); } .hp-gate-rule > .mud-icon-button { justify-self: end; margin-top: 0; } }
 </style>
 
 <AdminPageShell Title="Built-in gate" Wide="true" Docs="gate.md"

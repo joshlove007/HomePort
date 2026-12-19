@@ -12,6 +12,12 @@
         <text> This app is LAN only, so rules here only narrow it for LAN clients.</text>
     }
 </MudText>
+<ul class="mud-typography-body2 mud-text-secondary mt-0 mb-3 ps-5">
+    <li><strong>Sign-in, even on the LAN</strong>: someone signed in and allowed. A group picked here replaces the app's groups and allow lists.</li>
+    <li><strong>Public, no sign-in</strong>: anyone.</li>
+    <li><strong>LAN only</strong>: LAN clients without signing in; everyone else gets "Only on the local network".</li>
+    <li><strong>Same as the app</strong>: the mode decides again, to carve a longer path out of a shorter rule.</li>
+</ul>
 
 @if (Rules.Count == 0)
 {
@@ -26,15 +32,15 @@
                           Error="@(GatePathRules.PrefixError(rule.Prefix) is not null && rule.Prefix.Length > 0)"
                           ErrorText="@(GatePathRules.PrefixError(rule.Prefix) ?? string.Empty)" />
             <MudSelect T="GatePathAccess" Label="Who may open it" @bind-Value="rule.Access">
-                <MudSelectItem Value="GatePathAccess.SignIn">Sign-in needed, even on the LAN</MudSelectItem>
-                <MudSelectItem Value="GatePathAccess.Public">Public: anyone, no sign-in</MudSelectItem>
-                <MudSelectItem Value="GatePathAccess.LanOnly">LAN only: refused everywhere else</MudSelectItem>
-                <MudSelectItem Value="GatePathAccess.App">Same as the app (undo a shorter rule)</MudSelectItem>
+                <MudSelectItem Value="GatePathAccess.SignIn">Sign-in, even on the LAN</MudSelectItem>
+                <MudSelectItem Value="GatePathAccess.Public">Public, no sign-in</MudSelectItem>
+                <MudSelectItem Value="GatePathAccess.LanOnly">LAN only</MudSelectItem>
+                <MudSelectItem Value="GatePathAccess.App">Same as the app</MudSelectItem>
             </MudSelect>
             @if (rule.Access == GatePathAccess.SignIn)
             {
                 <MudSelect T="int?" Label="Highest group allowed" @bind-Value="rule.MinGroupId" ToStringFunc="GroupText">
-                    <MudSelectItem T="int?" Value="null">The app's groups and allow lists</MudSelectItem>
+                    <MudSelectItem T="int?" Value="null">The app's groups</MudSelectItem>
                     @foreach (var (id, name) in Groups.Where(g => g.Id < GroupLevels.AnySignedIn))
                     {
                         <MudSelectItem T="int?" Value="id">@id · @name</MudSelectItem>
@@ -71,7 +77,7 @@
 
     private string GroupText(int? id) => id switch
     {
-        null => "The app's groups and allow lists",
+        null => "The app's groups",
         GroupLevels.AnySignedIn => "998 · Anyone signed in",
         { } level => Groups.FirstOrDefault(g => g.Id == level).Name is { } name ? $"{level} · {name}" : level.ToString(System.Globalization.CultureInfo.InvariantCulture),
     };

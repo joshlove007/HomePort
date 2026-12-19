@@ -454,6 +454,15 @@ public sealed class GateImportTests
         Assert.False(await QueryAsync(factory, db => db.AuditLog.AnyAsync(a => a.Action.StartsWith("gate."), Cancel)));
     }
 
+    [Fact]
+    public void A_typo_is_reported_by_where_it_is_without_naming_dotnet_types()
+    {
+        var (_, error) = GateImport.Read("""{ "format": "homeport-gate/1", "apps": [{ "host": "x.example.com", "upsteam": "http://192.168.0.2/" }] }""");
+
+        Assert.Contains("$.apps[0].upsteam", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("HomePort.", error, StringComparison.Ordinal);
+    }
+
     private static async Task<AdminError?> RunAsync(HomePortFactory factory, Func<HomePortDb, Task<AdminError?>> change)
     {
         await using var scope = factory.Services.CreateAsyncScope();

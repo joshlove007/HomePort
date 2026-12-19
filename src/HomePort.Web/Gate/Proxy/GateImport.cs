@@ -310,7 +310,10 @@ internal static class GateImport
         }
         catch (JsonException e)
         {
-            return (null, $"That isn't a gate rules file: {e.Message}");
+            // The serializer's own message names .NET types; say where the problem is instead.
+            return (null, e.Path is { Length: > 0 } path
+                ? $"The file can't be read at {path} (line {(e.LineNumber ?? 0) + 1}): an unknown field, a typo, or a value of the wrong kind (text, number, true/false, list)."
+                : "That isn't JSON. Check the brackets, quotes and commas.");
         }
 
         if (file?.Format != Format)
