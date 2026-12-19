@@ -5,36 +5,49 @@ internal static class SecurityHeaders
     public const string PermissionsPolicyHeader = "Permissions-Policy";
 
     /// <summary>Powerful browser features HomePort's own pages never use; switched off on every response by default.</summary>
-    internal static readonly string[] RestrictedFeatures = ["camera", "microphone", "geolocation", "payment", "usb"];
+    internal static readonly string[] RestrictedFeatures = ["camera", "microphone", "display-capture", "geolocation", "payment", "usb"];
 
-    internal static readonly string DefaultPermissionsPolicy = BuildPermissionsPolicy([], []);
+    internal static readonly string DefaultPermissionsPolicy = BuildPermissionsPolicy([]);
 
     /// <summary>
     /// The Permissions-Policy header. A page can only hand a feature to an iframe (its <c>allow</c> attribute) if the
-    /// page's own policy allows the iframe's origin, so the tab shell passes the features in <c>iframeAllow</c> and its
-    /// tabs' origins: <c>camera=(self "https://app.example")</c>. Every other restricted feature stays <c>()</c> (off).
+    /// page's own policy allows the iframe's origin, so the tab shell passes each iframe tab's origin with the features
+    /// its <c>allow</c> attribute grants, and each restricted feature lists only the origins of the tabs that get it:
+    /// <c>camera=(self "https://app.example")</c>. A feature no tab gets stays <c>()</c> (off).
     /// </summary>
-    internal static string BuildPermissionsPolicy(IReadOnlyCollection<string> delegatedFeatures, IEnumerable<string> frameOrigins)
+    internal static string BuildPermissionsPolicy(IEnumerable<(string Origin, IReadOnlyCollection<string> Features)> frames)
     {
-        var allowList = string.Join(' ', ["self", .. frameOrigins.Distinct(StringComparer.OrdinalIgnoreCase).Select(origin => $"\"{origin}\"")]);
+        var list = frames.ToList();
         return string.Join(", ", RestrictedFeatures.Select(feature =>
-            delegatedFeatures.Contains(feature, StringComparer.OrdinalIgnoreCase) ? $"{feature}=({allowList})" : $"{feature}=()"));
+        {
+            var origins = list.Where(frame => frame.Features.Contains(feature, StringComparer.OrdinalIgnoreCase))
+                .Select(frame => frame.Origin)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            return origins.Count == 0
+                ? $"{feature}=()"
+                : $"{feature}=({string.Join(' ', ["self", .. origins.Select(origin => $"\"{origin}\"")])})";
+        }));
     }
 
     /// <summary>
     /// Builds the Content-Security-Policy. Scripts, styles and connections stay on HomePort's own origin (MudBlazor needs
-    /// inline styles). Frames and images may come from anywhere because tabs embed other apps and show their icons.
+    /// inline styles). Images may come from anywhere because tabs show their apps' icons. Frames may too, unless
+    /// <paramref name="frameSources"/> lists the only origins the page may frame (the portal's <c>frameSources</c> setting).
     /// </summary>
-    internal static string BuildContentSecurityPolicy(IEnumerable<string> frameAncestors)
+    internal static string BuildContentSecurityPolicy(IEnumerable<string> frameAncestors, IEnumerable<string>? frameSources = null)
     {
         var ancestors = string.Join(' ', ["'self'", .. frameAncestors.Select(NormalizeOrigin)]);
+        var frames = frameSources is null
+            ? "'self' http: https:"
+            : string.Join(' ', ["'self'", .. frameSources.Select(NormalizeOrigin).Distinct(StringComparer.OrdinalIgnoreCase)]);
         return "default-src 'self'; " +
                "script-src 'self'; " +
                "style-src 'self' 'unsafe-inline'; " +
                "img-src 'self' data: blob: http: https:; " +
                "font-src 'self' data:; " +
                "connect-src 'self'; " +
-               "frame-src 'self' http: https:; " +
+               $"frame-src {frames}; " +
                "form-action 'self'; " +
                // Blazor needs <base href="/">; 'self' still stops injected markup from pointing it elsewhere.
                "base-uri 'self'; " +
@@ -43,17 +56,26 @@ internal static class SecurityHeaders
     }
 
     /// <summary>Accepts only a bare http(s) origin so configuration can't inject other CSP directives.</summary>
-    internal static string NormalizeOrigin(string value)
+    internal static string NormalizeOrigin(string value) =>
+        TryNormalizeOrigin(value, out var origin)
+            ? origin
+            : throw new InvalidOperationException(
+                $"'{value}' in {HomePortOptions.SectionName}:FrameAncestors must be an origin like https://homepage.example.com");
+
+    /// <summary>A bare http(s) origin (<c>https://host[:port]</c>, nothing after it but an optional <c>/</c>), normalized.</summary>
+    internal static bool TryNormalizeOrigin(string? value, out string origin)
     {
+        origin = string.Empty;
         if (!Uri.TryCreate(value?.Trim(), UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
-            uri.PathAndQuery != "/" || !string.IsNullOrEmpty(uri.Fragment) || !string.IsNullOrEmpty(uri.UserInfo))
+            uri.PathAndQuery != "/" || !string.IsNullOrEmpty(uri.Fragment) || !string.IsNullOrEmpty(uri.UserInfo) ||
+            uri.Authority.Any(c => char.IsWhiteSpace(c) || c is ';' or ',' or '\'' or '"'))
         {
-            throw new InvalidOperationException(
-                $"'{value}' in {HomePortOptions.SectionName}:FrameAncestors must be an origin like https://homepage.example.com");
+            return false;
         }
 
-        return uri.GetLeftPart(UriPartial.Authority);
+        origin = uri.GetLeftPart(UriPartial.Authority);
+        return true;
     }
 
     internal static IApplicationBuilder UseHomePortSecurityHeaders(this IApplicationBuilder app, HomePortOptions options)

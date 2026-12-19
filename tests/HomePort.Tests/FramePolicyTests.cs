@@ -1,0 +1,277 @@
+using HomePort.Data;
+using HomePort.Web.Components.Admin;
+using HomePort.Web.Hosting;
+using HomePort.Web.Tabs;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Tests;
+
+public sealed class FramePolicyTests
+{
+    private static Tab Preset(IframeSecurity security) => new() { Name = "app", IframeSecurity = security };
+
+    [Fact]
+    public void Presets_give_their_exact_attributes()
+    {
+        var portal = new PortalSettings();
+
+        Assert.Equal(
+            new FramePolicy(
+                "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals allow-top-navigation-by-user-activation",
+                "fullscreen; autoplay; encrypted-media; picture-in-picture; clipboard-write",
+                "no-referrer"),
+            FramePolicy.For(Preset(IframeSecurity.Recommended), portal));
+        Assert.Equal(new FramePolicy("allow-scripts allow-same-origin allow-forms", "fullscreen", "no-referrer"), FramePolicy.For(Preset(IframeSecurity.Strict), portal));
+        Assert.Equal(FramePolicy.Recommended, FramePolicy.For(Preset((IframeSecurity)42), portal));
+        Assert.Equal(IframeSecurity.Recommended, new Tab { Name = "new" }.IframeSecurity);
+    }
+
+    [Fact]
+    public void Compatible_is_the_portal_settings_without_camera_microphone_or_screen_capture()
+    {
+        var policy = FramePolicy.For(Preset(IframeSecurity.Compatible), new PortalSettings
+        {
+            Sandbox = "allow-scripts,allow-forms",
+            IframeAllow = "camera,fullscreen,display-capture,microphone,geolocation",
+        });
+
+        Assert.Equal(new FramePolicy("allow-scripts allow-forms", "fullscreen; geolocation", null), policy);
+        Assert.Equal(new FramePolicy(null, null, null), FramePolicy.For(Preset(IframeSecurity.Compatible), new PortalSettings { Sandbox = "", IframeAllow = "camera" }));
+    }
+
+    [Fact]
+    public void Custom_values_go_through_the_token_filter()
+    {
+        var tab = new Tab
+        {
+            Name = "custom",
+            IframeSecurity = IframeSecurity.Custom,
+            IframeSandbox = "Allow-Scripts, allow-forms;bad_token allow-forms \"onload=x\"",
+            IframeAllow = "camera; geolocation *; 'self'",
+            IframeReferrerPolicy = " NO-REFERRER ",
+        };
+
+        Assert.Equal(new FramePolicy("allow-scripts allow-forms", "camera; geolocation", "no-referrer"), FramePolicy.For(tab, new PortalSettings()));
+
+        tab.IframeSandbox = null;
+        tab.IframeAllow = " ";
+        tab.IframeReferrerPolicy = "unsafe-url";
+        Assert.Equal(new FramePolicy(string.Empty, null, null), FramePolicy.For(tab, new PortalSettings()));
+    }
+
+    [Fact]
+    public void Ticking_and_unticking_keeps_the_editor_order()
+    {
+        var list = FramePolicy.WithToken("allow-forms custom-token allow-scripts", "allow-same-origin", true, FramePolicy.SandboxChoices);
+
+        Assert.Equal("allow-scripts allow-same-origin allow-forms custom-token", list);
+        Assert.Equal("allow-scripts allow-forms custom-token", FramePolicy.WithToken(list, "allow-same-origin", false, FramePolicy.SandboxChoices));
+        Assert.True(FramePolicy.HasToken(list, "allow-same-origin"));
+    }
+
+    [Fact]
+    public void Saving_normalizes_the_custom_values()
+    {
+        var tab = new Tab
+        {
+            Name = "n",
+            IframeSecurity = (IframeSecurity)9,
+            IframeSandbox = "allow-scripts;ALLOW-FORMS x_y",
+            IframeAllow = "camera,  camera",
+            IframeReferrerPolicy = "nonsense",
+        };
+
+        TabRules.NormalizeFrameSecurity(tab);
+
+        Assert.Equal((IframeSecurity.Recommended, "allow-scripts allow-forms", "camera", (string?)null),
+            (tab.IframeSecurity, tab.IframeSandbox, tab.IframeAllow, tab.IframeReferrerPolicy));
+    }
+
+    [Fact]
+    public void Permissions_policy_lists_only_the_origins_whose_preset_delegates_each_feature()
+    {
+        var policy = SecurityHeaders.BuildPermissionsPolicy(
+        [
+            ("https://cam.example.test", ["camera", "fullscreen"]),
+            ("https://call.example.test", ["camera", "microphone", "display-capture"]),
+            ("https://cam.example.test", ["camera"]),
+            ("https://plain.example.test", ["fullscreen", "autoplay"]),
+        ]);
+
+        Assert.Equal(
+            "camera=(self \"https://cam.example.test\" \"https://call.example.test\"), microphone=(self \"https://call.example.test\"), " +
+            "display-capture=(self \"https://call.example.test\"), geolocation=(), payment=(), usb=()",
+            policy);
+    }
+
+    [Fact]
+    public void Frame_sources_can_be_narrowed_to_listed_origins()
+    {
+        var csp = SecurityHeaders.BuildContentSecurityPolicy([], ["https://app.example.test", "https://APP.example.test/", "http://other.test:8080"]);
+
+        Assert.Contains("frame-src 'self' https://app.example.test http://other.test:8080; ", csp, StringComparison.Ordinal);
+        Assert.Contains("frame-src 'self' http: https:; ", SecurityHeaders.BuildContentSecurityPolicy([]), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Extra_frame_sources_must_be_bare_origins()
+    {
+        var invalid = new List<string>();
+        var settings = new PortalSettings { FrameSourcesList = "https://login.example.test\nhttps://idp.example.test:8443/, https://x.test/path ftp://f.test 'unsafe-inline' https://u:p@a.test" };
+
+        Assert.Equal(["https://login.example.test", "https://idp.example.test:8443"], settings.ExtraFrameSources(invalid));
+        Assert.Equal(["https://x.test/path", "ftp://f.test", "'unsafe-inline'", "https://u:p@a.test"], invalid);
+    }
+
+    [Fact]
+    public void Frame_sources_audit_says_what_changed()
+    {
+        var before = new PortalSettings { FrameSources = "any", FrameSourcesList = "https://a.test" };
+
+        Assert.Equal("frameSources (any -> tabs), frameSourcesList (2 site(s))",
+            PortalMenuPage.FrameSourcesAudit(before, "tabs", ["https://a.test", "https://b.test"]));
+        Assert.Equal("frameSources", PortalMenuPage.FrameSourcesAudit(before, "any", ["https://a.test"]));
+    }
+}
+
+/// <summary>The portal shell with per-tab presets, frame hints and the frame-src option. Each test uses its own group, so their tabs don't mix.</summary>
+public sealed class FramePolicyShellTests : IClassFixture<HomePortFactory>
+{
+    private readonly HomePortFactory _factory;
+
+    public FramePolicyShellTests(HomePortFactory factory) => _factory = factory;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static Tab Iframe(string name, int onlyGroup, int order, IframeSecurity security = IframeSecurity.Recommended) => new()
+    {
+        Name = name,
+        Url = $"https://{name.ToLowerInvariant().Replace(' ', '-')}.example.test/",
+        Type = TabType.Iframe,
+        Enabled = true,
+        GroupId = onlyGroup,
+        GroupIdMax = onlyGroup,
+        Order = order,
+        Image = "dashboard-icons::plex",
+        IframeSecurity = security,
+    };
+
+    private Task SeedAsync(params Tab[] tabs) => _factory.UpdateAsync(db =>
+    {
+        db.Tabs.AddRange(tabs);
+        return db.SaveChangesAsync(Ct);
+    });
+
+    [Fact]
+    public async Task Each_pane_renders_its_preset_and_compatible_matches_the_old_markup_without_media()
+    {
+        var custom = Iframe("Preset Custom", GroupLevels.Guest, 4, IframeSecurity.Custom);
+        custom.IframeSandbox = "allow-scripts allow-same-origin";
+        custom.IframeAllow = "camera";
+        custom.IframeReferrerPolicy = "origin";
+        await SeedAsync(
+            Iframe("Preset First", GroupLevels.Guest, 0),
+            Iframe("Preset Compatible", GroupLevels.Guest, 1, IframeSecurity.Compatible),
+            Iframe("Preset Recommended", GroupLevels.Guest, 2),
+            Iframe("Preset Strict", GroupLevels.Guest, 3, IframeSecurity.Strict),
+            custom);
+        using var client = _factory.AnonymousClient();
+
+        var html = await client.GetStringAsync(new Uri("/tab/Preset%20First", UriKind.Relative), Ct);
+
+        // Today's markup for a pane that isn't open yet, minus camera, microphone and display-capture.
+        Assert.Contains(
+            "<iframe class=\"hp-frame\" title=\"Preset Compatible\" data-src=\"https://preset-compatible.example.test/\" " +
+            "sandbox=\"allow-presentation allow-forms allow-same-origin allow-pointer-lock allow-scripts allow-popups allow-modals allow-top-navigation " +
+            "allow-downloads allow-orientation-lock allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation\" " +
+            "allow=\"fullscreen; autoplay; clipboard-read; clipboard-write; speaker-selection; web-share; encrypted-media; picture-in-picture\"></iframe>",
+            html, StringComparison.Ordinal);
+        Assert.Contains(
+            "<iframe class=\"hp-frame\" title=\"Preset Recommended\" data-src=\"https://preset-recommended.example.test/\" " +
+            "sandbox=\"allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals allow-top-navigation-by-user-activation\" " +
+            "allow=\"fullscreen; autoplay; encrypted-media; picture-in-picture; clipboard-write\" referrerpolicy=\"no-referrer\"></iframe>",
+            html, StringComparison.Ordinal);
+        Assert.Contains(
+            "<iframe class=\"hp-frame\" title=\"Preset Strict\" data-src=\"https://preset-strict.example.test/\" " +
+            "sandbox=\"allow-scripts allow-same-origin allow-forms\" allow=\"fullscreen\" referrerpolicy=\"no-referrer\"></iframe>",
+            html, StringComparison.Ordinal);
+        Assert.Contains(
+            "<iframe class=\"hp-frame\" title=\"Preset Custom\" data-src=\"https://preset-custom.example.test/\" " +
+            "sandbox=\"allow-scripts allow-same-origin\" allow=\"camera\" referrerpolicy=\"origin\"></iframe>",
+            html, StringComparison.Ordinal);
+        Assert.Contains("src=\"https://preset-first.example.test/\" data-loaded=\"true\" sandbox=\"allow-scripts allow-same-origin", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Permissions_policy_follows_each_tabs_preset()
+    {
+        var call = Iframe("Policy Call", GroupLevels.PowerUser, 1, IframeSecurity.Custom);
+        call.IframeSandbox = "allow-scripts allow-same-origin";
+        call.IframeAllow = "camera microphone display-capture";
+        await SeedAsync(
+            call,
+            Iframe("Policy Compatible", GroupLevels.PowerUser, 2, IframeSecurity.Compatible),
+            Iframe("Policy Recommended", GroupLevels.PowerUser, 3));
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("policy-power", GroupLevels.PowerUser));
+
+        using var shell = await client.GetAsync(new Uri("/tab/Policy%20Recommended", UriKind.Relative), Ct);
+
+        Assert.Equal(
+            "camera=(self \"https://policy-call.example.test\"), microphone=(self \"https://policy-call.example.test\"), " +
+            "display-capture=(self \"https://policy-call.example.test\"), geolocation=(), payment=(), usb=()",
+            shell.Headers.GetValues("Permissions-Policy").Single());
+    }
+
+    [Fact]
+    public async Task A_tab_known_to_refuse_framing_gets_the_hint_and_is_not_loaded()
+    {
+        var refusing = Iframe("Hint Refuses", GroupLevels.User, 1);
+        var fine = Iframe("Hint Fine", GroupLevels.User, 2);
+        await SeedAsync(refusing, fine);
+        await _factory.UpdateAsync(db => TabFrameHints.RecordAsync(db, new SettingsStore(db, TimeProvider.System), refusing.Id, refusing.Url,
+            FrameCheckTests.LocalPortal, FrameVerdict.Blocked, Ct));
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("hint-user", GroupLevels.User));
+
+        var html = await client.GetStringAsync(new Uri("/tab/Hint%20Refuses", UriKind.Relative), Ct);
+
+        Assert.Contains("aria-label=\"Hint Refuses\" data-frame-hint=\"blocked\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("src=\"https://hint-refuses", html.Replace("data-src=", "data-x=", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("aria-label=\"Hint Fine\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("aria-label=\"Hint Fine\" data-frame-hint", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Frame_sources_can_be_limited_to_the_tabs_and_a_list()
+    {
+        await SeedAsync(Iframe("Sources App", GroupLevels.SuperUser, 1));
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(PortalSettings.Section,
+            new PortalSettings { FrameSources = PortalSettings.TabFrameSources, FrameSourcesList = "https://login.example.test\nnot an origin" }, Ct));
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("sources-super", GroupLevels.SuperUser));
+
+        using var shell = await client.GetAsync(new Uri("/tab/Sources%20App", UriKind.Relative), Ct);
+        using var other = await client.GetAsync(new Uri("/account", UriKind.Relative), Ct);
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(PortalSettings.Section, new PortalSettings(), Ct));
+
+        Assert.Contains("frame-src 'self' https://sources-app.example.test https://login.example.test; ",
+            shell.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        Assert.Contains("frame-src 'self' http: https:; ", other.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Editing_the_security_is_named_in_the_audit()
+    {
+        var tab = Iframe("Audit Security", GroupLevels.User, 9);
+        await SeedAsync(tab);
+
+        var changed = await _factory.QueryAsync(async db =>
+        {
+            var existing = await db.Tabs.SingleAsync(t => t.Id == tab.Id, Ct);
+            var edited = await db.Tabs.AsNoTracking().SingleAsync(t => t.Id == tab.Id, Ct);
+            edited.IframeSecurity = IframeSecurity.Custom;
+            edited.IframeAllow = "camera";
+            return TabRules.ApplyEdit(db, existing, edited);
+        });
+
+        Assert.Equal(["IframeAllow", "IframeSecurity"], changed.Order(StringComparer.Ordinal));
+    }
+}

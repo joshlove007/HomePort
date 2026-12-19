@@ -35,6 +35,24 @@ else
             </MudSelect>
             <MudSwitch T="bool" @bind-Value="_settings.ExpandCategoriesByDefault" Color="Color.Primary" Label="Open every sidebar category when the portal loads" />
             <MudSwitch T="bool" @bind-Value="_settings.AutoCollapseCategories" Color="Color.Primary" Label="Opening a sidebar category closes the others" />
+            <MudDivider />
+            <MudText Typo="Typo.subtitle1" HtmlTag="h2">Showing apps inside HomePort</MudText>
+            <MudSelect T="string" @bind-Value="_settings.FrameSources" Label="Pages the portal may show inside it" Variant="Variant.Outlined"
+                       HelperText="Each tab's own security is on the tab (Advanced). This limits which sites the portal may show at all.">
+                <MudSelectItem T="string" Value="@PortalSettings.AnyFrameSources">Any page (the default)</MudSelectItem>
+                <MudSelectItem T="string" Value="@PortalSettings.TabFrameSources">Only my tabs' addresses, plus the list below</MudSelectItem>
+            </MudSelect>
+            @if (_settings.LimitsFrameSources)
+            {
+                <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="hp-warning-text">
+                    An app that sends you to another site inside its tab, for example to sign in with Microsoft, Google or your own
+                    sign-in provider, goes blank there unless that site is in the list below.
+                </MudAlert>
+                <MudTextField T="string" @bind-Value="_settings.FrameSourcesList" Label="Other sites the portal may show" Variant="Variant.Outlined"
+                              Lines="3" Placeholder="https://login.example.com" Error="_invalidSources.Count > 0"
+                              ErrorText="@($"Not an address like https://login.example.com: {string.Join(", ", _invalidSources)}")"
+                              HelperText="One per line: https://host or https://host:port, nothing after it." />
+            }
             <div>
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" OnClick="SaveAsync">Save</MudButton>
             </div>
@@ -44,6 +62,7 @@ else
 
 @code {
     private PortalSettings? _settings;
+    private List<string> _invalidSources = [];
 
     private protected override async Task LoadAsync()
     {
@@ -51,6 +70,7 @@ else
         settings.NavigationStyle = PortalNavigation.Resolve(settings.NavigationStyle, null);
         settings.UnsortedTabs = settings.UnsortedAtBottom ? "bottom" : "top";
         settings.IconBackgrounds = settings.SubtleIconTiles ? "subtle" : "none";
+        settings.FrameSources = settings.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
         _settings = settings;
     }
 
@@ -58,19 +78,40 @@ else
     private Task SaveAsync()
     {
         var edited = _settings!;
+        _invalidSources = [];
+        var extra = edited.ExtraFrameSources(_invalidSources);
+        if (edited.LimitsFrameSources && _invalidSources.Count > 0)
+        {
+            return Task.CompletedTask;
+        }
+
         return ChangeInScopeAsync(async (services, caller) =>
         {
             var store = services.GetRequiredService<SettingsStore>();
             var stored = await store.GetAsync<Dictionary<string, System.Text.Json.Nodes.JsonNode?>>(PortalSettings.Section);
+            var before = await store.GetAsync<PortalSettings>(PortalSettings.Section);
             stored["navigationStyle"] = PortalNavigation.Resolve(edited.NavigationStyle, null);
             stored["unsortedTabs"] = edited.UnsortedAtBottom ? "bottom" : "top";
             stored["expandCategoriesByDefault"] = edited.ExpandCategoriesByDefault;
             stored["autoCollapseCategories"] = edited.AutoCollapseCategories;
             stored["iconBackgrounds"] = edited.SubtleIconTiles ? "subtle" : "none";
+            var frameSources = edited.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
+            stored["frameSources"] = frameSources;
+            stored["frameSourcesList"] = string.Join('\n', extra);
             AdminAudit.Add(services.GetRequiredService<HomePortDb>(), caller, Time, "config.update",
-                "Portal menu: navigationStyle, unsortedTabs, expandCategoriesByDefault, autoCollapseCategories, iconBackgrounds");
+                "Portal menu: navigationStyle, unsortedTabs, expandCategoriesByDefault, autoCollapseCategories, iconBackgrounds, " +
+                FrameSourcesAudit(before, frameSources, extra));
             await store.SaveAsync(PortalSettings.Section, stored);
             return null;
         }, "Saved the menu settings");
+    }
+
+    /// <summary>The frame sources part of the audit entry: what the setting went from and to, and the list when it changed.</summary>
+    internal static string FrameSourcesAudit(PortalSettings before, string frameSources, IReadOnlyList<string> extra)
+    {
+        var old = before.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
+        var listChanged = !before.ExtraFrameSources().SequenceEqual(extra, StringComparer.OrdinalIgnoreCase);
+        return (old == frameSources ? "frameSources" : $"frameSources ({old} -> {frameSources})") +
+            (listChanged ? $", frameSourcesList ({extra.Count} site(s))" : string.Empty);
     }
 }

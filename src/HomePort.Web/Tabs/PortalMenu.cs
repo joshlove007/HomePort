@@ -88,10 +88,10 @@ internal sealed class PortalMenu
     }
 
     /// <summary>
-    /// Origins of the caller's iframe tabs. Each URL is resolved against <paramref name="requestUrl"/> (the page's own
-    /// address) first, so protocol-relative URLs like <c>//app.example/</c> count too.
+    /// The caller's iframe tabs with their origins. Each URL is resolved against <paramref name="requestUrl"/> (the
+    /// page's own address) first, so protocol-relative URLs like <c>//app.example/</c> count too.
     /// </summary>
-    public IEnumerable<string> IframeOrigins(string requestUrl)
+    public IEnumerable<(MenuTab Tab, string Origin)> IframeOrigins(string requestUrl)
     {
         Uri.TryCreate(requestUrl, UriKind.Absolute, out var page);
         foreach (var tab in PortalTabs.Where(tab => tab.Kind == TabKind.Iframe))
@@ -101,10 +101,13 @@ internal sealed class PortalMenu
                 : null;
             if (resolved is not null && (resolved.Scheme == Uri.UriSchemeHttp || resolved.Scheme == Uri.UriSchemeHttps))
             {
-                yield return resolved.GetLeftPart(UriPartial.Authority);
+                yield return (tab, resolved.GetLeftPart(UriPartial.Authority));
             }
         }
     }
+
+    /// <summary>The <c>sandbox</c>, <c>allow</c> and <c>referrerpolicy</c> of an iframe tab's pane.</summary>
+    public FramePolicy FrameFor(MenuTab tab) => FramePolicy.For(tab.Tab, Settings);
 
     /// <summary>The tab opened at start-up: the default-flagged one, else the first, among tabs that open in the portal.</summary>
     public MenuTab? DefaultTab
