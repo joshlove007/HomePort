@@ -112,6 +112,12 @@ internal static class OidcAdminActions
             return null;
         }, cancellationToken));
 
+    /// <summary>A provider's saved settings and whether it has a stored client secret, read together.</summary>
+    public static Task<(OidcProviderSettings Stored, bool HasSecret)> SavedProviderAsync(IServiceScopeFactory scopes, string providerId, CancellationToken cancellationToken) =>
+        InScopeAsync(scopes, (db, services) => HomePort.Web.Homepage.SettingsSnapshot.ReadAsync(db, async () => (
+            await services.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(providerId), cancellationToken),
+            await services.GetRequiredService<SecretStore>().ExistsAsync(OidcProviderSettings.SecretName(providerId), cancellationToken)), cancellationToken));
+
     /// <summary>Makes a new Entra certificate (the old one stops working once Entra only knows the new one), Admins only.</summary>
     public static Task<string?> CreateEntraCertificateAsync(IServiceScopeFactory scopes, CurrentUser caller, CancellationToken cancellationToken) =>
         InScopeAsync(scopes, async (db, services) =>

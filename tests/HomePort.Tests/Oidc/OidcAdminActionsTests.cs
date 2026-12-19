@@ -2,6 +2,7 @@ using System.Net;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Settings;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -509,6 +510,27 @@ public sealed class OidcAdminActionsTests : IDisposable
         Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", At(FakeIdp.DiscoveryUrl), SecretStore.Masked, Ct));
         Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", At(Elsewhere), "synthetic-new", Ct));
         Assert.Equal((FakeIdp.ClientId, "synthetic-new"), await ProviderAsync());
+    }
+
+    [Fact]
+    public async Task A_page_refused_after_someone_else_moved_the_provider_sees_the_move()
+    {
+        await _test.ConfigureAsync();
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        var other = await CallerAsync(await _test.AddUserAsync("other", GroupLevels.Admin));
+        var (loaded, _) = await OidcAdminActions.SavedProviderAsync(_test.Scopes, "keycloak", Ct);
+        var form = new OidcProviderSettings { Enabled = true, ClientId = FakeIdp.ClientId, DiscoveryUrl = loaded.DiscoveryUrl, ClientAuth = OidcProviderSettings.AuthNone };
+        Assert.False(CredentialBindings.NeedsSecretsAgain("oidc.keycloak", loaded, form));
+
+        // Another admin moves the provider and types its secret; this page then saves its unchanged address.
+        var moved = new OidcProviderSettings { Enabled = true, ClientId = FakeIdp.ClientId, DiscoveryUrl = "https://elsewhere.example.test/.well-known/openid-configuration" };
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, other, "keycloak", moved, "synthetic-elsewhere", Ct));
+        Assert.Equal(OidcAdminActions.ReenterClientSecret, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", form, SecretStore.Masked, Ct));
+
+        // Compared with what's saved now, the page knows its form needs the secret again, even as a public client.
+        var (saved, hasSecret) = await OidcAdminActions.SavedProviderAsync(_test.Scopes, "keycloak", Ct);
+        Assert.True(hasSecret);
+        Assert.True(CredentialBindings.NeedsSecretsAgain("oidc.keycloak", saved, form));
     }
 
     [Fact]

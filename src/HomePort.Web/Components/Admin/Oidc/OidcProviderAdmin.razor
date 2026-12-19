@@ -326,7 +326,10 @@ else if (_provider is not null)
                 Snackbar.Add(refused, Severity.Error);
                 if (refused == OidcAdminActions.ReenterClientSecret)
                 {
-                    // Nothing was saved; keep the form so the secret can be typed (or cleared) and saved again.
+                    // Nothing was saved; keep the form so the secret can be typed (or cleared) and saved again. Someone
+                    // may have changed the saved provider since this page loaded, so compare with what's saved now:
+                    // that shows the note and the secret field even while this form's own address is unchanged.
+                    (_stored, _hasStoredSecret) = await OidcAdminActions.SavedProviderAsync(Scopes, _preset!.Id, CancellationToken.None);
                     return;
                 }
 

@@ -103,6 +103,11 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     [InlineData("user.create", "User 5 'x'; in group 0'; in group 4", "User 'x'; in group 0'; in the User group")]
     [InlineData("invite.redeem", "User 7 'True group 4' created with invite 3 (1 of 5 used); in group 4; ip=192.0.2.7",
         "User 'True group 4' created with invite 3 (1 of 5 used); in the User group; from 192.0.2.7")]
+    // Only the whole invite metadata at the end closes a name; the same words inside one don't.
+    [InlineData("user.update", "User 5 'x' created with invite 3 (True group 4)': email", "User 'x' created with invite 3 (True group 4)': email")]
+    [InlineData("invite.redeem", "User 5 'x' created with invite 3 (True group 4)' created with invite 3 (1 of 5 used); in group 4; ip=192.0.2.7",
+        "User 'x' created with invite 3 (True group 4)' created with invite 3 (1 of 5 used); in the User group; from 192.0.2.7")]
+    [InlineData("invite.redeem", "User 7 'kid' created with invite 3 (1 of 1 used); ip=192.0.2.7", "User 'kid' created with invite 3 (1 of 1 used); from 192.0.2.7")]
     // An account's group is one group, not a threshold.
     [InlineData("oidc.lastAdminKept",
         "Microsoft's group mapping says group 4, but this is the last active Admin, so they stay Admin. Make another account Admin or map their Microsoft group to 0.",
