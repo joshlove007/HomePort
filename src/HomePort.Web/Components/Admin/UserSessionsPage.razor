@@ -25,7 +25,7 @@
     </div>
     @if (_user is not null)
     {
-        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Logout" Disabled="!_canRevoke || _sessions.Count == 0" OnClick="SignOutEverywhereAsync">
+        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Logout" Disabled="!_canRevoke" OnClick="SignOutEverywhereAsync">
             Sign out everywhere
         </MudButton>
     }
