@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Layout;
@@ -17,9 +18,11 @@ namespace HomePort.Web.Homepage.Widgets.CustomHtml;
 /// (no <c>allow-top-navigation</c>). Opening the URL directly is sandboxed too. Scripts, inline event handlers and
 /// <c>javascript:</c> links don't run at all unless an admin allows scripts for that block, and then still only inside
 /// that opaque origin. Links open in a new tab (<c>allow-popups-to-escape-sandbox</c>), images, styles, fonts, media and
-/// nested frames load from any http(s) address, and forms are off.
+/// nested frames load from any http(s) address, and forms are off. A block whose scripts may not run gets a hidden
+/// measuring copy at <c>&lt;type&gt;/size</c> (<see cref="SizerDocument"/>) whose policy only runs HomePort's height
+/// script, so its card fits the content while the block's own frame stays exactly as strict.
 /// </summary>
-internal static class CustomHtmlFrame
+internal static partial class CustomHtmlFrame
 {
     public const string FramePath = "/homepage/customhtml/";
 
@@ -48,18 +51,69 @@ internal static class CustomHtmlFrame
     public static string Url(string type, CustomHtmlSettings settings) => $"{FramePath[1..]}{type}?v={Version(settings)}";
 
     /// <summary>
+    /// The measuring copy of a block whose own scripts may not run (<see cref="SizerDocument"/>), with the same version.
+    /// </summary>
+    public static string SizerUrl(string type, CustomHtmlSettings settings) => $"{FramePath[1..]}{type}{SizerSuffix}?v={Version(settings)}";
+
+    public const string SizerSuffix = "/size";
+
+    /// <summary>The iframe's <c>sandbox</c> attribute for the measuring copy: scripts, and nothing else.</summary>
+    public const string SizerSandbox = "allow-scripts";
+
+    // Tells the card the content's height. The only script the measuring copy's policy lets run (by its hash).
+    private const string ResizeScript =
+        "(()=>{const post=()=>parent.postMessage({homeportCustomHtmlHeight:Math.ceil(document.documentElement.getBoundingClientRect().height)},'*');" +
+        "addEventListener('load',post);if('ResizeObserver' in window){new ResizeObserver(post).observe(document.documentElement);}post();})();";
+
+    private static readonly string ResizeScriptHash = "'sha256-" + Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(ResizeScript))) + "'";
+
+    /// <summary>
+    /// The measuring copy's policy. Its sandbox allows scripts, but the policy only runs HomePort's height script (by
+    /// hash): the block's own scripts, event handlers and <c>javascript:</c> links stay off, as in the block's frame.
+    /// It loads nothing that could run code (no frames or plugins), can't fetch, open windows or send forms, and the
+    /// block's <c>&lt;meta&gt;</c> tags are disarmed so it can't navigate itself (<see cref="SizerDocument"/>).
+    /// </summary>
+    public static string SizerContentSecurityPolicy(IEnumerable<string> frameAncestors) =>
+        $"sandbox {SizerSandbox}; " +
+        "default-src 'none'; " +
+        $"script-src {ResizeScriptHash}; " +
+        "style-src 'unsafe-inline' http: https:; " +
+        "img-src http: https: data:; " +
+        "font-src http: https: data:; " +
+        "media-src http: https:; " +
+        "frame-src 'none'; " +
+        "form-action 'none'; " +
+        "base-uri 'none'; " +
+        "frame-ancestors " + string.Join(' ', ["'self'", .. frameAncestors.Select(SecurityHeaders.NormalizeOrigin)]);
+
+    /// <summary>
     /// The block as a document. Its HTML goes in as written: the sandbox and the policy, not escaping, keep it away from
     /// HomePort. With scripts allowed, a small script tells the card the content's height so the frame fits it.
     /// </summary>
-    public static string Document(CustomHtmlSettings settings, string? theme)
+    public static string Document(CustomHtmlSettings settings, string? theme) =>
+        Page(settings.Html, theme, settings.AllowScripts ? $"<script>{ResizeScript}</script>" : string.Empty, extraStyle: string.Empty);
+
+    /// <summary>
+    /// A hidden copy of a block whose scripts may not run, laid out at the card's width, that only reports its height,
+    /// so the block's own frame (unchanged, scripts still off) can fit its content. It's laid out as the block's frame
+    /// shows it: that frame has no scripting, so <c>&lt;noscript&gt;</c> content shows there, and here it becomes an
+    /// ordinary element (the copy runs HomePort's script, which would hide it). Every <c>&lt;meta&gt;</c> tag becomes an
+    /// empty inert element, closed straight away so nothing after it changes parent: a refresh could otherwise take the
+    /// copy to a page whose scripts would run.
+    /// </summary>
+    public static string SizerDocument(CustomHtmlSettings settings, string? theme)
+    {
+        var html = NoscriptStart().Replace(settings.Html, "<hp-noscript>");
+        html = NoscriptEnd().Replace(html, "</hp-noscript>");
+        html = MetaTag().Replace(html, "<hp-meta></hp-meta>");
+        return Page(html, theme, $"<script>{ResizeScript}</script>", extraStyle: "hp-meta{display:none}");
+    }
+
+    private static string Page(string html, string? theme, string script, string extraStyle)
     {
         var scheme = theme is "light" or "dark" ? theme : "light dark";
         var style = ":root{color-scheme:" + scheme + "}html,body{margin:0;background:transparent}" +
-            "body{font:15px/1.5 Inter,system-ui,-apple-system,'Segoe UI',sans-serif;overflow-wrap:anywhere}img,video,iframe,svg{max-width:100%}";
-        var resize = settings.AllowScripts
-            ? "<script>(()=>{const post=()=>parent.postMessage({homeportCustomHtmlHeight:Math.ceil(document.documentElement.getBoundingClientRect().height)},'*');" +
-              "addEventListener('load',post);if('ResizeObserver' in window){new ResizeObserver(post).observe(document.documentElement);}post();})();</script>"
-            : string.Empty;
+            "body{font:15px/1.5 Inter,system-ui,-apple-system,'Segoe UI',sans-serif;overflow-wrap:anywhere}img,video,iframe,svg{max-width:100%}" + extraStyle;
         return $$"""
             <!DOCTYPE html>
             <html lang="en">
@@ -70,23 +124,40 @@ internal static class CustomHtmlFrame
             <base target="_blank">
             <title>Custom HTML</title>
             <style>{{style}}</style>
-            {{resize}}
+            {{script}}
             </head>
             <body>
-            {{settings.Html}}
+            {{html}}
             </body>
             </html>
             """;
     }
 
+    // A whole start tag, in any case: its name runs to whitespace, '/' or '>', and a '>' inside a quoted attribute value
+    // doesn't end it. One left unterminated runs to the end, so no <meta start tag can survive the rewrite.
+    private const string RestOfTag = "(?=[\\s/>]|$)(?:\"[^\"]*\"|'[^']*'|[^\"'>])*>?";
+
+    [GeneratedRegex("<meta" + RestOfTag, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex MetaTag();
+
+    [GeneratedRegex("<noscript" + RestOfTag, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NoscriptStart();
+
+    [GeneratedRegex("</noscript(?=[\\s/>]|$)[^>]*>?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NoscriptEnd();
+
     public static void Map(IEndpointRouteBuilder app)
     {
-        app.MapGet(FramePath + "{type}", ServeAsync);
+        app.MapGet(FramePath + "{type}", (string type, HttpContext http, HomepageWidgets widgets) => ServeAsync(type, http, widgets));
+        app.MapGet(FramePath + "{type}" + SizerSuffix, (string type, HttpContext http, HomepageWidgets widgets) => ServeAsync(type, http, widgets, sizer: true));
         app.MapGet(FramePath + "{type}/preview", PreviewAsync).RequireGroup(GroupLevels.CoAdmin);
     }
 
-    /// <summary>The block for a viewer: the same gate as its card (switched on, the viewer's group, some HTML saved).</summary>
-    internal static async Task<IResult> ServeAsync(string type, HttpContext http, HomepageWidgets widgets)
+    /// <summary>
+    /// The block (or its measuring copy) for a viewer: the same gate as its card (switched on, the viewer's group, some
+    /// HTML saved).
+    /// </summary>
+    internal static async Task<IResult> ServeAsync(string type, HttpContext http, HomepageWidgets widgets, bool sizer = false)
     {
         if (Widget(widgets, type) is not { } widget)
         {
@@ -100,7 +171,14 @@ internal static class CustomHtmlFrame
             return Refused(http, failure.Status == StatusCodes.Status401Unauthorized && caller.IsSignedIn ? StatusCodes.Status403Forbidden : failure.Status);
         }
 
-        return Serve(http, await CustomHtmlWidget.ReadSavedAsync(context!));
+        var settings = await CustomHtmlWidget.ReadSavedAsync(context!);
+        if (!sizer)
+        {
+            return Serve(http, settings);
+        }
+
+        Headers(http, SizerContentSecurityPolicy(FrameAncestors(http)));
+        return Results.Content(SizerDocument(settings, SignInChrome.ThemeFrom(http.Request)), "text/html; charset=utf-8");
     }
 
     /// <summary>What a block shows with its saved settings, whether it's switched on or not, for the settings page.</summary>
@@ -119,21 +197,23 @@ internal static class CustomHtmlFrame
 
     private static IResult Serve(HttpContext http, CustomHtmlSettings settings)
     {
-        Headers(http, settings.AllowScripts);
+        Headers(http, ContentSecurityPolicy(settings.AllowScripts, FrameAncestors(http)));
         return Results.Content(Document(settings, SignInChrome.ThemeFrom(http.Request)), "text/html; charset=utf-8");
     }
 
     // An empty document, sandboxed like the real one, so a refusal can't be used to show anything either.
     private static IResult Refused(HttpContext http, int status)
     {
-        Headers(http, allowScripts: false);
+        Headers(http, ContentSecurityPolicy(allowScripts: false, FrameAncestors(http)));
         return Results.Content("<!DOCTYPE html><title>Custom HTML</title>", "text/html; charset=utf-8", statusCode: status);
     }
 
-    private static void Headers(HttpContext http, bool allowScripts)
+    private static IEnumerable<string> FrameAncestors(HttpContext http) => http.RequestServices.GetRequiredService<HomePortOptions>().FrameAncestors;
+
+    private static void Headers(HttpContext http, string policy)
     {
         var headers = http.Response.Headers;
-        headers.ContentSecurityPolicy = ContentSecurityPolicy(allowScripts, http.RequestServices.GetRequiredService<HomePortOptions>().FrameAncestors);
+        headers.ContentSecurityPolicy = policy;
         headers.CacheControl = "no-store";
         headers["Referrer-Policy"] = "no-referrer";
     }

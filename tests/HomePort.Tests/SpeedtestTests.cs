@@ -440,7 +440,7 @@ public sealed class SpeedtestTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
-    public async Task A_speedtest_tab_while_the_plugin_is_off_links_co_admins_to_its_settings()
+    public async Task A_speedtest_tab_while_the_plugin_is_off_is_an_empty_state_for_co_admins_and_gone_for_everyone_else()
     {
         await _factory.UpdateAsync(db =>
         {
@@ -453,17 +453,22 @@ public sealed class SpeedtestTests : IClassFixture<HomePortFactory>
         try
         {
             var asCoAdmin = await coAdmin.GetStringAsync(Path("/tab/Speed%20off"), Ct);
-            var asUser = await user.GetStringAsync(Path("/tab/Speed%20off"), Ct);
+            using var asUser = await user.GetAsync(Path("/tab/Speed%20off"), Ct);
+            var userHome = await user.GetStringAsync(Path("/"), Ct);
 
-            Assert.Contains("The speed test is turned off. <a href=\"/admin/plugins/speedtest\">Turn it on in the speed test settings</a>.", asCoAdmin, StringComparison.Ordinal);
-            Assert.Contains("The speed test isn't available right now.", asUser, StringComparison.Ordinal);
-            Assert.DoesNotContain("/admin/plugins/speedtest", asUser, StringComparison.Ordinal);
-            Assert.DoesNotContain("data-speedtest", asUser + asCoAdmin, StringComparison.Ordinal);
+            Assert.Contains("class=\"hp-empty\" data-hp-empty", asCoAdmin, StringComparison.Ordinal);
+            Assert.Contains("The speed test is turned off. Turn it on to let people measure their connection to HomePort.", asCoAdmin, StringComparison.Ordinal);
+            Assert.Contains("<a class=\"hp-button\" href=\"/admin/plugins/speedtest\">Speed test settings</a>", asCoAdmin, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-speedtest", asCoAdmin, StringComparison.Ordinal);
+            Assert.Equal(HttpStatusCode.NotFound, asUser.StatusCode);
+            Assert.DoesNotContain("Speed off", userHome, StringComparison.Ordinal);
         }
         finally
         {
             await ConfigureAsync(_factory, enabled: true);
         }
+
+        Assert.Contains("data-hp-tab=\"Speed off\"", await user.GetStringAsync(Path("/"), Ct), StringComparison.Ordinal);
     }
 
     [Fact]

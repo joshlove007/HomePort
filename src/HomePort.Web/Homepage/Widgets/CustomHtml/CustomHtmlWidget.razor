@@ -3,14 +3,26 @@
 
 @* The block is never part of this page: it's its own sandboxed document in the frame (CustomHtmlFrame). homepage.js sets
    the frame's address from LoadAsync's JSON once the card's gate passed. The sandbox comes from the saved settings, and
-   the frame's own Content-Security-Policy repeats it, so either one alone keeps the block away from HomePort. *@
+   the frame's own Content-Security-Policy repeats it, so either one alone keeps the block away from HomePort. The frame
+   fits its content up to the height setting (js/widgets/customhtml.js): a block that may run scripts says its height
+   itself; for one that may not, a hidden copy beside it does (CustomHtmlFrame.SizerDocument), whose policy only runs
+   HomePort's height script, so the block's own frame stays exactly as strict. *@
 <style>
+    .hp-customhtml { position: relative; }
     .hp-customhtml-frame { display: block; width: 100%; border: 0; border-radius: calc(var(--hp-radius) - 4px); background: transparent; color-scheme: normal; }
+    .hp-customhtml-sizer { position: absolute; top: 0; left: 0; width: 100%; height: 1px; border: 0; visibility: hidden; pointer-events: none; }
 </style>
 
 <h2 class="hp-widget-title" data-hp-text="title" data-hp-show="title" hidden></h2>
-<iframe class="hp-customhtml-frame" data-hp-customhtml data-hp-autosize="@(_allowScripts ? "" : null)" sandbox="@CustomHtmlFrame.Sandbox(_allowScripts)"
-        referrerpolicy="no-referrer" title="@Card.Title" height="@_height" data-hp-attr="src:frame; height:height; title:frameTitle"></iframe>
+<div class="hp-customhtml">
+    <iframe class="hp-customhtml-frame" data-hp-customhtml data-hp-autosize="@(_allowScripts ? "" : null)" sandbox="@CustomHtmlFrame.Sandbox(_allowScripts)"
+            referrerpolicy="no-referrer" title="@Card.Title" height="@_height" data-hp-attr="src:frame; height:height; title:frameTitle"></iframe>
+    @if (!_allowScripts)
+    {
+        <iframe class="hp-customhtml-sizer" data-hp-sizer sandbox="@CustomHtmlFrame.SizerSandbox" referrerpolicy="no-referrer" tabindex="-1"
+                aria-hidden="true" inert data-hp-attr="src:sizer"></iframe>
+    }
+</div>
 
 @code {
     private bool _allowScripts;
