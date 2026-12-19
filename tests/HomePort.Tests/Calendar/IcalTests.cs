@@ -452,6 +452,18 @@ public sealed class IcalTests
         Assert.False(Timed(Ics([.. Event("n", "DTSTART:20261101T090000Z", null, "Near", "RRULE:FREQ=DAILY;COUNT=100")]), Window("2026-12-01", "2026-12-31")).Result.Partial);
     }
 
+    [Theory]
+    [InlineData("19980105T090000Z", "FREQ=DAILY;COUNT=5")]
+    [InlineData("19730101T090000Z", "FREQ=MONTHLY;BYDAY=1MO;COUNT=6")]
+    [InlineData("19600101T090000Z", "FREQ=DAILY;COUNT=15000")]
+    [InlineData("19700105T090000Z", "FREQ=WEEKLY;COUNT=2000")]
+    public void Count_rules_that_ended_long_ago_are_not_a_partial_feed(string start, string rule)
+    {
+        var (result, _) = Timed(Ics([.. Event("old", "DTSTART:" + start, null, "History", "RRULE:" + rule)]), Window("2026-12-01", "2026-12-31"));
+
+        Assert.Empty(result.Events);
+        Assert.False(result.Partial);
+    }
     [Fact]
     public void A_zone_rule_with_byday_and_bymonthday_changes_on_the_day_both_pick()
     {

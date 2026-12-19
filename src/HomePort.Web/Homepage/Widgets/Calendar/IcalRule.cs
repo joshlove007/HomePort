@@ -97,12 +97,21 @@ internal sealed record IcalRule(
             yield break;
         }
 
-        // With COUNT the walk starts at the first instance; when the window is out of its reach (more periods than are
-        // stepped through, or too much work), only the first instance is shown and the feed counts as partial.
-        if (Count is not null && FirstUsefulPeriod(start, from) is var toWindow && (toWindow >= MaxPeriods - 1 || toWindow * DaysPerPeriod > MaxCountWalk))
+        // With COUNT the walk starts at the first instance. A short COUNT is simply walked (it's bounded by itself, the
+        // budget and the empty-period stop). A long one that would take too long to reach the window either finished
+        // before it (nothing more to show) or is cut: only the first instance is shown and the feed counts as partial.
+        if (Count is { } count && (long)count * DaysPerPeriod > MaxCountWalk || Count >= MaxPeriods)
         {
-            budget.MarkCut();
-            yield break;
+            var toWindow = FirstUsefulPeriod(start, from);
+            if (toWindow >= MaxPeriods - 1 || toWindow * DaysPerPeriod > MaxCountWalk)
+            {
+                if (!(OneDayEveryPeriod(start) && Count - 1 < toWindow))
+                {
+                    budget.MarkCut();
+                }
+
+                yield break;
+            }
         }
 
         var first = Count is null ? FirstUsefulPeriod(start, from) : 0;
@@ -175,6 +184,15 @@ internal sealed record IcalRule(
         var days = MonthDays(new DateTime(year, month, 1), start).ToList();
         return days.Count > 0 ? days[0] + start.TimeOfDay : null;
     }
+
+    /// <summary>Whether every period gives exactly one day (no BY filters, and a day every month or year has).</summary>
+    private bool OneDayEveryPeriod(DateTime start) =>
+        ByDay.Count == 0 && ByMonthDay.Count == 0 && ByMonth.Count == 0 && Frequency switch
+        {
+            IcalFrequency.Daily or IcalFrequency.Weekly => true,
+            IcalFrequency.Monthly => start.Day <= 28,
+            _ => !(start.Month == 2 && start.Day == 29),
+        };
 
     /// <summary>At most how many candidate days one period has.</summary>
     private long DaysPerPeriod => Frequency switch
