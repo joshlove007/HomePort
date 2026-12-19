@@ -117,7 +117,7 @@ public sealed record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep> Setup,
             .ToListAsync(cancellationToken);
         var activity = entries.Select(entry => new ActivityLine(
             entry.Time,
-            ActivityText.Describe(entry.Action, entry.Username),
+            ActivityText.Describe(entry.Action, entry.Username is null ? null : AuditRedaction.Redact(entry.Username)),
             Shorten(AuditRedaction.Redact(entry.Detail)),
             AuditOutcomes.Failed(entry.Action))).ToList();
 
