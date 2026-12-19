@@ -57,12 +57,14 @@ internal static class ConfigUpdate
     public static bool IsCertificateKey(string key) =>
         key.EndsWith("DisableCertCheck", StringComparison.OrdinalIgnoreCase) || key.EndsWith("UseCustomCertificate", StringComparison.OrdinalIgnoreCase);
 
-    // A config:write API token rotates credentials; it never decides who can sign in or what the install trusts. So it
-    // may write what a Co-Admin may, plus exactly these secrets (behind CredentialBindings like any other caller, so only
-    // for the address already saved) and Entra's client secret expiry. Never the API key, the install secret, the
-    // directory's password, the registration password, addresses (the calendar's iCal links are addresses), payment keys,
-    // certificate checks or keys HomePort doesn't know. A new secret is denied until it's added here.
-    private static readonly HashSet<string> TokenSecrets = new(StringComparer.Ordinal)
+    // A config:write API token rotates credentials; it never decides who can sign in, who sees what, where HomePort
+    // connects or what it trusts. Everything it may write is listed here (default deny): these secrets (behind
+    // CredentialBindings like any other caller, so only for the address already saved), Entra's client secret expiry,
+    // a few look-and-wording settings a Co-Admin may change too, and the homepage widgets' order. Never the API key, the
+    // install secret, the directory's password, the registration password, any address (URLs, the public sign-in links,
+    // the calendar's iCal links), who sees a widget or plugin or whether it's on, iframe policy, payment keys,
+    // certificate checks or keys HomePort doesn't know. A new key is denied until it's added here.
+    internal static readonly HashSet<string> TokenSecrets = new(StringComparer.Ordinal)
     {
         "oidc.entra.clientSecret", "oidc.synology.clientSecret",
         "sso.jellyfin.apiKey", "sso.seerr.apiKey", "sso.seerr.fallbackPassword",
@@ -76,13 +78,23 @@ internal static class ConfigUpdate
         "homepage.trakt.clientSecret", "homepage.jellystat.apiKey",
     };
 
-    private static readonly HashSet<string> TokenProperties = new(StringComparer.Ordinal) { "oidc.entra.clientSecretExpires" };
+    internal static readonly HashSet<string> TokenProperties = new(StringComparer.Ordinal)
+    {
+        "oidc.entra.clientSecretExpires",
+        "portal.title", "portal.unsortedTabs", "portal.expandCategoriesByDefault", "portal.autoCollapseCategories", "portal.autoExpandNavBar",
+        "signin.layout", "signin.resetText", "signin.registerText", "signin.newTab",
+        "bookmarks.header", "bookmarks.headerToggle", "bookmarks.refreshMs",
+        "homepage.speedtest.header", "homepage.speedtest.headerToggle", "homepage.speedtest.refreshMs",
+        "homepage.pihole.combine", "homepage.pihole.headerToggle", "homepage.pihole.refreshMs",
+        "homepage.adguard.queriesToggle", "homepage.adguard.queriesBlockedToggle", "homepage.adguard.percentToggle",
+        "homepage.adguard.processingToggle", "homepage.adguard.domainListToggle", "homepage.adguard.headerToggle", "homepage.adguard.refreshMs",
+    };
 
     /// <summary>Whether an API token without the <c>admin</c> scope may write <paramref name="key"/> (default deny).</summary>
     public static bool ScopedTokenMay(string key) =>
-        CoAdminMay(key) ||
         (SettingsMap.FindSecret(key) is { } secret && TokenSecrets.Contains(secret.Name)) ||
-        (SettingsMap.FindSetting(key) is { } rule && TokenProperties.Contains($"{rule.Section}.{rule.Property}"));
+        (SettingsMap.FindSetting(key) is { } rule && TokenProperties.Contains($"{rule.Section}.{rule.Property}")) ||
+        (SettingsMap.FindWidget(key) is { } widget && widget.OrderKeys.Any(order => order.Key == key));
 
     /// <summary>Validates and applies <paramref name="body"/> for <paramref name="caller"/>; null when it was saved.</summary>
     public static async Task<AdminError?> ApplyAsync(HttpContext http, CurrentUser caller, IReadOnlyDictionary<string, JsonNode?> body, CancellationToken cancellationToken)

@@ -20,7 +20,7 @@
         scopes don't cover answers as it would without a token. Tokens never sign anyone in to HomePort's pages.
     </p>
     <p>
-        A token stops working when it ends, when it's revoked, and when the admin who made it is no longer an enabled Admin.
+        A token stops working when it ends, when it's revoked, and when the admin who made it is no longer an Admin or is locked or disabled.
         After @ApiTokenAuth.FailureLimit wrong tokens from one address in @((int)ApiTokenAuth.FailureWindow.TotalMinutes) minutes, that
         address is refused for a while.
     </p>
@@ -76,76 +76,32 @@
         </MudPaper>
     }
 
-    @if (_tokens is null)
+    @if (_list is null)
     {
         <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="160px" aria-label="Loading tokens" />
     }
     else
     {
-        <MudTable T="ApiTokenRules.Row" Items="_tokens" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
-            <HeaderContent>
-                <MudTh>Name</MudTh>
-                <MudTh>Scopes</MudTh>
-                <MudTh>Made by</MudTh>
-                <MudTh>Created</MudTh>
-                <MudTh>Last used</MudTh>
-                <MudTh>Status</MudTh>
-                <MudTh><span class="hp-visually-hidden">Actions</span></MudTh>
-            </HeaderContent>
-            <RowTemplate>
-                <MudTd DataLabel="Name">@context.Name</MudTd>
-                <MudTd DataLabel="Scopes">
-                    <span class="hp-token-scopes">
-                        @foreach (var scope in context.Scopes)
-                        {
-                            <span class="hp-token-scope">@scope</span>
-                        }
-                    </span>
-                </MudTd>
-                <MudTd DataLabel="Made by">@context.Owner</MudTd>
-                <MudTd DataLabel="Created"><LocalTime Value="context.Created" /></MudTd>
-                <MudTd DataLabel="Last used">
-                    @if (context.LastUsed is { } used)
-                    {
-                        <LocalTime Value="used" />
-                    }
-                    else
-                    {
-                        <span class="mud-text-secondary">Never</span>
-                    }
-                </MudTd>
-                <MudTd DataLabel="Status">
-                    <div>
-                    @if (context.Revoked is { } revoked)
-                    {
-                        <StatusBadge Status="AdminStatus.Off" Label="Revoked" />
-                        <div class="mud-text-secondary"><LocalTime Value="revoked" /></div>
-                    }
-                    else if (context.Expires <= _now)
-                    {
-                        <StatusBadge Status="AdminStatus.Off" Label="Expired" />
-                        <div class="mud-text-secondary"><LocalTime Value="context.Expires" /></div>
-                    }
-                    else
-                    {
-                        <StatusBadge Status="@(context.Expires - _now < EndsSoon ? AdminStatus.NeedsSetup : AdminStatus.Ok)"
-                                     Label="@(context.Expires - _now < EndsSoon ? "Ends soon" : "Active")" />
-                        <div class="mud-text-secondary"><LocalTime Value="context.Expires" Prefix="ends " /></div>
-                    }
-                    </div>
-                </MudTd>
-                <MudTd>
-                    @if (context.Revoked is null)
-                    {
-                        <MudIconButton Icon="@Icons.Material.Outlined.Block" Size="Size.Small" Class="hp-token-revoke"
-                                       aria-label="@($"Revoke {context.Name}")" title="Revoke token" OnClick="@(() => RevokeAsync(context))" />
-                    }
-                </MudTd>
-            </RowTemplate>
-            <NoRecordsContent>
-                <EmptyState Icon="@Icons.Material.Outlined.VpnKey" Text="No API tokens yet. Make one for each script, with only the scopes it needs." />
-            </NoRecordsContent>
-        </MudTable>
+        <section aria-labelledby="tokens-in-use">
+            <MudText Typo="Typo.h6" HtmlTag="h2" id="tokens-in-use" Class="mb-2">In use</MudText>
+            @TokenTable(_list.Active, true, "No API tokens in use. Make one for each script, with only the scopes it needs.")
+        </section>
+
+        @if (_list.EndedCount > 0)
+        {
+            <section aria-labelledby="tokens-ended">
+                <div class="hp-token-section-head">
+                    <MudText Typo="Typo.h6" HtmlTag="h2" id="tokens-ended">Ended and revoked (@_list.EndedCount)</MudText>
+                    <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.DeleteSweep" OnClick="ClearEndedAsync" Disabled="_busy">Clear these</MudButton>
+                </div>
+                <MudText Class="mud-text-secondary mb-2">They can't be used again. Clearing removes them from this list; the audit log keeps what happened.</MudText>
+                @TokenTable(_list.Ended, false, "No ended tokens.")
+                @if (_list.Ended.Count < _list.EndedCount)
+                {
+                    <MudButton Variant="Variant.Text" Class="mt-2" OnClick="ShowMoreAsync">Show @Math.Min(ApiTokenRules.EndedPageSize, _list.EndedCount - _list.Ended.Count) more</MudButton>
+                }
+            </section>
+        }
     }
 </MudStack>
 </BrowserZone>
@@ -154,9 +110,8 @@
 </AdminPageShell>
 
 @code {
-    private static readonly TimeSpan EndsSoon = TimeSpan.FromDays(14);
-
-    private List<ApiTokenRules.Row>? _tokens;
+    private ApiTokenRules.TokenList? _list;
+    private int _endedLimit = ApiTokenRules.EndedPageSize;
     private DateTime _now;
     private bool _busy;
     private bool _showForm;
@@ -172,8 +127,29 @@
 
     private protected override async Task LoadAsync()
     {
-        _tokens = await ReadAsync(db => ApiTokenRules.ListAsync(db, CancellationToken.None));
         _now = Time.GetUtcNow().UtcDateTime;
+        _list = await ReadAsync(db => ApiTokenRules.ListAsync(db, _now, _endedLimit, CancellationToken.None));
+    }
+
+    private Task ShowMoreAsync()
+    {
+        _endedLimit += ApiTokenRules.EndedPageSize;
+        return LoadAsync();
+    }
+
+    private async Task ClearEndedAsync()
+    {
+        if (!await ConfirmAsync("Clear ended tokens", "Remove every revoked or expired token from the list? They can't be used again either way.", "Clear"))
+        {
+            return;
+        }
+
+        _endedLimit = ApiTokenRules.EndedPageSize;
+        await ChangeAsync(async (db, caller) =>
+        {
+            var (_, error) = await ApiTokenRules.ClearEndedAsync(db, caller, Time, CancellationToken.None);
+            return error;
+        }, "Ended tokens cleared");
     }
 
     private void OpenForm()
@@ -248,4 +224,72 @@
             Snackbar.Add("Couldn't copy. Select the token and copy it yourself", Severity.Warning);
         }
     }
+
+    private static readonly TimeSpan EndsSoon = TimeSpan.FromDays(14);
+
+    private RenderFragment TokenTable(IReadOnlyList<ApiTokenRules.Row> rows, bool revocable, string empty) =>
+    @<MudTable T="ApiTokenRules.Row" Items="rows" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
+        <HeaderContent>
+            <MudTh>Name</MudTh>
+            <MudTh>Scopes</MudTh>
+            <MudTh>Made by</MudTh>
+            <MudTh>Created</MudTh>
+            <MudTh>Last used</MudTh>
+            <MudTh>Status</MudTh>
+            <MudTh><span class="hp-visually-hidden">Actions</span></MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="Name">@context.Name</MudTd>
+            <MudTd DataLabel="Scopes">
+                <span class="hp-token-scopes">
+                    @foreach (var scope in context.Scopes)
+                    {
+                        <span class="hp-token-scope">@scope</span>
+                    }
+                </span>
+            </MudTd>
+            <MudTd DataLabel="Made by">@context.Owner</MudTd>
+            <MudTd DataLabel="Created"><LocalTime Value="context.Created" /></MudTd>
+            <MudTd DataLabel="Last used">
+                @if (context.LastUsed is { } used)
+                {
+                    <LocalTime Value="used" />
+                }
+                else
+                {
+                    <span class="mud-text-secondary">Never</span>
+                }
+            </MudTd>
+            <MudTd DataLabel="Status">
+                <div>
+                @if (context.Revoked is { } revoked)
+                {
+                    <StatusBadge Status="AdminStatus.Off" Label="Revoked" />
+                    <div class="mud-text-secondary"><LocalTime Value="revoked" /></div>
+                }
+                else if (context.Expires <= _now)
+                {
+                    <StatusBadge Status="AdminStatus.Off" Label="Expired" />
+                    <div class="mud-text-secondary"><LocalTime Value="context.Expires" /></div>
+                }
+                else
+                {
+                    <StatusBadge Status="@(context.Expires - _now < EndsSoon ? AdminStatus.NeedsSetup : AdminStatus.Ok)"
+                                 Label="@(context.Expires - _now < EndsSoon ? "Ends soon" : "Active")" />
+                    <div class="mud-text-secondary"><LocalTime Value="context.Expires" Prefix="ends " /></div>
+                }
+                </div>
+            </MudTd>
+            <MudTd>
+                @if (revocable && context.IsActive(_now))
+                {
+                    <MudIconButton Icon="@Icons.Material.Outlined.Block" Size="Size.Small" Class="hp-token-revoke"
+                                   aria-label="@($"Revoke {context.Name}")" title="Revoke token" OnClick="@(() => RevokeAsync(context))" />
+                }
+            </MudTd>
+        </RowTemplate>
+        <NoRecordsContent>
+            <EmptyState Icon="@Icons.Material.Outlined.VpnKey" Text="@empty" />
+        </NoRecordsContent>
+    </MudTable>;
 }

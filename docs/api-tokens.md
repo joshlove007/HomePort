@@ -14,9 +14,10 @@ Admin > Sign-in & SSO > **API tokens** (Admins only), **New token**:
 - **Scopes**: one or more of the table below.
 
 HomePort shows the token **once**, right after it's made (`hp_` and 43 more characters). Copy it then: HomePort keeps
-only a SHA-256 fingerprint of it and can't show it again. The list shows each token's name, scopes, who made it, when it
-was made and last used, and when it ends; **Revoke** stops it at once. Making and revoking are in the audit log
-(`apitoken.create`, `apitoken.revoke`), without the token.
+only a SHA-256 fingerprint of it and can't show it again. **In use** lists every token that still works (never cut
+off), with its name, scopes, who made it, when it was made and last used, and when it ends; **Revoke** stops it at
+once. **Ended and revoked** lists the rest, newest first, 50 at a time; **Clear these** deletes them all. Making,
+revoking and clearing are in the audit log (`apitoken.create`, `apitoken.revoke`, `apitoken.clear`), without the token.
 
 ## Scopes
 
@@ -36,12 +37,10 @@ included, and the HealthChecks plugin's check ids masked), and `config:write` ma
 
 ## What `config:write` may change
 
-It rotates credentials; it never decides who can sign in or what HomePort trusts. Any other key, in the same request
-or alone, refuses the whole request with `422` "`<key>` can't be changed with this token" and nothing is saved.
+It rotates credentials; it never decides who can sign in, who sees what, where HomePort connects or what it trusts.
+Only the keys listed here are accepted. Any other key, in the same request or alone, refuses the whole request with
+`422` "`<key>` can't be changed with this token" and nothing is saved.
 
-- Everything a Co-Admin may change through the config API (the portal's look, the homepage widgets' switches, groups
-  and order, bookmarks and speedtest settings, the Pi-hole and AdGuard card options, the sign-in page's wording and the
-  SSO auto-redirect), see [import.md](import.md).
 - The identity providers' client secrets and Entra's expiry: `oidcEntraClientSecret`, `oidcEntraClientSecretExpires`,
   `oidcSynologyClientSecret`.
 - The app sign-on keys: `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`.
@@ -50,16 +49,27 @@ or alone, refuses the whole request with `422` "`<key>` can't be changed with th
   `delugePassword`, `rTorrentPassword`, `uTorrentPassword`, `jdownloaderPassword`, `tautulliApikey`, `piholeToken`,
   `adGuardPassword`, `promPageToken`, `youtubeAPI`, `jackettToken`, `prowlarrToken`, `octoprintToken`,
   `uptimeKumaToken`, `healthChecksToken`, `couchpotatoToken`, `sickrageToken`, `traktClientSecret`, `jellyStatApikey`.
+- Look and wording: `title`, `unsortedTabs`, `expandCategoriesByDefault`, `autoCollapseCategories`,
+  `autoExpandNavBar`; the sign-in page's `oidcLoginLayout`, `loginResetText`, `loginRegisterText`, `loginLinksNewTab`;
+  the card headers and refresh times `homepageBookmarksHeader`, `homepageBookmarksHeaderToggle`,
+  `homepageBookmarksRefresh`, `speedtestHeader`, `speedtestHeaderToggle`, `homepageSpeedtestRefresh`; the Pi-hole and
+  AdGuard Home card options `homepagePiholeCombine`, `piholeHeaderToggle`, `homepagePiholeRefresh`,
+  `adguardQueriesToggle`, `adguardQueriesBlockedToggle`, `adguardPercentToggle`, `adguardProcessingToggle`,
+  `adguardDomainListToggle`, `adguardHeaderToggle`, `homepageAdGuardRefresh`.
+- The homepage widgets' order: the `homepageOrder...` keys.
 
-These follow the same rule as for everyone: a credential only stays with the address it was saved for, and since a
-`config:write` token can't change addresses, it can only replace the credential for the app already set up.
+The secrets follow the same rule as for everyone: a credential only stays with the address it was saved for, and since
+a `config:write` token can't change addresses, it can only replace the credential for the app already set up.
 
-Never with `config:write`: the API key (`organizrAPI`) and `organizrHash`; sign-in and trust settings (`authBackend`,
-the directory's settings and `ldapBindPassword`, the identity providers' other settings, group mappings,
-`registrationPassword` and self-service); any URL or certificate option (`<app>URL`, `<app>DisableCertCheck`,
-`<app>UseCustomCertificate`, the calendar's iCal links); payment keys (`homepageDonateSecretToken`,
-`homepageDonatePublicToken`); the Plex server id (`plexID`); Trakt's own access and refresh tokens; and any key HomePort
-doesn't know. Use a token with `admin` (or the admin pages) for those.
+Never with `config:write`, even where a Co-Admin may: the API key (`organizrAPI`) and `organizrHash`; sign-in and trust
+settings (`authBackend`, the directory's settings and `ldapBindPassword`, the identity providers' other settings and
+the SSO auto-redirect, group mappings, `registrationPassword` and self-service, remember-me and lockout); any address
+(`<app>URL` such as `speedtestURL`, the sign-in page's `loginResetUrl` and `loginRegisterUrl`, the calendar's iCal
+links); who sees what or whether it's on (the widgets' `homepage...Enabled` and `homepage...Auth` keys, the plugins'
+`...-enabled` and `...-Auth-include` keys); the iframe policy (`sandbox`, `iframeAllow`); certificate options
+(`<app>DisableCertCheck`, `<app>UseCustomCertificate`); payment keys (`homepageDonateSecretToken`,
+`homepageDonatePublicToken`); the Plex server id (`plexID`); Trakt's own access and refresh tokens; and any key
+HomePort doesn't know. Use a token with `admin` (or the admin pages) for those.
 
 ## Using a token
 
@@ -98,12 +108,12 @@ did with Organizr.
 ## When a token stops working
 
 - It ended (**Works for** ran out) or was revoked.
-- The admin who made it is no longer an Admin, or their account was disabled. Deleting the account deletes its tokens.
+- The admin who made it is no longer an Admin, or their account was locked or disabled (as for their sessions). Deleting the account deletes its tokens.
 - The address it comes from sent 10 tokens HomePort didn't accept in 15 minutes; tokens from that address are then
   refused until the window has passed. Behind a reverse proxy, set `HomePort__TrustedProxyNetworks__0` so HomePort sees
   the real client address ([development.md](development.md#bootstrap-settings)).
 
-A known token that's refused (ended, revoked, owner no longer an admin) leaves an `apitoken.refused` entry in the audit
+A known token that's refused (ended, revoked, owner locked, disabled or no longer an admin) leaves an `apitoken.refused` entry in the audit
 log: a script to update, or a token someone else has. Unknown tokens are only logged, with the client address.
 
 ## What a token never does

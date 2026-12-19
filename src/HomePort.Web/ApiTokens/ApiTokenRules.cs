@@ -25,17 +25,53 @@ internal static class ApiTokenRules
         public bool IsActive(DateTime now) => Revoked is null && Expires > now;
     }
 
+    /// <summary>
+    /// What the admin page shows: every token still in use (never cut off, so any can be revoked), and the newest
+    /// <c>endedLimit</c> revoked or expired ones with how many there are in all.
+    /// </summary>
+    internal sealed record TokenList(List<Row> Active, List<Row> Ended, int EndedCount);
+
+    /// <summary>How many revoked or expired tokens the page shows at first, and adds with each "Show more".</summary>
+    public const int EndedPageSize = 50;
+
     /// <summary><c>hp_</c> and 32 random bytes, base64url.</summary>
     public static string Generate() => ApiTokenAuth.Prefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
 
-    public static async Task<List<Row>> ListAsync(HomePortDb db, CancellationToken cancellationToken)
+    public static async Task<TokenList> ListAsync(HomePortDb db, DateTime now, int endedLimit, CancellationToken cancellationToken)
     {
-        var rows = await db.ApiTokens.AsNoTracking()
-            .OrderByDescending(t => t.Id)
+        var tokens = db.ApiTokens.AsNoTracking();
+        var ended = tokens.Where(t => t.Revoked != null || t.Expires <= now);
+        return new TokenList(
+            await ReadAsync(tokens.Where(t => t.Revoked == null && t.Expires > now).OrderByDescending(t => t.Id), cancellationToken),
+            await ReadAsync(ended.OrderByDescending(t => t.Id).Take(Math.Max(endedLimit, 0)), cancellationToken),
+            await ended.CountAsync(cancellationToken));
+    }
+
+    private static async Task<List<Row>> ReadAsync(IQueryable<ApiToken> query, CancellationToken cancellationToken)
+    {
+        var rows = await query
             .Select(t => new { t.Id, t.Name, t.Scopes, Owner = t.User!.Username, t.Created, t.Expires, t.LastUsed, t.Revoked })
-            .Take(500)
             .ToListAsync(cancellationToken);
         return [.. rows.Select(t => new Row(t.Id, t.Name, ApiTokenScopes.Parse(t.Scopes), t.Owner, t.Created, t.Expires, t.LastUsed, t.Revoked))];
+    }
+
+    /// <summary>Deletes every revoked or expired token (they can't be used again anyway). Returns how many.</summary>
+    public static async Task<(int Cleared, AdminError? Error)> ClearEndedAsync(HomePortDb db, CurrentUser caller, TimeProvider time, CancellationToken cancellationToken)
+    {
+        if (caller.GroupId != GroupLevels.Admin || caller.Id is null)
+        {
+            return (0, new AdminError(StatusCodes.Status403Forbidden, AdminOnly));
+        }
+
+        var now = time.GetUtcNow().UtcDateTime;
+        var cleared = await db.ApiTokens.Where(t => t.Revoked != null || t.Expires <= now).ExecuteDeleteAsync(cancellationToken);
+        if (cleared > 0)
+        {
+            AdminAudit.Add(db, caller, time, "apitoken.clear", string.Create(CultureInfo.InvariantCulture, $"{cleared} revoked or expired API token(s)"));
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return (cleared, null);
     }
 
     /// <summary>Makes a token for <paramref name="caller"/>, who must be an Admin now (as re-read by the admin page).</summary>

@@ -193,6 +193,14 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
     [InlineData("calendariCal", "https://ical.example.test/a.ics")]
     [InlineData("homepageDonateSecretToken", "synthetic-stripe")]
     [InlineData("someNewTokenKey", "synthetic-unknown")]
+    [InlineData("speedtestURL", "https://speed.example.test")]
+    [InlineData("loginResetUrl", "https://reset.example.test")]
+    [InlineData("loginRegisterUrl", "https://register.example.test")]
+    [InlineData("homepagePlexAuth", "999")]
+    [InlineData("homepagePlexEnabled", "true")]
+    [InlineData("SPEEDTEST-Auth-include", "999")]
+    [InlineData("sandbox", "allow-same-origin allow-scripts")]
+    [InlineData("oidcAutoRedirect", "true")]
     public async Task A_config_write_token_cant_change_sign_in_trust_or_the_api_key(string key, string value)
     {
         var (token, _, _) = await CreateAsync(ApiTokenScopes.ConfigWrite);
@@ -223,12 +231,25 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public void Every_key_a_config_write_token_may_change_is_a_real_credential_or_harmless_setting()
+    {
+        Assert.All(Web.Settings.ConfigUpdate.TokenSecrets, name => Assert.Contains(HomePort.Import.SettingsMap.Secrets, rule => rule.Name == name));
+        Assert.All(Web.Settings.ConfigUpdate.TokenProperties, property =>
+            Assert.Contains(HomePort.Import.SettingsMap.Settings, rule => $"{rule.Section}.{rule.Property}" == property));
+        var allowed = HomePort.Import.SettingsMap.Settings.Select(rule => rule.Key).Where(Web.Settings.ConfigUpdate.ScopedTokenMay).ToList();
+        Assert.DoesNotContain(allowed, key => key.Contains("url", StringComparison.OrdinalIgnoreCase) || key.Contains("auth", StringComparison.OrdinalIgnoreCase) ||
+                                              key.Contains("enabled", StringComparison.OrdinalIgnoreCase) || key.Contains("group", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task A_config_write_token_rotates_widget_and_app_sign_on_keys_but_not_their_addresses()
     {
         var (token, _, _) = await CreateAsync(ApiTokenScopes.ConfigWrite);
 
         (await PutConfigAsync(token, "tautulliApikey", "synthetic-tautulli-key")).AssertSuccess("Config items updated");
         (await PutConfigAsync(token, "oidcSynologyClientSecret", "synthetic-synology-secret")).AssertSuccess("Config items updated");
+        (await PutConfigAsync(token, "loginResetText", "Forgot it?")).AssertSuccess("Config items updated");
+        (await PutConfigAsync(token, "homepageOrderplexrecent", "5")).AssertSuccess("Config items updated");
         (await PutConfigAsync(token, "tautulliURL", "https://elsewhere.example.test")).AssertError(HttpStatusCode.UnprocessableEntity, "tautulliURL can't be changed with this token");
     }
 
@@ -308,6 +329,66 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
         Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(HttpMethod.Get, "/api/v2/config", token, "198.51.100.21"));
     }
 
+    [Theory]
+    [InlineData(ApiTokenScopes.Admin, true, false)]
+    [InlineData(ApiTokenScopes.ConfigRead, true, false)]
+    [InlineData(ApiTokenScopes.Admin, false, true)]
+    public async Task A_locked_or_disabled_owners_tokens_stop_working_like_their_sessions(string scope, bool locked, bool disabled)
+    {
+        var (token, id, owner) = await CreateAsync(scope);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(HttpMethod.Get, "/api/v2/config", token, "198.51.100.22"));
+
+        await _factory.UpdateAsync(db => db.Users.Where(u => u.Id == owner.Id)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.Locked, locked).SetProperty(x => x.Disabled, disabled), Cancel));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await StatusAsync(HttpMethod.Get, "/api/v2/config", token, "198.51.100.22"));
+        Assert.Contains(await _factory.AuditAsync("apitoken.refused"), a => a.Detail!.StartsWith($"API token {id} ", StringComparison.Ordinal));
+
+        await _factory.UpdateAsync(db => db.Users.Where(u => u.Id == owner.Id)
+            .ExecuteUpdateAsync(u => u.SetProperty(x => x.Locked, false).SetProperty(x => x.Disabled, false), Cancel));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(HttpMethod.Get, "/api/v2/config", token, "198.51.100.22"));
+    }
+
+    [Fact]
+    public async Task Every_token_in_use_is_listed_however_many_have_ended_and_ended_ones_can_be_cleared()
+    {
+        var owner = await _factory.AddUserAsync(Unique("tok-list"), GroupLevels.Admin);
+        var asOwner = new CurrentUser(owner.Id, owner.Username, GroupLevels.Admin, null);
+        var (old, oldId) = await CreateForAsync(owner, ApiTokenScopes.ConfigRead);
+        var ended = new List<int>();
+        for (var i = 0; i < 3; i++)
+        {
+            ended.Add((await CreateForAsync(owner, ApiTokenScopes.ConfigRead)).Id);
+        }
+
+        await _factory.UpdateAsync(async db =>
+        {
+            Assert.Null(await ApiTokenRules.RevokeAsync(db, asOwner, TimeProvider.System, ended[0], Cancel));
+            Assert.Null(await ApiTokenRules.RevokeAsync(db, asOwner, TimeProvider.System, ended[1], Cancel));
+            await db.ApiTokens.Where(t => t.Id == ended[2]).ExecuteUpdateAsync(t => t.SetProperty(x => x.Expires, DateTime.UtcNow.AddMinutes(-1)), Cancel);
+        });
+
+        var list = await _factory.QueryAsync(db => ApiTokenRules.ListAsync(db, DateTime.UtcNow, endedLimit: 1, Cancel));
+        Assert.Contains(list.Active, row => row.Id == oldId);
+        Assert.DoesNotContain(list.Active, row => ended.Contains(row.Id));
+        Assert.Single(list.Ended);
+        Assert.True(list.EndedCount >= 3);
+
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            var coAdmin = new CurrentUser(owner.Id, owner.Username, GroupLevels.CoAdmin, null);
+            Assert.Equal(StatusCodes.Status403Forbidden, (await ApiTokenRules.ClearEndedAsync(db, coAdmin, TimeProvider.System, Cancel)).Error?.Status);
+            var (cleared, error) = await ApiTokenRules.ClearEndedAsync(db, asOwner, TimeProvider.System, Cancel);
+            Assert.Null(error);
+            Assert.True(cleared >= 3);
+        }
+
+        Assert.Empty(await _factory.QueryAsync(db => db.ApiTokens.Where(t => ended.Contains(t.Id)).ToListAsync(Cancel)));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(HttpMethod.Get, "/api/v2/config", old, "198.51.100.23"));
+        Assert.Contains(await _factory.AuditAsync("apitoken.clear"), a => a.UserId == owner.Id);
+    }
+
     [Fact]
     public async Task Only_a_hash_is_stored_and_the_token_is_never_listed_logged_or_audited()
     {
@@ -319,7 +400,7 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
         var row = await _factory.QueryAsync(db => db.ApiTokens.SingleAsync(t => t.Id == id, Cancel));
         Assert.Equal(ApiToken.HashOf(token), row.TokenHash);
         Assert.Equal("config:read config:write", row.Scopes);
-        var rows = await _factory.QueryAsync(db => ApiTokenRules.ListAsync(db, Cancel));
+        var rows = await _factory.QueryAsync(db => ApiTokenRules.ListAsync(db, DateTime.UtcNow, ApiTokenRules.EndedPageSize, Cancel));
         Assert.DoesNotContain(token, System.Text.Json.JsonSerializer.Serialize(rows), StringComparison.Ordinal);
         var audit = await _factory.QueryAsync(db => db.AuditLog.Select(a => a.Detail).ToListAsync(Cancel));
         Assert.DoesNotContain(audit, detail => detail != null && detail.Contains(token, StringComparison.Ordinal));

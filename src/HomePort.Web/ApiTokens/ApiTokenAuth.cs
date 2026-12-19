@@ -8,7 +8,8 @@ namespace HomePort.Web.ApiTokens;
 /// <summary>
 /// Reads an API token from <c>Authorization: Bearer hp_...</c> or the <c>Token</c> header, once per request, and only
 /// on a route under <c>/api/v2</c>, the only place a token can act. A token works while it isn't expired or revoked
-/// and its owner is still an enabled Admin. Failed attempts are counted per client address; past
+/// and its owner is still an Admin who is neither locked nor disabled (as sessions require). Failed attempts are
+/// counted per client address; past
 /// <see cref="FailureLimit"/> in <see cref="FailureWindow"/>, every token from that address is refused for a while.
 /// A token never signs anyone in: it sets no cookie, starts no session and counts nowhere but the compat routes.
 /// </summary>
@@ -92,7 +93,7 @@ internal static partial class ApiTokenAuth
         var db = services.GetRequiredService<HomePortDb>();
         var row = hash is null ? null : await db.ApiTokens.AsNoTracking()
             .Where(t => t.TokenHash == hash)
-            .Select(t => new { t.Id, t.Name, t.Scopes, t.Expires, t.Revoked, t.LastUsed, t.User!.GroupId, t.User.Disabled })
+            .Select(t => new { t.Id, t.Name, t.Scopes, t.Expires, t.Revoked, t.LastUsed, t.User!.GroupId, t.User.Locked, t.User.Disabled })
             .FirstOrDefaultAsync(cancellationToken);
 
         var refusal = row switch
@@ -100,7 +101,7 @@ internal static partial class ApiTokenAuth
             null => hash is null ? "malformed" : "unknown",
             { Revoked: not null } => "revoked",
             { } expired when expired.Expires <= now => "expired",
-            { } owner when owner.GroupId != GroupLevels.Admin || owner.Disabled => "owner is no longer an enabled admin",
+            { } owner when owner.GroupId != GroupLevels.Admin || owner.Locked || owner.Disabled => "owner is locked, disabled or no longer an admin",
             _ => null,
         };
 

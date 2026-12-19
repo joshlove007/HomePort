@@ -41,3 +41,12 @@
 .hp-token-revoke:focus-visible {
   color: var(--mud-palette-error) !important;
 }
+
+.hp-token-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}

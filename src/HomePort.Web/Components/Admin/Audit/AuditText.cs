@@ -145,6 +145,7 @@ internal static partial class AuditText
         ["admin-cli.refused"] = "Command refused",
         ["apitoken.create"] = "Made an API token",
         ["apitoken.revoke"] = "Revoked an API token",
+        ["apitoken.clear"] = "Cleared ended API tokens",
         ["apitoken.refused"] = "API token refused",
     };
 
