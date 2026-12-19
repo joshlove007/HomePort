@@ -36,6 +36,9 @@ internal class HostNameLookups(TimeProvider time)
     private readonly ConcurrentDictionary<string, Entry> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Lazy<Task<string[]?>>> _inFlight = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The clock answers are kept by, and that a list's lookup budget runs on.</summary>
+    public TimeProvider Time => time;
+
     /// <summary>Whether <paramref name="name"/> has <paramref name="clientIp"/> as an A record.</summary>
     public async Task<HostNameMatch> MatchAsync(string name, string clientIp, CancellationToken cancellationToken)
     {

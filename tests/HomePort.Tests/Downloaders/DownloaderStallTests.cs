@@ -36,12 +36,18 @@ public sealed class DownloaderStallTests : IDisposable
         {
             var loads = Enumerable.Range(0, 6).Select(_ => DownloaderTestApp.DataAsync(user, "sabnzbd")).ToList();
 
-            // All six wait at once (one after another, only one wait would exist at a time) on the one held attempt.
+            // All six wait at once on the one held attempt: one after another, only one wait would exist at a time (the
+            // guard only turns that into a failure instead of a hang).
             await _app.Sabnzbd.Held.WaitAsync(Cancel);
-            await _waits.WaitForTimersAsync(6, Cancel);
+            await _waits.WaitForTimersAsync(6, Cancel).WaitAsync(TimeSpan.FromMinutes(2), Cancel);
             Assert.DoesNotContain(loads, load => load.IsCompleted);
             _waits.FireAll();
-            var cards = await Task.WhenAll(loads);
+
+            // Each finishes within that one wait window: a caller that went on to wait again would start a timer the
+            // test never fires instead of finishing.
+            var all = Task.WhenAll(loads);
+            Assert.Same(all, await Task.WhenAny(all, _waits.WaitForTimersAsync(7, Cancel)));
+            var cards = await all;
 
             // Every card gave up after its own wait while the attempt was still held: none waited for the attempt or for
             // another card, and none sent its own request.
@@ -67,7 +73,7 @@ public sealed class DownloaderStallTests : IDisposable
         {
             var stalled = DownloaderTestApp.DataAsync(user, "sabnzbd");
             await _app.Sabnzbd.Held.WaitAsync(Cancel);
-            await _waits.WaitForTimersAsync(1, Cancel);
+            await _waits.WaitForTimersAsync(1, Cancel).WaitAsync(TimeSpan.FromMinutes(2), Cancel);
 
             await using (var scope = _app.Factory.Services.CreateAsyncScope())
             {

@@ -192,7 +192,7 @@ internal sealed partial class TautulliFeed(TimeProvider time, ILogger<TautulliFe
     {
         try
         {
-            using var timeout = new CancellationTokenSource(FetchTimeout);
+            using var timeout = new CancellationTokenSource(FetchTimeout, time);
             var value = await fetch(timeout.Token);
             shared.Store(key, time.GetUtcNow() + lifetime(value), value);
             return value;

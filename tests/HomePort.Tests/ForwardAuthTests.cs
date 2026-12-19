@@ -953,15 +953,13 @@ public sealed class ForwardAuthTests(ForwardAuthFixture fixture) : IClassFixture
         fixture.Lookups.Hold = hold;
         try
         {
-            var watch = System.Diagnostics.Stopwatch.StartNew();
             var deny = SendAsync($"/api/v2/auth/999/deny/{list}", headers: client);
             var allow = SendAsync($"/api/v2/auth/0/allow/{list}", headers: client);
             using var denied = await deny;
             using var allowed = await allow;
-            watch.Stop();
 
-            // One after another, these lookups would never finish; together they end with the 3-second budget.
-            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), $"took {watch.Elapsed}");
+            // The lookups never end on their own, so answering at all means the list's budget ended them (that it's one
+            // budget for all of them is checked with a controlled clock below).
             Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
             Assert.Equal("User is blacklisted", (await EnvelopeAsync(denied)).GetProperty("message").GetString());
             Assert.Equal(HttpStatusCode.Unauthorized, allowed.StatusCode);
@@ -1254,6 +1252,39 @@ public sealed class ForwardAuthUnitTests
         Assert.Equal(HostNameMatch.Unknown, tooStale);
         // The first lookup, the background refresh (timed out, so the old answer stayed) and the one once it was too stale.
         Assert.Equal(3, lookups.Calls.Count);
+    }
+
+    [Fact]
+    public async Task A_long_list_of_slow_names_is_looked_up_at_once_within_one_budget()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        // The budget runs on timers only the test fires, and these lookups never end on their own.
+        var timers = new ManualTimers();
+        var lookups = new FakeHostNameLookups(timers) { Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var names = Enumerable.Range(0, GateSettings.MaxResolvableHostNames).Select(i => $"stuck{i}.example.test").ToList();
+        var resolvable = names.ToHashSet(StringComparer.Ordinal);
+        try
+        {
+            var deny = ClientLists.ContainsAsync(names, "10.0.0.5", resolvable, lookups, unknownIsListed: true, cancel);
+            var allow = ClientLists.ContainsAsync(names, "10.0.0.5", resolvable, lookups, unknownIsListed: false, cancel);
+
+            // Every name is already being looked up (once, shared by both lists): one after another, only the first would be.
+            Assert.Equal(names.Order(StringComparer.Ordinal), lookups.Calls.Order(StringComparer.Ordinal));
+            Assert.False(deny.IsCompleted || allow.IsCompleted);
+
+            // Ending the budgets that exist now ends both lists; a list that started another budget would wait on it.
+            var budgets = timers.Count;
+            timers.FireAll();
+            var lists = Task.WhenAll(deny, allow);
+            Assert.Same(lists, await Task.WhenAny(lists, timers.WaitForTimersAsync(budgets + 1, cancel)));
+            var (denied, allowed) = (await deny, await allow);
+            Assert.True(denied);
+            Assert.False(allowed);
+        }
+        finally
+        {
+            lookups.Hold.TrySetResult();
+        }
     }
 
     [Fact]

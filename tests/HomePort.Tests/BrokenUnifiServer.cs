@@ -35,6 +35,12 @@ internal sealed class BrokenUnifiServer : IAsyncDisposable
 
     public int HealthCalls => _healthCalls;
 
+    /// <summary>Completes once a <c>stall</c> answer has sent its headers and part of its body.</summary>
+    public TaskCompletionSource Stalled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Completes once the client gave up on a stalled answer (closed the request).</summary>
+    public TaskCompletionSource StallAborted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public string Url => _app.Urls.First();
 
     public static async Task<BrokenUnifiServer> StartAsync(string body)
@@ -56,12 +62,14 @@ internal sealed class BrokenUnifiServer : IAsyncDisposable
             http.Response.ContentLength = 1000;
             await http.Response.Body.WriteAsync("{\"meta\":"u8.ToArray());
             await http.Response.Body.FlushAsync();
+            Stalled.TrySetResult();
             try
             {
                 await Task.Delay(Timeout.Infinite, http.RequestAborted);
             }
             catch (OperationCanceledException)
             {
+                StallAborted.TrySetResult();
             }
 
             return;

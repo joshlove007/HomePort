@@ -344,12 +344,13 @@ public sealed class PlexWidgetTests : IDisposable
     [Fact]
     public async Task A_plex_that_sends_headers_and_then_stalls_fails_within_the_timeout()
     {
+        _app.RequestTimeout = TimeSpan.FromSeconds(2);
         await _app.SetUpAsync();
         using var user = await _app.ClientAsync("plex-stall", GroupLevels.User);
         _app.Fake.Stall = true;
 
         // A stalled body read only ends when it's cancelled, and the test never cancels one: HomePort's own request
-        // timeout (2 s in PlexTestApp) has to, and the answers then come from HomePort. The deadline is only there so a
+        // timeout (2 s here) has to, and the answers then come from HomePort. The deadline is only there so a
         // read nobody cancels fails the test instead of hanging it; it's far above the timeout, so load can't trip it.
         var calls = Task.Run(async () =>
         {

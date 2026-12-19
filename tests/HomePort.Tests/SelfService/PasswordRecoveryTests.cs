@@ -237,6 +237,9 @@ public sealed class PasswordRecoveryTests : IClassFixture<SelfServiceFixture>
         var known = await CompatAsync(client, "reset-compat@example.test");
         var unknown = await CompatAsync(client, "nobody@example.test");
         var missing = await CompatAsync(client, null);
+        // The email is sent in the background, which reads the settings again: it has to arrive before recovery is
+        // switched off, or the background job may rightly send nothing.
+        await _fixture.Smtp.WaitForAsync(m => m.To == "reset-compat@example.test");
         await _fixture.UseSelfServiceAsync(new SelfServiceSettings { RecoveryEnabled = false });
         var off = await CompatAsync(client, "reset-compat@example.test");
 
@@ -245,7 +248,6 @@ public sealed class PasswordRecoveryTests : IClassFixture<SelfServiceFixture>
         Assert.Equal(HttpStatusCode.UnprocessableEntity, missing.Status);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, off.Status);
         Assert.Contains("Email functionality is not enabled", off.Body, StringComparison.Ordinal);
-        await _fixture.Smtp.WaitForAsync(m => m.To == "reset-compat@example.test");
     }
 
     [Fact]
