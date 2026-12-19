@@ -10,7 +10,7 @@ internal static class PiholeCard
     {
         if (results is null)
         {
-            return View(settings, [], "Enter each Pi-hole's http(s) address, at most four, separated by commas.");
+            return View(settings, [], "Enter each Pi-hole's http(s) address, at most four, separated by commas.", HomepageCardFailure.Settings);
         }
 
         var ok = results.Where(r => r.Result is { Outcome: PiholeOutcome.Ok, Stats: not null }).ToList();
@@ -26,12 +26,17 @@ internal static class PiholeCard
         List<object> blocks = settings.Combine && ok.Count > 1
             ? [Combined(ok.Select(r => r.Result.Stats!).ToList())]
             : ok.Select(r => Block(results.Count > 1 ? r.Name : null, r.Result.Stats!)).ToList();
-        return View(settings, blocks, problem);
+        // Nothing to show is a failure of the whole card; one Pi-hole of several is a note under the others.
+        var failure = ok.Count > 0 ? null
+            : failed.Any(r => r.Result.Outcome == PiholeOutcome.CredentialsRejected) ? HomepageCardFailure.Credentials
+            : HomepageCardFailure.Unavailable;
+        return View(settings, blocks, problem, failure);
     }
 
-    private static object View(PiholeSettings settings, List<object> blocks, string? problem) => new
+    private static object View(PiholeSettings settings, List<object> blocks, string? problem, string? failure = null) => new
     {
         showTitle = settings.HeaderToggle,
+        failure,
         problem,
         blocks,
     };

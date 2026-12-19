@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.RegularExpressions;
+using HomePort.Web.Tabs;
 
 namespace HomePort.Web.Homepage;
 
@@ -16,6 +17,27 @@ internal sealed record HomepageWidgetInfo(HomepageWidgetAttribute Attribute, Typ
 
     /// <summary>Where homepage.js fetches the card's data.</summary>
     public string DataUrl => HomepageEndpoints.DataPath + Type;
+
+    /// <summary>The widget's admin page, or the homepage admin page when it has none of its own.</summary>
+    public string SettingsLink => Attribute.SettingsPage ?? HomepageCards.AdminPage;
+
+    /// <summary>The app logo for the card's header.</summary>
+    public TabIcon Icon => TabIcons.Resolve(Attribute.Icon ?? DefaultIcon(Type));
+
+    // dashboard-icons names where they differ from the widget type; queue widgets share their app's logo.
+    private static string DefaultIcon(string type)
+    {
+        var app = type.EndsWith("queue", StringComparison.Ordinal) && type.Length > "queue".Length ? type[..^"queue".Length] : type;
+        return app switch
+        {
+            "pihole" => "dashboard-icons::pi-hole",
+            "adguard" => "dashboard-icons::adguard-home",
+            "uptimekuma" => "dashboard-icons::uptime-kuma",
+            "speedtest" => "dashboard-icons::librespeed",
+            "bookmarks" => "materialize::bookmark-multiple",
+            _ => "dashboard-icons::" + app,
+        };
+    }
 
     /// <summary>A fresh instance for calling the widget's hooks.</summary>
     public HomepageWidgetComponent Create() => (HomepageWidgetComponent)Activator.CreateInstance(Component)!;

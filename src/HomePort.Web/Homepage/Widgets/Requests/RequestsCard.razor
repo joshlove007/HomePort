@@ -21,9 +21,9 @@
         .hp-requests .hp-requests-year { flex: none; color: var(--hp-muted); font-size: .85rem; }
         .hp-requests .hp-requests-meta { display: flex; flex-wrap: wrap; gap: .15rem .75rem; margin-top: .25rem; color: var(--hp-muted); font-size: .8rem; }
         .hp-requests .hp-requests-status { color: var(--hp-text); font-weight: 600; }
-        .hp-requests .hp-requests-pending .hp-requests-status { color: #b45309; }
-        .hp-requests .hp-requests-available .hp-requests-status { color: var(--hp-teal); }
-        .hp-requests .hp-requests-declined { border-color: #dc2626; }
+        .hp-requests .hp-requests-pending .hp-requests-status { color: var(--hp-warn); }
+        .hp-requests .hp-requests-available .hp-requests-status { color: var(--hp-ok); }
+        .hp-requests .hp-requests-declined { border-color: var(--hp-error); }
         .hp-requests .hp-requests-actions { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
         .hp-requests .hp-requests-actions:not(:has(button:not([hidden]))) { display: none; }
     </style>

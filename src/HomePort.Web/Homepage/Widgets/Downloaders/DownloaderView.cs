@@ -34,6 +34,7 @@ internal static class DownloaderView
             {
                 title,
                 ok = false,
+                failure = snapshot.Outcome == DownloaderOutcome.Disconnected ? HomepageCardFailure.Unavailable : HomepageCardFailure.Credentials,
                 problem = Problem(app, snapshot.Outcome),
                 items = Array.Empty<object>(),
                 history = Array.Empty<object>(),
