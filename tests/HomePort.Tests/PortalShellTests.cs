@@ -225,7 +225,7 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         Assert.InRange(userHtml.IndexOf("js/portal-start", StringComparison.Ordinal), 0, userHtml.IndexOf("data-hp-shell", StringComparison.Ordinal));
         Assert.Contains("Opening Pane Sonarr", pane, StringComparison.Ordinal);
         Assert.Contains("class=\"hp-pane-failed\" role=\"alert\"", pane, StringComparison.Ordinal);
-        Assert.Contains("<h2>Pane Sonarr didn't load here</h2>", pane, StringComparison.Ordinal);
+        Assert.Contains("<h2 data-hp-reason=\"timeout insecure blocked\">Pane Sonarr didn't load here</h2>", pane, StringComparison.Ordinal);
         Assert.Contains("class=\"hp-button\" href=\"https://pane-sonarr.example.test/?u=pane-user\" target=\"_blank\" rel=\"noopener\"", pane, StringComparison.Ordinal);
         Assert.Contains("data-hp-retry", pane, StringComparison.Ordinal);
         Assert.DoesNotContain("Edit tab", pane, StringComparison.Ordinal);
@@ -273,7 +273,40 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         var switcher = Switcher(html);
 
         Assert.Matches("<button type=\"button\" class=\"[^\"]*hp-palette-close\" data-hp-palette-close aria-label=\"Close search\"", switcher);
+        // Phones: the switcher fills the screen with Cancel in place of the close button (app.css picks one).
+        Assert.Contains("<button type=\"button\" class=\"hp-palette-cancel\" data-hp-palette-close>Cancel</button>", switcher, StringComparison.Ordinal);
         Assert.Contains("aria-keyshortcuts=\"Control+K Meta+K\"", WebUtility.HtmlDecode(html), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Pages_start_with_a_skip_link_and_nothing_takes_focus_on_load()
+    {
+        await SeedAsync(Iframe("Skip Shell", GroupLevels.User, order: 1));
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("skip-shell", GroupLevels.User));
+
+        var html = await user.GetStringAsync(new Uri("/tab/Skip%20Shell", UriKind.Relative), Ct);
+        var body = html[html.IndexOf("<body", StringComparison.Ordinal)..];
+        var skip = body.IndexOf("<a class=\"hp-skip-link\" href=\"#hp-main\" data-hp-skip>Skip to content</a>", StringComparison.Ordinal);
+
+        Assert.True(skip > 0, "No skip link");
+        Assert.DoesNotMatch("<(a|button|input|select|textarea|summary|iframe)[\\s>]", body[..skip]);
+        Assert.Contains("<main id=\"hp-main\" class=\"hp-content\" tabindex=\"-1\">", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("autofocus", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Iframe_panes_carry_their_tab_id_and_a_card_for_an_app_that_is_not_answering()
+    {
+        var tab = Iframe("Reach Shell", GroupLevels.User, order: 1);
+        await SeedAsync(tab, new Tab { Name = "Reach Docs", Url = "https://reach-docs.example.test", Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.User, Order = 2 });
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("reach-shell", GroupLevels.User));
+
+        var html = WebUtility.HtmlDecode(await user.GetStringAsync(new Uri("/tab/Reach%20Shell", UriKind.Relative), Ct));
+
+        Assert.Contains($"data-tab=\"Reach Shell\" aria-label=\"Reach Shell\" data-tab-id=\"{tab.Id}\" data-state=\"pending\"", html, StringComparison.Ordinal);
+        Assert.Contains("<h2 data-hp-reason=\"down\" hidden>Reach Shell isn't answering</h2>", html, StringComparison.Ordinal);
+        Assert.Contains("<h2 data-hp-reason=\"timeout insecure blocked\">Reach Shell didn't load here</h2>", html, StringComparison.Ordinal);
+        Assert.Contains("data-hp-show-anyway data-hp-reason=\"timeout down\"", html, StringComparison.Ordinal);
     }
 
     [Fact]

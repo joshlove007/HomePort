@@ -38,6 +38,14 @@
         <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" OnClick="() => Rows.Add(new GroupMappingRow())" Class="mt-1">Add mapping</MudButton>
     }
 
+    @if (GroupMappingRows.Stale(Effective, Groups) is { Count: > 0 } stale)
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+            @Join(stale) @(stale.Count == 1 ? "points" : "point") at a group that no longer exists, so sign-in gives
+            @GroupName(GroupMappingRows.GroupSignInGives(null, DefaultGroupId, Groups)) instead. Pick another group for @(stale.Count == 1 ? "it" : "them").
+        </MudAlert>
+    }
+
     <div class="hp-access-preview" aria-live="polite">
         <MudText Typo="Typo.subtitle2" HtmlTag="h3">Who goes where</MudText>
         <ul>
@@ -48,7 +56,16 @@
             @{ var (destinations, ignored) = Preview; }
             @foreach (var (groupId, sources) in destinations)
             {
-                <li>Members of @Join(sources) join <strong>@GroupName(groupId)</strong></li>
+                var gives = GroupMappingRows.GroupSignInGives(groupId, DefaultGroupId, Groups);
+                <li>
+                    @(UpdateGroups ? "Members of" : "New accounts for members of") @Join(sources) join <strong>@GroupName(gives)</strong>@(gives == groupId ? null : ", since the group they're mapped to no longer exists")
+                </li>
+            }
+            @if (destinations.Count > 0)
+            {
+                <li>@(UpdateGroups
+                        ? "People who already have an account move to their mapped group when they next sign in"
+                        : "People who already have an account keep their group: it isn't updated when they sign in")</li>
             }
             @foreach (var source in ignored)
             {
@@ -80,9 +97,13 @@
     [Parameter]
     public string Mode { get; set; } = HomePort.Web.Auth.Oidc.OidcSettings.ModeFirst;
 
-    /// <summary>What happens to someone no mapping matches, in words: "they get the default group (User)".</summary>
-    [Parameter, EditorRequired]
-    public string Fallback { get; set; } = string.Empty;
+    /// <summary>The group for someone no mapping matches (<c>OidcSettings.DefaultGroupId</c>); null is the group marked default.</summary>
+    [Parameter]
+    public int? DefaultGroupId { get; set; }
+
+    /// <summary>Whether sign-in moves existing accounts to their mapped group (<c>UpdateGroupsOnLogin</c>, as the provider applies it).</summary>
+    [Parameter]
+    public bool UpdateGroups { get; set; }
 
     [Parameter]
     public string EmptyText { get; set; } = "No mappings yet.";
@@ -109,11 +130,20 @@
         get
         {
             var groups = (_sample ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-            return HomePort.Web.Auth.Oidc.GroupMapper.Map(groups, Effective, Mode) is { } id
-                ? $"They'd join {GroupName(id)}."
-                : $"No mapping matches: {Fallback}";
+            if (HomePort.Web.Auth.Oidc.GroupMapper.Map(groups, Effective, Mode) is not { } id)
+            {
+                return $"No mapping matches: {Fallback}";
+            }
+
+            var gives = GroupMappingRows.GroupSignInGives(id, DefaultGroupId, Groups);
+            var stale = gives == id ? null : " (the group they're mapped to no longer exists)";
+            return UpdateGroups
+                ? $"They'd join {GroupName(gives)}{stale}, also if they already have an account."
+                : $"A new account would join {GroupName(gives)}{stale}; an account they already have keeps its group.";
         }
     }
+
+    private string Fallback => GroupMappingRows.Fallback(DefaultGroupId, Groups);
 
     // TODO: switch to the shared GroupLabels helper (Components/Admin/GroupLabels.cs) once it lands.
     private string GroupName(int id) => Groups.FirstOrDefault(g => g.Id == id)?.Name ?? MissingGroup.ToLowerInvariant();

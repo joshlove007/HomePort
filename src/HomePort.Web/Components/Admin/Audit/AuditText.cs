@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using HomePort.Data;
+using HomePort.Web.Admin.Audit;
 
 namespace HomePort.Web.Components.Admin.Audit;
 
@@ -153,15 +154,34 @@ internal static partial class AuditText
     }
 
     /// <summary>
-    /// The detail without the bits that read like code: "User 5 'bob': email" is "User 'bob': email", "enabled True" is
-    /// "turned on", "group 4" is who can see it, "method=local ip=…" is "Password · from …".
+    /// Who did it: the (redacted) username; "HomePort" for the jobs HomePort runs by itself (<see cref="SystemActions"/>);
+    /// "No user" for anything else recorded without one, like a failed sign-in.
     /// </summary>
-    public static string Detail(string? detail, IReadOnlyDictionary<int, string> groupNames)
+    public static string Who(string action, string? username) =>
+        AuditRedaction.Redact(username) is { Length: > 0 } name ? name
+        : SystemActions.Contains(action) ? "HomePort"
+        : "No user";
+
+    // Written by HomePort itself, never on someone's behalf.
+    private static readonly HashSet<string> SystemActions = new(StringComparer.Ordinal) { "audit.prune" };
+
+    // The areas whose "group N" is who may see something (a widget's or a tab's threshold). Anywhere else, like a
+    // group mapping or an account's group, it's the one group someone is put in.
+    private static readonly string[] VisibilityAreas = ["homepage.", "tab.", "category.", "bookmark", "gate."];
+
+    /// <summary>
+    /// The detail without the bits that read like code: "User 5 'bob': email" is "User 'bob': email", "enabled True" is
+    /// "turned on", "group 4" is who can see it for a widget or tab and the group's name for an account or a group
+    /// mapping, "method=local ip=…" is "Password · from …".
+    /// </summary>
+    public static string Detail(string action, string? detail, IReadOnlyDictionary<int, string> groupNames)
     {
         if (string.IsNullOrWhiteSpace(detail))
         {
             return string.Empty;
         }
+
+        var visibility = VisibilityAreas.Any(area => action.StartsWith(area, StringComparison.Ordinal));
 
         // Quoted parts are names ('True story', 'Bob's group 4'), which come from people, directories and identity
         // providers: they stay exactly as written.
@@ -170,8 +190,10 @@ internal static partial class AuditText
         {
             var text = EnabledFlag().Replace(parts[i], m => m.Groups[1].Value == "True" ? "turned on" : "turned off");
             text = Flag().Replace(text, m => m.Groups[1].Value == "True" ? "on" : "off");
-            text = GroupLevel().Replace(text, m => int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var level)
-                ? "visible to " + Visibility(level, groupNames)
+            text = GroupLevel().Replace(text, m => int.TryParse(m.Groups[2].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var level)
+                ? m.Groups[1].Length > 0 ? "group to " + GroupName(level, groupNames)
+                    : visibility ? "visible to " + Visibility(level, groupNames)
+                    : GroupName(level, groupNames)
                 : m.Value);
             text = MethodAndAddress().Replace(text, m => $"{Method(m.Groups[1].Value)} · from {m.Groups[2].Value}");
             text = SignInMethod().Replace(text, m => Method(m.Groups[1].Value));
@@ -181,6 +203,11 @@ internal static partial class AuditText
         // "Signed in with entra" under "Signed in with single sign-on": the provider is what's left to say.
         return SignedInWith().Replace(string.Concat(parts), m => ProviderName(m.Groups[2].Value));
     }
+
+    private static string GroupName(int id, IReadOnlyDictionary<int, string> groupNames) =>
+        groupNames.TryGetValue(id, out var name) ? $"the {name} group"
+        : id == GroupLevels.AnySignedIn ? "anyone signed in"
+        : "a group that no longer exists";
 
     // TODO: switch to the shared GroupLabels helper (Components/Admin/GroupLabels.cs) once it lands.
     private static string Visibility(int level, IReadOnlyDictionary<int, string> groupNames) => level switch
@@ -220,7 +247,7 @@ internal static partial class AuditText
     [GeneratedRegex(@"\b(True|False)\b")]
     private static partial Regex Flag();
 
-    [GeneratedRegex(@"\bgroup ([0-9]+)\b")]
+    [GeneratedRegex(@"\bgroup (to )?([0-9]+)\b")]
     private static partial Regex GroupLevel();
 
     [GeneratedRegex(@"\bmethod=(\S+)")]

@@ -196,6 +196,7 @@
                             }
                         </div>
                     }
+                    <GateBarOption @bind-Value="_form.InjectBar" />
                     <MudSwitch T="bool" @bind-Value="_form.Enabled" Color="Color.Primary" Label="Enabled" />
                     <MudSwitch T="bool" @bind-Value="_form.Maintenance" Color="Color.Warning" Label="Maintenance (show a maintenance page)" />
                     @if (_form.Maintenance)

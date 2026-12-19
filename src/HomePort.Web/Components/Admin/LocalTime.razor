@@ -1,4 +1,6 @@
-@* A time in words ("3 hours ago"), with the full local date and time on hover and focus. *@
+@* A time in words ("3 hours ago"), with the full local date and time on hover and focus. Inside a BrowserZone the words
+   follow its once-a-minute tick. *@
+@implements IDisposable
 @inject TimeProvider Time
 
 <MudTooltip Text="@Full" Inline="true">
@@ -8,6 +10,9 @@
 @code {
     [CascadingParameter]
     private BrowserTimeZone Zone { get; set; } = BrowserTimeZone.Utc;
+
+    [CascadingParameter]
+    private BrowserZone? Clock { get; set; }
 
     /// <summary>A UTC time.</summary>
     [Parameter, EditorRequired]
@@ -20,4 +25,22 @@
     private string Words => RelativeTime.Describe(Value, Time.GetUtcNow().UtcDateTime, Zone.Zone);
 
     private string Full => Zone.Full(Value);
+
+    protected override void OnInitialized()
+    {
+        if (Clock is not null)
+        {
+            Clock.Ticked += Refresh;
+        }
+    }
+
+    private void Refresh() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        if (Clock is not null)
+        {
+            Clock.Ticked -= Refresh;
+        }
+    }
 }

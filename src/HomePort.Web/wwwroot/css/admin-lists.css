@@ -44,6 +44,8 @@
   border: 1px solid var(--mud-palette-lines-default);
   border-radius: 12px;
   background: var(--mud-palette-surface);
+  /* The layouts below follow the list's own width, which the 260px drawer narrows, not the window's. */
+  container: hp-list / inline-size;
 }
 
 /* Column labels above the rows (desktop only). */
@@ -358,8 +360,10 @@
   --hp-list-grid: 32px minmax(0, 1fr) 7rem 7rem 40px;
 }
 
-@media (max-width: 959.98px) {
-  .hp-tab-list {
+/* Narrow lists (a small window, or the drawer taking room): no "who sees it" column. */
+@container hp-list (max-width: 759.98px) {
+  .hp-tab-list .hp-list-columns,
+  .hp-tab-list .hp-list-row {
     --hp-list-grid: 20px 32px minmax(0, 1fr) 8.5rem 52px 40px;
   }
 
@@ -368,17 +372,20 @@
   }
 }
 
-/* Phones: two lines per row (name, then category and how it opens), no columns, no drag handle. */
-@media (max-width: 599.98px) {
-  .hp-tab-list {
+/* Phone-narrow lists: two lines per row (name, then category and how it opens), no columns, no drag handle. */
+@container hp-list (max-width: 519.98px) {
+  .hp-tab-list .hp-list-columns,
+  .hp-tab-list .hp-list-row {
     --hp-list-grid: 32px minmax(0, 1fr) 52px 40px;
   }
 
-  .hp-category-list {
+  .hp-category-list .hp-list-columns,
+  .hp-category-list .hp-list-row {
     --hp-list-grid: 32px minmax(0, 1fr) 40px;
   }
 
-  .hp-group-list {
+  .hp-group-list .hp-list-columns,
+  .hp-group-list .hp-list-row {
     --hp-list-grid: 32px minmax(0, 1fr) 40px;
   }
 
@@ -400,7 +407,9 @@
   .hp-list-sub-mobile {
     display: block;
   }
+}
 
+@media (max-width: 599.98px) {
   .hp-list-search {
     flex-basis: 100%;
   }

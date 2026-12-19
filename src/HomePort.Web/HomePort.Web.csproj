@@ -36,6 +36,8 @@
     <EmbeddedResource Include="Icons\Fonts\*.txt" LogicalName="IconFonts.%(Filename).txt" />
     <!-- dashboard-icons logo names the admin icon picker searches (Icons/DashboardIcons.cs). -->
     <EmbeddedResource Include="Icons\DashboardIcons\dashboard-icons.txt" LogicalName="DashboardIcons.txt" />
+    <!-- The experimental HomePort button the gate serves on opted-in hosts (Gate/Proxy/BarScript.cs). -->
+    <EmbeddedResource Include="Gate\Proxy\bar.js" LogicalName="GateBar.js" />
     <None Include="..\..\THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 

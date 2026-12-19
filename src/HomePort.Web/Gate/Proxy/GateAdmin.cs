@@ -34,6 +34,7 @@ internal sealed class GateAppForm
     public string? ExtraFrameAncestors { get; set; }
 
     public bool FixHttpRedirects { get; set; }
+    public bool InjectBar { get; set; }
     public bool Enabled { get; set; } = true;
     public bool Maintenance { get; set; }
     public string? MaintenanceMessage { get; set; }
@@ -191,6 +192,7 @@ internal static class GateAdmin
         app.Framing = Enum.IsDefined(form.Framing) ? form.Framing : GateFraming.AppDecides;
         app.ExtraFrameAncestors = ancestors;
         app.FixHttpRedirects = form.FixHttpRedirects;
+        app.InjectBar = form.InjectBar;
         app.Enabled = form.Enabled;
         app.Maintenance = form.Maintenance;
         app.MaintenanceMessage = string.IsNullOrEmpty(message) ? null : message;
@@ -249,6 +251,7 @@ internal static class GateAdmin
         Framing = app.Framing,
         ExtraFrameAncestors = string.Join(", ", app.ExtraFrameAncestors),
         FixHttpRedirects = app.FixHttpRedirects,
+        InjectBar = app.InjectBar,
         Enabled = app.Enabled,
         Maintenance = app.Maintenance,
         MaintenanceMessage = app.MaintenanceMessage,

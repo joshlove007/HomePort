@@ -157,13 +157,42 @@ public sealed class TabsCompatTests : IClassFixture<HomePortFactory>
         (await PutAsync(client, $"/api/v2/tabs/{second.Id}", new { group_id = 2, group_id_max = 3 }))
             .AssertError(HttpStatusCode.Conflict, "Tab group_id must be greater than or equal to group_id_max");
 
-        (await PutAsync(client, $"/api/v2/tabs/{second.Id}", new { name = second.Name, @default = true, type = "2" })).AssertSuccess("Tab info updated");
+        (await PutAsync(client, $"/api/v2/tabs/{second.Id}", new { name = second.Name, @default = true, type = "1" })).AssertSuccess("Tab info updated");
 
         var tabs = await _factory.QueryAsync(db => db.Tabs.Where(t => t.Id == first.Id || t.Id == second.Id).ToDictionaryAsync(t => t.Id));
         Assert.False(tabs[first.Id].IsDefault);
         Assert.True(tabs[second.Id].IsDefault);
-        Assert.Equal(TabType.NewWindow, tabs[second.Id].Type);
+        Assert.Equal(TabType.Iframe, tabs[second.Id].Type);
         Assert.Contains(await _factory.AuditAsync("tab.update"), a => a.Detail == $"Tab {second.Id} '{second.Name}': name, default, type");
+    }
+
+    [Fact]
+    public async Task Only_a_tab_shown_in_the_portal_can_be_the_default()
+    {
+        // A database of its own: which tab the portal opens first depends on every tab there is.
+        using var factory = new HomePortFactory();
+        Tab Make(string name, TabType type, int order, bool isDefault = false) =>
+            new() { Name = name, Url = $"https://{name}.example.test", Image = "dashboard-icons::plex", Type = type, Enabled = true, GroupId = GroupLevels.Guest, Order = order, IsDefault = isDefault };
+        var window = Make("window", TabType.NewWindow, 1);
+        var home = Make("home", TabType.Iframe, 2, isDefault: true);
+        var next = Make("next", TabType.Iframe, 3);
+        await factory.UpdateAsync(async db =>
+        {
+            db.Tabs.AddRange(window, home, next);
+            await db.SaveChangesAsync();
+        });
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync("default-tabs", GroupLevels.CoAdmin));
+
+        // A new-window tab asking to be the default keeps the real one.
+        (await PostAsync(client, "/api/v2/tabs", new { name = "popup", url = "https://popup.example.test", image = "i", type = "2", @default = 1 })).AssertSuccess("Tab added");
+        var defaults = await factory.QueryAsync(db => db.Tabs.Where(t => t.IsDefault).Select(t => t.Name).ToListAsync());
+        Assert.Equal(["home"], defaults);
+        Assert.Contains("data-hp-initial=\"home\"", await client.GetStringAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken), StringComparison.Ordinal);
+
+        // The default tab turned into a new-window one loses the flag; the portal opens the first tab it shows.
+        (await PutAsync(client, $"/api/v2/tabs/{home.Id}", new { type = "2" })).AssertSuccess("Tab info updated");
+        Assert.Empty(await factory.QueryAsync(db => db.Tabs.Where(t => t.IsDefault).ToListAsync()));
+        Assert.Contains("data-hp-initial=\"next\"", await client.GetStringAsync(new Uri("/", UriKind.Relative), TestContext.Current.CancellationToken), StringComparison.Ordinal);
     }
 
     [Fact]
