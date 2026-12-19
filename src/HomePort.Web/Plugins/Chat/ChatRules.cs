@@ -114,10 +114,13 @@ internal static class ChatRules
     public static async Task<int> ClearAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)
     {
         var db = services.GetRequiredService<HomePortDb>();
-        var count = await db.ChatMessages.ExecuteDeleteAsync(cancellationToken);
+        // Up to the newest message now: one saved meanwhile has a higher id and stays. Pages drop any message event up
+        // to this id that arrives after the clear (a save and its event aren't one step).
+        var upTo = await db.ChatMessages.MaxAsync(m => (long?)m.Id, cancellationToken) ?? 0;
+        var count = await db.ChatMessages.Where(m => m.Id <= upTo).ExecuteDeleteAsync(cancellationToken);
         AdminAudit.Add(db, caller, services.GetRequiredService<TimeProvider>(), "chat.clear", string.Create(CultureInfo.InvariantCulture, $"Chat: {count} message(s) deleted"));
         await db.SaveChangesAsync(cancellationToken);
-        services.GetRequiredService<ChatHub>().Publish(new ChatEvent("clear", null));
+        services.GetRequiredService<ChatHub>().Publish(new ChatEvent("clear", new { upTo }));
         return count;
     }
 
