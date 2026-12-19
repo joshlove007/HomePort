@@ -207,7 +207,16 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   its `Leading` slot. The drawer is always there from 600px up. Light/dark is the header's `homeport_theme` choice:
   AdminLayout reads the cookie while prerendering (so MudBlazor's first paint is right; with no cookie a
   `prefers-color-scheme` stylesheet covers it until the live connection asks the browser) and
-  `wwwroot/js/admin-theme.js` passes header.js's `hp:themechange` to MudBlazor. Snackbars are bottom centre.
+  `wwwroot/js/admin-theme.js` passes header.js's `hp:themechange` to MudBlazor. Snackbars are bottom centre (set once
+  in `Components/UiSetup.cs`, see [Settings forms](#settings-forms)).
+- The admin Overview (`/admin`, `Components/Admin/AdminHome.razor`) reads `Admin/Overview/AdminOverview.cs`: a setup
+  checklist, a health card and the last ten audit entries in words (`ActivityText`). It must stay fast and work while
+  apps are down, so it never calls an app or identity provider: only the database, settings, local files and memory
+  (homepage loads are counted in memory by `Homepage/WidgetHealth.cs`: a card's data load, or a `GET` route with
+  `.WithWidgetErrors` whose own path words aren't `test`, `search`, `metadata` or `names`, counts when it fails or
+  when it got an answer from the app; one that read nothing counts as neither, and a 200 answer with a `failure`
+  field (`HomepageCardFailure`) counts as failed, since the card shows a problem). Facts only admins may see (database, backups,
+  two-factor sign-in of admins, the importer) are left out for co-admins.
 - Admin pages don't use `<HeadContent>`: only the last one rendered shows, and AdminLayout's carries `admin.css` and
   `header.js`. A page that needs its own stylesheet links it in its body (as the users, single sign-on and audit pages
   do with `css/admin-access.css`).
@@ -306,6 +315,50 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   (homarr-labs/dashboard-icons, names only; `update-dashboard-icons.py` next to it refreshes them); leaving a tab's
   name with no icon picks the logo of the same name (`DashboardIcons.Suggest`).
 
+### Settings forms
+
+Every admin settings page follows one pattern (styles in `wwwroot/css/admin-pages.css`):
+
+- **Page header:** `<div class="hp-page-header">` with the `h1` title and one line of description, the page's main
+  action (if any) on the right.
+- **Inputs are outlined and dense everywhere.** `Components/MudInputDefaults.cs` sets `Variant.Outlined` and
+  `Margin.Dense` on every MudBlazor text field, numeric field, select, autocomplete and picker, so don't pass `Variant`
+  or `Margin` on inputs (only to deliberately differ). Buttons are untouched.
+- **Labels say what, helper text says why.** The label is short; `HelperText` (shown below the field) explains it.
+- **Units in words.** Never ask for milliseconds. A duration stored in milliseconds (Organizr's names and values) is
+  edited with `<DurationField Label="Lockout" @bind-Milliseconds="_settings.LockoutMs" HelperText="..." />`: a number
+  and seconds / minutes / hours, shown in the largest unit that holds the stored value exactly, so opening and saving a
+  page never changes a value (`Durations`). Other units go in an end adornment: `Adornment="Adornment.End" AdornmentText="days"`.
+- **One save model: the unsaved-changes bar.** No Save button at the bottom of the form; instead
+  `UnsavedChangesBar` sticks to the bottom of the window, only while the form differs from what was loaded, with
+  "Unsaved changes · Discard · Save". Leaving the page with changes asks first (a dialog inside the admin, the
+  browser's own prompt for a reload or another site). Actions that apply at once (uploads, generating a key, test
+  buttons) stay where they are and aren't part of the form. To adopt it:
+
+  ```razor
+  <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+
+  @code {
+      private readonly FormSnapshot _saved = new();
+
+      private protected override async Task LoadAsync()
+      {
+          _settings = await ReadAsync(...);
+          _saved.Take(_settings);          // after loading, and again after every successful save
+      }
+
+      private void Discard() => _settings = _saved.Restore<MySettings>();
+  }
+  ```
+
+  A page that edits several objects bundles them in a small record (`SigninSettingsPage`'s `Form`) and snapshots
+  that. `FormSnapshot` compares JSON, so everything the record holds counts; keep typed passwords out of it unless
+  they're saved with the form (masked placeholders are fine). Pages on `AdminPage.ChangeAsync` get the snapshot
+  retaken for free, since a successful change calls `LoadAsync` again.
+- **Messages:** snackbars sit at the bottom centre for 4 seconds, one of each at a time. Success is short and names
+  the thing: "Menu settings saved", "Tab deleted" (no "Saved!" and no trailing period); it shows as a neutral
+  inverse-surface toast. Errors say what to do next.
+
 ### Tab shell
 
 - **Loading and failure.** Each iframe pane has `FramePaneStatus.razor` under its iframe; `portal.js` sets `data-state`
@@ -314,7 +367,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   the markup so an app that loads before `portal.js` still counts. The failure panel offers Open in a new window, Try
   again, Edit tab (Co-Admin and up) and, after a timeout, Show the page anyway. A browser can't see into another
   site's frame (an app refusing to be framed fires `load` like any other), so the detectable reasons are: `timeout`
-  (no `load` in 8 seconds), `insecure` (http:// app in an https:// portal, except localhost), `blocked` (a same-origin
+  (no `load` in 8 seconds), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:
+  `localhost`, `*.localhost`, 127.0.0.0/8 and `[::1]`), `blocked` (a same-origin
   frame left at `about:blank`, or the server hint below). For the rest, the header shows Reload and Open in a new
   window while an iframe tab is open (`HeaderModel.ShowTabActions`/`FrameUrl`, `hp:tabshown` carries `url`).
 - **Server hint (TODO, tab editor).** An admin-only, cached check of a *saved* tab URL's `X-Frame-Options` and
@@ -322,14 +376,19 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   portal's origin, render `data-frame-hint="blocked"` on that tab's `section.hp-pane` in `Home.razor`: `portal.js`
   then shows the failure panel straight away instead of loading the app (Try again still loads it). The panel's Edit
   tab link is `/admin/tabs?edit=<tab id>` (`FramePaneStatus.EditHref`); the tabs page should open that tab's editor.
-- **Quick switcher.** Ctrl+K / Cmd+K, `/` (when not typing) or the header's Search pill (wide screens) opens
-  `Components/Portal/QuickSwitcher.razor` (`js/palette.js`): every tab the caller can see and, for Co-Admin and up, the
-  admin pages from `AdminNav` (`QuickSwitcherEntries.For`). Rows are links; tab rows carry `data-hp-tab`, so Enter
-  opens them the way the sidebar does. Portal pages only for now; the admin layout could render the same markup.
+- **Quick switcher.** Ctrl+K / Cmd+K or the header's Search pill (wide screens; a round search button between 701 and
+  900px) opens `Components/Portal/QuickSwitcher.razor` (`js/palette.js`): every tab the caller can see and, for
+  Co-Admin and up, the admin pages from `AdminNav` (`QuickSwitcherEntries.For`). No single-key shortcut such as `/`
+  (WCAG 2.1.4). Rows are links; tab rows carry `data-hp-tab`, so Enter opens them the way the sidebar does. Tab moves
+  between the search box and the Close button (`data-hp-palette-close`); keys are ignored while an IME is composing.
+  Closing puts focus back on what opened it, or on the Apps button or account menu when it was opened from inside
+  those; after a tab is picked, on the open tab's link or a header button if the opener is gone. Portal pages only
+  for now; the admin layout could render the same markup.
 - **Remembered categories.** The sidebar's open and closed categories are kept in `localStorage` under
   `homeport.menu.<hash>` (`data-hp-store` on `#hp-sidebar`: the first 16 hex digits of SHA-256 of
   `homeport-menu:<user id>`, `guest` for guests), by category name. Only what people click counts, so the admin's
-  "expanded by default" still applies to the other categories. On wide screens the menu button hides the sidebar,
+  "expanded by default" still applies to the other categories. Switching tabs opens the new tab's category, but on page
+  load a category the user closed stays closed even when it holds the open tab. On wide screens the menu button hides the sidebar,
   remembered as `homeport.sidebar.<hash>` = `hidden`; `js/portal-start.js` (given the hash as `data-hp-store`) applies it
   before the first paint. On phones the sidebar slides over the content instead.
 - **Icons.** App icons are drawn bare by default; the `portal` section's `iconBackgrounds` (`none` or `subtle`, on
@@ -554,10 +613,12 @@ How it fits together:
   timeouts and network errors are `warn` (amber, earlier data stays visible below, retried after 5 s and then twice as long each time up to 5 minutes, even on a card that loads once); 401, 403, 409 and
   422 need someone to act, so they're `error` (red) and wait for Retry. The page header (`PageHeader` widget) greets
   "Good morning/afternoon/evening, <name>" with today's date from the browser's clock. The grid is columns of at least
-  320px, 16px apart, at most 1600px wide; a card body taller than 36rem scrolls. A card with its own `data-hp-src`
+  320px, 16px apart, at most 1600px wide, filled in the configured order (no dense backfilling, so a narrow card never
+  jumps ahead of a wide one and Tab order matches what you see); a card body taller than 36rem scrolls. A card with its own `data-hp-src`
   regions inside (Plex, Emby, Jellyfin) shows its body from the start instead of the skeleton, so they load on their own.
   The card's status, "Updated" time and panel come from every region that carries data: its own answer (unless it's
-  an empty `{}` framing regions, as Emby's and Jellyfin's) and each region inside. All fine is green; all failed shows
+  an empty `{}` framing regions, as Emby's and Jellyfin's, and Plex's when now playing is off or hidden) and each region
+  inside. "Updated" is the latest success of any of them, so it never goes back when one region then fails. All fine is green; all failed shows
   the panel; some failed is amber "Part of this couldn't refresh", the failed regions saying so in their own line. A
   200 answer whose body can't be read (or times out while it's read) is a failure too, not empty data.
 - **Data.** `homepage.js` fetches `GET /homepage/data/<type>` when the card is shown and then every refresh interval

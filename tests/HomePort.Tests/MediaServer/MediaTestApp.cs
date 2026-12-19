@@ -32,12 +32,17 @@ internal sealed class MediaTestApp : IDisposable
                     collection.AddHttpClient(IntegrationHttp.ClientName(type, tls)).ConfigurePrimaryHttpMessageHandler(() => Fake);
                 }
 
-                // The fake answers at once; a short timeout keeps the stalled-answer tests quick.
-                collection.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromSeconds(2));
+                collection.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = RequestTimeout);
                 services?.Invoke(collection);
             },
         };
     }
+
+    /// <summary>
+    /// The integrations' request timeout, read when the app is first used. Far beyond what a busy machine needs for the
+    /// fake's instant answers; a stalled-answer test sets a short one, as only the timeout can end its read.
+    /// </summary>
+    public TimeSpan RequestTimeout { get; set; } = TimeSpan.FromMinutes(2);
 
     public string Type { get; }
 

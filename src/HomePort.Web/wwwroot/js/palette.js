@@ -1,7 +1,8 @@
-// The quick switcher (Components/Portal/QuickSwitcher.razor): Ctrl+K or Cmd+K anywhere, "/" when not typing, or the
-// header's Search pill. Focus stays in the search box (a combobox); the arrow keys move the selection, Enter opens it
-// by clicking its link (so portal.js switches panes exactly as the sidebar does), Escape or a click outside closes it
-// and puts focus back where it was. Plain JavaScript, no build step.
+// The quick switcher (Components/Portal/QuickSwitcher.razor): Ctrl+K or Cmd+K anywhere, or the header's Search pill.
+// There's no single-key shortcut (WCAG 2.1.4). Focus starts in the search box (a combobox); the arrow keys move the
+// selection, Enter opens it by clicking its link (so portal.js switches panes exactly as the sidebar does), and Tab
+// moves between the search box and the Close button. Escape, Close or a click outside closes it and puts focus back
+// where it was. Plain JavaScript, no build step.
 (() => {
   'use strict';
 
@@ -11,6 +12,7 @@
   }
 
   const input = palette.querySelector('input');
+  const closeButton = palette.querySelector('button[data-hp-palette-close]');
   const empty = palette.querySelector('.hp-palette-empty');
   const options = [...palette.querySelectorAll('[role="option"]')];
   let active = null;
@@ -97,12 +99,43 @@
 
   const isOpen = () => !palette.hidden;
 
+  // Where focus goes back to. Opening closes the launcher and the menus, so for something inside one of those it's the
+  // button that opens it (the item itself is about to be hidden).
+  const returnTarget = element => {
+    if (!(element instanceof HTMLElement) || element === document.body) {
+      return null;
+    }
+    if (element.closest('#hp-launcher')) {
+      return document.querySelector('[data-hp-launcher-toggle]') ?? element;
+    }
+    return element.closest('details[data-hp-popup]')?.querySelector(':scope > summary') ?? element;
+  };
+
+  const focusable = element => element instanceof HTMLElement && element.isConnected &&
+    !element.closest('[hidden], [inert]') && element.getClientRects().length > 0;
+
+  // Showing a tab can hide what opened the switcher (a sidebar link on a phone, whose menu slides away): then the open
+  // tab's link, or the header button that leads back to the tabs.
+  const restoreFocus = () => {
+    if (!opener) {
+      return;
+    }
+    const candidates = [
+      opener,
+      document.querySelector('a[data-hp-tab][aria-current="page"]'),
+      document.querySelector('[data-hp-palette-open]'),
+      document.querySelector('[data-hp-launcher-toggle]'),
+      document.querySelector('.hp-menu-button'),
+    ];
+    candidates.find(focusable)?.focus();
+  };
+
   const open = () => {
     if (isOpen()) {
       input.focus();
       return;
     }
-    opener = document.activeElement;
+    opener = returnTarget(document.activeElement);
     window.HomePortHeader?.closeLauncher();
     document.querySelectorAll('details[data-hp-popup][open]').forEach(popup => {
       popup.open = false;
@@ -113,13 +146,13 @@
     input.focus();
   };
 
-  const close = restoreFocus => {
+  const close = refocus => {
     if (!isOpen()) {
       return;
     }
     palette.hidden = true;
-    if (restoreFocus && opener instanceof HTMLElement && opener.isConnected && opener !== document.body) {
-      opener.focus();
+    if (refocus) {
+      restoreFocus();
     }
     opener = null;
   };
@@ -136,18 +169,29 @@
   input.addEventListener('input', filter);
 
   palette.addEventListener('keydown', event => {
+    // An input method is composing (Japanese, Chinese, ...): Enter, the arrows and Escape are its keys, not ours, and
+    // nothing further up should act on them either.
+    if (event.isComposing || event.keyCode === 229) {
+      event.stopPropagation();
+      return;
+    }
+    const inField = event.target === input;
     switch (event.key) {
       case 'ArrowDown':
-        move(1);
-        break;
       case 'ArrowUp':
-        move(-1);
+        if (!inField) {
+          return;
+        }
+        move(event.key === 'ArrowDown' ? 1 : -1);
         break;
       case 'Enter':
+        if (!inField) {
+          return;
+        }
         if (active) {
-          const chosen = active;
+          // A tab row shows its tab (hp:tabshown closes the switcher); anything else closes it here.
+          active.click();
           close(true);
-          chosen.click();
         }
         break;
       case 'Escape':
@@ -155,9 +199,13 @@
         // The launcher and the menus close on Escape too; there's nothing else open to close.
         event.stopPropagation();
         break;
-      case 'Tab':
-        // The search box is the only stop in the dialog.
+      case 'Tab': {
+        // Focus stays in the dialog: the search box and the Close button.
+        const stops = [input, closeButton].filter(Boolean);
+        const index = stops.indexOf(document.activeElement);
+        stops[(index + (event.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
         break;
+      }
       default:
         return;
     }
@@ -197,6 +245,9 @@
   };
 
   document.addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) {
+      return;
+    }
     if (isShortcut(event)) {
       event.preventDefault();
       if (isOpen()) {
@@ -204,9 +255,6 @@
       } else {
         open();
       }
-    } else if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !isOpen() && !typing(event.target)) {
-      event.preventDefault();
-      open();
     }
   });
 
@@ -216,6 +264,6 @@
     }
   });
 
-  // A tab chosen here (or anywhere) has been shown.
-  document.addEventListener('hp:tabshown', () => close(false));
+  // A tab chosen here (or anywhere) has been shown: focus goes back to where it was, or near it if that's gone.
+  document.addEventListener('hp:tabshown', () => close(true));
 })();

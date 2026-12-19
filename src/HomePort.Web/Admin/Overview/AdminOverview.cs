@@ -1,0 +1,201 @@
+using System.Diagnostics;
+using System.Globalization;
+using HomePort.Data;
+using HomePort.Web.Admin.Audit;
+using HomePort.Web.Auth;
+using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Gate;
+using HomePort.Web.Homepage;
+using HomePort.Web.Settings;
+using HomePort.Web.Users;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.Admin.Overview;
+
+/// <summary>A step of the Overview's setup checklist. <paramref name="Optional"/> steps don't keep the checklist open.</summary>
+public sealed record SetupStep(string Title, string Hint, string Href, bool Done, bool Optional = false);
+
+public enum HealthLevel
+{
+    Ok,
+    Neutral,
+    Warn,
+}
+
+/// <summary>A line of the Overview's health card: "Version 1.2.0", "Homepage widgets: 2 aren't loading".</summary>
+public sealed record HealthRow(string Label, string Value, HealthLevel Level = HealthLevel.Ok, string? Detail = null, string? Href = null, string? LinkText = null);
+
+/// <summary>An audit entry in words (<see cref="ActivityText"/>), secrets masked.</summary>
+public sealed record ActivityLine(DateTime Time, string Text, string? Detail, bool Failed);
+
+/// <summary>
+/// What the admin Overview shows. Everything comes from the database, settings, local files and memory: no app or
+/// identity provider is asked anything, so the page is fast and works while they're down. Admin-only facts (the
+/// database, backups, two-factor sign-in of admins, the importer) are left out for co-admins.
+/// </summary>
+public sealed record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep> Setup, IReadOnlyList<HealthRow> Health, IReadOnlyList<ActivityLine> Activity)
+{
+    public const int ActivityCount = 10;
+    public const string ReleasesUrl = "https://github.com/joshlove007/HomePort/releases";
+    private const int DetailLength = 140;
+
+    /// <summary>Every required step is done, so the checklist can go.</summary>
+    public bool SetupDone => Setup.All(step => step.Done || step.Optional);
+
+    /// <param name="caller">As they are now (<c>AdminPage.ResolveCallerAsync</c>).</param>
+    internal static async Task<AdminOverview> LoadAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var settings = services.GetRequiredService<SettingsStore>();
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        var isAdmin = caller.GroupId == GroupLevels.Admin;
+        var databasePath = new SqliteConnectionStringBuilder(db.Database.GetConnectionString()).DataSource;
+        var backup = isAdmin ? LatestBackup(Path.GetDirectoryName(Path.GetFullPath(databasePath))!) : null;
+
+        // Only enabled tabs are in the portal's menu (PortalMenu).
+        var tabs = await db.Tabs.CountAsync(tab => tab.Enabled, cancellationToken);
+        var widgetTypes = await db.HomepageItems.AsNoTracking().Where(item => item.Enabled).Select(item => item.Type).Distinct().ToListAsync(cancellationToken);
+        var ldap = await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
+        var oidc = await OidcConfig.LoadAsync(settings, cancellationToken);
+        var signinSaved = await db.Settings.AnyAsync(section => section.Name == SigninSettings.Section, cancellationToken);
+        var gate = await settings.GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
+        var gatedApps = await db.GatedApps.CountAsync(app => app.Enabled, cancellationToken);
+        var sso = oidc.UsableProviders().Select(provider => provider.Preset.NameFor(provider.Settings)).ToList();
+
+        var setup = new List<SetupStep>
+        {
+            new("Add your apps as tabs", tabs > 0 ? $"{HumanText.Count(tabs, "tab")} in the menu." : "Tabs are the apps in the portal's menu.", "/admin/tabs", tabs > 0),
+            new("Turn on homepage widgets",
+                widgetTypes.Count > 0 ? $"{HumanText.Count(widgetTypes.Count, "widget")} on." : "Live cards for media, downloads, calendars and more.",
+                "/admin/homepage", widgetTypes.Count > 0),
+            new("Choose how people sign in", SignInHint(sso, ldap), "/admin/signin", sso.Count > 0 || ldap.UsedForSignIn || signinSaved),
+        };
+
+        if (isAdmin)
+        {
+            var twoFactor = await UserSignIns.WithTwoFactorAsync(db, cancellationToken);
+            var adminsWithTwoFactor = await db.Users.CountAsync(user => user.GroupId == GroupLevels.Admin && !user.Disabled && twoFactor.Contains(user.Id), cancellationToken);
+            setup.Add(new("Protect admins with two-factor sign-in",
+                adminsWithTwoFactor > 0 ? $"{HumanText.Count(adminsWithTwoFactor, "admin")} with two-factor sign-in." : "Turn it on for your own account under Account › Security.",
+                "/account/security", adminsWithTwoFactor > 0));
+
+            var imported = await db.AuditLog.AnyAsync(entry => entry.Action == "import.organizr", cancellationToken);
+            setup.Add(new("Bring in Organizr, or keep a backup",
+                imported ? "Imported from Organizr." : backup is not null ? $"A copy of the database was made {HumanText.Ago(backup.Value, now)}." : "Back up the data folder's database and keys/ together.",
+                "/admin/import", imported || backup is not null));
+        }
+
+        setup.Add(new("Built-in gate (optional)",
+            gate.ProxyEnabled ? $"On, for {HumanText.Count(gatedApps, "app")}." : "Puts HomePort's sign-in in front of other apps' hosts.",
+            "/admin/gate", gate.ProxyEnabled, Optional: true));
+
+        var health = new List<HealthRow>
+        {
+            new("Version", HomePortVersion.Text, HealthLevel.Neutral,
+                HomePortVersion.Commit == "n/a" ? null : $"Build {HomePortVersion.Commit[..Math.Min(7, HomePortVersion.Commit.Length)]}", ReleasesUrl, "What's new"),
+            new("Running for", HumanText.Length(now - Started()), HealthLevel.Neutral),
+        };
+
+        if (isAdmin)
+        {
+            health.Add(new("Database", HumanText.Size(DatabaseBytes(databasePath)), HealthLevel.Neutral,
+                backup is { } copied ? $"Last automatic copy {HumanText.Ago(copied, now)}" : "No automatic copy yet"));
+        }
+
+        health.Add(WidgetRow(widgetTypes, services.GetRequiredService<WidgetHealth>(), services.GetRequiredService<HomepageWidgets>(), now));
+        if (SsoRow(oidc, services.GetRequiredService<EntraCertificate>(), now) is { } ssoRow)
+        {
+            health.Add(ssoRow);
+        }
+
+        health.Add(new("Built-in gate", gate.ProxyEnabled ? $"On, {HumanText.Count(gatedApps, "app")}" : "Off", HealthLevel.Neutral, Href: "/admin/gate", LinkText: "Gate"));
+
+        var entries = await db.AuditLog.AsNoTracking()
+            .OrderByDescending(entry => entry.Time).ThenByDescending(entry => entry.Id)
+            .Take(ActivityCount)
+            .ToListAsync(cancellationToken);
+        var activity = entries.Select(entry => new ActivityLine(
+            entry.Time,
+            ActivityText.Describe(entry.Action, entry.Username is null ? null : AuditRedaction.Redact(entry.Username)),
+            Shorten(AuditRedaction.Redact(entry.Detail)),
+            AuditOutcomes.Failed(entry.Action))).ToList();
+
+        return new AdminOverview(isAdmin, setup, health, activity);
+    }
+
+    private static string SignInHint(List<string> sso, LdapSettings ldap) =>
+        sso.Count > 0 ? $"Single sign-on with {string.Join(", ", sso)}."
+        : ldap.UsedForSignIn ? "Passwords are checked against your directory."
+        : "HomePort passwords, a directory (LDAP) or single sign-on.";
+
+    private static HealthRow WidgetRow(List<string> enabled, WidgetHealth health, HomepageWidgets widgets, DateTime now)
+    {
+        if (enabled.Count == 0)
+        {
+            return new("Homepage widgets", "None on", HealthLevel.Neutral, Href: "/admin/homepage", LinkText: "Set up");
+        }
+
+        var loads = health.Snapshot().Where(load => enabled.Contains(load.Key)).ToList();
+        var failing = loads.Where(load => load.Value.Failing).Select(load => widgets.Find(load.Key)?.Title ?? load.Key).Order(StringComparer.OrdinalIgnoreCase).ToList();
+        var lastGood = loads.Select(load => load.Value.LastSuccess).Max();
+        var failures = loads.Sum(load => load.Value.Failures);
+        var lastGoodText = lastGood is { } good ? $"Last good load {HumanText.Ago(good, now)}" : "No good load yet";
+        var failuresText = failures > 0 ? $" · {HumanText.Count(failures, "failed load")} since HomePort started" : string.Empty;
+
+        return failing.Count > 0
+            ? new("Homepage widgets", $"{string.Join(", ", failing)} {(failing.Count == 1 ? "isn't" : "aren't")} loading", HealthLevel.Warn,
+                lastGoodText + failuresText, "/admin/homepage", "Check")
+            : lastGood is null
+                ? new("Homepage widgets", $"{enabled.Count} on", HealthLevel.Neutral, "Not loaded since HomePort started")
+                : new("Homepage widgets", $"{enabled.Count} on, loading fine", HealthLevel.Ok, lastGoodText + failuresText);
+    }
+
+    private static HealthRow? SsoRow(OidcConfig oidc, EntraCertificate entra, DateTime now)
+    {
+        var expiries = OidcExpiry.All(oidc, entra.Current, now);
+        if (expiries.Count == 0)
+        {
+            return null;
+        }
+
+        var soonest = expiries[0];
+        var date = soonest.Expires.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var renew = $"/admin/oidc/{soonest.ProviderId}";
+        return soonest.DaysLeft switch
+        {
+            < 0 => new("Single sign-on", $"The {soonest.What} for {soonest.Name} expired on {date}", HealthLevel.Warn,
+                $"Sign-in with {soonest.Name} fails until it's replaced.", renew, "Renew it"),
+            <= OidcExpiry.WarnDays => new("Single sign-on", $"The {soonest.What} for {soonest.Name} expires on {date}", HealthLevel.Warn,
+                $"In {HumanText.Count(soonest.DaysLeft, "day")}.", renew, "Renew it"),
+            _ => new("Single sign-on", "Credentials valid", HealthLevel.Ok, $"Next to expire: {soonest.Name}, {date}"),
+        };
+    }
+
+    private static DateTime Started()
+    {
+        using var process = Process.GetCurrentProcess();
+        return process.StartTime.ToUniversalTime();
+    }
+
+    private static long DatabaseBytes(string path) =>
+        new[] { path, path + "-wal" }.Where(File.Exists).Sum(file => new FileInfo(file).Length);
+
+    // DatabaseSetup names its copies homeport-<yyyyMMddHHmmss>.db (UTC); a copy keeps the original's write time.
+    private static DateTime? LatestBackup(string dataFolder)
+    {
+        var folder = Path.Combine(dataFolder, DatabaseSetup.BackupFolderName);
+        if (!Directory.Exists(folder))
+        {
+            return null;
+        }
+
+        return Directory.EnumerateFiles(folder, "homeport-*.db")
+            .Select(file => DateTime.TryParseExact(Path.GetFileNameWithoutExtension(file)["homeport-".Length..], "yyyyMMddHHmmss",
+                CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time) ? time : (DateTime?)null)
+            .Max();
+    }
+
+    private static string? Shorten(string text) =>
+        text.Length == 0 ? null : text.Length <= DetailLength ? text : text[..(DetailLength - 1)].TrimEnd() + "…";
+}
