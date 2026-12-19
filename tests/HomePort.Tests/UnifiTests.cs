@@ -266,6 +266,8 @@ public sealed class UnifiTests
         Assert.Equal(HomepageCardFailure.Unavailable, JsonElement.Parse(await card.Content.ReadAsStringAsync(Cancel)).GetProperty("failure").GetString());
         // The card's load reused the compat route's cached failure; only the (uncached) test called again.
         Assert.Equal(2, server.HealthCalls);
+        // A card that shows a problem is a failed load on the admin Overview, not a good one.
+        Assert.True(factory.Services.GetRequiredService<WidgetHealth>().Snapshot()["unifi"].Failing);
     }
 
     [Fact]

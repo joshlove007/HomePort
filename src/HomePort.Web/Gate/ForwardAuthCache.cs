@@ -13,6 +13,12 @@ internal sealed record ForwardAuthIdentity(int? UserId, string Username, string?
 
     /// <summary>The HomePort session behind a signed-in identity. Server-side only, never sent anywhere.</summary>
     public string? SessionId { get; init; }
+
+    /// <summary>The account's display name, when it has one.</summary>
+    public string? DisplayName { get; init; }
+
+    /// <summary>The name to show for the person: <see cref="DisplayName"/>, else <see cref="Username"/>.</summary>
+    public string NameToShow => string.IsNullOrWhiteSpace(DisplayName) ? Username : DisplayName;
 }
 
 /// <summary>

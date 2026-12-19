@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Users.Identity;
 
 namespace HomePort.Web.Users.Avatars;
 
@@ -9,7 +10,8 @@ namespace HomePort.Web.Users.Avatars;
 /// Whatever the settings, it also deletes avatar files nothing refers to any more, once an hour
 /// (<see cref="AvatarFiles.SweepOrphansAsync"/>).
 /// </summary>
-internal sealed partial class AvatarRefreshService(IServiceScopeFactory scopes, AvatarSync sync, AvatarFiles files, TimeProvider time, ILogger<AvatarRefreshService> logger) : BackgroundService
+internal sealed partial class AvatarRefreshService(
+    IServiceScopeFactory scopes, AvatarSync sync, DirectoryAttributeRefresh attributes, AvatarFiles files, TimeProvider time, ILogger<AvatarRefreshService> logger) : BackgroundService
 {
     /// <summary>How often the settings are re-read while nothing is due.</summary>
     internal static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(5);
@@ -39,7 +41,7 @@ internal sealed partial class AvatarRefreshService(IServiceScopeFactory scopes, 
 
                 try
                 {
-                    await sync.RefreshDirectoryPhotosAsync(stoppingToken);
+                    await RunDirectoryRefreshAsync(sync, attributes, stoppingToken);
                 }
                 finally
                 {
@@ -56,6 +58,19 @@ internal sealed partial class AvatarRefreshService(IServiceScopeFactory scopes, 
                 LogRunFailed(logger, exception);
                 await Task.Delay(CheckInterval, time, stoppingToken);
             }
+        }
+    }
+
+    /// <summary>
+    /// One scheduled directory refresh: photos, then the identity attributes of linked accounts. When the photo pass
+    /// stopped on a failed lookup bind (or changed settings), the attribute pass doesn't try the same credentials again:
+    /// one failed bind per run, so a stale lookup password can't lock the account out.
+    /// </summary>
+    internal static async Task RunDirectoryRefreshAsync(AvatarSync sync, DirectoryAttributeRefresh attributes, CancellationToken cancellationToken)
+    {
+        if (!(await sync.RefreshPhotosAsync(cancellationToken)).Stopped)
+        {
+            await attributes.RefreshAsync(cancellationToken);
         }
     }
 

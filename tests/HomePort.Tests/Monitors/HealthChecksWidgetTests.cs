@@ -34,7 +34,7 @@ public sealed class HealthChecksWidgetTests : IDisposable
 
     private const string SecondProject = """{"checks": [{"name": "Mail queue", "slug": "mail", "tags": "prod", "status": "grace", "last_ping": "2026-12-18T08:00:00Z"}]}""";
 
-    private readonly MonitorTestApp _app = new(HealthChecksFeed.ClientName, TimeSpan.FromSeconds(1));
+    private readonly MonitorTestApp _app = new(HealthChecksFeed.ClientName, TimeSpan.FromMinutes(2));
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -227,9 +227,9 @@ public sealed class HealthChecksWidgetTests : IDisposable
         await stalled.SaveAsync(HealthChecksSettings.Section, Settings());
         await stalled.SetSecretAsync(HealthChecksSettings.ApiKeySecret, ApiKey);
         using var viewer = await stalled.UserAsync();
-        var started = DateTime.UtcNow;
+        // The body never ends, so answering at all means HomePort gave up reading it.
         Assert.Equal(HttpStatusCode.BadGateway, (await MonitorTestApp.CardAsync(viewer, Type)).Status);
-        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(15));
+        Assert.True(stalled.Upstream.StalledReadsCancelled > 0);
     }
 
     [Theory]

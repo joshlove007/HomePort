@@ -155,8 +155,8 @@ internal static class ForwardAuthCaller
     {
         var row = await db.Users.AsNoTracking()
             .Where(u => u.Id == active.UserId)
-            .Select(u => new { u.Email, GroupName = db.Groups.Where(g => g.Id == u.GroupId).Select(g => g.Name).FirstOrDefault() })
+            .Select(u => new { u.Email, u.DisplayName, GroupName = db.Groups.Where(g => g.Id == u.GroupId).Select(g => g.Name).FirstOrDefault() })
             .FirstOrDefaultAsync(cancellationToken);
-        return new ForwardAuthIdentity(active.UserId, active.Username, row?.Email, active.GroupId, row?.GroupName) { SessionId = sessionId };
+        return new ForwardAuthIdentity(active.UserId, active.Username, row?.Email, active.GroupId, row?.GroupName) { SessionId = sessionId, DisplayName = row?.DisplayName };
     }
 }

@@ -304,7 +304,7 @@
 
   // The card's status, "Updated" time and problem panel come from the regions that carry its data: the card's own
   // answer, and each refreshing region inside it. A card whose own answer is empty only frames its regions (Emby,
-  // Jellyfin), so that answer counts only when it fails. Results are kept per region, so one region's success never
+  // Jellyfin, Plex with now playing off), so that answer counts only when it fails. Results are kept per region, so one region's success never
   // hides another's failure.
   const cardRegions = card => regions.filter(region => region === card || (card.contains(region) && region.closest('.hp-widget') === card));
 
@@ -324,7 +324,8 @@
     if (good.length > 0) {
       const first = !card.hasAttribute('data-hp-loaded');
       card.setAttribute('data-hp-loaded', '');
-      card.dataset.hpUpdatedAt = String(Math.max(...good.map(result => result.at)));
+      // The latest success of any region, so the time never goes back when the region that loaded last then fails.
+      card.dataset.hpUpdatedAt = String(Math.max(Number(card.dataset.hpUpdatedAt) || 0, ...good.map(result => result.at)));
       showUpdated(card);
       syncTitle(card);
       if (first) {

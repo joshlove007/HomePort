@@ -22,6 +22,11 @@ internal sealed class FakeUpstream : HttpMessageHandler
     /// <summary>Answer 200 with headers, then never finish the body.</summary>
     public bool StallBody { get; set; }
 
+    private int _stalledReadsCancelled;
+
+    /// <summary>Reads of a stalled body (<see cref="StallBody"/>) that the reader gave up on.</summary>
+    public int StalledReadsCancelled => Volatile.Read(ref _stalledReadsCancelled);
+
     public List<HttpRequestMessage> Requests { get; } = [];
 
     public List<string> Paths
@@ -49,7 +54,7 @@ internal sealed class FakeUpstream : HttpMessageHandler
 
         if (StallBody)
         {
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream(() => Interlocked.Increment(ref _stalledReadsCancelled))) });
         }
 
         return Task.FromResult(Respond(request));
@@ -71,7 +76,7 @@ internal sealed class FakeUpstream : HttpMessageHandler
         }
     }
 
-    private sealed class StallingStream : Stream
+    private sealed class StallingStream(Action cancelled) : Stream
     {
         public override bool CanRead => true;
 
@@ -85,7 +90,16 @@ internal sealed class FakeUpstream : HttpMessageHandler
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            await Task.Delay(Timeout.Infinite, cancellationToken);
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled();
+                throw;
+            }
+
             return 0;
         }
 
@@ -111,18 +125,27 @@ internal sealed class MonitorTestApp : IDisposable
 {
     public MonitorTestApp(string clientName, TimeSpan? requestTimeout = null)
     {
+        RequestTimeout = requestTimeout;
         Factory = new HomePortFactory
         {
             TestServices = services =>
             {
                 Upstream.Register(services, clientName);
-                if (requestTimeout is { } timeout)
+                if (RequestTimeout is { } timeout)
                 {
                     services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = timeout);
                 }
+
+                Configure?.Invoke(services);
             },
         };
     }
+
+    /// <summary>The integrations' request timeout. Read when the app is first used, so a test may change it before then.</summary>
+    public TimeSpan? RequestTimeout { get; set; }
+
+    /// <summary>More test services, added when the app is first used.</summary>
+    public Action<IServiceCollection>? Configure { get; set; }
 
     public FakeUpstream Upstream { get; } = new();
 

@@ -21,6 +21,34 @@ public sealed class User
     [MaxLength(254)]
     public string? Email { get; set; }
 
+    /// <summary>The name shown for the person (header, menus, greetings), for example AD <c>displayName</c>. Null shows <see cref="Username"/>.</summary>
+    [MaxLength(200)]
+    public string? DisplayName { get; set; }
+
+    /// <summary>
+    /// The long sign-in name, for example AD <c>userPrincipalName</c> or Entra <c>upn</c>. Unique and compared
+    /// case-insensitively when set; people may type it at the password sign-in instead of <see cref="Username"/>.
+    /// </summary>
+    [MaxLength(254)]
+    public string? PrincipalName { get; set; }
+
+    /// <summary>
+    /// Further email addresses (AD <c>otherMailbox</c>, say), one per line, lower case, without duplicates, never the
+    /// primary <see cref="Email"/> or <see cref="GuestEmail"/>. People may type any of them at the password sign-in.
+    /// </summary>
+    [MaxLength(OtherEmailsLimit)]
+    public string? OtherEmails { get; set; }
+
+    /// <summary>The most characters <see cref="OtherEmails"/> holds.</summary>
+    public const int OtherEmailsLimit = 4000;
+
+    /// <summary>The addresses in <see cref="OtherEmails"/>.</summary>
+    public IReadOnlyList<string> OtherEmailList() =>
+        string.IsNullOrEmpty(OtherEmails) ? [] : OtherEmails.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>The name to show for the person: <see cref="DisplayName"/>, else <see cref="Username"/>.</summary>
+    public string NameToShow => string.IsNullOrWhiteSpace(DisplayName) ? Username : DisplayName;
+
     /// <summary>Null for accounts that can only sign in through a directory or SSO. Imported bcrypt hashes stay as they are until the next sign-in.</summary>
     [MaxLength(500)]
     public string? PasswordHash { get; set; }

@@ -42,6 +42,19 @@ internal abstract class FakeDownloader : HttpMessageHandler
     /// <summary>Requests received, counted when they arrive (before any delay).</summary>
     public int Calls => Volatile.Read(ref _calls);
 
+    /// <summary>Released once for each request that reached <see cref="Hold"/> and waits there.</summary>
+    public SemaphoreSlim Held { get; } = new(0);
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            Held.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+
     protected async Task ThrowIfDownAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Interlocked.Increment(ref _calls);
@@ -53,6 +66,7 @@ internal abstract class FakeDownloader : HttpMessageHandler
 
         if (Hold is { } hold && picked)
         {
+            Held.Release();
             await hold.Task;
         }
 
