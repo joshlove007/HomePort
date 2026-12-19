@@ -96,8 +96,10 @@ internal sealed class OidcProviderSettings
     /// HomePort's own: how it proves itself at the token endpoint, <see cref="AuthSecret"/> (a confidential client),
     /// <see cref="AuthNone"/> (a public client that proves itself with PKCE alone and never sends a secret) or, for
     /// Entra, <see cref="AuthCertificate"/>. Only an Admin chooses it, on the provider's page. Empty until then (an
-    /// imported provider, say): sign-in sends the client secret if there is one, so a provider with no secret stored and
-    /// no secret file works as a public client, and the last-way-to-sign-in check counts it as one.
+    /// imported provider, say): sign-in sends the client secret if there is one, and none otherwise. The
+    /// last-way-to-sign-in check only counts such a provider's links while its secret is readable, as for
+    /// <see cref="AuthSecret"/>: without one, whether the provider lets HomePort in depends on how the client is
+    /// registered there. Only <see cref="AuthNone"/> counts without a secret.
     /// </summary>
     public string ClientAuth { get; set; } = AuthNotChosen;
 

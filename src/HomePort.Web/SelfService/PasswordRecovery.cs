@@ -4,6 +4,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Compat;
 using HomePort.Web.Mail;
 using HomePort.Web.Users;
+using HomePort.Web.Users.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.SelfService;
@@ -50,7 +51,8 @@ internal enum ResetResult
 }
 
 /// <summary>
-/// "Forgot password?" for HomePort's own passwords. A request (user name or email) always gets the same answer and
+/// "Forgot password?" for HomePort's own passwords. A request (user name, principal name or any of the account's email
+/// addresses; the email goes to the primary one) always gets the same answer and
 /// is handled in the background (<see cref="MailOutbox"/>), lookup included, so neither the answer nor its timing says
 /// whether the account exists. An eligible account gets a single-use link valid for 30 minutes
 /// (<see cref="AccountTokens"/>); directory and single sign-on accounts are told where to reset their password instead.
@@ -122,10 +124,11 @@ internal static class PasswordRecovery
             return;
         }
 
-        // Email isn't unique (imports can repeat one), so a few accounts may match; each is handled on its own.
-        var users = await db.Users.AsNoTracking()
-            .Where(u => u.Username == identifier || u.Email == identifier)
-            .OrderBy(u => u.Id).Take(5).ToListAsync(cancellationToken);
+        // The user name, principal name or any of the account's addresses, compared like sign-in and the collision checks
+        // compare them. Imports can repeat an address, so a few accounts may match; each is handled on its own, and the
+        // email always goes to the account's primary address, whichever of its names or addresses was typed.
+        var ids = await UserIdentity.HoldersAsync(db, identifier, 5, cancellationToken);
+        var users = await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).OrderBy(u => u.Id).ToListAsync(cancellationToken);
         if (users.Count == 0)
         {
             Audit(db, time, null, RequestAction + ".refused", $"no account matched; ip={ip}");

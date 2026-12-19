@@ -108,6 +108,17 @@ internal static class UserIdentity
     }
 
     /// <summary>
+    /// The ids (lowest first, at most <paramref name="max"/>) of every account with <paramref name="value"/> as its user
+    /// name, principal name, primary or other email, compared under <see cref="Key"/>. Imports can repeat a value, so
+    /// there may be several.
+    /// </summary>
+    public static async Task<List<int>> HoldersAsync(HomePortDb db, string value, int max, CancellationToken cancellationToken)
+    {
+        var key = Key(value);
+        return [.. (await IdentifiersAsync(db, cancellationToken)).Where(row => row.Has(key)).Select(row => row.Id).Order().Take(max)];
+    }
+
+    /// <summary>
     /// How identifiers compare, for sign-in matching and collision checks alike: trimmed, Unicode NFC, lower-cased with
     /// the invariant culture. SQLite's NOCASE only folds ASCII, so this is done here rather than in the database.
     /// </summary>

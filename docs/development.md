@@ -248,7 +248,9 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   only works while both are unchanged; a registration row carries the asked-for name, email and password hash (the
   account only exists once the link is used).
 - **Password reset** (`SelfService/PasswordRecovery.cs`): `/signin/recover` and the compat `POST /api/v2/users/recover`
-  call `RequestAsync`, which only checks the per-address limit and queues `ProcessAsync`. `RecoveryKind` decides per
+  call `RequestAsync`, which only checks the per-address limit and queues `ProcessAsync`. That finds accounts with
+  `UserIdentity.HoldersAsync` (user name, principal name, any address) and mails each one's primary address.
+  `RecoveryKind` decides per
   account (eligible, directory, single sign-on, admin while `recoveryForAdmins` is off, blocked, no usable email),
   reusing `PasswordChange.OfferAsync`. `/signin/reset?token=` shows the form (a GET changes nothing); `ResetAsync`
   re-checks the link in one `BEGIN IMMEDIATE` transaction, sets the hash, `UserRules.RevokeSessionsAsync` (signs out
@@ -256,7 +258,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 - **Registration** (`SelfService/Registration.cs`, section `signin.selfservice`, secret `signin.registrationPassword`):
   off by default. New accounts get `AuthSource = "register"` (`Registration.AuthSource`), `IdentifiersTrusted =
   false`, and a group from `Registration.GroupAsync` (never Admin, Co-Admin or Guest; null closes registration). Name
-  checks go through `UserRules.CheckUsernameAsync`/`CheckEmailAsync` plus directory link subjects. Directory sign-in
+  checks go through `UserRules.CheckUsernameAsync`/`CheckEmailAsync` (`UserIdentity.TakenByAsync`: anyone's user
+  name, principal name or address) plus directory link subjects. Directory sign-in
   refuses to reach a `register` account unless it is linked to it (`PasswordSignIn.UseExistingAccountAsync`).
 - **Limits**: `SelfService/RequestLimits.cs` (singleton, sliding windows per key, bounded memory): `recover-ip:`,
   `recover-user:`, `link-ip:`, `register-ip:` and `mail-test:<admin id>`; the plugins add `invite-ip:`,

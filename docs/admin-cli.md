@@ -18,7 +18,7 @@ sessions for a few seconds, hears about a command's changes on its next check.
 | Command | What it does |
 | --- | --- |
 | `list-admins` | Lists the Admin and Co-Admin accounts: where each came from, whether it has a password, two-factor sign-in and which links, and whether it can sign in right now by the current sign-in settings. Says so when no Admin can sign in. |
-| `create-admin <user> [--email <email>]` | Creates a local account in the Admin group, with a password read from standard input like `set-password`. For a fresh install with nothing to import; it also works when Admins exist (to get back in), and then says so. Refused when the user name or email is already used by another account, as a user name or an email. Prints what to do next. |
+| `create-admin <user> [--email <email>]` | Creates a local account in the Admin group, with a password read from standard input like `set-password`. For a fresh install with nothing to import; it also works when Admins exist (to get back in), and then says so. Refused when the user name or email is already used by another account, as a user name, a principal name or any of its email addresses (checked before the password is asked for, and again when it's saved). Prints what to do next. |
 | `set-password <user>` | Sets the account's HomePort password, read from standard input (never from the command line). At least 8 characters. Ends all of the account's sessions. Works for any account, imported, directory and single sign-on ones included; the account keeps its origin. |
 | `reset-2fa <user>` | Turns off two-factor sign-in (the TOTP secret and recovery codes go). The person signs in with their password alone and can set it up again. |
 | `link-ldap <user>` | Makes the account a directory account linked to the configured LDAP directory under its own user name, exactly as the importer does. Sign-in only lets the directory into an Admin or Co-Admin account that has this link. Refused when another account already holds that name in the directory. |
@@ -70,8 +70,8 @@ Each one checks again on the server that you're still a signed-in Admin. Nobody 
 in, here or on the single sign-on pages: set a password or link another sign-in first. A single sign-on link only
 counts as a way in while sign-in would accept it: its provider is switched on with a client id and discovery URL, the
 credential it signs in with is readable (for Entra ID with a certificate, the certificate; for a client with a secret,
-the stored secret or its file; a provider set to *public client* on its page needs neither, and so does one whose
-mode no Admin has chosen yet while it has no secret stored and no secret file), and the provider's discovery document, which HomePort
+the stored secret or its file; a provider set to *public client* on its page needs neither; one whose mode no Admin has
+chosen yet counts like a client with a secret, so only while its secret is readable), and the provider's discovery document, which HomePort
 reads (or takes from sign-in's cache) just before the check, names the issuer the link was made with. A secret file is
 also read just before the check (never while the database is locked for the change) and only counts if the provider
 still names that same file. A provider whose
