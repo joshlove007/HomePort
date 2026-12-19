@@ -1,0 +1,38 @@
+@* Asks the browser for its time zone once the page is live and hands it to every LocalTime inside. Until then (and
+   while prerendering) times show in UTC. *@
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+
+<CascadingValue Value="_zone">@ChildContent</CascadingValue>
+
+@code {
+    private BrowserTimeZone _zone = BrowserTimeZone.Utc;
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    private sealed record Reply(string? Zone, int Offset);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        try
+        {
+            var script = new Uri(new Uri(Navigation.BaseUri), Assets["js/admin-time.js"]).ToString();
+            await using var module = await JS.InvokeAsync<IJSObjectReference>("import", script);
+            var reply = await module.InvokeAsync<Reply>("zone");
+            _zone = BrowserTimeZone.From(reply.Zone, reply.Offset);
+            StateHasChanged();
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (JSException)
+        {
+        }
+    }
+}
