@@ -46,6 +46,7 @@ The Docker image is built from `docker/Dockerfile` and published to Docker Hub a
 [`joshlove007/homeport`](https://hub.docker.com/r/joshlove007/homeport) from the `main` branch.
 
 To run it on a Synology NAS behind DSM's reverse proxy and switch over from Organizr, see [docs/deploy.md](docs/deploy.md).
+Scripts that call the API should use a scoped [API token](docs/api-tokens.md) rather than the install-wide API key.
 
 ## Not affiliated with Organizr
 

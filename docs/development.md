@@ -832,6 +832,11 @@ publish):
   `/test/database`, which only look at HomePort's own data folder and database (admins only; `path` only before the
   first account) and never at a path or server named in the request.
 - Implement only from `docs/spec/`. If the spec doesn't say, ask for it to be extended; don't go looking.
+- Scoped API tokens (`ApiTokens/`, [api-tokens.md](api-tokens.md)) are a HomePort extra beside the install API key.
+  `CompatSession.ResolveApiKeyAsync` checks both; `CompatSession.IsApiKey` and `CompatCaller.From` count a token only
+  where `ApiTokenScopes.Covers` says its scopes reach, decided from the matched route's pattern and method (never the
+  raw path), and only under `/api/v2`. A token caller is `API token: <name>` at level 0 with no user id. A new route that
+  a narrow scope should reach goes in `ApiTokenScopes`; anything else needs the `admin` scope.
 - Housekeeping routes are mapped from `OpsCompatEndpoints.MapOpsCompat`: tab images and the icon catalogue
   (`ImagesCompatEndpoints`), backups, the journal mode and logs (`MaintenanceCompatEndpoints`, Admin only except the
   log routes; HomePort keeps no log files, so those answer an empty list), host ping (`PingCompatEndpoints`, Admin

@@ -1190,4 +1190,5 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
 - Josh's NAS rotation script works as it did: `PUT /api/v2/config` with the API key and
   `{"oidcEntraClientSecret": "...", "oidcEntraClientSecretExpires": "YYYY-MM-DD"}` replaces the secret
   `oidc.entra.clientSecret` and the expiry the admin warnings read. A client secret file set on the provider still wins
-  over the stored secret.
+  over the stored secret. Better: give the script an [API token](api-tokens.md) with only the `config:write` scope
+  (`Authorization: Bearer hp_...`); the body and answer are the same.
