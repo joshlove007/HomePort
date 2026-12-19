@@ -7,8 +7,14 @@ namespace HomePort.Web.Homepage.Widgets.Misc;
 /// YouTube search results by normalized query (trimmed, lower case, single spaces), kept for <see cref="KeepFor"/> so a
 /// repeated trailer lookup doesn't spend the admin's quota again. Only successful answers are kept; at most
 /// <see cref="MaxEntries"/>, the oldest going first. It also shares a search while it's on its way to YouTube
-/// (<see cref="Start"/>, <see cref="Running"/>), so identical searches at the same time make one call. A singleton.
+/// (<see cref="Search"/>), so identical searches at the same time make one call and spend one quota slot. A singleton.
 /// </summary>
+/// <summary>
+/// How a shared search ended: the <paramref name="Videos"/>; none and <paramref name="Limited"/> when the quota refused the
+/// search that would have made the call; none otherwise when YouTube answered, but not with results.
+/// </summary>
+internal sealed record YouTubeSearch(IReadOnlyList<YouTubeVideo>? Videos, bool Limited);
+
 internal sealed class YouTubeSearchCache(TimeProvider time)
 {
     public const int MaxEntries = 500;
@@ -17,30 +23,33 @@ internal sealed class YouTubeSearchCache(TimeProvider time)
 
     private readonly Dictionary<string, (DateTimeOffset Until, IReadOnlyList<YouTubeVideo> Videos)> _entries = new(StringComparer.Ordinal);
     private readonly Lock _lock = new();
-    private readonly ConcurrentDictionary<string, Task<YouTubeAnswer>> _running = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Task<YouTubeSearch>> _running = new(StringComparer.Ordinal);
 
     public static string Normalize(string query) =>
         string.Join(' ', query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
 
-    /// <summary>The search for <paramref name="query"/> that is on its way to YouTube right now, or null.</summary>
-    public Task<YouTubeAnswer>? Running(string query) => _running.TryGetValue(Normalize(query), out var search) ? search : null;
-
     /// <summary>
-    /// Runs <paramref name="search"/> for <paramref name="query"/>, or joins the one already running. A successful answer
-    /// is kept before the search stops counting as running, so a search arriving then finds it in the cache.
+    /// The answer for <paramref name="query"/>, sharing a search that's already on its way to YouTube (then
+    /// <paramref name="joined"/> is true). Only the search that starts the call (the winner) runs <paramref name="admit"/>,
+    /// the quota check, and only after looking in the cache once more, since a search that ended just before may have
+    /// left the answer there: joiners and cache hits never touch the quota. A refused admission is the
+    /// <see cref="YouTubeSearch.Limited"/> answer for everyone who joined. A successful answer is kept before the search
+    /// stops counting as running, so a search arriving then finds it in the cache.
     /// </summary>
-    public Task<YouTubeAnswer> Start(string query, Func<Task<YouTubeAnswer>> search)
+    public Task<YouTubeSearch> Search(string query, Func<bool> admit, Func<Task<YouTubeAnswer>> search, out bool joined)
     {
         var key = Normalize(query);
-        var answer = new TaskCompletionSource<YouTubeAnswer>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource<YouTubeSearch>(TaskCreationOptions.RunContinuationsAsynchronously);
         while (!_running.TryAdd(key, answer.Task))
         {
             if (_running.TryGetValue(key, out var running))
             {
+                joined = true;
                 return running;
             }
         }
 
+        joined = false;
         _ = RunAsync();
         return answer.Task;
 
@@ -48,13 +57,25 @@ internal sealed class YouTubeSearchCache(TimeProvider time)
         {
             try
             {
+                if (Find(query) is { } cached)
+                {
+                    answer.SetResult(new YouTubeSearch(cached, Limited: false));
+                    return;
+                }
+
+                if (!admit())
+                {
+                    answer.SetResult(new YouTubeSearch(null, Limited: true));
+                    return;
+                }
+
                 var result = await search();
                 if (result.Videos is { } videos)
                 {
                     Keep(query, videos);
                 }
 
-                answer.SetResult(result);
+                answer.SetResult(new YouTubeSearch(result.Videos, Limited: false));
             }
             catch (Exception exception)
             {
@@ -62,11 +83,10 @@ internal sealed class YouTubeSearchCache(TimeProvider time)
             }
             finally
             {
-                _running.TryRemove(new KeyValuePair<string, Task<YouTubeAnswer>>(key, answer.Task));
+                _running.TryRemove(new KeyValuePair<string, Task<YouTubeSearch>>(key, answer.Task));
             }
         }
     }
-
     public IReadOnlyList<YouTubeVideo>? Find(string query)
     {
         lock (_lock)

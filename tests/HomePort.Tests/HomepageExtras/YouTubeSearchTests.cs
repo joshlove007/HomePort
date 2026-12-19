@@ -84,7 +84,7 @@ public sealed class YouTubeSearchTests : IDisposable
     }
 
     [Fact]
-    public async Task A_burst_of_the_same_search_makes_one_call_and_spends_one_slot()
+    public async Task Simultaneous_identical_searches_join_one_call_and_spend_one_slot()
     {
         using var release = new ManualResetEventSlim();
         _app.Upstream.Respond = request =>
@@ -95,31 +95,32 @@ public sealed class YouTubeSearchTests : IDisposable
         await _app.SetSecretAsync(YouTubeClient.ApiKeySecret, ApiKey);
         await _app.SaveAsync(YouTubeSettings.Section, new YouTubeSettings { DailySearches = 1 });
         var clients = new List<HttpClient>();
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < 6; i++)
         {
             clients.Add(await _app.UserAsync());
         }
 
-        var first = CompatCalls.GetAsync(clients[0], Path);
+        // All at once: only the one that would make the call asks the quota; the rest join it, whoever comes first.
+        var searches = clients.Take(5).Select((client, i) => CompatCalls.GetAsync(client, i % 2 == 0 ? Path : "/api/v2/homepage/youtube/SOME%20movie%20%20trailer")).ToList();
         while (_app.Upstream.Requests.Count == 0)
         {
             await Task.Delay(10, Cancel);
         }
 
-        // The others ask while the first is still waiting for YouTube (or, at the latest, find its answer in the cache).
-        var others = clients.Skip(1).Select(client => CompatCalls.GetAsync(client, "/api/v2/homepage/youtube/SOME%20movie%20trailer")).ToList();
         await Task.Delay(300, Cancel);
         release.Set();
 
-        foreach (var result in await Task.WhenAll([first, .. others]))
+        foreach (var result in await Task.WhenAll(searches))
         {
             result.AssertSuccess(null);
         }
 
         Assert.Single(_app.Upstream.Requests);
+        // That was the day's one slot: a different search is refused without calling YouTube.
+        (await CompatCalls.GetAsync(clients[5], "/api/v2/homepage/youtube/another")).AssertError(HttpStatusCode.TooManyRequests, YouTubeCompat.TooMany);
+        Assert.Single(_app.Upstream.Requests);
         clients.ForEach(client => client.Dispose());
     }
-
     [Fact]
     public void The_daily_quota_counts_per_person_and_overall_over_a_sliding_day()
     {
