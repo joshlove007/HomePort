@@ -144,7 +144,8 @@ or you can remove them from Organizr before the final import.
 **Before you switch** (warnings, see [import.md](import.md#before-you-switch)) flags what behaves differently in
 HomePort: a directory on LDAPS or StartTLS (HomePort checks its certificate, so upload or provision its CA, and a
 server given as an IP address fails the name check), app addresses on `localhost` or `127.x` (inside a container they
-point at HomePort itself), and Organizr features that were switched on but that HomePort doesn't act on. Homepage
+point at HomePort itself; health check items and iCal feeds included, the feeds named by host only), and Organizr
+features that were switched on but that HomePort doesn't act on. Homepage
 widgets are counted as on and off.
 
 **Kept in the unmapped settings bag** lists the other Organizr keys HomePort keeps but doesn't act on; the ones that
