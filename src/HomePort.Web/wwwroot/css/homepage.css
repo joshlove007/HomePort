@@ -289,6 +289,124 @@
 .hp-widget[data-hp-expanded] .hp-widget-expand svg {
   transform: rotate(180deg);
 }
+
+/* A collapsed card that has its chip in the "Not answering" strip leaves the grid, so it leaves no hole; its chip's
+   details toggle brings it back (data-hp-expanded). */
+.hp-homepage > .hp-widget[data-hp-collapsed][data-hp-chipped]:not([data-hp-expanded]) {
+  display: none;
+}
+
+/* "Not answering (3)": one strip under the grid, a chip per card (logo, name, "since 14:02", Retry, details). */
+.hp-down-strip {
+  margin-top: 16px;
+  padding: 12px 16px 16px;
+  border: 1px solid color-mix(in srgb, var(--hp-warn) 35%, transparent);
+  border-radius: var(--hp-radius);
+  background: var(--hp-surface);
+}
+
+.hp-down-strip[hidden] {
+  display: none;
+}
+
+.hp-down-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-family: var(--hp-heading-font);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.hp-down-title svg {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  color: var(--hp-warn);
+}
+
+.hp-down-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hp-down-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 4px 4px 8px;
+  border: 1px solid var(--hp-border);
+  border-radius: var(--hp-radius);
+  background: var(--hp-bg);
+}
+
+.hp-down-chip > .hp-icon-tile {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+.hp-down-chip > .hp-icon-tile .hp-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.hp-down-chip > .hp-icon-tile .hp-glyph {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.hp-down-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.hp-down-name {
+  overflow: hidden;
+  font-size: .875rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-down-since {
+  color: var(--hp-warn);
+  font-size: .75rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.hp-down-retry.hp-widget-action {
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 0 8px 0 6px;
+}
+
+.hp-down-retry svg {
+  width: 18px;
+  height: 18px;
+}
+
+.hp-down-chip[aria-busy="true"] .hp-down-retry {
+  color: var(--hp-selected-text);
+  cursor: progress;
+}
+
+.hp-down-details[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
 /* The widget's own heading is replaced by the header row (homepage.js copies a custom title into it). */
 .hp-widget-body .hp-widget-title {
   display: none;
@@ -362,11 +480,13 @@
     animation: hp-pulse 1.2s ease-in-out infinite;
   }
 
-  .hp-widget:is([aria-busy="true"], :has([data-hp-src][aria-busy="true"])) > .hp-widget-head :is(.hp-widget-refresh, .hp-widget-collapsed-retry) svg {
+  .hp-widget:is([aria-busy="true"], :has([data-hp-src][aria-busy="true"])) > .hp-widget-head :is(.hp-widget-refresh, .hp-widget-collapsed-retry) svg,
+  .hp-down-chip[aria-busy="true"] .hp-down-retry svg {
     animation: hp-spin .8s linear infinite;
   }
 
-  .hp-widget-expand svg {
+  .hp-widget-expand svg,
+  .hp-down-details svg {
     transition: transform var(--hp-motion-fast) var(--hp-ease);
   }
 }
@@ -597,8 +717,16 @@
   }
 }
 
-/* Phones: the collapsed row's Retry is its word alone, leaving room for "not answering since". */
+/* Phones: the collapsed row's Retry is its word alone, leaving room for "not answering since"; chips are full rows. */
 @media (max-width: 480px) {
+  .hp-down-chip {
+    flex: 1 1 100%;
+  }
+
+  .hp-down-text {
+    flex: 1;
+  }
+
   .hp-widget-collapsed-retry svg {
     display: none;
   }

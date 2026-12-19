@@ -71,7 +71,7 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
     private static Task<HttpResponseMessage> Answer(HttpStatusCode status) => Task.FromResult(new HttpResponseMessage(status));
 
     [Fact]
-    public async Task Any_answer_from_the_app_is_up_and_only_up_or_down_comes_back()
+    public async Task Any_answer_from_the_app_is_up_and_only_the_state_comes_back()
     {
         _factory.App.Respond = (_, _) =>
         {
@@ -87,7 +87,7 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
         using (response)
         {
             Assert.Equal(HttpStatusCode.OK, status);
-            Assert.Equal("{\"up\":true}", body.GetRawText());
+            Assert.Equal("{\"state\":\"up\"}", body.GetRawText());
             Assert.Equal("no-store", response.Headers.CacheControl?.ToString());
         }
 
@@ -128,7 +128,7 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
         response.Dispose();
 
         Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Equal("{\"up\":false}", body.GetRawText());
+        Assert.Equal("{\"state\":\"down\"}", body.GetRawText());
         Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(10));
         if (behaviour is "bad-gateway" or "unavailable")
         {
@@ -147,7 +147,7 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
         var (_, body, response) = await AskAsync(client, tab.Id);
         response.Dispose();
 
-        Assert.True(body.GetProperty("up").GetBoolean());
+        Assert.Equal("up", body.GetProperty("state").GetString());
         Assert.Equal<HttpMethod>([HttpMethod.Head, HttpMethod.Get], _factory.App.Requests.Select(r => r.Method));
     }
 
@@ -166,7 +166,7 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
         var (_, body, response) = await AskAsync(client, tab.Id);
         response.Dispose();
 
-        Assert.True(body.GetProperty("up").GetBoolean());
+        Assert.Equal("up", body.GetProperty("state").GetString());
         Assert.All(_factory.App.Requests, request => Assert.Equal("redirects.example.test", request.RequestUri!.Host));
         Assert.Single(_factory.App.Requests);
     }
@@ -210,7 +210,7 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
     [InlineData("https://app.example.test/{username}/")]
     [InlineData("//app.example.test/")]
     [InlineData("/local/app/")]
-    public async Task Addresses_the_caller_could_steer_are_never_contacted(string url)
+    public async Task Addresses_the_caller_could_steer_are_never_contacted_and_unknown(string url)
     {
         var tab = new Tab { Name = "Steer " + Guid.NewGuid().ToString("N")[..8], Url = url, Type = TabType.Iframe, Enabled = true, GroupId = GroupLevels.Guest, Order = 1 };
         await _factory.Host.UpdateAsync(async db =>
@@ -226,7 +226,7 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
         using var response = await guest.SendAsync(request, Ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("{\"up\":true}", await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("{\"state\":\"unknown\"}", await response.Content.ReadAsStringAsync(Ct));
         Assert.Empty(_factory.App.Requests);
     }
     [Fact]
@@ -253,7 +253,7 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
         var (guestStatus, body, guestResponse) = await AskAsync(guest, everyone.Id);
         guestResponse.Dispose();
         Assert.Equal(HttpStatusCode.OK, guestStatus);
-        Assert.True(body.GetProperty("up").GetBoolean());
+        Assert.Equal("up", body.GetProperty("state").GetString());
     }
 
     [Fact]
@@ -295,7 +295,7 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
         nextResponse.Dispose();
 
         Assert.Equal(HttpStatusCode.TooManyRequests, limited);
-        Assert.False(body.TryGetProperty("up", out _));
+        Assert.False(body.TryGetProperty("state", out _));
         Assert.Equal(HttpStatusCode.OK, otherStatus);
         Assert.Equal(HttpStatusCode.OK, nextMinute);
         Assert.Equal(TabReachability.ChecksPerMinute + 2, _factory.App.Requests.Count);
@@ -309,13 +309,13 @@ public sealed class TabReachabilityTests : IClassFixture<TabReachabilityTests.Fa
 
         for (var i = 0; i < TabReachability.MaxCallers; i++)
         {
-            Assert.NotNull(await reachability.IsUpAsync(1_000_000 + i, app, $"guest:caller-{i}", fresh: false, Ct));
+            Assert.NotNull(await reachability.CheckAsync(1_000_000 + i, app, $"guest:caller-{i}", fresh: false, Ct));
         }
 
-        var newcomer = await reachability.IsUpAsync(2_000_000, app, "guest:newcomer", fresh: false, Ct);
-        var known = await reachability.IsUpAsync(2_000_001, app, "guest:caller-0", fresh: false, Ct);
+        var newcomer = await reachability.CheckAsync(2_000_000, app, "guest:newcomer", fresh: false, Ct);
+        var known = await reachability.CheckAsync(2_000_001, app, "guest:caller-0", fresh: false, Ct);
         _factory.Clock.Advance(TimeSpan.FromMinutes(1));
-        var nextMinute = await reachability.IsUpAsync(2_000_002, app, "guest:newcomer", fresh: false, Ct);
+        var nextMinute = await reachability.CheckAsync(2_000_002, app, "guest:newcomer", fresh: false, Ct);
 
         Assert.Null(newcomer);
         Assert.NotNull(known);
@@ -340,7 +340,7 @@ public sealed class TabReachabilityAddressTests : IClassFixture<HomePortFactory>
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Loopback_and_metadata_addresses_are_not_contacted_and_read_as_up()
+    public async Task Loopback_and_metadata_addresses_are_not_contacted_and_are_unknown()
     {
         using var listener = new TcpListener(IPAddress.IPv6Any, 0);
         listener.Server.DualMode = true;
@@ -364,8 +364,9 @@ public sealed class TabReachabilityAddressTests : IClassFixture<HomePortFactory>
         {
             var body = await client.GetStringAsync(new Uri(TabsEndpoints.ReachablePath(tab.Id), UriKind.Relative), Ct);
 
-            // Contacting the metadata address here would time out, which reads as down.
-            Assert.Equal("{\"up\":true}", body);
+            // Contacting the metadata address here would time out, which reads as down. Unknown lets portal.js offer a
+            // way out if the app (on this machine, say) never shows.
+            Assert.Equal("{\"state\":\"unknown\"}", body);
         }
 
         Assert.False(listener.Pending());

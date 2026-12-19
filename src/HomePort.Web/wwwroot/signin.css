@@ -195,7 +195,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 4.5rem 1rem 3rem;
+  padding: 3rem 1rem;
   color: var(--hp-text);
   font-family: var(--hp-font);
   line-height: 1.5;
@@ -261,41 +261,36 @@
   font-size: .8rem;
 }
 
-/* System / Light / Dark, top right. */
+/* Light · Dark · Auto: a quiet row of text buttons under the card. */
 .hp-signin-theme {
-  position: fixed;
-  top: 1rem;
-  right: 1rem;
-  display: inline-flex;
+  display: flex;
+  align-items: center;
   gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--hp-border);
-  border-radius: 999px;
-  background: var(--hp-surface);
-  box-shadow: var(--hp-signin-shadow);
+  margin-top: 1rem;
+  color: var(--hp-muted);
+  font-size: .8125rem;
 }
 
 .hp-signin-theme button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
+  min-height: 28px;
+  padding: 2px 8px;
   border: 0;
-  border-radius: 50%;
+  border-radius: 6px;
   background: none;
   color: var(--hp-muted);
+  font: inherit;
   cursor: pointer;
 }
 
 .hp-signin-theme button:hover {
   color: var(--hp-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .hp-signin-theme button[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--hp-blue) 14%, var(--hp-surface));
   color: var(--hp-text);
+  font-weight: 600;
 }
 
 .hp-signin-theme button:focus-visible {
@@ -313,7 +308,7 @@
   box-shadow: var(--hp-signin-shadow);
 }
 
-/* Frosted glass over a photo: the card, the brand and the theme button. */
+/* Frosted glass over a photo: the card, the brand and the theme row. */
 .hp-signin-photo .hp-card,
 .hp-signin-photo .hp-signin-brand,
 .hp-signin-photo .hp-signin-theme {
@@ -321,6 +316,13 @@
   background: var(--hp-signin-glass);
   -webkit-backdrop-filter: blur(18px) saturate(1.4);
   backdrop-filter: blur(18px) saturate(1.4);
+}
+
+/* The row never sits on the photo itself either. */
+.hp-signin-photo .hp-signin-theme {
+  padding: 2px 6px;
+  border: 1px solid var(--hp-signin-glass-border);
+  border-radius: 999px;
 }
 
 /* The mark never sits on the photo itself. */
@@ -678,7 +680,7 @@
 @media (max-width: 480px) {
   .hp-signin-page {
     align-items: flex-start;
-    padding: 4.25rem .75rem 2rem;
+    padding: 2rem .75rem;
   }
 
   .hp-signin-page .hp-card {
@@ -696,11 +698,6 @@
 
   .hp-signin-brand-name {
     font-size: 1.35rem;
-  }
-
-  .hp-signin-theme {
-    top: .6rem;
-    right: .6rem;
   }
 }
 

@@ -16,10 +16,10 @@
     {
         <div class="hp-signin-backdrop" style="background-image: url('@_backgroundUrl')" aria-hidden="true"></div>
     }
-    @((MarkupString)SignInChrome.ThemeSwitcher(_theme))
     <main class="hp-signin-main">
         @((MarkupString)SignInChrome.Brand(Assets["homeport-logo.svg"]))
         @Body
+        @((MarkupString)SignInChrome.ThemeSwitcher(_theme))
     </main>
 </div>
 <script src="@Assets["signin.js"]"></script>

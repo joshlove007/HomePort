@@ -304,6 +304,18 @@ public sealed class PortalNavigationTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Sidebar_navigation_also_names_the_open_app_with_its_logo_in_the_header()
+    {
+        await SeedAsync(_factory, NewTab("Sidebar Title", GroupLevels.Guest));
+        using var guest = _factory.AnonymousClient();
+
+        var html = await guest.GetStringAsync(new Uri("/tab/Sidebar%20Title", UriKind.Relative), Ct);
+
+        Assert.Contains("data-nav=\"sidebar\"", html, StringComparison.Ordinal);
+        Assert.Matches("data-hp-header-icon aria-hidden=\"true\"><span class=\"hp-icon-tile\">.*?</span></span>\\s*<span class=\"hp-header-title\" data-hp-header-title>Sidebar Title</span>", html);
+    }
+
+    [Fact]
     public async Task Pages_without_an_open_tab_leave_the_header_logo_slot_empty()
     {
         using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("icon-account", GroupLevels.User));

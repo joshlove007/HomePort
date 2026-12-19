@@ -255,14 +255,14 @@ h1:focus {
   flex: 1;
 }
 
-/* The open tab's logo: only in launcher navigation on wide screens, where no sidebar shows where you are, so the header
-   does (a divider, the logo and the name). */
+/* The open tab's logo and name after the brand on wide screens, in both navigation styles (a divider, the logo and the
+   name), so the header's Reload and Open buttons always say which app they act on. */
 .hp-header-app-icon {
   display: none;
 }
 
 @media (min-width: 701px) {
-  .hp-portal[data-nav="launcher"] .hp-header-app-icon:not(:empty) {
+  .hp-portal .hp-header-app-icon:not(:empty) {
     display: inline-flex;
     flex-shrink: 0;
     align-items: center;
@@ -271,7 +271,7 @@ h1:focus {
     border-left: 1px solid var(--hp-header-border);
   }
 
-  .hp-portal[data-nav="launcher"] .hp-header-app-icon:not(:empty) + .hp-header-title {
+  .hp-portal .hp-header-app-icon:not(:empty) + .hp-header-title {
     display: block;
     flex: 0 1 auto;
     margin-left: 8px;
@@ -620,6 +620,24 @@ details[open] > .hp-icon-button,
   display: none;
 }
 
+/* While more tiles wait below (header.js sets data-hp-more, and sizes the body to whole rows), the bottom 16px fade
+   into the surface, clear of the scrollbar's gutter. */
+.hp-launcher::after {
+  content: "";
+  position: absolute;
+  right: 8px;
+  bottom: 0;
+  left: 0;
+  height: 16px;
+  background: linear-gradient(transparent, var(--hp-surface));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.hp-launcher[data-hp-more]::after {
+  opacity: 1;
+}
+
 .hp-launcher-filter {
   display: flex;
   flex-shrink: 0;
@@ -668,6 +686,7 @@ details[open] > .hp-icon-button,
 .hp-launcher-body {
   flex: 1;
   min-height: 0;
+  box-sizing: border-box;
   overflow-y: auto;
   overscroll-behavior: contain;
   /* The scrollbar's gutter (below) makes up the right-hand padding. */
@@ -1261,6 +1280,111 @@ details[open] > .hp-icon-button,
 .hp-link-button[hidden],
 .hp-pane[data-reason="insecure"] [data-hp-retry] {
   display: none;
+}
+
+/* "Not loading? Open <app> in a new window · Try again": a bar at the bottom of an app HomePort can't check, over the
+   app but not blocking it (FramePaneStatus.razor; portal.js sets data-hint). */
+.hp-pane-hint {
+  display: none;
+}
+
+.hp-scripted .hp-pane[data-state="loaded"][data-hint="unknown"] > .hp-pane-hint {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  box-sizing: border-box;
+  max-width: calc(100% - 32px);
+  padding: 4px 4px 4px 16px;
+  border: 1px solid var(--hp-border);
+  border-radius: var(--hp-radius);
+  background: var(--hp-surface);
+  color: var(--hp-text);
+  box-shadow: var(--hp-shadow);
+  font-size: .875rem;
+  line-height: 1.5;
+  transform: translateX(-50%);
+}
+
+.hp-pane-hint a,
+.hp-pane-hint button:not(.hp-pane-hint-close) {
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--hp-selected-text);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.hp-pane-hint a:hover,
+.hp-pane-hint button:not(.hp-pane-hint-close):hover {
+  text-decoration: underline;
+}
+
+.hp-pane-hint-dot {
+  color: var(--hp-muted);
+}
+
+.hp-pane-hint-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--hp-muted);
+  cursor: pointer;
+}
+
+.hp-pane-hint-close:hover {
+  background: var(--hp-hover);
+  color: var(--hp-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hp-scripted .hp-pane[data-state="loaded"][data-hint="unknown"] > .hp-pane-hint {
+    animation: hp-fade-in var(--hp-motion-medium) var(--hp-ease);
+  }
+}
+
+/* Phones: "Not loading?" as a title line with the close button beside it, the two ways out under it. */
+@media (max-width: 700px) {
+  .hp-scripted .hp-pane[data-state="loaded"][data-hint="unknown"] > .hp-pane-hint {
+    right: 12px;
+    bottom: 12px;
+    left: 12px;
+    justify-content: flex-start;
+    max-width: none;
+    padding: 8px 40px 8px 12px;
+    transform: none;
+  }
+
+  .hp-pane-hint > span:first-child {
+    flex-basis: 100%;
+    padding-left: 4px;
+    font-weight: 600;
+  }
+
+  .hp-pane-hint-dot {
+    display: none;
+  }
+
+  .hp-pane-hint-close {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+  }
 }
 
 /* Quick switcher (QuickSwitcher.razor, js/palette.js): a centred search box over a dimmed page. */

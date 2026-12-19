@@ -57,17 +57,3 @@
   color: var(--hp-muted);
   font-weight: 600;
 }
-
-/* While the plugin is off, Co-Admins and up get a link to its settings. */
-.hp-st-off a {
-  color: var(--hp-selected-text);
-  font-weight: 600;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.hp-st-off a:focus-visible {
-  outline: 2px solid var(--hp-focus);
-  outline-offset: 2px;
-  border-radius: 2px;
-}
