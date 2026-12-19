@@ -111,6 +111,8 @@ public sealed partial class OrganizrImport
 
     internal static bool IsLoopback(string host)
     {
+        // A fully qualified name keeps its trailing dot ("localhost.") in Uri.Host.
+        host = host.TrimEnd('.');
         if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
         {
             return true;

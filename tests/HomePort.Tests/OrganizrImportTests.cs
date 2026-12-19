@@ -1682,4 +1682,16 @@ public sealed class OrganizrImportTests
             section = JsonNode.Parse((await db.Settings.SingleAsync(s => s.Name == name, Cancel)).Json)!.AsObject());
         return section!;
     }
+
+    [Theory]
+    [InlineData("localhost", true)]
+    [InlineData("LOCALHOST.", true)]
+    [InlineData("foo.localhost.", true)]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("[::ffff:127.0.0.1]", true)]
+    [InlineData("::1", true)]
+    [InlineData("nas.example.test.", false)]
+    [InlineData("192.0.2.10", false)]
+    public void Loopback_names_are_recognised_with_or_without_a_trailing_dot(string host, bool loopback) =>
+        Assert.Equal(loopback, OrganizrImport.IsLoopback(host));
 }
