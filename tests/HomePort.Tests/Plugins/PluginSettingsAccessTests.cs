@@ -195,10 +195,14 @@ public sealed class PluginSettingsAccessTests : IClassFixture<HomePortFactory>
         });
         var notObjects = await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [HealthCheckItem.ConfigKey] = new JsonArray("a", "b") });
         var notJson = await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [HealthCheckItem.ConfigKey] = "Plex,Seerr" });
+        var twoSpellings = await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject
+        {
+            [HealthCheckItem.ConfigKey] = """[{"name":"Plex","uuid":"one-id","UUID":"two-id","internalURL":"http://plex.example.test/"}]""",
+        });
 
         saved.AssertSuccess("Config items updated");
         Assert.Equal([("Plex", true), ("Seerr", false)], stored.Select(item => (item.Name, item.Enabled)));
-        foreach (var refused in new[] { withPassword, notObjects, notJson })
+        foreach (var refused in new[] { withPassword, notObjects, notJson, twoSpellings })
         {
             refused.AssertError(HttpStatusCode.UnprocessableEntity, $"{HealthCheckItem.ConfigKey} is invalid");
         }
