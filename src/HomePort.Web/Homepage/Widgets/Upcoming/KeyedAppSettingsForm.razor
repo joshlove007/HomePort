@@ -1,0 +1,113 @@
+@inherits AdminPage
+@using HomePort.Integrations
+@using HomePort.Web.Admin
+@using HomePort.Web.Homepage.Widgets.Arr
+@using Microsoft.AspNetCore.DataProtection
+@inject IServiceScopeFactory ScopeFactory
+@inject IDataProtectionProvider Protection
+@inject ILogger<SecretStore> SecretLog
+
+@* The settings form of CouchPotato and SickRage: where HomePort reaches the app and its API key, admin-only like the
+   Sonarr page. Saved with the unsaved-changes bar; the test button tries what's typed without saving it. *@
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">@App.Name</MudText>
+        <MudText Class="mud-text-secondary">
+            Upcoming @App.Items from @App.Name as a homepage card, and in the calendar. HomePort calls @App.Name from the server,
+            so the API key never reaches anyone's browser. The days the calendar covers are set on the Sonarr, Radarr or Calendar page.
+        </MudText>
+    </div>
+</div>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+        @if (!_isAdmin)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">Only admins can change the connection or test it.</MudAlert>
+        }
+        <MudTextField T="string" @bind-Value="_form.Url" Label="URL" Placeholder="@App.Placeholder" Class="mt-2" MaxLength="ArrAdmin.MaxUrlLength" Disabled="!_isAdmin"
+                      HelperText="The address HomePort's server uses, with any URL base. Several servers: separate the URLs with commas." />
+        <MudTextField T="string" @bind-Value="_form.Token" Label="API key" InputType="InputType.Password" Class="mt-4" MaxLength="ArrAdmin.MaxTokenLength"
+                      Disabled="!_isAdmin" autocomplete="new-password"
+                      HelperText="@($"{App.KeyHelp} Write-only: leave as is to keep it, clear it to remove it. Type it again when you change the URL or weaken the certificate check. Several servers: one key per URL, in the same order.")" />
+        <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+        <MudSwitch T="bool" @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
+                   Label="Check the HTTPS certificate against the custom CA uploaded under Homepage widgets" />
+        <div class="mt-4">
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin">Test connection</MudButton>
+        </div>
+        @if (_test is { } test)
+        {
+            <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
+        }
+    </MudPaper>
+    <UnsavedChangesBar Dirty="_isAdmin && _saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+}
+
+@code {
+    [Parameter]
+    [EditorRequired]
+    public KeyedCalendarApp App { get; set; } = default!;
+
+    private readonly FormSnapshot _saved = new();
+    private KeyedAppFields? _form;
+    private (bool Ok, string Message)? _test;
+    private bool _busy;
+    private bool _isAdmin;
+
+    private protected override async Task LoadAsync()
+    {
+        var (settings, hasToken) = await ReadAsync(async db =>
+        {
+            var store = new SettingsStore(db, Time);
+            return (await store.GetAsync<ServerListSettings>(App.Section),
+                await new SecretStore(db, Protection, Time, SecretLog).ExistsAsync(App.TokenSecret));
+        });
+        _isAdmin = await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is { GroupId: GroupLevels.Admin };
+        _form = KeyedAppFields.From(KeyedAppAdmin.FormOf(settings, hasToken));
+        _saved.Take(_form);
+    }
+
+    private void Discard() => _form = _saved.Restore<KeyedAppFields>();
+
+    private async Task SaveAsync()
+    {
+        var form = _form!.ToForm();
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => KeyedAppAdmin.SaveAsync(services, caller, App, form, CancellationToken.None), $"{App.Name} settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        _test = null;
+        try
+        {
+            // A fresh scope per test; KeyedAppAdmin checks the caller again first, as for every change.
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            _test = await KeyedAppAdmin.TestAsync(scope.ServiceProvider, Caller, App, _form!.ToForm(), CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // Never the exception's text: it can name the URL, and these apps take the key in it.
+            _test = (false, $"Something went wrong while talking to {App.Name}. Check the URL and try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

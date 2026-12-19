@@ -1,0 +1,10 @@
+@page "/admin/homepage/sickrage"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("SickRage / SickChill", Icon = Icons.Material.Filled.LiveTv, Group = "Homepage", Order = 54)]
+@using HomePort.Web.Homepage.Widgets.Upcoming
+
+<PageTitle>SickRage · Homepage · Admin · HomePort</PageTitle>
+
+<KeyedAppSettingsForm App="SickRageApp.Instance" />

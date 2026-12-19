@@ -1,0 +1,12 @@
+@attribute [HomepageWidget("sickrage", "SickRage", Order = 14, RefreshSeconds = 60, EnabledKey = "homepageSickrageEnabled",
+    Icon = "materialize::television-classic", SettingsPage = "/admin/homepage/sickrage", Description = "Coming episodes from SickRage or SickChill.")]
+@inherits KeyedCalendarWidget
+@using HomePort.Web.Homepage.Widgets.Upcoming
+
+<UpcomingMarkup Title="SickRage" />
+
+@code {
+    public override KeyedCalendarApp App => SickRageApp.Instance;
+
+    internal override bool HasTestRoute => true;
+}

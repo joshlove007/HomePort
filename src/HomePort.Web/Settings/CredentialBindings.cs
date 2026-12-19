@@ -22,11 +22,12 @@ internal static class CredentialBindings
     /// A section whose <c>url</c> its <see cref="Secrets"/> are sent to. <see cref="Files"/> are the section's own
     /// properties that point the same credentials at a file (<c>file:/run/secrets/...</c>), which win at runtime.
     /// <see cref="Address"/> is where its client actually sends for a configured URL, as comparable text (null when unusable).
+    /// <see cref="Url"/> is the property holding that URL; a section with two (JellyStat's internal URL) has a binding for each.
     /// <see cref="Resolve"/>, when set, works out the target from more than <c>url</c> (rTorrent's XML-RPC request URI,
     /// which an override replaces): the text as typed and the address the client calls (null when unusable).
     /// </summary>
     internal sealed record Binding(
-        string Section, string[] Secrets, string[] Files, Func<string, string?> Address,
+        string Section, string[] Secrets, string[] Files, Func<string, string?> Address, string Url = "url",
         Func<Func<string, JsonNode?>, (string Raw, string? Address)>? Resolve = null);
 
     public static IReadOnlyList<Binding> All { get; } =
@@ -53,6 +54,10 @@ internal static class CredentialBindings
         new("homepage.prompage", ["homepage.prompage.token"], [], IntegrationAddress),
         new("homepage.pihole", ["homepage.pihole.token"], [], PiholeAddresses),
         new("homepage.adguard", ["homepage.adguard.password"], [], IntegrationAddress),
+        new("homepage.couchpotato", ["homepage.couchpotato.token"], [], ArrAddresses),
+        new("homepage.sickrage", ["homepage.sickrage.token"], [], ArrAddresses),
+        new("homepage.jellystat", ["homepage.jellystat.apiKey"], [], IntegrationAddress),
+        new("homepage.jellystat", ["homepage.jellystat.apiKey"], [], IntegrationAddress, "internalUrl"),
         new("homepage.jackett", ["homepage.jackett.apiKey"], [], IntegrationAddress),
         new("homepage.prowlarr", ["homepage.prowlarr.apiKey"], [], IntegrationAddress),
         new("homepage.octoprint", ["homepage.octoprint.apiKey"], [], IntegrationAddress),
@@ -90,7 +95,7 @@ internal static class CredentialBindings
             return resolve(read);
         }
 
-        var url = Text(read("url"));
+        var url = Text(read(binding.Url));
         return (url, binding.Address(url));
     }
 

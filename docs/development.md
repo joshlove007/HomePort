@@ -750,7 +750,7 @@ client, so an unverified connection is never reused for a verified one. Exceptio
 tokens in them: log the exception type, never its message.
 
 For a body of unknown size, `CappedResponse.SendAsync(http, request, maxBytes, ct)` reads at most `maxBytes` within the
-client's timeout (the body included) and gives no body for anything too big, undecodable or cut off. A widget whose
+client's timeout (the body included) and gives no body for anything too big, undecodable or cut off. `CappedJson.SendAsync` does the same for a JSON API and gives a `JsonAnswer` (status, parsed body or none, `IsRejected` for 401/403). A widget whose
 data every viewer asks for can share one reading with `UpstreamCache<T>` (a singleton per widget, see
 `Homepage/UpstreamCache.cs`): one fetch at a time, with its own timeout, cached for a few seconds, failures too.
 
@@ -912,7 +912,8 @@ How it fits together:
 
 ### Calendar events
 
-Apps that have a calendar (Sonarr, Radarr and Lidarr so far, in `Homepage/Widgets/Arr/`) turn it into
+Apps that have a calendar (Sonarr, Radarr and Lidarr in `Homepage/Widgets/Arr/`; CouchPotato, SickRage and Trakt, whose
+upcoming cards share `Homepage/Widgets/Upcoming/`) turn it into
 `CalendarEvent`s, one shape for every source, so a calendar can merge them by concatenating and sorting. It's what
 `/api/v2/homepage/<app>/calendar` returns as `data`:
 
@@ -923,14 +924,14 @@ Apps that have a calendar (Sonarr, Radarr and Lidarr so far, in `Homepage/Widget
 
 | Field | Meaning |
 | --- | --- |
-| `source` | The app (`sonarr`, `radarr`, `lidarr`), or `ical` for an iCal feed. |
+| `source` | The app (`sonarr`, `radarr`, `lidarr`, `couchpotato`, `sickrage`, `trakt`), or `ical` for an iCal feed. |
 | `kind` | `episode`, `movie`, `album` or `event` (iCal). |
-| `id` | Unique across apps and servers: `<source>-<server index>-<app's id>`, plus `-<releaseType>` for movies; iCal: `ical-<feed index>-<hash of UID and start>`. |
+| `id` | Unique across apps and servers: `<source>-<server index>-<app's id>`, plus `-<releaseType>` for movies (Trakt: `trakt-0-e<episode id>` or `trakt-0-m<movie id>`); iCal: `ical-<feed index>-<hash of UID and start>`. |
 | `title`, `subtitle` | The main line (series, movie with year, artist) and the second one (episode code and title, release type, album), or null. |
 | `start` | A UTC time (`2026-12-18T01:00:00Z`), or a date (`2026-12-18`) when `allDay`. |
-| `allDay` | The app only knows the day (movie and album releases). |
+| `allDay` | The app only knows the day (movie and album releases, SickRage episodes, Trakt movies). |
 | `hasFile`, `monitored` | Already downloaded; the app is looking out for it. |
-| `releaseType` | Movies: `cinema`, `digital` or `physical` (one event each, as Radarr's settings choose); else null. |
+| `releaseType` | Movies: `cinema`, `digital` or `physical` (one event each, as Radarr's settings choose; CouchPotato gives `cinema` and `physical`); else null. |
 | `end` | iCal events that last only: when they end, exclusive, in the same form as `start`. Left out otherwise. |
 
 The window is the `homepage.calendar` section (`pastDays`, `futureDays`: Organizr's `calendarStart` and `calendarEnd`),
@@ -939,6 +940,19 @@ and `CalendarEvent.StartsAt(zone)` / `Day(zone)` sort and group events in that z
 `ArrSource.CalendarAsync(services, ArrApp.Sonarr, ct)` (and Radarr, Lidarr) for each source whose own gate passes,
 concatenates the `Items` and sorts by `StartsAt`. Reads are shared and cached per app (`ArrFeed`), so that costs the
 apps nothing extra.
+
+The other sources plug in without the calendar knowing them: each registers a `CalendarFeed` (`Homepage/Widgets/Upcoming/CalendarFeed.cs`:
+`Type`, `Label`, `ReadAsync(context)`) in its widget's `AddServices`. A merged calendar takes
+`services.GetServices<CalendarFeed>()`, runs each feed's own card gate (`HomepageGate.CheckAsync(http, widgets.Find(feed.Type), callerGroupId)`)
+and calls `ReadAsync` with the context that gate gave, so a feed only reads what its settings and group allow. The result is an
+`ArrResult<CalendarEvent>` like `ArrSource.CalendarAsync`'s (per-server outcomes, the events in the feed's window). CouchPotato and
+SickRage use the shared window; Trakt has its own (`homepage.trakt` `pastDays`/`futureDays`, Organizr's `calendarStartTrakt` and
+`calendarEndTrakt`), so trim its events with `CalendarWindow.Contains`.
+
+Trakt's account is linked once, by an admin, with OAuth's authorization code flow at `GET /api/v2/oauth/trakt` (the redirect URI to
+register in the Trakt app; the settings page shows it). The tokens are secrets (`homepage.trakt.accessToken`, `.refreshToken`);
+`TraktTokenKeeper` renews them a day before they run out or when Trakt refuses them, one renewal at a time for the whole app (Trakt
+replaces the refresh token each time), and the card says `failure: credentials` when Trakt won't renew them.
 
 ### Calendar card and iCal feeds
 
