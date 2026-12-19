@@ -9,11 +9,15 @@ internal sealed class ManualTimers : TimeProvider
 {
     private readonly List<ManualTimer> _timers = [];
     private readonly List<(int Count, TaskCompletionSource Reached)> _waiters = [];
+    private DateTimeOffset? _stoppedAt;
 
-    /// <summary>When set, the time stands still at this instant.</summary>
-    public DateTimeOffset? StoppedAt { get; init; }
+    /// <summary>When set, the time stands still at this instant (until <see cref="Advance"/> moves it).</summary>
+    public DateTimeOffset? StoppedAt { get => _stoppedAt; init => _stoppedAt = value; }
 
-    public override DateTimeOffset GetUtcNow() => StoppedAt ?? base.GetUtcNow();
+    public override DateTimeOffset GetUtcNow() => _stoppedAt ?? base.GetUtcNow();
+
+    /// <summary>Moves a stopped clock on. Fires nothing: timers only fire when the test says so.</summary>
+    public void Advance(TimeSpan by) => _stoppedAt = (_stoppedAt ?? throw new InvalidOperationException("Only a stopped clock is moved by hand.")) + by;
 
     /// <summary>Timers created so far, fired, disposed or not.</summary>
     public int Count
