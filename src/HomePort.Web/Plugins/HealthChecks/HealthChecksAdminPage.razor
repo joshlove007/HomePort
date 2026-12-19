@@ -177,11 +177,10 @@
         }
 
         _day = recent.GroupBy(r => r.Uuid).ToDictionary(g => g.Key, g => (g.Count(r => r.Up), g.Count()), StringComparer.Ordinal);
-        _form = new Form { Settings = settings, Items = HealthCheckItem.Parse(settings.Items) };
-        _form.Settings.Items = string.Empty;
+        var (formSettings, items) = HealthChecksPluginAdmin.FormFor(settings, Caller);
+        _form = new Form { Settings = formSettings, Items = items };
         _savedEnabled = settings.Enabled;
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
-        _form.Items = HealthChecksPluginAdmin.ItemsFor(settings, Caller);
         _showProblems = false;
         _saved.Take(_form);
     }

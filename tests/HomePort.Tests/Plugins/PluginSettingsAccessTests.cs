@@ -76,6 +76,27 @@ public sealed class PluginSettingsAccessTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task An_admin_saving_another_field_keeps_the_services()
+    {
+        await SaveAsync(HealthChecksPluginSettings.Section, new HealthChecksPluginSettings
+        {
+            Enabled = true, PingUrl = "https://ping.example.test/", Items = AdminItems, RunGroupId = GroupLevels.CoAdmin,
+        });
+        var stored = await ReadAsync<HealthChecksPluginSettings>(HealthChecksPluginSettings.Section);
+
+        // What the page loads, then saves after only the 403 switch changed.
+        var (form, items) = HealthChecksPluginAdmin.FormFor(stored, Admin);
+        form.ForbiddenIsUp = true;
+        var error = await WithScopeAsync(services => HealthChecksPluginAdmin.SaveAsync(services, Admin, form, items, Cancel));
+        var saved = await ReadAsync<HealthChecksPluginSettings>(HealthChecksPluginSettings.Section);
+
+        Assert.Equal(AdminItems, stored.Items);
+        Assert.Null(error);
+        Assert.True(saved.ForbiddenIsUp);
+        Assert.Equal(("Plex", "admin-check"), (Assert.Single(HealthCheckItem.Parse(saved.Items)).Name, HealthCheckItem.Parse(saved.Items)[0].Uuid));
+    }
+
+    [Fact]
     public async Task A_co_admin_keeps_the_deal_list_address_and_the_recipients()
     {
         await SaveAsync(ShuckStopSettings.Section, new ShuckStopSettings { Enabled = true, FeedUrl = "https://deals.example.test/feed.json", Emails = "owner@example.test" });

@@ -57,6 +57,18 @@ internal static class HealthChecksPluginAdmin
     }
 
     /// <summary>
+    /// The page's form for <paramref name="stored"/>: a copy of the settings without the stored list (the services are
+    /// edited as items, see <see cref="ItemsFor"/>), so editing the form never touches what was read.
+    /// </summary>
+    internal static (HealthChecksPluginSettings Settings, List<HealthCheckItem> Items) FormFor(HealthChecksPluginSettings stored, CurrentUser caller)
+    {
+        var items = ItemsFor(stored, caller);
+        var settings = Components.Admin.FormSnapshot.Copy(stored);
+        settings.Items = string.Empty;
+        return (settings, items);
+    }
+
+    /// <summary>
     /// The services as the page shows them to <paramref name="caller"/>: below Admin the check ids are masked, since an id
     /// alone lets anyone send pings (and a co-admin's save keeps the stored ones anyway).
     /// </summary>
