@@ -780,8 +780,8 @@ How it fits together:
   page ignores a co-admin's, the config API refuses `customHTML0n` from them); every save is audited by field name.
   `/homepage/customhtml/<type>/preview` serves the saved block to co-admins and up for the settings page, whether it's on.
 - **Routes without a card.** Organizr's Misc settings only hold the YouTube key for `/api/v2/homepage/youtube/{query}`;
-  `HomepageSetup` registers its client and `HomepageCompatEndpoints` maps it (`Homepage/Widgets/Misc/`), and its settings
-  page is listed on the Homepage page as a page no widget claims.
+  `HomepageSetup` registers its client and `HomepageCompatEndpoints` maps it (`Homepage/Widgets/Misc/`); admins set the
+  key on *Admin > Settings > YouTube* (`/admin/youtube`).
 `Homepage/Widgets/UptimeKuma/` is a small complete example; the homepage tests use their own widgets
 (`tests/HomePort.Tests/HomepageTestWidgets.cs`).
 
