@@ -9,7 +9,10 @@ internal static class TabRules
 {
     public const int NameLimit = 50;
 
-    /// <summary>A tab with the defaults a new one gets: default group and category, disabled, iframe, last in order.</summary>
+    /// <summary>
+    /// A tab with the defaults a new one gets from the compat routes (docs/spec/api/tabs.md): default group and
+    /// category, disabled, iframe, last in order.
+    /// </summary>
     public static async Task<Tab> NewAsync(HomePortDb db, CancellationToken cancellationToken)
     {
         var groupId = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
@@ -25,6 +28,14 @@ internal static class TabRules
             Type = TabType.Iframe,
             Order = order + 1,
         };
+    }
+
+    /// <summary>A new tab on the admin page: as <see cref="NewAsync"/>, but enabled, so it's in the menu as soon as it's added.</summary>
+    public static async Task<Tab> NewForEditorAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        var tab = await NewAsync(db, cancellationToken);
+        tab.Enabled = true;
+        return tab;
     }
 
     /// <summary>Every rule a complete tab must pass, in the order the compat routes check them.</summary>
