@@ -228,6 +228,44 @@ HomePort session it belongs to (`Auth/CompatToken.cs`). A feature that
 protects other hosts (a gate) lists them with `builder.SignInReturnHosts().Add(...)` so the
 sign-in page may send people back there (`?rd=`); any other host is refused.
 
+### Email, password reset and registration
+
+- **Sending email**: `Mail/Mailer.cs` (scoped) with the saved `MailSettings` (section `mail`, secret `mail.password`
+  or a `file:` reference in `passwordFile`, edited on `/admin/email`, Admins only). `await mailer.SendAsync(new
+  OutgoingMail(to, subject, body), ct)` sends one plain-text email in one SMTP conversation (`Mail/SmtpConnection.cs`,
+  HomePort's own client: STARTTLS, implicit TLS or none, AUTH PLAIN/LOGIN, at most 30 s) and throws `MailException`
+  whose message is safe to show and log (built from the failure kind and reply code, never the server's text). The
+  certificate and host name are always checked; `useCustomCertificate` checks the chain against the Homepage page's
+  uploaded CA instead of the system roots (host name still checked). A password is never sent unencrypted. Never log
+  or audit a message body: reset and confirmation emails carry tokens.
+- **Links in emails** use `mailer.LinkBase(settings)`: the email page's `portalUrl`, else `HomePort__PublicUrl`;
+  never the request's host. `CanSendLinksAsync` says whether email and a link base are both there.
+- **Background work**: `MailOutbox.TryQueue((services, ct) => ...)` runs work (in its own scope) one item at a time.
+  Anything whose answer must not depend on an account existing queues the whole job there, lookup included.
+- **Tokens** (`SelfService/AccountTokens.cs`, table `AccountTokens`): 32 random bytes, only SHA-256 stored, deleted
+  when used inside the caller's write transaction. A reset row carries the account's email and security stamp and
+  only works while both are unchanged; a registration row carries the asked-for name, email and password hash (the
+  account only exists once the link is used).
+- **Password reset** (`SelfService/PasswordRecovery.cs`): `/signin/recover` and the compat `POST /api/v2/users/recover`
+  call `RequestAsync`, which only checks the per-address limit and queues `ProcessAsync`. `RecoveryKind` decides per
+  account (eligible, directory, single sign-on, admin while `recoveryForAdmins` is off, blocked, no usable email),
+  reusing `PasswordChange.OfferAsync`. `/signin/reset?token=` shows the form (a GET changes nothing); `ResetAsync`
+  re-checks the link in one `BEGIN IMMEDIATE` transaction, sets the hash, `UserRules.RevokeSessionsAsync` (signs out
+  everywhere, rotates the stamp), leaves two-factor alone and audits `user.password_reset`.
+- **Registration** (`SelfService/Registration.cs`, section `signin.selfservice`, secret `signin.registrationPassword`):
+  off by default. New accounts get `AuthSource = "register"` (`Registration.AuthSource`), `IdentifiersTrusted =
+  false`, and a group from `Registration.GroupAsync` (never Admin, Co-Admin or Guest; null closes registration). Name
+  checks go through `UserRules.CheckUsernameAsync`/`CheckEmailAsync` plus directory link subjects. Directory sign-in
+  refuses to reach a `register` account unless it is linked to it (`PasswordSignIn.UseExistingAccountAsync`).
+- **Limits**: `SelfService/RequestLimits.cs` (singleton, sliding windows per key, bounded memory): `recover-ip:`,
+  `recover-user:`, `link-ip:`, `register-ip:` and `mail-test:<admin id>`.
+- **Sign-in page links**: `SelfServiceLinks.ForSignInAsync` picks "Forgot password?" (HomePort's reset page while it
+  works, else `loginResetUrl`) and "Create account" (`loginRegisterUrl` when set, else HomePort's form while open).
+- The pages (`Components/Portal/RecoverPassword.razor`, `ResetPassword.razor`, `Register.razor`,
+  `ConfirmRegistration.razor`) are static sign-in pages. Blazor only runs a form handler when that form is on the
+  page, so each renders its form on every POST before the handler decides what to show. Admin docs:
+  [email-and-self-service.md](email-and-self-service.md).
+
 ### UI
 
 - Everyday pages (`Components/Portal/`) are static server-rendered HTML in `PortalLayout`. No live connection.
@@ -349,11 +387,20 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   `IHttpClientFactory`: each check builds its own `SocketsHttpHandler` (from `FrameCheckSettings`) so its certificate
   callback can record a refusal for that check alone, and disposes it afterwards. The rate limit keeps that cheap.
 - When a check finds a saved tab can't be framed, `Tabs/TabFrameHints.cs` keeps it in the settings section
-  `tabs.frameHints` (tab id → a short hash of the `Url` checked; a passing check removes it, one that couldn't tell
-  leaves it; ids of deleted tabs are dropped on every save, both deletes forget their tab, and every change
-  runs in a write transaction taken before the read, so none is lost). The portal reads it with `var hints = await TabFrameHints.LoadAsync(settings, ct)` once per page and
-  `hints.IsBlocked(tab)` per tab, which is false as soon as the tab's `Url` changes; it sets
-  `data-frame-hint="blocked"` on that tab's pane.
+  `tabs.frameHints` (tab id → a short hash of HomePort's origin the check ran for and the `Url` checked; a passing
+  check removes it, one that couldn't tell leaves it; ids of deleted tabs are dropped on every save, both deletes
+  forget their tab, and every change runs in a write transaction taken before the read, so none is lost). A verdict
+  is only applied while the tab's saved `Url` is still the address that was checked (read inside that transaction),
+  and never for an address with URL variables (`{username}`, `{domain}`...), which opens somewhere else for each person.
+  The portal reads it with `var hints = await TabFrameHints.LoadAsync(settings, ct)` once per page and
+  `hints.IsBlocked(tab, portal)` per tab (`portal` = the request's scheme and host), which is false as soon as the
+  tab's `Url` changes or the portal is opened on another origin (an http:// app is only blocked under an https://
+  portal, and an app may allow one of HomePort's addresses but not another). `Home.razor` sets
+  `data-frame-hint="blocked"` on that tab's pane and leaves its iframe without a `src`, so `portal.js` shows the
+  failure panel straight away instead of loading the app (Try again still loads it).
+- The tab editor's Advanced section also has **Security inside HomePort** for iframe tabs (see
+  [Iframe security](#iframe-security)), and the address field warns when an http:// app would be blocked as mixed
+  content inside an https:// HomePort.
 - Gated apps add a second, live source: the built-in gate notes hosts whose full HTML answer (`200`) to a
   signed-in, allowed person's frame load (`Sec-Fetch-Dest: iframe`) leaves out HomePort's origin (`Gate/Proxy/GateFrameHints.cs`, a singleton, in memory for
   an hour, forgotten on any gate reload or a later passing load). Inject `GateFrameHints` and call
@@ -420,11 +467,10 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   `localhost`, `*.localhost`, 127.0.0.0/8 and `[::1]`), `blocked` (a same-origin
   frame left at `about:blank`, or the server hint below). For the rest, the header shows Reload and Open in a new
   window while an iframe tab is open (`HeaderModel.ShowTabActions`/`FrameUrl`, `hp:tabshown` carries `url`).
-- **Server hint (TODO, tab editor).** An admin-only, cached check of a *saved* tab URL's `X-Frame-Options` and
-  `Content-Security-Policy: frame-ancestors` belongs with the tab editor. When it knows a tab can't be framed by the
-  portal's origin, render `data-frame-hint="blocked"` on that tab's `section.hp-pane` in `Home.razor`: `portal.js`
-  then shows the failure panel straight away instead of loading the app (Try again still loads it). The panel's Edit
-  tab link is `/admin/tabs?edit=<tab id>` (`FramePaneStatus.EditHref`); the tabs page should open that tab's editor.
+- **Server hint.** The tab editor's frame check remembers saved tabs that refuse framing (`Tabs/TabFrameHints.cs`,
+  above); `Home.razor` renders `data-frame-hint="blocked"` on that tab's `section.hp-pane` and no iframe `src`, and
+  `portal.js` shows the failure panel straight away instead of loading the app (Try again still loads it). The
+  panel's Edit tab link is `/admin/tabs?edit=<tab id>` (`FramePaneStatus.EditHref`), which opens that tab's editor.
 - **Quick switcher.** Ctrl+K / Cmd+K or the header's Search pill (wide screens; a round search button between 701 and
   900px) opens `Components/Portal/QuickSwitcher.razor` (`js/palette.js`): every tab the caller can see and, for
   Co-Admin and up, the admin pages from `AdminNav` (`QuickSwitcherEntries.For`). No single-key shortcut such as `/`
@@ -446,6 +492,49 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Scrollbars.** The sidebar, launcher and quick switcher share thin overlay-style scrollbars (`app.css`): 8px with a
   kept gutter (`scrollbar-gutter: stable`, no shift when scrolling starts), a rounded thumb in the text colour at low
   opacity, no track or arrows; `scrollbar-width`/`scrollbar-color` for Firefox only.
+
+### Iframe security
+
+Each iframe tab has a preset, `Tabs.IframeSecurity`, that decides its pane's `sandbox`, `allow` and `referrerpolicy`
+(`Tabs/FramePolicy.cs`, chosen on the tab editor's Advanced section). **Recommended is the default for every tab**:
+new ones, imported ones, ones made through `/api/v2/tabs`, and tabs that existed before presets did. Camera,
+microphone and screen capture are off by default; a tab that needs them (a video call, a scanner) uses Custom.
+
+| Preset | `sandbox` | `allow` | `referrerpolicy` |
+| --- | --- | --- | --- |
+| **Recommended** (1, default) | `allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals allow-top-navigation-by-user-activation` | `fullscreen; autoplay; encrypted-media; picture-in-picture; clipboard-write` | `no-referrer` |
+| **Strict** (2) | `allow-scripts allow-same-origin allow-forms` | `fullscreen` | `no-referrer` |
+| **Compatible** (0) | the portal-wide `portal.sandbox` (Organizr's list unless an admin changed it) | `portal.iframeAllow` without `camera`, `microphone` and `display-capture` | none (the page's) |
+| **Custom** (3) | `Tabs.IframeSandbox` | `Tabs.IframeAllow` | `Tabs.IframeReferrerPolicy` |
+
+- Why: a lab with nine real apps found that only `allow-top-navigation` was dangerous (it lets an app replace HomePort
+  with any page, silently); Recommended drops it and broke nothing. Strict loses downloads, popups (sign-in popups,
+  links that open a new tab) and alert boxes. Without `allow-same-origin` every app behind the gate fails: its files are
+  requested from an opaque origin, without the HomePort sign-in cookie.
+- Compatible renders exactly what the portal rendered before presets, minus camera, microphone and screen capture
+  (and plus the `'none'` entries below),
+  so admins who customised `portal.sandbox`/`portal.iframeAllow` keep their values on the tabs they set to it.
+- Custom: the editor has a checkbox per `sandbox` token and per `allow` feature, each with one line on what it allows,
+  and a choice of referrer policy (`no-referrer`, `origin`, `strict-origin`, `strict-origin-when-cross-origin`,
+  `same-origin`, or the page's default). Unticking `allow-same-origin` warns that an app behind the gate won't load;
+  ticking `allow-top-navigation` warns that the app can replace HomePort without a click. Choosing Custom the first
+  time starts from what the tab had. Saved values go through `PortalSettings.Tokens` (lowercase words and dashes
+  only); an empty sandbox list renders `sandbox=""` (nothing allowed). An unknown preset number reads as Recommended.
+- **Permissions-Policy** on the tab shell is per feature: `camera=(self "<origin>" ...)` lists only the origins of the
+  caller's iframe tabs whose `allow` grants that feature, and a feature no tab gets stays `()`. Every other response
+  sends `camera=(), microphone=(), display-capture=(), geolocation=(), payment=(), usb=()`.
+- Each pane's `allow` then ends with `<feature> 'none'` for every one of those six features the tab isn't granted
+  (`FramePolicy.AllowAttribute`). Leaving a feature out isn't enough: they default to `'self'` in a frame, so once one
+  tab gets the camera (and the page's policy allows `self`), an app on HomePort's own origin could otherwise ask too.
+- **Which pages the portal may frame** (`portal.frameSources`, on *Admin > Portal > Menu*): `any` (the default,
+  CSP `frame-src 'self' http: https:`) or `tabs`: only the origins of the caller's iframe tabs plus the origins in
+  `portal.frameSourcesList` (one per line; only bare `https://host[:port]` origins are accepted). It applies to the tab
+  shell; other pages keep the default. An app that sends its frame to another site, for example to sign in with an
+  identity provider, goes blank unless that site is listed; the settings page says so.
+- Audit: the editor's `tab.update` entry names `IframeSecurity`, `IframeSandbox`, `IframeAllow` and
+  `IframeReferrerPolicy` when they changed (`TabRules.ApplyEdit`); the menu page's `config.update` entry names
+  `frameSources` (with old → new when it changed) and `frameSourcesList` when the list changed.
+- The compat routes and the importer don't read or write these columns; their outputs are unchanged.
 
 ### Built-in gate responses
 

@@ -1,0 +1,85 @@
+@page "/signin/register/confirm"
+@layout SignInLayout
+@using HomePort.Web.SelfService
+
+@* The page a registration email links to. Opening it creates nothing (mail scanners open links too); the button does. *@
+<PageTitle>Confirm your account · HomePort</PageTitle>
+<section class="hp-card hp-signin">
+    @if (_result == RegistrationResult.Created)
+    {
+        <h1>Account created</h1>
+        <p class="hp-signin-note" role="status">Your email is confirmed and your account is ready. Sign in with the password you chose.</p>
+        <a class="hp-button hp-signin-continue" href="@AuthSetup.SignInPath">Sign in</a>
+    }
+    else if (_result is RegistrationResult.UsernameTaken or RegistrationResult.EmailTaken)
+    {
+        <h1>Couldn't create the account</h1>
+        <p class="hp-signin-intro">
+            @(_result == RegistrationResult.UsernameTaken
+                ? "Someone took that user name before you confirmed it. Please register again with another one."
+                : "That email address got an account before you confirmed it. Sign in, or use \"Forgot password?\" there.")
+        </p>
+        <a class="hp-button hp-signin-continue" href="@(_result == RegistrationResult.UsernameTaken ? Registration.RegisterPath : AuthSetup.SignInPath)">
+            @(_result == RegistrationResult.UsernameTaken ? "Register again" : "Sign in")
+        </a>
+    }
+    else if (_username is null && !_posting)
+    {
+        <h1>This link doesn't work</h1>
+        <p class="hp-signin-intro">
+            @(_result == RegistrationResult.Limited
+                ? "That's a lot of attempts. Please wait a few minutes and try again."
+                : $"Confirmation links work once, for {(int)AccountTokens.RegisterLifetime.TotalHours} hours. Register again to get a new one.")
+        </p>
+        <p class="hp-signin-links"><a href="@AuthSetup.SignInPath">Back to sign in</a></p>
+    }
+    else
+    {
+        <h1>Confirm your account</h1>
+        @if (_username is not null)
+        {
+            <p class="hp-signin-intro">Create the HomePort account <strong>@_username</strong>?</p>
+        }
+        <form method="post" @formname="confirm" @onsubmit="ConfirmAsync" class="hp-signin-form">
+            <AntiforgeryToken />
+            <input type="hidden" name="Token" value="@_token" />
+            <button type="submit" class="hp-button">Create my account</button>
+        </form>
+    }
+</section>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = "token")]
+    private string? QueryToken { get; set; }
+
+    [SupplyParameterFromForm(FormName = "confirm")]
+    private string? Token { get; set; }
+
+    private string? _token;
+    private string? _username;
+    private RegistrationResult? _result;
+
+    // Blazor only runs a form's handler if that form is on the page, so a post always renders it first.
+    private bool _posting;
+
+    protected override async Task OnInitializedAsync()
+    {
+        HttpContext.Response.Headers["Referrer-Policy"] = "same-origin";
+        HttpContext.Response.Headers.CacheControl = "no-store";
+        _token = Token ?? QueryToken;
+        _posting = HttpMethods.IsPost(HttpContext.Request.Method);
+        if (!_posting)
+        {
+            _username = await Registration.PendingUsernameAsync(HttpContext.RequestServices, _token, HttpContext.RequestAborted);
+        }
+    }
+
+    private async Task ConfirmAsync()
+    {
+        _result = await Registration.ConfirmAsync(HttpContext, _token);
+        _posting = false;
+    }
+}

@@ -82,7 +82,7 @@ internal static partial class IdentitySync
                 }
                 else
                 {
-                    user.Email = email.Value;
+                    await UserRules.SetEmailAsync(db, user, email.Value, cancellationToken);
                     changes.Changed.Add("email");
                 }
             }

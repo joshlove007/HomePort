@@ -1,0 +1,126 @@
+@page "/signin/register"
+@layout SignInLayout
+@using HomePort.Web.SelfService
+@using HomePort.Web.Users
+
+@* Self-registration, when an Admin turned it on (Admin > Sign-in & SSO > Recovery & sign-up). *@
+<PageTitle>Create an account · HomePort</PageTitle>
+<section class="hp-card hp-signin">
+    @if (_result == RegistrationResult.Created)
+    {
+        <h1>Account created</h1>
+        <p class="hp-signin-note" role="status">Your account <strong>@Username</strong> is ready. Sign in with your new password.</p>
+        <a class="hp-button hp-signin-continue" href="@AuthSetup.SignInPath">Sign in</a>
+    }
+    else if (_result == RegistrationResult.CheckEmail)
+    {
+        <h1>Check your email</h1>
+        <p class="hp-signin-note" role="status">
+            We sent an email to <strong>@Email</strong>. Open the link in it within
+            @((int)AccountTokens.RegisterLifetime.TotalHours) hours to finish creating your account.
+        </p>
+        <p class="hp-signin-intro">Nothing after a few minutes? Check your spam folder.</p>
+        <p class="hp-signin-links"><a href="@AuthSetup.SignInPath">Back to sign in</a></p>
+    }
+    else if (!_state.Open && !_posting)
+    {
+        <h1>Create an account</h1>
+        <p class="hp-signin-intro">You can't create an account here. Ask your administrator to make one for you.</p>
+        <p class="hp-signin-links"><a href="@AuthSetup.SignInPath">Back to sign in</a></p>
+    }
+    else
+    {
+        <h1>Create an account</h1>
+        @if (_error is not null)
+        {
+            <p class="hp-signin-error" role="alert" id="register-error">@_error</p>
+        }
+
+        <form method="post" @formname="register" @onsubmit="RegisterAsync" class="hp-signin-form" aria-describedby="@(_error is null ? null : "register-error")">
+            <AntiforgeryToken />
+            <label for="register-username">User name</label>
+            <input id="register-username" name="Username" value="@Username" autocomplete="username" autocapitalize="none" spellcheck="false"
+                   required minlength="2" maxlength="@UserRules.UsernameLimit" pattern="[A-Za-z0-9][A-Za-z0-9._\-]+" aria-describedby="register-username-hint" autofocus />
+            <p class="hp-signin-hint" id="register-username-hint">Letters, digits, dots, dashes and underscores.</p>
+            <label for="register-email">Email</label>
+            <input id="register-email" name="Email" type="email" value="@Email" autocomplete="email" spellcheck="false" required maxlength="@UserRules.EmailLimit"
+                   aria-describedby="@(_state.VerifiesEmail ? "register-email-hint" : null)" />
+            @if (_state.VerifiesEmail)
+            {
+                <p class="hp-signin-hint" id="register-email-hint">We'll send a link there to confirm it's yours.</p>
+            }
+            <label for="register-password">Password</label>
+            <input id="register-password" name="Password" type="password" autocomplete="new-password" required
+                   minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" aria-describedby="register-password-hint" />
+            <p class="hp-signin-hint" id="register-password-hint">At least @PasswordDialog.MinimumLength characters.</p>
+            <label for="register-confirm">Password again</label>
+            <input id="register-confirm" name="Confirm" type="password" autocomplete="new-password" required
+                   minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" />
+            @if (_state.NeedsPassword)
+            {
+                <label for="register-code">Registration password</label>
+                <input id="register-code" name="RegistrationPassword" type="password" autocomplete="off" required aria-describedby="register-code-hint" />
+                <p class="hp-signin-hint" id="register-code-hint">The password your administrator gave you for creating accounts.</p>
+            }
+            <button type="submit" class="hp-button">Create account</button>
+        </form>
+        <p class="hp-signin-links"><a href="@AuthSetup.SignInPath">Already have an account? Sign in</a></p>
+    }
+</section>
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "register")]
+    private string? Username { get; set; }
+
+    [SupplyParameterFromForm(FormName = "register")]
+    private string? Email { get; set; }
+
+    [SupplyParameterFromForm(FormName = "register")]
+    private string? Password { get; set; }
+
+    [SupplyParameterFromForm(FormName = "register")]
+    private string? Confirm { get; set; }
+
+    [SupplyParameterFromForm(FormName = "register")]
+    private string? RegistrationPassword { get; set; }
+
+    private RegistrationState _state = new(false, false, false, null);
+    private RegistrationResult? _result;
+    private string? _error;
+
+    // Blazor only runs a form's handler if that form is on the page, so a post always renders it first.
+    private bool _posting;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _state = await Registration.StateAsync(HttpContext.RequestServices, HttpContext.RequestAborted);
+        _posting = HttpMethods.IsPost(HttpContext.Request.Method);
+    }
+
+    private async Task RegisterAsync()
+    {
+        _result = await Registration.RegisterAsync(HttpContext, new RegistrationForm(Username, Email, Password, Confirm, RegistrationPassword));
+        _posting = false;
+        _error = _result switch
+        {
+            RegistrationResult.Limited => "That's a lot of attempts. Please try again later.",
+            RegistrationResult.WrongPassword => "That registration password isn't right.",
+            RegistrationResult.BadUsername => "Choose a user name of 2 to 50 letters, digits, dots, dashes or underscores, starting with a letter or digit.",
+            RegistrationResult.UsernameTaken => "That user name is taken. Choose another one.",
+            RegistrationResult.BadEmail => "Enter a valid email address.",
+            RegistrationResult.EmailTaken => "That email address already has an account. Sign in, or use \"Forgot password?\" there.",
+            RegistrationResult.TooShort => $"Choose a password of at least {PasswordDialog.MinimumLength} characters.",
+            RegistrationResult.TooLong => $"That password is too long (at most {UserRules.PasswordLimit} characters).",
+            RegistrationResult.Mismatch => "The two passwords don't match.",
+            RegistrationResult.CrossSite => "Please submit the form from this page.",
+            _ => null,
+        };
+        if (_result == RegistrationResult.NotOffered)
+        {
+            _state = _state with { Open = false };
+        }
+    }
+}
