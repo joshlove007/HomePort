@@ -1358,6 +1358,35 @@ details[open] > .hp-icon-button,
   }
 }
 
+/* Phones: "Not loading?" as a title line with the close button beside it, the two ways out under it. */
+@media (max-width: 700px) {
+  .hp-scripted .hp-pane[data-state="loaded"][data-hint="unknown"] > .hp-pane-hint {
+    right: 12px;
+    bottom: 12px;
+    left: 12px;
+    justify-content: flex-start;
+    max-width: none;
+    padding: 8px 40px 8px 12px;
+    transform: none;
+  }
+
+  .hp-pane-hint > span:first-child {
+    flex-basis: 100%;
+    padding-left: 4px;
+    font-weight: 600;
+  }
+
+  .hp-pane-hint-dot {
+    display: none;
+  }
+
+  .hp-pane-hint-close {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+  }
+}
+
 /* Quick switcher (QuickSwitcher.razor, js/palette.js): a centred search box over a dimmed page. */
 .hp-palette {
   position: fixed;
