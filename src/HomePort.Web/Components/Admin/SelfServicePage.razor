@@ -48,10 +48,19 @@
                 <MudCard Outlined="true">
                     <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Self-registration</MudText></MudCardHeader>
                     <MudCardContent>
-                        <MudRadioGroup T="string" @bind-Value="_settings.Registration" aria-label="Who can create an account">
-                            <MudRadio T="string" Value="@SelfServiceSettings.RegistrationOff" Color="Color.Primary">Off: only admins create accounts</MudRadio>
-                            <MudRadio T="string" Value="@SelfServiceSettings.RegistrationPassword" Color="Color.Primary">People who know the registration password</MudRadio>
-                            <MudRadio T="string" Value="@SelfServiceSettings.RegistrationOpen" Color="Color.Primary">Anyone who can open the sign-in page</MudRadio>
+                        <MudRadioGroup T="string" @bind-Value="_settings.Registration" aria-label="Who can create an account" Class="hp-radio-stack">
+                            <MudRadio T="string" Value="@SelfServiceSettings.RegistrationOff" Color="Color.Primary">
+                                <span class="hp-radio-title">Off</span>
+                                <span class="hp-radio-hint">Only admins create accounts.</span>
+                            </MudRadio>
+                            <MudRadio T="string" Value="@SelfServiceSettings.RegistrationPassword" Color="Color.Primary">
+                                <span class="hp-radio-title">With a registration password</span>
+                                <span class="hp-radio-hint">People you've given the password can create an account.</span>
+                            </MudRadio>
+                            <MudRadio T="string" Value="@SelfServiceSettings.RegistrationOpen" Color="Color.Primary">
+                                <span class="hp-radio-title">Open to anyone</span>
+                                <span class="hp-radio-hint">Anyone who can open the sign-in page can create an account.</span>
+                            </MudRadio>
                         </MudRadioGroup>
 
                         @if (_settings.Registration == SelfServiceSettings.RegistrationPassword)
