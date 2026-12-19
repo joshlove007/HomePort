@@ -489,15 +489,37 @@ public sealed class OpsCompatTests(OpsCompatFixture fixture) : IClassFixture<Ops
     }
 
     /// <summary>A 2×2, 32-bit icon bitmap: header (height doubled for the mask), pixel rows, then the mask rows.</summary>
-    private static byte[] Dib()
+    private static byte[] Dib() => Dib(bits: 32, compression: 0, extra: 16 + 8);
+
+    /// <summary>A 2×2 icon bitmap header with room for <paramref name="extra"/> bytes past it (zeros).</summary>
+    private static byte[] Dib(ushort bits, uint compression, int extra)
     {
-        var dib = new byte[40 + 16 + 8];
+        var dib = new byte[40 + extra];
         BinaryPrimitives.WriteUInt32LittleEndian(dib, 40);
         BinaryPrimitives.WriteInt32LittleEndian(dib.AsSpan(4), 2);
         BinaryPrimitives.WriteInt32LittleEndian(dib.AsSpan(8), 4);
         BinaryPrimitives.WriteUInt16LittleEndian(dib.AsSpan(12), 1);
-        BinaryPrimitives.WriteUInt16LittleEndian(dib.AsSpan(14), 32);
+        BinaryPrimitives.WriteUInt16LittleEndian(dib.AsSpan(14), bits);
+        BinaryPrimitives.WriteUInt32LittleEndian(dib.AsSpan(16), compression);
         return dib;
+    }
+
+    [Fact]
+    public void Icon_bitmaps_need_their_mask_rows_below_32_bits_and_their_color_masks_with_bitfields()
+    {
+        // 24 bits, 2×2: two 8-byte pixel rows, then two 4-byte mask rows.
+        Assert.True(ImageCheck.IsWellFormed(Ico(Dib(bits: 24, compression: 0, extra: 16 + 8)), ".ico"));
+        Assert.False(ImageCheck.IsWellFormed(Ico(Dib(bits: 24, compression: 0, extra: 16)), ".ico"));
+        // 8 bits: a 256-color palette, two 4-byte pixel rows, then the mask.
+        Assert.True(ImageCheck.IsWellFormed(Ico(Dib(bits: 8, compression: 0, extra: 1024 + 8 + 8)), ".ico"));
+        Assert.False(ImageCheck.IsWellFormed(Ico(Dib(bits: 8, compression: 0, extra: 1024 + 8)), ".ico"));
+        // 32 bits: the mask may be left out.
+        Assert.True(ImageCheck.IsWellFormed(Ico(Dib(bits: 32, compression: 0, extra: 16)), ".ico"));
+        // BI_BITFIELDS after a 40-byte header: 12 bytes of red, green and blue masks before the pixels.
+        Assert.True(ImageCheck.IsWellFormed(Ico(Dib(bits: 32, compression: 3, extra: 12 + 16)), ".ico"));
+        Assert.False(ImageCheck.IsWellFormed(Ico(Dib(bits: 32, compression: 3, extra: 16)), ".ico"));
+        Assert.True(ImageCheck.IsWellFormed(Ico(Dib(bits: 16, compression: 3, extra: 12 + 8 + 8)), ".ico"));
+        Assert.False(ImageCheck.IsWellFormed(Ico(Dib(bits: 16, compression: 3, extra: 8 + 8)), ".ico"));
     }
 
     [Fact]
