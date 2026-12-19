@@ -103,7 +103,9 @@ plugin needs a script-readable value; the cookie can't be HttpOnly). Like every 
   only, and takes that cookie away again once the session ends, someone else signs in, or SSO is turned off
   ([gate.md](gate.md#headers-and-cookies)). Saving the Jellyfin settings reloads the gate, which needs to know
   Jellyfin's host. People signed in before Jellyfin was gated (or before this change) sign in once more to get the
-  hand-off: the gate removes their old parent-domain cookie on Jellyfin's host.
+  hand-off: the gate removes their old parent-domain cookie on Jellyfin's host. A host the gate serves never gets the
+  parent-domain cookie: if the gate's Jellyfin settings changed while a sign-in was talking to Jellyfin (SSO turned
+  off, another address), or the address names a port the gate doesn't serve, that sign-in hands nothing over.
 - **Jellyfin elsewhere**: `jellyfin_credentials` is written on the cookie domain and HomePort's host, as Organizr
   does. **The risk you accept:** any page on any sibling subdomain, and so any XSS in any app under that domain, can
   read the Jellyfin token. Put Jellyfin behind the gate if the other apps aren't all trusted.

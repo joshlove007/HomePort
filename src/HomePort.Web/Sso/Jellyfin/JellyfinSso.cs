@@ -81,11 +81,16 @@ internal static class JellyfinSso
         }
 
         var credentials = CredentialsJson(settings.BrowserUrl!, result);
-        if (JellyfinHandoff.GatedHost(http, settings) is { } host)
+        // Checked against the gate as it is now, after the awaits above: settings may have changed meanwhile.
+        switch (JellyfinHandoff.Target(http, settings))
         {
-            // Jellyfin is behind the built-in gate: only its own host gets the readable cookie (JellyfinHandoff).
-            await JellyfinHandoff.SetAsync(http, host, credentials, cancellationToken);
-            return how + ", handed to " + host + " through the gate";
+            case (HandoffTarget.Handoff, { } host):
+                // Jellyfin is behind the built-in gate: only its own host gets the readable cookie (JellyfinHandoff).
+                await JellyfinHandoff.SetAsync(http, host, credentials, cancellationToken);
+                return how + ", handed to " + host + " through the gate";
+            case (HandoffTarget.Skip, var gated):
+                // Never fall back to the shared readable cookie for a gated host.
+                return $"skipped: {gated} is behind the gate, but the gate's Jellyfin settings changed during the sign-in";
         }
 
         // Script-readable: the plugin reads it with document.cookie on Jellyfin's subdomain.

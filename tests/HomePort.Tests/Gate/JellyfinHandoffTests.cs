@@ -7,6 +7,7 @@ using HomePort.Web.Gate;
 using HomePort.Web.Gate.Proxy;
 using HomePort.Web.Sso;
 using HomePort.Web.Sso.Jellyfin;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -196,10 +197,48 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
         Assert.All(set, c => Assert.True(IsDeletion(c), c));
     }
 
-    private async Task SaveJellyfinAsync(bool enabled)
+    [Fact]
+    public async Task A_sign_in_whose_settings_changed_meanwhile_never_puts_the_token_on_the_parent_domain()
+    {
+        // The settings this sign-in read before it waited for Jellyfin: SSO on, Jellyfin's (gated) host.
+        var stale = new JellyfinSsoSettings { Enabled = true, Url = "http://jellyfin.test:8096", PublicUrl = $"https://{JellyfinHandoffFixture.JellyfinHost}/" };
+        try
+        {
+            // Meanwhile an admin turned SSO off, then pointed it at another gated host: the gate reloaded each time.
+            await SaveJellyfinAsync(enabled: false);
+            Assert.StartsWith("skipped:", await SignInWithAsync(stale), StringComparison.Ordinal);
+            await SaveJellyfinAsync(enabled: true, host: JellyfinHandoffFixture.OtherHost);
+            Assert.StartsWith("skipped:", await SignInWithAsync(stale), StringComparison.Ordinal);
+            // A gated host on a port the gate doesn't serve is still gated: no readable cookie either.
+            Assert.StartsWith("skipped:", await SignInWithAsync(new JellyfinSsoSettings
+            {
+                Enabled = true, Url = "http://jellyfin.test:8096", PublicUrl = $"https://{JellyfinHandoffFixture.OtherHost}:8920/",
+            }), StringComparison.Ordinal);
+        }
+        finally
+        {
+            await SaveJellyfinAsync(enabled: true);
+        }
+
+        async Task<string> SignInWithAsync(JellyfinSsoSettings settings)
+        {
+            await using var scope = fixture.Factory.Services.CreateAsyncScope();
+            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            http.Request.Scheme = "https";
+            http.Request.Host = new HostString(JellyfinHandoffFixture.PortalHost);
+            var user = new User { Id = 9999, Username = "alice", GroupId = GroupLevels.User, Created = DateTime.UtcNow };
+            var outcome = await JellyfinSso.SignInAsync(new SignInEvent(http, user, "password", "alice-password", new Dictionary<string, string>()), settings, Ct);
+
+            // Nothing at all: no readable cookie, no hand-off.
+            Assert.Equal(0, http.Response.Headers.SetCookie.Count);
+            return outcome;
+        }
+    }
+
+    private async Task SaveJellyfinAsync(bool enabled, string host = JellyfinHandoffFixture.JellyfinHost)
     {
         await fixture.Factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(JellyfinSsoSettings.Section,
-            new JellyfinSsoSettings { Enabled = enabled, Url = "http://jellyfin.test:8096", PublicUrl = $"https://{JellyfinHandoffFixture.JellyfinHost}/" }, Ct));
+            new JellyfinSsoSettings { Enabled = enabled, Url = "http://jellyfin.test:8096", PublicUrl = $"https://{host}/" }, Ct));
         await fixture.Factory.Services.GetRequiredService<GateConfig>().ReloadAsync(Ct);
     }
 

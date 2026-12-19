@@ -39,14 +39,25 @@ internal static class JellyfinHandoff
             : null;
 
     /// <summary>
-    /// The gated host that serves Jellyfin's browser address, or null when the gate doesn't (then the plain cookie is
-    /// used). The gate must have read the same settings (<see cref="GateRoute.JellyfinHost"/>), or it wouldn't hand it over.
+    /// Where sign-in may put Jellyfin's session, from the gate's current routes: <see cref="HandoffTarget.Handoff"/> (the
+    /// encrypted hand-off for <c>Host</c>) when the gate serves Jellyfin's browser address and has read the same settings;
+    /// <see cref="HandoffTarget.Skip"/> when that host is gated but the gate's view differs (SSO turned off or the address
+    /// changed during the sign-in, or a port the gate doesn't serve), so nothing is written; and
+    /// <see cref="HandoffTarget.ParentDomain"/> only when the host isn't gated at all. A gated host never gets the
+    /// readable parent-domain cookie.
     /// </summary>
-    public static string? GatedHost(HttpContext http, JellyfinSsoSettings settings) =>
-        HostOf(settings.BrowserUrl) is { } host &&
-        http.RequestServices.GetRequiredService<GateConfig>().Match(new HostString(host)) is { JellyfinHost: true, JellyfinSsoEnabled: true } route
-            ? route.Host
-            : null;
+    public static (HandoffTarget Target, string? Host) Target(HttpContext http, JellyfinSsoSettings settings)
+    {
+        if (!Uri.TryCreate(settings.BrowserUrl, UriKind.Absolute, out var url) ||
+            http.RequestServices.GetRequiredService<GateConfig>().Match(new HostString(url.IdnHost)) is not { } route)
+        {
+            return (HandoffTarget.ParentDomain, null);
+        }
+
+        return url.IsDefaultPort && route is { JellyfinHost: true, JellyfinSsoEnabled: true }
+            ? (HandoffTarget.Handoff, route.Host)
+            : (HandoffTarget.Skip, route.Host);
+    }
 
     /// <summary>Writes the hand-off for the caller's (new) session at sign-in.</summary>
     public static async Task SetAsync(HttpContext http, string host, string credentialsJson, CancellationToken cancellationToken)
@@ -150,4 +161,17 @@ internal static class JellyfinHandoff
         http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(Purpose);
 
     private sealed record Payload(string SessionId, string Host, long Expires, string Credentials);
+}
+
+/// <summary>Where a sign-in puts Jellyfin's session (<see cref="JellyfinHandoff.Target"/>).</summary>
+internal enum HandoffTarget
+{
+    /// <summary>Jellyfin isn't behind the gate: the readable cookie on the parent domain, as before.</summary>
+    ParentDomain,
+
+    /// <summary>The encrypted hand-off, turned into a host-only cookie by the gate on Jellyfin's host.</summary>
+    Handoff,
+
+    /// <summary>Jellyfin's host is gated but the gate's settings don't match this sign-in's: nothing is written.</summary>
+    Skip,
 }
