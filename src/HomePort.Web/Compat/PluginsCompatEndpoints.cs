@@ -1,12 +1,17 @@
 using HomePort.Data;
+using HomePort.Web.Plugins.Chat;
+using HomePort.Web.Plugins.HealthChecks;
+using HomePort.Web.Plugins.Invites;
+using HomePort.Web.Plugins.ShuckStop;
 using HomePort.Web.Plugins.Speedtest;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Compat;
 
 /// <summary>
-/// Organizr-compatible plugin routes, docs/spec/api/plugins.md: the plugin list and the SpeedTest settings form.
-/// HomePort lists the plugins it has (Bookmark and SpeedTest); the others aren't installed.
+/// Organizr-compatible plugin routes, docs/spec/api/plugins.md: the plugin list and the SpeedTest settings form, plus
+/// the Chat, HealthChecks, Invites and ShuckStop routes (their own folders under <c>Plugins/</c>). HomePort lists the
+/// plugins it has; PHP Mailer is HomePort's email settings (Admin › Email) and isn't listed.
 /// </summary>
 internal static class PluginsCompatEndpoints
 {
@@ -16,6 +21,10 @@ internal static class PluginsCompatEndpoints
         api.MapGet("/plugins/enabled", (HttpContext http, SettingsStore settings) => ListAsync(http, settings, true));
         api.MapGet("/plugins/disabled", (HttpContext http, SettingsStore settings) => ListAsync(http, settings, false));
         api.MapGet("/plugins/speedtest/settings", SpeedtestSettingsAsync).RequireCompatGroup(GroupLevels.CoAdmin);
+        api.MapChatCompat();
+        api.MapHealthChecksCompat();
+        api.MapInvitesCompat();
+        api.MapShuckStopCompat();
         return api;
     }
 
@@ -24,17 +33,25 @@ internal static class PluginsCompatEndpoints
         var cancellationToken = http.RequestAborted;
         var bookmarks = await settings.GetAsync<BookmarkPluginFlag>(BookmarkPluginFlag.Section, cancellationToken);
         var speedtest = await settings.GetAsync<SpeedtestSettings>(SpeedtestSettings.Section, cancellationToken);
+        var chat = await ChatSettings.ReadAsync(settings, cancellationToken);
+        var healthChecks = await HealthChecksPluginSettings.ReadAsync(settings, cancellationToken);
+        var invites = await InviteRules.ReadSettingsAsync(settings, cancellationToken);
+        var shuckStop = await ShuckStopSettings.ReadAsync(settings, cancellationToken);
         var plugins = new Dictionary<string, object>();
-        if (enabled is null || enabled == bookmarks.PluginEnabled)
+        void Add(string key, string prefix, string? dbPrefix, bool homepage, object api, bool on)
         {
-            plugins["Bookmark"] = Describe("Bookmark", "BOOKMARK", "BOOKMARK", homepage: true, api: false, bookmarks.PluginEnabled);
+            if (enabled is null || enabled == on)
+            {
+                plugins[key] = Describe(key, prefix, dbPrefix, homepage, api, on);
+            }
         }
 
-        if (enabled is null || enabled == speedtest.Enabled)
-        {
-            plugins["SpeedTest"] = Describe("SpeedTest", "SPEEDTEST", null, homepage: false, api: "api/v2/plugins/speedtest/settings", speedtest.Enabled);
-        }
-
+        Add("Bookmark", "BOOKMARK", "BOOKMARK", homepage: true, api: false, bookmarks.PluginEnabled);
+        Add("Chat", "CHAT", null, homepage: false, api: "api/v2/plugins/chat/settings", chat.Enabled);
+        Add("HealthChecks", "HEALTHCHECKS", null, homepage: false, api: "api/v2/plugins/healthchecks/settings", healthChecks.Enabled);
+        Add("Invites", "INVITES", null, homepage: false, api: "api/v2/plugins/invites/settings", invites.Enabled);
+        Add("ShuckStop", "SHUCKSTOP", null, homepage: false, api: "api/v2/plugins/shuck-stop/settings", shuckStop.Enabled);
+        Add("SpeedTest", "SPEEDTEST", null, homepage: false, api: "api/v2/plugins/speedtest/settings", speedtest.Enabled);
         return OrganizrResponse.Success(plugins);
     }
 
