@@ -114,6 +114,25 @@ public sealed class IdentityValuesTests
         Assert.Equal("entra", member[IdentityField.Email].SourceKey);
     }
 
+    [Fact]
+    public void An_unverified_standard_email_claim_never_counts_wherever_it_is_in_the_mapping()
+    {
+        var fallback = new IdentityMapping { Email = "email, work_mail", OtherEmails = ["email", "alt_mails"] };
+        var both = Claims(new { email = "unverified@example.test", work_mail = "work@example.test", alt_mails = AltMails });
+        var onlyUnverified = Claims(new { email = "unverified@example.test" });
+
+        var skipped = IdentityValues.FromClaims(both, fallback, Generic, identifiersVouched: true, trustedEmail: null);
+        var leftAlone = IdentityValues.FromClaims(onlyUnverified, fallback, Generic, identifiersVouched: true, trustedEmail: null);
+        var verified = IdentityValues.FromClaims(both, fallback, Generic, identifiersVouched: true, trustedEmail: "unverified@example.test");
+
+        Assert.Equal("work@example.test", skipped.Email!.Value);
+        Assert.Equal(["ann.alt@corp.example"], skipped.OtherEmails);
+        // Nothing usable: the address isn't cleared either.
+        Assert.Null(leftAlone.Email);
+        Assert.Equal("unverified@example.test", verified.Email!.Value);
+        Assert.Contains("unverified@example.test", verified.OtherEmails!);
+    }
+
     [Theory]
     [InlineData("otherMailbox", true, null)]
     [InlineData("ms-Mcs-AdmPwd", true, "can't be used")]

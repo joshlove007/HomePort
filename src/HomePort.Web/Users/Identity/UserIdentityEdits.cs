@@ -93,6 +93,11 @@ internal static class UserIdentityEdits
         }
 
         var joined = IdentitySync.Join(clean);
+        if (!IdentitySync.Fits(joined))
+        {
+            return new AdminError(StatusCodes.Status409Conflict, $"The other email addresses are {joined!.Length} characters together; HomePort keeps at most {User.OtherEmailsLimit}. Remove some.");
+        }
+
         if (joined == user.OtherEmails)
         {
             return null;

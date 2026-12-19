@@ -93,8 +93,11 @@ internal static partial class OidcAccounts
         }
         else if (settings.AutoCreateUsers)
         {
+            // Every check below is on the name exactly as it will be stored (cut to the column's length).
+            var username = StoredUsername(identity.Username);
+
             // The name wasn't trusted enough to link to that account, so it can't be used for a new one either.
-            if (await db.Users.AnyAsync(u => u.Username == identity.Username, cancellationToken))
+            if (await db.Users.AnyAsync(u => u.Username == username, cancellationToken))
             {
                 throw new OidcSignInException(
                     $"A HomePort account with your username already exists but can't be linked to {providerName} automatically. Sign in to it another way and link {providerName} from the single sign-on settings, or ask an admin.");
@@ -102,7 +105,7 @@ internal static partial class OidcAccounts
 
             // Nor may a new account's name be another account's principal name or address: typed at the password sign-in,
             // it would then find the wrong account.
-            if (await HomePort.Web.Users.Identity.UserIdentity.TakenByAsync(db, identity.Username, 0, cancellationToken) is not null)
+            if (await HomePort.Web.Users.Identity.UserIdentity.TakenByAsync(db, username, 0, cancellationToken) is not null)
             {
                 throw new OidcSignInException(
                     $"Your {providerName} username is already the principal name or email address of another HomePort account, so no new account was made for you. Ask an admin.");
@@ -116,7 +119,7 @@ internal static partial class OidcAccounts
                 : null;
             user = new User
             {
-                Username = Truncate(identity.Username, 100)!,
+                Username = username,
                 Email = email,
                 GroupId = await ExistingGroupAsync(db, mappedGroup, settings, cancellationToken),
                 Image = identity.Picture is { Length: <= 1000 } picture && Uri.TryCreate(picture, UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttps ? picture : null,
@@ -263,5 +266,10 @@ internal static partial class OidcAccounts
         IdentifiersVouched = identity.IdentifiersVouched,
     };
 
-    private static string? Truncate(string? value, int length) => value is null || value.Length <= length ? value : value[..length];
+    /// <summary>A new account's user name as the column holds it: at most 100 characters, no surrogate pair cut in half, trimmed.</summary>
+    internal static string StoredUsername(string username)
+    {
+        var cut = username.Length <= 100 ? username : username[..(char.IsHighSurrogate(username[99]) ? 99 : 100)];
+        return cut.Trim();
+    }
 }

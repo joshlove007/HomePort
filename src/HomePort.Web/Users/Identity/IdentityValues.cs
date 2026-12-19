@@ -71,8 +71,16 @@ internal sealed record IdentityValues
 
     private static IdentityValues Build(IdentityMapping mapping, IdentityDefaults defaults, Func<string, IEnumerable<string>> read, bool identifiersVouched, string? email)
     {
-        string? First(IReadOnlyList<string> names) =>
-            names.Select(name => read(name).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))).FirstOrDefault(v => v is not null);
+        // The first value, and the attribute or claim that supplied it.
+        (string Name, string Value)? FirstFrom(IReadOnlyList<string> names, Func<string, IEnumerable<string>> reader) =>
+            names.Select(name => reader(name).FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)) is { } value ? (name, value) : ((string, string)?)null)
+                .FirstOrDefault(found => found is not null);
+
+        string? First(IReadOnlyList<string> names) => FirstFrom(names, read)?.Value;
+
+        // A provider's standard email claim only counts when the provider vouches for that very address.
+        IEnumerable<string> Addresses(string name) =>
+            defaults.IsDirectory || name != StandardEmailClaim ? read(name) : read(name).Where(value => Vouched(value, email));
 
         var displayNames = mapping.Names(IdentityField.DisplayName, defaults);
         var usernames = mapping.Names(IdentityField.Username, defaults);
@@ -85,21 +93,29 @@ internal sealed record IdentityValues
             DisplayName = displayNames is null ? null : new(CleanDisplayName(First(displayNames))),
             Username = usernames is null ? null : new(CleanName(First(usernames), UsernameLimit)),
             PrincipalName = principals is null ? null : CleanPrincipal(First(principals)),
-            Email = emails is null ? null : PrimaryEmail(emails, First(emails), email, defaults.IsDirectory),
-            OtherEmails = others is null ? null : CleanEmails(others.SelectMany(read)),
+            Email = emails is null ? null : PrimaryEmail(emails, FirstFrom(emails, Addresses), read, email, defaults.IsDirectory),
+            OtherEmails = others is null ? null : CleanEmails(others.SelectMany(Addresses)),
         };
     }
 
+    private const string StandardEmailClaim = "email";
+
     // The provider's standard email claim only counts when the provider vouches for that very address (verified, or the
-    // tenant's own); other claims an admin picked count whenever the provider vouches for its names.
-    private static IdentityValue? PrimaryEmail(IReadOnlyList<string> names, string? raw, string? trustedEmail, bool directory)
+    // tenant's own), whichever position it has in the mapping; other claims an admin picked count whenever the provider
+    // vouches for its names. The claim that supplied the value decides, so a fallback list can't sneak an unverified one in.
+    private static IdentityValue? PrimaryEmail(
+        IReadOnlyList<string> names, (string Name, string Value)? found, Func<string, IEnumerable<string>> read, string? trustedEmail, bool directory)
     {
-        if (raw is null)
+        if (found is not { } pair)
         {
-            return new IdentityValue(null);
+            // An unverified standard claim was passed over: the address stays as it is rather than being cleared.
+            var skipped = !directory && names.Contains(StandardEmailClaim) && read(StandardEmailClaim).Any(v => !string.IsNullOrWhiteSpace(v));
+            return skipped ? null : new IdentityValue(null);
         }
 
-        if (!directory && names is ["email"] && !string.Equals(raw.Trim(), trustedEmail?.Trim(), StringComparison.OrdinalIgnoreCase))
+        var (name, raw) = pair;
+
+        if (!directory && name == StandardEmailClaim && !Vouched(raw, trustedEmail))
         {
             return null;
         }
@@ -107,6 +123,9 @@ internal sealed record IdentityValues
         // A value that isn't an address (or is the reserved guest one) is left alone rather than clearing a good one.
         return CleanEmail(raw) is { } address ? new IdentityValue(address) : null;
     }
+
+    private static bool Vouched(string value, string? trustedEmail) =>
+        trustedEmail is not null && string.Equals(value.Trim(), trustedEmail.Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Control characters dropped, runs of white space made one space, at most <see cref="DisplayNameLimit"/> characters.</summary>
     public static string? CleanDisplayName(string? value)

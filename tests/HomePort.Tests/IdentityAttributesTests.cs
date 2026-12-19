@@ -332,6 +332,34 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
         Assert.Equal(("Rae Example", "rae@corp.example", "rae.other@corp.example"), (after.DisplayName, after.PrincipalName, after.OtherEmails));
     }
 
+    [Fact]
+    public async Task Other_addresses_too_long_together_are_refused_by_edits_and_kept_out_by_sync_never_cut_short()
+    {
+        // 17 valid addresses of about 250 characters: under the 20-address limit, over the 4000-character column.
+        static string Long(int i) => $"u{i}{new string('x', 50)}@{new string('a', 60)}.{new string('b', 60)}.{new string('c', 60)}.example.test";
+        var addresses = Enumerable.Range(1, 17).Select(Long).ToArray();
+        Assert.All(addresses, a => Assert.InRange(a.Length, 240, 254));
+
+        await UseLdapAsync();
+        AddPerson("sid", "Sid", "sid@corp.example", "sid@corp.example", "sid.other@corp.example");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("sid"));
+        AddPerson("sid", "Sid", "sid@corp.example", "sid@corp.example", addresses);
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("sid"));
+        var sid = await UserAsync("sid");
+        Assert.Equal("sid.other@corp.example", sid.OtherEmails);
+        Assert.Contains(await AuditAsync("user.attributes-refused"), a => a.UserId == sid.Id && a.Detail!.Contains("kept the old ones", StringComparison.Ordinal));
+
+        var local = await fixture.AddUserAsync("tia", null);
+        var error = await fixture.WithScopeAsync(async s =>
+        {
+            var db = s.GetRequiredService<HomePortDb>();
+            var row = await db.Users.SingleAsync(u => u.Id == local.Id, Cancel);
+            return await UserIdentityEdits.SetOtherEmailsAsync(db, row, addresses, [], Cancel);
+        });
+        Assert.NotNull(error);
+        Assert.Contains("HomePort keeps at most 4000", error.Message, StringComparison.Ordinal);
+    }
+
     private static async Task<HttpResponseMessage> PostProfileAsync(HttpClient client, params (string Key, string Value)[] fields)
     {
         var url = new Uri("/account", UriKind.Relative);

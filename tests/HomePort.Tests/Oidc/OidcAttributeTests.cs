@@ -135,6 +135,26 @@ public sealed class OidcAttributeTests : IDisposable
         ["alt_mails"] = new[] { "Kay.Alt@example.test", email },
     };
 
+    [Fact]
+    public async Task A_long_username_is_checked_as_it_will_be_stored()
+    {
+        await _test.ConfigureAsync();
+        var principal = new string('p', 87) + "@corp.example";
+        Assert.Equal(100, principal.Length);
+        await _test.AddUserAsync("long-victim", GroupLevels.User, change: u => u.PrincipalName = principal);
+        // Too long for a user name, so the flow falls back to the claim as it is; only its first 100 characters would be kept.
+        _test.Idp.Claims = new() { ["sub"] = "sub-long", ["preferred_username"] = principal + "-and-more" };
+        var signIns = _test.SignIns.Count;
+
+        using var client = _test.Client();
+        using var response = await _test.SignInAsync(client);
+
+        Assert.Contains("principal name or email address of another HomePort account", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(signIns, _test.SignIns.Count);
+        Assert.False(await _test.WithDbAsync(db => db.Users.AnyAsync(u => u.Username == principal, Ct)));
+        Assert.Equal(new string('x', 99), OidcAccounts.StoredUsername(new string('x', 99) + "\uD83D\uDE00"));
+    }
+
     private async Task SignInAsync(string provider = "keycloak")
     {
         using var client = _test.Client();

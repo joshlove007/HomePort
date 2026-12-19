@@ -108,13 +108,22 @@ internal static partial class IdentitySync
 
             // Never the primary address, whichever source set which.
             var joined = Join(others.Where(address => !string.Equals(address, user.Email, StringComparison.OrdinalIgnoreCase)));
-            if (joined != user.OtherEmails)
+            var tooLong = !Fits(joined);
+            if (joined != user.OtherEmails && !tooLong)
             {
                 user.OtherEmails = joined;
                 changes.Changed.Add("other emails");
             }
 
             var now = time.GetUtcNow().UtcDateTime;
+            if (tooLong)
+            {
+                // Never cut a list short without saying so: the old one stays.
+                LogTooLong(logger, user.Id, source.Label, joined!.Length);
+                Audit(db, user, now, "user.attributes-refused",
+                    $"{AdminAudit.Describe("User", user.Id, user.Username)}: the other email addresses from {source.Label} are {joined.Length} characters together, over the {User.OtherEmailsLimit} HomePort keeps; kept the old ones");
+            }
+
             if (changes.Changed.Count > 0)
             {
                 Audit(db, user, now, "user.attributes", $"{AdminAudit.Describe("User", user.Id, user.Username, changes.Changed)} from {source.Label}");
@@ -167,23 +176,18 @@ internal static partial class IdentitySync
         column.IsModified = false;
     }
 
-    /// <summary>The addresses as <see cref="User.OtherEmails"/> stores them: one per line, within its limit; null for none.</summary>
+    /// <summary>
+    /// The addresses as <see cref="User.OtherEmails"/> stores them: one per line, without duplicates; null for none. Check
+    /// <see cref="Fits"/> before storing it: nothing is ever cut off.
+    /// </summary>
     public static string? Join(IEnumerable<string> addresses)
     {
-        var text = string.Empty;
-        foreach (var address in addresses.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            var next = text.Length == 0 ? address : text + "\n" + address;
-            if (next.Length > User.OtherEmailsLimit)
-            {
-                break;
-            }
-
-            text = next;
-        }
-
+        var text = string.Join('\n', addresses.Distinct(StringComparer.OrdinalIgnoreCase));
         return text.Length == 0 ? null : text;
     }
+
+    /// <summary>Whether a joined list fits <see cref="User.OtherEmails"/>.</summary>
+    public static bool Fits(string? joined) => (joined?.Length ?? 0) <= User.OtherEmailsLimit;
 
     private static IdentitySnapshot Snapshot(User user) => new(user.DisplayName, user.PrincipalName, user.Email, user.OtherEmails);
 
@@ -204,6 +208,9 @@ internal static partial class IdentitySync
 
     [LoggerMessage(EventId = 761, Level = LogLevel.Debug, Message = "User {UserId}: {Source} has a different short user name; HomePort never renames an account")]
     private static partial void LogUsernameDiffers(ILogger logger, int userId, string source);
+
+    [LoggerMessage(EventId = 763, Level = LogLevel.Warning, Message = "User {UserId}: the other email addresses from {Source} are {Length} characters together, more than HomePort keeps; kept the old ones")]
+    private static partial void LogTooLong(ILogger logger, int userId, string source, int length);
 
     [LoggerMessage(EventId = 762, Level = LogLevel.Warning, Message = "Couldn't save the identity attributes of user {UserId}; they stay as they were")]
     private static partial void LogFailed(ILogger logger, Exception exception, int userId);
