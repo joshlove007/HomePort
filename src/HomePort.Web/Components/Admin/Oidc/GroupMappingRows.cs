@@ -124,4 +124,30 @@ internal static class GroupMappingRows
 
         return own.Count == 0 && inherited is { Count: > 0 } ? inherited : own;
     }
+
+    /// <summary>
+    /// Who goes where, built the way sign-in builds its table (GroupMapper.Map): keys trimmed, compared without case, the
+    /// first one winning. Keys that lose to an earlier twin come back as <c>Ignored</c>.
+    /// </summary>
+    public static (List<(int GroupId, List<string> Sources)> Destinations, List<string> Ignored) Destinations(IReadOnlyDictionary<string, int> mappings)
+    {
+        var table = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var order = new List<string>();
+        var ignored = new List<string>();
+        foreach (var (key, id) in mappings)
+        {
+            var source = key.Trim();
+            if (table.TryAdd(source, id))
+            {
+                order.Add(source);
+            }
+            else
+            {
+                ignored.Add(source);
+            }
+        }
+
+        var destinations = order.GroupBy(source => table[source]).Select(g => (g.Key, g.ToList())).ToList();
+        return (destinations, ignored);
+    }
 }

@@ -84,6 +84,25 @@ public sealed class GroupMappingEditorTests
         Assert.Null(GroupMapper.Map(["Family"], own, OidcSettings.ModeFirst));
     }
 
+    [Theory]
+    [InlineData("Family", "family")]
+    [InlineData(" Family", "Family")]
+    public void Who_goes_where_agrees_with_sign_in_for_twin_keys(string first, string twin)
+    {
+        var stored = new Dictionary<string, int> { [first] = GroupLevels.User, [twin] = 7, ["Staff"] = 7 };
+
+        var (destinations, ignored) = GroupMappingRows.Destinations(GroupMappingRows.Effective(GroupMappingRows.From(stored), null));
+
+        Assert.Equal([twin.Trim()], ignored);
+        Assert.Equal(["4: Family", "7: Staff"], destinations.Select(d => $"{d.GroupId}: {string.Join(", ", d.Sources)}"));
+        foreach (var (groupId, sources) in destinations)
+        {
+            Assert.All(sources, source => Assert.Equal(groupId, GroupMapper.Map([source], stored, OidcSettings.ModeFirst)));
+        }
+
+        Assert.Equal(GroupLevels.User, GroupMapper.Map([twin], stored, OidcSettings.ModeFirst));
+    }
+
     [Fact]
     public async Task A_provider_page_previews_the_global_mappings_and_default_group_it_falls_back_to()
     {

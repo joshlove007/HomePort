@@ -45,9 +45,14 @@
             {
                 <li>@InheritedText</li>
             }
-            @foreach (var (groupId, sources) in Destinations)
+            @{ var (destinations, ignored) = Preview; }
+            @foreach (var (groupId, sources) in destinations)
             {
                 <li>Members of @Join(sources) join <strong>@GroupName(groupId)</strong></li>
+            }
+            @foreach (var source in ignored)
+            {
+                <li>"@source" is ignored: already mapped above (names are compared without case or surrounding spaces)</li>
             }
             <li>Everyone else: @Fallback</li>
         </ul>
@@ -97,8 +102,7 @@
 
     private bool UsesInherited => Inherited is { Count: > 0 } inherited && ReferenceEquals(Effective, inherited);
 
-    private IEnumerable<(int GroupId, List<string> Sources)> Destinations =>
-        Effective.GroupBy(m => m.Value).Select(g => (g.Key, g.Select(m => m.Key.Trim()).ToList()));
+    private (List<(int GroupId, List<string> Sources)> Destinations, List<string> Ignored) Preview => GroupMappingRows.Destinations(Effective);
 
     private string SampleResult
     {
