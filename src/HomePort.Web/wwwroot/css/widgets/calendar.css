@@ -75,3 +75,6 @@
 .hp-cal-more-button { justify-self: start; }
 .hp-cal-span .hp-cal-time { width: 7.5rem; white-space: normal; }
 .hp-cal-event[data-cal-focus]:focus { outline: 2px solid var(--hp-focus); outline-offset: 2px; }
+
+/* Sources that failed while others answered: one line under the grid, wrapping on phones. */
+.hp-cal-failed { flex-wrap: wrap; align-items: center; margin: .5rem 0 0; font-size: .85rem; }

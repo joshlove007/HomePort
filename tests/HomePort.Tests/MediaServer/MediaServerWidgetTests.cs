@@ -183,6 +183,31 @@ public sealed class MediaServerWidgetTests
 
     [Theory]
     [MemberData(nameof(Apps))]
+    public async Task Compat_reads_the_server_refuses_or_cant_answer_count_as_failed_loads(string type)
+    {
+        using var app = new MediaTestApp(type);
+        await app.SetUpAsync();
+        using var user = await app.ClientAsync("health", GroupLevels.User);
+        var health = app.Factory.Services.GetRequiredService<WidgetHealth>();
+
+        app.Fake.FailWith = HttpStatusCode.Unauthorized;
+        (await CompatCalls.GetAsync(user, $"/api/v2/homepage/{type}/streams")).AssertError(HttpStatusCode.Unauthorized, $"{app.Title} API error");
+        Assert.Equal((true, 1), Loads());
+
+        app.Fake.FailWith = null;
+        app.Fake.Unreachable = true;
+        (await CompatCalls.GetAsync(user, $"/api/v2/homepage/{type}/recent")).AssertError(HttpStatusCode.UnprocessableEntity, $"{app.Title} connection error");
+        Assert.Equal((true, 2), Loads());
+
+        (bool Failing, int Failures) Loads()
+        {
+            var loads = health.Snapshot()[type];
+            return (loads.Failing, loads.Failures);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Apps))]
     public async Task Answers_that_break_while_read_or_arent_what_was_asked_for_are_unreadable_not_500s(string type)
     {
         using var app = new MediaTestApp(type);

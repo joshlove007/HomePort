@@ -118,9 +118,10 @@
     return dayKey === endDate && event.endTime ? `until ${text(event.endTime)}` : 'All day';
   };
 
-  // An event's whole span, for the agenda, which lists it once: "All day", "Fri 18 Dec – Sun 20 Dec", "7p–8p",
-  // "11p – Sat 19 Dec 1a".
-  const rangeLabel = event => {
+  // An event's whole span, for the agenda, which lists it once (under dayKey): "All day", "Fri 18 Dec – Sun 20 Dec",
+  // "7p–8p", "11p – Sat 19 Dec 1a"; one still going from an earlier day names the day it started,
+  // "Fri 18 Dec 11p – Sun 20 Dec 1a".
+  const rangeLabel = (event, dayKey) => {
     const endDate = event.endDate || event.lastDate || event.date;
     const day = key => words(parse(key), { weekday: 'short', day: 'numeric', month: 'short' });
     if (event.allDay) {
@@ -131,7 +132,8 @@
       return event.endTime ? `${text(event.time)}–${text(event.endTime)}` : text(event.time);
     }
 
-    return `${text(event.time)} – ${day(endDate)}${event.endTime ? ` ${text(event.endTime)}` : ''}`;
+    const starts = event.date < dayKey ? `${day(event.date)} ${text(event.time)}` : text(event.time);
+    return `${starts} – ${day(endDate)}${event.endTime ? ` ${text(event.endTime)}` : ''}`;
   };
 
   // whole: the agenda's row, with the event's whole span; otherwise what it is on dayKey (month and week views).
@@ -139,7 +141,7 @@
     const source = sourceOf(state, event);
     const item = element('li', whole ? 'hp-cal-event hp-cal-span' : 'hp-cal-event');
     paint(item, source.color);
-    item.append(element('span', 'hp-cal-time', whole ? rangeLabel(event) : when(event, dayKey)));
+    item.append(element('span', 'hp-cal-time', whole ? rangeLabel(event, dayKey) : when(event, dayKey)));
     const body = element('span', 'hp-cal-text');
     const title = element('span', 'hp-cal-title', text(event.title));
     title.title = text(event.title);
@@ -411,6 +413,36 @@
     list.hidden = state.sources.size === 0;
   };
 
+  // "Sonarr", "Sonarr and Holidays", "Sonarr, Radarr and Holidays", "Sonarr, Radarr and 3 more".
+  const names = list => (list.length > 3 ? `${list.slice(0, 2).join(', ')} and ${list.length - 2} more`
+    : list.length === 1 ? list[0] : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
+
+  // The sources that failed while others answered, in one line under the grid with Retry (homepage.js reloads the card
+  // for [data-hp-retry]): "Sonarr and Holidays didn't answer", "Radarr needs a look in settings". Names are the labels
+  // HomePort gives its sources, never an address. When the line goes away with focus on its Retry, focus moves to the
+  // card's refresh button.
+  const unanswered = (card, state) => {
+    const line = card.querySelector('[data-cal-failed]');
+    const words = card.querySelector('[data-cal-failed-text]');
+    if (!line || !words) {
+      return;
+    }
+
+    const failed = [...state.sources.values()].filter(source => source.failed && source.label);
+    const quiet = failed.filter(source => !source.fix).map(source => source.label);
+    const fix = failed.filter(source => source.fix).map(source => source.label);
+    const parts = [
+      quiet.length > 0 ? `${names(quiet)} didn't answer` : '',
+      fix.length > 0 ? `${names(fix)} ${fix.length === 1 ? 'needs' : 'need'} a look in settings` : '',
+    ].filter(Boolean);
+    const hadFocus = line.contains(document.activeElement);
+    words.textContent = parts.join('; ');
+    line.hidden = parts.length === 0;
+    if (line.hidden && hadFocus) {
+      card.querySelector('[data-hp-refresh]')?.focus();
+    }
+  };
+
   document.addEventListener('hp:data', event => {
     const card = event.target;
     if (!(card instanceof Element) || !card.matches('.hp-widget-calendar')) {
@@ -426,6 +458,7 @@
       label: text(source.label),
       color: text(source.color),
       failed: source.failed === true,
+      fix: source.fix === true,
     }]));
     const view = previous?.view || storedView() || (window.matchMedia(phone).matches ? 'agenda' : views.includes(data.view) ? data.view : 'month');
     let selected = previous?.selected || today;
@@ -437,6 +470,7 @@
     states.set(card, state);
     const hadFocus = card.querySelector('[data-cal-body]')?.contains(document.activeElement);
     legend(card, state);
+    unanswered(card, state);
     render(card, hadFocus);
   });
 

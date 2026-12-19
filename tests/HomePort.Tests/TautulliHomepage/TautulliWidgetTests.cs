@@ -497,6 +497,23 @@ public sealed class TautulliWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task The_settings_page_says_the_other_addresses_of_an_imported_list_go_when_saved()
+    {
+        await SetUpAsync(Settings(s => s.Url = $"{FakeTautulli.BaseUrl}, http://tautulli2.test:8181,http://tautulli3.test:8181"));
+        using var admin = await UserAsync(GroupLevels.Admin);
+
+        var (status, page) = await GetAsync(admin, TautulliWidget.SettingsPagePath);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("listed 2 more servers. HomePort only uses the first", page, StringComparison.Ordinal);
+        Assert.Contains($"value=\"{FakeTautulli.BaseUrl}\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("tautulli2.test", page, StringComparison.Ordinal);
+
+        await SetUpAsync(Settings());
+        Assert.DoesNotContain("more server", (await GetAsync(admin, TautulliWidget.SettingsPagePath)).Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_settings_page_and_homepage_never_show_the_key()
     {
         await _factory.UpdateAsync(async db =>
