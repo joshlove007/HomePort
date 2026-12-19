@@ -1,0 +1,249 @@
+@page "/admin/api-tokens"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("API tokens", Icon = Icons.Material.Filled.VpnKey, Group = "Sign-in & SSO", Order = 36)]
+@inherits AdminPage
+@using HomePort.Web.ApiTokens
+@using Microsoft.JSInterop
+@inject IJSRuntime JS
+
+<PageTitle>API tokens · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="API tokens" Wide="true" Docs="api-tokens.md"
+                Description="Tokens for scripts that call HomePort's Organizr-compatible API. Each one does only what its scopes allow and stops working on its end date.">
+<Actions>
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="OpenForm" Disabled="_showForm">New token</MudButton>
+</Actions>
+<Help>
+    <p>
+        A script sends the token as <code>Authorization: Bearer hp_…</code> (or in a <code>Token</code> header). A route its
+        scopes don't cover answers as it would without a token. Tokens never sign anyone in to HomePort's pages.
+    </p>
+    <p>
+        A token stops working when it ends, when it's revoked, and when the admin who made it is no longer an enabled Admin.
+        After @ApiTokenAuth.FailureLimit wrong tokens from one address in @((int)ApiTokenAuth.FailureWindow.TotalMinutes) minutes, that
+        address is refused for a while.
+    </p>
+    <p>
+        The single Organizr API key on the <MudLink Href="/admin/signin">Sign-in</MudLink> page keeps working as before and can do everything an admin can. Prefer a
+        token with only the scopes a script needs.
+    </p>
+</Help>
+<ChildContent>
+<BrowserZone>
+<MudStack Spacing="4">
+    @if (_created is { } created)
+    {
+        <MudPaper Outlined="true" Class="pa-4 hp-token-created" role="status">
+            <MudText Typo="Typo.h6" HtmlTag="h2">Token ready: @created.Name</MudText>
+            <MudText Class="mud-text-secondary mb-3">
+                Copy it now. This is the only time HomePort shows it; it keeps only a fingerprint, so it can't show it again.
+            </MudText>
+            <code class="hp-token-value mb-3" aria-label="New API token">@created.Token</code>
+            <MudStack Row="true" AlignItems="AlignItems.Center" Wrap="Wrap.Wrap" Spacing="2">
+                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Outlined.ContentCopy" OnClick="CopyAsync">Copy token</MudButton>
+                <MudSpacer />
+                <MudButton Variant="Variant.Text" OnClick="@(() => _created = null)">Done</MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+
+    @if (_showForm)
+    {
+        <MudPaper Outlined="true" Class="pa-4 hp-form-column">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">New token</MudText>
+            <MudStack Spacing="3">
+                <MudTextField T="string" Immediate="true" @bind-Value="_name" Label="Name" MaxLength="ApiTokenRules.NameLimit"
+                              HelperText="What uses it, for example &quot;NAS secret rotation&quot;." />
+                <MudNumericField T="int" Immediate="true" @bind-Value="_days" Label="Works for" Min="1" Max="ApiTokenRules.MaxDays"
+                                 Adornment="Adornment.End" AdornmentText="days"
+                                 HelperText="@ExpiryHint" />
+                <fieldset class="hp-frame-choices">
+                    <legend>Scopes</legend>
+                    @foreach (var (scope, description) in ApiTokenScopes.All)
+                    {
+                        <MudCheckBox T="bool" Value="_scopes.Contains(scope)" ValueChanged="on => Toggle(scope, on)" Dense="true" Color="Color.Primary">
+                            <span class="hp-choice-name">@scope</span>
+                            <span class="hp-choice-hint">@description</span>
+                        </MudCheckBox>
+                    }
+                </fieldset>
+            </MudStack>
+            <MudStack Row="true" Spacing="2" Class="mt-3">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateAsync" Disabled="_busy">Create token</MudButton>
+                <MudButton Variant="Variant.Text" OnClick="@(() => _showForm = false)" Disabled="_busy">Cancel</MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+
+    @if (_tokens is null)
+    {
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="160px" aria-label="Loading tokens" />
+    }
+    else
+    {
+        <MudTable T="ApiTokenRules.Row" Items="_tokens" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
+            <HeaderContent>
+                <MudTh>Name</MudTh>
+                <MudTh>Scopes</MudTh>
+                <MudTh>Made by</MudTh>
+                <MudTh>Created</MudTh>
+                <MudTh>Last used</MudTh>
+                <MudTh>Status</MudTh>
+                <MudTh><span class="hp-visually-hidden">Actions</span></MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Name">@context.Name</MudTd>
+                <MudTd DataLabel="Scopes">
+                    <span class="hp-token-scopes">
+                        @foreach (var scope in context.Scopes)
+                        {
+                            <span class="hp-token-scope">@scope</span>
+                        }
+                    </span>
+                </MudTd>
+                <MudTd DataLabel="Made by">@context.Owner</MudTd>
+                <MudTd DataLabel="Created"><LocalTime Value="context.Created" /></MudTd>
+                <MudTd DataLabel="Last used">
+                    @if (context.LastUsed is { } used)
+                    {
+                        <LocalTime Value="used" />
+                    }
+                    else
+                    {
+                        <span class="mud-text-secondary">Never</span>
+                    }
+                </MudTd>
+                <MudTd DataLabel="Status">
+                    @if (context.Revoked is { } revoked)
+                    {
+                        <StatusBadge Status="AdminStatus.Off" Label="Revoked" />
+                        <div class="mud-text-secondary"><LocalTime Value="revoked" /></div>
+                    }
+                    else if (context.Expires <= _now)
+                    {
+                        <StatusBadge Status="AdminStatus.Off" Label="Expired" />
+                        <div class="mud-text-secondary"><LocalTime Value="context.Expires" /></div>
+                    }
+                    else
+                    {
+                        <StatusBadge Status="@(context.Expires - _now < EndsSoon ? AdminStatus.NeedsSetup : AdminStatus.Ok)"
+                                     Label="@(context.Expires - _now < EndsSoon ? "Ends soon" : "Active")" />
+                        <div class="mud-text-secondary"><LocalTime Value="context.Expires" Prefix="ends " /></div>
+                    }
+                </MudTd>
+                <MudTd>
+                    @if (context.Revoked is null)
+                    {
+                        <MudIconButton Icon="@Icons.Material.Outlined.Block" Size="Size.Small" Class="hp-token-revoke"
+                                       aria-label="@($"Revoke {context.Name}")" title="Revoke token" OnClick="@(() => RevokeAsync(context))" />
+                    }
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <EmptyState Icon="@Icons.Material.Outlined.VpnKey" Text="No API tokens yet. Make one for each script, with only the scopes it needs." />
+            </NoRecordsContent>
+        </MudTable>
+    }
+</MudStack>
+</BrowserZone>
+<link rel="stylesheet" href="@Assets["css/api-tokens.css"]" />
+</ChildContent>
+</AdminPageShell>
+
+@code {
+    private static readonly TimeSpan EndsSoon = TimeSpan.FromDays(14);
+
+    private List<ApiTokenRules.Row>? _tokens;
+    private DateTime _now;
+    private bool _busy;
+    private bool _showForm;
+    private string? _name;
+    private int _days = ApiTokenRules.DefaultDays;
+    private HashSet<string> _scopes = [];
+    private ApiTokenRules.NewApiToken? _created;
+
+    private string ExpiryHint =>
+        _days is >= 1 and <= ApiTokenRules.MaxDays
+            ? $"Ends {_now.AddDays(_days):d MMM yyyy}. Default {ApiTokenRules.DefaultDays} days, at most a year."
+            : $"Between 1 and {ApiTokenRules.MaxDays} days.";
+
+    private protected override async Task LoadAsync()
+    {
+        _tokens = await ReadAsync(db => ApiTokenRules.ListAsync(db, CancellationToken.None));
+        _now = Time.GetUtcNow().UtcDateTime;
+    }
+
+    private void OpenForm()
+    {
+        _created = null;
+        _name = null;
+        _days = ApiTokenRules.DefaultDays;
+        _scopes = [];
+        _showForm = true;
+    }
+
+    private void Toggle(string scope, bool on)
+    {
+        if (on)
+        {
+            _scopes.Add(scope);
+        }
+        else
+        {
+            _scopes.Remove(scope);
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        var (name, days, scopes) = (_name, _days, _scopes.ToList());
+        ApiTokenRules.NewApiToken? created = null;
+        _busy = true;
+        try
+        {
+            var error = await ChangeAsync(async (db, caller) =>
+            {
+                (created, var failure) = await ApiTokenRules.CreateAsync(db, caller, Time, name, days, scopes, CancellationToken.None);
+                return failure;
+            }, "API token created");
+            if (error is null && created is not null)
+            {
+                _created = created;
+                _showForm = false;
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RevokeAsync(ApiTokenRules.Row token)
+    {
+        if (!await ConfirmAsync("Revoke token", $"{token.Name} stops working at once. Scripts using it get no access until you give them a new token.", "Revoke"))
+        {
+            return;
+        }
+
+        await ChangeAsync((db, caller) => ApiTokenRules.RevokeAsync(db, caller, Time, token.Id, CancellationToken.None), $"{token.Name} revoked");
+    }
+
+    private async Task CopyAsync()
+    {
+        if (_created is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", _created.Token);
+            Snackbar.Add("Token copied", Severity.Normal);
+        }
+        catch (JSException)
+        {
+            Snackbar.Add("Couldn't copy. Select the token and copy it yourself", Severity.Warning);
+        }
+    }
+}

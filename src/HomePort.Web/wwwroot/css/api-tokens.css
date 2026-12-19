@@ -1,0 +1,43 @@
+/* Admin > Sign-in & SSO > API tokens. Colours are MudBlazor's palette and the shared --hp-* tokens. */
+
+.hp-token-created {
+  border-color: var(--mud-palette-primary) !important;
+}
+
+/* The new token, shown once: monospace, selectable in one go, wraps instead of overflowing on phones. */
+.hp-token-value {
+  display: block;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(var(--mud-palette-primary-rgb), .08);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .9375rem;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.hp-token-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.hp-token-scope {
+  padding: 0 8px;
+  border: 1px solid var(--mud-palette-lines-inputs);
+  border-radius: 999px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .75rem;
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+/* One visible row action: grey until pointed at, red then (confirmed in a dialog). */
+.hp-token-revoke {
+  color: var(--mud-palette-text-secondary) !important;
+}
+
+.hp-token-revoke:hover,
+.hp-token-revoke:focus-visible {
+  color: var(--mud-palette-error) !important;
+}
