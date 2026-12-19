@@ -141,7 +141,9 @@ internal static partial class GateMiddleware
 
         // Only an anonymous request for an open path may keep the app's public caching: anything gated, anything carrying
         // identity headers and anything a signed-in browser asked for is private, so no shared cache serves it to others.
-        if (route.Mode != Data.GateMode.Paths || needsSignIn || caller.UserId is not null)
+        // So is the guest answer to a rejected Organizr cookie (stale, or from another address under matchUserIP): the
+        // same cookie may be good elsewhere or later, and a cache must not replay that answer then.
+        if (route.Mode != Data.GateMode.Paths || needsSignIn || caller.UserId is not null || caller.StaleCookie)
         {
             http.Items[PrivateItem] = true;
         }
