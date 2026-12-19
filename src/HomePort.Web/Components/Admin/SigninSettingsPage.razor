@@ -445,9 +445,8 @@
         _busy = true;
         try
         {
-            var typed = _bindPassword == SecretStore.Masked ? null : _bindPassword ?? string.Empty;
             _ldap!.Hosts = Split(_hosts);
-            var result = await Directory.TestConnectionAsync(_ldap, CancellationToken.None, typed);
+            var result = await Directory.TestConnectionAsync(_ldap, CancellationToken.None, _bindPassword ?? string.Empty);
             Report(result, "Connected and bound.");
         }
         finally
