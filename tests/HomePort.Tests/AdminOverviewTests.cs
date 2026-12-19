@@ -91,7 +91,7 @@ public sealed class AdminOverviewTests : IDisposable
             db.AuditLog.Add(new AuditEntry { Time = start, Action = "tab.delete", Username = "oldest", Detail = "Tab 9" });
             for (var i = 1; i <= 9; i++)
             {
-                db.AuditLog.Add(new AuditEntry { Time = start.AddMinutes(i), Action = "category.reorder", Username = "carol" });
+                db.AuditLog.Add(new AuditEntry { Time = start.AddMinutes(i), Action = "category.reorder", Username = i == 9 ? "token=abc123secretvalue" : "carol" });
             }
 
             db.AuditLog.Add(new AuditEntry { Time = start.AddMinutes(30), Action = "config.update", Username = "dave", Detail = "ldap password=hunter2hunter2" });
@@ -105,6 +105,7 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.Contains("carol reordered the categories", html, StringComparison.Ordinal);
         Assert.Contains("dave changed settings", html, StringComparison.Ordinal);
         Assert.DoesNotContain("hunter2", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("abc123secretvalue", html, StringComparison.Ordinal);
         Assert.DoesNotContain("oldest", html, StringComparison.Ordinal);
     }
 

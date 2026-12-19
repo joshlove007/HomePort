@@ -115,7 +115,7 @@
         if (HttpContext is not null)
         {
             var portal = await HeaderModel.ForPortalAsync(HttpContext, await PortalMenu.GetAsync(HttpContext), failed: false);
-            Header = portal with { Tag = "Admin", ShowMenuButton = false, ShowLauncher = false, Title = null, ShowSignIn = false };
+            Header = portal with { Tag = "Admin", ShowMenuButton = false, ShowLauncher = false, Launcher = [], Title = null, ShowSignIn = false };
         }
 
         // Not prerendered: what the live connection knows; the launcher stays empty and header.js reports the theme.
