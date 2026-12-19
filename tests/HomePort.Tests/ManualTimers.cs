@@ -9,15 +9,29 @@ internal sealed class ManualTimers : TimeProvider
 {
     private readonly List<ManualTimer> _timers = [];
     private readonly List<(int Count, TaskCompletionSource Reached)> _waiters = [];
-    private DateTimeOffset? _stoppedAt;
+
+    // UTC ticks of the stopped time, 0 while the clock runs; a long so the app's threads never read it half-written.
+    private long _stoppedTicks;
 
     /// <summary>When set, the time stands still at this instant (until <see cref="Advance"/> moves it).</summary>
-    public DateTimeOffset? StoppedAt { get => _stoppedAt; init => _stoppedAt = value; }
+    public DateTimeOffset? StoppedAt
+    {
+        get => Interlocked.Read(ref _stoppedTicks) is var ticks and not 0 ? new DateTimeOffset(ticks, TimeSpan.Zero) : null;
+        init => _stoppedTicks = value?.UtcTicks ?? 0;
+    }
 
-    public override DateTimeOffset GetUtcNow() => _stoppedAt ?? base.GetUtcNow();
+    public override DateTimeOffset GetUtcNow() => StoppedAt ?? base.GetUtcNow();
 
     /// <summary>Moves a stopped clock on. Fires nothing: timers only fire when the test says so.</summary>
-    public void Advance(TimeSpan by) => _stoppedAt = (_stoppedAt ?? throw new InvalidOperationException("Only a stopped clock is moved by hand.")) + by;
+    public void Advance(TimeSpan by)
+    {
+        if (Interlocked.Read(ref _stoppedTicks) == 0)
+        {
+            throw new InvalidOperationException("Only a stopped clock is moved by hand.");
+        }
+
+        Interlocked.Add(ref _stoppedTicks, by.Ticks);
+    }
 
     /// <summary>Timers created so far, fired, disposed or not.</summary>
     public int Count
