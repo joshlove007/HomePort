@@ -222,6 +222,42 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         Assert.DoesNotContain("prefers-color-scheme", html, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("dark")]
+    [InlineData("light")]
+    public async Task Warning_snackbars_have_readable_text_on_their_amber(string theme)
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"shell-warning-{theme}", GroupLevels.CoAdmin));
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/admin", UriKind.Relative));
+        request.Headers.Add("Cookie", $"homeport_theme={theme}");
+        using var response = await client.SendAsync(request, Ct);
+        var html = await response.Content.ReadAsStringAsync(Ct);
+
+        // A warning snackbar is a filled warning alert: --mud-palette-warning-text on --mud-palette-warning.
+        var palette = theme == "dark" ? HomePortTheme.Theme.PaletteDark : HomePortTheme.Theme.PaletteLight;
+        Assert.Contains($"--mud-palette-warning: {palette.Warning};", html, StringComparison.Ordinal);
+        Assert.Contains($"--mud-palette-warning-text: {palette.WarningContrastText};", html, StringComparison.Ordinal);
+        var contrast = Contrast(palette.WarningContrastText, palette.Warning);
+        Assert.True(contrast >= 4.5, $"{palette.WarningContrastText} on {palette.Warning}: {contrast:0.00}");
+    }
+
+    private static double Contrast(MudBlazor.Utilities.MudColor a, MudBlazor.Utilities.MudColor b)
+    {
+        static double Luminance(MudBlazor.Utilities.MudColor color)
+        {
+            static double Channel(byte value)
+            {
+                var c = value / 255.0;
+                return c <= .03928 ? c / 12.92 : Math.Pow((c + .055) / 1.055, 2.4);
+            }
+
+            return (.2126 * Channel(color.R)) + (.7152 * Channel(color.G)) + (.0722 * Channel(color.B));
+        }
+
+        var (first, second) = (Luminance(a), Luminance(b));
+        return (Math.Max(first, second) + .05) / (Math.Min(first, second) + .05);
+    }
+
     [Fact]
     public async Task Without_the_cookie_the_first_paint_follows_the_system_setting()
     {

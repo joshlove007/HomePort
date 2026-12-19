@@ -124,6 +124,7 @@ internal static class AuthCompatEndpoints
             case CompatSession.TokenState.Invalid:
                 return OrganizrResponse.Error("Token was invalid", StatusCodes.Status403Forbidden, false);
             case CompatSession.TokenState.NotApproved:
+            case CompatSession.TokenState.Locked:
                 return OrganizrResponse.Error("Token was not in approved list", StatusCodes.Status403Forbidden);
             case CompatSession.TokenState.WrongBrowser:
                 // Organizr's quirk: a token used from another browser or address is "successful", with data false.

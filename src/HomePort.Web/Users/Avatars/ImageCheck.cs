@@ -25,7 +25,8 @@ internal static class ImageCheck
 
     // ICO: a directory of at least one entry (at most MaxIcoImages), every entry's data inside the file, past the
     // directory and not overlapping another entry's, and at least one image that is a well-formed PNG or a BMP DIB
-    // (header, palette and pixel rows all present). Overlaps are refused so the bytes checked never exceed the file.
+    // (header, color masks, palette, pixel rows and, below 32 bits, the mask rows all present). Overlaps are refused so
+    // the bytes checked never exceed the file.
     private const int MaxIcoImages = 256;
 
     private static bool IsIco(ReadOnlySpan<byte> bytes)
@@ -77,7 +78,9 @@ internal static class ImageCheck
         return false;
     }
 
-    // A BITMAPINFOHEADER (or a later, longer version) as icons hold it: the height counts the image and its mask.
+    // A BITMAPINFOHEADER (or a later, longer version) as icons hold it: the height counts the image and its AND mask (one
+    // bit per pixel, rows padded to 4 bytes). Below 32 bits the mask is the only transparency, so its rows must be there;
+    // a 32-bit image has an alpha channel and its mask may be left out.
     private static bool IsDib(ReadOnlySpan<byte> image)
     {
         if (image.Length < 40)
@@ -99,8 +102,13 @@ internal static class ImageCheck
         }
 
         var palette = bits <= 8 ? (colorsUsed is > 0 and <= 256 ? colorsUsed : 1L << bits) * 4 : 0;
+        // With BI_BITFIELDS a 40-byte header is followed by the red, green and blue masks; longer headers hold them.
+        var colorMasks = compression == 3 && headerSize == 40 ? 12 : 0;
         var rowBytes = ((((long)width * bits) + 31) / 32) * 4;
-        return headerSize + palette + (rowBytes * (height / 2)) <= image.Length;
+        var maskRowBytes = (((long)width + 31) / 32) * 4;
+        var rows = height / 2;
+        var mask = bits == 32 ? 0 : maskRowBytes * rows;
+        return headerSize + colorMasks + palette + (rowBytes * rows) + mask <= image.Length;
     }
 
     // PNG: IHDR first, a palette before the data when the image needs one, IDAT chunks with some data, then IEND.

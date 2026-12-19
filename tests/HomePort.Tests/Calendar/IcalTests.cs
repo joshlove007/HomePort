@@ -691,6 +691,26 @@ public sealed class IcalTests
             events.Select(e => (e.Title, e.Start)));
     }
 
+    [Fact]
+    public void An_exception_whose_moment_overflows_in_the_feeds_zone_only_loses_that_moment()
+    {
+        // A change from -14:00 to +14:00 skips 28 hours, so 9999-12-30 23:00 has no exact moment here: that EXDATE still
+        // matches by wall clock, the other one by both, and the series stays. (Rules stop in 9998, so the series is RDATEs.)
+        string[] zone =
+        [
+            "BEGIN:VTIMEZONE", "TZID:Edge",
+            "BEGIN:STANDARD", "DTSTART:19700101T000000", "TZOFFSETFROM:-1400", "TZOFFSETTO:-1400", "END:STANDARD",
+            "BEGIN:DAYLIGHT", "DTSTART:99991230T230000", "TZOFFSETFROM:-1400", "TZOFFSETTO:+1400", "END:DAYLIGHT",
+            "END:VTIMEZONE",
+        ];
+        var ics = Ics([.. zone, .. Event("edge", "DTSTART;TZID=Edge:99991220T090000", null, "Daily",
+            "RDATE;TZID=Edge:99991221T090000,99991222T090000,99991223T090000",
+            "EXDATE;TZID=Edge:99991222T090000", "EXDATE;TZID=Edge:99991230T230000")]);
+
+        Assert.Equal(["9999-12-20T23:00:00Z", "9999-12-21T23:00:00Z", "9999-12-23T23:00:00Z"],
+            Starts(ics, Window("9999-12-20", "9999-12-28")));
+    }
+
     [Theory]
     [InlineData("FREQ=DAILY;COUNT=abc")]
     [InlineData("FREQ=DAILY;COUNT=99999999999")]
