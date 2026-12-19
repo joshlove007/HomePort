@@ -1,0 +1,7 @@
+@attribute [HomepageWidget(TypeId, "uTorrent", Order = 38, RefreshSeconds = 60, SettingsPage = "/admin/homepage/utorrent",
+    EnabledKey = "homepageuTorrentEnabled", Icon = "materialize::download-circle",
+    Description = "Transfer speeds and the torrent list from uTorrent's WebUI.")]
+@using HomePort.Web.Homepage.Widgets.Downloaders
+@inherits DownloaderWidget
+
+<DownloaderCard Title="uTorrent" />

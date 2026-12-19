@@ -1,6 +1,7 @@
 /* Homepage: the page header, the card grid and the card chrome HomepageView draws around every widget (header row,
-   skeleton, problem panel, ghost cards). Widgets style their own content under .hp-widget-<type>. Spacing is on a 4px
-   grid; colours are app.css tokens, status colours the --hp-ok/warn/error/info set. */
+   skeleton, problem panel, collapsed row) and the admins' "needs setup" strip. Widgets style their own content under
+   .hp-widget-<type>. Spacing is on a 4px grid; colours are app.css tokens, status colours the --hp-ok/warn/error/info
+   set. */
 .hp-home {
   box-sizing: border-box;
   width: 100%;
@@ -65,12 +66,14 @@
   overflow-wrap: anywhere;
 }
 
-/* Header row: logo tile, name, status dot and "updated" time, refresh. */
+/* Header row: logo tile, name, status dot and "updated" time, refresh. The row reaches 6px into the card's padding so
+   the last icon lines up with the content's edge while its 32px hit area stays whole. */
 .hp-widget-head {
   display: flex;
   align-items: center;
   gap: 8px;
   min-height: 32px;
+  margin-right: -6px;
 }
 
 .hp-widget-head .hp-icon-tile {
@@ -116,6 +119,43 @@
   display: none;
 }
 
+/* "Updated 2m ago": the exact time shows on hover and focus, a tap included (homepage.js puts it in data-hp-full).
+   The pointer can move onto the tooltip (it's part of the element, and ::before bridges the gap) and Escape hides it
+   without moving focus or the pointer (homepage.js sets data-hp-tip-off until the next hover or focus). */
+.hp-widget-updated {
+  position: relative;
+  border-radius: 4px;
+}
+
+.hp-widget-updated:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 2px;
+}
+
+.hp-widget-updated[data-hp-full]:is(:hover, :focus):not([data-hp-tip-off])::before {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 6px;
+}
+
+.hp-widget-updated[data-hp-full]:is(:hover, :focus):not([data-hp-tip-off])::after {
+  content: attr(data-hp-full);
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 5;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--hp-text);
+  color: var(--hp-surface);
+  font-size: .75rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 /* Status dot: grey while loading, then ok / warn (couldn't refresh) / error (blocking: needs someone to act). */
 .hp-status-dot {
   display: inline-block;
@@ -138,28 +178,117 @@
   background: var(--hp-error);
 }
 
-.hp-widget-refresh.hp-icon-button {
+/* Card icon buttons (refresh, show details, the strip's close): a 32px round hit area with a 20px icon and a focus
+   ring that stays inside it, so it never runs into the status dot next to it. */
+.hp-widget-icon-button.hp-icon-button {
   width: 32px;
   height: 32px;
-  margin: -4px -8px -4px 0;
   color: var(--hp-muted);
 }
 
-.hp-widget-refresh.hp-icon-button svg {
+.hp-widget-icon-button.hp-icon-button svg {
   width: 20px;
   height: 20px;
 }
 
-.hp-widget-refresh:hover {
+.hp-widget-icon-button:hover {
   color: var(--hp-text);
 }
 
-.hp-widget-refresh:focus-visible,
-.hp-widget-action:focus-visible {
+.hp-widget-icon-button:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 0;
+}
+
+.hp-widget-action:focus-visible,
+.hp-widget-link:focus-visible,
+.hp-setup-strip a:focus-visible {
   outline: 2px solid var(--hp-focus);
   outline-offset: 2px;
 }
 
+/* While a card or any region inside it refreshes, its refresh icon (or the collapsed row's Retry) shows it; the card
+   itself stays as it was. */
+.hp-widget:is([aria-busy="true"], :has([data-hp-src][aria-busy="true"])) > .hp-widget-head :is(.hp-widget-refresh, .hp-widget-collapsed-retry) {
+  color: var(--hp-selected-text);
+  cursor: progress;
+}
+
+/* Collapsed: a card that hasn't answered three times running is one 56px row: the name with "not answering since
+   14:02" under it, Retry, and a toggle that shows the whole card again. */
+.hp-widget > .hp-widget-head :is(.hp-widget-since, .hp-widget-collapsed-retry, .hp-widget-expand) {
+  display: none;
+}
+
+.hp-widget[data-hp-collapsed] > .hp-widget-head {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0 8px;
+}
+
+.hp-widget[data-hp-collapsed] > .hp-widget-head > .hp-icon-tile {
+  grid-row: 1 / 3;
+}
+
+.hp-widget[data-hp-collapsed] > .hp-widget-head > .hp-widget-name {
+  grid-area: 1 / 2;
+  line-height: 1.375;
+}
+
+.hp-widget[data-hp-collapsed] > .hp-widget-head > .hp-widget-meta {
+  grid-area: 2 / 2;
+  min-width: 0;
+}
+
+.hp-widget[data-hp-collapsed] > .hp-widget-head > :is(.hp-widget-refresh, .hp-widget-collapsed-retry) {
+  grid-area: 1 / 3 / 3;
+}
+
+.hp-widget[data-hp-collapsed] > .hp-widget-head > .hp-widget-expand {
+  display: inline-flex;
+  grid-area: 1 / 4 / 3;
+}
+
+.hp-widget[data-hp-collapsed] > .hp-widget-head .hp-widget-since {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--hp-warn);
+  font-size: .75rem;
+  font-weight: 500;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-widget[data-hp-collapsed] > .hp-widget-head :is(.hp-widget-updated, .hp-status-dot) {
+  display: none;
+}
+
+.hp-widget[data-hp-collapsed]:not([data-hp-expanded]) {
+  padding: 7px 16px;
+}
+
+.hp-widget[data-hp-collapsed]:not([data-hp-expanded]) > :not(.hp-widget-head),
+.hp-widget[data-hp-collapsed]:not([data-hp-expanded]) > .hp-widget-head .hp-widget-refresh {
+  display: none;
+}
+
+.hp-widget[data-hp-collapsed]:not([data-hp-expanded]) > .hp-widget-head .hp-widget-collapsed-retry {
+  display: inline-flex;
+  gap: 4px;
+  padding: 0 8px 0 6px;
+}
+
+.hp-widget-collapsed-retry svg {
+  width: 18px;
+  height: 18px;
+}
+
+.hp-widget[data-hp-expanded] .hp-widget-expand svg {
+  transform: rotate(180deg);
+}
 /* The widget's own heading is replaced by the header row (homepage.js copies a custom title into it). */
 .hp-widget-body .hp-widget-title {
   display: none;
@@ -233,8 +362,12 @@
     animation: hp-pulse 1.2s ease-in-out infinite;
   }
 
-  .hp-widget[aria-busy="true"] .hp-widget-refresh svg {
+  .hp-widget:is([aria-busy="true"], :has([data-hp-src][aria-busy="true"])) > .hp-widget-head :is(.hp-widget-refresh, .hp-widget-collapsed-retry) svg {
     animation: hp-spin .8s linear infinite;
+  }
+
+  .hp-widget-expand svg {
+    transition: transform var(--hp-motion-fast) var(--hp-ease);
   }
 }
 
@@ -354,31 +487,61 @@
   display: none;
 }
 
-/* Ghost cards (Co-Admins and up): a switched-on widget that can't show yet, and how to fix it. */
-.hp-widget-ghost {
-  border: 2px dashed var(--hp-border);
-  background: transparent;
-}
-
-.hp-widget-ghost .hp-widget-name {
-  color: var(--hp-muted);
-}
-
-.hp-widget-ghost-reason {
-  margin: 0;
-  color: var(--hp-muted);
+/* Co-Admins and up: one strip naming the widgets that are switched on but can't show yet, instead of a card each.
+   homepage.js shows it unless it was hidden while naming these same widgets. */
+.hp-setup-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0 0 16px;
+  padding: 8px 8px 8px 16px;
+  border: 1px solid color-mix(in srgb, var(--hp-info) 30%, transparent);
+  border-radius: var(--hp-radius);
+  background: var(--hp-info-bg);
+  color: var(--hp-text);
   font-size: .9375rem;
 }
 
-.hp-chip {
+.hp-setup-strip[hidden] {
+  display: none;
+}
+
+.hp-setup-strip > svg {
   flex-shrink: 0;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: var(--hp-info-bg);
+  width: 20px;
+  height: 20px;
   color: var(--hp-info);
-  font-size: .75rem;
+}
+
+.hp-setup-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+  margin: 0;
+  line-height: 1.5;
+}
+
+.hp-setup-text a {
+  color: inherit;
+  text-underline-offset: 2px;
+}
+
+.hp-setup-link {
+  color: var(--hp-info);
   font-weight: 600;
   white-space: nowrap;
+}
+
+.hp-setup-link::after {
+  content: " \2192";
+}
+
+.hp-setup-strip .hp-widget-icon-button {
+  margin-left: auto;
+}
+
+.hp-home:focus {
+  outline: none;
 }
 
 /* Nothing to show: a muted icon, one sentence and (for admins) the way to add widgets. */
@@ -431,5 +594,16 @@
 
   .hp-widget {
     padding: 12px 16px 16px;
+  }
+}
+
+/* Phones: the collapsed row's Retry is its word alone, leaving room for "not answering since". */
+@media (max-width: 480px) {
+  .hp-widget-collapsed-retry svg {
+    display: none;
+  }
+
+  .hp-widget[data-hp-collapsed]:not([data-hp-expanded]) > .hp-widget-head .hp-widget-collapsed-retry {
+    padding: 0 10px;
   }
 }

@@ -54,12 +54,12 @@ internal static partial class DownloaderCompat
                 return Failure(app, queue.Outcome);
             }
 
-            var (hideSeeding, hideCompleted) = settings is TorrentClientSettings torrent ? (torrent.HideSeeding, torrent.HideCompleted) : (false, false);
+            var listed = DownloaderSource.Listed(queue, settings);
             return OrganizrResponse.Success(new Dictionary<string, object?>
             {
-                ["content"] = new Dictionary<string, object?>
+                ["content"] = app.CompatContent?.Invoke(listed) ?? new Dictionary<string, object?>
                 {
-                    ["queueItems"] = queue.Visible(hideSeeding, hideCompleted).Select(item => item.Upstream).ToList(),
+                    ["queueItems"] = listed.Select(item => item.Upstream).ToList(),
                     ["historyItems"] = queue.History is { } history ? history.Select(item => item.Upstream).ToList() : (object)false,
                 },
             });
@@ -72,7 +72,7 @@ internal static partial class DownloaderCompat
         http.Response.Headers.CacheControl = "no-store";
         var services = http.RequestServices;
         var (settings, secret) = await DownloaderSource.ReadSavedAsync(services, app, http.RequestAborted);
-        if (string.IsNullOrWhiteSpace(settings.Url))
+        if (!settings.HasAddress())
         {
             return OrganizrResponse.Error($"{app.Title} URL is not defined", StatusCodes.Status422UnprocessableEntity);
         }

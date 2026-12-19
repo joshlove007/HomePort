@@ -62,7 +62,14 @@
             }
             break;
         case SpeedtestAccessResult.Disabled:
-            <p class="hp-muted">The speed test is turned off. An admin can turn it on under Admin, Plugins.</p>
+            @if (CurrentUser.From(HttpContext).Meets(GroupLevels.CoAdmin))
+            {
+                <p class="hp-muted hp-st-off">The speed test is turned off. <a href="@AdminPath">Turn it on in the speed test settings</a>.</p>
+            }
+            else
+            {
+                <p class="hp-muted">The speed test isn't available right now.</p>
+            }
             break;
         case SpeedtestAccessResult.SignInRequired:
             <p class="hp-muted">Sign in to run the speed test.</p>
@@ -82,6 +89,9 @@
     public SpeedtestAccessResult? Access { get; set; }
 
     private static readonly object CountKey = new();
+
+    // The plugin's admin page (Components/Admin/SpeedtestSettingsPage.razor), open to Co-Admins and up.
+    internal const string AdminPath = "/admin/plugins/speedtest";
 
     private SpeedtestAccessResult _access;
     private List<SpeedtestHistoryRow> _history = [];

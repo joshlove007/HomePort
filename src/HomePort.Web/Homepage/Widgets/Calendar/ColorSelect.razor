@@ -1,0 +1,30 @@
+@* A colour from the calendar's palette (CalendarColors), each shown with its swatch and its name. *@
+<MudSelect T="string" Label="@Label" Value="@Value" ValueChanged="ValueChanged">
+    @foreach (var (value, name) in Choices)
+    {
+        <MudSelectItem T="string" Value="@value">
+            <span class="d-inline-flex align-center gap-2">
+                <span aria-hidden="true" style="@($"display:inline-block;width:14px;height:14px;border-radius:4px;background:{value}")"></span>
+                @name
+            </span>
+        </MudSelectItem>
+    }
+</MudSelect>
+
+@code {
+    [Parameter]
+    [EditorRequired]
+    public string Label { get; set; } = string.Empty;
+
+    [Parameter]
+    public string Value { get; set; } = CalendarColors.Blue;
+
+    [Parameter]
+    public EventCallback<string> ValueChanged { get; set; }
+
+    // A colour saved outside the page (any #rrggbb) stays choosable as itself.
+    private IEnumerable<(string Value, string Name)> Choices =>
+        CalendarColors.Palette.Any(p => string.Equals(p.Value, Value, StringComparison.OrdinalIgnoreCase)) || !CalendarColors.IsValid(Value)
+            ? CalendarColors.Palette
+            : [.. CalendarColors.Palette, (Value, Value)];
+}

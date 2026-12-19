@@ -9,8 +9,8 @@ namespace HomePort.Web.Homepage;
 /// <summary>A card to render and the widget that renders it. <see cref="Ghost"/> is set for a card only admins see.</summary>
 internal sealed record HomepageCardView(HomepageCard Card, HomepageWidgetInfo Widget, HomepageGhost? Ghost = null);
 
-/// <summary>Why a switched-on widget can't show (for Co-Admins and up), and the label of the link that fixes it.</summary>
-internal sealed record HomepageGhost(string Reason, string Action);
+/// <summary>Why a switched-on widget can't show (for Co-Admins and up, in the homepage's "needs setup" strip).</summary>
+internal sealed record HomepageGhost(string Reason);
 
 /// <summary>Which cards the caller sees, in which order, refreshing how often.</summary>
 internal static class HomepageCards
@@ -23,7 +23,8 @@ internal static class HomepageCards
 
     /// <summary>
     /// The caller's cards: enabled, allowed for their group, set up, in the configured order. Co-Admins and up also get
-    /// a ghost card for each widget that's switched on but not set up (or whose plugin is off), saying why.
+    /// a ghost view (no data, listed in the homepage's "needs setup" strip) for each widget that's switched on but not
+    /// set up (or whose plugin is off), saying why.
     /// </summary>
     public static async Task<IReadOnlyList<HomepageCardView>> ForCallerAsync(HttpContext http)
     {
@@ -58,8 +59,8 @@ internal static class HomepageCards
     /// <summary>Plugins name their switch as the missing setting (Organizr's <c>BOOKMARK-enabled</c>); anything else needs setting up.</summary>
     internal static HomepageGhost Ghost(HomepageWidgetInfo widget, string missing) =>
         missing.EndsWith("-enabled", StringComparison.OrdinalIgnoreCase)
-            ? new HomepageGhost($"The {widget.Title} plugin is switched off, so this widget has nothing to show.", "Turn on the plugin")
-            : new HomepageGhost($"{widget.Title} isn't set up yet, so this widget can't show anything.", "Set it up");
+            ? new HomepageGhost($"The {widget.Title} plugin is switched off.")
+            : new HomepageGhost($"{widget.Title} isn't set up yet.");
 
     /// <summary>
     /// Each installed widget's item (its first row by order, then id, as the gate picks it), kept when it's enabled and
