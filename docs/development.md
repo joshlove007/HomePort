@@ -835,7 +835,9 @@ publish):
 - Scoped API tokens (`ApiTokens/`, [api-tokens.md](api-tokens.md)) are a HomePort extra beside the install API key.
   `CompatSession.ResolveApiKeyAsync` checks both; `CompatSession.IsApiKey` and `CompatCaller.From` count a token only
   where `ApiTokenScopes.Covers` says its scopes reach, decided from the matched route's pattern and method (never the
-  raw path), and only under `/api/v2`. A token caller is `API token: <name>` at level 0 with no user id. A new route that
+  raw path), and only under `/api/v2`. A token caller is `API token: <name>` at level 0 with no user id; without the
+  `admin` scope it also has `CurrentUser.IsScopedToken`, which code that decides by level must treat as below Admin
+  (`ConfigUpdate.ScopedTokenMay` is the explicit allowlist for `config:write`). A new route that
   a narrow scope should reach goes in `ApiTokenScopes`; anything else needs the `admin` scope.
 - Housekeeping routes are mapped from `OpsCompatEndpoints.MapOpsCompat`: tab images and the icon catalogue
   (`ImagesCompatEndpoints`), backups, the journal mode and logs (`MaintenanceCompatEndpoints`, Admin only except the

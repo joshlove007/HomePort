@@ -23,14 +23,43 @@ was made and last used, and when it ends; **Revoke** stops it at once. Making an
 | Scope | What it allows |
 | --- | --- |
 | `config:read` | `GET /api/v2/config`, `/api/v2/config/{key}` and `/api/v2/config/search/{term}`. Secrets read `***Secure***`, as for everyone. |
-| `config:write` | `PUT /api/v2/config`. Doesn't include reading; add `config:read` when the script reads too. |
+| `config:write` | `PUT /api/v2/config`, for the keys listed under [What `config:write` may change](#what-configwrite-may-change). Doesn't include reading; add `config:read` when the script reads too. |
 | `homepage:read` | `GET` on the homepage widget routes, `/api/v2/homepage/...`, except the donation routes (they start a payment). |
 | `forward-auth` | The Organizr-compatible forward-auth check, `/api/v2/auth/{group}` and its aliases, passes as an admin. |
 | `admin` | Everything the Organizr API key can do, on every `/api/v2` route. |
 
-Where a scope applies, the token is an admin (level 0) with no account of its own, like the API key without a session.
+Where a scope applies, the token is level 0 with no account of its own, like the API key without a session.
 On any other route it counts for nothing: the answer is the one a caller without a token gets (Organizr's 401
-"Not Authorized" envelope on routes that need a level).
+"Not Authorized" envelope on routes that need a level). A token without `admin` is still not an admin for what a
+route decides by level: `config:read` sees the config as a Co-Admin does (every secret `***Secure***`, the API key
+included, and the HealthChecks plugin's check ids masked), and `config:write` may only change the keys below.
+
+## What `config:write` may change
+
+It rotates credentials; it never decides who can sign in or what HomePort trusts. Any other key, in the same request
+or alone, refuses the whole request with `422` "`<key>` can't be changed with this token" and nothing is saved.
+
+- Everything a Co-Admin may change through the config API (the portal's look, the homepage widgets' switches, groups
+  and order, bookmarks and speedtest settings, the Pi-hole and AdGuard card options, the sign-in page's wording and the
+  SSO auto-redirect), see [import.md](import.md).
+- The identity providers' client secrets and Entra's expiry: `oidcEntraClientSecret`, `oidcEntraClientSecretExpires`,
+  `oidcSynologyClientSecret`.
+- The app sign-on keys: `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`.
+- The homepage widgets' passwords and API keys: `plexToken`, `unifiPassword`, `qBittorrentPassword`, `ombiToken`,
+  `embyToken`, `sonarrToken`, `radarrToken`, `lidarrToken`, `sabnzbdToken`, `nzbgetPassword`, `transmissionPassword`,
+  `delugePassword`, `rTorrentPassword`, `uTorrentPassword`, `jdownloaderPassword`, `tautulliApikey`, `piholeToken`,
+  `adGuardPassword`, `promPageToken`, `youtubeAPI`, `jackettToken`, `prowlarrToken`, `octoprintToken`,
+  `uptimeKumaToken`, `healthChecksToken`, `couchpotatoToken`, `sickrageToken`, `traktClientSecret`, `jellyStatApikey`.
+
+These follow the same rule as for everyone: a credential only stays with the address it was saved for, and since a
+`config:write` token can't change addresses, it can only replace the credential for the app already set up.
+
+Never with `config:write`: the API key (`organizrAPI`) and `organizrHash`; sign-in and trust settings (`authBackend`,
+the directory's settings and `ldapBindPassword`, the identity providers' other settings, group mappings,
+`registrationPassword` and self-service); any URL or certificate option (`<app>URL`, `<app>DisableCertCheck`,
+`<app>UseCustomCertificate`, the calendar's iCal links); payment keys (`homepageDonateSecretToken`,
+`homepageDonatePublicToken`); the Plex server id (`plexID`); Trakt's own access and refresh tokens; and any key HomePort
+doesn't know. Use a token with `admin` (or the admin pages) for those.
 
 ## Using a token
 
@@ -62,7 +91,8 @@ curl --fail --silent --show-error -X PUT \
 
 HomePort answers `{"response":{"result":"success","message":"Config items updated",...}}` and the audit log has a
 `config.update` entry by `API token: NAS secret rotation` naming the two keys (never their values). A `401` means the
-token ended, was revoked, or lacks `config:write`. The same script works with the API key in a `Token` header, as it
+token ended, was revoked, or lacks `config:write`; a `422` "`<key>` can't be changed with this token" names a key
+outside the list above. The same script works with the API key in a `Token` header, as it
 did with Organizr.
 
 ## When a token stops working

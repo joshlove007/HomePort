@@ -19,7 +19,7 @@ internal static class ApiTokenScopes
     public static IReadOnlyList<(string Name, string Description)> All { get; } =
     [
         (ConfigRead, "Read the config: GET /api/v2/config, /config/{key} and /config/search/{term}. Secrets read ***Secure***."),
-        (ConfigWrite, "Change the config: PUT /api/v2/config, for example to rotate a client secret."),
+        (ConfigWrite, "Rotate credentials: PUT /api/v2/config with widget, app sign-on and client secret keys. Never sign-in or trust settings, addresses or the API key."),
         (HomepageRead, "Read homepage widget data: GET /api/v2/homepage/... (not donations)."),
         (ForwardAuth, "Pass the Organizr-compatible forward-auth check, /api/v2/auth/{group}, as an admin."),
         (Admin, "Everything the Organizr API key can do, on every /api/v2 route."),

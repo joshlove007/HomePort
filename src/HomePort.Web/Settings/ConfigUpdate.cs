@@ -57,6 +57,33 @@ internal static class ConfigUpdate
     public static bool IsCertificateKey(string key) =>
         key.EndsWith("DisableCertCheck", StringComparison.OrdinalIgnoreCase) || key.EndsWith("UseCustomCertificate", StringComparison.OrdinalIgnoreCase);
 
+    // A config:write API token rotates credentials; it never decides who can sign in or what the install trusts. So it
+    // may write what a Co-Admin may, plus exactly these secrets (behind CredentialBindings like any other caller, so only
+    // for the address already saved) and Entra's client secret expiry. Never the API key, the install secret, the
+    // directory's password, the registration password, addresses (the calendar's iCal links are addresses), payment keys,
+    // certificate checks or keys HomePort doesn't know. A new secret is denied until it's added here.
+    private static readonly HashSet<string> TokenSecrets = new(StringComparer.Ordinal)
+    {
+        "oidc.entra.clientSecret", "oidc.synology.clientSecret",
+        "sso.jellyfin.apiKey", "sso.seerr.apiKey", "sso.seerr.fallbackPassword",
+        "homepage.plex.token", "homepage.unifi.password", "homepage.qbittorrent.password", "homepage.ombi.apiKey",
+        "homepage.emby.apiKey", "homepage.sonarr.token", "homepage.radarr.token", "homepage.lidarr.token",
+        "homepage.sabnzbd.apiKey", "homepage.nzbget.password", "homepage.transmission.password", "homepage.deluge.password",
+        "homepage.rtorrent.password", "homepage.utorrent.password", "homepage.jdownloader.password",
+        "homepage.tautulli.apiKey", "homepage.pihole.token", "homepage.adguard.password", "homepage.prompage.token",
+        "homepage.misc.youtubeApiKey", "homepage.jackett.apiKey", "homepage.prowlarr.apiKey", "homepage.octoprint.apiKey",
+        "homepage.uptimekuma.apiKey", "homepage.healthchecks.apiKey", "homepage.couchpotato.token", "homepage.sickrage.token",
+        "homepage.trakt.clientSecret", "homepage.jellystat.apiKey",
+    };
+
+    private static readonly HashSet<string> TokenProperties = new(StringComparer.Ordinal) { "oidc.entra.clientSecretExpires" };
+
+    /// <summary>Whether an API token without the <c>admin</c> scope may write <paramref name="key"/> (default deny).</summary>
+    public static bool ScopedTokenMay(string key) =>
+        CoAdminMay(key) ||
+        (SettingsMap.FindSecret(key) is { } secret && TokenSecrets.Contains(secret.Name)) ||
+        (SettingsMap.FindSetting(key) is { } rule && TokenProperties.Contains($"{rule.Section}.{rule.Property}"));
+
     /// <summary>Validates and applies <paramref name="body"/> for <paramref name="caller"/>; null when it was saved.</summary>
     public static async Task<AdminError?> ApplyAsync(HttpContext http, CurrentUser caller, IReadOnlyDictionary<string, JsonNode?> body, CancellationToken cancellationToken)
     {
@@ -66,7 +93,17 @@ internal static class ConfigUpdate
             return new AdminError(StatusCodes.Status409Conflict, "No data submitted");
         }
 
-        if (caller.GroupId != GroupLevels.Admin && values.Any(entry => !CoAdminMay(entry.Key)))
+        if (caller.IsScopedToken)
+        {
+            foreach (var (key, _) in values)
+            {
+                if (!ScopedTokenMay(key))
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, $"{key} can't be changed with this token");
+                }
+            }
+        }
+        else if (caller.GroupId != GroupLevels.Admin && values.Any(entry => !CoAdminMay(entry.Key)))
         {
             return AdminError.NotAuthorized;
         }

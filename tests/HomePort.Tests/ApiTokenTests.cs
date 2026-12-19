@@ -168,6 +168,112 @@ public sealed class ApiTokenTests : IClassFixture<HomePortFactory>
         Assert.DoesNotContain(audit, a => a.Detail!.Contains("synthetic", StringComparison.Ordinal));
     }
 
+    private async Task<CompatResult> PutConfigAsync(string token, string key, string value)
+    {
+        using var client = _factory.AnonymousClient();
+        var request = new HttpRequestMessage(HttpMethod.Put, new Uri("/api/v2/config", UriKind.Relative))
+        {
+            Content = JsonContent.Create(new System.Text.Json.Nodes.JsonObject { [key] = value }),
+        };
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        return await SendAsync(client, request);
+    }
+
+    [Theory]
+    [InlineData("organizrAPI", "refusedrefused012345")]
+    [InlineData("organizrHash", "synthetic-hash")]
+    [InlineData("authBackend", "ldap")]
+    [InlineData("authBackendHost", "ldaps://dc.example.test")]
+    [InlineData("ldapBindPassword", "synthetic-bind")]
+    [InlineData("oidcEntraClientId", "00000000-0000-0000-0000-000000000001")]
+    [InlineData("oidcGroupMappings", """{"everyone":0}""")]
+    [InlineData("registrationPassword", "synthetic-register")]
+    [InlineData("plexURL", "https://plex.example.test")]
+    [InlineData("plexDisableCertCheck", "true")]
+    [InlineData("calendariCal", "https://ical.example.test/a.ics")]
+    [InlineData("homepageDonateSecretToken", "synthetic-stripe")]
+    [InlineData("someNewTokenKey", "synthetic-unknown")]
+    public async Task A_config_write_token_cant_change_sign_in_trust_or_the_api_key(string key, string value)
+    {
+        var (token, _, _) = await CreateAsync(ApiTokenScopes.ConfigWrite);
+        var before = await _factory.QueryAsync(db => db.Secrets.CountAsync(Cancel));
+
+        var result = await PutConfigAsync(token, key, value);
+
+        result.AssertError(HttpStatusCode.UnprocessableEntity, $"{key} can't be changed with this token");
+        Assert.Equal(before, await _factory.QueryAsync(db => db.Secrets.CountAsync(Cancel)));
+        await using var scope = _factory.Services.CreateAsyncScope();
+        Assert.NotEqual(value, await scope.ServiceProvider.GetRequiredService<CompatKeys>().GetApiKeyAsync(Cancel));
+    }
+
+    [Theory]
+    [InlineData("organizrAPI", "abcdefghij0123456789")]
+    [InlineData("authBackend", "ldap")]
+    public async Task An_admin_token_keeps_full_access_to_the_config(string key, string value)
+    {
+        var (token, _, _) = await CreateAsync(ApiTokenScopes.Admin);
+
+        (await PutConfigAsync(token, key, value)).AssertSuccess("Config items updated");
+
+        if (key == "organizrAPI")
+        {
+            await using var scope = _factory.Services.CreateAsyncScope();
+            Assert.Equal(value, await scope.ServiceProvider.GetRequiredService<CompatKeys>().GetApiKeyAsync(Cancel));
+        }
+    }
+
+    [Fact]
+    public async Task A_config_write_token_rotates_widget_and_app_sign_on_keys_but_not_their_addresses()
+    {
+        var (token, _, _) = await CreateAsync(ApiTokenScopes.ConfigWrite);
+
+        (await PutConfigAsync(token, "tautulliApikey", "synthetic-tautulli-key")).AssertSuccess("Config items updated");
+        (await PutConfigAsync(token, "oidcSynologyClientSecret", "synthetic-synology-secret")).AssertSuccess("Config items updated");
+        (await PutConfigAsync(token, "tautulliURL", "https://elsewhere.example.test")).AssertError(HttpStatusCode.UnprocessableEntity, "tautulliURL can't be changed with this token");
+    }
+
+    [Fact]
+    public async Task A_config_read_token_sees_secrets_and_check_ids_masked()
+    {
+        const string CheckId = "0b1c2d3e-0000-4000-8000-00000000abcd";
+        var (token, _, _) = await CreateAsync(ApiTokenScopes.ConfigRead);
+        var (adminToken, _, _) = await CreateAsync(ApiTokenScopes.Admin);
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            var services = scope.ServiceProvider;
+            await services.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(Cancel);
+            await services.GetRequiredService<SecretStore>().SetAsync(OidcProviderSettings.SecretName("entra"), "synthetic-entra-secret", Cancel);
+            await services.GetRequiredService<SettingsStore>().SaveAsync(
+                Web.Plugins.HealthChecks.HealthChecksPluginSettings.Section,
+                new Web.Plugins.HealthChecks.HealthChecksPluginSettings
+                {
+                    Enabled = true,
+                    Items = $$"""[{"name":"Plex","uuid":"{{CheckId}}","internalURL":"http://plex.example.test/","enabled":true}]""",
+                },
+                Cancel);
+        }
+
+        string apiKey;
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            apiKey = (await scope.ServiceProvider.GetRequiredService<CompatKeys>().GetApiKeyAsync(Cancel))!;
+        }
+
+        using var client = _factory.AnonymousClient();
+        using var response = await client.SendAsync(Request(HttpMethod.Get, "/api/v2/config", token), Cancel);
+        var text = await response.Content.ReadAsStringAsync(Cancel);
+        var data = System.Text.Json.JsonElement.Parse(text).GetProperty("response").GetProperty("data");
+        using var adminResponse = await client.SendAsync(Request(HttpMethod.Get, "/api/v2/config", adminToken), Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(SecretStore.Masked, data.GetProperty("organizrAPI").GetString());
+        Assert.Equal(SecretStore.Masked, data.GetProperty("oidcEntraClientSecret").GetString());
+        Assert.DoesNotContain(apiKey, text, StringComparison.Ordinal);
+        Assert.DoesNotContain("synthetic-entra-secret", text, StringComparison.Ordinal);
+        Assert.DoesNotContain(CheckId, text, StringComparison.Ordinal);
+        Assert.Contains(CheckId, await adminResponse.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Expired_and_revoked_tokens_are_refused_and_audited()
     {
