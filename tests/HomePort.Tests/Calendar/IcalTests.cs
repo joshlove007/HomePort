@@ -847,7 +847,7 @@ public sealed class IcalTests
 
         // The agenda shows each event's whole span; the month and week views what it is on each day.
         Assert.Contains("eventList(state, listed, key, true)", script, StringComparison.Ordinal);
-        Assert.Contains("whole ? rangeLabel(event) : when(event, dayKey)", script, StringComparison.Ordinal);
+        Assert.Contains("whole ? rangeLabel(event, dayKey) : when(event, dayKey)", script, StringComparison.Ordinal);
         // "Show more" is only offered when something is left (looking ahead past a full page) and hands focus to the first
         // new row, a programmatic focus target.
         Assert.Contains("more = agendaEvents(state, iso(date), todayKey).length > 0;", script, StringComparison.Ordinal);
@@ -857,6 +857,29 @@ public sealed class IcalTests
         Assert.Contains("eventList(state, events.slice(0, dayRows), dayKey)", script, StringComparison.Ordinal);
         Assert.DoesNotContain("eventList(state, events, key)", script, StringComparison.Ordinal);
     }
+    [Fact]
+    public void An_ongoing_event_in_the_agenda_names_the_day_it_started()
+    {
+        // Listed under Today, a timed event that began on an earlier day reads "Fri 18 Dec 11p – Sun 20 Dec 1a".
+        var script = CardScript();
+
+        Assert.Contains("const rangeLabel = (event, dayKey) => {", script, StringComparison.Ordinal);
+        Assert.Contains("const starts = event.date < dayKey ? `${day(event.date)} ${text(event.time)}` : text(event.time);", script, StringComparison.Ordinal);
+        Assert.Contains("return `${starts} – ${day(endDate)}", script, StringComparison.Ordinal);
+        Assert.Contains("rangeLabel(event, dayKey)", script, StringComparison.Ordinal);
+    }
+
+    private static string CardScript()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "HomePort.slnx")))
+        {
+            root = root.Parent;
+        }
+
+        return File.ReadAllText(Path.Combine(root!.FullName, "src", "HomePort.Web", "wwwroot", "js", "widgets", "calendar.js"));
+    }
+
     [Fact]
     public void Cancelling_stops_an_expansion_promptly()
     {

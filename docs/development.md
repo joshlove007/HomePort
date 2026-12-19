@@ -1130,7 +1130,7 @@ certificate options; co-admins change the rest.
   events listed below it; titles in the cells once the card is 600px wide), week and agenda views from the card's
   JSON (days and times worked out on the server, in HomePort's zone; an overnight event shows "from 11p" and
   "until 1a", a stretch of days ending at midnight no "until" on its last day). Rendering is bounded: the agenda lists
-  an event once, on its first day from today, with its whole span ("Fri 18 Dec – Sun 20 Dec", "11p – Sat 19 Dec 1a"),
+  an event once, on its first day from today, with its whole span ("Fri 18 Dec – Sun 20 Dec", "11p – Sat 19 Dec 1a"; one still going names its start day too, "Fri 18 Dec 11p – Sun 20 Dec 1a"),
   150 rows at a time with "Show more" (offered only when something is left; it moves focus to the first new row); a
   day in the month or week view shows what the event is that day, 40 rows and "and N more". Phones start in the agenda; each browser remembers the last view chosen
   (`localStorage` `homeport.calendar.view`). Every event names its source in text beside its colour, and the palette

@@ -118,9 +118,10 @@
     return dayKey === endDate && event.endTime ? `until ${text(event.endTime)}` : 'All day';
   };
 
-  // An event's whole span, for the agenda, which lists it once: "All day", "Fri 18 Dec – Sun 20 Dec", "7p–8p",
-  // "11p – Sat 19 Dec 1a".
-  const rangeLabel = event => {
+  // An event's whole span, for the agenda, which lists it once (under dayKey): "All day", "Fri 18 Dec – Sun 20 Dec",
+  // "7p–8p", "11p – Sat 19 Dec 1a"; one still going from an earlier day names the day it started,
+  // "Fri 18 Dec 11p – Sun 20 Dec 1a".
+  const rangeLabel = (event, dayKey) => {
     const endDate = event.endDate || event.lastDate || event.date;
     const day = key => words(parse(key), { weekday: 'short', day: 'numeric', month: 'short' });
     if (event.allDay) {
@@ -131,7 +132,8 @@
       return event.endTime ? `${text(event.time)}–${text(event.endTime)}` : text(event.time);
     }
 
-    return `${text(event.time)} – ${day(endDate)}${event.endTime ? ` ${text(event.endTime)}` : ''}`;
+    const starts = event.date < dayKey ? `${day(event.date)} ${text(event.time)}` : text(event.time);
+    return `${starts} – ${day(endDate)}${event.endTime ? ` ${text(event.endTime)}` : ''}`;
   };
 
   // whole: the agenda's row, with the event's whole span; otherwise what it is on dayKey (month and week views).
@@ -139,7 +141,7 @@
     const source = sourceOf(state, event);
     const item = element('li', whole ? 'hp-cal-event hp-cal-span' : 'hp-cal-event');
     paint(item, source.color);
-    item.append(element('span', 'hp-cal-time', whole ? rangeLabel(event) : when(event, dayKey)));
+    item.append(element('span', 'hp-cal-time', whole ? rangeLabel(event, dayKey) : when(event, dayKey)));
     const body = element('span', 'hp-cal-text');
     const title = element('span', 'hp-cal-title', text(event.title));
     title.title = text(event.title);
