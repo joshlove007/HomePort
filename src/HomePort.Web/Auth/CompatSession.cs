@@ -235,10 +235,12 @@ internal static class CompatSession
 
     /// <summary>
     /// Checks the <c>Token</c> header or <c>apikey</c> query value against the API key and remembers the answer for
-    /// <see cref="IsApiKey"/>. Called once per request while authenticating.
+    /// <see cref="IsApiKey"/>, and checks a scoped API token (<see cref="ApiTokens.ApiTokenAuth"/>). Called once per
+    /// request while authenticating.
     /// </summary>
     public static async Task ResolveApiKeyAsync(HttpContext http, CancellationToken cancellationToken)
     {
+        await ApiTokens.ApiTokenAuth.ResolveAsync(http, cancellationToken);
         string[] presented = [http.Request.Headers["Token"].ToString(), http.Request.Query["apikey"].ToString()];
         if (!presented.Any(value => value.Length == CompatKeys.ApiKeyLength))
         {
@@ -252,6 +254,10 @@ internal static class CompatSession
         }
     }
 
-    /// <summary>True when the request carried the install API key (level 0 on compat routes).</summary>
-    public static bool IsApiKey(HttpContext http) => http.Items.TryGetValue(ApiKeyItem, out var value) && value is true;
+    /// <summary>
+    /// True when the request carried the install API key, or an API token whose scopes cover the route it matched
+    /// (level 0 on compat routes).
+    /// </summary>
+    public static bool IsApiKey(HttpContext http) =>
+        (http.Items.TryGetValue(ApiKeyItem, out var value) && value is true) || ApiTokens.ApiTokenAuth.Covering(http) is not null;
 }

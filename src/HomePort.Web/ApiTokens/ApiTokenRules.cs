@@ -1,0 +1,114 @@
+using System.Buffers.Text;
+using System.Globalization;
+using System.Security.Cryptography;
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Web.ApiTokens;
+
+/// <summary>Making and revoking API tokens (Admin only, audited). The token itself is returned once and never stored.</summary>
+internal static class ApiTokenRules
+{
+    public const int NameLimit = 60;
+    public const int DefaultDays = 90;
+    public const int MaxDays = 365;
+    public const string AdminOnly = "Only admins can manage API tokens.";
+
+    /// <summary>A token just made: <see cref="Token"/> is the only copy there will ever be.</summary>
+    internal sealed record NewApiToken(int Id, string Name, string Token, DateTime Expires);
+
+    /// <summary>What the admin page lists; never the token or its hash.</summary>
+    internal sealed record Row(int Id, string Name, IReadOnlyList<string> Scopes, string Owner, DateTime Created, DateTime Expires, DateTime? LastUsed, DateTime? Revoked)
+    {
+        public bool IsActive(DateTime now) => Revoked is null && Expires > now;
+    }
+
+    /// <summary><c>hp_</c> and 32 random bytes, base64url.</summary>
+    public static string Generate() => ApiTokenAuth.Prefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+
+    public static async Task<List<Row>> ListAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        var rows = await db.ApiTokens.AsNoTracking()
+            .OrderByDescending(t => t.Id)
+            .Select(t => new { t.Id, t.Name, t.Scopes, Owner = t.User!.Username, t.Created, t.Expires, t.LastUsed, t.Revoked })
+            .Take(500)
+            .ToListAsync(cancellationToken);
+        return [.. rows.Select(t => new Row(t.Id, t.Name, ApiTokenScopes.Parse(t.Scopes), t.Owner, t.Created, t.Expires, t.LastUsed, t.Revoked))];
+    }
+
+    /// <summary>Makes a token for <paramref name="caller"/>, who must be an Admin now (as re-read by the admin page).</summary>
+    public static async Task<(NewApiToken? Created, AdminError? Error)> CreateAsync(
+        HomePortDb db, CurrentUser caller, TimeProvider time, string? name, int days, IEnumerable<string> scopes, CancellationToken cancellationToken)
+    {
+        if (caller is not { Id: { } ownerId, GroupId: GroupLevels.Admin })
+        {
+            return (null, new AdminError(StatusCodes.Status403Forbidden, AdminOnly));
+        }
+
+        name = name?.Trim();
+        var chosen = scopes.ToList();
+        if (string.IsNullOrEmpty(name))
+        {
+            return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, "Give the token a name, so you know later what uses it."));
+        }
+
+        if (name.Length > NameLimit || name.Any(char.IsControl))
+        {
+            return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, $"Use a name of at most {NameLimit} characters, on one line."));
+        }
+
+        if (days is < 1 or > MaxDays)
+        {
+            return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, $"A token must end within 1 to {MaxDays} days."));
+        }
+
+        if (chosen.Count == 0 || !chosen.All(ApiTokenScopes.IsKnown))
+        {
+            return (null, new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose at least one scope."));
+        }
+
+        var now = time.GetUtcNow().UtcDateTime;
+        var token = Generate();
+        var row = new ApiToken
+        {
+            Name = name,
+            TokenHash = ApiToken.HashOf(token),
+            Scopes = ApiTokenScopes.Format(chosen),
+            UserId = ownerId,
+            Created = now,
+            Expires = now.AddDays(days),
+        };
+        db.ApiTokens.Add(row);
+        await db.SaveChangesAsync(cancellationToken);
+
+        var detail = string.Create(CultureInfo.InvariantCulture, $"{AdminAudit.Describe("API token", row.Id, row.Name)}; scopes {row.Scopes}; expires {row.Expires:yyyy-MM-dd}");
+        AdminAudit.Add(db, caller, time, "apitoken.create", detail);
+        await db.SaveChangesAsync(cancellationToken);
+        return (new NewApiToken(row.Id, row.Name, token, row.Expires), null);
+    }
+
+    /// <summary>Revokes token <paramref name="id"/> at once. Revoking one that's revoked already changes nothing.</summary>
+    public static async Task<AdminError?> RevokeAsync(HomePortDb db, CurrentUser caller, TimeProvider time, int id, CancellationToken cancellationToken)
+    {
+        if (caller.GroupId != GroupLevels.Admin || caller.Id is null)
+        {
+            return new AdminError(StatusCodes.Status403Forbidden, AdminOnly);
+        }
+
+        if (await db.ApiTokens.FirstOrDefaultAsync(t => t.Id == id, cancellationToken) is not { } row)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "That token is gone already");
+        }
+
+        if (row.Revoked is null)
+        {
+            row.Revoked = time.GetUtcNow().UtcDateTime;
+            AdminAudit.Add(db, caller, time, "apitoken.revoke", AdminAudit.Describe("API token", row.Id, row.Name));
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        return null;
+    }
+}

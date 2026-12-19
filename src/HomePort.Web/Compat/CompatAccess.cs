@@ -27,7 +27,8 @@ internal static class CompatAccess
 /// Who is calling a compat route, for checks inside the handler. Like <see cref="CurrentUser.From(HttpContext)"/>, but
 /// the install API key counts as level 0 (it wins over a session's group): with a session it's that user at level 0,
 /// without one the synthetic <c>Organizr API</c> caller with no user id, so rules about "your own account" never match
-/// it. Only compat routes use this; the API key grants nothing on HomePort's own pages and endpoints.
+/// it. An API token whose scopes cover the route is the synthetic <c>API token: &lt;name&gt;</c> caller at level 0.
+/// Only compat routes use this; the API key and tokens grant nothing on HomePort's own pages and endpoints.
 /// </summary>
 internal static class CompatCaller
 {
@@ -35,6 +36,11 @@ internal static class CompatCaller
 
     public static CurrentUser From(HttpContext context)
     {
+        if (ApiTokens.ApiTokenAuth.Covering(context) is { } token)
+        {
+            return new CurrentUser(null, token.Username, Data.GroupLevels.Admin, null);
+        }
+
         var user = CurrentUser.From(context);
         if (!CompatSession.IsApiKey(context))
         {
