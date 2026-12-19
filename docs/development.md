@@ -812,7 +812,8 @@ publish):
   `Compat/TestCompatEndpoints.cs` has Plex, Emby, Jellyfin, the frame check (`/test/iframe`, through
   `FrameCheckGate`) and the declined `/test/slack-logs` (501). `Compat/SetupTestCompatEndpoints.cs` has Organizr's
   wizard and scheduler checks: `/test/cron` (validate with `CronExpression`; `GET` reads `SchedulerHeartbeat`, which
-  `PluginScheduler` and `AvatarRefreshService` beat every round) and `/test/path`, `/test/folder` and
+  `PluginScheduler` and `AvatarRefreshService` beat every round and every minute of a run, through
+  `SchedulerHeartbeat.WhileAsync`) and `/test/path`, `/test/folder` and
   `/test/database`, which only look at HomePort's own data folder and database (admins only; `path` only before the
   first account) and never at a path or server named in the request.
 - Implement only from `docs/spec/`. If the spec doesn't say, ask for it to be extended; don't go looking.

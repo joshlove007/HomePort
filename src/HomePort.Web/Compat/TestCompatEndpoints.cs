@@ -82,12 +82,11 @@ internal static class TestCompatEndpoints
         }
 
         var data = new { verdict = result.Verdict.ToString().ToLowerInvariant(), suggestNewWindow = result.SuggestNewWindow };
-        var notCheckable = ReferenceEquals(result, FrameCheckGate.Unfillable) || (!url.Contains('{', StringComparison.Ordinal) && !FrameCheck.IsCheckableUrl(url, out _));
         return result.Verdict switch
         {
             FrameVerdict.Allowed => OrganizrResponse.Success(data, result.Message),
             FrameVerdict.Blocked => OrganizrResponse.Error(result.Message, StatusCodes.Status409Conflict, data),
-            _ => OrganizrResponse.Error(result.Message, notCheckable ? StatusCodes.Status422UnprocessableEntity : StatusCodes.Status500InternalServerError, data),
+            _ => OrganizrResponse.Error(result.Message, result.InvalidAddress ? StatusCodes.Status422UnprocessableEntity : StatusCodes.Status500InternalServerError, data),
         };
     }
 

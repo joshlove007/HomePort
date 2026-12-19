@@ -26,8 +26,7 @@ internal sealed partial class PluginScheduler(IServiceScopeFactory scopes, TimeP
         {
             try
             {
-                heartbeat.Beat(SchedulerHeartbeat.Plugins, time.GetUtcNow());
-                await TickAsync(stoppingToken);
+                await heartbeat.WhileAsync(SchedulerHeartbeat.Plugins, time, () => TickAsync(stoppingToken));
                 await Task.Delay(Tick, time, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

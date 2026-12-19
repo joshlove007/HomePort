@@ -46,7 +46,9 @@ public sealed class TestRoutesCompatTests : IDisposable
         (await CompatCalls.PostAsync(user, "/api/v2/test/iframe", new { url = "https://app.example.test/" })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
         (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/iframe", new { })).AssertError(HttpStatusCode.UnprocessableEntity, "url was not supplied");
         (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/iframe", new { url = "ftp://app.example.test/" }))
-            .AssertError(HttpStatusCode.UnprocessableEntity, "Only http:// and https:// addresses without a user name or password can be checked.");
+            .AssertError(HttpStatusCode.UnprocessableEntity, FrameCheck.NotCheckable.Message);
+        (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/iframe", new { url = "ftp://{domain}/" }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, FrameCheck.NotCheckable.Message);
         Assert.Empty(_app.Requests);
 
         var allowed = await CompatCalls.PostAsync(coAdmin, "/api/v2/test/iframe", new { url = "http://app.example.test/" });
@@ -89,9 +91,12 @@ public sealed class TestRoutesCompatTests : IDisposable
         (await CompatCalls.PostAsync(user, "/api/v2/test/cron", new { schedule = "*/5 * * * *" })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
         (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/cron", new { })).AssertError(HttpStatusCode.UnprocessableEntity, "schedule was not supplied");
 
+        var before = DateTimeOffset.UtcNow;
         var valid = await CompatCalls.PostAsync(coAdmin, "/api/v2/test/cron", new { schedule = "*/5 * * * *" });
         valid.AssertSuccess(SetupTestCompatEndpoints.CronValid);
-        Assert.True(DateTimeOffset.Parse(valid.Data.GetProperty("next").GetString()!, System.Globalization.CultureInfo.InvariantCulture) > DateTimeOffset.UtcNow);
+        var next = DateTimeOffset.Parse(valid.Data.GetProperty("next").GetString()!, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(next, before, before + TimeSpan.FromMinutes(10));
+        Assert.Equal(0, next.Minute % 5);
         (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/cron", new { cron = "30 3 * * MON-FRI" })).AssertSuccess(SetupTestCompatEndpoints.CronValid);
 
         (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/cron", new { schedule = "61 * * * *" })).AssertError(HttpStatusCode.UnprocessableEntity, SetupTestCompatEndpoints.CronInvalid);
@@ -121,6 +126,59 @@ public sealed class TestRoutesCompatTests : IDisposable
         stalled.AssertError(HttpStatusCode.InternalServerError, SetupTestCompatEndpoints.CronNotRunning);
         Assert.False(stalled.Data.GetProperty("plugins").GetProperty("running").GetBoolean());
         Assert.True(stalled.Data.GetProperty("avatars").GetProperty("running").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_long_run_keeps_the_heartbeat_going_until_it_ends()
+    {
+        var timers = new ManualTimers();
+        var clock = new SteppingClock(timers) { Now = new DateTimeOffset(2026, 12, 19, 3, 0, 0, TimeSpan.Zero) };
+        var heartbeat = new SchedulerHeartbeat();
+        var work = new TaskCompletionSource();
+        var run = heartbeat.WhileAsync(SchedulerHeartbeat.Plugins, clock, () => work.Task);
+        Assert.Equal(clock.Now, heartbeat.Last(SchedulerHeartbeat.Plugins));
+
+        // Eleven minutes of a run that's still going, one beat interval at a time.
+        await timers.WaitForTimersAsync(1, TestContext.Current.CancellationToken);
+        for (var minute = 1; minute <= 11; minute++)
+        {
+            clock.Now += SchedulerHeartbeat.BeatInterval;
+            timers.FireAll();
+            var expected = clock.Now;
+            await WaitUntilAsync(() => heartbeat.Last(SchedulerHeartbeat.Plugins) == expected);
+        }
+
+        Assert.True(heartbeat.IsRunning(SchedulerHeartbeat.Plugins, clock.Now));
+        work.SetResult();
+        await run.WaitAsync(TestContext.Current.CancellationToken);
+
+        // Once it's over, only the scheduler's own rounds beat.
+        var last = clock.Now;
+        clock.Now += TimeSpan.FromMinutes(6);
+        timers.FireAll();
+        Assert.Equal(last, heartbeat.Last(SchedulerHeartbeat.Plugins));
+        Assert.False(heartbeat.IsRunning(SchedulerHeartbeat.Plugins, clock.Now));
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        while (!condition())
+        {
+            await Task.Delay(10, timeout.Token);
+        }
+    }
+
+    /// <summary>A clock the test moves, with <see cref="ManualTimers"/>' timers.</summary>
+    private sealed class SteppingClock(ManualTimers timers) : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            timers.CreateTimer(callback, state, dueTime, period);
     }
 
     [Fact]

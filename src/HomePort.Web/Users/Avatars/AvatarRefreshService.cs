@@ -44,7 +44,7 @@ internal sealed partial class AvatarRefreshService(
 
                 try
                 {
-                    await RunDirectoryRefreshAsync(sync, attributes, stoppingToken);
+                    await heartbeat.WhileAsync(SchedulerHeartbeat.Avatars, time, () => RunDirectoryRefreshAsync(sync, attributes, stoppingToken));
                 }
                 finally
                 {
