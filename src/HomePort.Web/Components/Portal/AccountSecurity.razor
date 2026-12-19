@@ -238,7 +238,9 @@
             _resetNewTab = signin.NewTab;
         }
 
-        _passwordChanged = PasswordResult == "changed";
+        // Only on the page loaded after a change: any form posted from it (the page's address still has ?password=changed)
+        // is a new submission, so a failed second attempt doesn't also say the password was changed.
+        _passwordChanged = PasswordResult == "changed" && !HttpMethods.IsPost(HttpContext.Request.Method);
     }
 
     private string EndedText => EndedSessions switch
