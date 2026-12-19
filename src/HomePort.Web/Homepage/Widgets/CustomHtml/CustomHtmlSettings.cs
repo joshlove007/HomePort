@@ -27,7 +27,7 @@ public sealed class CustomHtmlSettings
     /// <summary>Let the block's own scripts run (still in the isolated frame, never in HomePort's pages). Off by default.</summary>
     public bool AllowScripts { get; set; }
 
-    /// <summary>The frame's height in pixels. With scripts allowed the frame also grows and shrinks with its content.</summary>
+    /// <summary>The most the frame grows to, in pixels: the card fits its content, up to this height.</summary>
     public int Height { get; set; } = 240;
 
     public static string TypeFor(int block) => $"customhtml{block:00}";

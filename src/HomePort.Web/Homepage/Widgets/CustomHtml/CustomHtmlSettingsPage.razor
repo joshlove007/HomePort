@@ -76,12 +76,12 @@
                                                Label="Let this block run its own scripts" />
                                     <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">
                                         Off, scripts, event handlers such as onclick and javascript: links don't run. On, they run inside the
-                                        isolated frame only, and the frame grows to fit its content. Only turn this on for code you trust.
+                                        isolated frame only. Only turn this on for code you trust.
                                     </MudText>
                                 </div>
-                                <MudNumericField T="int" Immediate="true" @bind-Value="block.Settings.Height" Label="Height" Min="CustomHtmlSettings.MinHeight"
+                                <MudNumericField T="int" Immediate="true" @bind-Value="block.Settings.Height" Label="Maximum height" Min="CustomHtmlSettings.MinHeight"
                                                  Max="CustomHtmlSettings.MaxHeight" Adornment="Adornment.End" AdornmentText="px" HideSpinButtons="true" Style="max-width: 14rem"
-                                                 HelperText="How tall the frame is. A block that may run scripts starts at this height and then fits its content." />
+                                                 HelperText="The card fits its content, up to this height." />
                                 @if (!_isAdmin)
                                 {
                                     <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change a block's HTML or let it run scripts.</MudText>

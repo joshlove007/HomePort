@@ -981,7 +981,7 @@ How it fits together:
   page ignores a co-admin's, the config API refuses `customHTML0n` from them); every save is audited by field name.
   `/homepage/customhtml/<type>/preview` serves the saved block to co-admins and up for the settings page, whether it's on.
   To an admin it's one widget with blocks: *Portal > Homepage > Custom HTML* lists the blocks in use (switched on, or
-  with HTML or a title) as cards, each with its title, who sees it, on/off, the HTML, the script switch, the height and
+  with HTML or a title) as cards, each with its title, who sees it, on/off, the HTML, the script switch, the maximum height (the card fits its content, up to it) and
   a preview of the saved block, plus *Add block* (the lowest free number) and *Remove block* (admins; emptied and
   switched off on Save). The whole page saves through one bar (`CustomHtmlAdmin.SaveBlocksAsync`, one transaction); a
   block switched on moves right after the last block that's on, so the blocks stay together on the homepage. This is
