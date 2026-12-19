@@ -64,6 +64,9 @@ internal sealed class FakeCalendarServers : HttpMessageHandler
 
         public TaskCompletionSource GaveUp { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        /// <summary>The token the stalled read waits on, once <see cref="Stalled"/> has completed.</summary>
+        public CancellationToken StalledOn { get; private set; }
+
         public override bool CanRead => true;
 
         public override bool CanSeek => false;
@@ -82,6 +85,7 @@ internal sealed class FakeCalendarServers : HttpMessageHandler
                 return Encoding.ASCII.GetBytes("BEGIN:VCALENDAR\r\n", buffer.Span);
             }
 
+            StalledOn = cancellationToken;
             Stalled.TrySetResult();
             try
             {

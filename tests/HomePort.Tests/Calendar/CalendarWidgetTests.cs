@@ -22,8 +22,9 @@ public sealed class CalendarWidgetTests : IDisposable
 
     private readonly FakeCalendarServers _servers = new();
 
-    // Shared reads end on timers only the test fires, and the request timeout is far beyond a fake's instant answer, so a
-    // busy machine can't fail a feed; the clock stands still, so readings stay cached for the whole test.
+    // Shared reads end on timers only the test fires, and the clock stands still, so readings stay cached for the whole
+    // test. The apps get a two minute request timeout; iCal feeds keep IcalSource's own cap (IcalSource.RequestTimeout,
+    // real time), still far beyond a fake's instant answer, so a busy machine can't fail a feed.
     private readonly ManualTimers _timers = new() { StoppedAt = DateTimeOffset.UtcNow };
     private readonly HomePortFactory _factory;
 
@@ -222,9 +223,12 @@ public sealed class CalendarWidgetTests : IDisposable
         await SetAddressesAsync($"https://big.test/stream.ics,https://big.test/claims.ics,https://slow.test/stall.ics,{FamilyFeed}");
 
         var load = CardAsync(user);
-        // The body never ends, so only a timeout can: the test fires the shared read's own once it stalls.
+        // The body never ends, so only a timeout can: the test fires the shared read's own once it stalls. Cancellation
+        // runs through the linked tokens synchronously, so the stalled read's token is cancelled as soon as it's fired
+        // (not only later by the client's real-time request timeout, or by the read's backstop leaving it running).
         await stall.Stalled.Task.WaitAsync(Cancel);
         _timers.FireAll();
+        Assert.True(stall.StalledOn.IsCancellationRequested);
         var (status, card) = await load;
 
         await stall.GaveUp.Task.WaitAsync(Cancel);
