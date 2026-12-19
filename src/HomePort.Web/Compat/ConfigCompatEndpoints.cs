@@ -30,7 +30,7 @@ internal static class ConfigCompatEndpoints
     /// The config as <paramref name="http"/>'s caller may read it: below Admin, the HealthChecks plugin's check ids are
     /// masked too (an id alone lets anyone send pings).
     /// </summary>
-    private static async Task<SortedDictionary<string, JsonNode?>> ReadAsync(HttpContext http, HomePortDb db, CancellationToken cancellationToken)
+    internal static async Task<SortedDictionary<string, JsonNode?>> ReadAsync(HttpContext http, HomePortDb db, CancellationToken cancellationToken)
     {
         var config = await ConfigView.ReadAsync(db, cancellationToken);
         if (CompatCaller.From(http).GroupId != GroupLevels.Admin && config.TryGetValue(HealthCheckItem.ConfigKey, out var items))

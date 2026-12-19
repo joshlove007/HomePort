@@ -39,6 +39,7 @@ internal static partial class AuditText
         new("import.", "Import", MudBlazor.Icons.Material.Outlined.Upload),
         new("audit.", "Audit log", MudBlazor.Icons.Material.Outlined.ManageSearch),
         new("admin-cli.", "Command line", MudBlazor.Icons.Material.Outlined.Terminal),
+        new("database.", "Database", MudBlazor.Icons.Material.Outlined.Backup),
     ];
 
     private static readonly AuditArea Other = new(string.Empty, "Other", MudBlazor.Icons.Material.Outlined.History);
@@ -81,6 +82,12 @@ internal static partial class AuditText
         ["tab.update"] = "Changed tab",
         ["tab.delete"] = "Deleted tab",
         ["tab.reorder"] = "Reordered tabs",
+        ["tab.image.upload"] = "Uploaded tab image",
+        ["tab.image.delete"] = "Deleted tab image",
+        ["database.backup"] = "Backed up the database",
+        ["database.backup.download"] = "Downloaded a database backup",
+        ["database.backup.delete"] = "Deleted a database backup",
+        ["database.journal"] = "Changed database journal mode",
         ["category.create"] = "Added category",
         ["category.update"] = "Changed category",
         ["category.delete"] = "Deleted category",
