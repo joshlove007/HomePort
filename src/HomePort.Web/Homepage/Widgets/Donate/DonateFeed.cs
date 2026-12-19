@@ -25,6 +25,9 @@ internal enum CheckoutProblem
 
     /// <summary>A fraction of a currency Stripe only charges in whole units (<see cref="DonateFeed.WholeUnits"/>).</summary>
     Fraction,
+
+    /// <summary>A three-decimal currency, which the Donate widget doesn't take (<see cref="DonateFeed.IsSupported"/>).</summary>
+    Currency,
 }
 
 /// <summary>Stripe calls for the Donate widget, with the saved settings and secret key read in one snapshot.</summary>
@@ -65,6 +68,44 @@ internal static partial class DonateFeed
     /// </summary>
     public static int WholeUnits(string currency) => WholeUnitTwoDecimal.Contains(currency.Trim()) ? 100 : 1;
 
+    // Stripe counts these in thousandths (5.125 KWD is 5125), and charges them in tens of those. The widget's amounts,
+    // minimum, history and donate.js all work in hundredths or whole units, so it refuses them rather than get one wrong.
+    private static readonly HashSet<string> ThreeDecimal = new(StringComparer.OrdinalIgnoreCase) { "bhd", "jod", "kwd", "omr", "tnd" };
+
+    /// <summary>Whether donations can be taken in <paramref name="currency"/>: not in Stripe's three-decimal currencies.</summary>
+    public static bool IsSupported(string currency) => !ThreeDecimal.Contains(currency.Trim());
+
+    public const string UnsupportedCurrency = "Donations in BHD, JOD, KWD, OMR and TND aren't supported: Stripe counts them in thousandths. Pick another currency.";
+
+    /// <summary>
+    /// An amount typed in the currency's own units (<c>7.50</c>, <c>300</c>, a decimal comma is fine) in Stripe's units
+    /// (750, 300), or why it can't be one. Exact: nothing is rounded, so a fraction the currency can't charge is refused.
+    /// </summary>
+    public static (long? Amount, string? Error) ParseAmount(string? text, string currency)
+    {
+        var match = AmountPattern().Match((text ?? string.Empty).Trim());
+        if (!match.Success)
+        {
+            return (null, "Enter an amount, such as 5 or 5.00.");
+        }
+
+        var decimals = Decimals(currency);
+        var fraction = match.Groups[2].Value.TrimEnd('0');
+        if (fraction.Length > decimals || (WholeUnits(currency) > 1 && fraction.Length > 0))
+        {
+            return (null, decimals == 0 || WholeUnits(currency) > 1
+                ? "Donate a whole amount: this currency has no fractions."
+                : $"Use at most {decimals} decimal places.");
+        }
+
+        var whole = long.Parse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture);
+        var units = decimals == 0 ? whole : (whole * 100) + (fraction.Length == 0 ? 0 : int.Parse(fraction.PadRight(2, '0'), NumberStyles.None, CultureInfo.InvariantCulture));
+        return (units, null);
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex("^([0-9]{1,9})(?:[.,]([0-9]{1,6}))?$")]
+    private static partial System.Text.RegularExpressions.Regex AmountPattern();
+
     /// <summary>An amount in the smallest unit as text, with the currency code: <c>5.00 USD</c>.</summary>
     public static string Format(long amount, string currency)
     {
@@ -79,6 +120,11 @@ internal static partial class DonateFeed
     public static async Task<(StripeCheckout? Checkout, CheckoutProblem Problem)> CheckoutAsync(HomepageWidgetContext context, long? amount)
     {
         var (settings, secretKey) = await ReadSavedAsync(context);
+        if (!IsSupported(settings.Currency))
+        {
+            return (null, CheckoutProblem.Currency);
+        }
+
         var value = amount ?? settings.Minimum;
         if (value < settings.Minimum || value > DonateSettings.MaxAmount)
         {
