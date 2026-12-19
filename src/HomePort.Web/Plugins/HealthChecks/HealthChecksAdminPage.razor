@@ -181,6 +181,7 @@
         _form.Settings.Items = string.Empty;
         _savedEnabled = settings.Enabled;
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
+        _form.Items = HealthChecksPluginAdmin.ItemsFor(settings, Caller);
         _showProblems = false;
         _saved.Take(_form);
     }

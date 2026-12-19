@@ -21,7 +21,8 @@ internal static class HealthChecksPluginAdmin
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
         var admin = caller.GroupId == GroupLevels.Admin;
-        var next = Effective(submitted, items, await HealthChecksPluginSettings.ReadAsync(store, cancellationToken), caller);
+        var stored = await HealthChecksPluginSettings.ReadAsync(store, cancellationToken);
+        var next = Effective(submitted, items, stored, caller);
         if (admin && items.Count > HealthCheckItem.MaxItems)
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Check at most {HealthCheckItem.MaxItems} services");
@@ -42,7 +43,8 @@ internal static class HealthChecksPluginAdmin
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "The schedule isn't a cron expression HomePort understands");
         }
 
-        if (next.RunGroupId == GroupLevels.Guest || !await db.Groups.AnyAsync(g => g.Id == next.RunGroupId, cancellationToken))
+        // Only a change is checked, so a stored value a co-admin can't fix never blocks their saves.
+        if (next.RunGroupId != stored.RunGroupId && !PluginGroups.IsHealthCheckRunners(next.RunGroupId, await db.Groups.Select(g => g.Id).ToListAsync(cancellationToken)))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose an existing group for who can run the checks");
         }
@@ -52,6 +54,21 @@ internal static class HealthChecksPluginAdmin
             : "HealthChecks: enabled, 401/403, cron");
         await store.SaveAsync(HealthChecksPluginSettings.Section, next, cancellationToken);
         return null;
+    }
+
+    /// <summary>
+    /// The services as the page shows them to <paramref name="caller"/>: below Admin the check ids are masked, since an id
+    /// alone lets anyone send pings (and a co-admin's save keeps the stored ones anyway).
+    /// </summary>
+    internal static List<HealthCheckItem> ItemsFor(HealthChecksPluginSettings settings, CurrentUser caller)
+    {
+        var items = HealthCheckItem.Parse(settings.Items);
+        if (caller.GroupId != GroupLevels.Admin)
+        {
+            items.ForEach(item => item.Uuid = SecretStore.Masked);
+        }
+
+        return items;
     }
 
     /// <summary><paramref name="submitted"/> and <paramref name="items"/>, with the stored targets and run group unless the caller is an admin.</summary>

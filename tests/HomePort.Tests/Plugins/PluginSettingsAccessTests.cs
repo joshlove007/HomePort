@@ -91,6 +91,74 @@ public sealed class PluginSettingsAccessTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Check_ids_are_only_shown_to_admins()
+    {
+        const string Id = "0b1c2d3e-0000-4000-8000-00000000abcd";
+        await SaveAsync(HealthChecksPluginSettings.Section, new HealthChecksPluginSettings
+        {
+            Enabled = true,
+            PingUrl = "https://ping.example.test/",
+            Items = $$"""[{"name":"Plex","uuid":"{{Id}}","internalURL":"http://plex.example.test/","enabled":true},{"Name":"Old","UUID":"{{Id}}"}]""",
+        });
+        using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("hc-coadmin"), GroupLevels.CoAdmin));
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("hc-admin"), GroupLevels.Admin));
+
+        var seen = new List<string>
+        {
+            (await CompatCalls.GetAsync(coAdmin, "/api/v2/config")).Data.GetRawText(),
+            (await CompatCalls.GetAsync(coAdmin, $"/api/v2/config/{HealthCheckItem.ConfigKey}")).Data.GetRawText(),
+            (await CompatCalls.GetAsync(coAdmin, "/api/v2/config/search/HEALTHCHECKS")).Data.GetRawText(),
+            (await CompatCalls.GetAsync(coAdmin, "/api/v2/plugins/healthchecks/settings")).Data.GetRawText(),
+        };
+        var adminView = (await CompatCalls.GetAsync(admin, $"/api/v2/config/{HealthCheckItem.ConfigKey}")).Data.GetString();
+
+        Assert.All(seen, text => Assert.DoesNotContain(Id, text, StringComparison.Ordinal));
+        Assert.Contains("plex.example.test", seen[1], StringComparison.Ordinal);
+        Assert.Contains(Id, adminView, StringComparison.Ordinal);
+        // The admin page shows what ItemsFor gives (its fields aren't in the prerendered HTML).
+        var stored = await ReadAsync<HealthChecksPluginSettings>(HealthChecksPluginSettings.Section);
+        Assert.All(HealthChecksPluginAdmin.ItemsFor(stored, CoAdmin), item => Assert.Equal(SecretStore.Masked, item.Uuid));
+        Assert.All(HealthChecksPluginAdmin.ItemsFor(stored, Admin), item => Assert.Equal(Id, item.Uuid));
+    }
+
+    [Fact]
+    public async Task A_stored_group_a_co_admin_cant_change_doesnt_block_their_saves()
+    {
+        await SaveAsync(InvitesSettings.Section, new InvitesSettings { Enabled = true, ManageGroupId = GroupLevels.AnySignedIn });
+        await SaveAsync(ChatSettings.Section, new ChatSettings { Enabled = true, GroupId = 77 });
+        await SaveAsync(HealthChecksPluginSettings.Section, new HealthChecksPluginSettings { Enabled = true, RunGroupId = GroupLevels.Guest });
+
+        Assert.Null(await WithScopeAsync(services => InvitesAdmin.SaveAsync(services, CoAdmin, new InvitesSettings { ExpiryDays = 9 }, Cancel)));
+        Assert.Null(await WithScopeAsync(services => ChatAdmin.SaveAsync(services, CoAdmin, new ChatSettings { RetentionDays = 9 }, Cancel)));
+        Assert.Null(await WithScopeAsync(services => HealthChecksPluginAdmin.SaveAsync(services, CoAdmin, new HealthChecksPluginSettings { ForbiddenIsUp = true }, [], Cancel)));
+        Assert.Equal((9, GroupLevels.AnySignedIn), ((await ReadAsync<InvitesSettings>(InvitesSettings.Section)).ExpiryDays, (await ReadAsync<InvitesSettings>(InvitesSettings.Section)).ManageGroupId));
+        Assert.Equal(9, (await ReadAsync<ChatSettings>(ChatSettings.Section)).RetentionDays);
+        Assert.True((await ReadAsync<HealthChecksPluginSettings>(HealthChecksPluginSettings.Section)).ForbiddenIsUp);
+
+        // An admin changing it must pick a group the plugin accepts.
+        var refused = await WithScopeAsync(services => InvitesAdmin.SaveAsync(services, Admin, new InvitesSettings { ExpiryDays = 7, ManageGroupId = GroupLevels.Guest }, Cancel));
+        Assert.Equal(422, refused?.Status);
+    }
+
+    [Theory]
+    [InlineData("INVITES-Auth-include", 998)]
+    [InlineData("INVITES-Auth-include", 999)]
+    [InlineData("INVITES-Auth-include", 77)]
+    [InlineData("HEALTHCHECKS-Auth-include", 999)]
+    [InlineData("HEALTHCHECKS-Auth-include", 77)]
+    [InlineData("CHAT-Auth-include", 999)]
+    public async Task The_config_api_refuses_who_may_groups_the_pages_wouldnt_accept(string key, int group)
+    {
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("grp-admin"), GroupLevels.Admin));
+
+        var accepted = await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [key] = "4" });
+        var refused = await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [key] = group.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+
+        refused.AssertError(HttpStatusCode.UnprocessableEntity, $"{key} is invalid");
+        accepted.AssertSuccess("Config items updated");
+    }
+
+    [Fact]
     public async Task The_config_api_keeps_a_services_array_as_json_and_refuses_unusable_ones()
     {
         using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync(CompatCalls.Unique("cfg-admin"), GroupLevels.Admin));

@@ -18,18 +18,21 @@ internal static class InvitesAdmin
     {
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
-        var next = Effective(submitted, await InviteRules.ReadSettingsAsync(store, cancellationToken), caller);
+        var stored = await InviteRules.ReadSettingsAsync(store, cancellationToken);
+        var next = Effective(submitted, stored, caller);
         if (next.ExpiryDays is < 1 or > InvitesSettings.MaxExpiryDays || next.MaximumInvites < 0)
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Invites work for 1 to {InvitesSettings.MaxExpiryDays} days");
         }
 
-        if (next.ManageGroupId is GroupLevels.Guest or GroupLevels.AnySignedIn || !await db.Groups.AnyAsync(g => g.Id == next.ManageGroupId, cancellationToken))
+        // Only a change is checked, so a stored value a co-admin can't fix never blocks their saves.
+        var groups = await db.Groups.Select(g => g.Id).ToListAsync(cancellationToken);
+        if (next.ManageGroupId != stored.ManageGroupId && !PluginGroups.IsInviteManagers(next.ManageGroupId, groups))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose an existing group for who can make invites");
         }
 
-        if (next.DefaultGroupId is { } group && (!SelfServiceSettings.IsAllowedGroup(group) || !await db.Groups.AnyAsync(g => g.Id == group, cancellationToken)))
+        if (next.DefaultGroupId is { } group && (!SelfServiceSettings.IsAllowedGroup(group) || !groups.Contains(group)))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "Invites can't be for Admins, Co-Admins or Guests");
         }

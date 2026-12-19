@@ -292,6 +292,7 @@ internal sealed class ConfigPlan
             }
         }
 
+        List<int>? groupIds = null;
         foreach (var (rule, value) in _settings)
         {
             if (!IsCurrent(rule, Section(rule.Section), value))
@@ -307,6 +308,16 @@ internal sealed class ConfigPlan
                 if (rule.Key == HealthCheckItem.ConfigKey && !HealthCheckItem.TryParseStrict(value?.GetValue<string>(), out _))
                 {
                     return AdminError.Invalid(rule.Key);
+                }
+
+                // A plugin's "who may" group must be one its admin page would accept.
+                if (Plugins.PluginGroups.ForConfigKey(rule.Key) is { } allowed)
+                {
+                    groupIds ??= await db.Groups.Select(g => g.Id).ToListAsync(cancellationToken);
+                    if (SettingsMap.Scalar(value) is not long group || group is < int.MinValue or > int.MaxValue || !allowed((int)group, groupIds))
+                    {
+                        return AdminError.Invalid(rule.Key);
+                    }
                 }
 
                 Change(rule.Section)[rule.Property] = value;

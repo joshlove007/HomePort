@@ -10,7 +10,8 @@ email settings ([email-and-self-service.md](email-and-self-service.md)).
 On those pages Co-Admins change the switches, limits and schedules. Who may use a plugin (INVITES-Auth-include and the
 invite limits, CHAT-Auth-include, HEALTHCHECKS-Auth-include) and where it sends requests or email (the ping server and
 services, the deal list address, the ShuckStop recipients) are an Admin's, as in /api/v2/config, where these
-sections are Admin-only: the fields are read-only for Co-Admins and their saves keep the stored values.
+sections are Admin-only: the fields are read-only for Co-Admins and their saves keep the stored values. A changed
+"who may" group, on the pages or through the config API, must be one the plugin accepts (422 otherwise).
 
 ## Invites
 
@@ -88,7 +89,8 @@ Healthchecks server: `<ping URL>/<check id>` when it answered, `<ping URL>/<chec
   most 30 days. The run route answers each service's `name`, `up`, `detail` and `pinged`; never addresses or ids.
 - Services are Organizr's `HEALTHCHECKS-all-items`: a JSON list of `{name, uuid, internalURL, externalURL, enabled}`
   (HomePort also reads `url` and other spellings of those names). Through `PUT /api/v2/config` it may be sent as a JSON
-  array or as its JSON text; a changed list must be all services HomePort can run, else 422.
+  array or as its JSON text; a changed list must be all services HomePort can run, else 422. A check id lets anyone
+  send pings, so below Admin it reads `***Secure***` on the page and in `/api/v2/config`.
 
 ## ShuckStop
 

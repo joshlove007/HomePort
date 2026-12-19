@@ -110,6 +110,57 @@ internal sealed partial class HealthCheckItem
     public static List<HealthCheckItem> Parse(string? json) => Read(json, out _);
 
     /// <summary>
+    /// The stored list with every check id replaced by <see cref="SecretStore.Masked"/>, for people below Admin: an id
+    /// alone lets anyone send pings, so it works like a password. Text that isn't a list is masked whole.
+    /// </summary>
+    public static string MaskIds(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return json ?? string.Empty;
+        }
+
+        JsonNode? root;
+        try
+        {
+            root = JsonNode.Parse(json);
+        }
+        catch (JsonException)
+        {
+            return SecretStore.Masked;
+        }
+
+        var entries = root switch
+        {
+            JsonArray array => array.ToList(),
+            JsonObject map => map.Select(pair => pair.Value).ToList(),
+            _ => null,
+        };
+        if (entries is null)
+        {
+            return SecretStore.Masked;
+        }
+
+        foreach (var entry in entries)
+        {
+            if (entry is not JsonObject item)
+            {
+                continue;
+            }
+
+            foreach (var key in item.Select(pair => pair.Key).Where(key => FieldName(key) is "uuid" or "id" or "check").ToList())
+            {
+                item[key] = SecretStore.Masked;
+            }
+        }
+
+        return root!.ToJsonString();
+    }
+
+    private static string FieldName(string key) =>
+        key.Replace("_", string.Empty, StringComparison.Ordinal).Replace("-", string.Empty, StringComparison.Ordinal).ToLowerInvariant();
+
+    /// <summary>
     /// The list when every entry is an object HomePort can run (<see cref="Problem"/>), there are at most
     /// <see cref="MaxItems"/> and it's JSON at all; empty text is an empty list. For lists someone sends, not imported ones.
     /// </summary>

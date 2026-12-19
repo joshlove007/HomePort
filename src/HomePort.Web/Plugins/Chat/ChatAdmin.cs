@@ -14,13 +14,15 @@ internal static class ChatAdmin
     {
         var db = services.GetRequiredService<HomePortDb>();
         var store = services.GetRequiredService<SettingsStore>();
-        var next = Effective(submitted, await ChatSettings.ReadAsync(store, cancellationToken), caller);
+        var stored = await ChatSettings.ReadAsync(store, cancellationToken);
+        var next = Effective(submitted, stored, caller);
         if (next.MessageLoadLimit is < 1 or > ChatSettings.MaxLoadLimit || next.RetentionDays is < 0 or > 3650)
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Show 1 to {ChatSettings.MaxLoadLimit} messages and keep them 0 to 3650 days");
         }
 
-        if (next.GroupId != GroupLevels.AnySignedIn && !await db.Groups.AnyAsync(g => g.Id == next.GroupId && g.Id != GroupLevels.Guest, cancellationToken))
+        // Only a change is checked, so a stored value a co-admin can't fix never blocks their saves.
+        if (next.GroupId != stored.GroupId && !PluginGroups.IsChatGroup(next.GroupId, await db.Groups.Select(g => g.Id).ToListAsync(cancellationToken)))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose an existing group");
         }
