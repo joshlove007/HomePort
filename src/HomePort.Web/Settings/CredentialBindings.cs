@@ -45,6 +45,9 @@ internal static class CredentialBindings
         new("homepage.prompage", ["homepage.prompage.token"], [], IntegrationAddress),
         new("homepage.pihole", ["homepage.pihole.token"], [], PiholeAddresses),
         new("homepage.adguard", ["homepage.adguard.password"], [], IntegrationAddress),
+        new("homepage.jackett", ["homepage.jackett.apiKey"], [], IntegrationAddress),
+        new("homepage.prowlarr", ["homepage.prowlarr.apiKey"], [], IntegrationAddress),
+        new("homepage.octoprint", ["homepage.octoprint.apiKey"], [], IntegrationAddress),
         new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"], SsoAddress),
         new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress),
     ];

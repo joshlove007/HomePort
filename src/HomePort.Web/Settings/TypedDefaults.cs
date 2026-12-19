@@ -10,6 +10,8 @@ using HomePort.Integrations.Nzbget;
 using HomePort.Integrations.Sabnzbd;
 using HomePort.Integrations.Transmission;
 using HomePort.Integrations.HealthChecks;
+using HomePort.Integrations.Indexers;
+using HomePort.Integrations.OctoPrint;
 using HomePort.Integrations.Netdata;
 using HomePort.Integrations.Tautulli;
 using HomePort.Integrations.UniFi;
@@ -92,6 +94,9 @@ internal static class TypedDefaults
         {
             sections[CustomHtmlSettings.SectionFor(block)] = Typed(new CustomHtmlSettings());
         }
+        sections["homepage.jackett"] = Typed(new IndexerSettings());
+        sections["homepage.prowlarr"] = Typed(new IndexerSettings());
+        sections[OctoPrintSettings.Section] = Typed(new OctoPrintSettings());
         for (var slot = 1; slot <= NetdataChartSettings.Slots; slot++)
         {
             sections[NetdataChartSettings.SectionFor(slot)] = Typed(new NetdataChartSettings());
