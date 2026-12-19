@@ -189,19 +189,18 @@ internal static class CredentialBindings
     }
 
     /// <summary>
-    /// The directory: the hosts (as the gateway reads them, order and case aside) and a port written on the first one.
-    /// Whether it's LDAPS or StartTLS is <see cref="LdapWeakens"/>'s, so turning TLS on keeps the password.
+    /// The directory: exactly the endpoints the gateway binds to (<see cref="DirectoryIdentity.Endpoints"/>, as
+    /// <see cref="HomePort.Web.Auth.LdapSettings.Endpoints"/> reads them): every usable host, in order, and the port, a
+    /// default one (389, or 636 with LDAPS) included. Entries without a host are skipped there, so they are here too.
+    /// Whether it's LDAPS or StartTLS is <see cref="LdapWeakens"/>'s.
     /// </summary>
     private static (string Raw, string? Address) LdapTarget(Func<string, JsonNode?> read)
     {
         var entries = ListEntries(read("hosts"));
-        var (hosts, _, _) = DirectoryIdentity.Endpoints(entries, useSsl: false);
-        var first = entries.SelectMany(entry => entry.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).FirstOrDefault();
-        var port = first is not null && Uri.TryCreate(first.Contains("://", StringComparison.Ordinal) ? first : "ldap://" + first, UriKind.Absolute, out var uri) &&
-                   !uri.IsDefaultPort && uri.Port > 0
-            ? uri.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)
-            : string.Empty;
-        var address = hosts.Length == 0 ? null : string.Join(',', hosts.Select(host => host.ToLowerInvariant()).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)) + ":" + port;
+        var (hosts, port, _) = DirectoryIdentity.Endpoints(entries, IsOn(read("useSsl")));
+        var address = hosts.Length == 0
+            ? null
+            : string.Join(',', hosts.Select(host => host.ToLowerInvariant())) + ":" + port.ToString(System.Globalization.CultureInfo.InvariantCulture);
         return (string.Join(',', entries), address);
     }
 

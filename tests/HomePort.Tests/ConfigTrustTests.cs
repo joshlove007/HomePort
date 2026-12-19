@@ -301,27 +301,55 @@ public sealed class ConfigTrustTests : IDisposable
         Assert.Equal("synthetic-jellystat", await SecretAsync("homepage.jellystat.apiKey"));
     }
     [Fact]
-    public async Task The_directory_bind_password_follows_neither_new_hosts_nor_weaker_tls()
+    public async Task The_directory_bind_password_follows_neither_new_endpoints_nor_weaker_tls()
     {
         using var admin = await SignedInAsync(GroupLevels.Admin);
         var again = CredentialBindings.Message("ldapBindPassword");
         (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject
         {
-            ["authBackendHost"] = "ldaps://dc1.example.test, ldaps://dc2.example.test", ["ldapBindPassword"] = "synthetic-bind",
+            ["authBackendHost"] = "ldap://dc1.example.test, ldap://dc2.example.test", ["ldapTLS"] = true, ["ldapBindPassword"] = "synthetic-bind",
         })).AssertSuccess("Config items updated");
 
-        // The same servers in another order or case reach the same directory.
-        (await PutAsync(admin, "authBackendHost", "ldaps://DC2.example.test,ldaps://dc1.example.test")).AssertSuccess("Config items updated");
-        (await PutAsync(admin, "authBackendHost", "ldaps://dc1.example.test, ldaps://evil.example.test")).AssertError(HttpStatusCode.UnprocessableEntity, again);
-        // A plain bind would send the password in clear; StartTLS instead keeps it encrypted.
-        (await PutAsync(admin, "authBackendHost", "ldap://dc1.example.test, ldap://dc2.example.test")).AssertError(HttpStatusCode.UnprocessableEntity, again);
-        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { ["authBackendHost"] = "ldap://dc1.example.test, ldap://dc2.example.test", ["ldapTLS"] = true }))
-            .AssertSuccess("Config items updated");
+        // The same servers, tried in the same order on the same port.
+        (await PutAsync(admin, "authBackendHost", "ldap://DC1.example.test:389, ldap://dc2.example.test")).AssertSuccess("Config items updated");
+        // Another order tries another server first; another server is another directory.
+        (await PutAsync(admin, "authBackendHost", "ldap://dc2.example.test, ldap://dc1.example.test")).AssertError(HttpStatusCode.UnprocessableEntity, again);
+        (await PutAsync(admin, "authBackendHost", "ldap://dc1.example.test, ldap://evil.example.test")).AssertError(HttpStatusCode.UnprocessableEntity, again);
+        // A plain bind would send the password in clear.
         (await PutAsync(admin, "ldapTLS", false)).AssertError(HttpStatusCode.UnprocessableEntity, again);
-        (await PutAsync(admin, "ldapSSL", true)).AssertSuccess("Config items updated");
+        // LDAPS on its default port 636 is another port; LDAPS on the same port only tightens TLS.
+        (await PutAsync(admin, "authBackendHost", "ldaps://dc1.example.test, ldap://dc2.example.test")).AssertError(HttpStatusCode.UnprocessableEntity, again);
+        (await PutAsync(admin, "authBackendHost", "ldaps://dc1.example.test:389, ldap://dc2.example.test")).AssertSuccess("Config items updated");
         Assert.Equal("synthetic-bind", await SecretAsync("ldap.bindPassword"));
     }
 
+    [Theory]
+    // An entry without a host is skipped by the directory client, so the next one decides the port.
+    [InlineData("ldap://dc.example.test", "file:///ignored,ldap://dc.example.test:1389", false)]
+    [InlineData("ldap://dc.example.test", "file:///ignored,ldap://dc.example.test", true)]
+    // Default and explicit ports: 389 plain, 636 with LDAPS.
+    [InlineData("ldap://dc.example.test", "ldap://dc.example.test:389", true)]
+    [InlineData("ldap://dc.example.test", "ldap://dc.example.test:1389", false)]
+    [InlineData("ldaps://dc.example.test", "ldaps://dc.example.test:636", true)]
+    [InlineData("ldaps://dc.example.test", "ldaps://dc.example.test:3269", false)]
+    [InlineData("ldaps://dc.example.test", "ldaps://dc.example.test, ldaps://evil.example.test", false)]
+    public async Task Directory_hosts_count_as_the_same_only_with_the_same_endpoints(string stored, string changed, bool same)
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { ["authBackendHost"] = stored, ["ldapBindPassword"] = "synthetic-bind" }))
+            .AssertSuccess("Config items updated");
+
+        var result = await PutAsync(admin, "authBackendHost", changed);
+
+        if (same)
+        {
+            result.AssertSuccess("Config items updated");
+        }
+        else
+        {
+            result.AssertError(HttpStatusCode.UnprocessableEntity, CredentialBindings.Message("ldapBindPassword"));
+        }
+    }
     [Theory]
     [InlineData("oidcEntraDiscoveryUrl", "oidcEntraClientSecret", "oidc.entra.clientSecret")]
     [InlineData("oidcSynologyDiscoveryUrl", "oidcSynologyClientSecret", "oidc.synology.clientSecret")]

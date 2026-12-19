@@ -1064,9 +1064,10 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   make them on the admin page. Every change is in the audit log as `config.update`,
   with key names only.
 - The directory and the identity providers follow it too. `ldapBindPassword` must be sent again (or cleared) when
-  `authBackendHost` names other servers (order and case don't matter, a port on the first host does) or TLS gets
-  weaker: from LDAPS (`ldapSSL`, or an `ldaps://` first host) or StartTLS (`ldapTLS`) to a plain bind. Switching
-  between LDAPS and StartTLS, or turning either on, needs nothing. `oidcEntraClientSecret` and
+  `authBackendHost` gives other endpoints than the directory client uses now: every usable host in order (entries
+  without a host are skipped, as the client skips them) and the port, defaults included (389, or 636 with LDAPS; so
+  turning LDAPS on with the default port is another port). It must also be sent again when TLS gets weaker: from
+  LDAPS (`ldapSSL`, or an `ldaps://` first host) or StartTLS (`ldapTLS`) to a plain bind. `oidcEntraClientSecret` and
   `oidcSynologyClientSecret` must be sent again when their discovery URL changes (`oidcEntraDiscoveryUrl`,
   `oidcSynologyDiscoveryUrl`; for Entra without one, `oidcEntraTenantId`, which builds it), since sign-in sends the
   secret to the token endpoint that document names. While a provider's secret is read from `clientSecretFile`, those
