@@ -69,6 +69,7 @@ internal static partial class TraktOAuth
 
         var state = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         var redirectUri = RedirectUri(BaseUrl(http));
+        http.RequestServices.GetRequiredService<TraktLinkStates>().Issue(state);
         http.Response.Cookies.Append(CookieName, Protector(http).Protect($"{caller.Id}\n{state}\n{redirectUri}", LinkLifetime), CookieOptions(http));
         return Results.Redirect(QueryHelpers.AddQueryString(TraktClient.AuthorizeUrl, new Dictionary<string, string?>
         {
@@ -86,8 +87,10 @@ internal static partial class TraktOAuth
         var link = TakeLink(http);
         var state = http.Request.Query["state"].ToString();
         if (link is null || link.Value.UserId != caller.Id ||
-            !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(link.Value.State), Encoding.UTF8.GetBytes(state)))
+            !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(link.Value.State), Encoding.UTF8.GetBytes(state)) ||
+            !services.GetRequiredService<TraktLinkStates>().TryConsume(link.Value.State))
         {
+            // The cookie alone can be sent again; the server's record of the state is what makes it single-use.
             return "expired";
         }
 

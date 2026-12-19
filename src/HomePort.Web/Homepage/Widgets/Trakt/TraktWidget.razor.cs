@@ -32,6 +32,7 @@ public sealed partial class TraktWidget
         builder.Services.AddIntegrationClient(TraktFeed.ClientName);
         builder.Services.AddSingleton<UpstreamCache<TraktReading>>();
         builder.Services.AddSingleton<TraktTokenKeeper>();
+        builder.Services.AddSingleton<TraktLinkStates>();
         builder.Services.AddSingleton(TraktFeed.Feed);
     }
 

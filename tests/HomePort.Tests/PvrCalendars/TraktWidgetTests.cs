@@ -272,6 +272,39 @@ public sealed class TraktWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task A_state_is_used_once_even_when_the_cookie_is_sent_again()
+    {
+        await SetUpAsync(access: null);
+        var admin = await _app.Factory.AddUserAsync(CompatCalls.Unique("traktadmin"), GroupLevels.Admin);
+        // No cookie jar: the browser (or an attacker who copied it) can send the link cookie as often as it likes.
+        using var client = _app.Factory.CreateClient(new() { AllowAutoRedirect = false, HandleCookies = false });
+        using var signIn = await client.GetAsync(new Uri($"/test/signin?user={admin.Id}", UriKind.Relative), Cancel);
+        var session = string.Join("; ", signIn.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0]));
+        using var start = await SendAsync(client, "/api/v2/oauth/trakt", session);
+        var link = start.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("homeport_trakt_link=", StringComparison.Ordinal)).Split(';')[0];
+        var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(start.Headers.Location!.Query)["state"].ToString();
+        var callback = $"/api/v2/oauth/trakt?code=good-code&state={Uri.EscapeDataString(state)}";
+
+        var results = await Task.WhenAll(SendAsync(client, callback, $"{session}; {link}"), SendAsync(client, callback, $"{session}; {link}"));
+        using var replay = await SendAsync(client, callback, $"{session}; {link}");
+
+        Assert.Equal(["/admin/homepage/trakt?trakt=expired", "/admin/homepage/trakt?trakt=linked"], results.Select(r => r.Headers.Location!.OriginalString).Order());
+        Assert.Equal("/admin/homepage/trakt?trakt=expired", replay.Headers.Location!.OriginalString);
+        Assert.Single(_app.Upstream.Requests);
+        foreach (var result in results)
+        {
+            result.Dispose();
+        }
+    }
+
+    private static Task<HttpResponseMessage> SendAsync(HttpClient client, string path, string cookies)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
+        request.Headers.Add("Cookie", cookies);
+        return client.SendAsync(request, Cancel);
+    }
+
+    [Fact]
     public async Task A_link_needs_its_own_state_an_admin_and_a_saved_app()
     {
         await SetUpAsync(access: null, secret: false);
