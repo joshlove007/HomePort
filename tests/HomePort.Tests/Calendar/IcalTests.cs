@@ -654,6 +654,28 @@ public sealed class IcalTests
         Assert.Equal(["2026-12-01T14:00:00Z", "2026-12-03T20:00:00Z"], Starts(ics, Window("2026-12-01", "2026-12-31", NewYork)));
     }
 
+    [Fact]
+    public void Exception_and_extra_dates_at_the_calendars_edges_dont_drop_the_series()
+    {
+        // 0001-01-01 at +14:00 and 9999-12-31 at -14:00 are moments a DateTimeOffset can't hold: those dates are skipped,
+        // the series and its changed instances stay.
+        static string[] Zone(string id, string offset) =>
+            ["BEGIN:VTIMEZONE", $"TZID:{id}", "BEGIN:STANDARD", "DTSTART:19700101T000000", $"TZOFFSETFROM:{offset}", $"TZOFFSETTO:{offset}", "END:STANDARD", "END:VTIMEZONE"];
+        static string[] Series(string zone, string edge, int moved) =>
+            [.. Event(zone, $"DTSTART;TZID={zone}:20261202T090000", null, zone, "RRULE:FREQ=DAILY;COUNT=2",
+                $"EXDATE;TZID={zone}:{edge}", $"RDATE;TZID={zone}:{edge}"),
+             .. Event(zone, $"DTSTART;TZID={zone}:202612{moved}T090000", null, zone + " moved", $"RECURRENCE-ID;TZID={zone}:{edge}")];
+        var ics = Ics([.. Zone("Plus", "+1400"), .. Zone("Minus", "-1400"),
+            .. Series("Plus", "00010101T000000", 10), .. Series("Minus", "99991231T230000", 11)]);
+
+        var events = Expand(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.Equal(
+            [("Plus", "2026-12-01T19:00:00Z"), ("Plus", "2026-12-02T19:00:00Z"), ("Minus", "2026-12-02T23:00:00Z"), ("Minus", "2026-12-03T23:00:00Z"),
+             ("Plus moved", "2026-12-09T19:00:00Z"), ("Minus moved", "2026-12-11T23:00:00Z")],
+            events.Select(e => (e.Title, e.Start)));
+    }
+
     [Theory]
     [InlineData("FREQ=DAILY;COUNT=abc")]
     [InlineData("FREQ=DAILY;COUNT=99999999999")]

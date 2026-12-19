@@ -243,7 +243,8 @@ internal sealed class IcalCalendar
         // An exception keeps the id of the instance it replaces: its RECURRENCE-ID as a moment, not where it moved.
         var identity = !single || e.RecurrenceId is not { } replaced ? null
             : replaced.IsDate ? CalendarEvent.DateText(DateOnly.FromDateTime(replaced.Value))
-            : CalendarEvent.InstantText(zones.ToInstant(replaced, exact: true));
+            : IcalZones.Representable(replaced.Value) ? CalendarEvent.InstantText(zones.ToInstant(replaced, exact: true))
+            : null;
 
         // EXDATEs and replaced instances: those written on the event's own clock (the usual case) are matched by wall-clock
         // time, so no conversion can tell them apart from their instance. Every one is also matched by moment, resolved
@@ -252,13 +253,21 @@ internal sealed class IcalCalendar
         bool SameClock(IcalTime time) => e.Start.Kind == IcalTimeKind.Local && time.Kind == IcalTimeKind.Local && time.TzId == e.Start.TzId;
         var exceptions = e.ExDates.Where(t => !t.IsDate).Concat(overrides.Select(o => o.RecurrenceId!).Where(t => !t.IsDate)).ToList();
         var skipClock = exceptions.Where(SameClock).Select(t => t.Value).ToHashSet();
-        var skipMoments = exceptions.Select(t => zones.ToInstant(t, exact: true)).ToHashSet();
+        // A date in the first or last day of the calendar (year 1, 9999) has no moment at every offset: it keeps its
+        // wall-clock entry only.
+        var skipMoments = exceptions.Where(t => IcalZones.Representable(t.Value)).Select(t => zones.ToInstant(t, exact: true)).ToHashSet();
         var skipDays = e.ExDates.Where(t => t.IsDate).Select(t => DateOnly.FromDateTime(t.Value)).ToHashSet();
         // An RDATE that repeats DTSTART or a rule's instance is the same instance, shown once.
         var emitted = new HashSet<DateTimeOffset>();
 
         void Emit(DateTimeOffset at, DateTime local, Func<DateTime, DateTimeOffset> instant, bool sameClock)
         {
+            // Starting after the window, it can't reach into it (and its end, near year 9999, needn't be worked out).
+            if (at >= range.To)
+            {
+                return;
+            }
+
             var ends = EndOf(at, local, instant);
             var inside = at < range.To && (ends > at ? ends > range.From : at >= range.From);
             if (inside && !(sameClock && skipClock.Contains(local)) && !skipMoments.Contains(at) && !skipDays.Contains(DateOnly.FromDateTime(local)) &&
@@ -288,7 +297,7 @@ internal sealed class IcalCalendar
 
         if (!single)
         {
-            foreach (var extra in e.RDates.Where(r => !r.IsDate))
+            foreach (var extra in e.RDates.Where(r => !r.IsDate && IcalZones.Representable(r.Value)))
             {
                 Emit(zones.ToInstant(extra, exact: true), extra.Value, local => extra.Kind == IcalTimeKind.Utc
                     ? new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), TimeSpan.Zero)
