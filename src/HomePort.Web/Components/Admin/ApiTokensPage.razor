@@ -115,6 +115,7 @@
                     }
                 </MudTd>
                 <MudTd DataLabel="Status">
+                    <div>
                     @if (context.Revoked is { } revoked)
                     {
                         <StatusBadge Status="AdminStatus.Off" Label="Revoked" />
@@ -131,6 +132,7 @@
                                      Label="@(context.Expires - _now < EndsSoon ? "Ends soon" : "Active")" />
                         <div class="mud-text-secondary"><LocalTime Value="context.Expires" Prefix="ends " /></div>
                     }
+                    </div>
                 </MudTd>
                 <MudTd>
                     @if (context.Revoked is null)
