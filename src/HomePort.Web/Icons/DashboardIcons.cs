@@ -39,6 +39,9 @@ internal static class DashboardIcons
     /// <summary>Whether dashboard-icons has a logo called <paramref name="name"/> (exactly, as listed).</summary>
     public static bool Has(string name) => NameSet.Value.Contains(name);
 
+    /// <summary>Every logo name, as listed.</summary>
+    public static IReadOnlyList<string> All => Names.Value;
+
     /// <summary>The logo named like <paramref name="tabName"/>, if there is one ("Sonarr" gives <c>sonarr</c>).</summary>
     public static string? Suggest(string? tabName)
     {

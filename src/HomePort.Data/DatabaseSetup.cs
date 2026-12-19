@@ -69,8 +69,11 @@ public static partial class DatabaseSetup
         return backup;
     }
 
-    // SQLite's online backup rather than a file copy, so changes still in the write-ahead log are included.
-    private static void BackUp(string databasePath, string backupPath)
+    /// <summary>
+    /// Copies the database at <paramref name="databasePath"/> to <paramref name="backupPath"/> with SQLite's online
+    /// backup rather than a file copy, so changes still in the write-ahead log are included.
+    /// </summary>
+    public static void BackUp(string databasePath, string backupPath)
     {
         using var source = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = databasePath, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
         using var target = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = backupPath, Pooling = false }.ToString());
