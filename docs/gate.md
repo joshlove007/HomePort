@@ -74,7 +74,7 @@ app's `/api` is public. Each rule is a path prefix and what it needs:
 | --- | --- |
 | **Sign-in needed, even on the LAN** | Someone signed in and allowed: by the app's group and allow lists, or by the group the rule names (then the allow lists don't count, so `/admin` can be Admins only). LAN clients sign in too. |
 | **Public** | Everyone, signed in or not (an anonymous answer keeps the app's own caching, as open `paths` pages do). |
-| **LAN only** | Only LAN clients, without signing in; everyone else gets the `403` of `lan-only` mode. |
+| **LAN only** | Only LAN clients, without signing in; everyone else gets the `403` of `lan-only` mode, also for the gate's own paths under the prefix (a rule for `/.homeport` covers the HomePort button's script and the host-cookie handshake). |
 | **Same as the app** | Whatever the mode says, to carve a longer path out of a shorter rule (`/admin` signed in, `/admin/assets` as the app). |
 
 How a request finds its rule:

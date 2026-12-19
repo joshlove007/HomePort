@@ -31,7 +31,16 @@ public sealed class GateAccessFixture : IAsyncLifetime
             var settings = new SettingsStore(db, TimeProvider.System);
             await settings.SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true, LanNetworks = ["192.168.0.0/24"] });
             db.GatedApps.AddRange(
-                new GatedApp { Host = "solver.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.LanOnly, HostOnlyCookie = true },
+                new GatedApp { Host = "solver.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.LanOnly, HostOnlyCookie = true, InjectBar = true },
+                new GatedApp
+                {
+                    Host = "barlan.example.com",
+                    BackendUrl = Backend.Url,
+                    AllowLocalBackend = true,
+                    HostOnlyCookie = true,
+                    InjectBar = true,
+                    PathRules = [new GatePathRule { Prefix = "/.homeport", Access = GatePathAccess.LanOnly }],
+                },
                 new GatedApp
                 {
                     Host = "vault.example.com",
@@ -92,6 +101,28 @@ public sealed class GateAccessTests(GateAccessFixture fixture) : IClassFixture<G
         Assert.Equal(HttpStatusCode.Forbidden, spoofed.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, proxyNamesNobody.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, handshake.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_gates_own_paths_are_refused_off_the_lan_under_a_lan_only_app_or_rule()
+    {
+        using var appScript = await SendAsync("solver.example.com", BarScript.Path, clientIp: Outside);
+        using var ruleScript = await SendAsync("barlan.example.com", BarScript.Path, clientIp: Outside);
+        using var ruleScriptOtherCase = await SendAsync("barlan.example.com", "/.HOMEPORT/bar.js", clientIp: Outside);
+        using var ruleHandshake = await SendAsync("barlan.example.com", GateMiddleware.HandshakePath + "?code=x&rd=/", clientIp: Outside, html: true);
+        using var lanScript = await SendAsync("barlan.example.com", BarScript.Path, clientIp: LanClient);
+        using var lanAppScript = await SendAsync("solver.example.com", BarScript.Path, clientIp: LanClient);
+        using var lanHandshake = await SendAsync("barlan.example.com", GateMiddleware.HandshakePath + "?code=x&rd=/", clientIp: LanClient, html: true);
+
+        Assert.Equal(HttpStatusCode.Forbidden, appScript.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, ruleScript.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, ruleScriptOtherCase.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, ruleHandshake.StatusCode);
+        Assert.Contains("Only on the local network", await ruleHandshake.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, lanScript.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, lanAppScript.StatusCode);
+        // On the LAN the handshake runs as usual (here: a made-up code, so the expired-link page).
+        Assert.Equal(HttpStatusCode.BadRequest, lanHandshake.StatusCode);
     }
 
     [Fact]
@@ -500,6 +531,57 @@ public sealed class GateImportTests
         // Worst case a character is sent as a 6-byte escape; leave room for the rest of the event message.
         Assert.True(GateImport.MaxPasteLength * 6 <= HomePort.Web.Components.UiSetup.MaxReceiveMessageBytes * 3 / 4);
         Assert.True(GateImport.MaxLength > HomePort.Web.Components.UiSetup.MaxReceiveMessageBytes);
+    }
+
+    [Fact]
+    public void Picking_another_file_stops_the_previous_preview_from_being_applied_until_it_has_been_read_and_previewed()
+    {
+        var plan = new GateImportPlan([new GateImportChange("a.example.com", "Add", string.Empty)], null, []);
+        var draft = new HomePort.Web.Components.Admin.GateImportDraft();
+        draft.StartUpload();
+        draft.FinishUpload("a.json", 10, "file A");
+        draft.Done();
+        draft.FinishPreview(draft.StartPreview(), plan);
+        draft.Done();
+        Assert.True(draft.CanApply);
+
+        draft.StartUpload();
+
+        Assert.True(draft.Busy);
+        Assert.False(draft.CanApply);
+        Assert.False(draft.CanPreview);
+        Assert.Null(draft.Plan);
+        Assert.Null(draft.StartApply());
+
+        draft.FinishUpload("b.json", 10, "file B");
+        draft.Done();
+        Assert.Equal("file B", draft.Source);
+        Assert.False(draft.CanApply);
+        Assert.True(draft.CanPreview);
+
+        draft.FinishPreview(draft.StartPreview(), plan);
+        draft.Done();
+        Assert.Equal("file B", draft.StartApply());
+    }
+
+    [Fact]
+    public void A_failed_upload_leaves_nothing_to_apply_and_editing_after_a_preview_needs_a_new_one()
+    {
+        var plan = new GateImportPlan([new GateImportChange("a.example.com", "Add", string.Empty)], null, []);
+        var draft = new HomePort.Web.Components.Admin.GateImportDraft();
+        draft.SetText("pasted");
+        draft.FinishPreview(draft.StartPreview(), plan);
+        draft.Done();
+        draft.SetText("pasted, edited");
+        Assert.False(draft.CanApply);
+
+        draft.FinishPreview(draft.StartPreview(), plan);
+        draft.Done();
+        draft.StartUpload();
+        draft.Done();
+
+        Assert.Null(draft.FileName);
+        Assert.False(draft.CanApply);
     }
 
     [Fact]
