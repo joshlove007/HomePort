@@ -38,15 +38,16 @@ else
         @foreach (var preset in OidcPresets.All)
         {
             var provider = _config!.GetProvider(preset.Id);
-            var name = preset.NameFor(provider);
-            var (status, why) = Status(provider);
+            var name = AdminName(preset, provider);
+            var state = State(preset.Id, provider);
+            @* The name is the card's link and covers the whole card; "Link my account" sits above it. *@
             <li class="hp-access-provider">
-                <span class="hp-access-tile hp-access-tile-logo" aria-hidden="true"><ProviderLogo ProviderId="@preset.Id" Size="24" /></span>
+                <span class="hp-access-tile hp-access-tile-large hp-access-tile-logo" aria-hidden="true"><ProviderLogo ProviderId="@preset.Id" Size="32" /></span>
                 <div class="hp-access-provider-body">
-                    <div class="hp-access-provider-name">@name</div>
+                    <a class="hp-access-provider-name hp-access-provider-link" href="@($"/admin/oidc/{preset.Id}")">@name</a>
                     <div class="hp-access-person-email">@Kind(preset.Id)</div>
                     <div class="hp-access-methods mt-2">
-                        <StatusBadge Status="status" Title="@why" />
+                        <StatusBadge Status="state.Status" Label="@state.Word" Detail="@state.Detail" />
                         @if (_expiry.FirstOrDefault(w => w.ProviderId == preset.Id && w.DaysLeft <= OidcExpiry.WarnDays) is { } due)
                         {
                             <span class="hp-access-pill @(due.DaysLeft < 0 ? "hp-access-pill-error" : "hp-access-pill-warn")">
@@ -55,13 +56,13 @@ else
                         }
                     </div>
                 </div>
-                <div class="hp-access-provider-actions">
-                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Href="@($"/admin/oidc/{preset.Id}")" aria-label="@($"Edit {name}")">Edit</MudButton>
-                    @if (_config.IsUsable(preset.Id) && !_myLinks.Any(l => l.Provider == preset.Id))
-                    {
+                <MudIcon Icon="@Icons.Material.Filled.ChevronRight" Class="hp-access-provider-go" aria-hidden="true" />
+                @if (_config.IsUsable(preset.Id) && !_myLinks.Any(l => l.Provider == preset.Id))
+                {
+                    <div class="hp-access-provider-actions">
                         <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="@(() => Link(preset.Id))" aria-label="@($"Link my account to {name}")">Link my account</MudButton>
-                    }
-                </div>
+                    </div>
+                }
             </li>
         }
     </ul>
@@ -75,7 +76,7 @@ else
             <MudSelect T="string" @bind-Value="_settings.AutoRedirectProvider" Label="Provider to send it to" Disabled="@(!_settings.AutoRedirect)" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2">
                 @foreach (var preset in OidcPresets.All)
                 {
-                    <MudSelectItem Value="@preset.Id">@preset.NameFor(_config!.GetProvider(preset.Id))</MudSelectItem>
+                    <MudSelectItem Value="@preset.Id">@AdminName(preset, _config!.GetProvider(preset.Id))</MudSelectItem>
                 }
             </MudSelect>
 
@@ -127,7 +128,7 @@ else
         <ul class="hp-access-links">
             @foreach (var link in _myLinks)
             {
-                var name = OidcPresets.Find(link.Provider)?.NameFor(_config!.GetProvider(link.Provider)) ?? "Single sign-on";
+                var name = OidcPresets.Find(link.Provider) is { } linked ? AdminName(linked, _config!.GetProvider(link.Provider)) : "Single sign-on";
                 <li>
                     <span class="hp-access-tile hp-access-tile-logo" aria-hidden="true"><ProviderLogo ProviderId="@link.Provider" /></span>
                     <span class="hp-access-links-name">@name</span>
@@ -166,12 +167,26 @@ else
 
     private string DefaultGroupName => _groups.FirstOrDefault(g => g.IsDefault)?.Name ?? GroupName(GroupLevels.User);
 
-    // The admin status words: on the sign-in page (OK), on but missing what sign-in needs, or not in use.
-    private (AdminStatus Status, string Why) Status(OidcProviderSettings provider) =>
-        !provider.Enabled ? (AdminStatus.Off, "Not on the sign-in page")
-        : string.IsNullOrWhiteSpace(provider.ClientId) ? (AdminStatus.NeedsSetup, "On, but it has no client id yet")
-        : !_settings!.Enabled ? (AdminStatus.Off, "Paused: single sign-on is off")
-        : (AdminStatus.Ok, "On the sign-in page");
+    /// <summary>A provider's state on its card, in the single sign-on page's own words with the shared status colours.</summary>
+    internal sealed record ProviderState(AdminStatus Status, string Word, string? Detail = null);
+
+    /// <summary>
+    /// Off (switched off, or every provider paused), Needs a client ID (on, but sign-in can't start), Error (its client
+    /// secret or certificate has expired, so sign-in fails) or Ready (on the sign-in page).
+    /// </summary>
+    internal static ProviderState StateOf(OidcProviderSettings provider, bool ssoEnabled, bool credentialExpired) =>
+        !provider.Enabled ? new(AdminStatus.Off, "Off")
+        : string.IsNullOrWhiteSpace(provider.ClientId) ? new(AdminStatus.NeedsSetup, "Needs a client ID")
+        : !ssoEnabled ? new(AdminStatus.Off, "Off", "single sign-on is paused")
+        : credentialExpired ? new(AdminStatus.Problem, "Error", "credential expired")
+        : new(AdminStatus.Ok, "Ready");
+
+    private ProviderState State(string providerId, OidcProviderSettings provider) =>
+        StateOf(provider, _settings!.Enabled, _expiry.Any(w => w.ProviderId == providerId && w.DaysLeft < 0));
+
+    /// <summary>The generic entry is "Other OpenID Connect" here until it's given a name: "Single sign-on" is this page's title.</summary>
+    internal static string AdminName(OidcPreset preset, OidcProviderSettings provider) =>
+        preset.Id == "generic" && string.IsNullOrWhiteSpace(provider.Name) ? "Other OpenID Connect" : preset.NameFor(provider);
 
     private static string Kind(string providerId) => providerId switch
     {

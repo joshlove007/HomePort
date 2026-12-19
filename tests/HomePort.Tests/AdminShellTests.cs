@@ -290,9 +290,27 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         Assert.Contains("dashboard-icons/svg/pocket-id.svg", oidc, StringComparison.Ordinal);
         // The generic OpenID Connect provider has no logo: the portal's generic icon, never a broken image.
         Assert.Contains($"src=\"{TabIcon.FallbackUrl}\"", oidc, StringComparison.Ordinal);
+        // Each card is one link, named after its provider; the generic one isn't titled like the page.
+        Assert.Matches("(?s)<a class=\"hp-access-provider-name hp-access-provider-link\" href=\"/admin/oidc/synology\">Synology</a>", oidc);
+        Assert.Contains(">Other OpenID Connect</a>", oidc, StringComparison.Ordinal);
+        Assert.Matches("synology\\.svg\"[^>]* width=\"32\"", oidc);
+        Assert.DoesNotContain(">Edit</", oidc, StringComparison.Ordinal);
         Assert.Equal(TabIcon.Fallback, TabIcons.Logo("no-such-app-logo"));
         Assert.Equal(TabIcon.Fallback, TabIcons.Known(TabIcons.Resolve("dashboard-icons::no-such-app-logo")));
         Assert.Equal(TabIcons.Resolve("dashboard-icons::sonarr"), TabIcons.Known(TabIcons.Resolve("sonarr")));
+    }
+
+    [Theory]
+    [InlineData(false, "client", true, false, "Off")]
+    [InlineData(true, " ", true, false, "Needs a client ID")]
+    [InlineData(true, "client", false, false, "Off")]
+    [InlineData(true, "client", true, true, "Error")]
+    [InlineData(true, "client", true, false, "Ready")]
+    public void Provider_cards_say_off_needs_a_client_id_ready_or_error(bool enabled, string clientId, bool ssoOn, bool expired, string word)
+    {
+        var provider = new HomePort.Web.Auth.Oidc.OidcProviderSettings { Enabled = enabled, ClientId = clientId };
+
+        Assert.Equal(word, HomePort.Web.Components.Admin.Oidc.OidcAdmin.StateOf(provider, ssoOn, expired).Word);
     }
 
     [Fact]
