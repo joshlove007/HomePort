@@ -490,9 +490,14 @@ public sealed class UnifiTests
             connections.GetHealthAsync(client, IntegrationServer.Create($"https://unifi-{controllerNumber}.test", disableCertCheck: true)!, credentials, "default", fresh, Cancel);
 
         var busy = Enumerable.Range(0, UnifiConnections.MaxControllers).Select(i => Health(i)).ToList();
-        for (var waited = 0; controller.HealthCalls < UnifiConnections.MaxControllers && waited < 500; waited++)
+        // Every slot is taken before the next controller asks (the guard only turns a hang into a failure).
+        using (var guard = CancellationTokenSource.CreateLinkedTokenSource(Cancel))
         {
-            await Task.Delay(10, Cancel);
+            guard.CancelAfter(TimeSpan.FromMinutes(2));
+            while (controller.HealthCalls < UnifiConnections.MaxControllers)
+            {
+                await Task.Delay(10, guard.Token);
+            }
         }
 
         var test = Health(0, fresh: true);

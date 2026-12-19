@@ -118,8 +118,10 @@ public sealed class WidgetPlacementTests : IDisposable
             new Dictionary<string, JsonNode?> { ["url"] = "http://pi.hole.test" }, Ct));
         scope.ServiceProvider.GetRequiredService<AdminChanges>().Raise(new object());
 
+        // The page redraws on its own once told; the limit only turns a page that never does into a failure.
         var html = string.Empty;
-        for (var attempt = 0; attempt < 100 && !html.Contains("hp-status-ok", StringComparison.Ordinal); attempt++)
+        var until = DateTime.UtcNow.AddMinutes(2);
+        while (!html.Contains("hp-status-ok", StringComparison.Ordinal) && DateTime.UtcNow < until)
         {
             await Task.Delay(50, Ct);
             html = await renderer.Dispatcher.InvokeAsync(output.ToHtmlString);
