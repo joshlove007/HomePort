@@ -651,8 +651,10 @@ logged. Only admins add, remove or re-address feeds or change their certificate 
   `COUNT` that would take more than 20,000 steps to walk from its start to the window. Bounded so a hostile feed
   can't tie up the server: 10,000 VEVENTs per feed, 10,000 periods per rule, and one budget of 500,000 steps (rule
   periods, candidate days, events, exception dates) and 5,000 events per feed, after which it stops and the card says
-  the feed is too big to show in full; a `VTIMEZONE` is read up to 100 parts with 100 `RDATE`s each and its changes are
-  worked out once per year. The expansion checks the fetch's cancellation as it goes, and the settings page's test
+  the feed is too big to show in full; a rule stops after 1,000 periods in a row that give no day, and a period costs
+  what building its candidate days does. A `VTIMEZONE` is read up to 100 parts with 100 `RDATE`s each; its fixed
+  changes are sorted once and its yearly rules worked out only for the window's years and one either side (a time
+  further away, such as an old `EXDATE`, only looks at the fixed changes). The expansion checks the fetch's cancellation as it goes, and the settings page's test
   stops after 30 seconds. Lines it can't read are skipped.
 - **Card.** `js/widgets/calendar.js` draws month (a keyboard grid: arrows, Home/End, Page Up/Down; the chosen day's
   events listed below it; titles in the cells once the card is 600px wide), week and agenda views from the card's

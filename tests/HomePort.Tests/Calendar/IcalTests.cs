@@ -339,6 +339,48 @@ public sealed class IcalTests
     }
 
     [Fact]
+    public void Exdates_spread_over_centuries_in_a_feeds_own_zone_cost_little()
+    {
+        string[] observances =
+        [
+            .. Enumerable.Range(0, 100).SelectMany(i => new[]
+            {
+                "BEGIN:STANDARD", $"DTSTART:{1000 + i}1101T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500",
+                "RDATE:" + string.Join(",", Enumerable.Range(0, 100).Select(d => new DateTime(1000 + i * 10 + d, 6, 1).ToString("yyyyMMdd'T'020000", CultureInfo.InvariantCulture))),
+                "END:STANDARD",
+            }),
+            "BEGIN:DAYLIGHT", "DTSTART:19700308T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0400", "END:DAYLIGHT",
+        ];
+        var events = Enumerable.Range(0, 120).SelectMany(i => Event($"c{i}", "DTSTART;TZID=Evil:20261201T090000", null, $"Spread {i}", "RRULE:FREQ=WEEKLY",
+            "EXDATE;TZID=Evil:" + string.Join(",", Enumerable.Range(0, 1000).Select(n => new DateTime(1001 + (i * 1000 + n) * 7 % 8000, 3, 1).ToString("yyyyMMdd'T'090000", CultureInfo.InvariantCulture)))));
+        var ics = Ics(["BEGIN:VTIMEZONE", "TZID:Evil", .. observances, "END:VTIMEZONE", .. events]);
+
+        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.InRange(result.Events.Count, 1, IcalCalendar.MaxOccurrences);
+        // The rules still decide the offset inside the window: 09:00 in December is standard time, UTC-5.
+        Assert.Contains(result.Events, e => e.Start == "2026-12-01T14:00:00Z");
+    }
+
+    [Fact]
+    public void Rules_whose_filters_never_meet_stop_early_and_pay_for_their_work()
+    {
+        string[] weekdays = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+        var byDay = string.Join(",", weekdays.Select(d => "1" + d).Concat(weekdays.Select(d => "2" + d)));
+        var rule = $"RRULE:FREQ=YEARLY;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYDAY={byDay};BYMONTHDAY={string.Join(",", Enumerable.Range(15, 17))}";
+        var ics = Many(5_000, i => Event($"n{i}", "DTSTART:20200101T090000Z", null, $"Never {i}", rule));
+
+        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.Empty(result.Events);
+        Assert.True(result.Partial);
+
+        // Alone, such a rule stops after its run of empty periods instead of walking all of them.
+        Assert.Empty(Expand(Ics([.. Event("one", "DTSTART:20200101T090000Z", null, "Never", rule)]), Window("2026-12-01", "2026-12-31")));
+    }
+    [Fact]
     public void Cancelling_stops_an_expansion_promptly()
     {
         var calendar = IcalCalendar.Read(Many(20_000, i => Event($"d{i}", "DTSTART:20260101T090000Z", null, "Daily", "RRULE:FREQ=DAILY")))!;

@@ -31,6 +31,9 @@ internal sealed record IcalRule(
     /// </summary>
     public const int MaxCountWalk = 20_000;
 
+    /// <summary>A rule whose periods keep giving no day (filters that never meet) stops after this many in a row.</summary>
+    public const int MaxEmptyPeriods = 1_000;
+
     private static readonly IcalRule Unsupported = new(IcalFrequency.Daily, 1, null, null, [], [], [], DayOfWeek.Monday, false);
 
     public static IcalRule Parse(string value)
@@ -90,9 +93,12 @@ internal sealed record IcalRule(
         }
 
         var first = Count is null ? FirstUsefulPeriod(start, from) : 0;
+        var cost = PeriodCost;
+        var empty = 0;
         for (var k = first; k < first + MaxPeriods; k++)
         {
-            if (!budget.Take())
+            // A period costs what building its candidate days does, whether or not any come out.
+            if (!budget.Take(cost))
             {
                 yield break;
             }
@@ -124,7 +130,8 @@ internal sealed record IcalRule(
                 }
             }
 
-            if (!any && PeriodStart(start, k) is null)
+            empty = any ? 0 : empty + 1;
+            if (empty >= MaxEmptyPeriods || (!any && PeriodStart(start, k) is null))
             {
                 yield break;
             }
@@ -155,6 +162,25 @@ internal sealed record IcalRule(
         IcalFrequency.Monthly => ByMonthDay.Count > 0 || ByDay.Count > 0 ? 31 : 1,
         _ => (ByMonth.Count > 0 ? ByMonth.Count : ByMonthDay.Count > 0 || ByDay.Count > 0 ? 12 : 1) * (ByMonthDay.Count > 0 || ByDay.Count > 0 ? 31 : 1),
     };
+
+    /// <summary>
+    /// What building one period's candidate days costs: per month looked at, each BYDAY (a few steps each) and
+    /// BYMONTHDAY entry; at least one.
+    /// </summary>
+    private int PeriodCost
+    {
+        get
+        {
+            var perMonth = 1 + ByDay.Count * 5 + ByMonthDay.Count;
+            return Frequency switch
+            {
+                IcalFrequency.Daily => 1,
+                IcalFrequency.Weekly => 1 + ByDay.Count,
+                IcalFrequency.Monthly => perMonth,
+                _ => perMonth * (ByMonth.Count > 0 ? ByMonth.Count : ByMonthDay.Count > 0 || ByDay.Count > 0 ? 12 : 1),
+            };
+        }
+    }
 
     private long FirstUsefulPeriod(DateTime start, DateTime from)
     {

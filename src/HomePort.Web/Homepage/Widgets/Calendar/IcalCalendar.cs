@@ -99,7 +99,7 @@ internal sealed class IcalCalendar
     public IcalExpansion Expand(int feed, CalendarWindow window, CancellationToken cancellationToken)
     {
         var budget = new IcalBudget(IcalBudget.PerFeed, cancellationToken);
-        var zones = new IcalZones(_root, window.Zone);
+        var zones = new IcalZones(_root, window.Zone, window.First.Year - 1, window.Last.Year + 1);
         var range = new Range(window, CalendarWindow.Midnight(window.First, window.Zone), CalendarWindow.Midnight(window.Last.AddDays(1), window.Zone));
         var overrides = Events.Where(e => e.RecurrenceId is not null)
             .GroupBy(e => e.Uid, StringComparer.Ordinal)

@@ -17,9 +17,17 @@ internal sealed class IcalZones
     private readonly Dictionary<string, Func<DateTime, DateTimeOffset>> _resolved = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IcalComponent> _definitions;
     private readonly Func<DateTime, DateTimeOffset> _floating;
+    private readonly int _firstYear;
+    private readonly int _lastYear;
 
-    public IcalZones(IcalComponent calendar, TimeZoneInfo home)
+    /// <summary>
+    /// The zones of <paramref name="calendar"/>. A feed's own VTIMEZONE rules are worked out exactly for the years
+    /// <paramref name="firstYear"/> to <paramref name="lastYear"/> (the window and a margin); for a time outside them
+    /// (an EXDATE centuries away can't match anything in the window) only its fixed changes count, which is cheap.
+    /// </summary>
+    public IcalZones(IcalComponent calendar, TimeZoneInfo home, int firstYear, int lastYear)
     {
+        (_firstYear, _lastYear) = (firstYear, lastYear);
         _definitions = calendar.Children
             .Where(c => c.Name == "VTIMEZONE" && c.First("TZID") is not null)
             .GroupBy(c => c.First("TZID")!.Value.Trim(), StringComparer.Ordinal)
@@ -47,7 +55,7 @@ internal sealed class IcalZones
         if (!_resolved.TryGetValue(tzid, out var convert))
         {
             convert = Find(tzid) is { } zone ? Converter(zone)
-                : _definitions.TryGetValue(tzid, out var definition) ? Defined(definition)
+                : _definitions.TryGetValue(tzid, out var definition) ? Defined(definition, _firstYear, _lastYear)
                 : _floating;
             _resolved[tzid] = convert;
         }
@@ -102,7 +110,7 @@ internal sealed class IcalZones
     };
 
     /// <summary>A VTIMEZONE's offset at a wall-clock time: the latest of its observances to have started by then.</summary>
-    private static Func<DateTime, DateTimeOffset> Defined(IcalComponent definition)
+    private static Func<DateTime, DateTimeOffset> Defined(IcalComponent definition, int firstYear, int lastYear)
     {
         var observances = definition.Children
             .Where(c => c.Name is "STANDARD" or "DAYLIGHT")
@@ -115,40 +123,51 @@ internal sealed class IcalZones
             return local => new DateTimeOffset(local, TimeSpan.Zero);
         }
 
-        // The changes that matter in a year are worked out once per year and then looked up, so a zone costs the same
-        // for every time converted in it, however many observances and dates it lists.
+        // The fixed changes (each part's start and its RDATEs) are sorted once; the yearly rules' changes are worked out
+        // only for the years in range, once each. Every conversion is then one or two binary searches.
         var earliest = observances.MinBy(o => o.Start)!;
+        (DateTime Onset, TimeSpan Offset)[] fixedChanges =
+            [.. observances.SelectMany(o => o.Dates.Prepend(o.Start).Select(onset => (Onset: onset, Offset: o.OffsetTo))).OrderBy(t => t.Onset)];
         var years = new Dictionary<int, (DateTime Onset, TimeSpan Offset)[]>();
         return local =>
         {
-            if (!years.TryGetValue(local.Year, out var changes))
+            var latest = Latest(fixedChanges, local);
+            if (local.Year >= firstYear && local.Year <= lastYear)
             {
-                changes = [.. observances.SelectMany(o => o.Onsets(local.Year).Select(onset => (Onset: onset, Offset: o.OffsetTo))).OrderBy(t => t.Onset)];
-                if (years.Count >= 64)
+                if (!years.TryGetValue(local.Year, out var ruled))
                 {
-                    years.Clear();
+                    years[local.Year] = ruled = [.. observances.SelectMany(o => o.RuleOnsets(local.Year).Select(onset => (Onset: onset, Offset: o.OffsetTo))).OrderBy(t => t.Onset)];
                 }
 
-                years[local.Year] = changes;
-            }
-
-            var (low, high, found) = (0, changes.Length - 1, -1);
-            while (low <= high)
-            {
-                var middle = (low + high) / 2;
-                if (changes[middle].Onset <= local)
+                if (Latest(ruled, local) is { } byRule && (latest is null || byRule.Onset >= latest.Value.Onset))
                 {
-                    found = middle;
-                    low = middle + 1;
-                }
-                else
-                {
-                    high = middle - 1;
+                    latest = byRule;
                 }
             }
 
-            return new DateTimeOffset(local, found >= 0 ? changes[found].Offset : earliest.OffsetFrom);
+            return new DateTimeOffset(local, latest?.Offset ?? earliest.OffsetFrom);
         };
+    }
+
+    /// <summary>The last change at or before <paramref name="local"/> in a sorted list, or null.</summary>
+    private static (DateTime Onset, TimeSpan Offset)? Latest((DateTime Onset, TimeSpan Offset)[] changes, DateTime local)
+    {
+        var (low, high, found) = (0, changes.Length - 1, -1);
+        while (low <= high)
+        {
+            var middle = (low + high) / 2;
+            if (changes[middle].Onset <= local)
+            {
+                found = middle;
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle - 1;
+            }
+        }
+
+        return found >= 0 ? changes[found] : null;
     }
     private static ZoneObservance? Observance(IcalComponent component)
     {
@@ -182,24 +201,12 @@ internal sealed class IcalZones
     private sealed record ZoneObservance(DateTime Start, TimeSpan OffsetFrom, TimeSpan OffsetTo, IcalRule? Rule, IReadOnlyList<DateTime> Dates)
     {
         /// <summary>
-        /// Every start of this observance that can be the latest one at some moment of <paramref name="year"/>: its own
-        /// start, its dates up to that year, and its rule's changes in that year and the one before (or the rule's last
-        /// change, once UNTIL has passed).
+        /// The rule's changes that can be the latest one at some moment of <paramref name="year"/>: in that year and the
+        /// one before, or the rule's last change once UNTIL has passed.
         /// </summary>
-        public IEnumerable<DateTime> Onsets(int year)
+        public IEnumerable<DateTime> RuleOnsets(int year)
         {
-            if (Start.Year > year)
-            {
-                yield break;
-            }
-
-            yield return Start;
-            foreach (var date in Dates.Where(d => d.Year <= year))
-            {
-                yield return date;
-            }
-
-            if (Rule is null)
+            if (Rule is null || Start.Year > year)
             {
                 yield break;
             }
@@ -212,5 +219,5 @@ internal sealed class IcalZones
                     yield return onset;
                 }
             }
-        }
-    }}
+        }    }
+}
