@@ -28,7 +28,7 @@ dotnet HomePort.Web.dll import --db /path/to/organizr.db --config /path/to/confi
 | --- | --- |
 | `--apply` | Write the import. Without it nothing is written. |
 | `--include-sessions` | Carry over Organizr's unexpired sessions (see [Sessions](#sessions)). |
-| `--skip-secrets` | Don't import passwords, tokens and API keys; enter them again in HomePort. |
+| `--skip-secrets` | Don't import passwords, tokens and API keys; enter them again in HomePort. A URL a stored credential is sent to keeps its saved value ([Secrets](#secrets)). |
 | `--webroot <dir>` | Organizr's web root, for copying images. By default it's worked out from `config.php`'s location (`<web root>/data/config/` or `api/config/`). |
 
 The command uses the same data folder (`HomePort__DataPath`) and Data Protection keys as the web app, so stop
@@ -952,6 +952,12 @@ doesn't decrypt was most likely never encrypted (for example a wizard-stored val
 report flags it. The other secrets are stored in clear in `config.php` and taken as they are. A mapped credential that is empty or left
 out of `config.php` removes the stored secret, and so does a TOTP secret or Plex token a user no longer has (unless
 secrets are skipped).
+
+With `--skip-secrets` the credentials HomePort already stores stay, so they must not follow an address the import
+changes: wherever a stored credential would then go to another URL or with a weaker certificate check (the rule
+`PUT /api/v2/config` applies, for every widget and single sign-on app), the import keeps HomePort's saved URL and
+certificate options for it and the report lists each section kept that way. Change them on the admin page and enter
+the credential again to use Organizr's.
 
 | Secret | From |
 | --- | --- |

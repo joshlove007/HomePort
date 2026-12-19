@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Import;
 using HomePort.Web.Auth;
+using HomePort.Web.Import;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -264,6 +265,33 @@ public sealed class OrganizrImportTests
         Assert.Contains(report.Warnings, w => w.Message.StartsWith("myPlugin holds secrets, so it was dropped", StringComparison.Ordinal));
         Assert.Null((await SectionAsync(factory, OrganizrImport.UnmappedSection))["myPlugin"]);
         await factory.UpdateAsync(async db => Assert.Empty(await db.Secrets.ToListAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Skipping_secrets_keeps_the_address_a_stored_credential_goes_to()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await RunAsync(factory, organizr, apply: true);
+        organizr.EditConfig("'sonarrURL' => 'http://sonarr.example.test'", "'sonarrURL' => 'http://other.example.test', 'sonarrDisableCertCheck' => true");
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
+
+        // The kept token would otherwise go to Organizr's new address, without a certificate check.
+        var sonarr = await SectionAsync(factory, "homepage.sonarr");
+        Assert.Equal(("http://sonarr.example.test", false), (sonarr["url"]!.GetValue<string>(), sonarr["disableCertCheck"]!.GetValue<bool>()));
+        Assert.Equal("fake-sonarr-token", await SecretAsync(factory, "homepage.sonarr.token"));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("homepage.sonarr: kept HomePort's saved url, disableCertCheck instead of Organizr's", StringComparison.Ordinal));
+
+        // With no stored credential nothing is bound to the address, so Organizr's is imported.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().RemoveAsync("homepage.sonarr.token", Cancel);
+        }
+
+        report = await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = true });
+        Assert.Equal("http://other.example.test", (await SectionAsync(factory, "homepage.sonarr"))["url"]!.GetValue<string>());
+        Assert.DoesNotContain(report.Warnings, w => w.Message.StartsWith("homepage.sonarr: kept", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1188,7 +1216,7 @@ public sealed class OrganizrImportTests
     private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider);
+        var importer = ImportRunner.Create(scope.ServiceProvider);
         return apply
             ? await importer.ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, options, Cancel)
             : await importer.DryRunAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, options, Cancel);

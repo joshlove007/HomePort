@@ -79,10 +79,14 @@ public sealed partial class OrganizrImport
         WarnAboutWeakSettings(run, sections);
 
         var count = run.Report.Count("Settings sections");
+        // Skipped secrets stay as stored, so a changed URL must not take them along (KeepCredentialAddresses).
+        IReadOnlySet<string>? storedSecrets = run.Options.SkipSecrets
+            ? await db.Secrets.Select(s => s.Name).ToHashSetAsync(StringComparer.Ordinal, cancellationToken)
+            : null;
         foreach (var (name, values) in sections)
         {
             count.Read++;
-            if (await MergeSectionAsync(name, values, run.Now, cancellationToken))
+            if (await MergeSectionAsync(run, name, values, storedSecrets, cancellationToken))
             {
                 count.Created++;
             }
@@ -171,25 +175,38 @@ public sealed partial class OrganizrImport
         }
     }
 
-    /// <summary>Sets the imported properties on a settings section, keeping any others already there.</summary>
+    /// <summary>
+    /// Sets the imported properties on a settings section, keeping any others already there. With
+    /// <paramref name="storedSecrets"/> (secrets skipped), a URL or certificate option a stored credential is bound to
+    /// keeps its saved value, as <see cref="KeepCredentialAddresses"/> decides, and the report says so.
+    /// </summary>
     /// <returns>True when the section didn't exist yet.</returns>
-    private async Task<bool> MergeSectionAsync(string name, JsonObject values, DateTime now, CancellationToken cancellationToken)
+    private async Task<bool> MergeSectionAsync(Run run, string name, JsonObject values, IReadOnlySet<string>? storedSecrets, CancellationToken cancellationToken)
     {
         var row = await db.Settings.FindAsync([name], cancellationToken);
-        var merged = row is null ? [] : ParseObject(row.Json);
+        var saved = row is null ? [] : ParseObject(row.Json);
+        var merged = (JsonObject)saved.DeepClone();
         foreach (var (property, value) in values)
         {
             merged[property] = value?.DeepClone();
         }
 
+        if (storedSecrets is not null)
+        {
+            foreach (var note in keepCredentialAddresses!(name, saved, merged, storedSecrets))
+            {
+                run.Report.Warn(note);
+            }
+        }
+
         if (row is null)
         {
-            db.Settings.Add(new SettingsSection { Name = name, Json = merged.ToJsonString(), Updated = now });
+            db.Settings.Add(new SettingsSection { Name = name, Json = merged.ToJsonString(), Updated = run.Now });
         }
         else
         {
             row.Json = merged.ToJsonString();
-            row.Updated = now;
+            row.Updated = run.Now;
         }
 
         await db.SaveChangesAsync(cancellationToken);

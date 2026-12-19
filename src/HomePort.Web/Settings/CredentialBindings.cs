@@ -88,6 +88,71 @@ internal static class CredentialBindings
                 (IsOn(after("disableCertCheck")), IsOn(after("useCustomCertificate")))));
     }
 
+    /// <summary>
+    /// The importer's side of the rule when it skips secrets (<see cref="KeepCredentialAddresses"/>): for each binding of
+    /// <paramref name="section"/> with a stored credential, the properties <see cref="NeedsSecretsAgain"/> reads (URL,
+    /// override, certificate options) go back to their saved values until the change no longer needs it. Returns a note
+    /// for the report about each binding whose settings were kept.
+    /// </summary>
+    public static IReadOnlyList<string> KeepForImport(string section, JsonObject saved, JsonObject merged, IReadOnlySet<string> storedSecrets)
+    {
+        var notes = new List<string>();
+        foreach (var binding in All.Where(b => b.Section == section))
+        {
+            if (!binding.Secrets.Any(storedSecrets.Contains) && !binding.Files.Any(file => Text(saved[file]).Trim().Length > 0))
+            {
+                continue;
+            }
+
+            var read = new HashSet<string>(StringComparer.Ordinal);
+            var kept = new List<string>();
+            JsonNode? After(string property)
+            {
+                read.Add(property);
+                return ImportValue(section, merged, property);
+            }
+
+            // Every round puts back what the check read, until it passes; the saved settings themselves always do.
+            while (NeedsSecretsAgain(binding, property => ImportValue(section, saved, property), After))
+            {
+                var differing = read.Where(property => !JsonNode.DeepEquals(saved[property], merged[property])).Order(StringComparer.Ordinal).ToList();
+                if (differing.Count == 0)
+                {
+                    break;
+                }
+
+                foreach (var property in differing)
+                {
+                    if (saved.TryGetPropertyValue(property, out var value))
+                    {
+                        merged[property] = value?.DeepClone();
+                    }
+                    else
+                    {
+                        merged.Remove(property);
+                    }
+
+                    kept.Add(property);
+                }
+            }
+
+            if (kept.Count > 0)
+            {
+                notes.Add($"{section}: kept HomePort's saved {string.Join(", ", kept)} instead of Organizr's, because secrets weren't " +
+                          "imported and the stored credential would otherwise go to another address or with a weaker certificate check. " +
+                          "To use Organizr's, change it on the admin page and enter the credential again.");
+            }
+        }
+
+        return notes;
+    }
+
+    /// <summary>A property of a settings section as the config reads it (<see cref="ConfigView.ConfigValue"/>), else as stored.</summary>
+    private static JsonNode? ImportValue(string section, JsonObject values, string property) =>
+        Array.Find(SettingsMap.Settings, rule => rule.Section == section && rule.Property == property) is { } rule
+            ? ConfigView.ConfigValue(rule, values)
+            : values[property];
+
     /// <summary>Where the credentials go: the URL as typed and the address its client calls.</summary>
     private static (string Raw, string? Address) Target(Binding binding, Func<string, JsonNode?> read)
     {

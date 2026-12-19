@@ -9,9 +9,10 @@ namespace HomePort.Import;
 /// Imports an Organizr install (docs/spec/compatibility.md §D): reads a snapshot of <c>organizr.db</c> and parses
 /// <c>config.php</c>, then upserts groups, users, categories, tabs, bookmarks, homepage widgets, settings and secrets by
 /// id, so it can be repeated right before the switch. Everything happens in one transaction: a dry run rolls it back,
-/// so its report shows exactly what an apply would do, conflicts included.
+/// so its report shows exactly what an apply would do, conflicts included. <paramref name="keepCredentialAddresses"/> is
+/// required to skip secrets: it keeps a stored credential from following a URL the import changes.
 /// </summary>
-public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, TimeProvider time)
+public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, TimeProvider time, KeepCredentialAddresses? keepCredentialAddresses = null)
 {
     /// <summary>Folder under the data path for the database snapshot and uploads; everything in it is temporary.</summary>
     public const string WorkFolderName = "import";
@@ -28,6 +29,11 @@ public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, T
     private async Task<ImportReport> RunAsync(string databasePath, string configPath, string dataPath, ImportOptions options, bool apply, CancellationToken cancellationToken)
     {
         var report = new ImportReport { Applied = apply };
+        if (options.SkipSecrets && keepCredentialAddresses is null)
+        {
+            throw new InvalidOperationException("Skipping secrets needs KeepCredentialAddresses, so stored credentials don't follow imported URLs.");
+        }
+
         // One import at a time (wizard or command): held until the images are in place.
         using var importLock = AcquireLock(dataPath);
         var config = OrganizrConfig.Load(configPath);
