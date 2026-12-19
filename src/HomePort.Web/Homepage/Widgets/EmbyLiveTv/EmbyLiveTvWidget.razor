@@ -1,0 +1,78 @@
+@attribute [HomepageWidget(TypeId, "Emby Live TV", Order = 46, RefreshSeconds = 60, EnabledKey = "homepageEmbyLiveTVTrackerEnabled",
+    Icon = "dashboard-icons::emby", SettingsPage = SettingsPagePath, Description = "What Emby's Live TV is recording, what's scheduled and what it recorded last.")]
+@inherits HomepageWidgetComponent
+
+@* Filled in by homepage.js from EmbyLiveTvCard's JSON. Times are in HomePort's time zone; the API key stays on the server. *@
+<style>
+    .hp-widget-embylivetvtracker [hidden] { display: none !important; }
+    .hp-livetv-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem 1rem; }
+    .hp-livetv-head .hp-widget-title { margin: 0; }
+    .hp-livetv-summary { margin: 0; font-size: .85rem; font-variant-numeric: tabular-nums; }
+    .hp-livetv h3 { margin: .75rem 0 .25rem; font-size: .75rem; font-weight: 600; color: var(--hp-muted); text-transform: uppercase; letter-spacing: .04em; }
+    .hp-livetv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .5rem; }
+    .hp-livetv-item { display: flex; align-items: center; gap: .75rem; padding: .5rem .75rem; border: 1px solid var(--hp-border); border-radius: 8px; background: var(--hp-bg); min-width: 0; }
+    .hp-livetv-compact .hp-livetv-item { padding: .25rem .75rem; }
+    .hp-livetv-text { min-width: 0; flex: 1; display: grid; }
+    .hp-livetv-name, .hp-livetv-detail, .hp-livetv-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .hp-livetv-name { font-weight: 600; }
+    .hp-livetv-detail, .hp-livetv-meta { color: var(--hp-muted); font-size: .85rem; }
+    .hp-livetv-chip { flex: none; padding: 0 .5rem; border: 1px solid var(--hp-border); border-radius: 999px; font-size: .75rem; color: var(--hp-muted); }
+    .hp-livetv-rec { border-color: var(--hp-info); color: var(--hp-info); background: var(--hp-info-bg); }
+</style>
+
+<div class="hp-livetv">
+    <header class="hp-livetv-head">
+        <h2 class="hp-widget-title" data-hp-text="title">Emby Live TV</h2>
+        <p class="hp-muted hp-livetv-summary" data-hp-text="summary" data-hp-show="summary" hidden></p>
+    </header>
+    <p class="hp-widget-error" role="status" data-hp-text="problem" data-hp-show="problem" hidden></p>
+    <p class="hp-muted" data-hp-show="off" hidden>Live TV isn't set up on Emby.</p>
+    <div data-hp-class="hp-livetv-compact:compact">
+        <section data-hp-show="recording" hidden>
+            <h3>Recording now</h3>
+            <ul class="hp-livetv-list" data-hp-list="recording">
+                <template>
+                    <li class="hp-livetv-item">
+                        <span class="hp-livetv-text">
+                            <span class="hp-livetv-name" data-hp-text="name" data-hp-attr="title:name"></span>
+                            <span class="hp-livetv-detail" data-hp-text="detail" data-hp-show="detail"></span>
+                            <span class="hp-livetv-meta" data-hp-text="meta" data-hp-show="meta"></span>
+                        </span>
+                        <span class="hp-livetv-chip hp-livetv-rec">Recording</span>
+                    </li>
+                </template>
+            </ul>
+        </section>
+        <section data-hp-show="ok" hidden>
+            <h3>Scheduled</h3>
+            <p class="hp-muted" data-hp-text="scheduledEmpty" data-hp-show="nothingScheduled" hidden></p>
+            <ul class="hp-livetv-list" data-hp-list="scheduled">
+                <template>
+                    <li class="hp-livetv-item">
+                        <span class="hp-livetv-text">
+                            <span class="hp-livetv-name" data-hp-text="name" data-hp-attr="title:name"></span>
+                            <span class="hp-livetv-detail" data-hp-text="detail" data-hp-show="detail"></span>
+                            <span class="hp-livetv-meta" data-hp-text="meta" data-hp-show="meta"></span>
+                        </span>
+                        <span class="hp-livetv-chip" data-hp-show="series">Series</span>
+                    </li>
+                </template>
+            </ul>
+        </section>
+        <section data-hp-show="showCompleted" hidden>
+            <h3>Recently recorded</h3>
+            <ul class="hp-livetv-list" data-hp-list="completed">
+                <template>
+                    <li class="hp-livetv-item">
+                        <span class="hp-livetv-text">
+                            <span class="hp-livetv-name" data-hp-text="name" data-hp-attr="title:name"></span>
+                            <span class="hp-livetv-detail" data-hp-text="detail" data-hp-show="detail"></span>
+                            <span class="hp-livetv-meta" data-hp-text="meta" data-hp-show="meta"></span>
+                        </span>
+                        <span class="hp-livetv-chip" data-hp-show="series">Series</span>
+                    </li>
+                </template>
+            </ul>
+        </section>
+    </div>
+</div>

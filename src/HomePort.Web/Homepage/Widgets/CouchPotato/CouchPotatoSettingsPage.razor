@@ -1,0 +1,10 @@
+@page "/admin/homepage/couchpotato"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("CouchPotato", Icon = Icons.Material.Filled.Weekend, Group = "Homepage", Order = 53)]
+@using HomePort.Web.Homepage.Widgets.Upcoming
+
+<PageTitle>CouchPotato · Homepage · Admin · HomePort</PageTitle>
+
+<KeyedAppSettingsForm App="CouchPotatoApp.Instance" />
