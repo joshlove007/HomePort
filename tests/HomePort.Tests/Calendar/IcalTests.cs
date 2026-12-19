@@ -761,6 +761,40 @@ public sealed class IcalTests
     }
 
     [Fact]
+    public void A_long_count_list_is_searched_not_scanned()
+    {
+        // A zone part with a huge COUNT lists ~10,000 changes; each yearly lookup must read a handful of them, not all.
+        var changes = new CountingList(Enumerable.Range(0, 10_000).Select(i => new DateTime(1000 + (i / 2), 3, 1 + (i % 2))).ToList());
+
+        Assert.Equal([new DateTime(2026, 3, 1), new DateTime(2026, 3, 2)], IcalZones.LatestTwo(changes, 2026));
+        Assert.Equal([new DateTime(5999, 3, 1), new DateTime(5999, 3, 2)], IcalZones.LatestTwo(changes, 9000));
+        Assert.Empty(IcalZones.LatestTwo(changes, 999));
+        Assert.Equal([new DateTime(1000, 3, 1), new DateTime(1000, 3, 2)], IcalZones.LatestTwo(changes, 1000));
+        Assert.InRange(changes.Reads, 1, 4 * (14 + 2));
+    }
+
+    /// <summary>A list that counts reads and refuses to be enumerated, so a linear scan fails the test.</summary>
+    private sealed class CountingList(List<DateTime> items) : IReadOnlyList<DateTime>
+    {
+        public int Reads { get; private set; }
+
+        public int Count => items.Count;
+
+        public DateTime this[int index]
+        {
+            get
+            {
+                Reads++;
+                return items[index];
+            }
+        }
+
+        public IEnumerator<DateTime> GetEnumerator() => throw new InvalidOperationException("Scanned the whole list.");
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    [Fact]
     public void A_zone_rules_count_counts_the_changes_that_happen()
     {
         // A part that starts on 29 February with COUNT=2 changes in 2024 and 2028 (the years between have no such day),

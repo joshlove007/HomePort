@@ -294,6 +294,33 @@ internal sealed class IcalZones
         return minutes > 59 || hours > 23 ? null : text[0] == '-' ? -offset : offset;
     }
 
+    /// <summary>
+    /// The last two of <paramref name="changes"/> (in ascending order) in or before <paramref name="lastYear"/>, found by
+    /// binary search so a long COUNT list costs a few reads per lookup, not one per change.
+    /// </summary>
+    internal static IEnumerable<DateTime> LatestTwo(IReadOnlyList<DateTime> changes, long lastYear)
+    {
+        int low = 0, high = changes.Count;
+        while (low < high)
+        {
+            var middle = low + (high - low) / 2;
+            if (changes[middle].Year <= lastYear)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        // low is now the number of changes in or before lastYear.
+        for (var i = Math.Max(0, low - 2); i < low; i++)
+        {
+            yield return changes[i];
+        }
+    }
+
     /// <summary>A zone: the moment a wall-clock time stands for (exactly, or roughly far from the window) and whether it exists.</summary>
     private sealed record Zone(Func<DateTime, bool, DateTimeOffset> Instant, Func<DateTime, bool> Exists);
 
@@ -318,7 +345,7 @@ internal sealed class IcalZones
             long lastYear = Rule.Until is { } until ? Math.Min(year, until.Value.Year) : year;
             if (Counted is not null)
             {
-                foreach (var change in Counted.Where(c => c.Year <= lastYear).TakeLast(2))
+                foreach (var change in LatestTwo(Counted, lastYear))
                 {
                     yield return change;
                 }
