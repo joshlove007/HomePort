@@ -309,10 +309,27 @@
       return;
     }
     if (pane.dataset.state === 'failed') {
-      // An app that was only slow shows after all; the other failures stay.
-      if (pane.dataset.reason === 'timeout') {
-        pane.dataset.state = 'loaded';
+      // Only a timeout can turn out to be a slow app; the other failures stay.
+      if (pane.dataset.reason !== 'timeout') {
+        return;
       }
+      if (!pane.dataset.tabId || !crossOrigin(frame)) {
+        pane.dataset.state = 'loaded';
+        return;
+      }
+      // A late page from another site may be the browser's own error page: the timeout card stays while the server
+      // is asked, and only an app that answers is shown.
+      const navigation = navigations.get(pane);
+      askServer(pane).then(up => {
+        if (navigations.get(pane) !== navigation || pane.dataset.state !== 'failed' || pane.dataset.reason !== 'timeout') {
+          return;
+        }
+        if (up) {
+          pane.dataset.state = 'loaded';
+        } else {
+          fail(pane, 'down');
+        }
+      });
       return;
     }
     // Later loads are the app's own navigation; a page from this site has already been looked into.

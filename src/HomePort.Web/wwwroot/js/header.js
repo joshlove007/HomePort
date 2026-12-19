@@ -234,6 +234,10 @@
   });
 
   document.addEventListener('keydown', event => {
+    // An input method is composing (in the launcher's filter, say): Enter, Escape and the arrows are its keys.
+    if (event.isComposing || event.keyCode === 229) {
+      return;
+    }
     if (event.key === 'Escape') {
       if (launcherOpen()) {
         setLauncherOpen(false, true);
