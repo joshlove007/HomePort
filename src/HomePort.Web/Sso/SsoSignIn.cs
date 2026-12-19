@@ -39,6 +39,7 @@ internal static partial class SsoSignIn
         if (jellyfin.Enabled)
         {
             SsoCookies.DeleteIfPresent(http, JellyfinSso.CredentialsCookie);
+            SsoCookies.DeleteIfPresent(http, JellyfinHandoff.Cookie);
         }
 
         if (seerr.Enabled)
@@ -58,13 +59,13 @@ internal static partial class SsoSignIn
     }
 
     /// <summary>
-    /// Middleware: deletes <c>jellyfin_credentials</c> and <c>connect.sid</c> from a browser that has no valid HomePort
+    /// Middleware: deletes <c>jellyfin_credentials</c>, Jellyfin's gate hand-off and <c>connect.sid</c> from a browser that has no valid HomePort
     /// session (it ended without a sign-out: expired, revoked, the account blocked) or whose feature is off, so a session
     /// handed to Jellyfin or Seerr never outlives the HomePort one. Settings are only read when such a cookie arrives.
     /// </summary>
     public static async Task ClearStaleCookiesAsync(HttpContext http, RequestDelegate next)
     {
-        var hasJellyfin = http.Request.Cookies.ContainsKey(JellyfinSso.CredentialsCookie);
+        var hasJellyfin = http.Request.Cookies.ContainsKey(JellyfinSso.CredentialsCookie) || http.Request.Cookies.ContainsKey(JellyfinHandoff.Cookie);
         var hasSeerr = http.Request.Cookies.ContainsKey(SeerrSso.SessionCookie);
         if (hasJellyfin || hasSeerr)
         {
@@ -73,6 +74,7 @@ internal static partial class SsoSignIn
             if (hasJellyfin && !(mayKeep && (await store.GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section, http.RequestAborted)).Enabled))
             {
                 SsoCookies.DeleteIfPresent(http, JellyfinSso.CredentialsCookie);
+                SsoCookies.DeleteIfPresent(http, JellyfinHandoff.Cookie);
             }
 
             if (hasSeerr && !(mayKeep && (await store.GetAsync<SeerrSsoSettings>(SeerrSsoSettings.Section, http.RequestAborted)).Enabled))
@@ -93,6 +95,7 @@ internal static partial class SsoSignIn
 
         // Also when the feature was turned off since: the browser still holds what an earlier sign-in set.
         ClearOnSignOut(http, JellyfinSso.CredentialsCookie, jellyfinEnabled);
+        SsoCookies.DeleteIfPresent(http, JellyfinHandoff.Cookie);
         ClearOnSignOut(http, SeerrSso.SessionCookie, seerrEnabled);
 
         // Organizr also set user-<JellyfinUserId>-<ServerId> for same-origin setups; clear any it left behind.

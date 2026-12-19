@@ -19,6 +19,7 @@ internal static class GateProxySetup
         services.AddSingleton<GateConfig>();
         services.AddSingleton<GateDenials>();
         services.AddSingleton<GateResponseIssues>();
+        services.AddSingleton<GateAppCookies>();
         services.AddSingleton<GateFrameHints>();
         services.AddSingleton<GateHealth>();
         services.AddHostedService(provider => provider.GetRequiredService<GateHealth>());

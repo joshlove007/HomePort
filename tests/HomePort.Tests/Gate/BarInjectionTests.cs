@@ -254,6 +254,8 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         Assert.Null(response.Headers.ETag);
         Assert.Empty(response.Headers.AcceptRanges);
         Assert.Contains("Sec-Fetch-Dest", response.Headers.Vary);
+        // A no-transform request gets the page unchanged, so caches keep that variant apart too.
+        Assert.Contains("Cache-Control", response.Headers.Vary);
     }
 
     [Theory]
@@ -348,6 +350,11 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
     [InlineData("text/html", "utf16le", "skipped-charset")]
     [InlineData("text/html", "utf32le", "skipped-charset")]
     [InlineData("text/html", "utf32be", "skipped-charset")]
+    // The Encoding Standard's other names for UTF-16.
+    [InlineData("text/html; charset=unicodeFEFF", "", "skipped-charset")]
+    [InlineData("text/html; charset=unicodefffe", "", "skipped-charset")]
+    [InlineData("text/html; charset=csUnicode", "", "skipped-charset")]
+    [InlineData("text/html; charset=ISO-10646-UCS-2", "", "skipped-charset")]
     [InlineData("text/html; charset=\"utf-8\"", "", "injected")]
     [InlineData("text/html; charset=utf-8", "utf8", "injected")]
     public async Task Only_pages_in_an_ascii_compatible_encoding_get_the_tag(string type, string bom, string status)
@@ -383,8 +390,10 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         Assert.Equal(HttpStatusCode.NotModified, framed.StatusCode);
         Assert.Equal("\"v1\"|", Header(framed, "X-Seen-Validators"));
         Assert.Contains("Sec-Fetch-Dest", framed.Headers.Vary);
+        Assert.Contains("Cache-Control", framed.Headers.Vary);
         Assert.Equal(HttpStatusCode.NotModified, plain.StatusCode);
         Assert.DoesNotContain("Sec-Fetch-Dest", plain.Headers.Vary);
+        Assert.DoesNotContain("Cache-Control", plain.Headers.Vary);
     }
 
     [Fact]
@@ -396,6 +405,7 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         Assert.Equal(response.Content.Headers.ContentLength, direct.Content.Headers.ContentLength);
         Assert.Equal(await direct.Content.ReadAsByteArrayAsync(Cancel), await response.Content.ReadAsByteArrayAsync(Cancel));
         Assert.Equal("skipped-no-transform", Header(response, BarInjection.StatusHeader));
+        Assert.Contains("Cache-Control", response.Headers.Vary);
         Assert.Equal("gzip, br", Header(response, "X-Seen-Accept-Encoding"));
         Assert.Equal("\"v1\"", response.Headers.ETag?.Tag);
     }
