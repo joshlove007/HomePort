@@ -36,6 +36,9 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 | Send the public host name | On by default (`Host: sonarr.example.com`); off sends the backend's own. |
 | Host-only cookie | See [below](#host-only-cookie). |
 | Pass the Organizr cookie | Off by default; see [Headers and cookies](#headers-and-cookies). |
+| Showing inside HomePort | Let the app decide (default), Allow HomePort to show it, or Only HomePort may show it; see [below](#showing-inside-homeport). |
+| Other sites allowed to embed it | Extra origins for the two framing choices, such as `https://dash.example.com`. |
+| Fix http:// redirects to https | Off by default (ticked for you when you pick a framing choice); see [below](#fix-http-redirects). |
 | Enabled, Maintenance | A disabled app is HomePort's again; maintenance shows a 503 page with your message. |
 
 ### Modes
@@ -84,13 +87,76 @@ On the way to the app HomePort:
   cookie passes, including the SSO cookies HomePort sets so the apps can sign people in
   (`connect.sid` for Seerr, `jellyfin_credentials` for Jellyfin, `mpt` for Plex) and the apps' own cookies.
 
-On the way back, gated responses get `Cache-Control: private, no-cache` (unless the app said `no-store`), so a browser
+On the way back, HomePort drops every `Set-Cookie` the app sends for one of HomePort's own credentials: the session
+cookie and its `C1`, `C2`, ... chunks, the gate's handshake and host cookies, the antiforgery cookie and
+`organizr_token_*` (even for apps with **Pass the Organizr cookie** on), matched ignoring case, and also when the
+name is hidden in a nameless cookie (`=homeport_session=...`). This is always on: with a shared cookie domain an app's
+server could otherwise replace or plant HomePort's session for the whole domain (a browser accepts a
+`Domain=.example.com` cookie from any sibling host). Every other cookie the app sets passes (`SonarrAuth`,
+`connect.sid`, ...). Each dropped cookie is counted per app per hour on Admin > Gate and logged as a warning at most
+once an hour per app, naming the kind of cookie, never its value. This only covers apps behind the gate: an app your
+reverse proxy serves directly can still set cookies for the whole domain, so keep the
+[host-only cookie](#host-only-cookie) in mind for apps you don't trust.
+
+Gated responses get `Cache-Control: private, no-cache` (unless the app said `no-store`), so a browser
 checks access again before reusing them. That includes open `paths` pages asked for by someone signed in (the app gets their
 `Remote-*` headers); only anonymous requests for open pages keep the app's own caching, with `Cookie` and
 `Sec-Fetch-Site` added to their `Vary` (the Organizr cookie doesn't count on cross-site requests) so no cache hands a
 guest's copy to someone signed in (or the other way round). HomePort's own security
 headers are not added to the app's responses. WebSockets and streaming pass through, and request bodies have no size
 limit on gated hosts (Kestrel's usual 30 MB doesn't apply), so large uploads reach the app as they arrive.
+
+## Showing inside HomePort
+
+Many apps refuse to be shown inside another site's frame (`X-Frame-Options` or a `Content-Security-Policy` with
+`frame-ancestors`): Grafana, Home Assistant, Uptime Kuma, Portainer and Vaultwarden among them. Browsers then show an
+empty or error frame in the HomePort tab. Each gated app can change that:
+
+| Choice | What the gate does |
+| --- | --- |
+| **Let the app decide** (default) | Nothing: the app's own framing headers apply. |
+| **Allow HomePort to show it** | When the app limits framing, HomePort's origin (from `HomePort__PublicUrl`) is added to what it allows. An app that allows every site is left alone. |
+| **Only HomePort may show it** | As above, and an app that says nothing gets `frame-ancestors 'self' <HomePort>` too, so other sites (Home Assistant dashboards included) can't embed it unless you list them under **Other sites allowed to embed it**. |
+
+How the headers change (every proxied answer of the host: pages, redirects, `304 Not Modified`, errors and `HEAD`,
+never a WebSocket upgrade; the new headers depend only on the app's answer and these settings, never on the request,
+so no cache can hand one variant to another):
+
+- Only `frame-ancestors` changes. The app's other directives, nonces and hashes stay as they are, in the same order.
+  `X-Frame-Options` is kept: browsers ignore it once `frame-ancestors` is present, and older ones stay safe.
+- The new list is `'self'` (when the app allowed its own origin: `X-Frame-Options: SAMEORIGIN` or no
+  `X-Frame-Options`, and `'self'` or `*` in every `frame-ancestors`), HomePort's origin, the extra origins, the
+  origins in `HomePort__FrameAncestors` (a frame inside HomePort is checked against HomePort's own ancestors too), and
+  the sites the app already listed in every policy (Vaultwarden's browser extension origins, for example).
+  `'none'`, `*` and scheme-only sources like `https:` are dropped. It goes into the first policy; any other
+  `frame-ancestors` is removed, as is `frame-ancestors` in `Content-Security-Policy-Report-Only` (so the app's
+  reports don't flag the framing you allowed).
+- A policy the gate can't read (a directive name that isn't letters, digits and `-`, or a control character) is left
+  exactly as it is, so the app stays unframable. It is counted on Admin > Gate and logged at most once an hour.
+
+Admin > Gate shows what the app's start page sends (from the last health check, for example "Sends X-Frame-Options:
+SAMEORIGIN") and the `frame-ancestors` the gate would send with the settings in the form.
+
+**The risk you accept.** Anyone who can run script on HomePort's own address could then show the app in a frame and
+trick clicks on it (clickjacking), including its sign-in and admin pages. HomePort's own policy (`script-src 'self'`)
+keeps that bar high, but only allow apps you'd trust HomePort with. Apps that send no framing header at all can already
+be framed by any site, a sibling subdomain included; **Only HomePort may show it** closes that for them.
+
+### Fix http:// redirects
+
+Some apps behind a proxy they don't trust (Sonarr and Radarr until the proxy's network is in `TrustedNetworks`)
+redirect to `http://`. Your reverse proxy hides that in a window of its own, but inside an https frame the browser
+blocks the redirect as mixed content and the tab stays blank. With **Fix http:// redirects to https** on, a
+`Location: http://<this app's host>/...` (or `:80`) on an https request becomes `https://<host>/...`. Redirects to
+any other host, relative ones and anything on plain http requests are left alone. Fixing the app's own proxy settings
+is still better.
+
+### Frame hint
+
+When a browser opens a gated app inside a frame (`Sec-Fetch-Dest: iframe`) and the answer doesn't let HomePort's
+origin frame it (the app decides and refuses, or its policy couldn't be read), the gate remembers that host for an
+hour (in memory; any gate change, or a later frame load that passes, clears it). The portal uses it to show its
+"can't be shown here" panel straight away, since a refused frame still looks loaded to the page around it.
 
 ## Host-only cookie
 
@@ -133,8 +199,10 @@ host. `/.homeport/` on a gated host belongs to the gate.
 - When the app can't be reached, people see a HomePort "App unavailable" page (503) instead of an error; with
   Maintenance on, the maintenance page. These pages (and the 403 page) may be framed by HomePort's own origin from
   `PublicUrl`, so they show inside iframe tabs, and by no other site.
-- Decisions are logged at Debug; denied requests are counted per app per hour on the admin page. Every admin change is
-  in the audit log.
+- The health check also notes the app's framing headers for the admin page ([Showing inside HomePort](#showing-inside-homeport)).
+- Decisions are logged at Debug; denied requests, dropped HomePort cookies and unreadable framing policies are counted
+  per app per hour on the admin page. Every admin change is in the audit log: `gate.app.update` names the changed
+  fields, with `Framing (AppDecides -> OnlyHomePort)`, `ExtraFrameAncestors` and `FixHttpRedirects` among them.
 
 ## Who can change it
 
