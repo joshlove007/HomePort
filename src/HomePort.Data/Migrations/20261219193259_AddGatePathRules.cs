@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace HomePort.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261219174508_AddGatePathRules : Migration
+public partial class _20261219193259_AddGatePathRules : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

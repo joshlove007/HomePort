@@ -12,8 +12,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261219174508_AddGatePathRules")]
-partial class _20261219174508_AddGatePathRules
+[Migration("20261219193259_AddGatePathRules")]
+partial class _20261219193259_AddGatePathRules
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -73,6 +73,52 @@ partial class _20261219174508_AddGatePathRules
                 b.HasIndex("UserId");
 
                 b.ToTable("AccountTokens");
+            });
+
+        modelBuilder.Entity("HomePort.Data.ApiToken", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("Created")
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Expires")
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("LastUsed")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(60)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("Revoked")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Scopes")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("TokenHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("UserId")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TokenHash")
+                    .IsUnique();
+
+                b.HasIndex("UserId");
+
+                b.ToTable("ApiTokens");
             });
 
         modelBuilder.Entity("HomePort.Data.AuditEntry", b =>
@@ -939,6 +985,17 @@ partial class _20261219174508_AddGatePathRules
                     .WithMany()
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Cascade);
+
+                b.Navigation("User");
+            });
+
+        modelBuilder.Entity("HomePort.Data.ApiToken", b =>
+            {
+                b.HasOne("HomePort.Data.User", "User")
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
 
                 b.Navigation("User");
             });

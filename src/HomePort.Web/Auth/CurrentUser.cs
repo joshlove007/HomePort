@@ -11,6 +11,12 @@ internal sealed record CurrentUser(int? Id, string? Username, int GroupId, strin
 
     public bool IsSignedIn => Id is not null;
 
+    /// <summary>
+    /// An API token without the <c>admin</c> scope (only <c>CompatCaller</c> sets it): level 0 on the routes its scopes
+    /// cover, but never an admin for what those routes decide by level, such as the config keys it may write.
+    /// </summary>
+    public bool IsScopedToken { get; init; }
+
     /// <summary>True when this caller passes a "level <paramref name="maxLevel"/>" check.</summary>
     public bool Meets(int maxLevel) => GroupLevels.Allows(GroupId, maxLevel);
 

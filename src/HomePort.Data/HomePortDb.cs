@@ -47,6 +47,8 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<HealthCheckResult> HealthCheckResults => Set<HealthCheckResult>();
 
+    public DbSet<ApiToken> ApiTokens => Set<ApiToken>();
+
     /// <summary>
     /// Call after changing users or sessions with <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> in a way that can end or
     /// narrow access (revoking sessions, for example), so caches of access decisions drop what they read. Tracked changes
@@ -165,6 +167,12 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         });
 
         modelBuilder.Entity<HealthCheckResult>().HasIndex(r => new { r.Uuid, r.Time });
+
+        modelBuilder.Entity<ApiToken>(token =>
+        {
+            token.HasIndex(t => t.TokenHash).IsUnique();
+            token.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
     }
 
     /// <summary>The groups every install starts with, at Organizr's levels.</summary>

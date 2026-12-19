@@ -27,13 +27,13 @@ internal static class ConfigCompatEndpoints
     }
 
     /// <summary>
-    /// The config as <paramref name="http"/>'s caller may read it: below Admin, the HealthChecks plugin's check ids are
-    /// masked too (an id alone lets anyone send pings).
+    /// The config as <paramref name="http"/>'s caller may read it: below Admin, and for an API token without the
+    /// <c>admin</c> scope, the HealthChecks plugin's check ids are masked too (an id alone lets anyone send pings).
     /// </summary>
     internal static async Task<SortedDictionary<string, JsonNode?>> ReadAsync(HttpContext http, HomePortDb db, CancellationToken cancellationToken)
     {
         var config = await ConfigView.ReadAsync(db, cancellationToken);
-        if (CompatCaller.From(http).GroupId != GroupLevels.Admin && config.TryGetValue(HealthCheckItem.ConfigKey, out var items))
+        if (CompatCaller.From(http) is not { GroupId: GroupLevels.Admin, IsScopedToken: false } && config.TryGetValue(HealthCheckItem.ConfigKey, out var items))
         {
             config[HealthCheckItem.ConfigKey] = HealthCheckItem.MaskIds(global::HomePort.Import.SettingsMap.Scalar(items) as string);
         }

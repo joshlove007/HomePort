@@ -16,7 +16,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219174508_AddGatePathRules";
+    public override string LastMigrationId => "20261219193259_AddGatePathRules";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -75,6 +75,52 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.HasIndex("UserId");
 
                 b.ToTable("AccountTokens");
+            });
+
+        modelBuilder.Entity("HomePort.Data.ApiToken", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("Created")
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Expires")
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("LastUsed")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(60)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("Revoked")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Scopes")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("TokenHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("UserId")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("TokenHash")
+                    .IsUnique();
+
+                b.HasIndex("UserId");
+
+                b.ToTable("ApiTokens");
             });
 
         modelBuilder.Entity("HomePort.Data.AuditEntry", b =>
@@ -941,6 +987,17 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .WithMany()
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Cascade);
+
+                b.Navigation("User");
+            });
+
+        modelBuilder.Entity("HomePort.Data.ApiToken", b =>
+            {
+                b.HasOne("HomePort.Data.User", "User")
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
 
                 b.Navigation("User");
             });
