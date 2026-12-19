@@ -74,7 +74,7 @@ else
                 <MudSelect T="string" @bind-Value="rtorrent.SortOrder" Label="Sort by" Class="mt-4">
                     @foreach (var (value, label) in RTorrentSettings.SortOrders)
                     {
-                        <MudSelectItem T="string" Value="value">@label</MudSelectItem>
+                        <MudSelectItem T="string" Value="@value">@label</MudSelectItem>
                     }
                 </MudSelect>
                 <MudSwitch T="bool" @bind-Value="rtorrent.ReverseSorting" Color="Color.Primary" Class="mt-2" Label="Reverse the order" />
