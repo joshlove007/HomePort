@@ -119,7 +119,9 @@
   display: none;
 }
 
-/* "Updated 2m ago": the exact time shows on hover and focus, a tap included (homepage.js puts it in data-hp-full). */
+/* "Updated 2m ago": the exact time shows on hover and focus, a tap included (homepage.js puts it in data-hp-full).
+   The pointer can move onto the tooltip (it's part of the element, and ::before bridges the gap) and Escape hides it
+   without moving focus or the pointer (homepage.js sets data-hp-tip-off until the next hover or focus). */
 .hp-widget-updated {
   position: relative;
   border-radius: 4px;
@@ -130,7 +132,16 @@
   outline-offset: 2px;
 }
 
-.hp-widget-updated[data-hp-full]:is(:hover, :focus)::after {
+.hp-widget-updated[data-hp-full]:is(:hover, :focus):not([data-hp-tip-off])::before {
+  content: "";
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 6px;
+}
+
+.hp-widget-updated[data-hp-full]:is(:hover, :focus):not([data-hp-tip-off])::after {
   content: attr(data-hp-full);
   position: absolute;
   top: calc(100% + 6px);
@@ -143,7 +154,6 @@
   font-size: .75rem;
   font-weight: 500;
   white-space: nowrap;
-  pointer-events: none;
 }
 
 /* Status dot: grey while loading, then ok / warn (couldn't refresh) / error (blocking: needs someone to act). */
@@ -197,8 +207,9 @@
   outline-offset: 2px;
 }
 
-/* While a card refreshes, its refresh icon (or the collapsed row's Retry) shows it; the card itself stays as it was. */
-.hp-widget[aria-busy="true"] > .hp-widget-head :is(.hp-widget-refresh, .hp-widget-collapsed-retry) {
+/* While a card or any region inside it refreshes, its refresh icon (or the collapsed row's Retry) shows it; the card
+   itself stays as it was. */
+.hp-widget:is([aria-busy="true"], :has([data-hp-src][aria-busy="true"])) > .hp-widget-head :is(.hp-widget-refresh, .hp-widget-collapsed-retry) {
   color: var(--hp-selected-text);
   cursor: progress;
 }
@@ -351,7 +362,7 @@
     animation: hp-pulse 1.2s ease-in-out infinite;
   }
 
-  .hp-widget[aria-busy="true"] > .hp-widget-head :is(.hp-widget-refresh, .hp-widget-collapsed-retry) svg {
+  .hp-widget:is([aria-busy="true"], :has([data-hp-src][aria-busy="true"])) > .hp-widget-head :is(.hp-widget-refresh, .hp-widget-collapsed-retry) svg {
     animation: hp-spin .8s linear infinite;
   }
 

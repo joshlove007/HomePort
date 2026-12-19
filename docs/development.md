@@ -749,11 +749,11 @@ How it fits together:
   Every card is `article.hp-widget` with a header row: the app logo on a 24px tile, the name (a custom title the
   widget shows in a `.hp-widget-title` element is copied in, and that element is hidden), a status dot (`loading`,
   `ok`, `warn`, `error`, with an `aria-label`), "Updated 2m ago" (refreshed every 30 s; it takes focus, and the exact
-  local time shows as a tooltip on hover and focus and is read out with it) and a refresh button. Card icon buttons
+  local time shows as a tooltip on hover and focus, stays while the pointer is on it, Escape hides it, and it is read out with the text) and a refresh button. Card icon buttons
   (`.hp-widget-icon-button`: refresh, show details, the strip's close) are 32px round hit areas with a 20px icon and
   a focus ring inside them. Until the first load the body is replaced by skeleton lines (a shimmer, off under
   `prefers-reduced-motion`); the skeleton never comes back: a card refreshing over data or over a problem keeps
-  showing it, and its refresh icon spins (`aria-busy`; under reduced motion it only changes colour). When a load
+  showing it, and its refresh icon spins while the card or any region inside it is loading (`aria-busy`; under reduced motion it only changes colour). When a load
   fails, an amber panel says what happened in plain words picked from the status code alone (never text from the
   response) with *Retry* and, for Co-Admins and up, *Fix in settings*: 5xx,
   timeouts and network errors are `warn` (amber, earlier data stays visible below, retried after 5 s and then twice as long each time up to 5 minutes, even on a card that loads once); 401, 403, 409 and

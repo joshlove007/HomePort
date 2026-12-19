@@ -303,6 +303,25 @@
     }
   };
 
+  // Escape hides the exact-time tooltip without moving focus or the pointer; the next hover or focus shows it again.
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      document.querySelectorAll('[data-hp-updated][data-hp-full]').forEach(element => {
+        if (element.matches(':hover, :focus')) {
+          element.setAttribute('data-hp-tip-off', '');
+        }
+      });
+    }
+  });
+  const showTipAgain = event => {
+    const element = event.target instanceof Element ? event.target.closest('[data-hp-updated]') : null;
+    if (element && !(event.relatedTarget instanceof Node && element.contains(event.relatedTarget))) {
+      element.removeAttribute('data-hp-tip-off');
+    }
+  };
+  document.addEventListener('mouseover', showTipAgain);
+  document.addEventListener('focusin', showTipAgain);
+
   // --- Collapsed cards ------------------------------------------------------------------------------------------
   // A card whose app hasn't answered three times in a row shrinks to one 56px row: Sonarr, "not answering since 14:02"
   // under it, Retry, and a toggle that shows the whole card again. It keeps retrying and opens up once anything works.
