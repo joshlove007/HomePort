@@ -442,6 +442,73 @@ The calendar window, shared by every app that feeds a calendar.
 | `pastDays` | int | `calendarStart` | `14` |
 | `futureDays` | int | `calendarEnd` | `14` |
 
+#### `homepage.couchpotato`, `homepage.sickrage`
+
+As for Sonarr: `url` may list several servers, comma separated, and the token secret holds one API key per URL, in the
+same order. The calendar window is `homepage.calendar`'s. `refreshMs` (the card's refresh, default `60000`) is HomePort's
+own.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `couchpotatoURL`, `sickrageURL` | empty |
+| `disableCertCheck` | bool | `couchpotatoDisableCertCheck`, `sickrageDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `couchpotatoUseCustomCertificate`, `sickrageUseCustomCertificate` | `false` |
+
+#### `homepage.trakt`
+
+The client secret and the account's tokens are secrets (below). `redirectUri` (the redirect URI the account was linked
+with, used again to renew the tokens) and `refreshMs` (default `600000`) are HomePort's own.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `clientId` | string | `traktClientId` | empty |
+| `pastDays` | int | `calendarStartTrakt` | `14` |
+| `futureDays` | int | `calendarEndTrakt` | `14` |
+| `accessTokenExpires` | string | `traktAccessTokenExpires` (kept as written; HomePort writes an ISO 8601 time and reads that or a Unix time) | empty |
+
+#### `homepage.embylivetvtracker`
+
+The Emby Live TV card uses `homepage.emby`'s server and API key (`embyURL`, `embyToken`). Organizr's
+`homepageEmbyLiveTVTrackerRefresh` (default `5`, unit unknown) and `homepageEmbyLiveTVTrackerDebug` stay in the unmapped
+bag; the card's `refreshMs` defaults to `60000`.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `daysShown` | int | `homepageEmbyLiveTVTrackerDaysShown` | `7` |
+| `compactView` | bool | `homepageEmbyLiveTVTrackerCompactView` | `false` |
+| `showDuration` | bool | `homepageEmbyLiveTVTrackerShowDuration` | `true` |
+| `showSeriesInfo` | bool | `homepageEmbyLiveTVTrackerShowSeriesInfo` | `true` |
+| `showUserInfo` | bool | `homepageEmbyLiveTVTrackerShowUserInfo` (kept; Emby's Live TV answers name no user to show) | `false` |
+| `maxItems` | int | `homepageEmbyLiveTVTrackerMaxItems` | `10` |
+| `showCompleted` | bool | `homepageEmbyLiveTVTrackerShowCompleted` | `true` |
+| `maxCompletedItems` | int | `homepageEmbyLiveTVTrackerMaxCompletedItems` | `5` |
+
+#### `homepage.jellystat`
+
+HomePort's server calls `internalUrl` when it's set, else `url`; the frame (display mode `iframe`) shows `url`. The API
+key is bound to both addresses. Organizr's `homepageJellyStatRefresh` (default `5`, unit unknown) stays in the unmapped
+bag; the card's `refreshMs` defaults to `300000`.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `jellyStatURL` | empty |
+| `internalUrl` | string | `jellyStatInternalURL` | empty |
+| `disableCertCheck` | bool | `jellyStatDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `jellyStatUseCustomCertificate` | `false` |
+| `displayMode` | string | `homepageJellyStatDisplayMode` (`native` or `iframe`) | `native` |
+| `days` | int | `homepageJellyStatDays` | `30` |
+| `showLibraries` | bool | `homepageJellyStatShowLibraries` | `true` |
+| `showUsers` | bool | `homepageJellyStatShowUsers` | `true` |
+| `showMostWatched` | bool | `homepageJellyStatShowMostWatched` | `true` |
+| `showRecentActivity` | bool | `homepageJellyStatShowRecentActivity` | `true` |
+| `maxItems` | int | `homepageJellyStatMaxItems` | `10` |
+| `showMostWatchedMovies` | bool | `homepageJellyStatShowMostWatchedMovies` | `true` |
+| `showMostWatchedShows` | bool | `homepageJellyStatShowMostWatchedShows` | `true` |
+| `showMostListenedMusic` | bool | `homepageJellyStatShowMostListenedMusic` | `true` |
+| `mostWatchedCount` | int | `homepageJellyStatMostWatchedCount` | `10` |
+| `iframeHeight` | int | `homepageJellyStatIframeHeight` | `800` |
+| `iframeScrolling` | bool | `homepageJellyStatIframeScrolling` | `true` |
+
 #### `homepage.sabnzbd`
 
 | Property | Type | From | Organizr default |
@@ -692,13 +759,18 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `sonarrqueue` | `homepageSonarrQueueEnabled` | `homepageSonarrQueueAuth` | `homepageOrderSonarrQueue` (26) |
 | `radarrqueue` | `homepageRadarrQueueEnabled` | `homepageRadarrQueueAuth` | `homepageOrderRadarrQueue` (27) |
 
-Organizr shows Sonarr's, Radarr's and Lidarr's calendars inside its calendar item, so those three have no order key of
-their own: a new row goes to position 14 (the calendar's default) and an existing one keeps its place. In HomePort
-each is a card of upcoming episodes, movies or albums. Lidarr's queue card (`lidarrqueue`) is HomePort's own, so the
+Organizr shows Sonarr's, Radarr's and Lidarr's calendars (and CouchPotato's, SickRage's and Trakt's) inside its calendar item,
+so they have no order key of their own: a new row goes to position 14 (the calendar's default) and an existing one keeps its place. In HomePort
+each is a card of upcoming episodes, movies or albums, and a source of the calendar. Lidarr's queue card (`lidarrqueue`) is HomePort's own, so the
 importer never creates it.
 | `healthchecks` | `homepageHealthChecksEnabled` | `homepageHealthChecksAuth` | `homepageOrderhealthchecks` (17) |
 | `netdata` | `homepageNetdataEnabled` | `homepageNetdataAuth` | `homepageOrderNetdata` (25) |
 | `uptimekuma` | `homepageUptimeKumaEnabled` | `homepageUptimeKumaAuth` | `homepageOrderUptimeKuma` (44) |
+| `couchpotato` | `homepageCouchpotatoEnabled` | `homepageCouchpotatoAuth` | none (as Sonarr's) |
+| `sickrage` | `homepageSickrageEnabled` | `homepageSickrageAuth` | none (as Sonarr's) |
+| `trakt` | `homepageTraktEnabled` | `homepageTraktAuth` | none (as Sonarr's) |
+| `embylivetvtracker` | `homepageEmbyLiveTVTrackerEnabled` | `homepageEmbyLiveTVTrackerAuth` | `homepageOrderEmbyLiveTVTracker` (46) |
+| `jellystat` | `homepageJellyStatEnabled` | `homepageJellyStatAuth` | `homepageOrderJellyStat` (48) |
 
 ## Secrets
 
@@ -733,6 +805,9 @@ secrets are skipped).
 | `homepage.healthchecks.apiKey` | `healthChecksToken` (comma-separated, one key per URL) |
 | `homepage.pihole.token` | `piholeToken` (the Pi-hole password or app password; with several Pi-holes, one per URL separated by commas, as Organizr keeps it) |
 | `homepage.adguard.password` | `adGuardPassword` |
+| `homepage.couchpotato.token`, `homepage.sickrage.token` | `couchpotatoToken`, `sickrageToken` (one key per URL, comma separated) |
+| `homepage.trakt.clientSecret`, `homepage.trakt.accessToken`, `homepage.trakt.refreshToken` | `traktClientSecret`, `traktAccessToken`, `traktRefreshToken` |
+| `homepage.jellystat.apiKey` | `jellyStatApikey` |
 | `compat.organizrHash` | `organizrHash` (signs and verifies Organizr-compatible session tokens) |
 | `compat.apiKey` | `organizrAPI` (the global API key scripts and the gate may send) |
 | `users.<id>.totpSecret`, `users.<id>.plexToken` | `users.auth_service`, `users.plex_token` |

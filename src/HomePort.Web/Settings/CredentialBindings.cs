@@ -21,8 +21,9 @@ internal static class CredentialBindings
     /// A section whose <c>url</c> its <see cref="Secrets"/> are sent to. <see cref="Files"/> are the section's own
     /// properties that point the same credentials at a file (<c>file:/run/secrets/...</c>), which win at runtime.
     /// <see cref="Address"/> is where its client actually sends for a configured URL, as comparable text (null when unusable).
+    /// <see cref="Url"/> is the property holding that URL; a section with two (JellyStat's internal URL) has a binding for each.
     /// </summary>
-    internal sealed record Binding(string Section, string[] Secrets, string[] Files, Func<string, string?> Address);
+    internal sealed record Binding(string Section, string[] Secrets, string[] Files, Func<string, string?> Address, string Url = "url");
 
     public static IReadOnlyList<Binding> All { get; } =
     [
@@ -44,6 +45,10 @@ internal static class CredentialBindings
         new("homepage.healthchecks", ["homepage.healthchecks.apiKey"], [], HealthChecksAddresses),
         new("homepage.pihole", ["homepage.pihole.token"], [], PiholeAddresses),
         new("homepage.adguard", ["homepage.adguard.password"], [], IntegrationAddress),
+        new("homepage.couchpotato", ["homepage.couchpotato.token"], [], ArrAddresses),
+        new("homepage.sickrage", ["homepage.sickrage.token"], [], ArrAddresses),
+        new("homepage.jellystat", ["homepage.jellystat.apiKey"], [], IntegrationAddress),
+        new("homepage.jellystat", ["homepage.jellystat.apiKey"], [], IntegrationAddress, "internalUrl"),
         new("sso.jellyfin", ["sso.jellyfin.apiKey"], ["apiKeyFile"], SsoAddress),
         new("sso.seerr", ["sso.seerr.apiKey", "sso.seerr.fallbackPassword"], ["apiKeyFile", "fallbackPasswordFile"], SsoAddress),
     ];
@@ -62,9 +67,9 @@ internal static class CredentialBindings
     /// </summary>
     public static bool NeedsSecretsAgain(Binding binding, Func<string, JsonNode?> before, Func<string, JsonNode?> after)
     {
-        var url = Text(after("url"));
+        var url = Text(after(binding.Url));
         return url.Trim().Length > 0 && (
-            !SameAddress(binding, Text(before("url")), url) ||
+            !SameAddress(binding, Text(before(binding.Url)), url) ||
             Homepage.CertificateCheck.Weakens(
                 (IsOn(before("disableCertCheck")), IsOn(before("useCustomCertificate"))),
                 (IsOn(after("disableCertCheck")), IsOn(after("useCustomCertificate")))));
