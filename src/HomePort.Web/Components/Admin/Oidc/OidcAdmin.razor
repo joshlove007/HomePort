@@ -100,7 +100,8 @@ else
                 Give people a HomePort group from the groups their identity provider says they're in. A provider can have mappings of its own instead.
             </MudText>
             <GroupMappingEditor Rows="_mappingRows" Groups="_groups" Mode="@_settings.GroupMappingMode" ReadOnly="@(!_isAdmin)"
-                                Fallback="@Fallback" EmptyText="No mappings yet: everyone gets the group above." />
+                                DefaultGroupId="_settings.DefaultGroupId" UpdateGroups="_settings.UpdateGroupsOnLogin"
+                                EmptyText="No mappings yet: everyone gets the group above." />
             <MudSelect T="string" @bind-Value="_settings.GroupMappingMode" Label="When several groups match" Class="mt-4" Disabled="@(!_isAdmin)" Variant="Variant.Outlined" Margin="Margin.Dense">
                 <MudSelectItem Value="@OidcSettings.ModeFirst">Use the first match</MudSelectItem>
                 <MudSelectItem Value="@OidcSettings.ModeHighest">Use the most privileged</MudSelectItem>
@@ -165,8 +166,6 @@ else
     private string GroupName(int id) => _groups.FirstOrDefault(g => g.Id == id)?.Name ?? "a group that no longer exists";
 
     private string DefaultGroupName => _groups.FirstOrDefault(g => g.IsDefault)?.Name ?? GroupName(GroupLevels.User);
-
-    private string Fallback => GroupMappingRows.Fallback(_settings?.DefaultGroupId is { } id ? GroupName(id) : $"the default group, {DefaultGroupName}");
 
     private (string Text, string Tone) Status(OidcProviderSettings provider) =>
         !provider.Enabled ? (string.IsNullOrWhiteSpace(provider.ClientId) ? "Not set up" : "Off", "neutral")

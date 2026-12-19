@@ -38,6 +38,9 @@ internal sealed record GateRoute(
     long Revision)
 {
     public string RouteId => string.Create(CultureInfo.InvariantCulture, $"{GateConfig.RoutePrefix}{Id}-r{Revision}");
+
+    /// <summary>Experimental HomePort button on the app's pages (<see cref="BarInjection"/>).</summary>
+    public bool InjectBar { get; init; }
 }
 
 /// <summary>
@@ -197,7 +200,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             portalOrigin,
             [.. app.ExtraFrameAncestors.Select(GateFramingRewrite.NormalizeOrigin).OfType<string>().Concat(homePortAncestors).Distinct(StringComparer.OrdinalIgnoreCase)],
             app.FixHttpRedirects,
-            revision);
+            revision) { InjectBar = app.InjectBar };
     }
 
     private static RouteConfig ToRouteConfig(GateRoute route) => new()

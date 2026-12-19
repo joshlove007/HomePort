@@ -44,6 +44,18 @@ public sealed class GroupLabelsTests
     public void Ranges_read_as_words(int groupId, int groupIdMax, string expected) =>
         Assert.Equal(expected, GroupLabels.DescribeRange(groupId, groupIdMax, Groups));
 
+    [Theory]
+    [InlineData(999, 999, "Guests only, plus Admins and Co-Admins")]
+    [InlineData(4, 2, "Super Users to Users, plus Admins and Co-Admins")]
+    [InlineData(0, 0, "Admins only, plus Co-Admins")]
+    [InlineData(4, 0, "Users and above")]
+    [InlineData(4, 6, "Admins and Co-Admins")]
+    public void Tabs_always_shown_to_admins_say_so(int groupId, int groupIdMax, string expected)
+    {
+        Assert.Equal(expected, GroupLabels.DescribeTab(groupId, groupIdMax, addToAdmin: true, Groups));
+        Assert.Equal(GroupLabels.DescribeRange(groupId, groupIdMax, Groups), GroupLabels.DescribeTab(groupId, groupIdMax, addToAdmin: false, Groups));
+    }
+
     [Fact]
     public void Choices_name_every_threshold_without_numbers()
     {

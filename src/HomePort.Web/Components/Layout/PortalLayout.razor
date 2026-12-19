@@ -12,6 +12,8 @@
 <script src="@Assets["js/portal-start.js"]" data-hp-store="@_storeKey"></script>
 <div class="hp-portal" data-theme="@(_header.Theme == HeaderTheme.System ? null : _header.Theme)" data-nav="@_menu.Navigation"
      data-icon-tiles="@(_menu.Settings.SubtleIconTiles ? "subtle" : null)" data-enhance-nav="false">
+    @* The first stop for the keyboard: straight past the header and the menu (portal.js focuses the content). *@
+    <a class="hp-skip-link" href="#hp-main" data-hp-skip>Skip to content</a>
     <HomePortHeader Model="_header" />
     @if (_switcher.Count > 0)
     {
@@ -64,7 +66,7 @@
             </nav>
             <div class="hp-scrim" data-hp-menu-toggle aria-hidden="true"></div>
         }
-        <main class="hp-content">
+        <main id="hp-main" class="hp-content" tabindex="-1">
             @Body
         </main>
     </div>

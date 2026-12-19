@@ -244,7 +244,12 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
         }
 
         var scheme = match.Groups["scheme"].Value;
-        if (!SchemeMatches(scheme.Length > 0 ? scheme : app.Scheme, portal.Scheme))
+        if (scheme.Length == 0)
+        {
+            scheme = app.Scheme;
+        }
+
+        if (!SchemeMatches(scheme, portal.Scheme))
         {
             return false;
         }
@@ -256,8 +261,13 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
                 ? portalHost.EndsWith(host[1..], StringComparison.Ordinal)
                 : portalHost == host);
         var port = match.Groups["port"].Value;
-        return hostMatches && (port == "*" || (port.Length == 0 ? portal.IsDefaultPort : port == portal.Port.ToString(CultureInfo.InvariantCulture)));
+        return hostMatches && (port == "*" || (port.Length == 0 ? portal.IsDefaultPort : port == portal.Port.ToString(CultureInfo.InvariantCulture)) ||
+            UpgradedPort(scheme, port, portal));
     }
+
+    /// <summary>CSP3's secure upgrade for ports: an http source on port 80 also matches an https:// page on 443 (<c>http://host:80</c> allows <c>https://host</c>).</summary>
+    private static bool UpgradedPort(string sourceScheme, string sourcePort, Uri portal) =>
+        sourceScheme == Uri.UriSchemeHttp && sourcePort == "80" && portal.Scheme == Uri.UriSchemeHttps && portal.Port == 443;
 
     /// <summary>A source's scheme also allows its secure upgrade (http: allows https).</summary>
     private static bool SchemeMatches(string sourceScheme, string portalScheme) =>
@@ -346,7 +356,9 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
             throw;
         }
     }
-    private static bool IsBlockedAddress(Exception exception)
+
+    /// <summary>Whether <paramref name="exception"/> comes from <see cref="ConnectAsync"/> refusing the address.</summary>
+    internal static bool IsBlockedAddress(Exception exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {

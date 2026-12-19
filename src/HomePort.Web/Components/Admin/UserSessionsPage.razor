@@ -74,7 +74,7 @@ else
             </MudTd>
             <MudTd DataLabel="Signed in">
                 <LocalTime Value="context.Created" />
-                @if (MethodText(context.Method) is { } method)
+                @if (MethodText(context) is { } method)
                 {
                     <div class="hp-access-person-email">@method</div>
                 }
@@ -176,10 +176,11 @@ else
             $"Signed {user.Username} out everywhere");
     }
 
-    private static string? MethodText(string? method) =>
-        method is not null && method.StartsWith("oidc:", StringComparison.Ordinal) && HomePort.Web.Auth.Oidc.OidcPresets.Find(method["oidc:".Length..]) is { } preset
+    // The provider by name from the method as recorded ("oidc:entra"); the row's Method is already in words.
+    internal static string? MethodText(SessionRow session) =>
+        session.MethodKey is { } key && key.StartsWith("oidc:", StringComparison.Ordinal) && HomePort.Web.Auth.Oidc.OidcPresets.Find(key["oidc:".Length..]) is { } preset
             ? $"With {preset.DefaultName}"
-            : SessionDisplay.Method(method) is { } words ? $"With {words.ToLowerInvariant()}" : null;
+            : session.Method is { } words ? $"With {words.ToLowerInvariant()}" : null;
 
     private static string DeviceIcon(string device) =>
         device.EndsWith("Android", StringComparison.Ordinal) || device.EndsWith("iOS", StringComparison.Ordinal) ? Icons.Material.Outlined.Smartphone

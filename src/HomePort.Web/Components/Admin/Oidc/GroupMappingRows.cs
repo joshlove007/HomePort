@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using HomePort.Data;
 using HomePort.Web.Auth.Oidc;
 
 namespace HomePort.Web.Components.Admin.Oidc;
@@ -106,9 +107,35 @@ internal static class GroupMappingRows
         return true;
     }
 
+    /// <summary>
+    /// The group sign-in really gives for <paramref name="mapped"/> (null when no mapping matched), the way
+    /// <c>OidcAccounts.ExistingGroupAsync</c> picks it: that group if it still exists, else the configured default if it
+    /// exists, else the group marked default, else User.
+    /// </summary>
+    public static int GroupSignInGives(int? mapped, int? defaultGroupId, IReadOnlyList<Group> groups)
+    {
+        foreach (var candidate in new[] { mapped, defaultGroupId })
+        {
+            if (candidate is { } id && groups.Any(g => g.Id == id))
+            {
+                return id;
+            }
+        }
+
+        return groups.FirstOrDefault(g => g.IsDefault)?.Id ?? GroupLevels.User;
+    }
+
     /// <summary>What happens to someone no mapping matches, for the preview: "new accounts join User, …".</summary>
-    public static string Fallback(string defaultGroup) =>
-        $"new accounts join {defaultGroup}, and people who already have an account keep their group.";
+    public static string Fallback(int? defaultGroupId, IReadOnlyList<Group> groups)
+    {
+        var name = GroupLabels.Name(GroupSignInGives(null, defaultGroupId, groups), groups);
+        var chosen = defaultGroupId is { } id && groups.Any(g => g.Id == id);
+        return $"new accounts join {(chosen ? name : $"the default group, {name}")}, and people who already have an account keep their group.";
+    }
+
+    /// <summary>The stored keys (trimmed, blank ones left out) whose group no longer exists, in order.</summary>
+    public static List<string> Stale(IReadOnlyDictionary<string, int> mappings, IReadOnlyList<Group> groups) =>
+        [.. mappings.Where(m => m.Key.Trim().Length > 0 && groups.All(g => g.Id != m.Value)).Select(m => m.Key.Trim())];
 
     /// <summary>
     /// The mappings sign-in would use with the rows as they are now (OidcFlow): the valid rows under their stored keys,
@@ -127,7 +154,7 @@ internal static class GroupMappingRows
 
     /// <summary>
     /// Who goes where, built the way sign-in builds its table (GroupMapper.Map): keys trimmed, compared without case, the
-    /// first one winning. Keys that lose to an earlier twin come back as <c>Ignored</c>.
+    /// first one winning. Keys that lose to an earlier twin come back as <c>Ignored</c>; blank keys are left out.
     /// </summary>
     public static (List<(int GroupId, List<string> Sources)> Destinations, List<string> Ignored) Destinations(IReadOnlyDictionary<string, int> mappings)
     {
@@ -137,6 +164,12 @@ internal static class GroupMappingRows
         foreach (var (key, id) in mappings)
         {
             var source = key.Trim();
+            if (source.Length == 0)
+            {
+                // Never matches anyone (sign-in skips empty group names); stored as it was, but not listed.
+                continue;
+            }
+
             if (table.TryAdd(source, id))
             {
                 order.Add(source);
