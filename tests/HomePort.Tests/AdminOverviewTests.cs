@@ -148,6 +148,24 @@ public sealed class AdminOverviewTests : IDisposable
     }
 
     [Fact]
+    public void Sign_ins_a_different_way_on_the_same_day_are_not_folded_into_one_sentence()
+    {
+        var now = new DateTime(2026, 12, 18, 18, 0, 0, DateTimeKind.Utc);
+        AuditEntry[] entries =
+        [
+            new() { Id = 4, Time = now.AddMinutes(-1), Action = "signin.oidc", Username = "bob", Detail = "Signed in with entra" },
+            new() { Id = 3, Time = now.AddMinutes(-2), Action = "signin.ok", Username = "bob", Detail = "method=local ip=::1" },
+            new() { Id = 2, Time = now.AddMinutes(-3), Action = "signin.oidc", Username = "bob", Detail = "Signed in with entra" },
+            new() { Id = 1, Time = now.AddMinutes(-4), Action = "signin.ok", Username = "bob", Detail = "method=ldap ip=::1" },
+        ];
+
+        var lines = AdminOverview.ActivityLines(entries, new Dictionary<int, string>(), now);
+
+        Assert.Equal(["bob signed in with single sign-on 2 times today", "bob signed in", "bob signed in"], lines.Select(line => line.Text));
+        Assert.Equal(["Microsoft", "Password · this computer", "Directory password · this computer"], lines.Select(line => line.Detail));
+    }
+
+    [Fact]
     public void A_widget_is_failing_until_it_loads_again()
     {
         var clock = new ManualClock(DateTimeOffset.UtcNow);

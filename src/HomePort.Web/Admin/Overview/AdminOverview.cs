@@ -127,19 +127,19 @@ public sealed record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep> Setup,
 
     /// <summary>
     /// The latest changes and failures in words. Checks that change nothing (a frame check, a preview, a test email) are
-    /// left out, and someone's successful sign-ins on one day are one line ("bob signed in 9 times today") where the
-    /// newest one was, with its details in words ("Password · this computer").
+    /// left out, and someone's successful sign-ins on one day the same way (password, directory, one provider) are one
+    /// line ("bob signed in 9 times today") where the newest one was, with its details in words ("Password · this computer").
     /// </summary>
     internal static IReadOnlyList<ActivityLine> ActivityLines(IReadOnlyList<AuditEntry> newestFirst, IReadOnlyDictionary<int, string> groupNames, DateTime now)
     {
         var lines = new List<ActivityLine>();
-        var signIns = new Dictionary<(string?, DateOnly), int>();
+        var signIns = new Dictionary<(string?, DateOnly, string), int>();
         foreach (var entry in newestFirst.Where(entry => !QuietActions.Contains(entry.Action)))
         {
             var user = entry.Username is null ? null : AuditRedaction.Redact(entry.Username);
             if (SignInActions.Contains(entry.Action))
             {
-                var key = (user?.ToUpperInvariant(), DateOnly.FromDateTime(entry.Time));
+                var key = (user?.ToUpperInvariant(), DateOnly.FromDateTime(entry.Time), Method(entry));
                 if (signIns.TryGetValue(key, out var index))
                 {
                     lines[index] = lines[index] with { Count = lines[index].Count + 1 };
@@ -162,6 +162,13 @@ public sealed record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep> Setup,
 
         return [.. lines.Select(line => line.Count > 1 ? line with { Text = $"{line.Text} {HumanText.Count(line.Count, "time")}{Day(line.Time, now)}" } : line)];
     }
+
+    // Only sign-ins the same way fold together, so the line's sentence and details hold for every one of them: the
+    // action ("signed in" or "signed in with single sign-on") and, for passwords, the method (local or directory).
+    private static string Method(AuditEntry entry) =>
+        entry.Action + " " + (System.Text.RegularExpressions.Regex.Match(entry.Detail ?? string.Empty, @"\bmethod=(\S+)") is { Success: true } method
+            ? method.Groups[1].Value
+            : entry.Action.Equals("signin.oidc", StringComparison.OrdinalIgnoreCase) ? entry.Detail : null);
 
     private static string Day(DateTime time, DateTime now) =>
         DateOnly.FromDateTime(time) == DateOnly.FromDateTime(now) ? " today"
