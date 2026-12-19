@@ -456,6 +456,24 @@ public sealed class TraktWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task Someone_with_no_session_on_the_public_host_is_sent_to_sign_in_there_and_back()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "http://portal.example.test")] };
+        using var guest = factory.AnonymousClient();
+
+        using var onPublic = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/v2/oauth/trakt", UriKind.Relative));
+        onPublic.Headers.Host = "portal.example.test";
+        using var signIn = await guest.SendAsync(onPublic, Cancel);
+        using var redirected = await guest.GetAsync(new Uri("/api/v2/oauth/trakt?onpublic=1", UriKind.Relative), Cancel);
+        var elsewhere = await CompatCalls.GetAsync(guest, "/api/v2/oauth/trakt");
+
+        const string SignIn = "/signin?rd=%2Fapi%2Fv2%2Foauth%2Ftrakt";
+        Assert.Equal((HttpStatusCode.Redirect, SignIn), (signIn.StatusCode, signIn.Headers.Location!.OriginalString));
+        Assert.Equal(SignIn, redirected.Headers.Location!.OriginalString);
+        Assert.Equal(HttpStatusCode.Unauthorized, elsewhere.Status);
+    }
+
+    [Fact]
     public void Expiry_reads_iso_unix_seconds_and_milliseconds()
     {
         Assert.Equal(new DateTimeOffset(2027, 3, 1, 0, 0, 0, TimeSpan.Zero), TraktFeed.Expiry("2027-03-01T00:00:00Z"));

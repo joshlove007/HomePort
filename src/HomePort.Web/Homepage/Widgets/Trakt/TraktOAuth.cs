@@ -47,19 +47,27 @@ internal static partial class TraktOAuth
             : $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/";
 
     public static void Map(RouteGroupBuilder api) =>
-        api.MapGet("/" + RoutePath, (Delegate)HandleAsync).RequireCompatGroup(GroupLevels.Admin).WithWidgetErrors(TraktWidget.TypeId);
+        // Admins only, checked in the handler: a guest on the public host is sent to sign in there rather than refused.
+        api.MapGet("/" + RoutePath, (Delegate)HandleAsync).WithWidgetErrors(TraktWidget.TypeId);
 
     internal static async Task<IResult> HandleAsync(HttpContext http)
     {
         http.Response.Headers.CacheControl = "no-store";
         var caller = CurrentUser.From(http);
+        var query = http.Request.Query;
+        if (!caller.IsSignedIn && !CompatSession.IsApiKey(http) && string.IsNullOrEmpty(query["code"]) && string.IsNullOrEmpty(query["error"]) &&
+            (query.ContainsKey(OnPublicMarker) || IsPublicHost(http)) && SignInHere(http) is { } signIn)
+        {
+            // The session cookie is host-only: an admin signed in on another host has none here yet.
+            return Results.Redirect(signIn);
+        }
+
         if (!caller.IsSignedIn || caller.GroupId != GroupLevels.Admin)
         {
             // An API key can't follow a browser through Trakt's pages.
             return OrganizrResponse.NotAuthorized();
         }
 
-        var query = http.Request.Query;
         if (!string.IsNullOrEmpty(query["error"]) || !string.IsNullOrEmpty(query["code"]))
         {
             return Back(http, await CompleteAsync(http, caller));
@@ -164,10 +172,7 @@ internal static partial class TraktOAuth
             return null;
         }
 
-        // Cookies are kept per host name, whatever the port or scheme, so only the name counts (and a proxy that
-        // doesn't forward the scheme can't cause a loop).
-        var host = http.Request.Host.Host;
-        if (string.Equals(host, portal.IdnHost, StringComparison.OrdinalIgnoreCase) || string.Equals(host, portal.Host, StringComparison.OrdinalIgnoreCase))
+        if (IsPublicHost(http, portal))
         {
             return null;
         }
@@ -184,6 +189,30 @@ internal static partial class TraktOAuth
         }
 
         return RedirectUri(BaseUrl(http)) + "?" + OnPublicMarker + "=1";
+    }
+
+    /// <summary>Whether the request came in on the public URL's host (false when there's no public URL).</summary>
+    private static bool IsPublicHost(HttpContext http) =>
+        http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl is { } publicUrl &&
+        Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out var portal) && IsPublicHost(http, portal);
+
+    /// <summary>
+    /// Cookies are kept per host name, whatever the port or scheme, so only the name counts (and a proxy that doesn't
+    /// forward the scheme can't cause a loop).
+    /// </summary>
+    private static bool IsPublicHost(HttpContext http, Uri portal)
+    {
+        var host = http.Request.Host.Host;
+        return string.Equals(host, portal.IdnHost, StringComparison.OrdinalIgnoreCase) || string.Equals(host, portal.Host, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The sign-in page on this host, coming back to this route afterwards; null if that path isn't a local one.</summary>
+    private static string? SignInHere(HttpContext http)
+    {
+        var back = $"{http.Request.PathBase}/api/v2/{RoutePath}";
+        return ReturnUrls.IsLocalPath(back)
+            ? $"{http.Request.PathBase}{AuthSetup.SignInPath}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(back)}"
+            : null;
     }
 
     /// <summary>The pending link from the cookie, which is deleted: each one is used once.</summary>
