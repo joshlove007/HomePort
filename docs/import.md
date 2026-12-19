@@ -50,12 +50,14 @@ report shows exactly what applying would do, conflicts included. Applying commit
 `import.organizr` audit entry). Image files are copied to a staging folder first and moved into place only after the
 commit, so a failed apply leaves the image folders as they were. The report lists:
 
-- counts per kind: read, new, updated, skipped;
+- counts per kind: read, new, updated, skipped (homepage widgets in two rows, those on and those off after the import);
 - what maps where (Organizr table or config key to HomePort table, setting or secret);
-- warnings: rows changed or skipped (orphans, name clashes, unknown formats), secrets that wouldn't decrypt, and
+- warnings: rows changed or skipped (orphans, name clashes, unknown formats), secrets that wouldn't decrypt,
   settings weaker than HomePort's defaults (TLS checks off, LDAP without TLS, very long "remember me", lax lockout,
-  an Entra client secret about to expire);
-- the names (never the values) of the secrets stored, and the config keys kept in the unmapped bag.
+  an Entra client secret about to expire), and what behaves differently after the switch (see
+  [Before you switch](#before-you-switch));
+- the names (never the values) of the secrets stored, of those kept but unused, and the config keys kept in the
+  unmapped bag.
 
 Only one import runs at a time (an exclusive lock file, `<data folder>/import/.lock`); a second one, from the wizard
 or the command, stops at once with "Another import is running". An import that would leave no Admin who can sign in is refused
@@ -70,6 +72,34 @@ report or that message).
 
 Running the import again updates rows by their Organizr ids instead of duplicating them, so it can be repeated right
 before the switch.
+
+### Before you switch
+
+The report flags what would surprise an admin moving from Organizr:
+
+- **LDAPS and StartTLS.** When the imported directory sign-in uses LDAPS (`ldapSSL`, or `ldaps://` on the first usable
+  server, as the directory client reads it) or StartTLS, the report says that HomePort checks the directory's certificate, unlike Organizr, and that a directory
+  with its own CA needs that CA uploaded on *Admin > Sign-in* first ([`ldap`](#ldap)). Each server given as an IP
+  address gets its own warning: the certificate's names are checked, so it fails unless the certificate lists that
+  address.
+- **Addresses on the loopback.** Each imported address HomePort's server actually calls that is `localhost`, in
+  127.0.0.0/8 or `::1` is listed: inside a container that is HomePort itself. Which address that is comes from the
+  same targets the credential rule compares (`CredentialBindings.ServerAddressesForImport`): an app's, widget's or
+  single sign-on app's `url`, but rTorrent's `urlOverride` when it's set and JellyStat's `internalUrl` when it's set
+  (and nothing for JellyStat shown as an iframe), each LDAP server, an OIDC discovery URL, the HealthChecks ping URL
+  and the PHP Mailer's SMTP host (`mail.host`). Links only a browser follows (`tabUrl`, Jellyfin's public URL, the
+  sign-in page links) aren't. A stored credential doesn't follow a changed address ([Secrets](#secrets)), so enter
+  the key or password again after changing it.
+- **Organizr settings HomePort ignores.** These are kept in the unmapped bag but do nothing in HomePort; the report
+  lists each one that was on in Organizr (the list is `SettingsMap.Ignored`, from the spec's Later features): the IP
+  block list (`blacklisted`), extra local IP ranges (`localIPList`), auth proxy sign-in (`authProxyEnabled`),
+  automatic sign-in for local clients (`bypassLoginForLocal`), no two-factor codes for local clients
+  (`ignoreTFALocal`), the inactivity lock screen (`lockoutSystem`, `lockScreen`), custom CSS (`customCss`,
+  `customThemeCss`) and JavaScript (`customJava`, `customThemeJava`), the local address redirect
+  (`enableLocalAddressForward`), single sign-on into Ombi, Tautulli, Petio or Komga (`ssoOmbi`, `ssoTautulli`,
+  `ssoPetio`, `ssoKomga`), sending logs to Slack or Discord (`sendLogsToSlack`), scheduled backups
+  (`autoBackupCronEnabled`) and scheduled self-update (`autoUpdateCronEnabled`).
+- **Secrets kept but unused.** See [Unused secrets](#unused-secrets).
 
 ## Tables
 
@@ -174,7 +204,8 @@ numbers stored as strings (`'1'`, `'true'`, `'7'`) are normalised.
 | `directoryType` | string | `ldapType`: 1 `activeDirectory`, 2 `openLdap`, 3 `freeIpa` | `activeDirectory` |
 
 **LDAPS and StartTLS after an import.** Organizr never checks the directory's TLS certificate; HomePort does (it must
-chain to a trusted CA and name the server in `hosts`). An Active Directory whose certificate comes from its own
+chain to a trusted CA and name the server in `hosts`), and the import report warns about it, and about each server
+given as an IP address ([Before you switch](#before-you-switch)). An Active Directory whose certificate comes from its own
 (enterprise) CA therefore stops working over LDAPS or StartTLS after the import until an Admin uploads that CA:
 *Admin > Settings > Sign-in*, LDAP card, *Upload CA certificate* (PEM or DER, the root and any intermediates, at most
 64 KB, no private key). It is stored as `<DataPath>/certs/ldap-ca.pem` (written to a temporary file and then moved
@@ -1117,6 +1148,18 @@ Organizr's account. Change them on the admin page and enter the credential again
 | `mail.password` | `PHPMAILER-smtpHostPassword`, only while PHP Mailer is on (see [`mail`](#mail)) |
 | `users.<id>.totpSecret`, `users.<id>.plexToken` | `users.auth_service`, `users.plex_token` |
 | `unmapped.<key>` | any other secret-looking key (name contains password, token, secret, apikey, api_key, webhook or cookie, has the word key, hash, passwd or pwd, or ends with `API`), and any array with such a key anywhere inside it (stored whole, as JSON). Removed again when the key is empty or gone from `config.php` (unless secrets are skipped) |
+
+### Unused secrets
+
+Secrets HomePort reads are those of the table above except `unmapped.<key>` (`SecretsInUse` in `src/HomePort.Import`,
+next to `SettingsMap`: every name in `SettingsMap.Secrets` plus `users.<id>.totpSecret` and `users.<id>.plexToken`).
+The `unmapped.<key>` secrets, for integrations HomePort doesn't have (an Authentik client secret
+`unmapped.oidcAuthentikClientSecret`, BreezoMeter's `unmapped.breezometerToken`, a plugin's token), are kept so nothing
+is lost, and the report lists them as "kept but unused". *Admin > Import from Organizr* (`/admin/import`, Admin group
+only) shows them in an *Unused secrets* card, by name only, each with *Delete*. A deletion is checked against the same
+list (nothing HomePort reads can be deleted there), the caller's session and Admin group are checked again, and it's in
+the audit log as `import.secret-delete` with the secret's name. Importing again brings back those still in
+`config.php`.
 
 ## Unmapped bag
 
