@@ -84,24 +84,27 @@
     ]);
   };
 
-  // Where the person put it (collapsed, other corner) lasts for this tab, in the app's own session storage.
-  const remembered = name => {
+  // Where the person put it (collapsed, other corner). The page keeps it; the app's session storage only carries it to
+  // the next page of this tab, when it's available.
+  const stored = name => {
     try {
       return window.sessionStorage.getItem('homeport.bar.' + name) === '1';
     } catch {
       return false;
     }
   };
+  const state = { right: stored('right'), collapsed: stored('collapsed') };
 
-  const remember = (name, on) => {
+  const toggleState = name => {
+    state[name] = !state[name];
     try {
-      if (on) {
+      if (state[name]) {
         window.sessionStorage.setItem('homeport.bar.' + name, '1');
       } else {
         window.sessionStorage.removeItem('homeport.bar.' + name);
       }
     } catch {
-      // Storage may be off; the button then starts as it was on the next page.
+      // Storage may be off: the button still moves, it just starts as before on the next page.
     }
   };
 
@@ -164,8 +167,7 @@
     const collapse = button('collapse', 'M15.41 7.41 14 6l-6 6 6 6 1.41-1.41L10.83 12z');
 
     const show = () => {
-      const right = remembered('right');
-      const collapsed = remembered('collapsed');
+      const { right, collapsed } = state;
       style.setProperty(right ? 'right' : 'left', `max(12px, env(safe-area-inset-${right ? 'right' : 'left'}))`, 'important');
       style.removeProperty(right ? 'left' : 'right');
       bar.classList.toggle('right', right);
@@ -175,11 +177,11 @@
       collapse.setAttribute('aria-expanded', String(!collapsed));
     };
     move.addEventListener('click', () => {
-      remember('right', !remembered('right'));
+      toggleState('right');
       show();
     });
     collapse.addEventListener('click', () => {
-      remember('collapsed', !remembered('collapsed'));
+      toggleState('collapsed');
       show();
     });
     show();

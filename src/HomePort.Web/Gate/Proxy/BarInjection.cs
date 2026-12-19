@@ -9,7 +9,7 @@ namespace HomePort.Web.Gate.Proxy;
 
 /// <summary>
 /// Experimental HomePort button (docs/gate.md): for apps with <see cref="GateRoute.InjectBar"/> on, appends
-/// <c>&lt;script src="/.homeport/bar.js"&gt;</c> to pages opened top-level. Only a <c>GET</c> with
+/// a script tag for <c>/.homeport/bar.js</c> (absolute, on the page's origin) to pages opened top-level. Only a <c>GET</c> with
 /// <c>Sec-Fetch-Dest: document</c> and no <c>Range</c> is a candidate; the backend is asked for an uncompressed answer,
 /// and only a <c>200 text/html</c> that isn't a download is changed: decoded if the backend compressed it anyway,
 /// streamed through as it arrives (never buffered whole) with the tag after the last byte, without <c>ETag</c> and
@@ -21,6 +21,7 @@ internal static class BarInjection
     public const string StatusHeader = "X-HomePort-Bar";
 
     private const string CandidateItem = "homeport:bar-candidate";
+    private const string NoTransformItem = "homeport:bar-no-transform";
 
     // A backend that sends nothing for this long ends the page (as YARP's activity timeout does for proxied bodies).
     private static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(100);
@@ -32,14 +33,26 @@ internal static class BarInjection
     public static ValueTask TransformRequestAsync(RequestTransformContext context)
     {
         var http = context.HttpContext;
-        if (GateMiddleware.Route(http) is { InjectBar: true } && IsTopLevelDocument(http.Request))
+        if (GateMiddleware.Route(http) is not { InjectBar: true } || !IsTopLevelDocument(http.Request))
         {
-            http.Items[CandidateItem] = true;
-            // An uncompressed page can be streamed and appended to; every other request keeps the browser's encodings.
-            context.ProxyRequest.Headers.Remove(HeaderNames.AcceptEncoding);
-            context.ProxyRequest.Headers.TryAddWithoutValidation(HeaderNames.AcceptEncoding, "identity");
+            return ValueTask.CompletedTask;
         }
 
+        if (AsksNotToTransform(http.Request))
+        {
+            http.Items[NoTransformItem] = true;
+            return ValueTask.CompletedTask;
+        }
+
+        http.Items[CandidateItem] = true;
+        var headers = context.ProxyRequest.Headers;
+        // An uncompressed page can be streamed and appended to; every other request keeps the browser's encodings.
+        headers.Remove(HeaderNames.AcceptEncoding);
+        headers.TryAddWithoutValidation(HeaderNames.AcceptEncoding, "identity");
+        // The browser's validators may name a copy from before the button was on (or the app's own ETag): a 304 would
+        // keep that copy, so the app is asked for the whole page.
+        headers.Remove(HeaderNames.IfNoneMatch);
+        headers.Remove(HeaderNames.IfModifiedSince);
         return ValueTask.CompletedTask;
     }
 
@@ -48,19 +61,39 @@ internal static class BarInjection
         request.Headers["Sec-Fetch-Dest"].ToString() == "document" &&
         !request.Headers.ContainsKey(HeaderNames.Range);
 
+    private static bool AsksNotToTransform(HttpRequest request) =>
+        CacheControlHeaderValue.TryParse(request.Headers.CacheControl.ToString(), out var cacheControl) && cacheControl.NoTransform;
+
     /// <summary>Runs after the gate's other response transforms: once it writes the body, the headers are sent.</summary>
     public static async ValueTask TransformResponseAsync(ResponseTransformContext context)
     {
         var http = context.HttpContext;
-        if (GateMiddleware.Route(http) is not { InjectBar: true } || context.ProxyResponse is not { } upstream ||
-            upstream.StatusCode != System.Net.HttpStatusCode.OK || !IsHtml(http.Response.ContentType, out var utf16))
+        if (GateMiddleware.Route(http) is not { InjectBar: true } || context.ProxyResponse is not { } upstream)
         {
             return;
         }
 
         var response = http.Response;
-        // Top-level pages get the tag and frames don't, so caches must keep the two apart.
+        // Top-level pages get the tag and frames don't, so caches must keep the two apart. A 304 carries it too: it
+        // replaces the cached Vary, which would otherwise lose the split.
+        if (upstream.StatusCode == System.Net.HttpStatusCode.NotModified)
+        {
+            AddVary(response.Headers, "Sec-Fetch-Dest");
+            return;
+        }
+
+        if (upstream.StatusCode != System.Net.HttpStatusCode.OK || !IsHtml(response.ContentType, out var utf16))
+        {
+            return;
+        }
+
         AddVary(response.Headers, "Sec-Fetch-Dest");
+        if (http.Items.ContainsKey(NoTransformItem) && !IsAttachment(response.Headers.ContentDisposition))
+        {
+            response.Headers[StatusHeader] = "skipped-no-transform";
+            return;
+        }
+
         if (!http.Items.ContainsKey(CandidateItem) || IsAttachment(response.Headers.ContentDisposition))
         {
             return;
@@ -78,7 +111,9 @@ internal static class BarInjection
             return;
         }
 
-        if (!ScriptAllowed(response.Headers.ContentSecurityPolicy, $"{http.Request.Scheme}://{http.Request.Host}", out var nonce))
+        // The page's public origin (after trusted proxy headers): what its CSP's 'self' means, and where the tag points.
+        var origin = $"{http.Request.Scheme}://{http.Request.Host.ToUriComponent()}";
+        if (!ScriptAllowed(response.Headers.ContentSecurityPolicy, origin, out var nonce))
         {
             response.Headers[StatusHeader] = "skipped-csp";
             return;
@@ -97,7 +132,7 @@ internal static class BarInjection
         }
 
         context.SuppressResponseBody = true;
-        await CopyWithTagAsync(http, upstream, encoding, Encoding.UTF8.GetBytes(Tag(nonce)));
+        await CopyWithTagAsync(http, upstream, encoding, Encoding.UTF8.GetBytes(Tag(nonce, origin)));
     }
 
     /// <summary>
@@ -156,10 +191,17 @@ internal static class BarInjection
         }
     }
 
-    /// <summary>The tag appended to the page, with the page's nonce when its CSP has one.</summary>
-    internal static string Tag(string? nonce) => nonce is null
-        ? $"<script src=\"{BarScript.Path}\" async></script>"
-        : $"<script src=\"{BarScript.Path}\" nonce=\"{WebUtility.HtmlEncode(nonce)}\" async></script>";
+    /// <summary>
+    /// The tag appended to the page, with the page's nonce when its CSP has one. The script's URL is absolute on the page's
+    /// own <paramref name="origin"/>: a relative one would follow the page's <c>&lt;base href&gt;</c>, possibly to another site.
+    /// </summary>
+    internal static string Tag(string? nonce, string origin)
+    {
+        var source = WebUtility.HtmlEncode(origin + BarScript.Path);
+        return nonce is null
+            ? $"<script src=\"{source}\" async></script>"
+            : $"<script src=\"{source}\" nonce=\"{WebUtility.HtmlEncode(nonce)}\" async></script>";
+    }
 
     /// <summary>
     /// Whether the enforced CSP (every header value, each possibly holding comma-separated policies) lets the page load a

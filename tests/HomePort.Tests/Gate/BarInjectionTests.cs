@@ -75,6 +75,7 @@ public sealed class HtmlBackend : IAsyncDisposable
     {
         var response = context.Response;
         response.Headers["X-Seen-Accept-Encoding"] = context.Request.Headers.AcceptEncoding.ToString();
+        response.Headers["X-Seen-Validators"] = $"{context.Request.Headers.IfNoneMatch}|{context.Request.Headers.IfModifiedSince}";
         if (context.Request.Query["csp"] is { Count: > 0 } csp)
         {
             response.Headers.ContentSecurityPolicy = csp;
@@ -136,6 +137,12 @@ public sealed class HtmlBackend : IAsyncDisposable
     private static async Task WriteAsync(HttpResponse response, byte[] body)
     {
         response.Headers.ETag = "\"v1\"";
+        if (response.HttpContext.Request.Headers.IfNoneMatch == "\"v1\"")
+        {
+            response.StatusCode = StatusCodes.Status304NotModified;
+            return;
+        }
+
         response.Headers.AcceptRanges = "bytes";
         response.ContentLength = body.Length;
         await response.Body.WriteAsync(body);
@@ -189,7 +196,7 @@ public sealed class BarFixture : IAsyncLifetime
 public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFixture>
 {
     private const string Origin = "https://app.example.com";
-    private const string Tag = "<script src=\"/.homeport/bar.js\" async></script>";
+    private const string Tag = "<script src=\"http://bar.example.com/.homeport/bar.js\" async></script>";
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -227,9 +234,10 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
     [Fact]
     public void The_tag_carries_the_nonce_html_escaped()
     {
-        Assert.Equal(Tag, BarInjection.Tag(null));
-        Assert.Equal("<script src=\"/.homeport/bar.js\" nonce=\"ab+c/d=\" async></script>", BarInjection.Tag("ab+c/d="));
-        Assert.Equal("<script src=\"/.homeport/bar.js\" nonce=\"a&quot;&gt;&lt;x\" async></script>", BarInjection.Tag("a\"><x"));
+        Assert.Equal(Tag, BarInjection.Tag(null, "http://bar.example.com"));
+        Assert.Equal("<script src=\"https://app.example.com/.homeport/bar.js\" nonce=\"ab+c/d=\" async></script>", BarInjection.Tag("ab+c/d=", Origin));
+        Assert.Equal("<script src=\"https://app.example.com/.homeport/bar.js\" nonce=\"a&quot;&gt;&lt;x\" async></script>", BarInjection.Tag("a\"><x", Origin));
+        Assert.Equal("<script src=\"https://a&quot;b/.homeport/bar.js\" async></script>", BarInjection.Tag(null, "https://a\"b"));
     }
 
     [Fact]
@@ -291,7 +299,7 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         const string csp = "script-src 'nonce-r4nd0m' 'strict-dynamic'; object-src 'none'";
         using var response = await SendAsync("bar.example.com", "/page?csp=" + Uri.EscapeDataString(csp));
 
-        Assert.EndsWith("<script src=\"/.homeport/bar.js\" nonce=\"r4nd0m\" async></script>", await response.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.EndsWith("<script src=\"http://bar.example.com/.homeport/bar.js\" nonce=\"r4nd0m\" async></script>", await response.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
         Assert.Equal(csp, Assert.Single(response.Headers.GetValues("Content-Security-Policy")));
     }
 
@@ -353,6 +361,43 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
 
         Assert.Equal(status, Header(response, BarInjection.StatusHeader));
         Assert.Equal(status == "injected" ? [.. original, .. Encoding.UTF8.GetBytes(Tag)] : original, body);
+    }
+
+    [Fact]
+    public async Task A_top_level_page_is_fetched_whole_even_when_the_browser_has_a_copy()
+    {
+        using var response = await SendAsync("bar.example.com", "/page",
+            headers: [("If-None-Match", "\"v1\""), ("If-Modified-Since", "Sat, 19 Dec 2026 01:00:00 GMT")]);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("|", Header(response, "X-Seen-Validators"));
+        Assert.Equal(HtmlBackend.Page + Tag, await response.Content.ReadAsStringAsync(Cancel));
+    }
+
+    [Fact]
+    public async Task A_304_keeps_frames_and_top_level_pages_apart_in_caches()
+    {
+        using var framed = await SendAsync("bar.example.com", "/page", dest: "iframe", headers: [("If-None-Match", "\"v1\"")]);
+        using var plain = await SendAsync("plain.example.com", "/page", dest: "iframe", headers: [("If-None-Match", "\"v1\"")]);
+
+        Assert.Equal(HttpStatusCode.NotModified, framed.StatusCode);
+        Assert.Equal("\"v1\"|", Header(framed, "X-Seen-Validators"));
+        Assert.Contains("Sec-Fetch-Dest", framed.Headers.Vary);
+        Assert.Equal(HttpStatusCode.NotModified, plain.StatusCode);
+        Assert.DoesNotContain("Sec-Fetch-Dest", plain.Headers.Vary);
+    }
+
+    [Fact]
+    public async Task A_request_that_asks_not_to_be_transformed_gets_the_page_untouched()
+    {
+        using var direct = await DirectAsync("/gzip");
+        using var response = await SendAsync("bar.example.com", "/gzip", headers: [("Accept-Encoding", "gzip, br"), ("Cache-Control", "max-age=0, no-transform")]);
+
+        Assert.Equal(response.Content.Headers.ContentLength, direct.Content.Headers.ContentLength);
+        Assert.Equal(await direct.Content.ReadAsByteArrayAsync(Cancel), await response.Content.ReadAsByteArrayAsync(Cancel));
+        Assert.Equal("skipped-no-transform", Header(response, BarInjection.StatusHeader));
+        Assert.Equal("gzip, br", Header(response, "X-Seen-Accept-Encoding"));
+        Assert.Equal("\"v1\"", response.Headers.ETag?.Tag);
     }
 
     [Fact]

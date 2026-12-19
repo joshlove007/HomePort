@@ -224,15 +224,17 @@ reporting type 2). The editor says when the address's host isn't a gated app wit
 
 How it works:
 
-- Only a `GET` for a top-level page (`Sec-Fetch-Dest: document`, no `Range`) is a candidate. Browsers send
-  `Sec-Fetch-Dest` to https sites only, so the button needs the app on https. Frames, scripts, API calls, `HEAD`,
-  WebSockets and HomePort's own host are never touched.
-- For candidates the gate asks the app for an uncompressed answer (`Accept-Encoding: identity`). Only a `200` with
-  `Content-Type: text/html` in an ASCII-compatible encoding (no UTF-16 or UTF-32 charset or byte order mark) that isn't a download (`Content-Disposition: attachment`) or
-  marked `Cache-Control: no-transform` is changed: decoded if the app compressed it anyway (gzip, br, deflate), passed
-  on as it arrives (never held back whole) and followed by
-  `<script src="/.homeport/bar.js" async></script>` after its last byte. `ETag`, `Content-Length`, `Accept-Ranges` and
-  digests are dropped (the bytes differ from the app's); compression is up to your reverse proxy. HTML answers of such
+- Only a `GET` for a top-level page (`Sec-Fetch-Dest: document`, no `Range`, no `Cache-Control: no-transform`) is a
+  candidate. Browsers send `Sec-Fetch-Dest` to https sites only, so the button needs the app on https. Frames, scripts,
+  API calls, `HEAD`, WebSockets and HomePort's own host are never touched.
+- For candidates the gate asks the app for the whole page, uncompressed (`Accept-Encoding: identity`, without the
+  browser's `If-None-Match` and `If-Modified-Since`, so a copy cached before the button was on isn't kept). Only a
+  `200` with `Content-Type: text/html` in an ASCII-compatible encoding (no UTF-16 or UTF-32 charset or byte order
+  mark) that isn't a download (`Content-Disposition: attachment`) or marked `Cache-Control: no-transform` is changed:
+  decoded if the app compressed it anyway (gzip, br, deflate), passed on as it arrives (never held back whole) and
+  followed by `<script src="https://<app host>/.homeport/bar.js" async></script>` after its last byte (absolute, so a
+  `<base href>` on the page can't send it elsewhere). `ETag`, `Content-Length`, `Accept-Ranges` and digests are
+  dropped (the bytes differ from the app's); compression is up to your reverse proxy. HTML answers and `304`s of such
   apps get `Vary: Sec-Fetch-Dest`.
 - **The app's Content-Security-Policy is never changed.** If it has a nonce, the tag carries the same nonce. If its
   policy wouldn't run a script from the app's own origin (`'strict-dynamic'` without a nonce, hash-only lists, no
