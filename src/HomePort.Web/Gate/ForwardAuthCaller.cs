@@ -42,6 +42,11 @@ internal static class ForwardAuthCaller
             await CompatSession.ResolveApiKeyAsync(http, cancellationToken);
             if (CompatSession.IsApiKey(http))
             {
+                if (ApiTokens.ApiTokenAuth.Covering(http) is { } token)
+                {
+                    return new ForwardAuthIdentity(null, token.Username, null, GroupLevels.Admin, null);
+                }
+
                 return identity is { UserId: not null }
                     ? identity with { GroupId = GroupLevels.Admin }
                     : new ForwardAuthIdentity(null, CompatCaller.ApiKeyUsername, null, GroupLevels.Admin, null);
