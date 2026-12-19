@@ -32,17 +32,26 @@ internal static class ScreenLock
 
     /// <summary>
     /// Locks or unlocks one of <paramref name="userId"/>'s live sessions. False when there's no such session, the account
-    /// is blocked or disabled, or (when given) its security stamp is no longer <paramref name="stamp"/>.
+    /// is blocked or disabled, or (when given) its security stamp is no longer <paramref name="stamp"/> or its group no
+    /// longer <paramref name="issuedGroupId"/>; in that last case the session is revoked, as its token would be.
     /// </summary>
-    public static async Task<bool> SetAsync(HomePortDb db, string sessionId, int userId, bool locked, DateTime now, CancellationToken cancellationToken, string? stamp = null)
+    public static async Task<bool> SetAsync(
+        HomePortDb db, string sessionId, int userId, bool locked, DateTime now, CancellationToken cancellationToken, string? stamp = null, int? issuedGroupId = null)
     {
         var changed = await db.Sessions
-            // The account's block and disabled flags (and for an unlock the stamp the password was checked under) are part
-            // of the update, so an account blocked, reset or re-synced from the directory after the check can't unlock
-            // (blocking doesn't revoke sessions).
+            // The account's block and disabled flags (and for an unlock the stamp the password was checked under, and an
+            // imported token's group) are part of the update, so an account blocked, reset, re-synced from the directory
+            // or moved to another group after the check can't unlock (blocking doesn't revoke sessions).
             .Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked && s.Expires > now && !s.User!.Locked && !s.User.Disabled &&
-                        (stamp == null || s.User.SecurityStamp == stamp))
+                        (stamp == null || s.User.SecurityStamp == stamp) &&
+                        (issuedGroupId == null || s.User.GroupId == issuedGroupId))
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.ScreenLocked, locked), cancellationToken);
+        if (changed == 0 && issuedGroupId is not null)
+        {
+            await db.Sessions.Where(s => s.Id == sessionId && s.User!.GroupId != issuedGroupId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+        }
+
         // Forward auth keeps sessions for a few seconds; this makes it look again.
         db.AccessChanged();
         return changed == 1;

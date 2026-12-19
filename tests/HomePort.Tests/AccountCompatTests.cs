@@ -643,6 +643,43 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
     }
 
     [Fact]
+    public async Task An_imported_token_whose_group_changes_during_the_unlock_check_stays_locked_and_is_revoked()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("imported-slow"));
+        var name = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetCookieNameAsync(Ct));
+        var key = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetSigningKeyAsync(Ct));
+        var now = DateTimeOffset.UtcNow;
+        var token = CompatToken.Create(new CompatTokenClaims(user.Id, user.Username, null, null, "User", GroupLevels.User, null, now, now.AddDays(3)), key);
+        var sessionId = HomePort.Import.OrganizrImport.ImportedSessionId(token);
+        await Factory.UpdateAsync(async db =>
+        {
+            db.Sessions.Add(new Session { Id = sessionId, UserId = user.Id, Created = now.UtcDateTime, Expires = now.AddDays(3).UtcDateTime, LastSeen = now.UtcDateTime, ScreenLocked = true });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        // An admin moves the account to another group while the directory is still "answering" the unlock's password check.
+        await UseDirectoryAsync(async () => await Factory.UpdateAsync(db =>
+            db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.PowerUser), Ct)));
+        try
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/users/unlock", UriKind.Relative)) { Content = JsonContent.Create(new { password = Password }) };
+            request.Headers.Add("Cookie", $"{name}={token}");
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, SigninFixture.NewIp());
+            using var other = Factory.AnonymousClient();
+            (await CompatCalls.SendAsync(other, request)).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+
+            var session = await Factory.QueryAsync(db => db.Sessions.SingleAsync(s => s.Id == sessionId, Ct));
+            Assert.True(session.ScreenLocked);
+            Assert.True(session.Revoked);
+            Assert.DoesNotContain(await Factory.AuditAsync(LockCompatEndpoints.UnlockAction), a => a.UserId == user.Id);
+        }
+        finally
+        {
+            await StopDirectoryAsync();
+        }
+    }
+
+    [Fact]
     public async Task A_request_that_straddles_an_unlock_keeps_the_session_cookies()
     {
         var user = await AddUserAsync(CompatCalls.Unique("straddle"));
