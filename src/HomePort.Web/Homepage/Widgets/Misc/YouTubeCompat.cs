@@ -57,40 +57,46 @@ internal static partial class YouTubeCompat
             return OrganizrResponse.Error(BadQuery, StatusCodes.Status422UnprocessableEntity);
         }
 
-        if (cache.Find(text) is { } cached)
-        {
-            return Success(cached);
-        }
+        // Only searches that reach YouTube count; the per-person limit goes first, so one person can't use up everyone's.
+        // It runs inside the shared search, only for the one that would make the call (YouTubeSearchCache.Search).
+        var caller = CurrentUser.From(http).Id?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "api";
+        var daily = (await settings.GetAsync<YouTubeSettings>(YouTubeSettings.Section, http.RequestAborted)).EffectiveDailySearches;
+        bool Admit() => limits.TryHit("youtube-user:" + caller, PerPersonPerMinute, TimeSpan.FromMinutes(1)) && quota.TryHit(caller, PerPersonPerDay, daily);
 
-        // The same search already on its way to YouTube is shared: a burst of identical searches costs one call and one slot.
-        if (cache.Running(text) is not { } search)
+        // A shared search that someone else's limit refused is tried again as this caller's own, at most twice.
+        for (var attempt = 0; ; attempt++)
         {
-            // Only searches that reach YouTube count; the per-person limit goes first, so one person can't use up everyone's.
-            var caller = CurrentUser.From(http).Id?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "api";
-            var daily = (await settings.GetAsync<YouTubeSettings>(YouTubeSettings.Section, http.RequestAborted)).EffectiveDailySearches;
-            if (!limits.TryHit("youtube-user:" + caller, PerPersonPerMinute, TimeSpan.FromMinutes(1)) || !quota.TryHit(caller, PerPersonPerDay, daily))
+            if (cache.Find(text) is { } cached)
             {
-                return OrganizrResponse.Error(TooMany, StatusCodes.Status429TooManyRequests);
+                return Success(cached);
             }
 
             // The call belongs to no one caller, so whoever started it leaving doesn't cancel it for the others; the
             // client's own timeout ends it.
-            search = cache.Start(text, () => clients.Create<YouTubeClient>(ClientName, YouTubeClient.Server).SearchAsync(key, text, CancellationToken.None));
-        }
+            var search = cache.Search(text, Admit, () => clients.Create<YouTubeClient>(ClientName, YouTubeClient.Server).SearchAsync(key, text, CancellationToken.None),
+                out var joined);
+            YouTubeSearch result;
+            try
+            {
+                result = await search.WaitAsync(http.RequestAborted);
+            }
+            catch (Exception exception) when (HomepageEndpoints.IsWidgetFailure(exception, http))
+            {
+                // The request URL holds the key; only the exception's type is logged.
+                LogFailed(loggers.CreateLogger(typeof(YouTubeCompat)), exception.GetType().Name);
+                return OrganizrResponse.Error(ConnectionError, StatusCodes.Status500InternalServerError);
+            }
 
-        try
-        {
-            var answer = await search.WaitAsync(http.RequestAborted);
-            return answer.Videos is { } videos ? Success(videos) : OrganizrResponse.Error(ConnectionError, StatusCodes.Status409Conflict);
-        }
-        catch (Exception exception) when (HomepageEndpoints.IsWidgetFailure(exception, http))
-        {
-            // The request URL holds the key; only the exception's type is logged.
-            LogFailed(loggers.CreateLogger(typeof(YouTubeCompat)), exception.GetType().Name);
-            return OrganizrResponse.Error(ConnectionError, StatusCodes.Status500InternalServerError);
+            if (result.Limited && joined && attempt < 2)
+            {
+                continue;
+            }
+
+            return result.Videos is { } videos ? Success(videos)
+                : result.Limited ? OrganizrResponse.Error(TooMany, StatusCodes.Status429TooManyRequests)
+                : OrganizrResponse.Error(ConnectionError, StatusCodes.Status409Conflict);
         }
     }
-
     private static IResult Success(IReadOnlyList<YouTubeVideo> videos) => OrganizrResponse.Success(new { items = videos.Select(Item).ToList() });
 
     private static object Item(YouTubeVideo video) => new

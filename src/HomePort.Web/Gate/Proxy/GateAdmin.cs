@@ -27,6 +27,11 @@ internal sealed class GateAppForm
     public string? PathPrefixes { get; set; }
     public bool PreserveHost { get; set; } = true;
     public bool PassPortalCookies { get; set; }
+    public GateCookieForwarding ForwardCookies { get; set; }
+
+    /// <summary>Cookie names, separated by commas, spaces or lines.</summary>
+    public string? CookieAllowList { get; set; }
+
     public bool HostOnlyCookie { get; set; }
     public GateFraming Framing { get; set; }
 
@@ -145,6 +150,12 @@ internal static class GateAdmin
             return Invalid($"Not a site address: {badAncestor}. Use an origin like https://dash.example.com, at most {MaxFrameAncestors}.");
         }
 
+        var (cookieNames, badCookie) = GateCookiePolicy.Parse(form.CookieAllowList);
+        if (badCookie is not null)
+        {
+            return Invalid(badCookie);
+        }
+
         var message = form.MaintenanceMessage?.Trim();
         if (message?.Length > 500)
         {
@@ -188,6 +199,8 @@ internal static class GateAdmin
         app.PathPrefixes = prefixes;
         app.PreserveHost = form.PreserveHost;
         app.PassPortalCookies = form.PassPortalCookies;
+        app.ForwardCookies = Enum.IsDefined(form.ForwardCookies) ? form.ForwardCookies : GateCookieForwarding.All;
+        app.CookieAllowList = cookieNames;
         app.HostOnlyCookie = form.HostOnlyCookie;
         app.Framing = Enum.IsDefined(form.Framing) ? form.Framing : GateFraming.AppDecides;
         app.ExtraFrameAncestors = ancestors;
@@ -200,8 +213,8 @@ internal static class GateAdmin
         var entry = db.Entry(app);
         var changed = entry.State == EntityState.Added
             ? null
-            : entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name == nameof(GatedApp.Framing)
-                ? $"Framing ({p.OriginalValue} -> {p.CurrentValue})"
+            : entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name is nameof(GatedApp.Framing) or nameof(GatedApp.ForwardCookies)
+                ? $"{p.Metadata.Name} ({p.OriginalValue} -> {p.CurrentValue})"
                 : p.Metadata.Name).ToList();
         await db.SaveChangesAsync();
         AdminAudit.Add(db, caller, time, form.Id is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app.Id, app.Host, changed));
@@ -247,6 +260,8 @@ internal static class GateAdmin
         PathPrefixes = string.Join(", ", app.PathPrefixes),
         PreserveHost = app.PreserveHost,
         PassPortalCookies = app.PassPortalCookies,
+        ForwardCookies = app.ForwardCookies,
+        CookieAllowList = string.Join(", ", app.CookieAllowList),
         HostOnlyCookie = app.HostOnlyCookie,
         Framing = app.Framing,
         ExtraFrameAncestors = string.Join(", ", app.ExtraFrameAncestors),
@@ -266,15 +281,23 @@ internal static class GateAdmin
         var origins = new List<string>();
         foreach (var item in GateRules.SplitList(text))
         {
-            if (GateFramingRewrite.NormalizeOrigin(item) is not { } origin || origins.Count >= MaxFrameAncestors)
+            if (GateFramingRewrite.NormalizeOrigin(item) is not { } origin)
             {
                 return ([], item);
             }
 
-            if (!origins.Contains(origin, StringComparer.OrdinalIgnoreCase))
+            // The limit counts distinct sites: the same origin typed twice (or in another case) is one.
+            if (origins.Contains(origin, StringComparer.OrdinalIgnoreCase))
             {
-                origins.Add(origin);
+                continue;
             }
+
+            if (origins.Count >= MaxFrameAncestors)
+            {
+                return ([], item);
+            }
+
+            origins.Add(origin);
         }
 
         return (origins, null);

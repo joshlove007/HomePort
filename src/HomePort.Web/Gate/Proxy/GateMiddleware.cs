@@ -19,6 +19,7 @@ internal static partial class GateMiddleware
     private const string RouteItem = "homeport:gate-route";
     private const string IdentityItem = "homeport:gate-identity";
     private const string PrivateItem = "homeport:gate-private";
+    private const string SessionItem = "homeport:gate-session";
 
     // What HomePort's own middleware put on every response; the app's response brings its own.
     private static readonly string[] HomePortResponseHeaders =
@@ -88,6 +89,9 @@ internal static partial class GateMiddleware
     /// <summary>The response is gated content, so browsers must check access again before reusing it.</summary>
     public static bool IsPrivate(HttpContext http) => http.Items.ContainsKey(PrivateItem);
 
+    /// <summary>The HomePort session of the caller the gate let through (allowed or not, when the mode let them pass), or null for a guest. Server-side only.</summary>
+    public static string? SessionId(HttpContext http) => http.Items.TryGetValue(SessionItem, out var value) ? value as string : null;
+
     /// <summary>
     /// The first step of every gate route's YARP pipeline: maintenance, then the access decision for the app's mode, then
     /// forwarding, then a friendly page if the app couldn't be reached.
@@ -139,6 +143,11 @@ internal static partial class GateMiddleware
             http.Items[IdentityItem] = caller;
         }
 
+        if (caller.SessionId is { } sessionId)
+        {
+            http.Items[SessionItem] = sessionId;
+        }
+
         // Only an anonymous request for an open path may keep the app's public caching: anything gated, anything carrying
         // identity headers and anything a signed-in browser asked for is private, so no shared cache serves it to others.
         if (route.Mode != Data.GateMode.Paths || needsSignIn || caller.UserId is not null)
@@ -157,6 +166,14 @@ internal static partial class GateMiddleware
 
     private static async Task DenyAsync(HttpContext http, GateRoute route, ForwardAuthIdentity caller)
     {
+        // A denied caller has no valid Jellyfin hand-off here, so a readable Jellyfin cookie an ended session left is
+        // deleted too. Registered for when the headers go out: the answers below clear the response first.
+        http.Response.OnStarting(() =>
+        {
+            Sso.Jellyfin.JellyfinHandoff.Apply(http, route, sessionId: null);
+            return Task.CompletedTask;
+        });
+
         var portal = SignInLinks.PortalBase(http);
         var browser = GateRules.IsBrowserNavigation(http.Request);
         if (caller.UserId is not null)

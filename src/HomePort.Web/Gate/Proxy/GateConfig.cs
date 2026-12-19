@@ -41,6 +41,21 @@ internal sealed record GateRoute(
 
     /// <summary>Experimental HomePort button on the app's pages (<see cref="BarInjection"/>).</summary>
     public bool InjectBar { get; init; }
+
+    /// <summary>Which of the browser's cookies the app gets (<see cref="GateCookiePolicy"/>).</summary>
+    public GateCookieForwarding ForwardCookies { get; init; }
+
+    /// <summary>The names <see cref="GateCookieForwarding.OnlyNamed"/> passes.</summary>
+    public IReadOnlyList<string> CookieAllowList { get; init; } = [];
+
+    /// <summary>The tag of the framing settings for the app's validators, or null without a framing choice (<see cref="GateValidators"/>).</summary>
+    public string? ValidatorTag { get; init; }
+
+    /// <summary>This is the host Jellyfin single sign-on hands its session to (<see cref="Sso.Jellyfin.JellyfinHandoff"/>), whether SSO is on or not.</summary>
+    public bool JellyfinHost { get; init; }
+
+    /// <summary>Jellyfin single sign-on is on (only read for the <see cref="JellyfinHost"/>).</summary>
+    public bool JellyfinSsoEnabled { get; init; }
 }
 
 /// <summary>
@@ -113,13 +128,14 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
                 : [];
 
             var globalLan = GateRules.ParseNetworks(gate.LanNetworks).Networks;
+            var (jellyfinHost, jellyfinEnabled) = enabled ? await Sso.Jellyfin.JellyfinHandoff.HostAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), cancellationToken) : (null, false);
             var revision = ++_revision;
             var byHost = new Dictionary<string, GateRoute>(StringComparer.Ordinal);
             foreach (var app in apps)
             {
                 if (ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision) is { } route && route.Host != PortalHost)
                 {
-                    byHost.TryAdd(route.Host, route);
+                    byHost.TryAdd(route.Host, route.Host == jellyfinHost ? route with { JellyfinHost = true, JellyfinSsoEnabled = jellyfinEnabled } : route);
                 }
                 else
                 {
@@ -180,6 +196,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         }
 
         var lan = GateRules.ParseNetworks(app.LanCidrs).Networks;
+        IReadOnlyList<string> extraOrigins = [.. app.ExtraFrameAncestors.Select(GateFramingRewrite.NormalizeOrigin).OfType<string>().Concat(homePortAncestors).Distinct(StringComparer.OrdinalIgnoreCase)];
         return new GateRoute(
             app.Id,
             GateSettings.NormalizeHostName(app.Host),
@@ -198,9 +215,15 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             app.MaintenanceMessage,
             app.Framing,
             portalOrigin,
-            [.. app.ExtraFrameAncestors.Select(GateFramingRewrite.NormalizeOrigin).OfType<string>().Concat(homePortAncestors).Distinct(StringComparer.OrdinalIgnoreCase)],
+            extraOrigins,
             app.FixHttpRedirects,
-            revision) { InjectBar = app.InjectBar };
+            revision)
+        {
+            InjectBar = app.InjectBar,
+            ForwardCookies = Enum.IsDefined(app.ForwardCookies) ? app.ForwardCookies : GateCookieForwarding.OnlyNamed,
+            CookieAllowList = [.. app.CookieAllowList],
+            ValidatorTag = GateValidators.Tag(app.Framing, portalOrigin, extraOrigins),
+        };
     }
 
     private static RouteConfig ToRouteConfig(GateRoute route) => new()

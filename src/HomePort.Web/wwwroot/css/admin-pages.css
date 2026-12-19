@@ -12,6 +12,95 @@
   margin-bottom: 24px;
 }
 
+/* The admin page template (AdminPageShell): one content column at most 720px wide, so a form reads as a form, with an
+   optional help column beside it from 1280px. Lists and tables (Wide) take the whole width. */
+.hp-admin-page {
+  max-width: 720px;
+}
+
+.hp-admin-page-wide {
+  max-width: none;
+}
+
+.hp-page-heading {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.hp-page-description {
+  max-width: 72ch;
+  margin-top: 4px;
+}
+
+.hp-page-docs {
+  margin-left: .35rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hp-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.hp-page-main {
+  min-width: 0;
+}
+
+.hp-page-help {
+  margin-top: 24px;
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: var(--mud-palette-background-gray);
+  color: var(--mud-palette-text-secondary);
+  font-size: .875rem;
+  line-height: 1.5;
+}
+
+.hp-page-help h2,
+.hp-page-help h3 {
+  margin: 0 0 6px;
+  color: var(--mud-palette-text-primary);
+  font-size: .9375rem;
+  font-weight: 600;
+}
+
+.hp-page-help p {
+  margin: 0 0 10px;
+}
+
+@media (min-width: 1280px) {
+  .hp-admin-page-help {
+    max-width: calc(720px + 32px + 280px);
+  }
+
+  .hp-admin-page-help .hp-page-body {
+    display: grid;
+    grid-template-columns: minmax(0, 720px) 280px;
+    gap: 32px;
+    align-items: start;
+  }
+
+  .hp-admin-page-help .hp-page-help {
+    position: sticky;
+    top: calc(var(--hp-header-height, 64px) + 24px);
+    margin-top: 0;
+  }
+}
+
+/* The widget's switch, who-sees-it and refresh, under the title of its settings page. */
+.hp-admin-placement {
+  margin-bottom: 24px;
+}
+
+/* Card sections inside the content column. */
+.hp-form-section + .hp-form-section {
+  margin-top: 16px;
+}
+
 /* Overview: a main column (checklist, activity) and a side column (health, quick links). */
 .hp-overview {
   display: grid;
@@ -385,4 +474,61 @@
 
 .mud-snackbar {
   border-radius: 8px;
+}
+
+/* A form inside a Wide page (the gate's settings above its table of apps). */
+.hp-form-column {
+  max-width: 720px;
+}
+
+.hp-page-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+/* The status vocabulary (StatusBadge): Off, Needs setup, OK, Problem. One colour each from the shared status tokens,
+   which are 4.5:1 or more on the surface in both themes, and a dot so it never rests on colour alone. */
+.hp-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: .8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hp-status::before {
+  content: "";
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.hp-status-off {
+  color: var(--mud-palette-text-secondary);
+}
+
+.hp-status-setup {
+  color: var(--hp-warn);
+}
+
+.hp-status-ok {
+  color: var(--hp-ok);
+}
+
+.hp-status-problem {
+  color: var(--hp-error);
+}
+
+.hp-status-detail {
+  color: var(--mud-palette-text-secondary);
+  font-weight: 400;
+}
+
+/* Selected and primary chips: MudBlazor's primary on its own tint is just under 4.5:1 in both themes, so the text takes
+   the one-step-darker (light) or lighter (dark) blue of --hp-info. */
+.mud-chip.mud-chip-color-primary:is(.mud-chip-outlined, .mud-chip-text) {
+  color: var(--hp-info);
 }

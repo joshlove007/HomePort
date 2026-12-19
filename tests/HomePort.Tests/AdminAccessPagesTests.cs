@@ -84,6 +84,8 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     [InlineData("user.update", "User 5 'bob': email, group", "User 'bob': email, group")]
     [InlineData("bookmark-category.delete", "Bookmark category 12 'Media'", "Bookmark category 'Media'")]
     [InlineData("signin.ok", "method=local ip=192.0.2.7", "Password · from 192.0.2.7")]
+    [InlineData("signin.ok", "method=local ip=::1", "Password · this computer")]
+    [InlineData("signin.failed", "ip=127.0.0.1", "this computer")]
     [InlineData("signin.ok", "method=oidc:entra ip=192.0.2.7", "Microsoft · from 192.0.2.7")]
     [InlineData("signin.failed", "ip=198.51.100.9", "from 198.51.100.9")]
     [InlineData("signin.oidc", "Signed in with entra", "Microsoft")]

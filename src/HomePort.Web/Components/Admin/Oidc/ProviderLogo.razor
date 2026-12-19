@@ -1,5 +1,7 @@
+@using HomePort.Web.Tabs
 @* A single sign-on provider's mark: Microsoft's four squares (as on the sign-in page, per Microsoft's sign-in branding
-   guidelines) and a neutral key (Material icon, Apache-2.0) for everyone else, whose logo licences are unclear. *@
+   guidelines) and the provider's logo from dashboard-icons (Apache-2.0) for the others. A provider without one there
+   (the generic OpenID Connect entry) gets the portal's generic icon, and so does a logo that fails to load (header.js). *@
 
 @if (ProviderId == OidcPresets.Entra)
 {
@@ -7,7 +9,7 @@
 }
 else
 {
-    <svg class="hp-access-logo" viewBox="0 0 24 24" width="@Size" height="@Size" fill="currentColor" aria-hidden="true" focusable="false">@((MarkupString)Icons.Material.Outlined.Key)</svg>
+    <img class="hp-access-logo" src="@Logo(ProviderId).Url" alt="" width="@Size" height="@Size" loading="lazy" referrerpolicy="no-referrer" data-fallback="@TabIcon.FallbackUrl" />
 }
 
 @code {
@@ -16,4 +18,12 @@ else
 
     [Parameter]
     public int Size { get; set; } = 20;
+
+    /// <summary>The provider's dashboard-icons logo, or the generic icon.</summary>
+    internal static TabIcon Logo(string providerId) => TabIcons.Logo(providerId.ToLowerInvariant() switch
+    {
+        "pocketid" => "pocket-id",
+        "generic" => null,
+        var id => id,
+    });
 }

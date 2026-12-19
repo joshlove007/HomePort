@@ -11,14 +11,12 @@
 
 <PageTitle>Groups · Admin · HomePort</PageTitle>
 
-<div class="hp-page-head">
-    <MudText Typo="Typo.h5" HtmlTag="h1">Groups</MudText>
+<AdminPageShell Title="Groups" Wide="true"
+                Description="From most to least privileged. A tab for &quot;Users and above&quot; is seen by Users and by every group listed above them. The built-in groups can be renamed but not deleted; new groups go between User and Guest.">
+<Actions>
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add group</MudButton>
-</div>
-<p class="hp-page-intro">
-    From most to least privileged. A tab for "Users and above" is seen by Users and by every group listed above them.
-    The built-in groups can be renamed but not deleted; new groups go between User and Guest.
-</p>
+</Actions>
+<ChildContent>
 
 @if (_groups is null)
 {
@@ -96,6 +94,8 @@ else
         }
     </div>
 }
+</ChildContent>
+</AdminPageShell>
 
 @code {
     private List<Group>? _groups;

@@ -1,7 +1,8 @@
 @* The quick switcher: Ctrl+K (Cmd+K on a Mac) or the header's Search button opens it. A search box over every tab
    the caller can see and, for Co-Admins and up, the admin pages; js/palette.js filters and moves the selection, and
    Enter opens the entry the way the sidebar does (tab links carry data-hp-tab, so portal.js switches panes). The
-   rows are links, so a mouse works without any of that. *@
+   rows are links, so a mouse works without any of that. On the admin pages (App.razor) a tab row loads the portal and
+   an admin page row stays in the live admin (data-enhance-nav). *@
 <div id="hp-palette" class="hp-palette" hidden>
     <div class="hp-palette-scrim" data-hp-palette-close></div>
     <div class="hp-palette-box" role="dialog" aria-modal="true" aria-labelledby="hp-palette-label">
@@ -23,7 +24,8 @@
                 <li role="presentation">
                     <a id="@($"hp-palette-option-{i}")" class="hp-palette-option" role="option" aria-selected="false" tabindex="-1"
                        href="@entry.Href" data-hp-tab="@entry.TabName" data-hp-name="@entry.Name" data-hp-detail="@entry.Detail"
-                       target="@(entry.NewWindow ? "_blank" : null)" rel="@(entry.NewWindow ? "noopener" : null)">
+                       target="@(entry.NewWindow ? "_blank" : null)" rel="@(entry.NewWindow ? "noopener" : null)"
+                       data-enhance-nav="@(entry.AdminPage ? null : "false")">
                         @if (entry.Icon is { } icon)
                         {
                             <span class="hp-icon-tile"><TabIconView Icon="icon" /></span>
@@ -60,5 +62,5 @@
     [Parameter, EditorRequired]
     public IReadOnlyList<QuickSwitcherEntry> Entries { get; set; } = [];
 
-    private string Placeholder => Entries.Any(entry => entry.Svg is not null) ? "Search apps and admin pages" : "Search apps";
+    private string Placeholder => Entries.Any(entry => entry.AdminPage) ? "Search apps and admin pages" : "Search apps";
 }

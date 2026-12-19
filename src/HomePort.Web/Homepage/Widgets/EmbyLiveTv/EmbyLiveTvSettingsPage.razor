@@ -9,52 +9,50 @@
 
 <PageTitle>Emby Live TV · Homepage · Admin · HomePort</PageTitle>
 
-<div class="hp-page-header">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Emby Live TV</MudText>
-        <MudText Class="mud-text-secondary">
-            What Emby is recording now, what's scheduled and what it recorded last. The card uses the server and API key from the
-            <MudLink Href="/admin/homepage/emby">Emby page</MudLink>; HomePort calls Emby from the server, so the key never reaches anyone's browser.
-        </MudText>
-    </div>
-</div>
-
-@if (_form is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudPaper Outlined="true" Class="pa-4">
-        <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
-        <MudGrid Class="mt-1">
-            <MudItem xs="12" sm="4">
-                <MudNumericField T="int" @bind-Value="_form.DaysShown" Label="Scheduled recordings" Min="1" Max="60" HideSpinButtons="true"
-                                 Adornment="Adornment.End" AdornmentText="days" HelperText="How far ahead the Scheduled list looks" />
-            </MudItem>
-            <MudItem xs="12" sm="4">
-                <MudNumericField T="int" @bind-Value="_form.MaxItems" Label="Longest list" Min="1" Max="EmbyLiveTvSettings.MaxListItems" HideSpinButtons="true"
-                                 HelperText="Recordings shown now and scheduled" />
-            </MudItem>
-            <MudItem xs="12" sm="4">
-                <MudNumericField T="int" @bind-Value="_form.MaxCompletedItems" Label="Finished recordings" Min="0" Max="EmbyLiveTvSettings.MaxListItems" HideSpinButtons="true"
-                                 HelperText="How many of the latest to show" />
-            </MudItem>
-        </MudGrid>
-        <MudSwitch T="bool" @bind-Value="_form.ShowCompleted" Color="Color.Primary" Class="mt-4" Label="Show recently finished recordings" />
-        <MudSwitch T="bool" @bind-Value="_form.ShowSeriesInfo" Color="Color.Primary" Label="Show episode titles and series recordings" />
-        <MudSwitch T="bool" @bind-Value="_form.ShowDuration" Color="Color.Primary" Label="Show how long each recording is" />
-        <MudSwitch T="bool" @bind-Value="_form.CompactView" Color="Color.Primary" Label="Compact: titles only, no channel or times" />
-        <div class="mt-4">
-            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
-        </div>
-        @if (_test is { } test)
+<AdminPageShell Title="Emby Live TV">
+    <DescriptionContent>
+        What Emby is recording now, what's scheduled and what it recorded last. The card uses the server and API key from the
+        <MudLink Href="/admin/homepage/emby">Emby page</MudLink>; HomePort calls Emby from the server, so the key never reaches anyone's browser.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_form is null)
         {
-            <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
         }
-    </MudPaper>
-    <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
-}
+        else
+        {
+            <MudPaper Outlined="true" Class="pa-4">
+                <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
+                <MudGrid Class="mt-1">
+                    <MudItem xs="12" sm="4">
+                        <MudNumericField T="int" @bind-Value="_form.DaysShown" Label="Scheduled recordings" Min="1" Max="60" HideSpinButtons="true"
+                                         Adornment="Adornment.End" AdornmentText="days" HelperText="How far ahead the Scheduled list looks" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4">
+                        <MudNumericField T="int" @bind-Value="_form.MaxItems" Label="Longest list" Min="1" Max="EmbyLiveTvSettings.MaxListItems" HideSpinButtons="true"
+                                         HelperText="Recordings shown now and scheduled" />
+                    </MudItem>
+                    <MudItem xs="12" sm="4">
+                        <MudNumericField T="int" @bind-Value="_form.MaxCompletedItems" Label="Finished recordings" Min="0" Max="EmbyLiveTvSettings.MaxListItems" HideSpinButtons="true"
+                                         HelperText="How many of the latest to show" />
+                    </MudItem>
+                </MudGrid>
+                <MudSwitch T="bool" @bind-Value="_form.ShowCompleted" Color="Color.Primary" Class="mt-4" Label="Show recently finished recordings" />
+                <MudSwitch T="bool" @bind-Value="_form.ShowSeriesInfo" Color="Color.Primary" Label="Show episode titles and series recordings" />
+                <MudSwitch T="bool" @bind-Value="_form.ShowDuration" Color="Color.Primary" Label="Show how long each recording is" />
+                <MudSwitch T="bool" @bind-Value="_form.CompactView" Color="Color.Primary" Label="Compact: titles only, no channel or times" />
+                <div class="mt-4">
+                    <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
+                </div>
+                @if (_test is { } test)
+                {
+                    <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
+                }
+            </MudPaper>
+            <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+        }
+    </ChildContent>
+</AdminPageShell>
 
 @code {
     private readonly FormSnapshot _saved = new();

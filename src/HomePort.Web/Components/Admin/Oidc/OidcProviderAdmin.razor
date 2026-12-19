@@ -26,15 +26,9 @@ else if (_provider is not null)
             <li aria-current="page">@_preset.NameFor(_provider)</li>
         </ol>
     </nav>
-    <div class="hp-access-head">
-        <div class="hp-access-person">
-            <span class="hp-access-tile hp-access-tile-large hp-access-tile-logo" aria-hidden="true"><ProviderLogo ProviderId="@_preset.Id" Size="28" /></span>
-            <div>
-                <MudText Typo="Typo.h5" HtmlTag="h1">@_preset.NameFor(_provider)</MudText>
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">@(!_provider.Enabled ? "Not on the sign-in page" : _ssoEnabled ? "On the sign-in page" : "Paused: single sign-on is off")</MudText>
-            </div>
-        </div>
-    </div>
+    <AdminPageShell Title="@_preset.NameFor(_provider)" Description="@(!_provider.Enabled ? "Not on the sign-in page" : _ssoEnabled ? "On the sign-in page" : "Paused: single sign-on is off")">
+    <Icon><span class="hp-access-tile hp-access-tile-large hp-access-tile-logo"><ProviderLogo ProviderId="@_preset.Id" Size="28" /></span></Icon>
+    <ChildContent>
     <OidcExpiryAlerts />
 
     @if (!_isAdmin)
@@ -85,7 +79,7 @@ else if (_provider is not null)
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
                 Only for people signing in with @_preset.NameFor(_provider). Leave this empty to use the <MudLink Href="/admin/oidc">global mappings</MudLink>.
             </MudText>
-            <GroupMappingEditor Rows="_mappingRows" Groups="_groups" Mode="@_mappingMode" ReadOnly="@(!_isAdmin)" Inherited="_globalMappings"
+            <GroupMappingEditor Rows="_mappingRows" RowsChanged="StateHasChanged" Groups="_groups" Mode="@_mappingMode" ReadOnly="@(!_isAdmin)" Inherited="_globalMappings"
                                 DefaultGroupId="_global.DefaultGroupId" UpdateGroups="_provider.ShouldUpdateGroups(_global)"
                                 EmptyText="None of its own: the global mappings apply." />
             <MudSelect Variant="Variant.Outlined" Margin="Margin.Dense" T="string" @bind-Value="_provider.UpdateGroupsOnLogin" Label="Update the group on every sign-in" Class="mt-4">
@@ -101,11 +95,7 @@ else if (_provider is not null)
             </MudForm>
         </MudCardContent>
         <MudCardActions>
-            @if (_isAdmin)
-            {
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-            }
-            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" Class="ml-2">Test discovery</MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test discovery</MudButton>
         </MudCardActions>
     </MudCard>
 
@@ -178,10 +168,18 @@ else if (_provider is not null)
             </tbody>
         </MudSimpleTable>
     }
+    <UnsavedChangesBar Dirty="@(_isAdmin && _saved.IsDirty(Snapshot))" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
+    </ChildContent>
+    </AdminPageShell>
 }
 </BrowserZone>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares (only Admins can save here); Discard reads the saved settings again.
+    private object Snapshot => new { _provider, _mappingRows, _secret, _scopes, _secretExpires };
+
     [Parameter]
     public string Provider { get; set; } = string.Empty;
 
@@ -255,6 +253,7 @@ else if (_provider is not null)
         _secret = await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(OidcProviderSettings.SecretName(_preset.Id)) is null ? string.Empty : SecretStore.Masked;
         _certificate = _preset.IsEntra ? Certificates.Current : null;
         await LoadLinksAsync();
+        _saved.Take(Snapshot);
     }
 
     private async Task LoadLinksAsync()
