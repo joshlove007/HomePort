@@ -58,7 +58,7 @@ who may use it.
   Each person can send 20 a minute. Only the newest `CHAT-messageLoadLimit` (default 200, at most 500) are shown.
 - **Live:** the page listens on a server-sent event stream (`/api/plugins/chat/stream`); no outside service (Organizr
   used Pusher, whose keys are kept unused in the unmapped bag and secret store). An open stream checks every 30
-  seconds that its session still works and its group may still chat, and ends otherwise. At most 200 streams, 5 per
+  seconds that its session still works and its group may still chat, and ends otherwise. A stream more than 64 events behind ends too, and the page reconnects and reloads the history. At most 200 streams, 5 per
   person. With several HomePort instances, people on another instance see new messages when they reload.
 - **Deleting:** Co-Admins and Admins delete single messages on the chat page or the admin page, or all of them
   (audited as `chat.delete` / `chat.clear`, without the text). *Keep messages for* deletes older ones once a day (0,
