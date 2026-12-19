@@ -501,8 +501,24 @@
   min-width: 0;
 }
 
-.hp-duration-unit {
+.hp-duration-unit,
+.hp-duration > .mud-select {
   flex: 0 0 132px;
+  min-width: 0;
+}
+
+/* In a widget row the cell is narrow: the unit takes a fixed share, so rows line up whatever unit they show. */
+.hp-widget-cell .hp-duration > .mud-select {
+  flex-basis: 112px;
+}
+
+/* RefreshField's help line, under the number and the unit together. */
+.hp-refresh-help {
+  margin-top: 3px;
+  padding: 0 14px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .75rem;
+  line-height: 1.66;
 }
 
 /* Snackbars (bottom centre, UiSetup): plain messages and successes are a calm inverse surface, not saturated green. */

@@ -51,8 +51,8 @@
                                 </MudSwitch>
                                 @if (_isAdmin)
                                 {
-                                    <MudMenu Icon="@Icons.Material.Filled.MoreVert" Size="Size.Small" AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight"
-                                             aria-label="@($"More for {block.Name}")">
+                                    <MudMenu Icon="@Icons.Material.Filled.MoreVert" AriaLabel="@($"More for {block.Name}")" Dense="true"
+                                             AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
                                         <MudMenuItem OnClick="() => Remove(block)" Class="hp-menu-danger">Remove block</MudMenuItem>
                                     </MudMenu>
                                 }

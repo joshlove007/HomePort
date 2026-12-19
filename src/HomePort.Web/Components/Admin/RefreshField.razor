@@ -3,21 +3,29 @@
 @* How often a homepage card reloads, the same control everywhere: a number and seconds / minutes / hours (like
    DurationField), in whole seconds as the widgets' refresh settings keep them, with the default in words. A stored
    value is shown in the largest unit that holds it exactly, so opening and saving never changes it. *@
-<div class="hp-duration hp-refresh @Class">
-    <MudNumericField T="decimal" Immediate="Immediate" Label="@Label" Value="_amount" ValueChanged="AmountChangedAsync" Min="0" Max="MaxAmount(_unit)"
-                     HideSpinButtons="true" HelperText="@Help" Disabled="Disabled" Class="hp-duration-amount" aria-label="@AriaLabel" />
-    <MudSelect T="DurationUnit" Label="Unit" Value="_unit" ValueChanged="UnitChangedAsync" Disabled="Disabled" Class="hp-duration-unit"
-               aria-label="@($"{AriaLabel ?? Label}: unit")">
-        @foreach (var unit in Units)
-        {
-            <MudSelectItem T="DurationUnit" Value="unit">@Durations.Name(unit, _amount)</MudSelectItem>
-        }
-    </MudSelect>
+<div class="hp-refresh @Class">
+    <div class="hp-duration">
+        <MudNumericField T="decimal" Immediate="Immediate" Label="@Label" Value="_amount" ValueChanged="AmountChangedAsync" Min="0" Max="MaxAmount(_unit)"
+                         HideSpinButtons="true" Disabled="Disabled" Class="hp-duration-amount" aria-label="@AriaLabel" aria-describedby="@(Help is null ? null : _helpId)" />
+        <MudSelect T="DurationUnit" Label="Unit" Value="_unit" ValueChanged="UnitChangedAsync" Disabled="Disabled" Class="hp-duration-unit"
+                   aria-label="@($"{AriaLabel ?? Label}: unit")">
+            @foreach (var unit in Units)
+            {
+                <MudSelectItem T="DurationUnit" Value="unit">@Durations.Name(unit, _amount)</MudSelectItem>
+            }
+        </MudSelect>
+    </div>
+    @* Under both fields, so "Default: 10 seconds." fits on one line in a narrow row. *@
+    @if (Help is { } help)
+    {
+        <div id="@_helpId" class="mud-input-helper-text hp-refresh-help">@help</div>
+    }
 </div>
 
 @code {
     private static readonly DurationUnit[] Units = [DurationUnit.Seconds, DurationUnit.Minutes, DurationUnit.Hours];
 
+    private readonly string _helpId = "hp-refresh-" + Guid.NewGuid().ToString("N")[..8];
     private decimal _amount;
     private DurationUnit _unit = DurationUnit.Seconds;
 
