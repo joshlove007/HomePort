@@ -130,6 +130,36 @@ public sealed partial class PageTests : IClassFixture<HomePortFactory>
         Assert.Empty(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
     }
 
+    [Fact]
+    public async Task Pages_link_a_web_app_manifest_whose_icons_download()
+    {
+        using var client = _factory.AnonymousClient();
+        var ct = TestContext.Current.CancellationToken;
+        var html = await client.GetStringAsync(new Uri("/signin", UriKind.Relative), ct);
+
+        var link = ManifestLink().Match(html);
+        Assert.True(link.Success, "The page doesn't link a manifest");
+        Assert.Contains("<link rel=\"apple-touch-icon\" href=\"pwa/apple-touch-icon.png\"", html, StringComparison.Ordinal);
+        using var response = await client.GetAsync(new Uri("/" + link.Groups[1].Value, UriKind.Relative), ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/manifest+json", response.Content.Headers.ContentType?.MediaType);
+
+        using var manifest = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        Assert.Equal("HomePort", manifest.RootElement.GetProperty("name").GetString());
+        Assert.Equal("standalone", manifest.RootElement.GetProperty("display").GetString());
+        var icons = manifest.RootElement.GetProperty("icons").EnumerateArray().ToList();
+        Assert.Contains(icons, icon => icon.GetProperty("purpose").GetString() == "maskable");
+        foreach (var src in icons.Select(icon => icon.GetProperty("src").GetString()).Append("/pwa/apple-touch-icon.png"))
+        {
+            using var image = await client.GetAsync(new Uri(src!, UriKind.Relative), ct);
+            Assert.Equal(HttpStatusCode.OK, image.StatusCode);
+            Assert.Equal("image/png", image.Content.Headers.ContentType?.MediaType);
+        }
+    }
+
+    [GeneratedRegex(@"<link rel=""manifest"" href=""([^""]+)""")]
+    private static partial Regex ManifestLink();
+
     [GeneratedRegex(@"_framework/blazor\.web[^""]*\.js")]
     private static partial Regex BlazorScript();
 }

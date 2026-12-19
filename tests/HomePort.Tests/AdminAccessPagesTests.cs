@@ -1,0 +1,154 @@
+using HomePort.Data;
+using HomePort.Web.Components.Admin;
+using HomePort.Web.Components.Admin.Audit;
+
+namespace HomePort.Tests;
+
+/// <summary>The users table's menu, the audit log in words, and times in words.</summary>
+public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
+{
+    private readonly HomePortFactory _factory;
+
+    public AdminAccessPagesTests(HomePortFactory factory) => _factory = factory;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private static readonly UserMenuFacts Everything = new("bob", IsSelf: false, CanManage: true, CanSignOut: true, CallerIsAdmin: true,
+        HasPassword: true, HasTwoFactor: true, CanLinkDirectory: true, HasSsoLinks: true);
+
+    [Fact]
+    public void Every_action_that_ends_sessions_weakens_sign_in_or_deletes_asks_first()
+    {
+        var items = UserMenu.For(Everything).ToDictionary(i => i.Action);
+
+        Assert.Equal(Enum.GetValues<UserAction>().Order(), items.Keys.Order());
+        foreach (var action in new[] { UserAction.SignOutEverywhere, UserAction.ResetTwoFactor, UserAction.LinkDirectory, UserAction.RemoveSsoLinks, UserAction.Delete })
+        {
+            Assert.NotNull(items[action].Confirm);
+            Assert.Contains("bob", items[action].Confirm!.Message, StringComparison.Ordinal);
+        }
+
+    }
+
+    [Fact]
+    public async Task A_confirmed_action_runs_and_a_cancelled_one_does_not()
+    {
+        var delete = UserMenu.For(Everything).Single(i => i.Action == UserAction.Delete);
+        var sessions = UserMenu.For(Everything).Single(i => i.Action == UserAction.Sessions);
+        var asked = new List<string>();
+        var ran = 0;
+
+        Assert.False(await UserMenu.RunAsync(delete, q => { asked.Add(q.Title); return Task.FromResult(false); }, () => { ran++; return Task.CompletedTask; }));
+        Assert.Equal(0, ran);
+        Assert.True(await UserMenu.RunAsync(delete, q => { asked.Add(q.Title); return Task.FromResult(true); }, () => { ran++; return Task.CompletedTask; }));
+        Assert.Equal(1, ran);
+        Assert.True(await UserMenu.RunAsync(sessions, _ => throw new InvalidOperationException("Sessions only opens a page"), () => { ran++; return Task.CompletedTask; }));
+        Assert.Equal(["Delete user", "Delete user"], asked);
+    }
+
+    [Fact]
+    public void Nobody_is_offered_deleting_themselves_or_what_their_group_may_not_do()
+    {
+        var self = UserMenu.For(Everything with { IsSelf = true }).Select(i => i.Action);
+        var coAdminOnAdmin = UserMenu.For(Everything with { CanManage = false, CanSignOut = false, CallerIsAdmin = false }).Select(i => i.Action);
+
+        Assert.DoesNotContain(UserAction.Delete, self);
+        Assert.Equal([UserAction.Sessions], coAdminOnAdmin);
+    }
+
+    [Theory]
+    [InlineData("homepage.update", "Changed homepage widget")]
+    [InlineData("signin.ok", "Signed in")]
+    [InlineData("user.2fa.reset", "Reset two-factor sign-in")]
+    [InlineData("homepage.jellyfin.update", "Changed Jellyfin widget")]
+    [InlineData("homepage.request.deny", "Declined a media request")]
+    [InlineData("tab.archive", "Tabs: archive")]
+    [InlineData("widget.made-up", "Made up")]
+    public void Action_keys_read_as_phrases(string action, string phrase) => Assert.Equal(phrase, AuditText.Describe(action));
+
+    [Theory]
+    [InlineData("Homepage widget 'plex': enabled True, group 4", "Homepage widget 'plex': turned on, visible to User and up")]
+    [InlineData("Bookmarks plugin: enabled False", "Bookmarks plugin: turned off")]
+    [InlineData("Homepage widget 'calendar': enabled True, group 998", "Homepage widget 'calendar': turned on, visible to anyone signed in")]
+    [InlineData("Homepage widget 'x': enabled False, group 42", "Homepage widget 'x': turned off, visible to a group that no longer exists")]
+    [InlineData("User 5 'bob': email, group", "User 'bob': email, group")]
+    [InlineData("Bookmark category 12 'Media'", "Bookmark category 'Media'")]
+    [InlineData("method=local ip=192.0.2.7", "Password · from 192.0.2.7")]
+    [InlineData("method=oidc:entra ip=192.0.2.7", "Microsoft · from 192.0.2.7")]
+    [InlineData("ip=198.51.100.9", "from 198.51.100.9")]
+    [InlineData("Signed in with entra", "Microsoft")]
+    [InlineData("Homepage widget 'x': enabled True, group ３", "Homepage widget 'x': turned on, group ３")]
+    [InlineData("Homepage widget 'x': enabled True, group 99999999999", "Homepage widget 'x': turned on, group 99999999999")]
+    [InlineData("Tab 3 'True group 4': enabled False", "Tab 'True group 4': turned off")]
+    [InlineData("Tab 3 'Bob's group 4': enabled False", "Tab 'Bob's group 4': turned off")]
+    [InlineData("Homepage widget 'Bob's True app': enabled True, group 4", "Homepage widget 'Bob's True app': turned on, visible to User and up")]
+    public void Details_read_without_ids_booleans_or_group_numbers(string detail, string words) =>
+        Assert.Equal(words, AuditText.Detail(detail, new Dictionary<int, string> { [GroupLevels.User] = "User" }));
+
+    [Fact]
+    public void Areas_have_labels_without_trailing_dots()
+    {
+        Assert.Equal("Homepage", AuditText.AreaOf("homepage.update").Label);
+        Assert.Equal("Bookmarks", AuditText.AreaOf("bookmark-category.delete").Label);
+        Assert.Equal("Other", AuditText.AreaOf("something.new").Label);
+        Assert.All(AuditText.Areas, area => Assert.DoesNotContain('.', area.Label));
+    }
+
+    [Theory]
+    [InlineData(-20, "just now")]
+    [InlineData(-60 * 3, "3 minutes ago")]
+    [InlineData(-60 * 60, "1 hour ago")]
+    [InlineData(-60 * 60 * 30, "yesterday")]
+    [InlineData(60 * 60 * 24 * 4 + 60, "in 4 days")]
+    [InlineData(-60 * 60 * 24 * 45, "on 4 Nov 2026")]
+    public void Times_read_in_words(int seconds, string words)
+    {
+        var now = new DateTime(2026, 12, 19, 12, 0, 0, DateTimeKind.Utc);
+        Assert.Equal(words, RelativeTime.Describe(now.AddSeconds(seconds), now));
+    }
+
+    [Fact]
+    public async Task The_users_page_names_groups_and_sign_in_methods_without_numbers()
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Groups.Add(new Group { Id = 7, Name = "Household" });
+            db.Users.Add(new User { Username = "in-household", GroupId = 7, PasswordHash = "x", Created = DateTime.UtcNow });
+            db.Users.Add(new User { Username = "orphaned", GroupId = 42, Created = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+            var directory = new User { Username = "from-directory", AuthSource = DirectoryIdentity.Provider, Created = DateTime.UtcNow };
+            db.Users.Add(directory);
+            await db.SaveChangesAsync(Cancel);
+            db.ExternalLogins.Add(new ExternalLogin { Provider = "entra", Issuer = "https://login.example/", Subject = "s", UserId = directory.Id, Linked = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("users-page-admin", GroupLevels.Admin));
+
+        var html = await admin.GetStringAsync(new Uri("/admin/users", UriKind.Relative), Cancel);
+
+        Assert.Contains("Household", html, StringComparison.Ordinal);
+        Assert.Contains("Unknown group", html, StringComparison.Ordinal);
+        Assert.Contains("Directory", html, StringComparison.Ordinal);
+        Assert.Contains("Microsoft", html, StringComparison.Ordinal);
+        Assert.Contains("More actions for in-household", html, StringComparison.Ordinal);
+        Assert.DoesNotMatch(new System.Text.RegularExpressions.Regex(@"Group \d|\(\d+\)|>local<|\d{4}-\d\d-\d\d \d\d:\d\d"), html);
+    }
+
+    [Fact]
+    public async Task The_audit_page_shows_entries_in_words()
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            db.AuditLog.Add(new AuditEntry { Time = DateTime.UtcNow, UserId = null, Username = "audit-reader", Action = "homepage.update", Detail = "Homepage widget 'plex': enabled True, group 4" });
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("audit-page-admin", GroupLevels.Admin));
+
+        var html = await admin.GetStringAsync(new Uri("/admin/audit", UriKind.Relative), Cancel);
+
+        Assert.Contains("Changed homepage widget", html, StringComparison.Ordinal);
+        Assert.Contains("turned on, visible to User and up", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("enabled True", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("group 4", html, StringComparison.Ordinal);
+    }
+}

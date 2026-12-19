@@ -1,0 +1,33 @@
+@* Asks before a user action that ends sessions, weakens sign-in or can't be undone (UserMenu). The confirming button is
+   the only red thing: the menu item itself stays neutral. *@
+
+<MudDialog>
+    <DialogContent>
+        <MudText>@Message</MudText>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="() => Dialog.Cancel()">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Error" Class="hp-access-danger" OnClick="() => Dialog.Close(DialogResult.Ok(true))">@Yes</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter]
+    private IMudDialogInstance Dialog { get; set; } = default!;
+
+    [Parameter, EditorRequired]
+    public string Message { get; set; } = string.Empty;
+
+    /// <summary>The confirming button's label.</summary>
+    [Parameter, EditorRequired]
+    public string Yes { get; set; } = string.Empty;
+
+    /// <summary>True when the person confirmed.</summary>
+    internal static async Task<bool> AskAsync(IDialogService dialogs, UserConfirmation question)
+    {
+        var parameters = new DialogParameters<UserConfirmDialog> { { d => d.Message, question.Message }, { d => d.Yes, question.Yes } };
+        var dialog = await dialogs.ShowAsync<UserConfirmDialog>(question.Title, parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true });
+        var result = await dialog.Result;
+        return result is { Canceled: false };
+    }
+}

@@ -280,6 +280,7 @@ public sealed class ArrWidgetTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, status);
         var card = JsonElement.Parse(body);
         Assert.Equal("1 of 2 Sonarr servers couldn't be read.", card.GetProperty("problem").GetString());
+        Assert.False(card.TryGetProperty("failure", out _));
         Assert.Equal("Synthetic Show", Assert.Single(card.GetProperty("items").EnumerateArray()).GetProperty("name").GetString());
         Assert.Contains(_arr.Requests, r => r.StartsWith("GET sonarr2.test/api/v3/queue", StringComparison.Ordinal));
 
@@ -301,6 +302,7 @@ public sealed class ArrWidgetTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal("Sonarr didn't accept the API key.", JsonElement.Parse(body).GetProperty("problem").GetString());
+        Assert.Equal(HomepageCardFailure.Credentials, JsonElement.Parse(body).GetProperty("failure").GetString());
         (await CompatCalls.GetAsync(user, "/api/v2/homepage/sonarr/queue")).AssertError(HttpStatusCode.Conflict, "Sonarr response error - Check API key");
     }
 
@@ -641,6 +643,7 @@ public sealed class ArrWidgetTests : IDisposable
         await SetUpAsync(ArrApp.Radarr, token: ",strayradarrkey");
         var radarr = JsonElement.Parse((await DataAsync(user, "/homepage/data/radarr")).Body);
         Assert.Equal("Radarr has no API key for its server. Give one key per URL, in the same order.", radarr.GetProperty("problem").GetString());
+        Assert.Equal(HomepageCardFailure.Settings, radarr.GetProperty("failure").GetString());
         (await CompatCalls.GetAsync(user, "/api/v2/homepage/radarr/queue")).AssertError(HttpStatusCode.UnprocessableEntity, "radarrToken was not supplied");
         Assert.DoesNotContain(_arr.Requests, r => r.Contains("radarr.test", StringComparison.Ordinal));
     }

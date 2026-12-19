@@ -119,6 +119,10 @@ public sealed class PortalNavigationTests : IClassFixture<HomePortFactory>
 
             Assert.Contains("data-nav=\"sidebar\"", guestBefore, StringComparison.Ordinal);
             Assert.Contains("id=\"hp-sidebar\"", guestBefore, StringComparison.Ordinal);
+            // One or the other: the sidebar and its menu button, or the launcher.
+            Assert.Contains("data-hp-menu-toggle", guestBefore, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-hp-launcher-toggle", guestBefore, StringComparison.Ordinal);
+            Assert.DoesNotContain("id=\"hp-launcher\"", guestBefore, StringComparison.Ordinal);
             Assert.Contains("data-nav=\"launcher\"", guestAfter, StringComparison.Ordinal);
             Assert.DoesNotContain("id=\"hp-sidebar\"", guestAfter, StringComparison.Ordinal);
             Assert.DoesNotContain("data-hp-menu-toggle", guestAfter, StringComparison.Ordinal);
@@ -139,20 +143,20 @@ public sealed class PortalNavigationTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
-    public async Task Account_page_saves_the_users_navigation_choice()
+    public async Task Account_preferences_save_the_users_navigation_choice()
     {
         await SeedAsync(_factory, NewTab("Nav Account Tab", GroupLevels.User));
         var user = await _factory.AddUserAsync("nav-chooser", GroupLevels.User);
         using var client = await _factory.SignedInClientAsync(user);
-        var url = new Uri("/account", UriKind.Relative);
+        var url = new Uri("/account/preferences", UriKind.Relative);
         var page = await client.GetStringAsync(url, Ct);
         Assert.Contains("value=\"\" checked", page, StringComparison.Ordinal);
 
         using var saved = await SigninFixture.PostFormAsync(client, "203.0.113.7", url, page, "account-navigation", ("NavigationChoice", "launcher"));
 
         Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
-        Assert.Equal("/account?saved=navigation", saved.Headers.Location!.PathAndQuery);
-        var after = await client.GetStringAsync(new Uri("/account?saved=navigation", UriKind.Relative), Ct);
+        Assert.Equal("/account/preferences?saved=navigation", saved.Headers.Location!.PathAndQuery);
+        var after = await client.GetStringAsync(new Uri("/account/preferences?saved=navigation", UriKind.Relative), Ct);
         Assert.Contains("value=\"launcher\" checked", after, StringComparison.Ordinal);
         Assert.Contains("data-nav=\"launcher\"", after, StringComparison.Ordinal);
         Assert.Contains("data-nav=\"launcher\"", await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct), StringComparison.Ordinal);
@@ -172,8 +176,17 @@ public sealed class PortalNavigationTests : IClassFixture<HomePortFactory>
             NewTab("Launch Wiki", GroupLevels.PowerUser, TabType.NewWindow, order: 2),
             NewTab("Launch Admin Only", GroupLevels.CoAdmin, order: 3),
             new Tab { Name = "Launch Off", Url = "https://off.example.test/", Type = TabType.Iframe, Enabled = false, GroupId = GroupLevels.Guest, Order = 4 });
-        using var power = await _factory.SignedInClientAsync(await _factory.AddUserAsync("launch-power", GroupLevels.PowerUser));
-        using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("launch-coadmin", GroupLevels.CoAdmin));
+        var powerUser = await _factory.AddUserAsync("launch-power", GroupLevels.PowerUser);
+        var coAdminUser = await _factory.AddUserAsync("launch-coadmin", GroupLevels.CoAdmin);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        foreach (var id in new[] { powerUser.Id, coAdminUser.Id })
+        {
+            await store.SaveAsync(PortalNavigation.UserSection(id), new UserPortalSettings { NavigationStyle = PortalNavigation.Launcher }, Ct);
+        }
+
+        using var power = await _factory.SignedInClientAsync(powerUser);
+        using var coAdmin = await _factory.SignedInClientAsync(coAdminUser);
 
         var launcher = Launcher(await power.GetStringAsync(new Uri("/", UriKind.Relative), Ct));
         var adminLauncher = Launcher(await coAdmin.GetStringAsync(new Uri("/", UriKind.Relative), Ct));
@@ -186,6 +199,29 @@ public sealed class PortalNavigationTests : IClassFixture<HomePortFactory>
         Assert.Contains("data-hp-tab=\"Launch Admin Only\"", adminLauncher, StringComparison.Ordinal);
         Assert.True(launcher.IndexOf("Launcher Media", StringComparison.Ordinal) > launcher.IndexOf("Launch Wiki", StringComparison.Ordinal),
             "Unsorted tabs come first by default");
+    }
+
+    [Fact]
+    public async Task Icons_are_bare_unless_the_admin_picks_subtle_backgrounds()
+    {
+        await SeedAsync(_factory, NewTab("Tile Tab", GroupLevels.Guest));
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        using var guest = _factory.AnonymousClient();
+
+        var bare = await guest.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+        await store.SaveAsync(PortalSettings.Section, new PortalSettings { IconBackgrounds = "subtle" }, Ct);
+        try
+        {
+            var subtle = await guest.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+
+            Assert.DoesNotContain("data-icon-tiles", bare, StringComparison.Ordinal);
+            Assert.Contains("data-icon-tiles=\"subtle\"", subtle, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await store.SaveAsync(PortalSettings.Section, new PortalSettings(), Ct);
+        }
     }
 
     [Fact]

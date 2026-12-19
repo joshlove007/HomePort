@@ -23,6 +23,7 @@ internal static class HealthChecksCard
         var hidden = checks.Count - MaxChecks;
         return new
         {
+            failure = refused ? HomepageCardFailure.Credentials : null,
             problem = refused ? "Healthchecks didn't accept the API key." : null,
             summary = refused ? null : Summary(reading.Checks),
             empty = !refused && checks.Count == 0,

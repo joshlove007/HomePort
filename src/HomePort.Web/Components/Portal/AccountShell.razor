@@ -1,0 +1,60 @@
+@using HomePort.Web.Components.Layout
+@* The frame of every account page: the sections (Profile, Security, Sessions, Preferences: every page with an
+   [AccountLink]) as a menu on the left on wide screens and as tabs across the top on narrow ones, then the page.
+   Pages pass the section they belong to, so /account/picture keeps "Profile" selected. *@
+
+<HeadContent>
+    <link rel="stylesheet" href="@Assets["account.css"]" />
+</HeadContent>
+
+<div class="hp-account-page">
+    <div class="hp-account-layout">
+        <nav class="hp-account-nav" aria-label="Account">
+            <p class="hp-account-nav-title">Your account</p>
+            <ul>
+                @foreach (var link in AccountLinks.Items)
+                {
+                    <li>
+                        <a href="@link.Href" aria-current="@(link.Href == Section ? "page" : null)" title="@link.Description">
+                            @if (link.Icon.Length > 0)
+                            {
+                                @HomePortHeader.Svg(link.Icon)
+                            }
+                            <span>@link.Title</span>
+                        </a>
+                    </li>
+                }
+            </ul>
+        </nav>
+        <div class="hp-account-main">
+            @if (Title is not null)
+            {
+                <header class="hp-account-heading">
+                    <h1>@Title</h1>
+                    @if (Description is not null)
+                    {
+                        <p class="hp-muted">@Description</p>
+                    }
+                </header>
+            }
+            @ChildContent
+        </div>
+    </div>
+</div>
+<script src="@Assets["js/account.js"]"></script>
+
+@code {
+    /// <summary>The section's path (<c>/account</c>, <c>/account/security</c>, ...), shown as the current one.</summary>
+    [Parameter, EditorRequired]
+    public string Section { get; set; } = string.Empty;
+
+    /// <summary>The page's heading; leave it out when the page draws its own <c>h1</c>.</summary>
+    [Parameter]
+    public string? Title { get; set; }
+
+    [Parameter]
+    public string? Description { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

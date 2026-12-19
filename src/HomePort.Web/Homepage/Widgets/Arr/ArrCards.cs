@@ -18,7 +18,7 @@ internal static class ArrCards
     {
         if (Problem(app, result) is { } problem)
         {
-            return new { title = app.Name, problem, days = Array.Empty<object>() };
+            return new { title = app.Name, failure = Failure(result), problem, days = Array.Empty<object>() };
         }
 
         var zone = window.Zone;
@@ -58,7 +58,7 @@ internal static class ArrCards
         var title = $"{app.Name} queue";
         if (Problem(app, result) is { } problem)
         {
-            return new { title, problem, items = Array.Empty<object>() };
+            return new { title, failure = Failure(result), problem, items = Array.Empty<object>() };
         }
 
         // What the apps said they have in all, so a queue longer than HomePort reads is counted right.
@@ -198,6 +198,10 @@ internal static class ArrCards
             _ => throw new HttpRequestException($"No {app.Name} server could be read."),
         };
     }
+
+    /// <summary>The <see cref="HomepageCardFailure"/> for a result <see cref="Problem"/> reported.</summary>
+    private static string Failure<T>(ArrResult<T> result) =>
+        result.Failure == ArrOutcome.Rejected ? HomepageCardFailure.Credentials : HomepageCardFailure.Settings;
 
     private static string? Partial<T>(ArrApp app, ArrResult<T> result) =>
         result.Failed > 0 ? $"{result.Failed} of {result.Servers.Count} {app.Name} servers couldn't be read." : null;

@@ -120,6 +120,29 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
 - People see and end their own sessions at `/account/sessions`; admins and co-admins see anyone's from the users page
   (`Users/Sessions/`). Session ids never reach the browser: pages name a session by `SessionConsole.Handle(id)` and
   only match it against the owner's own sessions.
+- People change their own password on `/account/security` (`Users/PasswordChange.cs`): current password, then the new
+  one twice, with the admin reset's rules and hashing. Only offered when HomePort checks the account's password
+  (`PasswordChange.Offer`): directory accounts, and everyone while sign-in is set to the directory only (`external`),
+  are told to change it in the directory; accounts without a HomePort password (single sign-on) are told how they sign
+  in. Both see the sign-in page's "forgot password" link when one is set. A wrong current password counts towards the
+  sign-in lockout (`SignInThrottle`, same account and address keys). A change ends every other session and keeps the
+  current one, and is audited as `user.password_change` (`user.password_change.failed` for a wrong current password).
+
+### Group labels
+
+The UI never shows group numbers ("Group 998", "User (4)", "level 4"). `Components/Admin/GroupLabels.cs` turns them
+into words; pass the `Group` rows the page read (any order):
+
+| Call | Gives | Use for |
+| --- | --- | --- |
+| `GroupLabels.Name(id, groups)` | `User`, `Guest`, `Anyone signed in` (998), `Removed group` | the group someone is in |
+| `GroupLabels.Describe(id, groups)` | `Users`, `Guests`, `Family` | the people in one group |
+| `GroupLabels.AndAbove(level, groups)` | `Admins only`, `Users and above`, `Anyone signed in`, `Everyone` | a single "level N" threshold (widgets, OIDC defaults) |
+| `GroupLabels.DescribeRange(groupId, groupIdMax, groups)` | `Users and above`, `Super Users to Users`, `Guests only`, `Nobody` | a tab's two columns |
+| `GroupLabels.Choices(groups)` | `(id, label)` per group but Guest "and above", then 998 and 999 | a "Who can see it" select |
+
+Only role words are made plural (`User` → `Users`, `Co-Admin` → `Co-Admins`); a custom name like `Family` or `Staff` is
+used as typed. A level that no longer has a group counts as the next group up ("Users and above" for a deleted 5).
 
 ### Identity attributes
 
@@ -230,11 +253,40 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   AdminLayout reads the cookie while prerendering (so MudBlazor's first paint is right; with no cookie a
   `prefers-color-scheme` stylesheet covers it until the live connection asks the browser) and
   `wwwroot/js/admin-theme.js` passes header.js's `hp:themechange` to MudBlazor. Snackbars are bottom centre.
-- **Add a personal page to the `/account` hub the same way**: `@attribute [AccountLink("Sessions", "Where you're
-  signed in", Order = 20)]` on a `Components/Portal/` page (the user menu's "Account" entry opens the hub).
+- Admin pages don't use `<HeadContent>`: only the last one rendered shows, and AdminLayout's carries `admin.css` and
+  `header.js`. A page that needs its own stylesheet links it in its body (as the users, single sign-on and audit pages
+  do with `css/admin-access.css`).
+- Times on admin pages: wrap the page in `<BrowserZone>` and show each time with `<LocalTime Value="..." />` ("3 hours
+  ago", the full date and time in the viewer's own time zone on hover and focus; UTC until the browser has answered).
+- **Add a section to the account area the same way**: `@attribute [AccountLink("Sessions", "Where you're signed in",
+  Order = 20, Icon = Icons.Material.Outlined.Devices)]` on a `Components/Portal/` page, and wrap the page in
+  `<AccountShell Section="/account/sessions" Title="Sessions">`. The shell draws the section menu (left on wide screens,
+  tabs across the top on narrow ones) from those attributes, one column of `hp-account-card`s at most 720px wide, and
+  loads `account.css` and `js/account.js` (local times in `<time data-hp-local>` tooltips; build them with
+  `AccountTime.Element`). The user menu's "Account" entry opens Profile (`/account`); a page that belongs to a section
+  without being one (`/account/picture`) passes that section's path.
+- **File fields use the shared drop zone** (`Components/Shared/DropZone.razor`), never a bare `<input type="file">`: a
+  dashed box ("Drop … here or browse") with the real input lying invisibly over it, so clicking, dropping and the
+  keyboard all work without script. On a static page give it a `Name` inside a normal form and load
+  `js/dropzone.js` (chosen file chip, picture preview with `PreviewId`, and a hint for a file that's too big or of the
+  wrong type); on an interactive page give it `OnChange` (Blazor's `InputFile`; files over `MaxBytes` are stopped
+  before upload). The server still checks every file.
 - Colors and fonts are CSS variables in `wwwroot/app.css`; `HomePortTheme.cs` mirrors them for MudBlazor. The font is
   Inter, self-hosted (`wwwroot/fonts/InterVariable.woff2`, SIL OFL 1.1, license beside it); there is no second heading
   font. `.hp-stack` spaces its direct children evenly (`--hp-stack-space`, default 1rem).
+- **Empty states** look the same everywhere: `<EmptyState Icon="@Icons.Material.Outlined.Bookmarks" Text="No bookmarks
+  yet. …" />` (`Components/Layout/EmptyState.razor`, plain HTML so static and MudBlazor pages can both use it) draws a
+  48px muted icon, one sentence and an optional primary action (`<Action>`, a filled button). Leave the action out when
+  the same button is already in view just above. Not a blue info alert: those read as warnings.
+- **Motion** tokens live in `app.css`: `--hp-ease` (`cubic-bezier(.2, 0, 0, 1)`) and `--hp-motion-fast/-medium/-slow`
+  (120/160/200ms). Menus and popovers (the launcher, the account menu, MudBlazor popovers) scale-fade from the corner
+  they hang from, categories open and close, the open tab fades in, the phone menu slides. Everything is inside
+  `prefers-reduced-motion: no-preference`; under `reduce`, transitions end at once and decorative animations stop
+  (progress indicators keep moving).
+- **Installable**: `wwwroot/manifest.webmanifest` (linked from `App.razor`, `display: standalone`, `start_url` `/`)
+  with icons in `wwwroot/pwa/` made from `homeport-logo.svg` (192 and 512, a 512 maskable one with the logo inside
+  the safe zone, and a 180px `apple-touch-icon`). There is deliberately no service worker: Chromium no longer needs
+  one to install, and HomePort's pages and sessions must never be cached for offline use.
 - The sign-in pages (`/signin` with its two-factor step, `/signin/continue`, `/sso/plex/continue`) use
   `Components/Layout/SignInLayout.razor`: no header or menu, the brand above one card, a System / Light / Dark switch
   (the same `homeport_theme` cookie), styles in `wwwroot/signin.css` and behavior in `wwwroot/signin.js`. The single sign-on
@@ -254,10 +306,78 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   no tab of their own get a small `no-store` page instead of a redirect, because only the browser knows the `#<name>`:
   portal.js sends `/#<name>` on to `/tab/<name>` (always a site-relative path, the name URL-encoded) and anything else
   to `/signin`; without JavaScript a `<noscript>` refresh goes to `/signin`.
-- Tabs are reached through the sidebar or the app launcher (the 9-dot button, `Components/Portal/AppLauncher.razor`).
-  The `portal` section's `navigationStyle` (`sidebar`, the default, or `launcher`: no sidebar, content full width) is
-  the default, set on *Admin > Portal > Menu*; signed-in people can pick their own on `/account`, stored in their own
+- Tabs are reached through the sidebar or the app launcher (the 9-dot button, `Components/Portal/AppLauncher.razor`),
+  never both; the quick switcher (Ctrl+K) works with either. The `portal` section's `navigationStyle` (`sidebar`,
+  the default: the header's menu button hides and shows it; or `launcher`: no sidebar, content full width) is
+  the default, set on *Admin > Portal > Menu*; signed-in people can pick their own on `/account/preferences`, stored in their own
   section `portal.user.<id>` (`UserPortalSettings`). `PortalNavigation.Resolve` decides; guests get the default.
+- Admin lists (`wwwroot/css/admin-lists.css`, loaded by AdminLayout; Tabs, Categories and Groups use it, and any
+  admin list can): `.hp-page-head` + `.hp-page-intro`, a `.hp-list-toolbar` with a search box, then `.hp-list` of
+  48px `.hp-list-row`s laid out by a `--hp-list-grid` the page sets (`.hp-tab-list` and friends), sticky
+  `.hp-list-group-head`s, a logo on `.hp-list-tile`, the name as a `button.hp-list-title` (row click = edit, the button
+  makes it keyboard reachable), one line of `.hp-list-sub` cut with an ellipsis (full text in `title`), at most one
+  visible action (a switch), everything else in a kebab `MudMenu` with Delete last as `.hp-menu-danger` (grey until
+  pointed at, always confirmed). Below 600px rows drop the columns and show `.hp-list-sub-mobile` instead.
+- The tab editor (`Components/Admin/TabDialog.razor`) has Basics, Who sees it and Advanced; fields only say what's
+  missing once typed in and left, or on Add/Save. New tabs from the admin page start enabled
+  (`TabRules.NewForEditorAsync`; the compat routes keep the spec's disabled default). `/admin/tabs?edit=<id>` opens a
+  tab's editor (the portal's "Edit tab" link). Its "Check if this app can be shown inside HomePort" button runs
+  `Tabs/FrameCheck.cs`, also at `POST /api/tabs/frame-check` (JSON `{"url": "...", "tabId": 12}`, Co-Admin and up):
+  one GET of the address (its variables filled in for the calling admin as the portal would; one without a value
+  for them means no check and no hint), headers only, within 5 seconds, certificates checked as usual (a certificate
+  that was checked and refused says so; any other TLS failure, like a port that doesn't speak TLS, is no answer), no cookies or proxy, redirects followed only on the same
+  host and scheme (at most 3), and the connection refuses loopback, link-local (169.254.169.254 included), multicast
+  and cloud metadata addresses (private LAN addresses are fine). It reads `X-Frame-Options` and CSP `frame-ancestors`
+  against HomePort's origin; an http:// app (or a redirect to one) under an https:// portal is blocked as mixed
+  content. So it can't be used to map the network, every way of getting no answer (timeout, refusal, an address it
+  won't contact, a redirect elsewhere) gives the same message, each person gets 6 checks a minute (429 after that;
+  the editor shares the limit, `Tabs/FrameCheckGate.cs`), and every check is audited as `tab.framecheck` with the
+  host, port and verdict. The frame check is the one outside call that doesn't use a typed client from
+  `IHttpClientFactory`: each check builds its own `SocketsHttpHandler` (from `FrameCheckSettings`) so its certificate
+  callback can record a refusal for that check alone, and disposes it afterwards. The rate limit keeps that cheap.
+- When a check finds a saved tab can't be framed, `Tabs/TabFrameHints.cs` keeps it in the settings section
+  `tabs.frameHints` (tab id → a short hash of the `Url` checked; a passing check removes it, one that couldn't tell
+  leaves it; ids of deleted tabs are dropped on every save, both deletes forget their tab, and every change
+  runs in a write transaction taken before the read, so none is lost). The portal reads it with `var hints = await TabFrameHints.LoadAsync(settings, ct)` once per page and
+  `hints.IsBlocked(tab)` per tab, which is false as soon as the tab's `Url` changes; it sets
+  `data-frame-hint="blocked"` on that tab's pane.
+- The icon picker (`Components/Admin/IconPicker.razor`) is one control: a preview tile, one search over app logos and
+  icon fonts, Upload and an "Image address" field. Logo names come from `Icons/DashboardIcons/dashboard-icons.txt`
+  (homarr-labs/dashboard-icons, names only; `update-dashboard-icons.py` next to it refreshes them); leaving a tab's
+  name with no icon picks the logo of the same name (`DashboardIcons.Suggest`).
+
+### Tab shell
+
+- **Loading and failure.** Each iframe pane has `FramePaneStatus.razor` under its iframe; `portal.js` sets `data-state`
+  on the pane: `pending` (the app stays hidden under `--hp-bg`, so dark mode never flashes white; `visibility: hidden` while covered, so Tab and screen readers skip it; only under `.hp-scripted`, which `js/portal-start.js` sets), `loading` after
+  300ms (logo, "Opening <app>…", a 2px bar), `loaded`, or `failed` with `data-reason`. `js/portal-start.js` runs before
+  the markup so an app that loads before `portal.js` still counts. The failure panel offers Open in a new window, Try
+  again, Edit tab (Co-Admin and up) and, after a timeout, Show the page anyway. A browser can't see into another
+  site's frame (an app refusing to be framed fires `load` like any other), so the detectable reasons are: `timeout`
+  (no `load` in 8 seconds), `insecure` (http:// app in an https:// portal, except localhost), `blocked` (a same-origin
+  frame left at `about:blank`, or the server hint below). For the rest, the header shows Reload and Open in a new
+  window while an iframe tab is open (`HeaderModel.ShowTabActions`/`FrameUrl`, `hp:tabshown` carries `url`).
+- **Server hint (TODO, tab editor).** An admin-only, cached check of a *saved* tab URL's `X-Frame-Options` and
+  `Content-Security-Policy: frame-ancestors` belongs with the tab editor. When it knows a tab can't be framed by the
+  portal's origin, render `data-frame-hint="blocked"` on that tab's `section.hp-pane` in `Home.razor`: `portal.js`
+  then shows the failure panel straight away instead of loading the app (Try again still loads it). The panel's Edit
+  tab link is `/admin/tabs?edit=<tab id>` (`FramePaneStatus.EditHref`); the tabs page should open that tab's editor.
+- **Quick switcher.** Ctrl+K / Cmd+K, `/` (when not typing) or the header's Search pill (wide screens) opens
+  `Components/Portal/QuickSwitcher.razor` (`js/palette.js`): every tab the caller can see and, for Co-Admin and up, the
+  admin pages from `AdminNav` (`QuickSwitcherEntries.For`). Rows are links; tab rows carry `data-hp-tab`, so Enter
+  opens them the way the sidebar does. Portal pages only for now; the admin layout could render the same markup.
+- **Remembered categories.** The sidebar's open and closed categories are kept in `localStorage` under
+  `homeport.menu.<hash>` (`data-hp-store` on `#hp-sidebar`: the first 16 hex digits of SHA-256 of
+  `homeport-menu:<user id>`, `guest` for guests), by category name. Only what people click counts, so the admin's
+  "expanded by default" still applies to the other categories. On wide screens the menu button hides the sidebar,
+  remembered as `homeport.sidebar.<hash>` = `hidden`; `js/portal-start.js` (given the hash as `data-hp-store`) applies it
+  before the first paint. On phones the sidebar slides over the content instead.
+- **Icons.** App icons are drawn bare by default; the `portal` section's `iconBackgrounds` (`none` or `subtle`, on
+  *Admin > Portal > Menu*) puts them on a theme-aware tile (`data-icon-tiles="subtle"` on `.hp-portal`, tokens
+  `--hp-icon-tile*`). Font glyphs and letters use the text colour, so they read in both themes either way.
+- **Scrollbars.** The sidebar, launcher and quick switcher share thin overlay-style scrollbars (`app.css`): 8px with a
+  kept gutter (`scrollbar-gutter: stable`, no shift when scrolling starts), a rounded thumb in the text colour at low
+  opacity, no track or arrows; `scrollbar-width`/`scrollbar-color` for Firefox only.
 
 ### Header
 
@@ -269,12 +389,12 @@ exactly) so moving between the portal and admin feels like one app.
 | --- | --- |
 | Height | 64px (`--hp-header-height`; MudBlazor `AppbarHeight`). |
 | Colours | Light: `--hp-surface` (#ffffff) background, `--hp-text` (#0f172a) text, 1px `--hp-border` (#e2e8f0) bottom divider. Dark: #0b1220 background, #e2e8f0 text, 1px #1e293b divider. Tokens `--hp-header-bg`, `--hp-header-text`, `--hp-header-border`. |
-| Order | `[menu, narrow screens with a sidebar only] [apps 9-dot] [logo 32px + "HomePort" (+ open tab name on narrow screens)] [spacer] [admin gear, Co-Admin and up] [avatar menu]`. Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. |
+| Order | `[menu (hamburger), sidebar navigation only] [apps 9-dot, launcher navigation only; never in the admin] [logo 32px + "HomePort" (+ open tab name on narrow screens)] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [Search pill, wide screens, when the page has a quick switcher] [admin gear, Co-Admin and up] [avatar menu]`. Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. |
 | Brand | `a.hp-brand` to `/`: `homeport-logo.svg` at 32x32, then `span.hp-brand-name` "HomePort" (Inter 700, 1.25rem), optional `span.hp-brand-tag` (e.g. "Admin"). |
 | Icon buttons | `.hp-icon-button`: 40px circle, Material icon at 24px (`currentColor`), hover and open state `--hp-hover`, focus ring 2px `--hp-focus`, `aria-label` and `title` on each. |
 | Account menu | `details.hp-usermenu[data-hp-popup]`, avatar 32px; panel `.hp-usermenu-panel` (240px, radius 12px, `--hp-shadow`): name, Account, Admin, speed test, Theme, Sign out. |
-| Theme | Three states in the menus: System / Light / Dark (`button[data-hp-theme-choice]`, `aria-pressed`). Cookie `homeport_theme` = `light` or `dark`, `Path=/`, `SameSite=Lax`, one year, `Secure` on https; absent means System. The server renders `data-theme` on `.hp-portal`; `<meta name="theme-color">` comes from `Components/Layout/ThemeColor.razor` in `App.razor`. |
-| Script | `wwwroot/js/header.js` (load once per page). Event delegation on `document`, so it survives interactive re-renders. Emits `hp:launcheropen` and `hp:themechange` (`detail: { choice, dark }`, for MudBlazor's dark mode); listens for `hp:tabshown` (`detail: { name }`). `window.HomePortHeader.applyTheme('system'|'light'|'dark')`. |
+| Theme | Three states in the menus: System / Light / Dark (`button[data-hp-theme-choice]`, `aria-pressed`). Cookie `homeport_theme` = `light` or `dark`, `Path=/`, `SameSite=Lax`, one year, `Secure` on https; absent means System. The server renders `data-theme` on `.hp-portal`; `<meta name="theme-color">` comes from `Components/Layout/ThemeColor.razor` in `App.razor`; `js/header.js` and `signin.js` swap it when the choice changes (one tag, or a light and a dark one for System). |
+| Script | `wwwroot/js/header.js` (load once per page). Event delegation on `document`, so it survives interactive re-renders. Emits `hp:launcheropen`, `hp:tabreload` and `hp:themechange` (`detail: { choice, dark }`, for MudBlazor's dark mode); listens for `hp:tabshown` (`detail: { name, url }`). `window.HomePortHeader.applyTheme('system'|'light'|'dark')`. The launcher closes when focus leaves both it and the Apps button; a new-window tile puts focus back on the Apps button. |
 | Links | Plain `href`s (`/`, `/admin`, `/account`, `/tab/<name>`); inside an interactive layout wrap the header in `data-enhance-nav="false"` so portal links do a full page load. |
 - Profile pictures (`Users/Avatars/`) are files in `<DataPath>/images/avatars`, served at `/images/avatars/<file>` to
   signed-in users; `users.Image` reads `images/avatars/<file>?v=<version>`. A signed-in hook copies them from the
@@ -284,6 +404,25 @@ exactly) so moving between the portal and admin feels like one app.
   account SSO creates starts without a picture rather than with the bare `picture` URL, so a later sign-in with a
   changed URL still retries; with sync off it keeps the URL.
 
+### Status colours
+
+One set of status colours for the portal and the admin pages, as `app.css` tokens. Each has a `-bg` tint for panels,
+chips and banners. Every colour is at least 4.5:1 (WCAG AA for small text) against `--hp-surface`, `--hp-bg` and its
+own `-bg` in its theme, so status *text* can use them directly; a test (`HomepageChromeTests`) checks the ratios.
+
+| Token | Means | Light | Dark |
+| --- | --- | --- | --- |
+| `--hp-ok` / `--hp-ok-bg` | up, done, available | #15803d / #f0fdf4 | #4ade80 / #0f2a1f |
+| `--hp-warn` / `--hp-warn-bg` | temporary trouble, needs a look (a widget that can't reach its app, a queue warning) | #b45309 / #fffbeb | #fbbf24 / #2e2410 |
+| `--hp-error` / `--hp-error-bg` | failed, down, blocking (someone has to act) | #b91c1c / #fef2f2 | #fca5a5 / #3b1a20 |
+| `--hp-info` / `--hp-info-bg` | neutral notes and chips ("Only admins see this") | #1d4ed8 / #eff6ff | #93c5fd / #13254a |
+
+- Use them for status text, dots, borders and bars instead of hard-coded colours (no `#dc2626`, no brand teal for
+  "available": `--hp-teal` is 3.7:1 on white). On a status-coloured fill (a dot with a symbol in it) write the symbol
+  in `--hp-surface`.
+- Red is for blocking errors and destructive actions only; something that will probably fix itself is amber.
+- Change a value in all four theme blocks of `app.css` (`:root`, the dark media query, `[data-theme="light"]`,
+  `[data-theme="dark"]`) and keep the ratios.
 ### Icon fonts
 
 Organizr data names icons as `<set>::<name>` (docs/spec/api/tabs.md "Icon references"). HomePort bundles these fonts
@@ -308,7 +447,7 @@ publish):
 - The name lists are `Icons/Fonts/<set>.txt` (embedded in the app). `Icons/Fonts/update-icon-fonts.py` downloads the
   pinned releases (checked by SHA-256) and regenerates the fonts and the lists; bump the versions and hashes there and
   the notices in `THIRD-PARTY-NOTICES.txt` together.
-- The admin icon picker searches the lists (`IconFonts.Search`) next to dashboard-icons names and uploads.
+- The admin icon picker searches the lists (`IconFonts.Search`) together with dashboard-icons names (`DashboardIcons.Search`), next to uploads.
 
 ### Organizr-compatible routes
 
@@ -355,6 +494,10 @@ The audit log is at `/admin/audit` (Admin and Co-Admin; only admins export CSV o
 settings section holds `retentionDays` (default 365, 0 keeps everything); a background job deletes older entries daily
 in small batches and leaves an `audit.prune` entry.
 
+The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
+widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers. When you add an action
+key, add its phrase there; an unknown key reads as "Area: verb". The CSV export keeps the stored text.
+
 ### Integrations
 
 One folder per app in `HomePort.Integrations`, written from that app's public API docs. Register the client from the
@@ -389,11 +532,11 @@ A widget is one folder, `src/HomePort.Web/Homepage/Widgets/<Name>/`, and nothing
 `<Name>Widget.razor` is both the card's markup (static server rendering, like the rest of the portal) and its data:
 
 ```razor
-@attribute [HomepageWidget("welcome", "Welcome", Order = 1000, RefreshSeconds = 300,
+@attribute [HomepageWidget("hello", "Hello", Order = 1000, RefreshSeconds = 300,
     Description = "Greets whoever is looking.")]
 @inherits HomepageWidgetComponent
 
-<h2 class="hp-widget-title" data-hp-text="greeting">Welcome</h2>
+<p data-hp-text="greeting">Hello</p>
 <p class="hp-muted" data-hp-hide="signedIn"><a href="/signin">Sign in</a> to see your apps.</p>
 
 @code {
@@ -402,19 +545,45 @@ A widget is one folder, `src/HomePort.Web/Homepage/Widgets/<Name>/`, and nothing
 }
 ```
 
+The component is only the card's body: the homepage draws the same chrome around every widget (below), so a widget
+doesn't render its own title, loading state or error message.
+
 The attribute is the registration; widgets are found at startup. Its `Type` is the widget's id (`HomepageItem.Type`,
 lower case, the importer's names: `plex`, `emby`, `jellyfin`, `speedtest`, `unifi`, `qbittorrent`, `tautulli`, `bookmarks`). Optional
 properties: `Order` (position until an admin orders the homepage), `RefreshSeconds` (default interval, 0 = load once),
 `SettingsSection` (default `homepage.<type>`), `RefreshSetting` (the property in that section holding the interval in
 ms, default `refreshMs`), `EnabledKey` (Organizr's key named in "module is not enabled", for example
-`homepagePlexEnabled`), `SettingsPage` (the widget's admin page) and `Script` (an extra script under wwwroot).
+`homepagePlexEnabled`), `SettingsPage` (the widget's admin page, linked from the card's "Fix in settings"), `Script`
+(an extra script under wwwroot), `Icon` (the logo in the card's header, an icon reference; by default the
+dashboard-icons logo named after the type, without a `queue` suffix) and `PageHeader` (rendered above the cards as the
+page header instead of as a card, without loading data: the Welcome greeting).
 
 How it fits together:
 
 - **Which cards show.** Each widget has one `HomepageItems` row (its first by order, then id) with `Enabled`, `Order`
   and `RequiredGroupId`, edited on *Admin > Portal > Homepage* (or at the top of the widget's settings page). A card is shown when its row is enabled, the caller's
   group id is at most `RequiredGroupId` (998 any signed-in user, 999 everyone) and `MissingSettingAsync` returns null.
-  Cards are in ascending `Order`, ties by id.
+  Cards are in ascending `Order`, ties by id. Co-Admins and up also get a dashed **ghost card** where a widget is
+  switched on but `MissingSettingAsync` says it can't show: "<Title> isn't set up yet" with *Set it up*, or, when the
+  missing setting is a plugin switch (`<NAME>-enabled`, as Bookmarks' `BOOKMARK-enabled`), "The <Title> plugin is
+  switched off" with *Turn on the plugin*; both link to `SettingsPage` (or `/admin/homepage`). Ghost cards load no data
+  and nobody else ever sees them.
+- **Card chrome** (`Components/Portal/HomepageView.razor`, `wwwroot/css/homepage.css`, `wwwroot/js/homepage.js`).
+  Every card is `article.hp-widget` with a header row: the app logo on a 24px tile, the name (a custom title the
+  widget shows in a `.hp-widget-title` element is copied in, and that element is hidden), a status dot (`loading`,
+  `ok`, `warn`, `error`, with an `aria-label`), "Updated 2m ago" (refreshed every 30 s, the absolute local time as its
+  tooltip) and a refresh button. Until the first load the body is replaced by skeleton lines (a shimmer, off under
+  `prefers-reduced-motion`). When a load fails, an amber panel says what happened in plain words picked from the
+  status code alone (never text from the response) with *Retry* and, for Co-Admins and up, *Fix in settings*: 5xx,
+  timeouts and network errors are `warn` (amber, earlier data stays visible below, retried after 5 s and then twice as long each time up to 5 minutes, even on a card that loads once); 401, 403, 409 and
+  422 need someone to act, so they're `error` (red) and wait for Retry. The page header (`PageHeader` widget) greets
+  "Good morning/afternoon/evening, <name>" with today's date from the browser's clock. The grid is columns of at least
+  320px, 16px apart, at most 1600px wide; a card body taller than 36rem scrolls. A card with its own `data-hp-src`
+  regions inside (Plex, Emby, Jellyfin) shows its body from the start instead of the skeleton, so they load on their own.
+  The card's status, "Updated" time and panel come from every region that carries data: its own answer (unless it's
+  an empty `{}` framing regions, as Emby's and Jellyfin's) and each region inside. All fine is green; all failed shows
+  the panel; some failed is amber "Part of this couldn't refresh", the failed regions saying so in their own line. A
+  200 answer whose body can't be read (or times out while it's read) is a failure too, not empty data.
 - **Data.** `homepage.js` fetches `GET /homepage/data/<type>` when the card is shown and then every refresh interval
   while it's visible. The route runs the same gate (401 guest, 403 signed in but not allowed, 409 off, 422 not set
   up) and returns `LoadAsync`'s result as JSON. It also needs the `X-HomePort-Homepage: 1` header, which homepage.js
@@ -423,7 +592,12 @@ How it fits together:
   and compat) `.WithWidgetErrors("<type>")`: whatever it throws becomes a 502 (`/api/v2` routes: Organizr's error
   envelope, 500 `"Homepage item request failed"`) with only the exception's type logged, never its text. Data is loaded on the server, so API keys never reach the browser:
   never put a secret in it. Anything LoadAsync throws (an app that can't be reached, a response it can't parse)
-  gives 502 and the card shows an error line; only the exception's type is logged, never its text.
+  gives 502 and the card shows its problem panel; only the exception's type is logged, never its text.
+  When the app answered but the card has nothing to show, return 200 with a `failure` field (`HomepageCardFailure`):
+  `credentials` (the app refused the saved key or password) and `settings` (the settings can't work as they are) are
+  red and not retried, `unavailable` (try again later) is amber and retried. homepage.js words the panel itself; keep a
+  `problem` line for the widget's own markup if you like. A card that shows some data with a note (one of two servers
+  down) has no `failure`.
 - **Markup.** Mark elements with `data-hp-*` and `homepage.js` fills them in from the JSON (text and checked attribute
   values only, never HTML): `data-hp-text="path"`, `data-hp-datetime`, `data-hp-attr="href:url; title:name"`
   (http(s) URLs only, no `on*` or `style`), `data-hp-show`/`data-hp-hide` (truthiness, an empty list is false),
@@ -432,7 +606,9 @@ How it fits together:
   the item). An element with its own `data-hp-src` and `data-hp-interval` is a separately refreshing region (Plex's
   now playing and recently added in one card). For anything richer, set `Script` and listen for the `hp:data` event
   (detail = the JSON) on the card. Style the card's content under `.hp-widget-<type>`; add a child with class
-  `hp-widget-wide` to span the whole row.
+  `hp-widget-wide` to span two columns (once the grid has two). A region inside the card shows its own failures in a
+  `[data-hp-error]` element (class `hp-widget-error`, amber), in the same plain words. Status text and indicators use
+  the status colours below, never hard-coded colours.
 - **Hooks** (override in `@code` or a `<Name>Widget.razor.cs` partial class): `MissingSettingAsync` (Organizr's
   not_empty check, return the missing key's name), `AddServices` (register its integration client), `MapEndpoints`
   (extra HomePort routes), `MapCompat` (its Organizr routes on the `/api/v2` group, such as
@@ -465,7 +641,8 @@ How it fits together:
   `ImageCacheScopeAsync` to return the server's identity (Plex: its URL and machine id); it's part of the cache file's
   hash, so after the app moves or is replaced, the old server's artwork is never served.
 
-`Homepage/Widgets/Welcome/WelcomeWidget.razor` is the working example, and the widget the homepage tests use.
+`Homepage/Widgets/UptimeKuma/` is a small complete example; the homepage tests use their own widgets
+(`tests/HomePort.Tests/HomepageTestWidgets.cs`).
 
 ### Calendar events
 

@@ -5,17 +5,23 @@
 @inherits AdminPage
 @using System.Globalization
 @using HomePort.Web.Admin.Audit
+@using Microsoft.EntityFrameworkCore
 
 <PageTitle>Audit log · Admin · HomePort</PageTitle>
+@* In the body: a page's HeadContent would replace the layout's (only one shows). *@
+<link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
-<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
-    <MudText Typo="Typo.h5" HtmlTag="h1">Audit log</MudText>
-    <MudSpacer />
+<BrowserZone>
+<div class="hp-access-head">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Audit log</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">Every sign-in and every change to HomePort's settings, people and access, newest first.</MudText>
+    </div>
     @if (_isAdmin && !_ended)
     {
         <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Download" Href="@ExportUrl" UserAttributes="Download">Export CSV</MudButton>
     }
-</MudStack>
+</div>
 
 @if (_ended)
 {
@@ -23,77 +29,101 @@
 }
 else
 {
-    <MudPaper Outlined="true" Class="pa-4 mb-4">
-        <MudGrid>
+    <MudPaper Outlined="true" Class="pa-4 mb-4 hp-access-audit-filters">
+        <div class="hp-access-chip-row">
+            <span class="hp-access-chip-label" id="audit-area-label">Area</span>
+            <MudChipSet T="string" SelectedValue="@(_applied.ActionPrefix ?? string.Empty)" SelectedValueChanged="PickAreaAsync" SelectionMode="SelectionMode.SingleSelection"
+                        CheckMark="false" Size="Size.Small" Variant="Variant.Outlined" SelectedColor="Color.Primary" aria-labelledby="audit-area-label">
+                <MudChip T="string" Value="@string.Empty" Text="All" />
+                @foreach (var area in AuditText.Areas)
+                {
+                    <MudChip T="string" Value="@area.Prefix" Icon="@area.Icon" Text="@area.Label" />
+                }
+            </MudChipSet>
+        </div>
+        @if (_people.Count > 0)
+        {
+            <div class="hp-access-chip-row">
+                <span class="hp-access-chip-label" id="audit-user-label">Who</span>
+                <MudChipSet T="string" SelectedValue="@(_applied.User ?? string.Empty)" SelectedValueChanged="PickUserAsync" SelectionMode="SelectionMode.SingleSelection"
+                            CheckMark="false" Size="Size.Small" Variant="Variant.Outlined" SelectedColor="Color.Primary" aria-labelledby="audit-user-label">
+                    <MudChip T="string" Value="@string.Empty" Text="Anyone" />
+                    @foreach (var person in _people)
+                    {
+                        <MudChip T="string" Value="@person" Icon="@Icons.Material.Outlined.Person" Text="@person" />
+                    }
+                </MudChipSet>
+            </div>
+        }
+        <MudGrid Spacing="2" Class="mt-1">
             <MudItem xs="12" sm="6" md="2">
-                <MudDatePicker Label="From (UTC)" @bind-Date="_from" DateFormat="yyyy-MM-dd" Clearable="true" />
+                <MudDatePicker Label="From (UTC day)" @bind-Date="_from" DateFormat="yyyy-MM-dd" Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
             </MudItem>
             <MudItem xs="12" sm="6" md="2">
-                <MudDatePicker Label="To (UTC)" @bind-Date="_to" DateFormat="yyyy-MM-dd" Clearable="true" />
+                <MudDatePicker Label="To (UTC day)" @bind-Date="_to" DateFormat="yyyy-MM-dd" Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
             </MudItem>
             <MudItem xs="12" sm="6" md="3">
-                <MudTextField T="string" Label="User name" @bind-Value="_user" Clearable="true" />
+                <MudTextField T="string" Label="User name" @bind-Value="_user" Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
             </MudItem>
             <MudItem xs="12" sm="6" md="3">
-                <MudTextField T="string" Label="Action starts with" @bind-Value="_action" Placeholder="signin." Clearable="true" />
+                <MudTextField T="string" Label="Action starts with" @bind-Value="_action" Placeholder="signin." Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
             </MudItem>
             <MudItem xs="12" sm="6" md="2">
-                <MudSelect T="AuditResult" Label="Result" @bind-Value="_result">
+                <MudSelect T="AuditResult" Label="Result" @bind-Value="_result" Variant="Variant.Outlined" Margin="Margin.Dense">
                     <MudSelectItem Value="AuditResult.Any">Any</MudSelectItem>
                     <MudSelectItem Value="AuditResult.Success">Success</MudSelectItem>
                     <MudSelectItem Value="AuditResult.Failure">Failure</MudSelectItem>
                 </MudSelect>
             </MudItem>
-            <MudItem xs="12" Class="d-flex flex-wrap align-center gap-1">
-                @foreach (var prefix in Prefixes)
-                {
-                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" OnClick="() => PickPrefixAsync(prefix)">@prefix</MudChip>
-                }
-                <MudSpacer />
+            <MudItem xs="12" Class="d-flex flex-wrap align-center justify-end gap-2">
                 <MudButton Variant="Variant.Text" OnClick="ClearAsync">Clear</MudButton>
                 <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApplyAsync">Apply</MudButton>
             </MudItem>
         </MudGrid>
     </MudPaper>
 
-    <MudSimpleTable Dense="true" Hover="true" Outlined="true" Elevation="0">
-        <thead>
-            <tr>
-                <th>Time (UTC)</th>
-                <th>User</th>
-                <th>Action</th>
-                <th>Result</th>
-                <th>Detail</th>
-            </tr>
-        </thead>
-        <tbody>
+    @if (_rows.Count == 0)
+    {
+        <div class="hp-access-empty hp-access-empty-card">
+            <MudIcon Icon="@Icons.Material.Outlined.ManageSearch" Size="Size.Large" aria-hidden="true" />
+            <MudText>No entries match these filters.</MudText>
+            <MudButton Variant="Variant.Outlined" OnClick="ClearAsync">Clear filters</MudButton>
+        </div>
+    }
+    else
+    {
+        <ul class="hp-access-audit">
             @foreach (var entry in _rows)
             {
-                <tr>
-                    <td style="white-space: nowrap">@entry.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)</td>
-                    <td>@(AuditRedaction.Redact(entry.Username) is { Length: > 0 } name ? name : "(none)")</td>
-                    <td><code>@entry.Action</code></td>
-                    <td>
-                        @if (AuditOutcomes.Failed(entry.Action))
+                var area = AuditText.AreaOf(entry.Action);
+                var failed = AuditOutcomes.Failed(entry.Action);
+                var detail = AuditRedaction.Redact(entry.Detail);
+                <li class="hp-access-audit-row">
+                    <span class="hp-access-tile @(failed ? "hp-access-tile-warn" : null)" title="@area.Label"><MudIcon Icon="@area.Icon" aria-hidden="true" /><span class="hp-visually-hidden">@area.Label</span></span>
+                    <div class="hp-access-audit-body">
+                        <div class="hp-access-audit-what">
+                            <span title="@entry.Action">@AuditText.Describe(entry.Action)</span>
+                            @if (failed)
+                            {
+                                <span class="hp-access-pill hp-access-pill-warn">Failed</span>
+                            }
+                        </div>
+                        @if (AuditText.Detail(detail, _groupNames) is { Length: > 0 } words)
                         {
-                            <MudChip T="string" Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined">Failure</MudChip>
+                            <div class="hp-access-audit-detail">@words</div>
                         }
-                        else
-                        {
-                            <span>Success</span>
-                        }
-                    </td>
-                    <td style="word-break: break-word">@AuditRedaction.Redact(entry.Detail)</td>
-                </tr>
+                        <div class="hp-access-audit-meta">
+                            <span>@(AuditRedaction.Redact(entry.Username) is { Length: > 0 } name ? name : "System")</span>
+                            <span aria-hidden="true">·</span>
+                            <LocalTime Value="entry.Time" />
+                        </div>
+                    </div>
+                </li>
             }
-            @if (_rows.Count == 0)
-            {
-                <tr><td colspan="5">No entries match.</td></tr>
-            }
-        </tbody>
-    </MudSimpleTable>
+        </ul>
+    }
 
-    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-2">
+    <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mt-2" Wrap="Wrap.Wrap">
         <MudText Typo="Typo.body2" Class="mud-text-secondary">@_total entr@(_total == 1 ? "y" : "ies"), newest first</MudText>
         <MudPagination Count="PageCount" Selected="_page" SelectedChanged="GoToAsync" />
     </MudStack>
@@ -105,7 +135,7 @@ else
             {
                 <MudStack Row="true" AlignItems="AlignItems.Center">
                     <MudNumericField T="int" Label="Keep entries for (days)" @bind-Value="_retentionDays" Min="0" Max="AuditSettings.MaxRetentionDays"
-                                     HelperText="0 keeps them forever. Older entries are deleted once a day." Style="max-width: 20rem" />
+                                     HelperText="0 keeps them forever. Older entries are deleted once a day." Style="max-width: 20rem" Variant="Variant.Outlined" Margin="Margin.Dense" />
                     <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveRetentionAsync">Save</MudButton>
                 </MudStack>
             }
@@ -119,9 +149,9 @@ else
         </MudCardContent>
     </MudCard>
 }
+</BrowserZone>
 
 @code {
-    private static readonly string[] Prefixes = ["signin.", "user.", "oidc.", "import.", "tab.", "category.", "group.", "audit."];
     private static readonly Dictionary<string, object> Download = new() { ["download"] = string.Empty };
 
     private AuditFilter _applied = AuditFilter.None;
@@ -137,12 +167,14 @@ else
     private bool _ended;
     private int _retentionDays;
     private int _savedRetention;
+    private List<string> _people = [];
+    private Dictionary<int, string> _groupNames = [];
 
     private int PageCount => Math.Max(1, (_total + AuditFilter.PageSize - 1) / AuditFilter.PageSize);
 
     private string ExportUrl => AuditEndpoints.ExportPath + _applied.ToQueryString();
 
-    private sealed record View(bool IsAdmin, List<AuditEntry> Rows, int Total, int RetentionDays);
+    private sealed record View(bool IsAdmin, List<AuditEntry> Rows, int Total, int RetentionDays, List<string> People, Dictionary<int, string> GroupNames);
 
     // The page stays open as long as its connection, so every read checks the caller again.
     private protected override async Task LoadAsync()
@@ -158,7 +190,12 @@ else
 
             var (rows, total) = await filter.PageAsync(db, page, CancellationToken.None);
             var settings = await new SettingsStore(db, Time).GetAsync<AuditSettings>(AuditSettings.Section);
-            return new View(caller.GroupId == GroupLevels.Admin, rows, total, settings.RetentionDays);
+            // The people behind the most recent entries, for the "Who" chips.
+            var recent = await db.AuditLog.AsNoTracking().Where(a => a.Username != null).OrderByDescending(a => a.Time).Take(500).Select(a => a.Username!).ToListAsync();
+            var people = recent.GroupBy(n => n, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).Take(6).Select(g => g.Key)
+                .Where(n => AuditRedaction.Redact(n) == n).ToList();
+            var groups = await db.Groups.AsNoTracking().ToDictionaryAsync(g => g.Id, g => g.Name);
+            return new View(caller.GroupId == GroupLevels.Admin, rows, total, settings.RetentionDays, people, groups);
         });
 
         if (view is null)
@@ -174,6 +211,7 @@ else
         }
 
         (_isAdmin, _rows, _total, _savedRetention) = (view.IsAdmin, view.Rows, view.Total, view.RetentionDays);
+        (_people, _groupNames) = (view.People, view.GroupNames);
     }
 
     private async Task ApplyAsync()
@@ -189,9 +227,15 @@ else
         await ApplyAsync();
     }
 
-    private async Task PickPrefixAsync(string prefix)
+    private async Task PickAreaAsync(string? prefix)
     {
-        _action = prefix;
+        _action = string.IsNullOrEmpty(prefix) ? null : prefix;
+        await ApplyAsync();
+    }
+
+    private async Task PickUserAsync(string? name)
+    {
+        _user = string.IsNullOrEmpty(name) ? null : name;
         await ApplyAsync();
     }
 

@@ -50,6 +50,7 @@ builder.AddHomePortSessionConsole();
 builder.AddHomePortSso();
 builder.AddHomePortPlexSso();
 builder.AddHomePortUi();
+builder.AddHomePortTabs();
 builder.AddHomePortAudit();
 builder.AddHomepage(options);
 

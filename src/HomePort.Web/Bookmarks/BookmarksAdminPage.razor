@@ -29,7 +29,7 @@
 
 <MudPaper Outlined="true" Class="pa-4 mb-6">
     <MudStack Spacing="2">
-        <MudSwitch T="bool" @bind-Value="_pluginEnabled" Label="Bookmarks are on" Color="Color.Primary" />
+        <MudSwitch T="bool" @bind-Value="_pluginEnabled" Label="Use the Bookmarks plugin" Color="Color.Primary" />
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Wrap="Wrap.Wrap">
             <MudTextField T="string" @bind-Value="_header" Label="Widget title" Placeholder="@BookmarksSettings.DefaultHeader" MaxLength="BookmarkRules.HeaderLimit"
                           Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 20rem" />
@@ -40,10 +40,11 @@
         </div>
         @if (_tabs.Count == 0)
         {
-            <MudAlert Severity="Severity.Info" Dense="true">
-                There's no Bookmarks tab yet.
-                <MudButton Variant="Variant.Text" Color="Color.Primary" Size="Size.Small" OnClick="CreateTabAsync">Create the Bookmarks tab</MudButton>
-            </MudAlert>
+            <EmptyState Icon="@Icons.Material.Outlined.Tab" Text="There's no Bookmarks tab yet. Create one to put bookmarks in the menu.">
+                <Action>
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateTabAsync">Create the Bookmarks tab</MudButton>
+                </Action>
+            </EmptyState>
         }
         else
         {
@@ -62,7 +63,9 @@
 </MudStack>
 @if (_categories.Count == 0)
 {
-    <MudAlert Severity="Severity.Info" Class="mb-6">No categories yet. Add one: bookmarks are only shown inside a category.</MudAlert>
+    <div class="mb-6">
+        <EmptyState Icon="@Icons.Material.Outlined.Folder" Text="No categories yet. Add one: bookmarks are only shown inside a category." />
+    </div>
 }
 else
 {
@@ -101,7 +104,7 @@ else
 </MudStack>
 @if (_bookmarks.Count == 0)
 {
-    <MudAlert Severity="Severity.Info">No bookmarks yet.</MudAlert>
+    <EmptyState Icon="@Icons.Material.Outlined.BookmarkBorder" Text="No bookmarks yet. Add links you open often and choose who sees them." />
 }
 else
 {

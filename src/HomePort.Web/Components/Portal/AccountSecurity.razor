@@ -1,91 +1,163 @@
 @page "/account/security"
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
-@attribute [AccountLink("Sign-in security", "Two-factor sign-in with an authenticator app", Order = 10)]
+@attribute [AccountLink("Security", "Your password and two-factor sign-in", Order = 10, Icon = Icons.Material.Outlined.Shield)]
+@using HomePort.Web.Components.Layout
+@using HomePort.Web.Users
 @using Microsoft.AspNetCore.DataProtection
 @using Microsoft.EntityFrameworkCore
 @using QRCoder
 @inject HomePortDb Db
 @inject SecretStore Secrets
+@inject SettingsStore Settings
 @inject PasswordSignIn PasswordSignIn
 @inject TimeProvider Time
 @inject IDataProtectionProvider DataProtection
+@inject NavigationManager Navigation
 
-<PageTitle>Sign-in security · HomePort</PageTitle>
-<HeadContent>
-    <link rel="stylesheet" href="@Assets["signin.css"]" />
-</HeadContent>
+<PageTitle>Security · HomePort</PageTitle>
 
-<section class="hp-card hp-narrow hp-account">
-    <h1>Sign-in security</h1>
-
+<AccountShell Section="/account/security" Title="Security" Description="How you prove it's you when you sign in.">
     @if (_message is not null)
     {
-        <p role="status">@_message</p>
+        <p class="hp-account-note hp-account-note-ok" role="status">@HomePortHeader.Svg(Icons.Material.Outlined.CheckCircle) <span>@_message</span></p>
     }
 
     @if (_error is not null)
     {
-        <p class="hp-signin-error" role="alert">@_error</p>
+        <p class="hp-account-note hp-account-note-warn" role="alert">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_error</span></p>
     }
 
-    <h2>Two-factor sign-in</h2>
-    @if (_recoveryCodes is not null)
-    {
-        <p>Two-factor sign-in is on. Keep these recovery codes somewhere safe. Each works once if you lose your phone, and they won't be shown again.</p>
-        <ul class="hp-account-codes">
-            @foreach (var recoveryCode in _recoveryCodes)
+    <section class="hp-account-card" id="password" aria-labelledby="security-password">
+        <div class="hp-account-card-head">
+            <h2 id="security-password">Password</h2>
+            @if (_offer == PasswordChangeOffer.Available)
             {
-                <li>@recoveryCode</li>
+                <span class="hp-pill hp-pill-on">Set</span>
             }
-        </ul>
-    }
-    else if (_hasTwoFactor)
-    {
-        <p>Two-factor sign-in is on. You'll be asked for a code from your authenticator app after your password.</p>
-        <form method="post" @formname="totp-disable" @onsubmit="DisableAsync" class="hp-signin-form">
-            <AntiforgeryToken />
-            <label for="totp-disable-code">To turn it off, enter a current code or a recovery code</label>
-            <input id="totp-disable-code" name="DisableCode" inputmode="numeric" autocomplete="one-time-code" required />
-            <button type="submit" class="hp-button">Turn off two-factor sign-in</button>
-        </form>
-    }
-    else if (_enrollSecret is not null)
-    {
-        <p>Scan this with an authenticator app (Microsoft Authenticator, Google Authenticator, 1Password, ...), then enter the code it shows.</p>
-        <img class="hp-account-qr" src="@QrCode(_enrollUri!)" alt="QR code for your authenticator app" width="200" height="200" />
-        <p class="hp-muted">Can't scan it? Enter this key instead: <span class="hp-account-key">@_enrollSecret</span></p>
-        <form method="post" @formname="totp-confirm" @onsubmit="ConfirmAsync" class="hp-signin-form">
-            <AntiforgeryToken />
-            <input type="hidden" name="EnrollToken" value="@_enrollToken" />
-            <label for="totp-confirm-code">Code from the app</label>
-            <input id="totp-confirm-code" name="ConfirmCode" inputmode="numeric" autocomplete="one-time-code" required autofocus />
-            <button type="submit" class="hp-button">Turn on two-factor sign-in</button>
-        </form>
-    }
-    else
-    {
-        <p>Add a code from your phone to password sign-ins, so a stolen password isn't enough.</p>
-        <form method="post" @formname="totp-start" @onsubmit="Start" class="hp-signin-form">
-            <AntiforgeryToken />
-            <button type="submit" class="hp-button">Set up two-factor sign-in</button>
-        </form>
-    }
+            else
+            {
+                <span class="hp-pill">@(_offer == PasswordChangeOffer.Directory ? "Managed by your directory" : "Not used")</span>
+            }
+        </div>
 
-    @if (_expiredConfirmPosted)
-    {
-        @* Blazor only runs a form's handler if that form is on the page: keep an empty one for a confirmation posted after
-           its set-up expired, so the person gets the "start again" message instead of an error page. *@
-        <form method="post" @formname="totp-confirm" @onsubmit="ConfirmAsync" hidden></form>
-    }
+        @if (_passwordChanged)
+        {
+            <p class="hp-account-note hp-account-note-ok" role="status">
+                @HomePortHeader.Svg(Icons.Material.Outlined.CheckCircle)
+                <span>Your password is changed. @EndedText</span>
+            </p>
+        }
+
+        @if (_passwordError is not null)
+        {
+            <p class="hp-account-note hp-account-note-warn" role="alert" id="password-error">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_passwordError</span></p>
+        }
+
+        @if (_offer == PasswordChangeOffer.Available)
+        {
+            <form method="post" @formname="password-change" @onsubmit="ChangePasswordAsync" data-enhance="false" class="hp-account-form" aria-describedby="@(_passwordError is null ? null : "password-error")">
+                <AntiforgeryToken />
+                @* A hidden user name lets password managers file the new password under the right account. *@
+                <input type="text" name="username" value="@_user?.Username" autocomplete="username" hidden />
+                <label for="password-current">Current password</label>
+                <input id="password-current" name="CurrentPassword" type="password" autocomplete="current-password" required maxlength="@PasswordSignIn.MaxPasswordLength" />
+                <label for="password-new">New password</label>
+                <input id="password-new" name="NewPassword" type="password" autocomplete="new-password" required minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" aria-describedby="password-rules" />
+                <p class="hp-muted hp-account-small" id="password-rules">At least @PasswordDialog.MinimumLength characters. A few unrelated words make a strong password that's easy to remember.</p>
+                <label for="password-confirm">New password again</label>
+                <input id="password-confirm" name="ConfirmPassword" type="password" autocomplete="new-password" required minlength="@PasswordDialog.MinimumLength" maxlength="@UserRules.PasswordLimit" />
+                <p class="hp-muted hp-account-small">Your other devices are signed out; this one stays signed in.</p>
+                <div class="hp-account-actions">
+                    <button type="submit" class="hp-account-button hp-account-primary">Change password</button>
+                </div>
+            </form>
+        }
+        else
+        {
+            <p>
+                @if (_offer == PasswordChangeOffer.Directory)
+                {
+                    @:Your password is your organization's directory (LDAP or Active Directory) password, so it's changed there, not in HomePort.
+                }
+                else if (_methods.Count > 0)
+                {
+                    @:Your account has no HomePort password: you sign in with @string.Join(" or ", _methods.Select(m => m.Label)).
+                }
+                else
+                {
+                    @:Your account has no HomePort password. Ask an admin to set one if you need it.
+                }
+            </p>
+            @if (_resetUrl is not null)
+            {
+                <p><a class="hp-account-link" href="@_resetUrl" rel="noopener noreferrer" target="@(_resetNewTab ? "_blank" : null)">@_resetText</a></p>
+            }
+        }
+    </section>
+
+    <section class="hp-account-card" aria-labelledby="security-2fa">
+        <div class="hp-account-card-head">
+            <h2 id="security-2fa">Two-factor sign-in</h2>
+            <span class="@(_hasTwoFactor ? "hp-pill hp-pill-on" : "hp-pill")">@(_hasTwoFactor ? "On" : "Off")</span>
+        </div>
+        @if (_recoveryCodes is not null)
+        {
+            <p>Two-factor sign-in is on. Keep these recovery codes somewhere safe. Each works once if you lose your phone, and they won't be shown again.</p>
+            <ul class="hp-account-codes">
+                @foreach (var recoveryCode in _recoveryCodes)
+                {
+                    <li>@recoveryCode</li>
+                }
+            </ul>
+        }
+        else if (_hasTwoFactor)
+        {
+            <p>You're asked for a code from your authenticator app after your password.</p>
+            <form method="post" @formname="totp-disable" @onsubmit="DisableAsync" class="hp-account-form">
+                <AntiforgeryToken />
+                <label for="totp-disable-code">To turn it off, enter a current code or a recovery code</label>
+                <input id="totp-disable-code" name="DisableCode" inputmode="numeric" autocomplete="one-time-code" required />
+                <div class="hp-account-actions">
+                    <button type="submit" class="hp-account-button">Turn off two-factor sign-in</button>
+                </div>
+            </form>
+        }
+        else if (_enrollSecret is not null)
+        {
+            <p>Scan this with an authenticator app (Microsoft Authenticator, Google Authenticator, 1Password, ...), then enter the code it shows.</p>
+            <img class="hp-account-qr" src="@QrCode(_enrollUri!)" alt="QR code for your authenticator app" width="200" height="200" />
+            <p class="hp-muted">Can't scan it? Enter this key instead: <span class="hp-account-key">@_enrollSecret</span></p>
+            <form method="post" @formname="totp-confirm" @onsubmit="ConfirmAsync" class="hp-account-form">
+                <AntiforgeryToken />
+                <input type="hidden" name="EnrollToken" value="@_enrollToken" />
+                <label for="totp-confirm-code">Code from the app</label>
+                <input id="totp-confirm-code" name="ConfirmCode" inputmode="numeric" autocomplete="one-time-code" required autofocus />
+                <div class="hp-account-actions">
+                    <button type="submit" class="hp-account-button hp-account-primary">Turn on two-factor sign-in</button>
+                </div>
+            </form>
+        }
+        else
+        {
+            <p>Add a code from your phone to password sign-ins, so a stolen password isn't enough.</p>
+            <form method="post" @formname="totp-start" @onsubmit="Start" class="hp-account-form">
+                <AntiforgeryToken />
+                <div class="hp-account-actions">
+                    <button type="submit" class="hp-account-button hp-account-primary">Set up two-factor sign-in</button>
+                </div>
+            </form>
+        }
+
+        @if (_expiredConfirmPosted)
+        {
+            @* Blazor only runs a form's handler if that form is on the page: keep an empty one for a confirmation posted after
+               its set-up expired, so the person gets the "start again" message instead of an error page. *@
+            <form method="post" @formname="totp-confirm" @onsubmit="ConfirmAsync" hidden></form>
+        }
+    </section>
 
     <PlexAccountSection />
-
-    <h2>Sign out</h2>
-    <form method="post" action="@SignOutEndpoints.SignOutPath" class="hp-signin-form" data-enhance="false">
-        <AntiforgeryToken />
-        <button type="submit" class="hp-button">Sign out</button>
-    </form>
-</section>
+</AccountShell>
 
 @code {
     private static readonly TimeSpan EnrollLifetime = TimeSpan.FromMinutes(15);
@@ -101,6 +173,29 @@
 
     [SupplyParameterFromForm(FormName = "totp-disable")]
     private string? DisableCode { get; set; }
+
+    [SupplyParameterFromForm(FormName = "password-change")]
+    private string? CurrentPassword { get; set; }
+
+    [SupplyParameterFromForm(FormName = "password-change")]
+    private string? NewPassword { get; set; }
+
+    [SupplyParameterFromForm(FormName = "password-change")]
+    private string? ConfirmPassword { get; set; }
+
+    [SupplyParameterFromQuery(Name = "password")]
+    private string? PasswordResult { get; set; }
+
+    [SupplyParameterFromQuery(Name = "ended")]
+    private int? EndedSessions { get; set; }
+
+    private PasswordChangeOffer _offer;
+    private IReadOnlyList<AccountSignIn> _methods = [];
+    private string? _resetUrl;
+    private string _resetText = "Forgot password?";
+    private bool _resetNewTab;
+    private bool _passwordChanged;
+    private string? _passwordError;
 
     private User? _user;
     private bool _hasTwoFactor;
@@ -131,7 +226,55 @@
         }
 
         _expiredConfirmPosted = EnrollToken is not null && _enrollSecret is null;
+
+        if (_user is not null)
+        {
+            var ldap = await Settings.GetAsync<LdapSettings>(LdapSettings.Section, Aborted);
+            _offer = await PasswordChange.OfferAsync(Db, _user, ldap, Aborted);
+            _methods = await AccountSignIns.ListAsync(HttpContext.RequestServices, _user, ldap, Aborted);
+            var signin = await PasswordSignIn.GetSettingsAsync(Aborted);
+            _resetUrl = SafeLink(signin.ResetUrl);
+            _resetText = string.IsNullOrWhiteSpace(signin.ResetText) ? "Reset your password" : signin.ResetText.Trim();
+            _resetNewTab = signin.NewTab;
+        }
+
+        _passwordChanged = PasswordResult == "changed";
     }
+
+    private string EndedText => EndedSessions switch
+    {
+        null or 0 => "No other devices were signed in.",
+        1 => "1 other session was signed out.",
+        { } count => $"{count.ToString(System.Globalization.CultureInfo.InvariantCulture)} other sessions were signed out.",
+    };
+
+    private async Task ChangePasswordAsync()
+    {
+        var (result, ended) = await PasswordChange.ChangeAsync(HttpContext, CurrentPassword, NewPassword, ConfirmPassword, Aborted);
+        if (result == PasswordChangeResult.Changed)
+        {
+            // A fresh page (and no password left in the browser's form history), with the outcome in the address.
+            Navigation.NavigateTo($"/account/security?password=changed&ended={ended.ToString(System.Globalization.CultureInfo.InvariantCulture)}#password", forceLoad: true);
+            return;
+        }
+
+        _passwordError = result switch
+        {
+            PasswordChangeResult.WrongCurrent => "Your current password isn't right. Nothing was changed.",
+            PasswordChangeResult.LockedOut => "Too many wrong passwords. Please wait a minute and try again.",
+            PasswordChangeResult.Mismatch => "The two new passwords don't match. Type the same one twice.",
+            PasswordChangeResult.TooShort => $"Use a new password of at least {PasswordDialog.MinimumLength} characters.",
+            PasswordChangeResult.TooLong => $"Use a new password of at most {UserRules.PasswordLimit} characters.",
+            PasswordChangeResult.SameAsCurrent => "That's your current password. Choose a different one.",
+            PasswordChangeResult.ChangedMeanwhile => "Your account changed meanwhile (perhaps an admin reset it). Please try again.",
+            PasswordChangeResult.SessionEnded => "Your session has ended, so nothing was changed. Please sign in again.",
+            PasswordChangeResult.CrossSite => "That request didn't come from this page. Please try again here.",
+            _ => "Your password can't be changed here.",
+        };
+    }
+
+    private static string? SafeLink(string? url) =>
+        Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) ? uri.AbsoluteUri : null;
 
     private void Start()
     {

@@ -1,12 +1,21 @@
-@* Add or edit something that has a name, an icon and a "default" flag: categories and groups. *@
+@* Add or edit something that has a name, an icon and a "default" flag: categories and groups. The name says it's
+   missing only once it's been left or the form was sent. *@
 <MudDialog>
     <DialogContent>
-        <MudStack Spacing="3">
-            <MudTextField @bind-Value="_name" Label="Name" Required="true" MaxLength="50" Variant="Variant.Outlined" AutoFocus="true" />
-            <IconPicker @bind-Value="_image" />
+        <MudStack Spacing="4">
+            <MudTextField T="string" Value="_name" ValueChanged="name => (_name, _nameEdited) = (name ?? string.Empty, true)" Immediate="true" Label="Name" MaxLength="50"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" AutoFocus="true" OnBlur="() => _nameLeft = _nameEdited"
+                          Error="NameError is not null" ErrorText="@NameError" />
+            <IconPicker @bind-Value="_image" SuggestFrom="@_name" />
             @if (CanBeDefault)
             {
-                <MudSwitch T="bool" @bind-Value="_isDefault" Label="@DefaultLabel" Color="Color.Primary" Disabled="LockDefault" />
+                <div>
+                    <MudSwitch T="bool" @bind-Value="_isDefault" Label="@DefaultLabel" Color="Color.Primary" Disabled="LockDefault" />
+                    @if (LockDefault)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">To change it, make another one the default.</MudText>
+                    }
+                </div>
             }
         </MudStack>
     </DialogContent>
@@ -50,11 +59,22 @@
     private string? _image;
     private bool _isDefault;
     private bool _saving;
+    private bool _nameLeft;
+    private bool _nameEdited;
+    private bool _submitted;
+
+    private string? NameError => (_nameLeft || _submitted) && string.IsNullOrWhiteSpace(_name) ? "Give it a name" : null;
 
     protected override void OnInitialized() => (_name, _image, _isDefault) = (Name, Image, IsDefault);
 
     private async Task SaveAsync()
     {
+        _submitted = true;
+        if (NameError is not null)
+        {
+            return;
+        }
+
         _saving = true;
         try
         {

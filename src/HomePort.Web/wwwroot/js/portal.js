@@ -1,4 +1,4 @@
-// HomePort portal: mobile menu, icon fallbacks and the tab shell. Plain JavaScript, no build step.
+// HomePort portal: the sidebar and its menu button, icon fallbacks and the tab shell. Plain JavaScript, no build step.
 // The shell keeps one iframe per opened tab and only hides it when another tab is shown, so apps aren't reloaded.
 (() => {
   'use strict';
@@ -8,25 +8,49 @@
     return;
   }
 
-  // --- Mobile menu --------------------------------------------------------------------------------------------
-  // On narrow screens the sidebar slides over the content. While closed it's inert, so keyboard and screen reader
-  // users don't tab through links they can't see. The breakpoint matches app.css. The header (js/header.js) does
-  // the launcher, the account menu and light/dark.
+  // --- Sidebar and its menu button ----------------------------------------------------------------------------
+  // Wide screens: the menu button hides and shows the sidebar, remembered per account in local storage (the same hash
+  // of the user id as the categories below; js/portal-start.js applies it before the first paint). Narrow screens:
+  // the sidebar slides over the content. While out of sight it's inert, so keyboard and screen reader users don't tab
+  // through links they can't see. The breakpoint matches app.css. The header (js/header.js) does the launcher, the
+  // account menu and light/dark.
+  const root = document.documentElement;
   const menuButton = document.querySelector('.hp-menu-button');
   const sidebar = document.getElementById('hp-sidebar');
   const narrow = window.matchMedia('(max-width: 700px)');
+  const hiddenKey = sidebar?.dataset.hpStore ? `homeport.sidebar.${sidebar.dataset.hpStore}` : null;
   const syncSidebar = () => {
     if (sidebar) {
-      sidebar.inert = narrow.matches && !portal.classList.contains('hp-menu-open');
+      const shown = narrow.matches ? portal.classList.contains('hp-menu-open') : !root.classList.contains('hp-sidebar-hidden');
+      sidebar.inert = !shown;
+      menuButton?.setAttribute('aria-expanded', String(shown));
     }
   };
   const setMenuOpen = open => {
     portal.classList.toggle('hp-menu-open', open);
-    menuButton?.setAttribute('aria-expanded', String(open));
+    syncSidebar();
+  };
+  const setSidebarHidden = hidden => {
+    root.classList.toggle('hp-sidebar-hidden', hidden);
+    try {
+      if (hidden) {
+        localStorage.setItem(hiddenKey, 'hidden');
+      } else {
+        localStorage.removeItem(hiddenKey);
+      }
+    } catch {
+      // Storage off: it just isn't remembered.
+    }
     syncSidebar();
   };
   document.querySelectorAll('[data-hp-menu-toggle]').forEach(toggle => {
-    toggle.addEventListener('click', () => setMenuOpen(!portal.classList.contains('hp-menu-open')));
+    toggle.addEventListener('click', () => {
+      if (narrow.matches) {
+        setMenuOpen(!portal.classList.contains('hp-menu-open'));
+      } else if (hiddenKey) {
+        setSidebarHidden(!root.classList.contains('hp-sidebar-hidden'));
+      }
+    });
   });
   document.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
@@ -37,7 +61,8 @@
   narrow.addEventListener('change', syncSidebar);
   syncSidebar();
   // --- Categories: optionally only one open at a time -----------------------------------------------------------
-  if (sidebar?.dataset.autoCollapse === 'true') {
+  const autoCollapse = sidebar?.dataset.autoCollapse === 'true';
+  if (autoCollapse) {
     sidebar.addEventListener('toggle', event => {
       const opened = event.target;
       if (opened.matches('details.hp-category') && opened.open) {
@@ -48,6 +73,47 @@
         });
       }
     }, true);
+  }
+
+  // --- Categories remember being opened or closed, per account ---------------------------------------------------
+  // In this browser's local storage, under a hash of the user id (data-hp-store), by category name. Only what people
+  // open or close themselves counts, so the admin's "expanded by default" still applies to the rest.
+  const storeKey = sidebar?.dataset.hpStore ? `homeport.menu.${sidebar.dataset.hpStore}` : null;
+  const savedCategories = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storeKey) || '{}');
+      return saved && typeof saved === 'object' ? saved : {};
+    } catch {
+      return {};
+    }
+  };
+  if (storeKey) {
+    const saved = savedCategories();
+    sidebar.querySelectorAll('details.hp-category[data-hp-category]').forEach(category => {
+      if (typeof saved[category.dataset.hpCategory] === 'boolean') {
+        category.open = saved[category.dataset.hpCategory];
+      }
+    });
+    sidebar.addEventListener('click', event => {
+      const summary = event.target instanceof Element ? event.target.closest('details.hp-category > summary') : null;
+      const category = summary?.parentElement;
+      if (!category?.dataset.hpCategory) {
+        return;
+      }
+      const state = savedCategories();
+      const opening = !category.open;
+      if (opening && autoCollapse) {
+        sidebar.querySelectorAll('details.hp-category[data-hp-category]').forEach(other => {
+          state[other.dataset.hpCategory] = false;
+        });
+      }
+      state[category.dataset.hpCategory] = opening;
+      try {
+        localStorage.setItem(storeKey, JSON.stringify(state));
+      } catch {
+        // Storage off or full: the menu just doesn't remember.
+      }
+    });
   }
 
   // --- Icons that fail to load get the generic icon ----------------------------------------------------------------
@@ -116,6 +182,90 @@
 
   const frameOf = pane => pane.querySelector('iframe.hp-frame');
 
+  // --- Loading and failure states (FramePaneStatus.razor) -----------------------------------------------------------
+  // data-state on the pane: "pending" (the first 300ms, only the page colour covers the app), "loading" (logo and
+  // progress bar), "loaded", or "failed" with data-reason. A browser can't see into another site's frame, so an app
+  // that refuses to be framed looks loaded; what can be told is no answer in time, an http:// app inside an https://
+  // portal, or a hint from the server (data-frame-hint="blocked" on the pane).
+  const loadingDelay = 300;
+  const loadTimeout = 8000;
+  const watches = new Map();
+
+  const stopWatch = pane => {
+    (watches.get(pane) || []).forEach(clearTimeout);
+    watches.delete(pane);
+  };
+
+  const fail = (pane, reason) => {
+    stopWatch(pane);
+    pane.dataset.reason = reason;
+    pane.querySelectorAll('.hp-pane-failed [data-hp-reason]').forEach(element => {
+      element.hidden = element.dataset.hpReason !== reason;
+    });
+    pane.dataset.state = 'failed';
+  };
+
+  const watch = pane => {
+    stopWatch(pane);
+    pane.dataset.state = 'pending';
+    watches.set(pane, [
+      setTimeout(() => {
+        if (pane.dataset.state === 'pending') {
+          pane.dataset.state = 'loading';
+        }
+      }, loadingDelay),
+      setTimeout(() => fail(pane, 'timeout'), loadTimeout),
+    ]);
+  };
+
+  // Browsers refuse http:// frames in an https:// page (this computer's own addresses excepted).
+  const insecure = url => {
+    try {
+      const target = new URL(url, location.href);
+      return location.protocol === 'https:' && target.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(target.hostname);
+    } catch {
+      return false;
+    }
+  };
+
+  const knownFailure = (pane, frame) =>
+    insecure(frame.dataset.src) ? 'insecure' : pane.dataset.frameHint === 'blocked' ? 'blocked' : null;
+
+  // Only a page from this site can be looked into; one left blank didn't load.
+  const leftBlank = frame => {
+    try {
+      return frame.contentDocument?.URL === 'about:blank';
+    } catch {
+      return false;
+    }
+  };
+
+  const loaded = (pane, frame) => {
+    const src = frame.getAttribute('src');
+    if (!src || src === 'about:blank') {
+      return;
+    }
+    stopWatch(pane);
+    if (leftBlank(frame)) {
+      fail(pane, 'blocked');
+    } else if (pane.dataset.state !== 'failed' || pane.dataset.reason === 'timeout') {
+      pane.dataset.state = 'loaded';
+    }
+  };
+
+  // Loads (or reloads) a pane's app. "force" is Try again: it loads even what is known to fail.
+  const navigate = (pane, force) => {
+    const frame = frameOf(pane);
+    frame.dataset.loaded = 'true';
+    const failure = knownFailure(pane, frame);
+    if (failure && !force) {
+      fail(pane, failure);
+      return;
+    }
+    watch(pane);
+    frame.src = frame.dataset.src;
+  };
+
   // timeout "reload": reload a tab every timeout-ms, counted from when its iframe first loads.
   const reloadTimers = new Map();
   const startReloadTimer = pane => {
@@ -125,7 +275,7 @@
     reloadTimers.set(pane, setInterval(() => {
       const frame = frameOf(pane);
       if (frame && frame.dataset.loaded === 'true') {
-        frame.src = frame.dataset.src;
+        navigate(pane, false);
       }
     }, Number(pane.dataset.timeoutMs)));
   };
@@ -133,8 +283,7 @@
   const load = pane => {
     const frame = frameOf(pane);
     if (frame && frame.dataset.loaded !== 'true') {
-      frame.src = frame.dataset.src;
-      frame.dataset.loaded = 'true';
+      navigate(pane, false);
     }
     if (frame) {
       startReloadTimer(pane);
@@ -144,10 +293,52 @@
   const unload = pane => {
     const frame = frameOf(pane);
     if (frame && frame.dataset.loaded === 'true') {
+      stopWatch(pane);
+      delete pane.dataset.state;
       frame.src = 'about:blank';
       frame.dataset.loaded = 'false';
     }
   };
+
+  panes.forEach(pane => {
+    const frame = frameOf(pane);
+    if (!frame) {
+      return;
+    }
+    frame.addEventListener('load', () => loaded(pane, frame));
+    // The selected tab's iframe came with its address and may be loading (or done: frame-watch.js saw it).
+    if (frame.dataset.loaded === 'true') {
+      const failure = knownFailure(pane, frame);
+      if (failure) {
+        fail(pane, failure);
+      } else if (frame.dataset.hpLoadSeen === 'true') {
+        loaded(pane, frame);
+      } else {
+        watch(pane);
+      }
+    }
+  });
+
+  shell.addEventListener('click', event => {
+    const target = event.target instanceof Element ? event.target : null;
+    const pane = target?.closest('.hp-pane');
+    if (!pane) {
+      return;
+    }
+    if (target.closest('[data-hp-retry]')) {
+      navigate(pane, true);
+    } else if (target.closest('[data-hp-show-anyway]')) {
+      stopWatch(pane);
+      pane.dataset.state = 'loaded';
+    }
+  });
+
+  // The header's reload button (header.js).
+  document.addEventListener('hp:tabreload', () => {
+    if (current && frameOf(current)) {
+      navigate(current, true);
+    }
+  });
 
   // timeout "close": a tab left in the background for timeout-ms is closed (it loads again when next opened).
   const closeTimers = new Map();
@@ -212,7 +403,7 @@
     markLinks(pane.dataset.tab);
     document.title = `${pane.dataset.tab} \u00b7 ${baseTitle}`;
     setMenuOpen(false);
-    document.dispatchEvent(new CustomEvent('hp:tabshown', { detail: { name: pane.dataset.tab } }));
+    document.dispatchEvent(new CustomEvent('hp:tabshown', { detail: { name: pane.dataset.tab, url: frameOf(pane)?.dataset.src ?? null } }));
   };
 
   const showFromLocation = () => {

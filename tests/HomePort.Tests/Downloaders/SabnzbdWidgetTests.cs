@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using HomePort.Data;
 using HomePort.Integrations.Sabnzbd;
+using HomePort.Web.Homepage;
 
 namespace HomePort.Tests.Downloaders;
 
@@ -113,6 +114,7 @@ public sealed class SabnzbdWidgetTests : IDisposable
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal("SABnzbd didn't accept the API key.", JsonElement.Parse(body).GetProperty("problem").GetString());
+        Assert.Equal(HomepageCardFailure.Credentials, JsonElement.Parse(body).GetProperty("failure").GetString());
     }
 
     [Fact]

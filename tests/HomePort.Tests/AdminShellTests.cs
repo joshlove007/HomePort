@@ -3,6 +3,7 @@ using HomePort.Data;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Components.Layout;
 using HomePort.Web.Homepage;
+using HomePort.Web.Tabs;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests;
@@ -111,6 +112,29 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         Assert.Contains("class=\"hp-admin\">", html, StringComparison.Ordinal);
         Assert.Contains("@media (prefers-color-scheme: dark)", html, StringComparison.Ordinal);
         Assert.Contains($"--mud-palette-background: {HomePortTheme.Theme.PaletteDark.Background}", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_admin_header_has_no_app_launcher_even_for_launcher_users()
+    {
+        await _factory.UpdateAsync(db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Shell Launcher Tab", Url = "https://launcher-tab.example.test/", Type = TabType.Iframe, Enabled = true, GroupId = GroupLevels.User, Order = 1 });
+            return db.SaveChangesAsync(Ct);
+        });
+        var user = await _factory.AddUserAsync("shell-launcher", GroupLevels.CoAdmin);
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(
+                PortalNavigation.UserSection(user.Id), new UserPortalSettings { NavigationStyle = PortalNavigation.Launcher }, Ct);
+        }
+
+        using var client = await _factory.SignedInClientAsync(user);
+
+        Assert.Contains("data-hp-launcher-toggle", await GetHtmlAsync(client, "/"), StringComparison.Ordinal);
+        var admin = await GetHtmlAsync(client, "/admin");
+        Assert.DoesNotContain("data-hp-launcher-toggle", admin, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"hp-launcher\"", admin, StringComparison.Ordinal);
     }
 
     private static async Task<string> GetHtmlAsync(HttpClient client, string path)

@@ -201,6 +201,82 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task Iframe_panes_come_with_a_loading_state_and_a_failure_panel_and_admins_can_edit_the_tab()
+    {
+        var tab = Iframe("Pane Sonarr", GroupLevels.User, order: 1);
+        await SeedAsync(tab);
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("pane-user", GroupLevels.User));
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("pane-admin", GroupLevels.CoAdmin));
+
+        var userHtml = await user.GetStringAsync(new Uri("/tab/Pane%20Sonarr", UriKind.Relative), Ct);
+        var adminHtml = await admin.GetStringAsync(new Uri("/tab/Pane%20Sonarr", UriKind.Relative), Ct);
+
+        var pane = WebUtility.HtmlDecode(Regex.Match(userHtml, "<section class=\"hp-pane\" data-tab=\"Pane Sonarr\".*?</section>", RegexOptions.Singleline).Value);
+        Assert.Contains("data-state=\"pending\"", pane, StringComparison.Ordinal);
+        // The script that lets app.css cover (and hide) a loading app runs before the panes exist.
+        Assert.InRange(userHtml.IndexOf("js/portal-start", StringComparison.Ordinal), 0, userHtml.IndexOf("data-hp-shell", StringComparison.Ordinal));
+        Assert.Contains("Opening Pane Sonarr", pane, StringComparison.Ordinal);
+        Assert.Contains("class=\"hp-pane-failed\" role=\"alert\"", pane, StringComparison.Ordinal);
+        Assert.Contains("<h2>Pane Sonarr didn't load here</h2>", pane, StringComparison.Ordinal);
+        Assert.Contains("class=\"hp-button\" href=\"https://pane-sonarr.example.test/?u=pane-user\" target=\"_blank\" rel=\"noopener\"", pane, StringComparison.Ordinal);
+        Assert.Contains("data-hp-retry", pane, StringComparison.Ordinal);
+        Assert.DoesNotContain("Edit tab", pane, StringComparison.Ordinal);
+        Assert.DoesNotContain("/admin/tabs", userHtml, StringComparison.Ordinal);
+        Assert.Contains($"href=\"/admin/tabs?edit={tab.Id}\">Edit tab</a>", adminHtml, StringComparison.Ordinal);
+        // The header's escape hatch for the open iframe tab.
+        Assert.Matches("data-hp-tab-newwindow href=\"https://pane-sonarr\\.example\\.test/\\?u=pane-user\"", userHtml);
+    }
+
+    [Fact]
+    public async Task Quick_switcher_lists_only_visible_tabs_and_admin_pages_only_for_co_admins()
+    {
+        await _factory.UpdateAsync(db =>
+        {
+            db.Categories.Add(new Category { CategoryId = 52, Name = "Switch Media", Order = 1 });
+            return db.SaveChangesAsync(Ct);
+        });
+        await SeedAsync(
+            Iframe("Switch Movies", GroupLevels.User, order: 1, categoryId: 52),
+            Iframe("Switch Secret", GroupLevels.CoAdmin, order: 2),
+            new Tab { Name = "Switch Docs", Url = "https://switch-docs.example.test", Type = TabType.NewWindow, Enabled = true, GroupId = GroupLevels.User, Order = 3 });
+        using var user = await _factory.SignedInClientAsync(await _factory.AddUserAsync("switch-user", GroupLevels.User));
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("switch-admin", GroupLevels.CoAdmin));
+
+        var userSwitcher = Switcher(await user.GetStringAsync(new Uri("/", UriKind.Relative), Ct));
+        var adminSwitcher = Switcher(await admin.GetStringAsync(new Uri("/account", UriKind.Relative), Ct));
+
+        Assert.Contains("href=\"/tab/Switch%20Movies\" data-hp-tab=\"Switch Movies\" data-hp-name=\"Switch Movies\" data-hp-detail=\"Switch Media\"", userSwitcher, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://switch-docs.example.test\" data-hp-name=\"Switch Docs\" target=\"_blank\" rel=\"noopener\"", userSwitcher, StringComparison.Ordinal);
+        Assert.DoesNotContain("Switch Secret", userSwitcher, StringComparison.Ordinal);
+        Assert.DoesNotContain("/admin", userSwitcher, StringComparison.Ordinal);
+        Assert.Contains("placeholder=\"Search apps\"", userSwitcher, StringComparison.Ordinal);
+        Assert.Contains("data-hp-name=\"Switch Secret\"", adminSwitcher, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/tabs\" data-hp-name=\"Tabs\" data-hp-detail=\"Admin · Portal\"", adminSwitcher, StringComparison.Ordinal);
+        Assert.Contains("placeholder=\"Search apps and admin pages\"", adminSwitcher, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task No_quick_switcher_without_anything_to_switch_to()
+    {
+        using var factory = new HomePortFactory();
+        using var user = await factory.SignedInClientAsync(await factory.AddUserAsync("switch-nothing", GroupLevels.User));
+
+        var html = await user.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+
+        Assert.DoesNotContain("id=\"hp-palette\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-hp-palette-open", html, StringComparison.Ordinal);
+    }
+
+    // The quick switcher's markup, decoded (Razor writes the middle dot as an entity).
+    private static string Switcher(string html)
+    {
+        var match = Regex.Match(html, "<div id=\"hp-palette\".*?</ul>", RegexOptions.Singleline);
+        Assert.True(match.Success, "No quick switcher on the page.");
+        Assert.Contains("data-hp-palette-open", html, StringComparison.Ordinal);
+        return WebUtility.HtmlDecode(match.Value);
+    }
+
+    [Fact]
     public async Task Unsorted_tabs_go_below_the_categories_when_set_to_bottom()
     {
         await using var scope = _factory.Services.CreateAsyncScope();
@@ -217,8 +293,11 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         try
         {
             var html = await client.GetStringAsync(new Uri("/", UriKind.Relative), Ct);
+            var sidebar = html[html.IndexOf("id=\"hp-sidebar\"", StringComparison.Ordinal)..];
 
-            Assert.True(html.IndexOf("Bottom Sorted", StringComparison.Ordinal) < html.IndexOf("data-hp-tab=\"Bottom Loose\"", StringComparison.Ordinal));
+            Assert.True(sidebar.IndexOf("Bottom Sorted", StringComparison.Ordinal) < sidebar.IndexOf("data-hp-tab=\"Bottom Loose\"", StringComparison.Ordinal));
+            // The quick switcher lists them in the same order.
+            Assert.True(html.IndexOf("data-hp-name=\"Bottom Sorted\"", StringComparison.Ordinal) < html.IndexOf("data-hp-name=\"Bottom Loose\"", StringComparison.Ordinal));
         }
         finally
         {

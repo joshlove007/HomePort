@@ -10,6 +10,7 @@
    shared choice (the homeport_theme cookie), read while prerendering so the first paint is right. *@
 <HeadContent>
     <link rel="stylesheet" href="@Assets["css/admin.css"]" />
+    <link rel="stylesheet" href="@Assets["css/admin-lists.css"]" />
     <script src="@Assets["js/header.js"]" defer></script>
 </HeadContent>
 <MudThemeProvider @ref="_themeProvider" Theme="HomePortTheme.Theme" IsDarkMode="_isDarkMode" ObserveSystemDarkModeChange="false" />
@@ -114,7 +115,7 @@
         if (HttpContext is not null)
         {
             var portal = await HeaderModel.ForPortalAsync(HttpContext, await PortalMenu.GetAsync(HttpContext), failed: false);
-            Header = portal with { Tag = "Admin", ShowMenuButton = false, Title = null, ShowSignIn = false };
+            Header = portal with { Tag = "Admin", ShowMenuButton = false, ShowLauncher = false, Title = null, ShowSignIn = false };
         }
 
         // Not prerendered: what the live connection knows; the launcher stays empty and header.js reports the theme.
