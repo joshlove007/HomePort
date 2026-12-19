@@ -20,11 +20,8 @@
   const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
   const atBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 48;
-  const scrollDown = (force) => {
-    if (force || atBottom()) {
-      log.scrollTo({ top: log.scrollHeight, behavior: smooth && !force ? 'smooth' : 'auto' });
-    }
-  };
+  // Callers decide whether to follow before they change the log: once a tall message is in, "at the bottom" is false.
+  const scrollToEnd = (animate) => log.scrollTo({ top: log.scrollHeight, behavior: smooth && animate ? 'smooth' : 'auto' });
   const setStatus = (text) => { status.textContent = text || ''; };
   const updateEmpty = () => { empty.hidden = log.children.length > 0; };
 
@@ -87,23 +84,59 @@
     log.appendChild(render(message));
     updateEmpty();
     if (follow) {
-      scrollDown(false);
+      scrollToEnd(true);
     }
   }
 
-  async function reload() {
+  function removeMessage(id) {
+    log.querySelector(`[data-id="${CSS.escape(String(id))}"]`)?.remove();
+    updateEmpty();
+  }
+
+  // While the history is reloaded, changes from the stream (and our own sends) wait here and are applied on top of
+  // it, so the reload can't undo them.
+  let reloading = false;
+  let pending = [];
+
+  function apply(type, data) {
+    if (reloading) {
+      pending.push([type, data]);
+    } else if (type === 'message') {
+      append(data);
+    } else if (type === 'delete') {
+      removeMessage(data.id);
+    } else if (type === 'clear') {
+      log.replaceChildren();
+      updateEmpty();
+    }
+  }
+
+  // Runs on every (re)subscription: the stream doesn't replay, so whatever happened before it started (while the
+  // page loaded, or while the connection was down) comes from the history. One reload at a time.
+  let reloads = Promise.resolve();
+  const reload = () => { reloads = reloads.then(reloadOnce); };
+
+  async function reloadOnce() {
+    reloading = true;
+    pending = [];
+    const follow = atBottom();
     try {
       const response = await fetch(`${api}/messages`, { headers, credentials: 'same-origin', cache: 'no-store' });
-      if (!response.ok) {
-        return;
+      if (response.ok) {
+        const messages = await response.json();
+        log.replaceChildren(...messages.map(render));
       }
-
-      const messages = await response.json();
-      log.replaceChildren(...messages.map(render));
-      updateEmpty();
-      scrollDown(true);
     } catch {
       // The stream's reconnect tries again.
+    } finally {
+      reloading = false;
+      const queued = pending;
+      pending = [];
+      queued.forEach(([type, data]) => apply(type, data));
+      updateEmpty();
+      if (follow) {
+        scrollToEnd(false);
+      }
     }
   }
 
@@ -115,8 +148,7 @@
     try {
       const response = await fetch(`${api}/messages/${encodeURIComponent(id)}`, { method: 'DELETE', headers, credentials: 'same-origin' });
       if (response.ok || response.status === 404) {
-        log.querySelector(`[data-id="${CSS.escape(String(id))}"]`)?.remove();
-        updateEmpty();
+        apply('delete', { id });
         setStatus('');
       } else {
         setStatus('The message couldn\'t be deleted. Try again.');
@@ -143,8 +175,7 @@
       if (response.ok) {
         input.value = '';
         setStatus('');
-        append(await response.json());
-        scrollDown(true);
+        apply('message', await response.json());
       } else {
         let message = 'The message wasn\'t sent. Try again.';
         try {
@@ -179,27 +210,16 @@
 
   log.querySelectorAll('time[datetime]').forEach(localTime);
   log.querySelectorAll('.hp-chat-message').forEach((item) => addDelete(item, item.querySelector('.hp-chat-author')?.textContent || ''));
-  scrollDown(true);
+  scrollToEnd(false);
 
-  let lostConnection = false;
   const events = new EventSource(`${api}/stream`);
   events.addEventListener('ready', () => {
-    if (lostConnection) {
-      lostConnection = false;
-      setStatus('');
-      reload();
-    }
+    setStatus('');
+    reload();
   });
-  events.addEventListener('message', (event) => append(JSON.parse(event.data)));
-  events.addEventListener('delete', (event) => {
-    const { id } = JSON.parse(event.data);
-    log.querySelector(`[data-id="${CSS.escape(String(id))}"]`)?.remove();
-    updateEmpty();
-  });
-  events.addEventListener('clear', () => {
-    log.replaceChildren();
-    updateEmpty();
-  });
+  events.addEventListener('message', (event) => apply('message', JSON.parse(event.data)));
+  events.addEventListener('delete', (event) => apply('delete', JSON.parse(event.data)));
+  events.addEventListener('clear', () => apply('clear', null));
   events.addEventListener('end', () => {
     events.close();
     setStatus('You\'re no longer signed in to the chat. Reload the page.');
@@ -208,7 +228,6 @@
     if (events.readyState === EventSource.CLOSED) {
       setStatus('New messages can\'t be shown right now. Reload the page.');
     } else {
-      lostConnection = true;
       setStatus('Reconnecting…');
     }
   });
