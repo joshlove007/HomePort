@@ -247,6 +247,98 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
         Assert.Contains(HomePort.Web.Components.Admin.AdminNav.Items, i => i.Href == "/admin/user-attributes");
     }
 
+    [Fact]
+    public async Task The_users_page_refuses_changing_or_clearing_a_managed_email_or_username()
+    {
+        await UseLdapAsync();
+        AddPerson("ola", "Ola", "ola@corp.example", "ola@corp.example");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("ola"));
+        var ola = await UserAsync("ola");
+        var local = await fixture.AddUserAsync("local-pia", null, email: "pia@example.test");
+        var admin = await fixture.AddUserAsync("users-page-admin", null, GroupLevels.Admin);
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
+
+        async Task<string?> SaveAsync(User user, Action<UserForm> change)
+        {
+            var form = UserForm.From(user);
+            change(form);
+            return await fixture.WithScopeAsync(async s =>
+            {
+                var db = s.GetRequiredService<HomePortDb>();
+                return (await Web.Admin.AdminWrite.RunAsync(db, () => UserFormSave.UpdateAsync(db, caller, user.Id, form, TimeProvider.System, Cancel), Cancel))?.Message;
+            });
+        }
+
+        Assert.Equal("Email comes from Active Directory and can't be changed in HomePort. Change it in Active Directory.", await SaveAsync(ola, f => f.Email = " "));
+        Assert.Equal("Email comes from Active Directory and can't be changed in HomePort. Change it in Active Directory.", await SaveAsync(ola, f => f.Email = "ola.new@example.test"));
+        Assert.Equal("User name comes from Active Directory and can't be changed in HomePort. Change it in Active Directory.", await SaveAsync(ola, f => f.Username = "ola2"));
+        Assert.Equal("Display name comes from Active Directory and can't be changed in HomePort. Change it in Active Directory.", await SaveAsync(ola, f => f.DisplayName = "Not Ola"));
+        // Saving the dialog as it opened (the managed values sent back) is fine.
+        Assert.Null(await SaveAsync(ola, f => f.Locked = true));
+        Assert.Equal(("ola", "ola@corp.example", "Ola", true), ((await UserAsync("ola")).Username, (await UserAsync("ola")).Email, (await UserAsync("ola")).DisplayName, (await UserAsync("ola")).Locked));
+        // A local account's fields stay editable.
+        Assert.Null(await SaveAsync(local, f => (f.Email, f.DisplayName, f.OtherEmails) = (null, "Pia", "pia.alt@example.test\nPIA.ALT@example.test")));
+        var pia = await fixture.ReloadAsync(local.Id);
+        Assert.Equal(((string?)null, "Pia", "pia.alt@example.test"), (pia.Email, pia.DisplayName, pia.OtherEmails));
+
+        using var client = await fixture.Factory.SignedInClientAsync(admin);
+        (await PutAsync(client, $"/api/v2/users/{ola.Id}", new { email = "" })).AssertError(HttpStatusCode.Conflict, "Email was set but empty");
+        Assert.Equal("ola@corp.example", (await UserAsync("ola")).Email);
+    }
+
+    [Fact]
+    public async Task A_local_user_edits_their_own_display_name_principal_name_and_other_addresses_on_the_account_page()
+    {
+        await UseLocalAsync();
+        var user = await fixture.AddUserAsync("quin", null, email: "quin@example.test");
+        using var client = await fixture.Factory.SignedInClientAsync(user);
+
+        using var saved = await PostProfileAsync(client, ("DisplayName", "Quin Example"), ("PrincipalName", "quin@corp.example"), ("OtherEmails", "Quin.Home@example.test\nquin@example.test"));
+
+        Assert.Equal(HttpStatusCode.Redirect, saved.StatusCode);
+        var html = await client.GetStringAsync(saved.Headers.Location!, Cancel);
+        Assert.Contains("Your details were saved.", html, StringComparison.Ordinal);
+        Assert.Contains("<h1 id=\"profile-name\">Quin Example</h1>", html, StringComparison.Ordinal);
+        var after = await fixture.ReloadAsync(user.Id);
+        // The primary address isn't repeated among the others.
+        Assert.Equal(("Quin Example", "quin@corp.example", "quin.home@example.test"), (after.DisplayName, after.PrincipalName, after.OtherEmails));
+        Assert.Contains(await AuditAsync("user.update"), a => a.UserId == user.Id && a.Detail!.Contains("display name, principal name, other emails", StringComparison.Ordinal));
+
+        var holder = await fixture.AddUserAsync("quin-other", null, email: "taken.by.other@example.test");
+        using var refused = await PostProfileAsync(client, ("DisplayName", "Quin"), ("PrincipalName", "quin@corp.example"), ("OtherEmails", "taken.by.other@example.test"));
+        Assert.Contains("Email: taken.by.other@example.test is already taken", await refused.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal("Quin Example", (await fixture.ReloadAsync(user.Id)).DisplayName);
+        Assert.Equal("taken.by.other@example.test", (await fixture.ReloadAsync(holder.Id)).Email);
+    }
+
+    [Fact]
+    public async Task Managed_fields_show_read_only_with_their_source_on_the_account_page_and_a_crafted_post_changes_nothing()
+    {
+        await UseLdapAsync();
+        AddPerson("rae", "Rae Example", "rae@corp.example", "rae@corp.example", "rae.other@corp.example");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("rae"));
+        var rae = await UserAsync("rae");
+        using var client = await fixture.Factory.SignedInClientAsync(rae);
+
+        var html = await client.GetStringAsync(new Uri("/account", UriKind.Relative), Cancel);
+
+        Assert.Contains("From Active Directory", html, StringComparison.Ordinal);
+        Assert.Matches("<input id=\"profile-principal-name\" value=\"rae@corp.example\" readonly", html);
+        Assert.DoesNotContain("name=\"PrincipalName\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain(">Save</button>", html, StringComparison.Ordinal);
+
+        using var crafted = await PostProfileAsync(client, ("DisplayName", "Someone Else"), ("PrincipalName", "else@corp.example"), ("OtherEmails", "else@example.test"));
+        var after = await fixture.ReloadAsync(rae.Id);
+        Assert.Equal(("Rae Example", "rae@corp.example", "rae.other@corp.example"), (after.DisplayName, after.PrincipalName, after.OtherEmails));
+    }
+
+    private static async Task<HttpResponseMessage> PostProfileAsync(HttpClient client, params (string Key, string Value)[] fields)
+    {
+        var url = new Uri("/account", UriKind.Relative);
+        var html = await client.GetStringAsync(url, Cancel);
+        return await SigninFixture.PostFormAsync(client, SigninFixture.NewIp(), url, html, "profile-details", fields);
+    }
+
     private async Task UseLocalAsync() =>
         await fixture.SaveAsync(LdapSettings.Section, new LdapSettings());
 

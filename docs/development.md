@@ -171,6 +171,9 @@ attributes* (`Components/Admin/UserAttributesPage.razor`).
   changes with a 409 naming the source; sending the stored value back is fine. `UserIdentity.ManagedFieldsAsync`
   tells a page which fields to show read-only and their source's label ("Active Directory", "Microsoft Entra",
   "Synology", ...). Unmanaged fields stay editable and sync never touches them.
+  The Users page's dialog (`Users/UserForm.cs`, `UserFormSave`) and the account Profile page (`/account`: display
+  name, principal name and other addresses for the person themselves; user name and email stay an admin's) show
+  managed fields read-only with "From <source>" and save the rest through these rules.
 - **Sync** (`IdentitySync`) runs after every directory sign-in (with the entry the sign-in read), after every OIDC
   sign-in (with its claims) and in the scheduled directory refresh (`DirectoryAttributeRefresh`, run with the
   directory photo refresh). It only writes the fields that source manages, only through the link that sign-in used,
