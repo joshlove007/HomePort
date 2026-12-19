@@ -248,6 +248,45 @@ directory with a publicly trusted certificate needs no upload. With one uploaded
 | `matchUserAgent` | bool | `matchUserAgents` | `false` |
 | `matchUserIp` | bool | `matchUserIP` | `false` |
 
+#### `signin.selfservice`
+
+Password reset by email and self-registration (*Admin > Recovery & sign-up*).
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `recoveryEnabled` | bool | not `disableRecoverPass` | `true` |
+| `registration` | string | `password` when `registrationPassword` is set and `hideRegistration` is off, else `off` (Organizr has no registration without that password) | `off` |
+| `recoveryText` | string | `customForgotPassText` | empty |
+
+The registration password itself is the secret `signin.registrationPassword`. HomePort's other self-service options
+keep their defaults: registration emails a confirmation link first (so it stays closed until email works) and Admins
+can't reset their password by email; the report says so when registration is on. `recoveryEnabled` and
+`registration` are worked out by the importer only, so `disableRecoverPass` and `hideRegistration` aren't
+[config API](#the-config-api) keys once imported (*Admin > Recovery & sign-up* edits them); `customForgotPassText` and
+`registrationPassword` (a secret) are.
+
+#### `mail`
+
+Only while Organizr's PHP Mailer plugin is on (`PHPMAILER-enabled`). With it off, HomePort's email settings are left
+as they are and the `PHPMAILER-*` keys stay in the unmapped bag (its password as the secret
+`unmapped.PHPMAILER-smtpHostPassword`).
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `host` | string | `PHPMAILER-smtpHost` | empty |
+| `security` | string | `PHPMAILER-smtpHostType`: `tls` is `starttls`, `ssl` is `tls`, anything else `none` | `tls` (`starttls`) |
+| `port` | int | `PHPMAILER-smtpHostPort`; empty or not a port: 587, 465 or 25 by `security` | empty |
+| `username` | string | `PHPMAILER-smtpHostUsername`, empty when `PHPMAILER-smtpHostAuth` is off | empty |
+| `fromName` | string | `PHPMAILER-smtpHostSenderName` (left as it is when missing) | `Organizr` |
+| `fromAddress` | string | `PHPMAILER-smtpHostSenderEmail` (left as it is when missing, with a warning: Organizr's default isn't a real address) | `no-reply@Organizr.tld` |
+| `portalUrl` | string | `PHPMAILER-domain`, when it's an http(s) address | empty |
+
+The password is the secret `mail.password` (removed when `PHPMAILER-smtpHostAuth` is off or the password is empty).
+HomePort always checks the server's certificate, so `PHPMAILER-verifyCert` off only gets a warning, and it never
+sends a password unencrypted. `PHPMAILER-debugTesting`, `-template`, `-logo` and the `-emailTemplate...` keys stay in
+the unmapped bag: HomePort writes its own plain-text emails. The keys mapped here aren't config API keys once imported
+(*Admin > Email* edits the section).
+
 #### `sso.jellyfin`
 
 | Property | Type | From | Organizr default |
@@ -992,6 +1031,8 @@ secrets are skipped).
 | `homepage.octoprint.apiKey` | `octoprintToken` |
 | `compat.organizrHash` | `organizrHash` (signs and verifies Organizr-compatible session tokens) |
 | `compat.apiKey` | `organizrAPI` (the global API key scripts and the gate may send) |
+| `signin.registrationPassword` | `registrationPassword` (the shared password self-registration asks for) |
+| `mail.password` | `PHPMAILER-smtpHostPassword`, only while PHP Mailer is on (see [`mail`](#mail)) |
 | `users.<id>.totpSecret`, `users.<id>.plexToken` | `users.auth_service`, `users.plex_token` |
 | `unmapped.<key>` | any other secret-looking key (name contains password, token, secret, apikey, api_key, webhook or cookie, has the word key, hash, passwd or pwd, or ends with `API`), and any array with such a key anywhere inside it (stored whole, as JSON). Removed again when the key is empty or gone from `config.php` (unless secrets are skipped) |
 

@@ -116,6 +116,10 @@ public static partial class SettingsMap
         new("signin", "matchUserAgent", "matchUserAgents", Flag, false),
         new("signin", "matchUserIp", "matchUserIP", Flag, false),
 
+        // "recoveryEnabled" and "registration" are worked out in code from disableRecoverPass, hideRegistration and
+        // registrationPassword (OrganizrImport.SelfService.cs).
+        new("signin.selfservice", "recoveryText", "customForgotPassText", Text, ""),
+
         new("sso.jellyfin", "enabled", "ssoJellyfin", Flag, false),
         new("sso.jellyfin", "url", "jellyfinURL", Text, ""),
         new("sso.jellyfin", "publicUrl", "jellyfinSSOURL", Text, ""),
@@ -393,6 +397,8 @@ public static partial class SettingsMap
         new("homepage.adguard.password", "adGuardPassword"),
         new("compat.organizrHash", "organizrHash"),
         new("compat.apiKey", "organizrAPI"),
+        // HomePort.Web's SelfServiceSettings.RegistrationPasswordSecret. Registration itself is worked out in code.
+        new("signin.registrationPassword", "registrationPassword"),
     ];
 
     public static readonly WidgetRule[] Widgets =

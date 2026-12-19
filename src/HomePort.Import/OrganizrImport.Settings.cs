@@ -76,6 +76,8 @@ public sealed partial class OrganizrImport
         }
 
         MapLdapBackend(run, sections["ldap"]);
+        MapSelfService(run, sections);
+        await MapMailAsync(run, sections, cancellationToken);
         WarnAboutWeakSettings(run, sections);
 
         var count = run.Report.Count("Settings sections");
