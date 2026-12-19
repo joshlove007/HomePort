@@ -51,6 +51,7 @@ internal static class CustomHtmlAdmin
             AllowScripts = admin ? submitted.AllowScripts : stored.AllowScripts,
             Title = submitted.Title?.Trim() ?? string.Empty,
             Height = submitted.Height,
+            RefreshMs = submitted.RefreshMs,
         };
     }
 
@@ -66,8 +67,14 @@ internal static class CustomHtmlAdmin
             return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Keep the title to {CustomHtmlSettings.MaxTitleLength} characters.");
         }
 
-        return settings.Height is < CustomHtmlSettings.MinHeight or > CustomHtmlSettings.MaxHeight
-            ? new AdminError(StatusCodes.Status422UnprocessableEntity, $"Make the height {CustomHtmlSettings.MinHeight} to {CustomHtmlSettings.MaxHeight} pixels.")
+        if (settings.Height is < CustomHtmlSettings.MinHeight or > CustomHtmlSettings.MaxHeight)
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Make the height {CustomHtmlSettings.MinHeight} to {CustomHtmlSettings.MaxHeight} pixels.");
+        }
+
+        return settings.RefreshMs is < 0 or > HomepageRules.MaxRefreshSeconds * 1000 || settings.RefreshMs is > 0 and < HomepageCards.MinRefreshMs
+            ? new AdminError(StatusCodes.Status422UnprocessableEntity,
+                $"Refresh every {HomepageCards.MinRefreshMs / 1000} to {HomepageRules.MaxRefreshSeconds} seconds, or 0 to load once.")
             : null;
     }
 
@@ -92,6 +99,11 @@ internal static class CustomHtmlAdmin
         if (before.Height != after.Height)
         {
             changed.Add("height");
+        }
+
+        if (before.RefreshMs != after.RefreshMs)
+        {
+            changed.Add("refresh");
         }
 
         return changed;
@@ -155,6 +167,7 @@ internal static class CustomHtmlAdmin
                     AllowScripts = now.AllowScripts != was.AllowScripts ? now.AllowScripts : stored.AllowScripts,
                     Title = now.Title != was.Title ? now.Title : stored.Title,
                     Height = now.Height != was.Height ? now.Height : stored.Height,
+                    RefreshMs = now.RefreshMs != was.RefreshMs ? now.RefreshMs : stored.RefreshMs,
                 };
                 if (await SaveAsync(db, settings, time, caller, block.Block, next, cancellationToken) is { } error)
                 {
@@ -171,7 +184,8 @@ internal static class CustomHtmlAdmin
             var item = await db.HomepageItems.AsNoTracking().Where(i => i.Type == block.Type).OrderBy(i => i.Order).ThenBy(i => i.Id).FirstOrDefaultAsync(cancellationToken);
             var enabled = wasOn != isOn ? isOn : item?.Enabled ?? false;
             var groupId = before.GroupId != block.GroupId ? block.GroupId : item?.RequiredGroupId ?? GroupLevels.User;
-            if (item is null ? !enabled : item.Enabled == enabled && item.RequiredGroupId == groupId)
+            // No item yet: one is only needed for a block that's on or isn't for the default group.
+            if (item is null ? !enabled && groupId == GroupLevels.User : item.Enabled == enabled && item.RequiredGroupId == groupId)
             {
                 continue;
             }
@@ -194,10 +208,14 @@ internal static class CustomHtmlAdmin
             var items = await db.HomepageItems.OrderBy(i => i.Order).ThenBy(i => i.Id).Select(i => new { i.Type, i.Enabled }).ToListAsync(cancellationToken);
             var on = items.Where(i => i.Enabled && CustomHtmlSettings.BlockOf(i.Type) is not null).Select(i => i.Type).ToHashSet(StringComparer.Ordinal);
             var order = items.Select(i => i.Type).ToList();
+            // Each one goes after the last block that's on, leaving out those of this save not placed yet: two blocks
+            // switched on together line up behind the ones already shown, not behind each other where they were.
+            var unplaced = switchedOn.ToHashSet(StringComparer.Ordinal);
             foreach (var type in switchedOn)
             {
+                unplaced.Remove(type);
                 var at = order.IndexOf(type);
-                var anchor = order.FindLastIndex(other => other != type && on.Contains(other));
+                var anchor = order.FindLastIndex(other => other != type && on.Contains(other) && !unplaced.Contains(other));
                 if (at < 0 || anchor < 0)
                 {
                     continue;
@@ -217,7 +235,7 @@ internal static class CustomHtmlAdmin
     private static CustomHtmlSettings Shown(CustomHtmlBlock block) => block.Listed ? block.Settings : new CustomHtmlSettings();
 
     private static bool Changed(CustomHtmlSettings a, CustomHtmlSettings b) =>
-        a.Html != b.Html || a.AllowScripts != b.AllowScripts || a.Title != b.Title || a.Height != b.Height;
+        a.Html != b.Html || a.AllowScripts != b.AllowScripts || a.Title != b.Title || a.Height != b.Height || a.RefreshMs != b.RefreshMs;
 }
 
 /// <summary>One custom HTML block as its settings page edits it.</summary>

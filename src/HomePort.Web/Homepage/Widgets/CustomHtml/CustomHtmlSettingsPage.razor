@@ -82,6 +82,8 @@
                                 <MudNumericField T="int" Immediate="true" @bind-Value="block.Settings.Height" Label="Maximum height" Min="CustomHtmlSettings.MinHeight"
                                                  Max="CustomHtmlSettings.MaxHeight" Adornment="Adornment.End" AdornmentText="px" HideSpinButtons="true" Style="max-width: 14rem"
                                                  HelperText="The card fits its content, up to this height." />
+                                <RefreshField Seconds="(block.Settings.RefreshMs ?? 0) / 1000" SecondsChanged="seconds => block.Settings.RefreshMs = seconds * 1000"
+                                              DefaultSeconds="0" AriaLabel="@($"Refresh {block.Name} every")" />
                                 @if (!_isAdmin)
                                 {
                                     <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change a block's HTML or let it run scripts.</MudText>

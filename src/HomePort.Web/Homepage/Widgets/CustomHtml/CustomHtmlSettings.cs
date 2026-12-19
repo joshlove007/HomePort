@@ -30,6 +30,12 @@ public sealed class CustomHtmlSettings
     /// <summary>The most the frame grows to, in pixels: the card fits its content, up to this height.</summary>
     public int Height { get; set; } = 240;
 
+    /// <summary>
+    /// How often the card asks for the block again, in milliseconds (the widget's refresh setting, <c>refreshMs</c>);
+    /// null is the widget's default, loading it once. Kept here so saving the block never drops it.
+    /// </summary>
+    public int? RefreshMs { get; set; }
+
     public static string TypeFor(int block) => $"customhtml{block:00}";
 
     public static string SectionFor(int block) => "homepage." + TypeFor(block);

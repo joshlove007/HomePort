@@ -28,7 +28,17 @@ public sealed partial class CustomHtmlWidgetTests : IDisposable
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
-    public void Dispose() => _factory.Dispose();
+    private readonly List<AsyncServiceScope> _scopes = [];
+
+    public void Dispose()
+    {
+        foreach (var scope in _scopes)
+        {
+            scope.Dispose();
+        }
+
+        _factory.Dispose();
+    }
 
     private async Task SetUpAsync(int block = 1, string html = Hostile, bool allowScripts = false, bool enabled = true, int groupId = GroupLevels.User)
     {
@@ -323,6 +333,83 @@ public sealed partial class CustomHtmlWidgetTests : IDisposable
         var two = await store.GetAsync<CustomHtmlSettings>(CustomHtmlSettings.SectionFor(2), Cancel);
         Assert.Equal(("<p>from a script</p>", "Renamed"), (two.Html, two.Title));
         Assert.Equal(GroupLevels.PowerUser, await db.HomepageItems.Where(i => i.Type == "customhtml02").Select(i => i.RequiredGroupId).SingleAsync(Cancel));
+    }
+
+    [Fact]
+    public async Task Two_blocks_switched_on_together_line_up_after_the_ones_already_shown()
+    {
+        await SetUpAsync(block: 1, html: "<p>one</p>");
+        await _factory.UpdateAsync(db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "weather", Enabled = true, Order = 2 });
+            db.HomepageItems.Add(new HomepageItem { Type = CustomHtmlSettings.TypeFor(3), Enabled = false, Order = 3 });
+            db.HomepageItems.Add(new HomepageItem { Type = CustomHtmlSettings.TypeFor(4), Enabled = false, Order = 4 });
+            return db.SaveChangesAsync(Cancel);
+        });
+        var (db, store, save) = BlockSaver();
+        var loaded = await CustomHtmlAdmin.LoadBlocksAsync(db, store, Cancel);
+        var page = await CustomHtmlAdmin.LoadBlocksAsync(db, store, Cancel);
+        foreach (var block in page.Where(block => block.Block is 3 or 4))
+        {
+            (block.Listed, block.Enabled, block.Settings.Html) = (true, true, $"<p>{block.Block}</p>");
+        }
+
+        Assert.Null(await save(loaded, page));
+
+        var order = await db.HomepageItems.AsNoTracking().OrderBy(i => i.Order).ThenBy(i => i.Id).Select(i => i.Type).ToListAsync(Cancel);
+        Assert.Equal(["customhtml01", "customhtml03", "customhtml04", "weather"], order.Where(type => type is "customhtml01" or "customhtml03" or "customhtml04" or "weather"));
+    }
+
+    [Fact]
+    public async Task A_hidden_block_keeps_its_group_and_its_refresh_survives_other_saves()
+    {
+        await SetUpAsync(block: 1, html: "<p>one</p>");
+        await using (var seed = _factory.Services.CreateAsyncScope())
+        {
+            // Block 5 has a title but no homepage item; block 1's refresh was set elsewhere (the config API, a strip).
+            var settings = seed.ServiceProvider.GetRequiredService<SettingsStore>();
+            await settings.SaveAsync(CustomHtmlSettings.SectionFor(5), new CustomHtmlSettings { Title = "Later" }, Cancel);
+            await settings.SaveAsync(CustomHtmlSettings.SectionFor(1), new Dictionary<string, object> { ["html"] = "<p>one</p>", ["refreshMs"] = 60_000 }, Cancel);
+        }
+
+        var (db, store, save) = BlockSaver();
+        var widgets = _factory.Services.GetRequiredService<HomePort.Web.Homepage.HomepageWidgets>();
+        var loaded = await CustomHtmlAdmin.LoadBlocksAsync(db, store, Cancel);
+        var page = await CustomHtmlAdmin.LoadBlocksAsync(db, store, Cancel);
+        Assert.Equal(60_000, page.Single(block => block.Block == 1).Settings.RefreshMs);
+        var five = page.Single(block => block.Block == 5);
+        Assert.True(five.Listed && !five.Enabled);
+        five.GroupId = GroupLevels.PowerUser;
+        page.Single(block => block.Block == 1).Settings.Title = "Renamed";
+
+        Assert.Null(await save(loaded, page));
+
+        Assert.Equal((false, GroupLevels.PowerUser), await db.HomepageItems.Where(i => i.Type == "customhtml05").Select(i => ValueTuple.Create(i.Enabled, i.RequiredGroupId)).SingleAsync(Cancel));
+        Assert.Equal(60_000, await HomePort.Web.Homepage.HomepageCards.RefreshMsAsync(store, widgets.Find("customhtml01")!, Cancel));
+
+        // The block's own refresh field saves through the same diff.
+        loaded = await CustomHtmlAdmin.LoadBlocksAsync(db, store, Cancel);
+        page = await CustomHtmlAdmin.LoadBlocksAsync(db, store, Cancel);
+        Assert.Equal(GroupLevels.PowerUser, page.Single(block => block.Block == 5).GroupId);
+        page.Single(block => block.Block == 1).Settings.RefreshMs = 120_000;
+
+        Assert.Null(await save(loaded, page));
+
+        Assert.Equal(120_000, await HomePort.Web.Homepage.HomepageCards.RefreshMsAsync(store, widgets.Find("customhtml01")!, Cancel));
+        Assert.Equal("Renamed", (await store.GetAsync<CustomHtmlSettings>(CustomHtmlSettings.SectionFor(1), Cancel)).Title);
+    }
+
+    // The page's save as an admin, in its own scope (disposed with the factory).
+    private (HomePortDb Db, SettingsStore Store, Func<IReadOnlyList<CustomHtmlBlock>, IReadOnlyList<CustomHtmlBlock>, Task<HomePort.Web.Admin.AdminError?>> Save) BlockSaver()
+    {
+        var scope = _factory.Services.CreateAsyncScope();
+        _scopes.Add(scope);
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var widgets = scope.ServiceProvider.GetRequiredService<HomePort.Web.Homepage.HomepageWidgets>();
+        var admin = new CurrentUser(1, "admin", GroupLevels.Admin, null);
+        return (db, store, (loaded, page) => HomePort.Web.Admin.AdminWrite.RunAsync(db,
+            () => CustomHtmlAdmin.SaveBlocksAsync(db, store, widgets, TimeProvider.System, admin, loaded, page, Cancel), Cancel));
     }
 
     [Fact]
