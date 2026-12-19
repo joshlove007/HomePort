@@ -5,8 +5,10 @@
 // Events, for the page around it:
 //   hp:launcheropen  (document) the launcher opened, e.g. close a slide-in menu.
 //   hp:themechange   (document) detail { choice: 'system'|'light'|'dark', dark: boolean }.
+//   hp:tabreload     (document) the header's reload button was pressed (portal.js reloads the open tab).
 // And it listens for:
-//   hp:tabshown      (document) detail { name }: a tab was shown; closes the launcher and updates the header title.
+//   hp:tabshown      (document) detail { name, url }: a tab was shown; closes the launcher, updates the header title,
+//                    and shows the reload and new-window buttons when url (an iframe tab's address) is set.
 (() => {
   'use strict';
 
@@ -159,9 +161,13 @@
     if (launcherOpen() && !panel.contains(target)) {
       setLauncherOpen(false, false);
     }
-    // Tiles that leave the page (new window, admin) close it; tab tiles close it once the tab is shown.
+    // Tiles that leave the page (new window, admin) close it and put focus back on the Apps button, where a keyboard
+    // user carries on after the new window; tab tiles close it once the tab is shown.
     if (target?.closest('#hp-launcher .hp-launcher-tile:not([data-hp-tab])')) {
-      setLauncherOpen(false, false);
+      setLauncherOpen(false, true);
+    }
+    if (target?.closest('[data-hp-tab-reload]')) {
+      document.dispatchEvent(new CustomEvent('hp:tabreload'));
     }
     closePopups(target?.closest('details[data-hp-popup]'));
   });
@@ -183,10 +189,12 @@
     }
   });
 
+  // Focus leaving both the panel and its button (Tab past the last tile, Shift+Tab past the button) closes it.
   document.addEventListener('focusout', event => {
     const panel = launcher();
+    const button = launcherButton();
     const to = event.relatedTarget;
-    if (launcherOpen() && panel.contains(event.target) && to && !panel.contains(to) && to !== launcherButton()) {
+    if (launcherOpen() && (panel.contains(event.target) || event.target === button) && to && !panel.contains(to) && to !== button) {
       setLauncherOpen(false, false);
     }
   });
@@ -202,6 +210,15 @@
     setLauncherOpen(false, launcher()?.contains(document.activeElement) === true);
     document.querySelectorAll('[data-hp-header-title]').forEach(title => {
       title.textContent = event.detail?.name ?? '';
+    });
+    // Reload and open-in-a-new-window, for iframe tabs only.
+    const url = event.detail?.url;
+    document.querySelectorAll('[data-hp-tab-actions]').forEach(actions => {
+      actions.hidden = !url;
+      const link = actions.querySelector('[data-hp-tab-newwindow]');
+      if (link && url) {
+        link.href = url;
+      }
     });
   });
 

@@ -39,7 +39,7 @@
   --hp-selected-text: #1d4ed8;
   --hp-focus: #2563eb;
   --hp-shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .08);
-  /* App logos sit on a light neutral tile in both themes, so dark and monochrome logos stay visible. */
+  /* The optional tile behind app logos (Icon backgrounds: subtle): light here, a step above the surface in dark. */
   --hp-icon-tile: #f1f5f9;
   --hp-icon-tile-border: #e2e8f0;
   /* Status colours (docs/development.md, "Status colours"): text on --hp-surface, --hp-bg or its own -bg is 4.5:1 or more. */
@@ -68,7 +68,7 @@
     --hp-selected-text: #bfdbfe;
     --hp-focus: #60a5fa;
     --hp-shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
-    --hp-icon-tile: #dbe3ee;
+    --hp-icon-tile: #1c2740;
     --hp-icon-tile-border: transparent;
     --hp-ok: #4ade80;
     --hp-ok-bg: #0f2a1f;
@@ -124,7 +124,7 @@
   --hp-selected-text: #bfdbfe;
   --hp-focus: #60a5fa;
   --hp-shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
-  --hp-icon-tile: #dbe3ee;
+  --hp-icon-tile: #1c2740;
   --hp-icon-tile-border: transparent;
   --hp-ok: #4ade80;
   --hp-ok-bg: #0f2a1f;
@@ -280,8 +280,9 @@ details[open] > .hp-icon-button,
   background: var(--hp-hover);
 }
 
-.hp-menu-button {
-  display: none;
+/* The sidebar's menu button is a toggle that's usually "expanded": no standing highlight. */
+.hp-menu-button[aria-expanded="true"]:not(:hover) {
+  background: none;
 }
 
 .hp-header .hp-button {
@@ -291,6 +292,52 @@ details[open] > .hp-icon-button,
 
 .hp-signin-button {
   margin-left: .25rem;
+}
+
+/* The open iframe tab's reload and open-in-a-new-window buttons. */
+.hp-tab-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: .25rem;
+}
+
+.hp-tab-actions[hidden] {
+  display: none;
+}
+
+/* "Search  Ctrl K": opens the quick switcher. Wide screens only; narrow ones have the menu and the launcher. */
+.hp-search-pill {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  width: 220px;
+  height: 40px;
+  margin: 0 .25rem 0 .5rem;
+  padding: 0 8px 0 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--hp-border);
+  border-radius: 999px;
+  background: var(--hp-bg);
+  color: var(--hp-muted);
+  font: inherit;
+  font-size: .875rem;
+  cursor: pointer;
+}
+
+.hp-search-pill:hover {
+  background: var(--hp-hover);
+  color: var(--hp-text);
+}
+
+.hp-search-pill svg {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+}
+
+.hp-search-pill kbd {
+  margin-left: auto;
 }
 
 .hp-usermenu {
@@ -450,7 +497,8 @@ details[open] > .hp-icon-button,
   max-height: min(70vh, 560px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: .75rem;
+  /* The scrollbar's gutter (below) makes up the right-hand padding. */
+  padding: .75rem .25rem .75rem .75rem;
   box-sizing: border-box;
   border: 1px solid var(--hp-border);
   border-radius: 20px;
@@ -520,6 +568,11 @@ details[open] > .hp-icon-button,
 }
 
 .hp-launcher-tile .hp-icon-tile .hp-icon {
+  width: 36px;
+  height: 36px;
+}
+
+[data-icon-tiles="subtle"] .hp-launcher-tile .hp-icon-tile .hp-icon {
   width: 32px;
   height: 32px;
 }
@@ -549,11 +602,65 @@ details[open] > .hp-icon-button,
 .hp-sidebar {
   width: 264px;
   flex-shrink: 0;
-  padding: .75rem .75rem 1.5rem;
+  padding: .75rem .25rem 1.5rem .75rem;
   border-right: 1px solid var(--hp-border);
   background: var(--hp-surface);
   overflow-y: auto;
   box-sizing: border-box;
+}
+
+/* Wide screens: the menu button hides the sidebar (js/portal.js, remembered; js/portal-start.js sets the class). */
+@media (min-width: 701px) {
+  .hp-sidebar-hidden .hp-sidebar {
+    display: none;
+  }
+}
+
+/* Thin, quiet scrollbars for the sidebar, the launcher and the quick switcher: a rounded semi-transparent thumb in
+   the text colour, no track, no arrows. The gutter is always kept, so nothing moves when a list starts scrolling, and
+   the thumb stays clear of the rounded corners of the launcher and the switcher. */
+.hp-sidebar,
+.hp-launcher,
+.hp-palette-list {
+  scrollbar-gutter: stable;
+}
+
+:is(.hp-sidebar, .hp-launcher, .hp-palette-list)::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+:is(.hp-sidebar, .hp-launcher, .hp-palette-list)::-webkit-scrollbar-track,
+:is(.hp-sidebar, .hp-launcher, .hp-palette-list)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:is(.hp-launcher, .hp-palette-list)::-webkit-scrollbar-track {
+  margin-block: 14px;
+}
+
+:is(.hp-sidebar, .hp-launcher, .hp-palette-list)::-webkit-scrollbar-button {
+  display: none;
+}
+
+:is(.hp-sidebar, .hp-launcher, .hp-palette-list)::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--hp-text) 22%, transparent) padding-box;
+}
+
+:is(.hp-sidebar, .hp-launcher, .hp-palette-list):hover::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--hp-text) 38%, transparent);
+}
+
+/* Firefox has no ::-webkit-scrollbar; Chromium ignores those rules once these properties are set, so only here. */
+@supports not selector(::-webkit-scrollbar) {
+  .hp-sidebar,
+  .hp-launcher,
+  .hp-palette-list {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--hp-text) 28%, transparent) transparent;
+  }
 }
 
 
@@ -566,7 +673,9 @@ details[open] > .hp-icon-button,
   list-style: none;
 }
 
+/* Relative, so the screen-reader-only "(opens in a new window)" stays inside the scrolling sidebar. */
 .hp-tablink {
+  position: relative;
   display: flex;
   align-items: center;
   gap: .7rem;
@@ -685,7 +794,9 @@ details[open] > .hp-icon-button,
   font-weight: 700;
 }
 
-/* The neutral tile behind an app logo: 28px in the sidebar, 48px in the launcher. */
+/* The box an app logo sits in: 28px in the sidebar, 48px in the launcher. Bare by default; Admin › Portal › Menu can
+   put the logos on a subtle theme-aware tile (data-icon-tiles="subtle" on .hp-portal). Font glyphs and letters take
+   the text colour, so they read in both themes either way. */
 .hp-icon-tile {
   display: inline-flex;
   flex-shrink: 0;
@@ -694,21 +805,27 @@ details[open] > .hp-icon-button,
   width: 28px;
   height: 28px;
   box-sizing: border-box;
-  border: 1px solid var(--hp-icon-tile-border);
+  border: 1px solid transparent;
   border-radius: 8px;
-  background: var(--hp-icon-tile);
 }
 
 .hp-icon-tile .hp-icon {
+  width: 22px;
+  height: 22px;
+}
+
+[data-icon-tiles="subtle"] .hp-icon-tile {
+  border-color: var(--hp-icon-tile-border);
+  background: var(--hp-icon-tile);
+}
+
+[data-icon-tiles="subtle"] .hp-icon-tile .hp-icon {
   width: 18px;
   height: 18px;
 }
 
-/* The tile stays light in both themes, so text and font glyphs on it stay dark. */
-.hp-icon-tile .hp-icon-text,
-.hp-icon-tile .hp-glyph {
+[data-icon-tiles="subtle"] .hp-icon-tile .hp-icon-text {
   background: none;
-  color: #0f172a;
 }
 
 .hp-visually-hidden {
@@ -758,6 +875,387 @@ details[open] > .hp-icon-button,
   flex: 1;
   width: 100%;
   border: 0;
+}
+
+/* Iframe tabs while loading and when they don't load (FramePaneStatus.razor; portal.js sets data-state). The app stays
+   under the page colour until it has loaded; after 300ms the logo, "Opening <app>…" and a thin bar show. While covered
+   it's hidden outright, so Tab and screen readers can't reach it. Only with JavaScript running (.hp-scripted, set by
+   js/portal-start.js): without it nothing reports the load, and the server's "pending" mustn't cover the app. */
+.hp-pane {
+  position: relative;
+}
+
+.hp-pane-loading,
+.hp-pane-failed {
+  display: none;
+}
+
+.hp-scripted .hp-pane:is([data-state="pending"], [data-state="loading"], [data-state="failed"]) > .hp-frame {
+  visibility: hidden;
+}
+
+.hp-scripted .hp-pane:is([data-state="pending"], [data-state="loading"]) > .hp-pane-loading,
+.hp-scripted .hp-pane[data-state="failed"] > .hp-pane-failed {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--hp-bg);
+}
+
+.hp-pane-loading-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--hp-muted);
+  font-size: .9375rem;
+}
+
+.hp-pane-loading-body p {
+  margin: 0;
+}
+
+.hp-pane-progress {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 2px;
+  overflow: hidden;
+}
+
+.hp-pane-progress::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  background: var(--hp-gradient);
+}
+
+.hp-pane[data-state="pending"] .hp-pane-loading-body,
+.hp-pane[data-state="pending"] .hp-pane-progress {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hp-pane-loading-body,
+  .hp-pane-progress {
+    transition: opacity .2s cubic-bezier(.2, 0, 0, 1);
+  }
+
+  .hp-pane-progress::before {
+    animation: hp-progress 1.2s cubic-bezier(.4, 0, .2, 1) infinite;
+  }
+}
+
+@keyframes hp-progress {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(250%);
+  }
+}
+
+.hp-pane-logo.hp-icon-tile {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--hp-radius);
+}
+
+.hp-pane-logo .hp-icon {
+  width: 32px;
+  height: 32px;
+}
+
+.hp-pane-failed {
+  padding: 24px 16px;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+.hp-pane-card {
+  --hp-stack-space: 12px;
+  max-width: 500px;
+  margin: auto;
+  padding: 32px 24px 24px;
+  border: 1px solid var(--hp-border);
+  border-radius: 16px;
+  background: var(--hp-surface);
+  text-align: center;
+}
+
+.hp-pane-card h2 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.hp-pane-card p {
+  font-size: .9375rem;
+  line-height: 1.5;
+}
+
+.hp-pane-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.hp-pane-actions .hp-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hp-button .hp-newwindow {
+  color: inherit;
+}
+
+/* Secondary actions next to a filled .hp-button: outlined, and text-only for the least important. */
+.hp-button-outlined,
+.hp-button-text {
+  display: inline-flex;
+  align-items: center;
+  padding: .45rem 1rem;
+  border: 1px solid var(--hp-border);
+  border-radius: 8px;
+  background: none;
+  color: var(--hp-text);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.hp-button-text {
+  border-color: transparent;
+  color: var(--hp-selected-text);
+}
+
+.hp-button-outlined:hover,
+.hp-button-text:hover {
+  background: var(--hp-hover);
+}
+
+.hp-link-button {
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: var(--hp-muted);
+  font: inherit;
+  font-size: .8125rem;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.hp-link-button[hidden],
+.hp-pane[data-reason="insecure"] [data-hp-retry] {
+  display: none;
+}
+
+/* Quick switcher (QuickSwitcher.razor, js/palette.js): a centred search box over a dimmed page. */
+.hp-palette {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  color: var(--hp-text);
+  font-family: var(--hp-font);
+  line-height: 1.5;
+}
+
+.hp-palette[hidden] {
+  display: none;
+}
+
+.hp-palette-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, .45);
+}
+
+.hp-palette-box {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(560px, 76vh);
+  margin: 12vh auto 0;
+  overflow: hidden;
+  border: 1px solid var(--hp-border);
+  border-radius: 16px;
+  background: var(--hp-surface);
+  box-shadow: var(--hp-shadow);
+}
+
+.hp-palette-field {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--hp-border);
+  color: var(--hp-muted);
+}
+
+.hp-palette-field:focus-within {
+  box-shadow: inset 0 -2px 0 var(--hp-focus);
+}
+
+.hp-palette-field svg {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+}
+
+.hp-palette-field input {
+  flex: 1;
+  min-width: 0;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--hp-text);
+  font: inherit;
+  font-size: 1rem;
+}
+
+.hp-palette-field input::placeholder {
+  color: var(--hp-muted);
+  opacity: 1;
+}
+
+.hp-palette kbd,
+.hp-search-pill kbd {
+  padding: 0 6px;
+  border: 1px solid var(--hp-border);
+  border-radius: 6px;
+  background: var(--hp-surface);
+  color: var(--hp-muted);
+  font: 500 .75rem/1.5 var(--hp-font);
+  white-space: nowrap;
+}
+
+.hp-palette-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 0 8px 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.hp-palette-list > li[hidden] {
+  display: none;
+}
+
+.hp-palette-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 12px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  color: var(--hp-text);
+  font-size: .9375rem;
+  text-decoration: none;
+}
+
+.hp-palette-option[aria-selected="true"] {
+  background: var(--hp-selected-bg);
+  color: var(--hp-selected-text);
+}
+
+.hp-palette-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-palette-detail {
+  flex-shrink: 0;
+  max-width: 45%;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--hp-muted);
+  font-size: .8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-palette-name + .hp-newwindow {
+  margin-left: auto;
+}
+
+.hp-palette-glyph {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--hp-hover);
+  color: var(--hp-muted);
+}
+
+.hp-palette-glyph svg {
+  width: 18px;
+  height: 18px;
+}
+
+.hp-palette-empty {
+  margin: 0;
+  padding: 24px 16px;
+  text-align: center;
+}
+
+.hp-palette-hint {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 0;
+  padding: 8px 16px;
+  border-top: 1px solid var(--hp-border);
+  color: var(--hp-muted);
+  font-size: .75rem;
+}
+
+.hp-palette-hint kbd {
+  margin-right: 4px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hp-palette:not([hidden]) .hp-palette-box {
+    animation: hp-pop .12s ease-out;
+  }
+}
+
+/* Touch screens: no keyboard hints; the box sits near the top, above an on-screen keyboard. */
+@media (hover: none), (max-width: 700px) {
+  .hp-palette-hint,
+  .hp-palette-esc {
+    display: none;
+  }
+
+  .hp-palette-box {
+    width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    margin-top: 8px;
+  }
 }
 
 /* Launcher only, without JavaScript: the tabs as a wrapping strip of links under the header. */
@@ -848,8 +1346,9 @@ details[open] > .hp-icon-button,
     display: none;
   }
 
-  .hp-menu-button {
-    display: inline-flex;
+  .hp-search-pill,
+  .hp-tab-reload {
+    display: none;
   }
 
   /* The menu slides over the content and is opened by the header button. */
@@ -934,6 +1433,13 @@ details[open] > .hp-icon-button,
 /* Too narrow for the tab name beside a guest's theme and Sign in buttons: the logo alone. */
 @media (max-width: 360px) {
   .hp-header-title {
+    display: none;
+  }
+}
+
+/* A guest's theme and Sign in buttons leave no room for the tab buttons on a phone; the tab name stays readable. */
+@media (max-width: 420px) {
+  .hp-header:has(.hp-signin-button) .hp-tab-actions {
     display: none;
   }
 }
