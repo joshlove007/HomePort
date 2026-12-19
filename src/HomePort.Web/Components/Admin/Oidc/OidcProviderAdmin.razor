@@ -79,7 +79,7 @@ else if (_provider is not null)
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
                 Only for people signing in with @_preset.NameFor(_provider). Leave this empty to use the <MudLink Href="/admin/oidc">global mappings</MudLink>.
             </MudText>
-            <GroupMappingEditor Rows="_mappingRows" Groups="_groups" Mode="@_mappingMode" ReadOnly="@(!_isAdmin)" Inherited="_globalMappings"
+            <GroupMappingEditor Rows="_mappingRows" RowsChanged="StateHasChanged" Groups="_groups" Mode="@_mappingMode" ReadOnly="@(!_isAdmin)" Inherited="_globalMappings"
                                 DefaultGroupId="_global.DefaultGroupId" UpdateGroups="_provider.ShouldUpdateGroups(_global)"
                                 EmptyText="None of its own: the global mappings apply." />
             <MudSelect Variant="Variant.Outlined" Margin="Margin.Dense" T="string" @bind-Value="_provider.UpdateGroupsOnLogin" Label="Update the group on every sign-in" Class="mt-4">

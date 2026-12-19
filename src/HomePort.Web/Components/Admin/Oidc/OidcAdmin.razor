@@ -94,7 +94,7 @@ else
             <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
                 Give people a HomePort group from the groups their identity provider says they're in. A provider can have mappings of its own instead.
             </MudText>
-            <GroupMappingEditor Rows="_mappingRows" Groups="_groups" Mode="@_settings.GroupMappingMode" ReadOnly="@(!_isAdmin)"
+            <GroupMappingEditor Rows="_mappingRows" RowsChanged="StateHasChanged" Groups="_groups" Mode="@_settings.GroupMappingMode" ReadOnly="@(!_isAdmin)"
                                 DefaultGroupId="_settings.DefaultGroupId" UpdateGroups="_settings.UpdateGroupsOnLogin"
                                 EmptyText="No mappings yet: everyone gets the group above." />
             <MudSelect T="string" @bind-Value="_settings.GroupMappingMode" Label="When several groups match" Class="mt-4" Disabled="@(!_isAdmin)" Variant="Variant.Outlined" Margin="Margin.Dense">
