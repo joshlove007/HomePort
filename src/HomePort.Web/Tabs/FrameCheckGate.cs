@@ -62,7 +62,7 @@ internal sealed class FrameCheckGate(TimeProvider time)
     }
 
     internal static FrameCheckResult Unfillable { get; } = new(FrameVerdict.Unknown,
-        "This address uses a variable (such as {email} or {komga}) that has no value for you here, so HomePort didn't check it.");
+        "This address uses a variable (such as {email} or {komga}) that has no value for you here, so HomePort didn't check it.") { InvalidAddress = true };
 
     /// <summary>
     /// The address with the URL variables filled in for <paramref name="caller"/>, from the same values the portal uses

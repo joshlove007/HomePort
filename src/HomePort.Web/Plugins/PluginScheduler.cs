@@ -10,7 +10,7 @@ namespace HomePort.Web.Plugins;
 /// and once a day deletes chat messages past the chat's retention. Settings are read every <see cref="Tick"/>, so
 /// changes apply without a restart. Failures are logged by type only and never stop the host.
 /// </summary>
-internal sealed partial class PluginScheduler(IServiceScopeFactory scopes, TimeProvider time, ILogger<PluginScheduler> logger) : BackgroundService
+internal sealed partial class PluginScheduler(IServiceScopeFactory scopes, TimeProvider time, SchedulerHeartbeat heartbeat, ILogger<PluginScheduler> logger) : BackgroundService
 {
     internal static readonly TimeSpan Tick = TimeSpan.FromSeconds(30);
 
@@ -26,7 +26,7 @@ internal sealed partial class PluginScheduler(IServiceScopeFactory scopes, TimeP
         {
             try
             {
-                await TickAsync(stoppingToken);
+                await heartbeat.WhileAsync(SchedulerHeartbeat.Plugins, time, () => TickAsync(stoppingToken));
                 await Task.Delay(Tick, time, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

@@ -821,6 +821,15 @@ publish):
   Organizr's 404 "Endpoint Not Found or Defined" envelope. Other `/api` paths get bare status codes.
 - Answer through `OrganizrResponse` (the envelope from docs/spec/api/index.md) and guard with
   `.RequireCompatGroup(level)`, which answers Organizr's 401 "Not Authorized" envelope.
+- Connection tests (`POST /api/v2/test/<app>`) run the app's settings-page check with the **saved** settings and
+  stored secret, never a URL or key from the request, so co-admins may use them (level 1). Widgets map their own;
+  `Compat/TestCompatEndpoints.cs` has Plex, Emby, Jellyfin, the frame check (`/test/iframe`, through
+  `FrameCheckGate`) and the declined `/test/slack-logs` (501). `Compat/SetupTestCompatEndpoints.cs` has Organizr's
+  wizard and scheduler checks: `/test/cron` (validate with `CronExpression`; `GET` reads `SchedulerHeartbeat`, which
+  `PluginScheduler` and `AvatarRefreshService` beat every round and every minute of a run, through
+  `SchedulerHeartbeat.WhileAsync`) and `/test/path`, `/test/folder` and
+  `/test/database`, which only look at HomePort's own data folder and database (admins only; `path` only before the
+  first account) and never at a path or server named in the request.
 - Implement only from `docs/spec/`. If the spec doesn't say, ask for it to be extended; don't go looking.
 
 ### Settings
@@ -1250,6 +1259,10 @@ it applies pending migrations.
   ignored), keep the stored value; an empty string clears it; anything else replaces it. `SecretStore.ApplyAsync(name, submitted)`
   does exactly that; decide "keep the stored secret" (and "type it again for a new URL") with `SecretStore.KeepsStored`,
   never with your own comparison, so the check and the save always agree.
+- A stored credential only stays with the address it was saved for (`Settings/CredentialBindings`): a change to the URL
+  (the directory's servers, an OIDC discovery URL or tenant) or weaker TLS needs it typed again or cleared. The config
+  API, the importer and the settings pages all apply it; a page compares its form with the stored settings using
+  `CredentialBindings.NeedsSecretsAgain(section, stored, form)` and says why before the save is refused.
 - Never log a secret value, never put one in an exception message, an audit entry, an export or a diagnostics page.
 - The Data Protection keys in `<DataPath>/keys` are what make the stored secrets readable. Back them up with the
   database; without them every stored secret has to be entered again.

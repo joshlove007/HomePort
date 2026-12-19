@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Net;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Integrations.Emby;
@@ -155,6 +156,36 @@ public sealed class MediaServerAdminTests
 
         app.Fake.Junk = true;
         Assert.Equal((false, "Couldn't connect to Emby. Check the URL and the certificate options."), await TestAsync(admin, await EmbyAsync(app)));
+    }
+
+    [Theory]
+    [InlineData("jellyfin")]
+    [InlineData("emby")]
+    public async Task The_compat_test_route_runs_the_pages_test_with_the_saved_connection_for_co_admins(string type)
+    {
+        using var app = new MediaTestApp(type);
+        var path = $"/api/v2/test/{type}";
+        using var coAdmin = await app.ClientAsync("compat-co", GroupLevels.CoAdmin);
+        using var user = await app.ClientAsync("compat-user", GroupLevels.User);
+        await app.SetUpAsync(key: false);
+        (await CompatCalls.PostAsync(coAdmin, path, new { })).AssertError(HttpStatusCode.UnprocessableEntity, "URL and/or Token not setup");
+
+        await app.SetKeyAsync(FakeMediaServer.ApiKey);
+        (await CompatCalls.PostAsync(user, path, new { })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        Assert.Empty(app.Fake.Requests);
+        (await CompatCalls.PostAsync(coAdmin, path, new { embyURL = "http://attacker.example", jellyfinURL = "http://attacker.example" }))
+            .AssertSuccess("API Connection succeeded");
+        Assert.All(app.Fake.Requests, r => Assert.Equal(FakeMediaServer.ApiKey, r.Key));
+
+        await app.SetUpAsync(settings => settings.LibraryUser = "nobody");
+        (await CompatCalls.PostAsync(coAdmin, path, new { }))
+            .AssertError(HttpStatusCode.Conflict, $"Connected to Synthetic Server ({app.Title} 10.10.0), but it has no enabled account with that name.");
+
+        await app.SetKeyAsync("not-the-key");
+        (await CompatCalls.PostAsync(coAdmin, path, new { })).AssertError(HttpStatusCode.UnprocessableEntity, "URL and/or Token not setup correctly");
+
+        app.Fake.Unreachable = true;
+        (await CompatCalls.PostAsync(coAdmin, path, new { })).AssertError(HttpStatusCode.InternalServerError, $"{app.Title} connection error");
     }
 
     [Fact]
