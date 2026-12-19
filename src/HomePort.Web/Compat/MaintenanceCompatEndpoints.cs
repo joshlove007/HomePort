@@ -77,12 +77,11 @@ internal static class MaintenanceCompatEndpoints
 
     private static async Task<IResult> DeleteBackupAsync(string filename, HttpContext http, HomePortDb db, TimeProvider time)
     {
-        if (DatabaseBackups.Find(db, filename) is not { } path)
+        if (!DatabaseBackups.Delete(db, filename))
         {
             return OrganizrResponse.Error("Backup not found", StatusCodes.Status404NotFound);
         }
 
-        File.Delete(path);
         AdminAudit.Add(db, CompatCaller.From(http), time, "database.backup.delete", $"Backup {filename}");
         await db.SaveChangesAsync(http.RequestAborted);
         return OrganizrResponse.Success(null, "Backup deleted", StatusCodes.Status204NoContent);

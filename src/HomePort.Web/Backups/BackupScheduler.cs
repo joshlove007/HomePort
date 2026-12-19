@@ -1,0 +1,90 @@
+using HomePort.Data;
+using HomePort.Web.Compat;
+using HomePort.Web.Hosting;
+using Microsoft.Data.Sqlite;
+
+namespace HomePort.Web.Backups;
+
+/// <summary>
+/// Scheduled backups (settings section <c>backups</c>): every <see cref="Tick"/> it checks whether the newest scheduled
+/// backup is a day (or a week) old and makes one, then applies the retention. It also clears expired exports and
+/// abandoned uploads, and on start writes the audit entry for a restore applied at this start.
+/// </summary>
+internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeProvider time, ILogger<BackupScheduler> logger) : BackgroundService
+{
+    public static readonly TimeSpan Tick = TimeSpan.FromMinutes(15);
+
+    // A daily backup counts as due a little early, so it doesn't creep later by up to a tick every day.
+    private static readonly TimeSpan Slack = TimeSpan.FromMinutes(20);
+
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            await BackupsAdmin.AuditOutcomeAsync(scope.ServiceProvider, cancellationToken);
+        }
+        catch (SqliteException exception)
+        {
+            LogFailed(logger, exception);
+        }
+
+        await base.StartAsync(cancellationToken);
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(Tick, time, stoppingToken);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                await RunDueAsync(scope.ServiceProvider, stoppingToken);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException)
+            {
+                LogFailed(logger, exception);
+            }
+        }
+    }
+
+    /// <summary>One round: housekeeping, then a scheduled backup if one is due. Returns the new backup's name, if any.</summary>
+    internal static async Task<string?> RunDueAsync(IServiceProvider services, CancellationToken cancellationToken)
+    {
+        var time = services.GetRequiredService<TimeProvider>();
+        var now = time.GetUtcNow().UtcDateTime;
+        services.GetRequiredService<BackupExports>().DeleteExpired();
+        RestoreUpload.DeleteAbandoned(services.GetRequiredService<HomePortOptions>().ResolvedDataPath, now);
+
+        var settings = await BackupSettings.ReadAsync(services.GetRequiredService<SettingsStore>(), cancellationToken);
+        if (settings.Interval is not { } interval)
+        {
+            return null;
+        }
+
+        var db = services.GetRequiredService<HomePortDb>();
+        var latest = BackupCatalog.List(db).Where(b => b.Note.Kind == BackupNote.Scheduled).Select(b => BackupCatalog.Stamp(b.Name)).Max();
+        if (latest is { } last && now - last < interval - Slack)
+        {
+            return null;
+        }
+
+        var backup = await DatabaseBackups.CreateAsync(DatabaseBackups.DatabasePath(db), time, BackupNote.Scheduled, cancellationToken);
+        db.AuditLog.Add(new AuditEntry { Time = now, Action = "database.backup", Detail = $"Backup {backup.Name} (scheduled)" });
+        await BackupsAdmin.PruneAsync(services, null, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return backup.Name;
+    }
+
+    [LoggerMessage(EventId = 1910, Level = LogLevel.Warning, Message = "A scheduled backup (or noting a restore in the audit log) failed")]
+    private static partial void LogFailed(ILogger logger, Exception exception);
+}

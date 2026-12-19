@@ -1,0 +1,278 @@
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Backups;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Backups;
+
+/// <summary>Backup &amp; restore through the admin actions, the download routes and a real restart.</summary>
+public sealed class BackupRestoreTests(HomePortFactory factory) : IClassFixture<HomePortFactory>
+{
+    private const string Passphrase = "synthetic passphrase for tests";
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Export_preview_rehearsal_and_staged_restore_are_applied_at_the_next_start()
+    {
+        using var data = new TempDirectory();
+        var tabsFolder = Directory.CreateDirectory(Path.Combine(data.Path, "images", "tabs")).FullName;
+        byte[] archive;
+        using (var before = new HomePortFactory { Settings = [("HomePort:DataPath", data.Path)] })
+        {
+            var (admin, client) = await AdminAsync(before, "restore-admin");
+            using var disposeClient = client;
+            await before.UpdateAsync(async db =>
+            {
+                db.Tabs.Add(new Tab { Name = "Before export", Url = "https://before.test", Enabled = true });
+                await db.SaveChangesAsync(Ct);
+            });
+            await InScopeAsync(before, services => services.GetRequiredService<SecretStore>().SetAsync("test.token", "synthetic-value-1", Ct));
+            await File.WriteAllTextAsync(Path.Combine(tabsFolder, "upload-kept.png"), "synthetic image", Ct);
+
+            var (export, error) = await InScopeAsync(before, services => BackupsAdmin.ExportAsync(services, admin, Passphrase, Passphrase, includeKeyRing: false, Ct));
+            Assert.Null(error);
+            using (var download = await client.GetAsync(new Uri($"/api/backups/exports/{export!.Ticket}", UriKind.Relative), Ct))
+            {
+                Assert.Equal(HttpStatusCode.OK, download.StatusCode);
+                Assert.Equal("no-store", download.Headers.CacheControl?.ToString());
+                archive = await download.Content.ReadAsByteArrayAsync(Ct);
+            }
+
+            // One download per export; the plaintext never reached the file.
+            using (var again = await client.GetAsync(new Uri($"/api/backups/exports/{export.Ticket}", UriKind.Relative), Ct))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
+            }
+
+            Assert.Equal(-1, archive.AsSpan().IndexOf("synthetic image"u8));
+            Assert.Equal(-1, archive.AsSpan().IndexOf("SQLite format"u8));
+            Assert.Single(await before.AuditAsync("database.export"));
+            Assert.Single(await before.AuditAsync("database.export.download"));
+
+            // Changes after the export are undone by the restore.
+            await before.UpdateAsync(async db =>
+            {
+                db.Tabs.Add(new Tab { Name = "After export", Url = "https://after.test", Enabled = true });
+                await db.SaveChangesAsync(Ct);
+            });
+            await InScopeAsync(before, services => services.GetRequiredService<SecretStore>().SetAsync("test.token", "synthetic-value-2", Ct));
+            File.Delete(Path.Combine(tabsFolder, "upload-kept.png"));
+            await File.WriteAllTextAsync(Path.Combine(tabsFolder, "upload-later.png"), "later", Ct);
+
+            using var upload = new RestoreUpload(data.Path);
+            await upload.SaveAsync(new MemoryStream(archive), Ct);
+            var (preview, openError) = await InScopeAsync(before, services => BackupsAdmin.OpenAsync(services, admin, upload, Passphrase, Ct));
+            Assert.Null(openError);
+            Assert.Equal(SchemaAge.Same, preview!.Age);
+            Assert.True(preview.CanRestore);
+            Assert.False(preview.IncludesKeyRing);
+            Assert.Equal(1, preview.Images);
+            Assert.True(preview.Counts["Secrets"] >= 1);
+            Assert.True(preview.Counts["Users"] >= 1);
+
+            var (report, rehearsalError) = await InScopeAsync(before, services => BackupsAdmin.RehearseAsync(services, admin, upload, Ct));
+            Assert.Null(rehearsalError);
+            Assert.True(report!.Passed, string.Join(" ", report.Problems));
+            Assert.True(report.SecretsTotal >= 1);
+            Assert.Equal(report.SecretsTotal, report.SecretsReadable);
+            Assert.Empty(Directory.EnumerateDirectories(Path.Combine(data.Path, BackupFolders.WorkFolderName), "rehearsal-*"));
+
+            var (marker, stageError) = await InScopeAsync(before, services => BackupsAdmin.StageAsync(services, admin, upload, Ct));
+            Assert.Null(stageError);
+            Assert.Equal(admin.Username, marker!.StagedBy);
+            Assert.NotNull(PendingRestore.Read(data.Path));
+
+            // Staging changes nothing yet.
+            Assert.Equal(2, await before.QueryAsync(db => db.Tabs.CountAsync(t => t.Name.EndsWith(" export"), Ct)));
+        }
+
+        SqliteConnection.ClearAllPools();
+        using var after = new HomePortFactory { Settings = [("HomePort:DataPath", data.Path)] };
+        _ = after.Services;
+
+        Assert.Equal(["Before export"], await after.QueryAsync(db => db.Tabs.Where(t => t.Name.EndsWith(" export")).Select(t => t.Name).ToListAsync(Ct)));
+        Assert.Equal("synthetic-value-1", await InScopeAsync(after, services => services.GetRequiredService<SecretStore>().GetAsync("test.token", Ct)));
+        Assert.Equal(0, await after.QueryAsync(db => db.Sessions.CountAsync(Ct)));
+        Assert.True(File.Exists(Path.Combine(tabsFolder, "upload-kept.png")));
+        Assert.False(File.Exists(Path.Combine(tabsFolder, "upload-later.png")));
+        Assert.False(Directory.Exists(PendingRestore.Folder(data.Path)));
+
+        // The database from before the restore is kept as a backup, and the restored audit log says what happened.
+        var safety = Assert.Single(await after.QueryAsync(db => Task.FromResult(BackupCatalog.List(db))), b => b.Note.Kind == BackupNote.BeforeRestore);
+        var facts = DatabaseFacts.Read(Path.Combine(data.Path, "backups", safety.Name));
+        Assert.Equal(2, facts.Count("Tabs"));
+        var applied = Assert.Single(await after.AuditAsync("database.restore.applied"));
+        Assert.Contains("restore-admin", applied.Detail, StringComparison.Ordinal);
+        Assert.Contains(safety.Name, applied.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_wrong_passphrase_is_refused_audited_and_leaves_nothing_unpacked()
+    {
+        var admin = await AdminCallerAsync("restore-wrong");
+        using var upload = new RestoreUpload(factory.DataPath);
+        await upload.SaveAsync(new MemoryStream(await ExportBytesAsync()), Ct);
+
+        var (preview, error) = await InScopeAsync(factory, services => BackupsAdmin.OpenAsync(services, admin, upload, "not the passphrase", Ct));
+
+        Assert.Null(preview);
+        Assert.Equal("Wrong passphrase, or the archive was changed.", error!.Message);
+        Assert.False(Directory.Exists(upload.ExtractedPath));
+        var rejected = Assert.Single(await factory.AuditAsync("database.restore.rejected"), a => a.UserId == admin.Id);
+        Assert.DoesNotContain("not the passphrase", rejected.Detail, StringComparison.Ordinal);
+        Assert.NotNull((await InScopeAsync(factory, services => BackupsAdmin.RehearseAsync(services, admin, upload, Ct))).Error);
+    }
+
+    [Fact]
+    public async Task A_tampered_archive_is_refused()
+    {
+        var admin = await AdminCallerAsync("restore-tamper");
+        var archive = await ExportBytesAsync();
+        archive[archive.Length / 2] ^= 0x20;
+        using var upload = new RestoreUpload(factory.DataPath);
+        await upload.SaveAsync(new MemoryStream(archive), Ct);
+
+        var (preview, error) = await InScopeAsync(factory, services => BackupsAdmin.OpenAsync(services, admin, upload, Passphrase, Ct));
+
+        Assert.Null(preview);
+        Assert.Contains("damaged", error!.Message, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(upload.ExtractedPath));
+    }
+
+    [Fact]
+    public async Task An_archive_from_a_newer_schema_is_previewed_but_refused()
+    {
+        var admin = await AdminCallerAsync("restore-newer");
+        using var temp = new TempDirectory();
+        var copy = Path.Combine(temp.Path, "newer.db");
+        DatabaseSetup.BackUp(factory.DatabasePath, copy);
+        using (var connection = new SqliteConnection($"Data Source={copy};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO \"__EFMigrationsHistory\" (MigrationId, ProductVersion) VALUES ('29991231235959_FromTheFuture', '99.0.0')";
+            command.ExecuteNonQuery();
+        }
+
+        using var archive = new MemoryStream();
+        await BackupArchive.WriteAsync(archive, Passphrase, copy, [], new BackupManifest { Created = DateTime.UtcNow, HomePortVersion = "99.0.0" }, Ct, BackupCrypto.MinIterations);
+        using var upload = new RestoreUpload(factory.DataPath);
+        await upload.SaveAsync(new MemoryStream(archive.ToArray()), Ct);
+
+        var (preview, error) = await InScopeAsync(factory, services => BackupsAdmin.OpenAsync(services, admin, upload, Passphrase, Ct));
+
+        Assert.Null(error);
+        Assert.Equal(SchemaAge.Newer, preview!.Age);
+        Assert.False(preview.CanRestore);
+        Assert.False(Directory.Exists(upload.ExtractedPath));
+        Assert.Single(await factory.AuditAsync("database.restore.rejected"), a => a.UserId == admin.Id);
+        Assert.Equal(StatusCodes.Status409Conflict, (await InScopeAsync(factory, services => BackupsAdmin.RehearseAsync(services, admin, upload, Ct))).Error!.Status);
+        Assert.Equal(StatusCodes.Status409Conflict, (await InScopeAsync(factory, services => BackupsAdmin.StageAsync(services, admin, upload, Ct))).Error!.Status);
+        Assert.Null(PendingRestore.Read(factory.DataPath));
+    }
+
+    [Fact]
+    public async Task Co_admins_can_not_open_the_page_download_or_use_any_action()
+    {
+        var coAdminUser = await factory.AddUserAsync("backup-coadmin", GroupLevels.CoAdmin);
+        using var coAdminClient = await factory.SignedInClientAsync(coAdminUser);
+        var coAdmin = new CurrentUser(coAdminUser.Id, coAdminUser.Username, GroupLevels.CoAdmin, await SessionOfAsync(coAdminUser));
+        var (admin, adminClient) = await AdminAsync(factory, "backup-page-admin");
+        using var disposeClient = adminClient;
+        var (backup, _) = await InScopeAsync(factory, services => BackupsAdmin.CreateBackupAsync(services, admin, Ct));
+
+        foreach (var path in new[] { "/admin/backups", $"/api/backups/files/{backup!.Name}", "/api/backups/exports/anything" })
+        {
+            using var denied = await coAdminClient.GetAsync(new Uri(path, UriKind.Relative), Ct);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+
+        Assert.Equal(403, (await InScopeAsync(factory, services => BackupsAdmin.CreateBackupAsync(services, coAdmin, Ct))).Error!.Status);
+        Assert.Equal(403, (await InScopeAsync(factory, services => BackupsAdmin.ExportAsync(services, coAdmin, Passphrase, Passphrase, true, Ct))).Error!.Status);
+        Assert.Equal(403, (await InScopeAsync(factory, services => BackupsAdmin.DeleteBackupAsync(services, coAdmin, backup.Name, Ct)))!.Status);
+        Assert.Equal(403, (await InScopeAsync(factory, services => BackupsAdmin.CancelStagedAsync(services, coAdmin, Ct)))!.Status);
+        using (var upload = new RestoreUpload(factory.DataPath))
+        {
+            Assert.Equal(403, (await InScopeAsync(factory, services => BackupsAdmin.OpenAsync(services, coAdmin, upload, Passphrase, Ct))).Error!.Status);
+        }
+
+        using var page = await adminClient.GetAsync(new Uri("/admin/backups", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains("Backup &amp; restore", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        using var file = await adminClient.GetAsync(new Uri($"/api/backups/files/{backup.Name}", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.OK, file.StatusCode);
+        Assert.Contains(await factory.AuditAsync("database.backup.download"), a => a.UserId == admin.Id);
+    }
+
+    [Fact]
+    public async Task Scheduled_backups_run_when_due_and_only_the_newest_are_kept()
+    {
+        var admin = await AdminCallerAsync("backup-schedule");
+        Assert.Equal(422, (await InScopeAsync(factory, services =>
+            BackupsAdmin.SaveSettingsAsync(services, admin, new BackupSettings { Schedule = "hourly" }, Ct)))!.Status);
+        Assert.Null(await InScopeAsync(factory, services =>
+            BackupsAdmin.SaveSettingsAsync(services, admin, new BackupSettings { Schedule = BackupSettings.Daily, KeepLast = 2 }, Ct)));
+
+        var first = await InScopeAsync(factory, services => BackupScheduler.RunDueAsync(services, Ct));
+        var second = await InScopeAsync(factory, services => BackupScheduler.RunDueAsync(services, Ct));
+        await InScopeAsync(factory, services => BackupsAdmin.CreateBackupAsync(services, admin, Ct));
+        await InScopeAsync(factory, services => BackupsAdmin.CreateBackupAsync(services, admin, Ct));
+
+        Assert.NotNull(first);
+        Assert.Null(second);
+        var rows = await factory.QueryAsync(db => Task.FromResult(BackupCatalog.List(db)));
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, row => Assert.Equal(BackupNote.Manual, row.Note.Kind));
+        Assert.NotEmpty(await factory.AuditAsync("database.backup.prune"));
+        Assert.Contains(await factory.AuditAsync("database.backup.settings"), a => a.Detail == "Schedule daily, keep 2");
+
+        await InScopeAsync(factory, services => BackupsAdmin.SaveSettingsAsync(services, admin, new BackupSettings(), Ct));
+    }
+
+    private async Task<byte[]> ExportBytesAsync()
+    {
+        var (path, _) = await BackupExport.CreateAsync(factory.DatabasePath, factory.DataPath, Passphrase, includeKeyRing: false, TimeProvider.System, Ct, BackupCrypto.MinIterations);
+        try
+        {
+            return await File.ReadAllBytesAsync(path, Ct);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private static async Task<(CurrentUser Admin, HttpClient Client)> AdminAsync(HomePortFactory on, string name)
+    {
+        var user = await on.AddUserAsync(name, GroupLevels.Admin);
+        var client = await on.SignedInClientAsync(user);
+        var session = await on.QueryAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).SingleAsync(Ct));
+        return (new CurrentUser(user.Id, user.Username, GroupLevels.Admin, session), client);
+    }
+
+    private async Task<CurrentUser> AdminCallerAsync(string name)
+    {
+        var (admin, client) = await AdminAsync(factory, name);
+        client.Dispose();
+        return admin;
+    }
+
+    private Task<string> SessionOfAsync(User user) =>
+        factory.QueryAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).SingleAsync(Ct));
+
+    private static async Task<T> InScopeAsync<T>(HomePortFactory on, Func<IServiceProvider, Task<T>> work)
+    {
+        await using var scope = on.Services.CreateAsyncScope();
+        return await work(scope.ServiceProvider);
+    }
+
+    private static async Task InScopeAsync(HomePortFactory on, Func<IServiceProvider, Task> work)
+    {
+        await using var scope = on.Services.CreateAsyncScope();
+        await work(scope.ServiceProvider);
+    }
+}
