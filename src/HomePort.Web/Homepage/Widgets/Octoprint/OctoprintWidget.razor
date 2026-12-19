@@ -1,0 +1,62 @@
+@attribute [HomepageWidget(TypeId, "OctoPrint", Order = 28, RefreshSeconds = 10, EnabledKey = "homepageOctoprintEnabled",
+    SettingsPage = "/admin/homepage/octoprint", Description = "The 3D printer's state, the job's progress and the temperatures from OctoPrint.")]
+@inherits HomepageWidgetComponent
+
+@* Filled in by homepage.js from LoadAsync's JSON (see OctoprintCard). The API key never leaves the server. The state has
+   a dot in its status colour and its words; each temperature's title says it in full for screen readers and hover. *@
+<style>
+    .hp-widget-octoprint [hidden] { display: none !important; }
+    .hp-widget-octoprint .hp-octo-state { display: flex; align-items: center; gap: .5rem; margin: 0; font-weight: 600; }
+    .hp-widget-octoprint .hp-octo-dot { flex: none; width: .65rem; height: .65rem; border-radius: 50%; background: var(--hp-muted); }
+    .hp-widget-octoprint .hp-octo-ok .hp-octo-dot { background: var(--hp-ok); }
+    .hp-widget-octoprint .hp-octo-warn { color: var(--hp-warn); }
+    .hp-widget-octoprint .hp-octo-warn .hp-octo-dot { background: var(--hp-warn); }
+    .hp-widget-octoprint .hp-octo-error { color: var(--hp-error); }
+    .hp-widget-octoprint .hp-octo-error .hp-octo-dot { background: var(--hp-error); }
+    .hp-widget-octoprint .hp-octo-file { margin: .75rem 0 .35rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    .hp-widget-octoprint .hp-octo-progress { display: flex; align-items: center; gap: .75rem; }
+    .hp-widget-octoprint .hp-octo-progress .hp-bar { flex: 1; height: 8px; }
+    .hp-widget-octoprint .hp-octo-percent { flex: none; min-width: 3ch; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .hp-widget-octoprint .hp-octo-times { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: .5rem 0 0; font-size: .85rem; }
+    .hp-widget-octoprint .hp-octo-times div { display: flex; gap: .35rem; }
+    .hp-widget-octoprint .hp-octo-times dt { color: var(--hp-muted); }
+    .hp-widget-octoprint .hp-octo-times dd { margin: 0; font-variant-numeric: tabular-nums; }
+    .hp-widget-octoprint .hp-octo-temps { list-style: none; margin: .75rem 0 0; padding: 0; display: grid; gap: .4rem;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 9rem), 1fr)); }
+    .hp-widget-octoprint .hp-octo-temps li { display: grid; gap: .1rem; padding: .45rem .6rem; border: 1px solid var(--hp-border);
+        border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); }
+    .hp-widget-octoprint .hp-octo-temp-name { color: var(--hp-muted); font-size: .8rem; }
+    .hp-widget-octoprint .hp-octo-temp-value { font-size: 1.1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .hp-widget-octoprint .hp-octo-temp-target { color: var(--hp-muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+    .hp-widget-octoprint .hp-octo-heating .hp-octo-temp-target { color: var(--hp-text); }
+</style>
+
+<h2 class="hp-widget-title" data-hp-text="title" data-hp-show="showTitle">OctoPrint</h2>
+<p class="hp-widget-error" role="status" data-hp-text="problem" data-hp-show="problem" hidden></p>
+<div data-hp-show="state" hidden>
+    <p class="hp-octo-state" data-hp-class="hp-octo-ok:ok; hp-octo-warn:warn; hp-octo-error:error">
+        <span class="hp-octo-dot" aria-hidden="true"></span>
+        <span data-hp-text="state"></span>
+    </p>
+    <p class="hp-muted" data-hp-show="offline" hidden>No printer is connected to OctoPrint.</p>
+    <div data-hp-show="hasJob" hidden>
+        <p class="hp-octo-file" data-hp-text="file" data-hp-attr="title:file"></p>
+        <div class="hp-octo-progress">
+            <div class="hp-bar" aria-hidden="true"><span data-hp-percent="progress"></span></div>
+            <span class="hp-octo-percent" data-hp-text="progressText"></span>
+        </div>
+        <dl class="hp-octo-times">
+            <div data-hp-show="elapsed" hidden><dt>Printing for</dt><dd data-hp-text="elapsed"></dd></div>
+            <div data-hp-show="left" hidden><dt>Time left</dt><dd data-hp-text="left"></dd></div>
+        </dl>
+    </div>
+    <ul class="hp-octo-temps" data-hp-list="temperatures" aria-label="Temperatures">
+        <template>
+            <li data-hp-attr="title:label; aria-label:label" data-hp-class="hp-octo-heating:heating">
+                <span class="hp-octo-temp-name" data-hp-text="name" aria-hidden="true"></span>
+                <span class="hp-octo-temp-value" data-hp-text="actual" aria-hidden="true"></span>
+                <span class="hp-octo-temp-target" aria-hidden="true">Target <span data-hp-text="target"></span></span>
+            </li>
+        </template>
+    </ul>
+</div>
