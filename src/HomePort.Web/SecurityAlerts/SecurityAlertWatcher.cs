@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Hosting;
 using HomePort.Web.Settings;
 using HomePort.Web.Sso.Jellyfin;
 using HomePort.Web.Sso.Seerr;
@@ -9,16 +10,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.SecurityAlerts;
 
-/// <summary>Where the watcher got to, kept in the <c>securityAlerts.state</c> section so a restart neither repeats nor skips events.</summary>
-internal sealed class SecurityAlertState
-{
-    public const string Section = "securityAlerts.state";
-
-    public long AuditCursor { get; set; }
-
-    /// <summary>Accounts in the Admin or Co-Admin group at the last scan, with their group.</summary>
-    public Dictionary<int, int> Admins { get; set; } = [];
-}
 
 /// <summary>
 /// Reads what happened since its last look and raises alerts for it, every few seconds in the background: new audit
@@ -27,7 +18,8 @@ internal sealed class SecurityAlertState
 /// <see cref="SecurityAlertThrottle"/> and go to the <see cref="SecurityAlertSender"/>'s queue.
 /// </summary>
 internal sealed partial class SecurityAlertWatcher(
-    IServiceScopeFactory scopes, TimeProvider time, SecurityAlertThrottle throttle, SecurityAlertSender sender, ILogger<SecurityAlertWatcher> logger) : BackgroundService
+    IServiceScopeFactory scopes, TimeProvider time, HomePortOptions options, SecurityAlertThrottle throttle, SecurityAlertSender sender,
+    ILogger<SecurityAlertWatcher> logger) : BackgroundService
 {
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(5);
     public const int BatchSize = 500;
@@ -54,16 +46,22 @@ internal sealed partial class SecurityAlertWatcher(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(Interval, time);
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+        try
         {
-            try
+            while (await timer.WaitForNextTickAsync(stoppingToken))
             {
-                await ScanAsync(stoppingToken);
+                try
+                {
+                    await ScanAsync(stoppingToken);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException && exception is not OutOfMemoryException)
+                {
+                    LogScanFailed(logger, exception.GetType().Name);
+                }
             }
-            catch (Exception exception) when (exception is not OperationCanceledException && exception is not OutOfMemoryException)
-            {
-                LogScanFailed(logger, exception.GetType().Name);
-            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
         }
     }
 
@@ -80,7 +78,7 @@ internal sealed partial class SecurityAlertWatcher(
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
             var now = time.GetUtcNow().UtcDateTime;
-            if (_state is null && await StartAsync(db, store, now, cancellationToken))
+            if (_state is null && await StartAsync(db, now, cancellationToken))
             {
                 return [];
             }
@@ -130,8 +128,7 @@ internal sealed partial class SecurityAlertWatcher(
 
             if (adminsChanged || raised.Count > 0 || (cursorMoved && now - _stateWritten >= CursorWriteInterval))
             {
-                await store.SaveAsync(SecurityAlertState.Section, state, cancellationToken);
-                _stateWritten = now;
+                SaveState(now);
             }
 
             if (settings.AnyChannel)
@@ -151,28 +148,63 @@ internal sealed partial class SecurityAlertWatcher(
     }
 
     /// <summary>Loads where the last run got to. True on a fresh install: everything until now is the starting point.</summary>
-    private async Task<bool> StartAsync(HomePortDb db, SettingsStore store, DateTime now, CancellationToken cancellationToken)
+    private async Task<bool> StartAsync(HomePortDb db, DateTime now, CancellationToken cancellationToken)
     {
         foreach (var (section, json) in await ReadTlsAsync(db, cancellationToken))
         {
             _tls[section] = json;
         }
 
-        if (await db.Settings.AsNoTracking().AnyAsync(s => s.Name == SecurityAlertState.Section, cancellationToken))
+        var last = await db.AuditLog.MaxAsync(a => (long?)a.Id, cancellationToken) ?? 0;
+        if (SecurityAlertState.Load(StatePath) is { } saved)
         {
-            _state = await store.GetAsync<SecurityAlertState>(SecurityAlertState.Section, cancellationToken);
+            // A database restored from an older backup: start from its end rather than wait for ids to catch up.
+            saved.AuditCursor = Math.Min(saved.AuditCursor, last);
+            _state = saved;
             _stateWritten = now;
             return false;
         }
 
-        _state = new SecurityAlertState
-        {
-            AuditCursor = await db.AuditLog.MaxAsync(a => (long?)a.Id, cancellationToken) ?? 0,
-            Admins = await CurrentAdminsAsync(db, cancellationToken),
-        };
-        await store.SaveAsync(SecurityAlertState.Section, _state, cancellationToken);
-        _stateWritten = now;
+        _state = new SecurityAlertState { AuditCursor = last, Admins = await CurrentAdminsAsync(db, cancellationToken) };
+        SaveState(now);
         return true;
+    }
+
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await base.StopAsync(cancellationToken);
+        // A look still running (it was cancelled with the rest) ends quickly; don't hold up shutdown for long either way.
+        if (!await _gate.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken.None))
+        {
+            return;
+        }
+
+        try
+        {
+            if (_state is not null)
+            {
+                SaveState(time.GetUtcNow().UtcDateTime);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private string StatePath => Path.Combine(options.ResolvedDataPath, SecurityAlertState.FileName);
+
+    private void SaveState(DateTime now)
+    {
+        try
+        {
+            _state!.Save(StatePath);
+            _stateWritten = now;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LogStateNotSaved(logger, exception.GetType().Name);
+        }
     }
 
     private static Task<Dictionary<int, int>> CurrentAdminsAsync(HomePortDb db, CancellationToken cancellationToken) =>
@@ -255,4 +287,7 @@ internal sealed partial class SecurityAlertWatcher(
 
     [LoggerMessage(EventId = 2101, Level = LogLevel.Warning, Message = "Looking for security events failed ({Exception}); trying again shortly")]
     private static partial void LogScanFailed(ILogger logger, string exception);
+
+    [LoggerMessage(EventId = 2102, Level = LogLevel.Warning, Message = "Couldn't save where the security alerts got to ({Exception}); after a restart some events may alert again")]
+    private static partial void LogStateNotSaved(ILogger logger, string exception);
 }

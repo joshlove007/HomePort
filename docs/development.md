@@ -921,8 +921,9 @@ channel; settings section `securityAlerts`, secrets `securityAlerts.webhookSecre
   (`AuditAlerts` turns them into alerts), the set of Admin and Co-Admin accounts (so a promotion by any path counts:
   users page, API, command line, group mapping at sign-in, import) and the stored `ldap`, `sso.jellyfin` and
   `sso.seerr` sections (a save that `CredentialBindings.WeakensTls` calls weaker is "protection turned off"). Its cursor
-  and the admin set live in `securityAlerts.state`, so a restart (an import run while HomePort was stopped, say)
-  neither repeats nor skips events; entries more than a day old when it catches up don't alert.
+  and the admin set live in `<DataPath>/security-alerts.json` (not the database, so its bookkeeping never reads as a
+  changed setting), so a restart (an import run while HomePort was stopped, say) neither repeats nor skips events;
+  entries more than a day old when it catches up don't alert.
 - **Events**: a new Admin or Co-Admin; N failed sign-ins (`signin.failed`) for one account or from one address within
   a window, and every lockout (`signin.blocked`, written by the sign-in when failures lock it); an Admin's sign-in
   (`signin.ok`, `signin.oidc`) with a browser family and network (IPv4 /24, IPv6 /64) not in `KnownDevices` for them

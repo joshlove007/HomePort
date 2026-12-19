@@ -206,6 +206,21 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     }
 
     [Fact]
+    public async Task A_restart_carries_on_from_where_the_last_look_stopped()
+    {
+        await UseSettingsAsync();
+        await ScanAsync();
+        // A shutdown saves where it got to; an import then runs while HomePort is stopped.
+        await Watcher.StopAsync(Ct);
+        await AuditAsync("import.organizr", "1 users", null);
+
+        using var restarted = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, new SecurityAlertThrottle());
+
+        Assert.Equal(SecurityEvent.ImportRun, Assert.Single(await restarted.ScanAsync(Ct)).Event);
+        Assert.Empty(await restarted.ScanAsync(Ct));
+    }
+
+    [Fact]
     public async Task The_webhook_body_is_signed_and_no_channel_carries_a_secret()
     {
         await UseSettingsAsync(s =>
