@@ -958,9 +958,16 @@ How it fits together:
   DOM, and its requests to HomePort are cross-site, so the `SameSite` session cookie stays home), even when the URL is
   opened directly; there's no `allow-top-navigation` and no `allow-forms`. By default there's no `allow-scripts` and the
   policy says `script-src 'none'`, so scripts, inline event handlers and `javascript:` links don't run at all. An admin can
-  allow scripts per block (`allowScripts`): then they run, still in the opaque origin, and a small script reports the
-  content's height so `js/widgets/customhtml.js` fits the frame (messages are matched by `event.source`, only a clamped
-  number is read). Links open in a new tab (`<base target="_blank">`, `allow-popups-to-escape-sandbox`); images, styles,
+  allow scripts per block (`allowScripts`): then they run, still in the opaque origin. Every block's frame fits its
+  content, up to the block's height setting (the frame's `height` attribute; taller content scrolls inside it):
+  `js/widgets/customhtml.js` sizes it from a height message (matched by `event.source`, only a clamped number is read).
+  A block that may run scripts sends it from a small script in its own document. One that may not gets a hidden
+  measuring copy beside its frame (`iframe[data-hp-sizer]`, `visibility: hidden`, `inert`, at the card's width) from
+  `/homepage/customhtml/<type>/size` (same gate as the card; its URL is the card data's `sizer`): `sandbox="allow-scripts"`
+  but a policy whose `script-src` is only the hash of HomePort's height script (so the block's own scripts, handlers and
+  `javascript:` links still don't run), `frame-src 'none'`, nothing to fetch, no forms or popups, and the block's
+  `<meta` start tags rewritten to an inert `<hp-meta` so a refresh can't take it to a page whose scripts would run. The
+  block's own frame is unchanged, exactly as strict. Links open in a new tab (`<base target="_blank">`, `allow-popups-to-escape-sandbox`); images, styles,
   fonts, media and frames load from any http(s) address. Only admins change a block's HTML or its script switch (the
   page ignores a co-admin's, the config API refuses `customHTML0n` from them); every save is audited by field name.
   `/homepage/customhtml/<type>/preview` serves the saved block to co-admins and up for the settings page, whether it's on.

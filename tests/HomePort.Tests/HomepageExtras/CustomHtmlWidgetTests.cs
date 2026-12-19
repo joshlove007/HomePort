@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using HomePort.Data;
@@ -114,11 +116,52 @@ public sealed partial class CustomHtmlWidgetTests : IDisposable
         var frame = Assert.Single(Frame().Matches(home)).Value;
         Assert.Contains("sandbox=\"allow-scripts allow-popups allow-popups-to-escape-sandbox\"", frame, StringComparison.Ordinal);
         Assert.Contains("data-hp-autosize", frame, StringComparison.Ordinal);
+        // It measures itself, so it needs no hidden copy.
+        Assert.DoesNotContain("data-hp-sizer", home, StringComparison.Ordinal);
         Assert.StartsWith("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox;", policy, StringComparison.Ordinal);
         Assert.Contains("script-src 'unsafe-inline' http: https:", policy, StringComparison.Ordinal);
         Assert.DoesNotContain("allow-same-origin", policy + home, StringComparison.Ordinal);
         Assert.DoesNotContain("textContent = 'hi'", home, StringComparison.Ordinal);
         Assert.Contains("homeportCustomHtmlHeight", await response.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_block_without_scripts_is_measured_by_a_hidden_copy_that_only_runs_homeports_height_script()
+    {
+        await SetUpAsync(html: Hostile + "<meta http-equiv=\"refresh\" content=\"0;url=https://elsewhere.example.test/\"><META\thttp-equiv=refresh content=0>");
+        using var user = await UserAsync();
+
+        var home = await user.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+        using var card = await user.GetHomepageDataAsync(new Uri("/homepage/data/customhtml01", UriKind.Relative), Cancel);
+        var data = JsonElement.Parse(await card.Content.ReadAsStringAsync(Cancel));
+        using var response = await user.GetAsync(new Uri("/homepage/customhtml/customhtml01/size", UriKind.Relative), Cancel);
+        var body = await response.Content.ReadAsStringAsync(Cancel);
+        var policy = response.Headers.GetValues("Content-Security-Policy").Single();
+
+        // The block's own frame is exactly as strict; the copy beside it is hidden and out of reach.
+        var frame = Assert.Single(Frame().Matches(home)).Value;
+        Assert.Contains("sandbox=\"allow-popups allow-popups-to-escape-sandbox\"", frame, StringComparison.Ordinal);
+        Assert.Contains("<iframe class=\"hp-customhtml-sizer\" data-hp-sizer sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" tabindex=\"-1\" aria-hidden=\"true\" inert", home, StringComparison.Ordinal);
+        Assert.Matches("^homepage/customhtml/customhtml01/size\\?v=[0-9a-f]{12}$", data.GetProperty("sizer").GetString());
+
+        // Only HomePort's own height script may run in it: the policy names it by hash, nothing else.
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var script = Regex.Match(body, "<script>(.*?)</script>").Groups[1].Value;
+        Assert.Contains("homeportCustomHtmlHeight", script, StringComparison.Ordinal);
+        Assert.Contains($"script-src 'sha256-{Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(script)))}';", policy, StringComparison.Ordinal);
+        Assert.StartsWith("sandbox allow-scripts;", policy, StringComparison.Ordinal);
+        Assert.DoesNotMatch("script-src[^;]*(unsafe|http)", policy);
+        Assert.Contains("frame-src 'none'", policy, StringComparison.Ordinal);
+        Assert.Contains("form-action 'none'", policy, StringComparison.Ordinal);
+        Assert.Contains("default-src 'none'", policy, StringComparison.Ordinal);
+        Assert.DoesNotContain("connect-src", policy, StringComparison.Ordinal);
+        Assert.DoesNotContain("allow-same-origin", policy, StringComparison.Ordinal);
+        Assert.DoesNotContain("allow-popups", policy, StringComparison.Ordinal);
+
+        // The block is there to be laid out, but its meta tags can't send the copy anywhere.
+        Assert.Contains("<p>Hello <b>world</b></p>", body, StringComparison.Ordinal);
+        Assert.DoesNotMatch("(?i)<meta[^>]*refresh", body);
+        Assert.Equal(2, Regex.Count(body, "<hp-meta"));
     }
 
     [Fact]
@@ -144,6 +187,9 @@ public sealed partial class CustomHtmlWidgetTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, await FrameAsync(guest, "customhtml03"));
         Assert.Equal(HttpStatusCode.Forbidden, await FrameAsync(user, "customhtml03"));
         Assert.Equal(HttpStatusCode.OK, await FrameAsync(power, "customhtml03"));
+        Assert.Equal(HttpStatusCode.Forbidden, await FrameAsync(user, "customhtml03/size"));
+        Assert.Equal(HttpStatusCode.OK, await FrameAsync(power, "customhtml03/size"));
+        Assert.Equal(HttpStatusCode.Conflict, await FrameAsync(power, "customhtml05/size"));
         Assert.Equal(HttpStatusCode.Conflict, await FrameAsync(power, "customhtml05"));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, await FrameAsync(power, "customhtml07"));
         Assert.Equal(HttpStatusCode.NotFound, await FrameAsync(power, "customhtml09"));
