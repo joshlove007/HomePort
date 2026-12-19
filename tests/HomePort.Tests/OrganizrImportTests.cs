@@ -1536,6 +1536,91 @@ public sealed class OrganizrImportTests
         Assert.Contains(report.Warnings, w => w.Message.Contains("became a symbolic link", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Ldaps_warns_that_homeport_checks_the_certificate_and_flags_servers_named_by_ip_address()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'ldap://dc1.example.test, ldaps://dc2.example.test'", "'ldaps://192.0.2.5:636, ldaps://dc2.example.test, [2001:db8::5]'");
+
+        var report = await RunAsync(factory, organizr, apply: false);
+
+        var ca = Assert.Single(report.Warnings, w => w.Message.StartsWith("ldap: the directory is reached over LDAPS or StartTLS", StringComparison.Ordinal));
+        Assert.Contains("Upload CA certificate", ca.Message, StringComparison.Ordinal);
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: server 192.0.2.5 is an IP address", StringComparison.Ordinal));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: server [2001:db8::5] is an IP address", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Warnings, w => w.Message.StartsWith("ldap: server dc2", StringComparison.Ordinal));
+
+        // A plain bind (no LDAPS, no StartTLS) gets the "without TLS" warning instead; nothing about certificates.
+        organizr.EditConfig("'ldaps://192.0.2.5:636, ldaps://dc2.example.test, [2001:db8::5]'", "'ldap://192.0.2.5'");
+        report = await RunAsync(factory, organizr, apply: false);
+        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("certificate", StringComparison.Ordinal) && w.Message.StartsWith("ldap:", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Imported_app_addresses_on_the_loopback_are_flagged_but_browser_links_are_not()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'sonarrURL' => 'http://sonarr.example.test'", """
+            'sonarrURL' => 'http://sonarr.example.test, http://127.0.0.2:8989',
+            'plexURL' => 'http://LocalHost:32400',
+            'plexTabURL' => 'http://localhost:32400/web',
+            'jellyfinURL' => 'http://[::1]:8096',
+            'qBittorrentURL' => 'http://qbit.example.test:8080'
+            """);
+
+        var report = await RunAsync(factory, organizr, apply: false);
+
+        var loopback = report.Warnings.Where(w => w.Message.Contains("points at HomePort itself", StringComparison.Ordinal)).Select(w => w.Message).ToList();
+        Assert.Equal(3, loopback.Count);
+        Assert.Contains(loopback, m => m.StartsWith("homepage.plex: plexURL points at localhost.", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(loopback, m => m.StartsWith("homepage.sonarr: sonarrURL points at 127.0.0.2.", StringComparison.Ordinal));
+        Assert.Contains(loopback, m => m.StartsWith("sso.jellyfin: jellyfinURL points at [::1].", StringComparison.Ordinal));
+        Assert.All(loopback, m => Assert.Contains("enter it again after changing the address", m, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Organizr_settings_homeport_ignores_are_listed_when_they_were_on()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'title' => 'Test Portal',", """
+            'title' => 'Test Portal',
+            'blacklisted' => '192.0.2.66',
+            'localIPList' => '',
+            'authProxyEnabled' => true,
+            'lockoutSystem' => 'true',
+            'customCss' => 'body { color: red; }',
+            'customJava' => '',
+            'autoBackupCronEnabled' => false,
+            """);
+
+        var report = await RunAsync(factory, organizr, apply: false);
+
+        var ignored = report.Warnings.Where(w => w.Message.StartsWith("Organizr had this on, and HomePort doesn't do it", StringComparison.Ordinal)).Select(w => w.Message).ToList();
+        Assert.Equal(4, ignored.Count);
+        Assert.Contains(ignored, m => m.Contains("(blacklisted)", StringComparison.Ordinal));
+        Assert.Contains(ignored, m => m.Contains("(authProxyEnabled)", StringComparison.Ordinal));
+        Assert.Contains(ignored, m => m.Contains("(lockoutSystem)", StringComparison.Ordinal));
+        Assert.Contains(ignored, m => m.Contains("(customCss)", StringComparison.Ordinal));
+        // The list only names keys HomePort really leaves alone.
+        Assert.DoesNotContain(SettingsMap.Ignored.SelectMany(i => i.Keys), key => SettingsMap.Settings.Any(r => r.Key == key) || SettingsMap.FindSecret(key) is not null);
+    }
+
+    [Fact]
+    public async Task Widget_counts_are_split_into_on_and_off()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'title' => 'Test Portal',", "'title' => 'Test Portal', 'homepageUnifiEnabled' => 'true', 'homepageSonarrEnabled' => false, 'homepageNzbgetEnabled' => '0',");
+
+        var report = await RunAsync(factory, organizr, apply: false);
+
+        Assert.Equal((2, 2), (report.Count(OrganizrImport.EnabledWidgets).Read, report.Count(OrganizrImport.EnabledWidgets).Created));
+        Assert.Equal((2, 2), (report.Count(OrganizrImport.DisabledWidgets).Read, report.Count(OrganizrImport.DisabledWidgets).Created));
+    }
+
     private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();

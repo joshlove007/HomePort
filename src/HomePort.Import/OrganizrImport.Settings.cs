@@ -9,9 +9,16 @@ namespace HomePort.Import;
 // config.php: homepage widgets, settings sections, secrets and the unmapped bag.
 public sealed partial class OrganizrImport
 {
+    /// <summary>Report rows for the homepage widgets, on and off after the import.</summary>
+    public const string EnabledWidgets = "Homepage widgets (on)";
+
+    public const string DisabledWidgets = "Homepage widgets (off)";
+
     private async Task ImportWidgetsAsync(Run run, CancellationToken cancellationToken)
     {
-        var count = run.Report.Count("Homepage widgets");
+        // Split by whether the widget is on after the import, so the admin sees how many will show.
+        var enabledCount = run.Report.Count(EnabledWidgets);
+        var disabledCount = run.Report.Count(DisabledWidgets);
         var items = await db.HomepageItems.ToListAsync(cancellationToken);
         foreach (var widget in SettingsMap.Widgets)
         {
@@ -29,6 +36,7 @@ public sealed partial class OrganizrImport
                 continue;
             }
 
+            var count = enabled ? enabledCount : disabledCount;
             count.Read++;
             run.Report.Mappings.Add(new($"{widget.EnabledKey}, {widget.GroupKey}, {string.Join(", ", widget.OrderKeys.Select(k => k.Key))}", $"homepage widget '{widget.Type}'"));
             if (item is null)
@@ -85,6 +93,7 @@ public sealed partial class OrganizrImport
         MapSelfService(run, sections);
         await MapMailAsync(run, sections, cancellationToken);
         WarnAboutWeakSettings(run, sections);
+        ReportIgnoredSettings(run);
 
         var count = run.Report.Count("Settings sections");
         // Skipped secrets stay as stored, so a changed address must not take them along (KeepCredentialAddresses); in a
@@ -160,6 +169,8 @@ public sealed partial class OrganizrImport
             run.Report.Warn("ldap: passwords go to the directory without TLS. Use ldaps:// or StartTLS.");
         }
 
+        WarnAboutLdapTls(run, ldap);
+
         var signin = sections["signin"];
         if (signin["rememberMeDays"]!.GetValue<int>() > 30)
         {
@@ -207,6 +218,8 @@ public sealed partial class OrganizrImport
             run.Report.Warn(kept.Note);
             run.HeldSecrets.UnionWith(kept.Secrets);
         }
+
+        WarnAboutLoopbackAddresses(run, name, values, merged);
 
         // Only kept servers or base DN make it another directory than Organizr's; kept TLS options don't.
         if (proposed is not null && DirectoryKey(ParseDirectory(proposed)) != DirectoryKey(ParseDirectory(merged)))
