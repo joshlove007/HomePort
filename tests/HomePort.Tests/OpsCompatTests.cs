@@ -1,0 +1,364 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using HomePort.Data;
+using HomePort.Tests.Avatars;
+using HomePort.Web.Compat;
+using HomePort.Web.Homepage;
+using HomePort.Web.Hosting;
+using HomePort.Web.Icons;
+using HomePort.Web.Mail;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests;
+
+/// <summary>One app for the ops compat tests; its ping may reach loopback, so a local listener can stand in for a LAN host.</summary>
+public sealed class OpsCompatFixture : IDisposable
+{
+    public HomePortFactory Factory { get; } = new()
+    {
+        TestServices = services => services.AddSingleton(new HostPing { AllowAddress = IPAddress.IsLoopback }),
+    };
+
+    public void Dispose() => Factory.Dispose();
+}
+
+public sealed class OpsCompatTests(OpsCompatFixture fixture) : IClassFixture<OpsCompatFixture>
+{
+    private HomePortFactory Factory => fixture.Factory;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private async Task<HttpClient> ClientAsync(int groupId) =>
+        await Factory.SignedInClientAsync(await Factory.AddUserAsync(CompatCalls.Unique("ops"), groupId));
+
+    private static HttpRequestMessage Upload(string path, byte[] bytes, string fileName) =>
+        new(HttpMethod.Post, new Uri(path, UriKind.Relative))
+        {
+            Content = new MultipartFormDataContent { { new ByteArrayContent(bytes), "file", fileName } },
+        };
+
+    [Fact]
+    public async Task Co_admins_upload_list_find_and_delete_tab_images()
+    {
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+        using var user = await ClientAsync(GroupLevels.User);
+
+        var denied = await CompatCalls.SendAsync(user, Upload("/api/v2/image", TestImages.Png, "x.png"));
+        var notImage = await CompatCalls.SendAsync(coAdmin, Upload("/api/v2/image", Encoding.ASCII.GetBytes("<svg onload=alert(1)>"), "x.png"));
+        var cutOff = await CompatCalls.SendAsync(coAdmin, Upload("/api/v2/image", TestImages.Png[..^12], "x.png"));
+        var uploaded = await CompatCalls.SendAsync(coAdmin, Upload("/api/v2/image", TestImages.Png, "../../evil.png"));
+
+        denied.AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        notImage.AssertError(HttpStatusCode.UnprocessableEntity, "Upload a PNG, JPEG, GIF, WebP or ICO image");
+        cutOff.AssertError(HttpStatusCode.UnprocessableEntity, "Upload a PNG, JPEG, GIF, WebP or ICO image");
+        uploaded.AssertSuccess("Image uploaded");
+        var name = uploaded.Data.GetProperty("name").GetString()!;
+        Assert.Matches("^[0-9a-f]{32}\\.png$", name);
+        Assert.Equal("images/tabs/" + name, uploaded.Data.GetProperty("image").GetString());
+        Assert.Equal("/images/tabs/" + name, uploaded.Data.GetProperty("url").GetString());
+        Assert.True(File.Exists(Path.Combine(Factory.DataPath, "images", "tabs", name)));
+        Assert.Single(await Factory.AuditAsync("tab.image.upload"), entry => entry.Detail == $"Image {name}");
+
+        var list = await CompatCalls.GetAsync(coAdmin, "/api/v2/image");
+        list.AssertSuccess(null);
+        Assert.Contains(list.Data.EnumerateArray(), row => row.GetProperty("name").GetString() == name && row.GetProperty("type").GetString() == "upload");
+        var plex = Assert.Single(list.Data.EnumerateArray(), row => row.GetProperty("name").GetString() == "plex");
+        Assert.Equal("dashboard-icons::plex", plex.GetProperty("image").GetString());
+        Assert.DoesNotContain(Factory.DataPath, list.Data.GetRawText(), StringComparison.OrdinalIgnoreCase);
+
+        var page = await CompatCalls.GetAsync(coAdmin, "/api/v2/image/select?search=sonarr&limit=2&page=1");
+        page.AssertSuccess(null);
+        Assert.Equal(2, page.Data.GetProperty("results").GetArrayLength());
+        Assert.All(page.Data.GetProperty("results").EnumerateArray(), row => Assert.Contains("sonarr", row.GetProperty("name").GetString(), StringComparison.Ordinal));
+        Assert.Equal(page.Data.GetProperty("total").GetInt32() > 2, page.Data.GetProperty("more").GetBoolean());
+
+        (await CompatCalls.DeleteAsync(user, "/api/v2/image/" + name)).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        (await CompatCalls.DeleteAsync(coAdmin, "/api/v2/image/" + name)).AssertSuccess(null, HttpStatusCode.NoContent);
+        (await CompatCalls.DeleteAsync(coAdmin, "/api/v2/image/" + name)).AssertError(HttpStatusCode.NotFound, "Image not found");
+        (await CompatCalls.DeleteAsync(coAdmin, "/api/v2/image/..%2F" + DatabaseSetup.DatabaseFileName)).AssertError(HttpStatusCode.NotFound, "Image not found");
+        Assert.False(File.Exists(Path.Combine(Factory.DataPath, "images", "tabs", name)));
+        Assert.True(File.Exists(Factory.DatabasePath));
+    }
+
+    [Fact]
+    public async Task Icon_catalogue_lists_the_bundled_font_sets_for_co_admins()
+    {
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+        using var guest = Factory.AnonymousClient();
+
+        var all = await CompatCalls.GetAsync(coAdmin, "/api/v2/icon");
+        var search = await CompatCalls.GetAsync(coAdmin, "/api/v2/icon?search=cog&set=fontawesome");
+
+        all.AssertSuccess(null);
+        Assert.Equal(IconFonts.Sets.Select(s => s.Name), all.Data.EnumerateArray().Select(s => s.GetProperty("set").GetString()));
+        var weather = all.Data.EnumerateArray().Single(s => s.GetProperty("set").GetString() == "weathericon").GetProperty("icons");
+        Assert.Contains(weather.EnumerateArray(), icon => icon.GetString() == "weathericon::day-sunny");
+        var fontAwesome = Assert.Single(search.Data.EnumerateArray());
+        Assert.Contains(fontAwesome.GetProperty("icons").EnumerateArray(), icon => icon.GetString() == "fontawesome::gear");
+        (await CompatCalls.GetAsync(guest, "/api/v2/icon")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+    }
+
+    [Fact]
+    public async Task Admins_create_list_download_and_delete_database_backups()
+    {
+        using var admin = await ClientAsync(GroupLevels.Admin);
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+
+        (await CompatCalls.GetAsync(coAdmin, "/api/v2/backup")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        (await CompatCalls.PostAsync(coAdmin, "/api/v2/backup", new { })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        using (var crossSite = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/backup", UriKind.Relative)))
+        {
+            crossSite.Headers.Add("Origin", "https://evil.example");
+            (await CompatCalls.SendAsync(admin, crossSite)).AssertError(HttpStatusCode.Unauthorized, "Not authorized for current Route: /api/v2/backup");
+        }
+
+        var created = await CompatCalls.PostAsync(admin, "/api/v2/backup", new { });
+        created.AssertSuccess("Backup created");
+        var name = created.Data.GetProperty("name").GetString()!;
+        Assert.Matches("^homeport-[0-9]{14}(-[0-9]+)?\\.db$", name);
+        Assert.True(File.Exists(Path.Combine(Factory.DataPath, "backups", name)));
+
+        var list = await CompatCalls.GetAsync(admin, "/api/v2/backup");
+        Assert.Contains(list.Data.EnumerateArray(), row => row.GetProperty("name").GetString() == name && row.GetProperty("size").GetInt64() > 0);
+        Assert.DoesNotContain(Factory.DataPath.Replace("\\", "\\\\", StringComparison.Ordinal), list.Data.GetRawText(), StringComparison.OrdinalIgnoreCase);
+
+        using (var download = await admin.GetAsync(new Uri("/api/v2/backup/" + name, UriKind.Relative), Cancel))
+        {
+            Assert.Equal(HttpStatusCode.OK, download.StatusCode);
+            Assert.Equal("no-store", download.Headers.CacheControl?.ToString());
+            Assert.StartsWith("SQLite format 3", Encoding.ASCII.GetString(await download.Content.ReadAsByteArrayAsync(Cancel), 0, 15), StringComparison.Ordinal);
+        }
+
+        (await CompatCalls.GetAsync(admin, "/api/v2/backup/..%2F" + DatabaseSetup.DatabaseFileName)).AssertError(HttpStatusCode.NotFound, "Backup not found");
+        (await CompatCalls.GetAsync(admin, "/api/v2/backup/homeport-20000101000000.db")).AssertError(HttpStatusCode.NotFound, "Backup not found");
+        (await CompatCalls.DeleteAsync(coAdmin, "/api/v2/backup/" + name)).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        (await CompatCalls.DeleteAsync(admin, "/api/v2/backup/" + name)).AssertSuccess(null, HttpStatusCode.NoContent);
+        Assert.False(File.Exists(Path.Combine(Factory.DataPath, "backups", name)));
+        Assert.Single(await Factory.AuditAsync("database.backup"), entry => entry.Detail == $"Backup {name}");
+        Assert.Single(await Factory.AuditAsync("database.backup.download"));
+        Assert.Single(await Factory.AuditAsync("database.backup.delete"));
+    }
+
+    [Fact]
+    public async Task Admins_switch_the_journal_mode_between_wal_and_delete()
+    {
+        using var admin = await ClientAsync(GroupLevels.Admin);
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+
+        var before = await CompatCalls.GetAsync(admin, "/api/v2/database/journal");
+        before.AssertSuccess(null);
+        var original = before.Data.GetString()!;
+        Assert.Contains(original, DatabaseJournal.Modes);
+        var other = original == "WAL" ? "DELETE" : "WAL";
+
+        (await CompatCalls.GetAsync(coAdmin, "/api/v2/database/journal")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        (await CompatCalls.PutAsync(coAdmin, "/api/v2/database/journal/" + other, new { })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        (await CompatCalls.PutAsync(admin, "/api/v2/database/journal/MEMORY", new { }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "option is invalid, use WAL or DELETE");
+
+        await SetJournalAsync(admin, other.ToLowerInvariant());
+        Assert.Equal(other, (await CompatCalls.GetAsync(admin, "/api/v2/database/journal")).Data.GetString());
+        await SetJournalAsync(admin, original);
+        Assert.Equal(original, (await CompatCalls.GetAsync(admin, "/api/v2/database/journal")).Data.GetString());
+        Assert.Equal(2, (await Factory.AuditAsync("database.journal")).Count);
+    }
+
+    // Leaving WAL needs the database to itself; a background job can hold it for a moment, which the route reports.
+    private static async Task SetJournalAsync(HttpClient admin, string mode)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var result = await CompatCalls.PutAsync(admin, "/api/v2/database/journal/" + mode, new { });
+            if (result.Status == HttpStatusCode.OK || attempt == 4)
+            {
+                result.AssertSuccess($"Journal mode is {mode.ToUpperInvariant()}");
+                return;
+            }
+
+            Assert.Equal(HttpStatusCode.Conflict, result.Status);
+            await Task.Delay(200, Cancel);
+        }
+    }
+
+    [Fact]
+    public async Task Log_routes_answer_that_there_are_no_log_files()
+    {
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+        using var user = await ClientAsync(GroupLevels.User);
+
+        var read = await CompatCalls.GetAsync(coAdmin, "/api/v2/log/1/abc");
+        var purge = await CompatCalls.DeleteAsync(coAdmin, "/api/v2/log");
+
+        Assert.Equal(HttpStatusCode.OK, read.Status);
+        Assert.Equal(0, read.Data.GetArrayLength());
+        Assert.Equal("success", purge.Result);
+        (await CompatCalls.GetAsync(user, "/api/v2/log")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+    }
+
+    [Fact]
+    public async Task Co_admins_upload_the_custom_ca_and_keys_are_refused()
+    {
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+        using var user = await ClientAsync(GroupLevels.User);
+        using var key = ECDsa.Create();
+        using var ca = new CertificateRequest("CN=Ops Test CA", key, HashAlgorithmName.SHA256).CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        var path = HomepageSetup.CustomCaPath(Factory.Services.GetRequiredService<HomePortOptions>());
+        var withKey = Encoding.ASCII.GetBytes(ca.ExportCertificatePem() + "\n" + key.ExportPkcs8PrivateKeyPem());
+
+        (await CompatCalls.SendAsync(user, Upload("/api/v2/certificate/custom", ca.Export(X509ContentType.Cert), "ca.crt")))
+            .AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        var refused = await CompatCalls.SendAsync(coAdmin, Upload("/api/v2/certificate/custom", withKey, "ca.pem"));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, refused.Status);
+        Assert.False(File.Exists(path));
+
+        (await CompatCalls.SendAsync(coAdmin, Upload("/api/v2/certificate/custom", ca.Export(X509ContentType.Cert), "ca.crt")))
+            .AssertSuccess("Custom certificate uploaded");
+        Assert.StartsWith("-----BEGIN CERTIFICATE-----", await File.ReadAllTextAsync(path, Cancel), StringComparison.Ordinal);
+        Assert.Single(await Factory.AuditAsync("homepage.customca"));
+        File.Delete(path);
+    }
+
+    [Fact]
+    public async Task Admins_ping_a_few_hosts_and_get_milliseconds_or_false()
+    {
+        using var admin = await ClientAsync(GroupLevels.Admin);
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var open = $"127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
+        var closed = ClosedLoopbackAddress();
+
+        var result = await CompatCalls.PostAsync(admin, "/api/v2/ping", new { list = new[] { open, closed, "not a host/path" } });
+        var one = await CompatCalls.GetAsync(admin, "/api/v2/ping/" + Uri.EscapeDataString(open));
+
+        result.AssertSuccess(null);
+        Assert.True(result.Data.GetProperty(open).GetInt64() >= 0);
+        Assert.False(result.Data.GetProperty(closed).GetBoolean());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, result.Data.GetProperty("not a host/path").ValueKind);
+        Assert.True(one.Data.GetInt64() >= 0);
+        (await CompatCalls.PostAsync(coAdmin, "/api/v2/ping", new { list = open })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        (await CompatCalls.PostAsync(admin, "/api/v2/ping", new { list = Enumerable.Range(1, 11).Select(i => $"host{i}.test").ToArray() }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "list is over limit of: 10");
+        (await CompatCalls.PostAsync(admin, "/api/v2/ping", new { })).AssertError(HttpStatusCode.UnprocessableEntity, "list was not supplied");
+    }
+
+    private static string ClosedLoopbackAddress()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        return $"127.0.0.1:{port}";
+    }
+
+    [Fact]
+    public async Task The_default_ping_never_contacts_loopback_link_local_or_metadata_addresses()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        Assert.Null(await HostPing.Default.PingAsync($"127.0.0.1:{port}", Cancel));
+        Assert.Null(await HostPing.Default.PingAsync($"http://localhost:{port}/", Cancel));
+        Assert.Null(await HostPing.Default.PingAsync("169.254.169.254", Cancel));
+        Assert.Null(await HostPing.Default.PingAsync("[fe80::1]:80", Cancel));
+        Assert.Null(await HostPing.Default.PingAsync("user:pass@example.test", Cancel));
+        Assert.Equal(("10.0.0.5", 8080), HostPing.Parse("10.0.0.5:8080"));
+        Assert.Equal(("nas.lan", 443), HostPing.Parse("https://nas.lan/path?q=1"));
+        Assert.Equal(("fd00::5", 80), HostPing.Parse("fd00::5"));
+        Assert.Equal(("fd00::5", 81), HostPing.Parse("[fd00::5]:81"));
+        Assert.Null(HostPing.Parse("ftp://nas.lan"));
+    }
+
+    [Fact]
+    public async Task Unsupported_routes_answer_501_after_the_level_check()
+    {
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+        using var guest = Factory.AnonymousClient();
+
+        var update = await CompatCalls.GetAsync(coAdmin, "/api/v2/update/docker");
+        var marketplace = await CompatCalls.GetAsync(coAdmin, "/api/v2/plugins/marketplace");
+        var form = await CompatCalls.GetAsync(coAdmin, "/api/v2/settings/main");
+        var wizard = await CompatCalls.PostAsync(guest, "/api/v2/wizard", new { });
+        var sponsors = await CompatCalls.GetAsync(guest, "/api/v2/sponsors/all");
+        var page = await CompatCalls.GetAsync(guest, "/api/v2/organizr/settings/a/b");
+
+        update.AssertError(HttpStatusCode.NotImplemented, "Self-update is not supported in HomePort: update the container image instead");
+        Assert.Equal(HttpStatusCode.NotImplemented, marketplace.Status);
+        Assert.Equal(HttpStatusCode.NotImplemented, form.Status);
+        Assert.Equal(HttpStatusCode.NotImplemented, wizard.Status);
+        Assert.Equal(HttpStatusCode.NotImplemented, sponsors.Status);
+        Assert.Equal(HttpStatusCode.NotImplemented, page.Status);
+        (await CompatCalls.GetAsync(guest, "/api/v2/update")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        (await CompatCalls.GetAsync(guest, "/api/v2/themes/marketplace")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+
+        var news = await CompatCalls.GetAsync(coAdmin, "/api/v2/news");
+        var themes = await CompatCalls.GetAsync(coAdmin, "/api/v2/themes");
+        Assert.Equal(0, news.Data.GetArrayLength());
+        Assert.Equal(0, themes.Data.GetArrayLength());
+        (await CompatCalls.GetAsync(guest, "/api/v2/news")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+    }
+
+    [Fact]
+    public async Task Homepage_item_debug_shows_that_items_config_keys_with_secrets_masked()
+    {
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+        using var user = await ClientAsync(GroupLevels.User);
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync("homepage.plex.token", "synthetic-plex-token-123", Cancel);
+        }
+
+        var debug = await CompatCalls.GetAsync(coAdmin, "/api/v2/settings/homepage/plex/debug");
+
+        debug.AssertSuccess("Settings of plex");
+        var keys = debug.Data.EnumerateObject().Select(p => p.Name).ToList();
+        Assert.NotEmpty(keys);
+        Assert.All(keys, key => Assert.True(
+            key.StartsWith("plex", StringComparison.OrdinalIgnoreCase) || key.StartsWith("homepageplex", StringComparison.OrdinalIgnoreCase) ||
+            key.StartsWith("homepageOrderplex", StringComparison.OrdinalIgnoreCase), key));
+        Assert.DoesNotContain("synthetic-plex-token-123", debug.Data.GetRawText(), StringComparison.Ordinal);
+        (await CompatCalls.GetAsync(coAdmin, "/api/v2/settings/homepage/nosuchitem/debug")).AssertError(HttpStatusCode.NotFound, "Homepage item not found");
+        (await CompatCalls.GetAsync(user, "/api/v2/settings/homepage/plex/debug")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+    }
+
+    [Fact]
+    public async Task Php_mailer_routes_use_the_email_settings_for_admins_only()
+    {
+        using var admin = await ClientAsync(GroupLevels.Admin);
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+        await Factory.UpdateAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(MailSettings.Section,
+                new MailSettings { Host = "smtp.example.test", Port = 465, Security = MailSettings.SecurityTls, Username = "mailer", FromAddress = "homeport@example.test" }, Cancel);
+            db.Users.Add(new User { Username = CompatCalls.Unique("mailed"), Email = "mailed@example.test", GroupId = GroupLevels.User, Created = DateTime.UtcNow });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(MailSettings.PasswordSecret, "synthetic-mail-password", Cancel);
+        }
+
+        var settings = await CompatCalls.GetAsync(admin, "/api/v2/plugins/php-mailer/settings");
+        var list = await CompatCalls.GetAsync(admin, "/api/v2/plugins/php-mailer/email/list");
+        var test = await CompatCalls.GetAsync(admin, "/api/v2/plugins/php-mailer/email/test");
+        var send = await CompatCalls.PostAsync(admin, "/api/v2/plugins/php-mailer/email/send", new { subject = "x", body = "y" });
+
+        settings.AssertSuccess(null);
+        var options = settings.Data.GetProperty("Options").EnumerateArray().ToDictionary(o => o.GetProperty("name").GetString()!, o => o.GetProperty("value"));
+        Assert.Equal("smtp.example.test", options["PHPMAILER-smtpHost"].GetString());
+        Assert.Equal("ssl", options["PHPMAILER-smtpHostType"].GetString());
+        Assert.Equal("***Secure***", options["PHPMAILER-smtpHostPassword"].GetString());
+        Assert.DoesNotContain("synthetic-mail-password", settings.Data.GetRawText(), StringComparison.Ordinal);
+        Assert.Contains(list.Data.EnumerateArray(), row => row.GetProperty("email").GetString() == "mailed@example.test");
+        // The test email goes to the caller's own address, and this admin has none.
+        test.AssertError(HttpStatusCode.UnprocessableEntity, "email was not supplied");
+        Assert.Equal(HttpStatusCode.NotImplemented, send.Status);
+        (await CompatCalls.GetAsync(coAdmin, "/api/v2/plugins/php-mailer/settings")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        (await CompatCalls.GetAsync(coAdmin, "/api/v2/plugins/php-mailer/email/list")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+    }
+}

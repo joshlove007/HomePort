@@ -806,6 +806,14 @@ publish):
 - Answer through `OrganizrResponse` (the envelope from docs/spec/api/index.md) and guard with
   `.RequireCompatGroup(level)`, which answers Organizr's 401 "Not Authorized" envelope.
 - Implement only from `docs/spec/`. If the spec doesn't say, ask for it to be extended; don't go looking.
+- Housekeeping routes are mapped from `OpsCompatEndpoints.MapOpsCompat`: tab images and the icon catalogue
+  (`ImagesCompatEndpoints`), backups, the journal mode and logs (`MaintenanceCompatEndpoints`, Admin only except the
+  log routes; HomePort keeps no log files, so those answer an empty list), host ping (`PingCompatEndpoints`, Admin
+  only, at most 10 hosts, through `HostPing`, which never dials loopback, link-local, multicast or metadata
+  addresses), the custom CA upload, PHP Mailer (`Mail/MailCompatEndpoints`, Admin only) and the homepage item debug
+  dump. Routes for things HomePort deliberately doesn't do (self-update, the setup wizard, marketplaces, sponsors,
+  upstream help content, Organizr's own pages and settings forms, mailing users) answer **501** with a "not supported
+  in HomePort" message after the spec's level check, and never fetch or run anything.
 
 ### Settings
 

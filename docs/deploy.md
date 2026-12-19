@@ -399,7 +399,7 @@ Everything is in `/volume1/docker/homeport/config`:
 | --- | --- | --- |
 | `homeport.db` (and `homeport.db-wal`, `homeport.db-shm` when present) | The database: users, tabs, settings, encrypted secrets. | Yes |
 | `keys/` | Data Protection keys (and the Entra certificate). **Without them every stored secret is unreadable** and sign-in cookies stop working; secrets then have to be entered again. | Yes, always together with the database |
-| `backups/` | Automatic database copies made before each upgrade's migrations. | Yes |
+| `backups/` | Automatic database copies made before each upgrade's migrations, and the ones Admins make with `POST /api/v2/backup`. | Yes |
 | `images/` | Uploaded and imported tab images and avatars. | Yes |
 | `certs/` | The custom CA uploaded on the Homepage admin page. | Yes |
 | `cache/` | Homepage artwork cache. Rebuilt on demand. | No |
@@ -430,6 +430,14 @@ sudo sh -c 'umask 077; tar -C /volume1/docker/homeport -czf /path/to/your/backup
 Restore: stop the container, put `config` back and `sudo chown -R 1654:1654 config`. If you use secret files, put
 `secrets` back too, `sudo chown -R 1654:1654 secrets` and `sudo chmod 400` the files in it, **before** starting the
 container (on a new NAS the `secrets:` entries in the compose file fail without them). Then start it.
+
+**Database-only backups over the API.** Admins (or a script with the API key) can make a copy of the live database
+without stopping anything: `POST /api/v2/backup` writes `config/backups/homeport-<yyyyMMddHHmmss>.db` (owner-only),
+`GET /api/v2/backup` lists them, `GET /api/v2/backup/<name>` downloads one and `DELETE /api/v2/backup/<name>`
+removes it; each is in the audit log. Such a copy holds everything the database does: password hashes, user data and
+the stored secrets, which stay encrypted with the keys in `config/keys`. The keys aren't in it, so keep a copy of
+`keys/` with it (and both as safe as the archive above), or the secrets have to be entered again after a restore.
+Restore it like the upgrade backups below.
 
 ## 11. Upgrades
 
