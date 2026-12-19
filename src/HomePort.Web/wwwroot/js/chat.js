@@ -98,15 +98,42 @@
   let reloading = false;
   let pending = [];
 
+  // A message's event can arrive after the delete or clear that removed it (saving and telling aren't one step), so
+  // deletes leave tombstones and a clear leaves the newest id it covered; message events they cover are stale.
+  const deleted = new Set();
+  let clearedUpTo = 0;
+  const isStale = (id) => Number(id) <= clearedUpTo || deleted.has(String(id));
+
+  function bury(id) {
+    deleted.add(String(id));
+    if (deleted.size > 1000) {
+      deleted.delete(deleted.values().next().value);
+    }
+  }
+
   function apply(type, data) {
     if (reloading) {
       pending.push([type, data]);
     } else if (type === 'message') {
-      append(data);
+      if (!isStale(data.id)) {
+        append(data);
+      }
     } else if (type === 'delete') {
+      bury(data.id);
       removeMessage(data.id);
     } else if (type === 'clear') {
-      log.replaceChildren();
+      const upTo = data && Number.isFinite(data.upTo) ? data.upTo : null;
+      if (upTo === null) {
+        log.replaceChildren();
+      } else {
+        clearedUpTo = Math.max(clearedUpTo, upTo);
+        log.querySelectorAll('.hp-chat-message').forEach((item) => {
+          if (Number(item.dataset.id) <= upTo) {
+            item.remove();
+          }
+        });
+      }
+
       updateEmpty();
     }
   }
@@ -219,7 +246,7 @@
   });
   events.addEventListener('message', (event) => apply('message', JSON.parse(event.data)));
   events.addEventListener('delete', (event) => apply('delete', JSON.parse(event.data)));
-  events.addEventListener('clear', () => apply('clear', null));
+  events.addEventListener('clear', (event) => apply('clear', JSON.parse(event.data)));
   events.addEventListener('end', () => {
     events.close();
     setStatus('You\'re no longer signed in to the chat. Reload the page.');

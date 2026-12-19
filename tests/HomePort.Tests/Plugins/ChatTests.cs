@@ -4,6 +4,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Plugins.Chat;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.Plugins;
 
@@ -191,6 +192,31 @@ public sealed class ChatTests : IClassFixture<HomePortFactory>
         {
             ChatEndpoints.RecheckInterval = interval;
         }
+    }
+
+    [Fact]
+    public async Task A_clear_tells_pages_the_newest_message_it_covered()
+    {
+        await UseAsync(new ChatSettings { Enabled = true, GroupId = GroupLevels.User });
+        using var listener = await SignInAsync(GroupLevels.User);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        using var stream = await listener.GetAsync(new Uri($"{ChatEndpoints.BasePath}/stream", UriKind.Relative), HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var reader = new StreamReader(await stream.Content.ReadAsStreamAsync(timeout.Token));
+        await ReadUntilAsync(reader, "event: ready", timeout.Token);
+        using var posted = await SendAsync(listener, HttpMethod.Post, "messages", new { text = "before the clear" });
+        var id = JsonElement.Parse(await posted.Content.ReadAsStringAsync(Cancel)).GetProperty("id").GetInt64();
+
+        await using (var scope = _factory.Services.CreateAsyncScope())
+        {
+            await ChatRules.ClearAsync(scope.ServiceProvider, new HomePort.Web.Auth.CurrentUser(null, "clear-test", GroupLevels.Admin, null), Cancel);
+        }
+
+        await ReadUntilAsync(reader, "event: clear", timeout.Token);
+        var data = await ReadUntilAsync(reader, "data: ", timeout.Token);
+
+        Assert.True(JsonElement.Parse(data["data: ".Length..]).GetProperty("upTo").GetInt64() >= id);
+        Assert.False(await _factory.QueryAsync(db => db.ChatMessages.AnyAsync(m => m.Id <= id, Cancel)));
     }
 
     [Fact]
