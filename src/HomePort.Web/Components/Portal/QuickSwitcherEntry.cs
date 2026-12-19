@@ -6,10 +6,11 @@ namespace HomePort.Web.Components.Portal;
 
 /// <summary>
 /// One row of the quick switcher (Ctrl+K): a tab, or an admin page for Co-Admins and up. Exactly one of
-/// <see cref="Icon"/> (an app logo) and <see cref="Svg"/> (a Material icon's markup, admin pages) is set.
+/// <see cref="Icon"/> (an app logo) and <see cref="Svg"/> (a Material icon's markup, for admin pages without a logo) is set.
 /// </summary>
 /// <param name="TabName">Set for tabs shown inside the portal; portal.js then switches panes instead of loading a page.</param>
-public sealed record QuickSwitcherEntry(string Name, string? Detail, string Href, string? TabName, bool NewWindow, TabIcon? Icon, string? Svg);
+/// <param name="AdminPage">An admin page, which a live admin page opens without loading the whole app again.</param>
+public sealed record QuickSwitcherEntry(string Name, string? Detail, string Href, string? TabName, bool NewWindow, TabIcon? Icon, string? Svg, bool AdminPage = false);
 
 internal static class QuickSwitcherEntries
 {
@@ -24,7 +25,8 @@ internal static class QuickSwitcherEntries
         {
             entries.AddRange(AdminNav.Arrange(AdminNav.Items.Where(item => menu.Caller.Meets(item.MaxLevel)))
                 .SelectMany(group => group.Items)
-                .Select(item => new QuickSwitcherEntry(item.Title, item.Group is null ? "Admin" : $"Admin · {item.Group}", "/" + item.Href.TrimStart('/'), null, false, null, item.Icon ?? MudBlazor.Icons.Material.Filled.Settings)));
+                .Select(item => new QuickSwitcherEntry(item.Title, item.Group is null ? "Admin" : $"Admin · {item.Group}", "/" + item.Href.TrimStart('/'), null, false,
+                    item.LogoIcon, item.LogoIcon is null ? item.Icon ?? MudBlazor.Icons.Material.Filled.Settings : null, AdminPage: true)));
         }
 
         return entries;

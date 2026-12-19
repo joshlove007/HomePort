@@ -2,6 +2,7 @@ using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Components.Admin.Oidc;
+using Microsoft.AspNetCore.Components;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using static HomePort.Tests.CompatCalls;
@@ -12,6 +13,36 @@ namespace HomePort.Tests.Oidc;
 public sealed class GroupMappingEditorTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Adding_editing_and_removing_a_mapping_tells_the_page_so_its_unsaved_changes_bar_shows()
+    {
+        List<GroupMappingRow> rows = [.. GroupMappingRows.From(new Dictionary<string, int> { ["Family"] = GroupLevels.User })];
+        // What the single sign-on pages compare: the mapping rows are part of the form.
+        object Form() => new { _mappingRows = rows };
+        var saved = new HomePort.Web.Components.Admin.FormSnapshot();
+        saved.Take(Form());
+        var changes = 0;
+#pragma warning disable BL0005 // Set directly: the test calls the editor's handlers without rendering it.
+        var editor = new GroupMappingEditor { Rows = rows, RowsChanged = EventCallback.Factory.Create(this, () => changes++) };
+#pragma warning restore BL0005
+
+        await editor.SetSourceAsync(rows[0], "Friends");
+        Assert.Equal(1, changes);
+        Assert.True(saved.IsDirty(Form()));
+
+        await editor.SetSourceAsync(rows[0], "Family");
+        Assert.False(saved.IsDirty(Form()));
+        await editor.SetGroupAsync(rows[0], GroupLevels.PowerUser);
+        Assert.True(saved.IsDirty(Form()));
+        await editor.SetGroupAsync(rows[0], GroupLevels.User);
+
+        await editor.AddAsync();
+        Assert.True(saved.IsDirty(Form()));
+        await editor.RemoveAsync(rows[^1]);
+        Assert.False(saved.IsDirty(Form()));
+        Assert.Equal(6, changes);
+    }
 
     [Fact]
     public void Rows_and_stored_mappings_turn_into_each_other_in_order()

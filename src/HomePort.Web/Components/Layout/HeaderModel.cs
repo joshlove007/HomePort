@@ -21,6 +21,9 @@ public sealed record HeaderModel
     /// <summary>Co-Admin and Admin: the gear button and the menu's Admin link.</summary>
     public bool ShowAdmin { get; init; }
 
+    /// <summary>The gear button itself; the admin pages leave it out, since their menu already leads to the Overview.</summary>
+    public bool ShowAdminButton { get; init; } = true;
+
     public bool ShowSpeedtest { get; init; }
 
     /// <summary>The 9-dot button and its tiles; no button when empty.</summary>
