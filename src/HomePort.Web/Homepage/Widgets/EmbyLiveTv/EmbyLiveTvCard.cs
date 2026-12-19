@@ -22,7 +22,7 @@ internal static class EmbyLiveTvCard
     {
         var until = now.AddDays(Math.Clamp(settings.DaysShown, 1, 365));
         var recording = reading.Recordings.Where(r => IsInProgress(r, now))
-            .Concat(reading.Timers.Where(t => t.Status == "InProgress" || (t.Status is null && IsInProgress(t, now))))
+            .Concat(reading.Timers.Where(t => IsInProgress(t, now)))
             .DistinctBy(e => (e.Name, e.Channel, e.Start))
             .OrderBy(e => e.End ?? DateTimeOffset.MaxValue)
             .ToList();

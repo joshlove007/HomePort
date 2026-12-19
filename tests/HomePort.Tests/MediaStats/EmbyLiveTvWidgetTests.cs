@@ -186,15 +186,16 @@ public sealed class EmbyLiveTvWidgetTests : IDisposable
         LiveTvEntry Ended(string name, string? status) => new(name, null, "Channel 1", _now.AddHours(-3), _now.AddHours(-2), status, false);
         var reading = new LiveTvReading(HomePort.Web.Homepage.UpstreamOutcome.Ok, true,
             [Ended("Done", "Completed"), Ended("Broke", "Error"), Ended("Stopped", "Aborted"), Ended("Dropped", "Cancelled"),
-             Ended("No status", null), Ended("Stale", "InProgress"), new("Live", null, "Channel 2", _now.AddHours(-1), _now.AddHours(1), "InProgress", false)],
-            [], 0);
+             Ended("No status", null), Ended("Stale", "InProgress")],
+            // A timer Emby still calls in progress after its end isn't recording now either.
+            [Ended("Stale timer", "InProgress")], 0);
 
         var activity = EmbyLiveTvCard.Sort(reading, new EmbyLiveTvSettings(), _now);
         var stats = JsonSerializer.SerializeToElement(EmbyLiveTvCard.Stats(reading, new EmbyLiveTvSettings(), _now));
 
         Assert.Equal(["Done", "No status", "Stale"], activity.Completed.Select(e => e.Name).Order());
-        Assert.Equal(["Live"], activity.Recording.Select(e => e.Name));
-        Assert.Equal(3, stats.GetProperty("completed").GetInt32());
+        Assert.Empty(activity.Recording);
+        Assert.Equal((3, 0), (stats.GetProperty("completed").GetInt32(), stats.GetProperty("recording").GetInt32()));
     }
 
     [Fact]
