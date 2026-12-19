@@ -379,8 +379,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   (progress indicators keep moving).
 - **Installable**: `wwwroot/manifest.webmanifest` (linked from `App.razor`, `display: standalone`, `start_url` `/`)
   with icons in `wwwroot/pwa/` made from `homeport-logo.svg` (192 and 512, a 512 maskable one with the logo inside
-  the safe zone, and a 180px `apple-touch-icon`). There is deliberately no service worker: Chromium no longer needs
-  one to install, and HomePort's pages and sessions must never be cached for offline use.
+  the safe zone, and a 180px `apple-touch-icon`), and a service worker that only keeps versioned static files; see
+  [Installable app](#installable-app).
 - The sign-in pages (`/signin` with its two-factor step, `/signin/continue`, `/sso/plex/continue`) use
   `Components/Layout/SignInLayout.razor`: no header or menu, the brand above one card and a small "Light · Dark · Auto"
   row of text buttons under it (the same `homeport_theme` cookie; Auto deletes it), styles in `wwwroot/signin.css` and behavior in `wwwroot/signin.js`. The single sign-on
@@ -973,6 +973,49 @@ trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
   never the payload. "Send test" sends one right away with the saved settings (10 per admin per 10 minutes).
 - Alert text is built from account names (through `AuditRedaction`), addresses, counts and HomePort's own words; never
   an audit detail, password, token or key.
+
+### Announcements
+
+`Announcements/` puts banners at the top of the portal (*Admin > Portal > Announcements*, `/admin/announcements`,
+**Admins only**: an announcement speaks to everyone, the sign-in page included, so Co-Admins can't manage them).
+Tables `Announcements` and `AnnouncementDismissals`.
+
+- An announcement has a title, short text, a severity (`Info`, `Warning`, `Critical`: the `--hp-info`, `--hp-warn` and
+  `--hp-error` status colours), optional start and end (UTC; empty means at once and until deleted), its audience
+  (`GroupIds`, empty for everyone signed in, else the exact groups whose members see it), `Public` and `Dismissible`.
+  `AnnouncementRules` decides who sees what (`ForCallerAsync`, most severe first) and refuses a public announcement
+  that isn't for everyone.
+- `Components/Layout/AnnouncementBanner.razor` draws them (plain HTML, `css/announcements.css`): under the header in
+  `PortalLayout` for the caller (guests get the public ones), above the sign-in card on `/signin` (public only, never
+  closable) and as the admin editor's live preview. The text is markdown-lite (`AnnouncementText`: `**bold**`,
+  `*italic*`, `` `code` ``, `[label](https://…)` or `/path` links, `- ` lists, blank-line paragraphs); everything
+  typed is HTML-encoded, only those tags are ever written, and links are http(s), mailto or a local path.
+- Closing one is a form post to `/announcements/{id}/dismiss` (antiforgery token, signed in) stored per user, so it
+  stays closed on every device. `js/announcements.js` sends it in the background (`X-HomePort-Fetch: 1`, 204) and moves
+  focus to the next banner's close button or the content; without script the post redirects back to the local page it
+  came from. An admin can show an edited announcement again to the people who closed it.
+- Changes are audited as `announcement.create`, `announcement.update` (with the fields that changed) and
+  `announcement.delete`; closing one isn't audited.
+
+### Installable app
+
+HomePort is a small progressive web app, on by default; *Admin > Portal > Installable app* (`/admin/app`, Admins only,
+settings section `pwa`, `enabled`) turns it off.
+
+- **On:** `App.razor` links the manifest and loads `js/pwa.js`, which registers `/sw.js` (scope `/`,
+  `updateViaCache: 'none'`) from the top window only, and only on the origin of `HomePort__PublicUrl` when that is set.
+  **Off:** no manifest link, `js/pwa.js` unregisters the worker and deletes its caches, and `/sw.js` serves
+  `Pwa/service-worker-off.js`, which does the same for a browser that only checks for an update.
+- **The worker** (`Pwa/service-worker.js`, embedded and served by `Pwa/PwaEndpoints.cs` with `Cache-Control: no-cache,
+  no-store`) keeps one cache, `homeport-static-<version>` (a hash of the build and the worker), and drops older ones
+  when it activates. It stores only same-origin `GET`s without a query or `Authorization` header for files whose name
+  carries `MapStaticAssets`' fingerprint (`app.<10 letters and digits>.css`) and whose answer is a 200 marked
+  `immutable` and not `private`, `no-store`, varying by cookie or setting one; plus the offline page
+  (`wwwroot/pwa/offline.html`, self-contained) at install. It never answers `/api/`, `/auth/`, `/.homeport/`,
+  `/_blazor`, `/_framework/`, `/signin`, `/signout` or `/sso/`, never stores a page, and only steps into top-level page
+  loads (never a tab's iframe) to show the offline page when the network fails. Because it only ever serves files that
+  can't change, it takes over at once (`skipWaiting`, `clients.claim`) without mixing versions.
+- `PwaTests` checks these rules in the served worker; change them together.
 
 ### Integrations
 
