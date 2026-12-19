@@ -37,9 +37,22 @@ internal sealed class DatabaseVersion : IDisposable
                 opened = true;
             }
 
-            using var command = _connection.CreateCommand();
-            command.CommandText = "PRAGMA data_version";
-            var raw = (long)command.ExecuteScalar()!;
+            long raw;
+            try
+            {
+                using var command = _connection.CreateCommand();
+                command.CommandText = "PRAGMA data_version";
+                raw = (long)command.ExecuteScalar()!;
+            }
+            catch
+            {
+                // A failed read leaves no trustworthy baseline: drop the connection so the next read reopens it and
+                // rebases, instead of reusing the old offset and possibly repeating a version already handed out.
+                _connection.Dispose();
+                _connection = null;
+                throw;
+            }
+
             if (opened)
             {
                 _offset = _last + 1 - raw;
