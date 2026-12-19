@@ -58,7 +58,8 @@ internal static partial class GateMiddleware
             SetRoute(context, route);
 
             // A LAN-only app or path has nothing for anyone else, the gate's own paths (handshake, button script) included.
-            if (GatePathRules.Access(route, context.Request.Path).LanOnly && !GateRules.IsLan(route, context, options.GetTrustedProxyNetworks()))
+            var lanOnly = GatePathRules.Access(route, context.Request.Path).LanOnly;
+            if (lanOnly && !GateRules.IsLan(route, context, options.GetTrustedProxyNetworks()))
             {
                 await RefuseOffLanAsync(context, route);
                 return;
@@ -72,7 +73,7 @@ internal static partial class GateMiddleware
 
             if (BarScript.IsRequest(context.Request))
             {
-                await BarScript.ServeAsync(context, route);
+                await BarScript.ServeAsync(context, route, lanOnly);
                 return;
             }
 

@@ -121,6 +121,10 @@ public sealed class GateAccessTests(GateAccessFixture fixture) : IClassFixture<G
         Assert.Contains("Only on the local network", await ruleHandshake.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.OK, lanScript.StatusCode);
         Assert.Equal(HttpStatusCode.OK, lanAppScript.StatusCode);
+        // A shared cache must not hand a LAN-only script to anyone else.
+        Assert.True(lanScript.Headers.CacheControl?.Private);
+        Assert.False(lanScript.Headers.CacheControl?.Public);
+        Assert.True(lanAppScript.Headers.CacheControl?.Private);
         // On the LAN the handshake runs as usual (here: a made-up code, so the expired-link page).
         Assert.Equal(HttpStatusCode.BadRequest, lanHandshake.StatusCode);
     }

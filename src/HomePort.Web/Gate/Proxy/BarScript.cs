@@ -26,7 +26,8 @@ internal static class BarScript
 
     public static bool IsRequest(HttpRequest request) => request.Path.Equals(Path, StringComparison.OrdinalIgnoreCase);
 
-    public static async Task ServeAsync(HttpContext http, GateRoute route)
+    // lanOnly: the script sits behind a LAN-only app or rule, so a shared cache must not replay it to anyone else.
+    public static async Task ServeAsync(HttpContext http, GateRoute route, bool lanOnly)
     {
         if (!route.InjectBar)
         {
@@ -47,7 +48,7 @@ internal static class BarScript
         var headers = response.Headers;
         headers.ContentType = "text/javascript; charset=utf-8";
         headers.XContentTypeOptions = "nosniff";
-        headers.CacheControl = "public, max-age=3600";
+        headers.CacheControl = lanOnly ? "private, max-age=3600" : "public, max-age=3600";
         headers.ETag = etag;
         headers["Cross-Origin-Resource-Policy"] = "same-origin";
         if (http.Request.Headers.IfNoneMatch.ToString().Split(',', StringSplitOptions.TrimEntries).Contains(etag, StringComparer.Ordinal))
