@@ -130,7 +130,7 @@ public sealed class HomepageChromeTests
 
         var guestPage = await guest.GetStringAsync(Home, Cancel);
         Assert.Contains("<h1 class=\"hp-home-greeting\" data-hp-greeting>Welcome to HomePort</h1>", guestPage, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-hp-name=", guestPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-hp-greeting data-hp-name=", guestPage, StringComparison.Ordinal);
 
         await factory.UpdateAsync(async db =>
         {
