@@ -113,6 +113,23 @@ public sealed class FramePolicyTests
         Assert.Contains("frame-src 'self' http: https:; ", SecurityHeaders.BuildContentSecurityPolicy([]), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("https://user:pass@App.example.test/x", "https://app.example.test")]
+    [InlineData("http://app.example.test:80/", "http://app.example.test")]
+    [InlineData("https://app.example.test:8443/", "https://app.example.test:8443")]
+    [InlineData("https://bücher.example.test/", "https://xn--bcher-kva.example.test")]
+    [InlineData("http://[::1]:8080/", "http://[::1]:8080")]
+    public void Origins_are_ascii_without_credentials(string url, string origin) =>
+        Assert.Equal(origin, SecurityHeaders.Origin(new Uri(url)));
+
+    [Fact]
+    public void Frame_sources_that_are_not_origins_are_left_out()
+    {
+        var csp = SecurityHeaders.BuildContentSecurityPolicy([], ["https://u:p@app.example.test", "https://ok.example.test", "not an origin"]);
+
+        Assert.Contains("frame-src 'self' https://ok.example.test; ", csp, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Extra_frame_sources_must_be_bare_origins()
     {
@@ -255,6 +272,36 @@ public sealed class FramePolicyShellTests : IClassFixture<HomePortFactory>
         Assert.Contains("frame-src 'self' https://sources-app.example.test https://login.example.test; ",
             shell.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
         Assert.Contains("frame-src 'self' http: https:; ", other.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Tab_origins_in_headers_are_ascii_and_never_carry_credentials()
+    {
+        var credentials = Iframe("Origin Creds", GroupLevels.CoAdmin, 1, IframeSecurity.Custom);
+        credentials.Url = "https://user:secret@creds.example.test:8443/app";
+        credentials.IframeAllow = "camera";
+        var idn = Iframe("Origin Idn", GroupLevels.CoAdmin, 2, IframeSecurity.Custom);
+        idn.Url = "https://bücher.example.test/";
+        idn.IframeAllow = "camera";
+        await SeedAsync(credentials, idn);
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(PortalSettings.Section,
+            new PortalSettings { FrameSources = PortalSettings.TabFrameSources }, Ct));
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("origin-coadmin", GroupLevels.CoAdmin));
+
+        using var shell = await client.GetAsync(new Uri("/tab/Origin%20Creds", UriKind.Relative), Ct);
+        await _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(PortalSettings.Section, new PortalSettings(), Ct));
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, shell.StatusCode);
+        var csp = shell.Headers.GetValues("Content-Security-Policy").Single();
+        var policy = shell.Headers.GetValues("Permissions-Policy").Single();
+        Assert.Contains("frame-src 'self' https://creds.example.test:8443 https://xn--bcher-kva.example.test; ", csp, StringComparison.Ordinal);
+        Assert.Contains("camera=(self \"https://creds.example.test:8443\" \"https://xn--bcher-kva.example.test\")", policy, StringComparison.Ordinal);
+        Assert.All([csp, policy], header =>
+        {
+            Assert.DoesNotContain("secret", header, StringComparison.Ordinal);
+            Assert.DoesNotContain("@", header, StringComparison.Ordinal);
+            Assert.True(header.All(char.IsAscii));
+        });
     }
 
     [Fact]

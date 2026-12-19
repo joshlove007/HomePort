@@ -101,7 +101,7 @@ internal sealed class PortalMenu
                 : null;
             if (resolved is not null && (resolved.Scheme == Uri.UriSchemeHttp || resolved.Scheme == Uri.UriSchemeHttps))
             {
-                yield return (tab, resolved.GetLeftPart(UriPartial.Authority));
+                yield return (tab, Hosting.SecurityHeaders.Origin(resolved));
             }
         }
     }

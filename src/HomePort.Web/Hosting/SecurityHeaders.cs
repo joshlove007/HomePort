@@ -21,7 +21,8 @@ internal static class SecurityHeaders
         return string.Join(", ", RestrictedFeatures.Select(feature =>
         {
             var origins = list.Where(frame => frame.Features.Contains(feature, StringComparer.OrdinalIgnoreCase))
-                .Select(frame => frame.Origin)
+                .Select(frame => TryNormalizeOrigin(frame.Origin, out var origin) ? origin : null)
+                .OfType<string>()
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
             return origins.Count == 0
@@ -40,7 +41,7 @@ internal static class SecurityHeaders
         var ancestors = string.Join(' ', ["'self'", .. frameAncestors.Select(NormalizeOrigin)]);
         var frames = frameSources is null
             ? "'self' http: https:"
-            : string.Join(' ', ["'self'", .. frameSources.Select(NormalizeOrigin).Distinct(StringComparer.OrdinalIgnoreCase)]);
+            : string.Join(' ', ["'self'", .. ValidOrigins(frameSources)]);
         return "default-src 'self'; " +
                "script-src 'self'; " +
                "style-src 'self' 'unsafe-inline'; " +
@@ -74,9 +75,25 @@ internal static class SecurityHeaders
             return false;
         }
 
-        origin = uri.GetLeftPart(UriPartial.Authority);
-        return true;
+        origin = Origin(uri);
+        return origin.All(char.IsAscii);
     }
+
+    /// <summary>
+    /// <c>scheme://host[:port]</c> of <paramref name="uri"/> as it may appear in a header: the host in ASCII (punycode),
+    /// never a user name or password, the port only when it isn't the scheme's default.
+    /// </summary>
+    internal static string Origin(Uri uri)
+    {
+        var host = uri.HostNameType == UriHostNameType.IPv6 ? uri.Host : uri.IdnHost;
+        return uri.IsDefaultPort
+            ? $"{uri.Scheme}://{host}".ToLowerInvariant()
+            : $"{uri.Scheme}://{host}:{uri.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}".ToLowerInvariant();
+    }
+
+    /// <summary>The entries that are origins, normalized; anything else (a tab address that can't be one) is left out.</summary>
+    private static IEnumerable<string> ValidOrigins(IEnumerable<string> values) =>
+        values.Select(value => TryNormalizeOrigin(value, out var origin) ? origin : null).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase);
 
     internal static IApplicationBuilder UseHomePortSecurityHeaders(this IApplicationBuilder app, HomePortOptions options)
     {
