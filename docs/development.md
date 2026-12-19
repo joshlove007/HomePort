@@ -940,9 +940,11 @@ topic or token only stays with the ntfy server it was saved for.
   import (`import.organizr`). A feature whose change should alert writes an audit entry with one of these keys.
 - **Throttle**: one alert per event and account (or address, IPv6 by /64) per 10 minutes; what's held back follows as
   one summary with a count. Failed sign-ins and lockouts are capped across keys too: a look with 4 or more failing
-  accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window. In
-  memory.
-- **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only new-admin and protection-off alerts
+  accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window; the
+  first one over that goes out at once as a note naming it, and the window's summary names the rest. Those about an
+  Admin or Co-Admin are never capped or merged (always their own alert, queued as urgent), and merged alerts list them
+  first, so decoys can't hide an attack on an admin. In memory.
+- **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin, protection off, an admin's failed sign-ins or lockout)
   may take (the watcher queues those first); what doesn't fit is counted into one "held back" summary sent once
   there's room, never silently dropped. A few at a time, two retries with
   backoff, through email (`Mailer`, to the chosen accounts still in the Admin group), a webhook (JSON `POST`, header

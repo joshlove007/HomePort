@@ -95,11 +95,8 @@ internal sealed partial class SecurityAlertWatcher(
                     return;
                 }
 
-                var passed = throttle.TryPass(alert, out var summary);
-                if (summary is not null)
-                {
-                    raised.Add(summary);
-                }
+                var passed = throttle.TryPass(alert, out var extra);
+                raised.AddRange(extra);
 
                 if (passed)
                 {

@@ -35,8 +35,11 @@ internal sealed partial class SecurityAlertSender(
     private readonly Dictionary<SecurityEvent, int> _heldBack = [];
     private readonly Lock _lock = new();
 
-    /// <summary>Alerts that must never wait behind a flood: a new admin and protection being turned off.</summary>
-    public static bool IsUrgent(SecurityAlert alert) => alert.Event is SecurityEvent.NewAdmin or SecurityEvent.ProtectionOff;
+    /// <summary>
+    /// Alerts that must never wait behind a flood: a new admin, protection being turned off, and failed sign-ins or a
+    /// lockout of an Admin or Co-Admin.
+    /// </summary>
+    public static bool IsUrgent(SecurityAlert alert) => alert.Event is SecurityEvent.NewAdmin or SecurityEvent.ProtectionOff || alert.Privileged;
 
     /// <summary>
     /// Queues <paramref name="alert"/>. False when there's no place for it: it's then counted for the held-back summary

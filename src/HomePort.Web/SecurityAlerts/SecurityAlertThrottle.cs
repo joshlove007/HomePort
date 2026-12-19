@@ -14,8 +14,14 @@ internal sealed class SecurityAlertThrottle
     /// <summary>Where failed sign-in alerts over <see cref="FailureCap"/> (and the aggregated ones) are counted.</summary>
     public const string ManyFailuresKey = "failed-signins:many";
 
-    /// <summary>At most this many failed sign-in and lockout alerts go out per window, whatever their accounts or addresses.</summary>
+    /// <summary>
+    /// At most this many failed sign-in and lockout alerts go out per window, whatever their accounts or addresses;
+    /// those about Admins and Co-Admins (<see cref="SecurityAlert.Privileged"/>) don't count and are never held for it.
+    /// </summary>
     public const int FailureCap = 5;
+
+    // How many held-back accounts or addresses a summary names.
+    private const int NamesKept = 20;
 
     private const int MaxKeys = 10_000;
 
@@ -25,16 +31,17 @@ internal sealed class SecurityAlertThrottle
     private int _failuresPassed;
 
     /// <summary>
-    /// Whether <paramref name="alert"/> goes out now. When it doesn't, it's counted for its key's summary. A summary due
-    /// from an earlier window of the same key comes back in <paramref name="summary"/>, to send first.
+    /// Whether <paramref name="alert"/> goes out now. When it doesn't, it's counted (and its accounts or addresses
+    /// named) for its key's summary. Alerts to send first come back in <paramref name="extra"/>: a summary due from an
+    /// earlier window of the same key, or the prompt note that failed sign-ins went over <see cref="FailureCap"/>.
     /// </summary>
-    public bool TryPass(SecurityAlert alert, out SecurityAlert? summary)
+    public bool TryPass(SecurityAlert alert, out IReadOnlyList<SecurityAlert> extra)
     {
-        summary = null;
+        extra = [];
         lock (_lock)
         {
             var open = _slots.TryGetValue(alert.ThrottleKey, out var slot) && alert.Time - slot.Start < Window;
-            if (!open && alert.Event == SecurityEvent.FailedSignIns && alert.ThrottleKey != ManyFailuresKey)
+            if (!open && alert.Event == SecurityEvent.FailedSignIns && alert.ThrottleKey != ManyFailuresKey && !alert.Privileged)
             {
                 if (alert.Time - _failuresStart >= Window)
                 {
@@ -44,7 +51,7 @@ internal sealed class SecurityAlertThrottle
 
                 if (_failuresPassed >= FailureCap)
                 {
-                    summary = HoldAsMany(alert);
+                    extra = HoldAsMany(alert);
                     return false;
                 }
 
@@ -53,13 +60,13 @@ internal sealed class SecurityAlertThrottle
 
             if (open)
             {
-                slot!.HeldBack++;
+                slot!.Hold(alert);
                 return false;
             }
 
-            if (slot is not null)
+            if (slot is not null && Summary(slot, alert.Time) is { } ended)
             {
-                summary = Summary(slot, alert.Time);
+                extra = [ended];
             }
             else if (_slots.Count >= MaxKeys)
             {
@@ -71,21 +78,31 @@ internal sealed class SecurityAlertThrottle
         }
     }
 
-    // Counted under one key, so the window's summary says how many more accounts or addresses were failing. Returns the
-    // summary of that key's previous window when it ended without one going out yet.
-    private SecurityAlert? HoldAsMany(SecurityAlert alert)
+    // Over the cap: the first one in a window goes out at once as a note naming it (it opens the "many" key), later
+    // ones are counted and named under that key for its summary. Returns what to send now, the previous window's
+    // summary of the key first when it ended without one going out yet.
+    private List<SecurityAlert> HoldAsMany(SecurityAlert alert)
     {
-        SecurityAlert? ended = null;
-        if (!_slots.TryGetValue(ManyFailuresKey, out var many) || alert.Time - many.Start >= Window)
+        if (_slots.TryGetValue(ManyFailuresKey, out var many) && alert.Time - many.Start < Window)
         {
-            ended = many is null ? null : Summary(many, alert.Time);
-            many = new Slot(new SecurityAlert(SecurityEvent.FailedSignIns, "Failed sign-ins for more accounts or addresses",
-                "More accounts or addresses went over the failed sign-in limit.", alert.Time, ManyFailuresKey));
-            _slots[ManyFailuresKey] = many;
+            many.Hold(alert);
+            return [];
         }
 
-        many.HeldBack++;
-        return ended;
+        var send = new List<SecurityAlert>();
+        if (many is not null && Summary(many, alert.Time) is { } ended)
+        {
+            send.Add(ended);
+        }
+
+        var who = alert.Subjects.Count > 0 ? string.Join(", ", alert.Subjects) : "another account or address";
+        var note = new SecurityAlert(SecurityEvent.FailedSignIns, "Failed sign-ins for more accounts or addresses",
+            $"Failed sign-ins went over the limit for more accounts or addresses than HomePort alerts on one by one, starting with {who}. " +
+            $"Any more in the next {((int)Window.TotalMinutes).ToString(CultureInfo.InvariantCulture)} minutes follow in one summary that names them.",
+            alert.Time, ManyFailuresKey, alert.Account, alert.Address) { Subjects = alert.Subjects };
+        _slots[ManyFailuresKey] = new Slot(note);
+        send.Add(note);
+        return send;
     }
 
     /// <summary>Ends the windows that are over by <paramref name="now"/> and returns a summary for each that held alerts back.</summary>
@@ -117,13 +134,16 @@ internal sealed class SecurityAlertThrottle
         var first = slot.First;
         var count = slot.HeldBack.ToString(CultureInfo.InvariantCulture);
         var minutes = ((int)Window.TotalMinutes).ToString(CultureInfo.InvariantCulture);
+        var named = slot.Names.Count == 0 ? string.Empty
+            : $" They were about {string.Join(", ", slot.Names)}{(slot.OtherNames > 0 ? $" and {slot.OtherNames.ToString(CultureInfo.InvariantCulture)} more" : string.Empty)}.";
         return first with
         {
             Id = Guid.NewGuid(),
             Title = $"{count} more: {first.Title}",
-            Text = $"{count} more alert(s) like \"{first.Title}\" were held back in the {minutes} minutes after it. The audit log has each one.",
+            Text = $"{count} more alert(s) like \"{first.Title}\" were held back in the {minutes} minutes after it.{named} The audit log has each one.",
             Time = now,
             Count = slot.HeldBack,
+            Subjects = slot.Names,
         };
     }
 
@@ -133,6 +153,27 @@ internal sealed class SecurityAlertThrottle
 
         public DateTime Start { get; } = first.Time;
 
-        public int HeldBack { get; set; }
+        public int HeldBack { get; private set; }
+
+        /// <summary>The accounts or addresses held back, at most <see cref="NamesKept"/> of them; <see cref="OtherNames"/> counts the rest.</summary>
+        public List<string> Names { get; } = [];
+
+        public int OtherNames { get; private set; }
+
+        public void Hold(SecurityAlert alert)
+        {
+            HeldBack++;
+            foreach (var name in alert.Subjects.Where(name => !Names.Contains(name, StringComparer.Ordinal) && !First.Subjects.Contains(name, StringComparer.Ordinal)))
+            {
+                if (Names.Count < NamesKept)
+                {
+                    Names.Add(name);
+                }
+                else
+                {
+                    OtherNames++;
+                }
+            }
+        }
     }
 }

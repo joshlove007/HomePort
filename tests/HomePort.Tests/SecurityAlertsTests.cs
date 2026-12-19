@@ -543,6 +543,60 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.DoesNotContain(await ScanAsync(), a => a.Account == admin.Username);
     }
 
+    [Fact]
+    public async Task Decoys_that_use_up_the_failure_cap_cannot_hide_an_admin_lockout()
+    {
+        await UseWebhookAsync(s => s.FailedSignInCount = 2);
+        var decoys = new List<User>();
+        for (var i = 0; i < 10; i++)
+        {
+            decoys.Add(await Factory.AddUserAsync($"alerts-decoy-{i}", GroupLevels.User));
+        }
+
+        var admin = await Factory.AddUserAsync("alerts-decoy-admin", GroupLevels.Admin);
+        // A window of its own, so earlier tests' failures don't count towards the cap.
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        await ScanAsync();
+
+        async Task FailAsync(User user, int ip)
+        {
+            await AuditAsync("signin.failed", $"ip=192.0.2.{ip}", user);
+            await AuditAsync("signin.failed", $"ip=192.0.2.{ip}", user);
+        }
+
+        // One decoy per look: the first five go out on their own and use up the cap; the sixth is a prompt note naming it.
+        var raised = new List<SecurityAlert>();
+        for (var i = 0; i < SecurityAlertThrottle.FailureCap + 1; i++)
+        {
+            await FailAsync(decoys[i], i + 1);
+            raised.AddRange(await ScanAsync());
+        }
+
+        Assert.Equal(SecurityAlertThrottle.FailureCap, raised.Count(a => a.Title.StartsWith("2 failed sign-ins for alerts-decoy-", StringComparison.Ordinal)));
+        var note = Assert.Single(raised, a => a.ThrottleKey == SecurityAlertThrottle.ManyFailuresKey);
+        Assert.Contains("alerts-decoy-5", note.Text, StringComparison.Ordinal);
+
+        // More decoys and the admin's lockout in one look: the lockout still goes out at once, named and urgent.
+        for (var i = 6; i < 10; i++)
+        {
+            await FailAsync(decoys[i], i + 1);
+        }
+
+        await AuditAsync(AuditAlerts.LockoutAction, "ip=198.51.100.66", admin);
+        raised = [.. await ScanAsync()];
+
+        var lockout = Assert.Single(raised);
+        Assert.Equal("Sign-in locked for admin alerts-decoy-admin", lockout.Title);
+        Assert.True(SecurityAlertSender.IsUrgent(lockout));
+        await NextRequestAsync(r => r.Text.Contains("Sign-in locked for admin alerts-decoy-admin", StringComparison.Ordinal));
+
+        // The decoys held back are named in the window's summary, the admin first.
+        _fixture.Clock.Advance(SecurityAlertThrottle.Window + TimeSpan.FromMinutes(1));
+        var summary = Assert.Single(await ScanAsync(), a => a.ThrottleKey == SecurityAlertThrottle.ManyFailuresKey);
+        Assert.Contains("They were about alerts-decoy-admin, alerts-decoy-6", summary.Text, StringComparison.Ordinal);
+        Assert.Contains("alerts-decoy-9", summary.Text, StringComparison.Ordinal);
+    }
+
     private IServiceScopeFactory Scopes => Factory.Services.GetRequiredService<IServiceScopeFactory>();
 
     private Task<IReadOnlyList<SecurityAlert>> ScanAsync() => Watcher.ScanAsync(Ct);

@@ -8,7 +8,6 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.SecurityAlerts;
 
-/// <summary>What one scan of the audit log works with, and where the alerts it finds go.</summary>
 /// <summary>
 /// What one scan of the audit log works with, and where the alerts it finds go. Failed sign-in and lockout alerts are
 /// collected in <see cref="FailureAlerts"/> first, so a flood becomes one alert (<see cref="AuditAlerts.RaiseFailures"/>).
@@ -16,6 +15,9 @@ namespace HomePort.Web.SecurityAlerts;
 internal sealed record ScanContext(HomePortDb Db, SecurityAlertSettings Settings, FailedSignInCounter Failures, Action<SecurityAlert> Raise)
 {
     public List<SecurityAlert> FailureAlerts { get; } = [];
+
+    /// <summary>Whether an account is an Admin or Co-Admin, read once per look.</summary>
+    public Dictionary<int, bool> Privileged { get; } = [];
 }
 
 /// <summary>
@@ -35,16 +37,22 @@ internal static partial class AuditAlerts
         switch (entry.Action)
         {
             case "signin.failed":
-                FailedSignIn(scan, entry);
+                await FailedSignInAsync(scan, entry, cancellationToken);
                 break;
             case LockoutAction:
                 var lockedFrom = IpOf(entry.Detail);
+                var lockedAdmin = await IsPrivilegedAsync(scan, entry.UserId, cancellationToken);
                 scan.FailureAlerts.Add(new SecurityAlert(SecurityEvent.FailedSignIns,
-                    entry.UserId is null ? $"Sign-in locked for {AddressWords(lockedFrom)}" : $"Sign-in locked for {Name(entry.Username)}",
+                    entry.UserId is null ? $"Sign-in locked for {AddressWords(lockedFrom)}"
+                    : lockedAdmin ? $"Sign-in locked for admin {Name(entry.Username)}" : $"Sign-in locked for {Name(entry.Username)}",
                     $"Too many failed sign-ins locked out {(entry.UserId is null ? "an address" : Name(entry.Username))} " +
                     $"(latest from {AddressWords(lockedFrom)}). It unlocks by itself after the lockout time.",
                     entry.Time, $"lockout:{entry.UserId?.ToString(CultureInfo.InvariantCulture) ?? AddressKey(lockedFrom) ?? "unknown"}",
-                    entry.Username, lockedFrom));
+                    entry.Username, lockedFrom)
+                {
+                    Privileged = lockedAdmin,
+                    Subjects = [entry.UserId is null ? AddressKey(lockedFrom) ?? "an unknown address" : Name(entry.Username)],
+                });
                 break;
             case "signin.ok" or "signin.oidc" when entry.UserId is { } userId:
                 await NewDeviceAsync(scan, entry, userId, cancellationToken);
@@ -71,7 +79,7 @@ internal static partial class AuditAlerts
         }
     }
 
-    private static void FailedSignIn(ScanContext scan, AuditEntry entry)
+    private static async Task FailedSignInAsync(ScanContext scan, AuditEntry entry, CancellationToken cancellationToken)
     {
         var window = TimeSpan.FromMinutes(Math.Clamp(scan.Settings.FailedSignInMinutes, 1, 24 * 60));
         var threshold = Math.Clamp(scan.Settings.FailedSignInCount, 2, 1000);
@@ -81,9 +89,15 @@ internal static partial class AuditAlerts
         var from = AddressKey(ip);
         if (entry.UserId is { } userId && scan.Failures.Add($"account:{userId.ToString(CultureInfo.InvariantCulture)}", entry.Time, window) is var count && count >= threshold)
         {
-            scan.FailureAlerts.Add(new SecurityAlert(SecurityEvent.FailedSignIns, $"{Count(count)} failed sign-ins for {Name(entry.Username)}",
+            var admin = await IsPrivilegedAsync(scan, userId, cancellationToken);
+            scan.FailureAlerts.Add(new SecurityAlert(SecurityEvent.FailedSignIns,
+                $"{Count(count)} failed sign-ins for {(admin ? "admin " : string.Empty)}{Name(entry.Username)}",
                 $"{Count(count)} failed sign-ins for {Name(entry.Username)} in the last {minutes} minutes, the latest from {AddressWords(ip)}.",
-                entry.Time, $"failed-signins:account:{userId.ToString(CultureInfo.InvariantCulture)}", entry.Username, ip));
+                entry.Time, $"failed-signins:account:{userId.ToString(CultureInfo.InvariantCulture)}", entry.Username, ip)
+            {
+                Privileged = admin,
+                Subjects = [Name(entry.Username)],
+            });
             // One alert for one account guessed at from one place: the address's count still goes on.
             if (from is not null)
             {
@@ -97,32 +111,52 @@ internal static partial class AuditAlerts
         {
             scan.FailureAlerts.Add(new SecurityAlert(SecurityEvent.FailedSignIns, $"{Count(fromIp)} failed sign-ins from {from}",
                 $"{Count(fromIp)} failed sign-ins from {AddressWords(from)} in the last {minutes} minutes, for one or more accounts.",
-                entry.Time, $"failed-signins:ip:{from}", Address: ip));
+                entry.Time, $"failed-signins:ip:{from}", Address: ip) { Subjects = [from] });
         }
+    }
+
+    // Admins and Co-Admins, as NewDeviceAsync looks them up; cached for the look, since a flood names the same accounts.
+    private static async Task<bool> IsPrivilegedAsync(ScanContext scan, int? userId, CancellationToken cancellationToken)
+    {
+        if (userId is not { } id)
+        {
+            return false;
+        }
+
+        if (!scan.Privileged.TryGetValue(id, out var privileged))
+        {
+            var group = await scan.Db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => (int?)u.GroupId).FirstOrDefaultAsync(cancellationToken);
+            privileged = group is { } g && GroupLevels.Allows(g, GroupLevels.CoAdmin);
+            scan.Privileged[id] = privileged;
+        }
+
+        return privileged;
     }
 
     /// <summary>A scan with this many failing accounts or addresses raises one alert for all of them.</summary>
     public const int AggregateFrom = 4;
 
     /// <summary>
-    /// Raises the failed sign-in and lockout alerts one scan collected: each account or address on its own (its latest
-    /// count) when there are a few, or one alert naming how many and the first few when there are
-    /// <see cref="AggregateFrom"/> or more, so a flood from many addresses can't crowd out everything else.
+    /// Raises the failed sign-in and lockout alerts one scan collected (each key's latest). Those about Admins and
+    /// Co-Admins always go on their own. The rest do too when there are a few, or become one alert naming how many and
+    /// the first few (Admins and Co-Admins first) when there are <see cref="AggregateFrom"/> or more, so a flood from many
+    /// addresses can't crowd out everything else, and decoys can't hide an attack on an admin.
     /// </summary>
     public static void RaiseFailures(List<SecurityAlert> found, DateTime now, Action<SecurityAlert> raise)
     {
-        var latest = found.GroupBy(a => a.ThrottleKey).Select(g => g.Last()).ToList();
+        var latest = found.GroupBy(a => a.ThrottleKey).Select(g => g.Last()).OrderByDescending(a => a.Privileged).ToList();
         if (latest.Count < AggregateFrom)
         {
             latest.ForEach(raise);
             return;
         }
 
-        var who = latest.Select(a => a.Account is { } account ? Name(account) : AddressKey(a.Address) ?? "an unknown address").Distinct().ToList();
+        latest.Where(a => a.Privileged).ToList().ForEach(raise);
+        var who = latest.SelectMany(a => a.Subjects).Distinct().ToList();
         var named = string.Join(", ", who.Take(5)) + (who.Count > 5 ? $" and {Count(who.Count - 5)} more" : string.Empty);
         raise(new SecurityAlert(SecurityEvent.FailedSignIns, $"Failed sign-ins for {Count(who.Count)} accounts or addresses",
             $"{Count(who.Count)} accounts or addresses went over the failed sign-in limit or were locked out: {named}. The audit log has each failure.",
-            now, SecurityAlertThrottle.ManyFailuresKey) { Count = latest.Count });
+            now, SecurityAlertThrottle.ManyFailuresKey) { Count = latest.Count, Subjects = who });
     }
 
     /// <summary>An IPv4 address as it is, an IPv6 address as its /64; null for none.</summary>
