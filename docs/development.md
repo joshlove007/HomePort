@@ -277,7 +277,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   refuses to reach a `register` account unless it is linked to it (`PasswordSignIn.UseExistingAccountAsync`).
 - **Limits**: `SelfService/RequestLimits.cs` (singleton, sliding windows per key, bounded memory): `recover-ip:`,
   `recover-user:`, `link-ip:`, `register-ip:` and `mail-test:<admin id>`; the plugins add `invite-ip:`,
-  `invite-create:<user id>`, `chat-user:<user id>`, `healthchecks-run:<user id>` and `shuckstop-run:<user id>`.
+  `invite-create:<user id>`, `chat-user:<user id>`, `healthchecks-run:<user id>` and `shuckstop-run:<user id>`; the
+  compat 2FA routes add `2fa-setup:<user id>` and `2fa-code:<user id>`.
 - **Sign-in page links**: `SelfServiceLinks.ForSignInAsync` picks "Forgot password?" (HomePort's reset page while it
   works, else `loginResetUrl`) and "Create account" (`loginRegisterUrl` when set, else HomePort's form while open).
 - The pages (`Components/Portal/RecoverPassword.razor`, `ResetPassword.razor`, `Register.razor`,
@@ -839,6 +840,27 @@ publish):
   dump. Routes for things HomePort deliberately doesn't do (self-update, the setup wizard, marketplaces, sponsors,
   upstream help content, Organizr's own pages and settings forms, mailing users) answer **501** with a "not supported
   in HomePort" message after the spec's level check, and never fetch or run anything.
+- Account routes (`TwoFactorCompatEndpoints`, `LockCompatEndpoints`, `RegisterCompatEndpoints`, `PlexCompatEndpoints`)
+  reuse HomePort's own rules. **2FA**: `POST /2fa/google` keeps a set-up for 15 minutes in the secret
+  `users.<id>.totpPending` (never the stored secret; refused with 409 once 2FA is on), `POST /2fa` checks a code
+  against it, `PUT /2fa` turns 2FA on only after a checked code (or with `code` in its body) and answers the recovery
+  codes once, `DELETE /2fa` needs a current or recovery code in its JSON body, counts towards the sign-in lockout, and checks
+  and removes in one serialized write.
+  Set-up codes are limited per account (`2fa-code:<user id>` in `RequestLimits`). Each route reads, checks and writes
+  the set-up in one serialized write, so a set-up replaced meanwhile is never used or written back, and the checked
+  step only moves forward (it becomes `TotpLastStep`, so no checked code works again at sign-in). **Lock screen**:
+  `POST /users/lock` sets `Session.ScreenLocked` on the caller's session (`Auth/ScreenLock.cs`) and deletes the app SSO
+  cookies in its own response; `FindActiveAsync` then doesn't find the session, so pages, compat routes, forward auth
+  and open admin pages treat the browser as signed out, but the HomePort and compat cookies stay (a compat cookie only
+  counts from the browser and address `matchUserAgent`/`matchUserIp` bind it to).
+  `POST /users/unlock` takes the account's password through `PasswordSignIn.CheckPasswordAsync` (same backends,
+  lockout and audit) and runs the signed-in hooks again with it, so the compat cookie and the app SSO cookies the lock
+  cleared come back. The unlock's update itself requires the account to be neither blocked nor disabled and its
+  security stamp to be the one the password was checked under, and reads the time after the password check; an
+  imported Organizr token whose user's group changed is revoked rather than unlocked. Signing in again replaces the locked session; signing out ends it. **Registration** goes through
+  `Registration.RegisterAsync`. **Plex**: `GET /plex/servers` (Admin only) lists plex.tv's servers for the admin's
+  linked Plex token, else the Plex settings' token, without tokens or addresses; `POST /plex/register` and
+  `POST /emby/register` answer 501 (they'd create third-party accounts for anonymous callers).
 
 ### Settings
 
