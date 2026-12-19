@@ -77,6 +77,13 @@ internal static class TabRules
             : null;
 
     /// <summary>
+    /// Shown inside the portal (not in a new window, not the settings link to the admin area), so it can open first:
+    /// <c>PortalMenu.DefaultTab</c> only looks at these.
+    /// </summary>
+    public static bool OpensInPortal(Tab tab) =>
+        PortalMenu.KindOf(tab.Type, string.IsNullOrWhiteSpace(tab.Url) ? tab.LocalUrl : tab.Url) is not (TabKind.NewWindow or TabKind.AdminSettings);
+
+    /// <summary>
     /// Cleans up a tab's iframe security before it's saved: a preset HomePort doesn't know is Recommended, and Custom's
     /// lists go through the same token filter as the portal settings.
     /// </summary>
@@ -104,9 +111,17 @@ internal static class TabRules
         return [.. entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name)];
     }
 
-    /// <summary>Only one tab is the default: clears it on every other tab when <paramref name="tab"/> has it.</summary>
+    /// <summary>
+    /// Only one tab is the default, and only one that opens in the portal: a tab that doesn't loses the flag (the portal
+    /// would ignore it) and leaves the others alone; one that does clears it on every other tab.
+    /// </summary>
     public static async Task ClearOtherDefaultsAsync(HomePortDb db, Tab tab, CancellationToken cancellationToken)
     {
+        if (tab.IsDefault && !OpensInPortal(tab))
+        {
+            tab.IsDefault = false;
+        }
+
         if (tab.IsDefault)
         {
             await db.Tabs.Where(t => t.Id != tab.Id && t.IsDefault).ExecuteUpdateAsync(s => s.SetProperty(t => t.IsDefault, false), cancellationToken);
