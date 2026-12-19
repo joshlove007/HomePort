@@ -34,7 +34,7 @@
             }
             else
             {
-                <MudDropContainer T="WidgetRow" @ref="_container" Items="_shown" ItemsSelector="@((_, _) => true)" ItemDropped="OnDroppedAsync" Class="d-flex flex-column mb-8">
+                <MudDropContainer T="WidgetRow" @ref="_container" Items="_shown" ItemsSelector="@((_, _) => true)" ItemDropped="OnDroppedAsync" Class="d-flex flex-column mb-8 hp-widget-list">
                     <ChildContent>
                         <MudDropZone T="WidgetRow" Identifier="widgets" AllowReorder="true" Class="d-flex flex-column gap-2" />
                     </ChildContent>

@@ -150,8 +150,14 @@
   display: none;
 }
 
-/* The list: handle, logo, name, the three cells and a Settings slot kept even when a widget has no settings page. */
-@media (min-width: 1100px) {
+/* The list: handle, logo, name, the three cells and a Settings slot kept even when a widget has no settings page. The
+   grid needs about 1010px (its columns, gaps, padding and border), so it's measured on the list itself, not the
+   window: with the drawer open, a 1100px window leaves the list far less. Narrower, the cells wrap. */
+.hp-widget-list {
+  container: hp-widget-list / inline-size;
+}
+
+@container hp-widget-list (min-width: 1010px) {
   .hp-widget-list-row {
     display: grid;
     grid-template-columns: 24px 32px minmax(10rem, 1fr) 14rem 16rem 7.5rem 6rem;
