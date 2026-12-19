@@ -10,95 +10,104 @@
 
 <PageTitle>UniFi · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">UniFi</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    Shows the health of a UniFi network on the homepage: WAN, internet, WiFi, LAN and VPN status, clients and throughput.
-    Use a local account on the controller (on a UniFi OS console, a local admin without two-factor sign-in). Switch the
-    card on and choose who sees it on the <MudLink Href="/admin/homepage">Widgets</MudLink> page.
-</MudText>
-
-@if (!_loaded)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudCard Outlined="true">
-        <MudCardContent>
-            @if (!_isAdmin)
-            {
-                <MudAlert Severity="Severity.Info" Class="mb-3">
-                    Only admins can change the controller, the account and its password and the certificate options, and test the connection.
-                </MudAlert>
-            }
-            <MudGrid>
-                <MudItem xs="12" md="6">
-                    <MudTextField T="string" Label="Controller URL" @bind-Value="_url" MaxLength="UnifiRules.MaxUrlLength" Disabled="!_isAdmin"
-                                  HelperText="For example https://unifi.example.com:8443, or https://192.168.1.1 for a UniFi OS console" />
-                </MudItem>
-                <MudItem xs="12" md="6">
-                    <MudTextField T="string" Label="User name" @bind-Value="_username" MaxLength="UnifiRules.MaxUsernameLength" Disabled="!_isAdmin"
-                                  HelperText="A local account; user names are case-sensitive" autocomplete="off" />
-                </MudItem>
-                <MudItem xs="12" md="6">
-                    <MudTextField T="string" Label="Password" @bind-Value="_password" InputType="InputType.Password" MaxLength="UnifiRules.MaxPasswordLength" Disabled="!_isAdmin"
-                                  HelperText="@(_hasPassword ? "Stored. Leave it to keep it, clear it to remove it." : "Not stored yet.")" autocomplete="new-password" />
-                </MudItem>
-                <MudItem xs="12" md="6" Class="d-flex align-start gap-2">
-                    @if (_sites.Count > 0)
+<AdminPageShell Title="UniFi">
+    <DescriptionContent>
+        Shows the health of a UniFi network on the homepage: WAN, internet, WiFi, LAN and VPN status, clients and throughput.
+        Use a local account on the controller (on a UniFi OS console, a local admin without two-factor sign-in).
+    </DescriptionContent>
+    <ChildContent>
+        @if (!_loaded)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudCard Outlined="true">
+                <MudCardContent>
+                    @if (!_isAdmin)
                     {
-                        <UnifiSitePicker Sites="_sites" @bind-Value="_site" />
+                        <MudAlert Severity="Severity.Info" Class="mb-3">
+                            Only admins can change the controller, the account and its password and the certificate options, and test the connection.
+                        </MudAlert>
                     }
-                    else
-                    {
-                        <MudTextField T="string" Label="Site" @bind-Value="_site" Placeholder="default" Class="flex-grow-1"
-                                      HelperText="Classic controllers only: the site's short name. UniFi OS consoles use default." />
-                    }
-                    <MudButton Variant="Variant.Text" OnClick="FindSitesAsync" Disabled="_busy" Class="mt-3">Find sites</MudButton>
-                </MudItem>
-                <MudItem xs="12">
-                    <MudSwitch T="bool" @bind-Value="_disableCertCheck" Color="Color.Warning" Disabled="!_isAdmin" Label="Skip the certificate check" />
-                    <MudSwitch T="bool" @bind-Value="_useCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin" Label="Check the certificate against the uploaded CA" />
-                    @if (SkipsCertificateCheck)
-                    {
-                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
-                            @if (IsIpAddress)
+                    <MudGrid>
+                        <MudItem xs="12" md="6">
+                            <MudTextField T="string" Label="Controller URL" @bind-Value="_url" MaxLength="UnifiRules.MaxUrlLength" Disabled="!_isAdmin"
+                                          HelperText="For example https://unifi.example.com:8443, or https://192.168.1.1 for a UniFi OS console" />
+                        </MudItem>
+                        <MudItem xs="12" md="6">
+                            <MudTextField T="string" Label="User name" @bind-Value="_username" MaxLength="UnifiRules.MaxUsernameLength" Disabled="!_isAdmin"
+                                          HelperText="A local account; user names are case-sensitive" autocomplete="off" />
+                        </MudItem>
+                        <MudItem xs="12" md="6">
+                            <MudTextField T="string" Label="Password" @bind-Value="_password" InputType="InputType.Password" MaxLength="UnifiRules.MaxPasswordLength" Disabled="!_isAdmin"
+                                          HelperText="@(_hasPassword ? "Stored. Leave it to keep it, clear it to remove it." : "Not stored yet.")" autocomplete="new-password" />
+                        </MudItem>
+                        <MudItem xs="12" md="6" Class="d-flex align-start gap-2">
+                            @if (_sites.Count > 0)
                             {
-                                <span>
-                                    This URL is an IP address, so the certificate check is skipped whatever the switches say:
-                                    certificates name a host, not an address. Use the controller's host name (with a trusted
-                                    certificate or your uploaded CA) to have it checked.
-                                </span>
+                                <UnifiSitePicker Sites="_sites" @bind-Value="_site" />
                             }
                             else
                             {
-                                <span>The certificate check is off (UniFi's default, because controllers ship with a self-signed certificate).</span>
+                                <MudTextField T="string" Label="Site" @bind-Value="_site" Placeholder="default" Class="flex-grow-1"
+                                              HelperText="Classic controllers only: the site's short name. UniFi OS consoles use default." />
                             }
-                            Anyone who can get between HomePort and the controller could read the password. Turn the check on once the
-                            controller has a trusted certificate, or upload your CA on the <MudLink Href="/admin/homepage">Widgets</MudLink>
-                            page and check against it.
-                        </MudAlert>
-                    }
-                    @if (IsPlainHttp)
-                    {
-                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">This URL uses plain http, so the password crosses the network unencrypted.</MudAlert>
-                    }
-                </MudItem>
-            </MudGrid>
-        </MudCardContent>
-        <MudCardActions Class="gap-2 px-4 pb-4">
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin">Test connection</MudButton>
-        </MudCardActions>
-    </MudCard>
+                            <MudButton Variant="Variant.Text" OnClick="FindSitesAsync" Disabled="_busy" Class="mt-3">Find sites</MudButton>
+                        </MudItem>
+                        <MudItem xs="12">
+                            <MudSwitch T="bool" @bind-Value="_disableCertCheck" Color="Color.Warning" Disabled="!_isAdmin" Label="Skip the certificate check" />
+                            <MudSwitch T="bool" @bind-Value="_useCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin" Label="Check the certificate against the uploaded CA" />
+                            @if (SkipsCertificateCheck)
+                            {
+                                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+                                    @if (IsIpAddress)
+                                    {
+                                        <span>
+                                            This URL is an IP address, so the certificate check is skipped whatever the switches say:
+                                            certificates name a host, not an address. Use the controller's host name (with a trusted
+                                            certificate or your uploaded CA) to have it checked.
+                                        </span>
+                                    }
+                                    else
+                                    {
+                                        <span>The certificate check is off (UniFi's default, because controllers ship with a self-signed certificate).</span>
+                                    }
+                                    Anyone who can get between HomePort and the controller could read the password. Turn the check on once the
+                                    controller has a trusted certificate, or upload your CA on the <MudLink Href="/admin/homepage">Widgets</MudLink>
+                                    page and check against it.
+                                </MudAlert>
+                            }
+                            @if (IsPlainHttp)
+                            {
+                                <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">This URL uses plain http, so the password crosses the network unencrypted.</MudAlert>
+                            }
+                        </MudItem>
+                    </MudGrid>
+                </MudCardContent>
+                <MudCardActions Class="gap-2 px-4 pb-4">
+                    <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin">Test connection</MudButton>
+                </MudCardActions>
+            </MudCard>
 
-    @if (_result is not null)
-    {
-        <MudAlert Severity="_resultOk ? Severity.Success : Severity.Error" Class="mt-4" role="status">@_result</MudAlert>
-    }
-}
+            @if (_result is not null)
+            {
+                <MudAlert Severity="_resultOk ? Severity.Success : Severity.Error" Class="mt-4" role="status">@_result</MudAlert>
+            }
+        }
+
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _url, _username, _password, _site, _disableCertCheck, _useCustomCertificate };
+
+    private Task DiscardAsync() => LoadAsync();
+
     private bool _loaded;
     private bool _busy;
     private string? _url;
@@ -136,6 +145,7 @@ else
         _hasPassword = hasPassword;
         _password = hasPassword ? SecretStore.Masked : string.Empty;
         _loaded = true;
+        _saved.Take(Snapshot);
     }
 
     private UnifiForm Form() => new(_url, _username, _password, _site, _disableCertCheck, _useCustomCertificate);

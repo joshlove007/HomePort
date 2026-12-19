@@ -120,38 +120,6 @@
   margin-right: .4rem;
 }
 
-/* Cards that link to settings (Overview and Homepage pages). */
-.hp-admin-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 12px;
-  margin-top: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.hp-admin-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--mud-palette-lines-default);
-  border-radius: var(--mud-default-borderradius);
-  background: var(--mud-palette-surface);
-}
-
-.hp-admin-card-icon {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: rgba(var(--mud-palette-primary-rgb), .12);
-  color: var(--mud-palette-primary);
-}
-
 .hp-admin-card-body {
   flex: 1;
   min-width: 0;
@@ -162,77 +130,6 @@
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.hp-admin-state {
-  display: inline-flex;
-  align-items: center;
-  gap: .3rem;
-  color: var(--mud-palette-text-secondary);
-  font-size: .8rem;
-}
-
-.hp-admin-state::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--mud-palette-text-disabled);
-}
-
-.hp-admin-state-on,
-.hp-admin-state-setup {
-  color: var(--mud-palette-text-primary);
-}
-
-.hp-admin-state-on::before {
-  background: var(--mud-palette-success);
-}
-
-.hp-admin-state-setup::before {
-  background: var(--mud-palette-warning);
-}
-
-.hp-admin-card-text {
-  margin-top: .15rem;
-  color: var(--mud-palette-text-secondary);
-  font-size: .8rem;
-  line-height: 1.35;
-}
-
-.hp-admin-card-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .5rem;
-  margin-top: .6rem;
-}
-
-.hp-admin-gallery-card {
-  align-items: flex-start;
-}
-
-.hp-admin-section-links {
-  margin: .25rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.hp-admin-section-links a {
-  display: flex;
-  align-items: center;
-  gap: .6rem;
-  padding: .35rem .5rem;
-  border-radius: 8px;
-  color: var(--mud-palette-text-primary);
-  text-decoration: none;
-}
-
-.hp-admin-section-links a:hover {
-  background: var(--mud-palette-action-default-hover);
-}
-
-.hp-admin-section-links .mud-icon-root {
-  color: var(--mud-palette-text-secondary);
 }
 
 /* Phones: the sidebar becomes a drawer behind the menu button, and the header keeps only what fits. */
@@ -262,7 +159,120 @@
   }
 }
 
-.hp-admin-section {
-  align-items: flex-start;
+/* The quick switcher (App.razor renders it after the live page): above the fixed header and drawer, below dialogs. */
+.hp-admin-switcher .hp-palette {
+  z-index: calc(var(--mud-zindex-appbar, 1300) + 50);
 }
 
+/* Admin menu entries about one app (Plex, Jellyfin, Seerr) show its logo where the others have a Material icon. */
+.hp-admin-nav-logo {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-inline-end: 12px;
+  vertical-align: middle;
+}
+
+.hp-admin-nav-logo .hp-icon {
+  width: 20px;
+  height: 20px;
+}
+
+/* The logo sits in the link's text, so the text's own gap before it goes. */
+.hp-admin-nav-has-logo .mud-nav-link-text {
+  margin-inline-start: 0;
+}
+
+/* The widget gallery (Admin > Portal > Homepage): a search box and category chips over 96px tiles, four to a row on wide
+   screens and two on phones. */
+.hp-gallery-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+
+.hp-gallery-search {
+  flex: 0 1 280px;
+}
+
+.hp-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 1200px) {
+  .hp-gallery {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.hp-gallery-tile {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: 4px 12px;
+  min-height: 96px;
+  padding: 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--mud-palette-lines-default);
+  border-radius: 12px;
+  background: var(--mud-palette-surface);
+}
+
+.hp-gallery-tile .hp-list-tile {
+  width: 40px;
+  height: 40px;
+}
+
+.hp-gallery-tile .hp-list-tile .hp-icon {
+  width: 26px;
+  height: 26px;
+}
+
+.hp-gallery-text {
+  min-width: 0;
+}
+
+.hp-gallery-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-gallery-description {
+  overflow: hidden;
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hp-gallery-actions {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: end;
+  justify-content: space-between;
+  gap: 4px 8px;
+  min-height: 30px;
+}
+
+.hp-gallery-actions .mud-button-root:only-child {
+  margin-left: auto;
+}
+
+.hp-gallery-empty {
+  margin: 8px 0 0;
+}

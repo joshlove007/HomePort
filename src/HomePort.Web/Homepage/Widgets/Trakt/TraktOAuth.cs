@@ -32,6 +32,11 @@ internal static partial class TraktOAuth
 
     private const string Purpose = "HomePort.Trakt.Link";
 
+    /// <summary>Marks the start route reached through the redirect to the public URL, so it never redirects twice.</summary>
+    private const string OnPublicMarker = "onpublic";
+
+    private static int _warnedHost;
+
     /// <summary>The redirect URI to register in the Trakt app: <c>&lt;HomePort&gt;/api/v2/oauth/trakt</c>.</summary>
     public static string RedirectUri(string baseUrl) => baseUrl.TrimEnd('/') + "/api/v2/" + RoutePath;
 
@@ -42,22 +47,35 @@ internal static partial class TraktOAuth
             : $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/";
 
     public static void Map(RouteGroupBuilder api) =>
-        api.MapGet("/" + RoutePath, (Delegate)HandleAsync).RequireCompatGroup(GroupLevels.Admin).WithWidgetErrors(TraktWidget.TypeId);
+        // Admins only, checked in the handler: a guest on the public host is sent to sign in there rather than refused.
+        api.MapGet("/" + RoutePath, (Delegate)HandleAsync).WithWidgetErrors(TraktWidget.TypeId);
 
     internal static async Task<IResult> HandleAsync(HttpContext http)
     {
         http.Response.Headers.CacheControl = "no-store";
         var caller = CurrentUser.From(http);
+        var query = http.Request.Query;
+        if (!caller.IsSignedIn && !CompatSession.IsApiKey(http) && string.IsNullOrEmpty(query["code"]) && string.IsNullOrEmpty(query["error"]) &&
+            (query.ContainsKey(OnPublicMarker) || IsPublicHost(http)) && SignInHere(http) is { } signIn)
+        {
+            // The session cookie is host-only: an admin signed in on another host has none here yet.
+            return Results.Redirect(signIn);
+        }
+
         if (!caller.IsSignedIn || caller.GroupId != GroupLevels.Admin)
         {
             // An API key can't follow a browser through Trakt's pages.
             return OrganizrResponse.NotAuthorized();
         }
 
-        var query = http.Request.Query;
         if (!string.IsNullOrEmpty(query["error"]) || !string.IsNullOrEmpty(query["code"]))
         {
             return Back(http, await CompleteAsync(http, caller));
+        }
+
+        if (OnPublicHost(http) is { } start)
+        {
+            return Results.Redirect(start);
         }
 
         var saved = await TraktFeed.ReadSavedAsync(http.RequestServices, http.RequestAborted);
@@ -139,6 +157,64 @@ internal static partial class TraktOAuth
         return "linked";
     }
 
+    /// <summary>
+    /// This route on HomePort's public URL, when the request came in on another host; null when it's the same host or
+    /// there's no public URL. Trakt sends the browser back to the public URL, and the state cookie is host-only, so the
+    /// link has to start there. Only ever the configured address, never one the request names. At most once: a proxy that
+    /// doesn't pass the public host on (or isn't trusted to) makes every request look like another host, so a request
+    /// that already came through this redirect (<see cref="OnPublicMarker"/>) carries on where it is, with a warning.
+    /// </summary>
+    private static string? OnPublicHost(HttpContext http)
+    {
+        var publicUrl = http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl;
+        if (string.IsNullOrWhiteSpace(publicUrl) || !Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out var portal))
+        {
+            return null;
+        }
+
+        if (IsPublicHost(http, portal))
+        {
+            return null;
+        }
+
+        // Already redirected once and still not on the public host: the proxy hides it, so carry on here.
+        if (http.Request.Query.ContainsKey(OnPublicMarker))
+        {
+            if (Interlocked.Exchange(ref _warnedHost, 1) == 0)
+            {
+                LogHostNotPublic(Logger(http));
+            }
+
+            return null;
+        }
+
+        return RedirectUri(BaseUrl(http)) + "?" + OnPublicMarker + "=1";
+    }
+
+    /// <summary>Whether the request came in on the public URL's host (false when there's no public URL).</summary>
+    private static bool IsPublicHost(HttpContext http) =>
+        http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl is { } publicUrl &&
+        Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out var portal) && IsPublicHost(http, portal);
+
+    /// <summary>
+    /// Cookies are kept per host name, whatever the port or scheme, so only the name counts (and a proxy that doesn't
+    /// forward the scheme can't cause a loop).
+    /// </summary>
+    private static bool IsPublicHost(HttpContext http, Uri portal)
+    {
+        var host = http.Request.Host.Host;
+        return string.Equals(host, portal.IdnHost, StringComparison.OrdinalIgnoreCase) || string.Equals(host, portal.Host, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The sign-in page on this host, coming back to this route afterwards; null if that path isn't a local one.</summary>
+    private static string? SignInHere(HttpContext http)
+    {
+        var back = $"{http.Request.PathBase}/api/v2/{RoutePath}";
+        return ReturnUrls.IsLocalPath(back)
+            ? $"{http.Request.PathBase}{AuthSetup.SignInPath}?{AuthSetup.ReturnUrlParameter}={Uri.EscapeDataString(back)}"
+            : null;
+    }
+
     /// <summary>The pending link from the cookie, which is deleted: each one is used once.</summary>
     private static (int UserId, string State, string RedirectUri)? TakeLink(HttpContext http)
     {
@@ -181,6 +257,9 @@ internal static partial class TraktOAuth
         Results.Redirect($"{http.Request.PathBase}{TraktWidget.SettingsPagePath}?trakt={outcome}");
 
     private static ILogger Logger(HttpContext http) => http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(TraktOAuth));
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A Trakt link started on HomePort's public URL still arrived on another host name; check that the reverse proxy passes the public host on and is in TrustedProxyNetworks. Linking carries on where the request arrived.")]
+    private static partial void LogHostNotPublic(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Trakt didn't give tokens for the code ({Reason}).")]
     private static partial void LogExchangeFailed(ILogger logger, string reason);

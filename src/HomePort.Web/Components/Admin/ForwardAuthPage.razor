@@ -9,64 +9,71 @@
 
 <PageTitle>Forward auth · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Forward auth</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    A reverse proxy (nginx, Traefik, Caddy) can ask HomePort whether the browser behind a request may open an app.
-    See docs/forward-auth.md for proxy examples.
-</MudText>
+<AdminPageShell Title="Forward auth" Docs="forward-auth.md"
+                Description="A reverse proxy (nginx, Traefik, Caddy) can ask HomePort whether the browser behind a request may open an app. The guide has examples for each proxy.">
+    <ChildContent>
+        @if (_hosts is not null)
+        {
+            <MudStack Spacing="4">
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Endpoints</MudText></MudCardHeader>
+                    <MudCardContent>
+                        <MudText Class="mb-2"><code>/auth/check?group=4</code> answers 200, 401 when nobody is signed in (with an <code>X-HomePort-Signin</code> link to send them to), or 403 when they're signed in but their group isn't allowed. Add <code>&amp;redirect=1</code> to get a redirect instead of the 401.</MudText>
+                        <MudText Class="mb-2"><code>/api/v2/auth/4</code> is the Organizr-compatible form for an existing nginx gate: 200 or 401.</MudText>
+                        <MudText Class="mb-2">The group is the highest level allowed: 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, 998 anyone signed in, 999 everyone.</MudText>
+                        <MudText Class="mud-text-secondary">
+                            Proxies HomePort trusts to forward client addresses and the original URL:
+                            <code>@string.Join(", ", Options.TrustedProxyNetworks.Count > 0 ? [.. Options.TrustedProxyNetworks] : HomePort.Web.Hosting.HomePortOptions.DefaultTrustedProxyNetworks)</code>.
+                            Sign-in links use <code>@(string.IsNullOrWhiteSpace(Options.PublicUrl) ? "the address the proxy called HomePort by (set HomePort__PublicUrl to fix it)" : Options.PublicUrl)</code>.
+                        </MudText>
+                    </MudCardContent>
+                </MudCard>
 
-@if (_hosts is not null)
-{
-    <MudStack Spacing="4">
-        <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Endpoints</MudText></MudCardHeader>
-            <MudCardContent>
-                <MudText Class="mb-2"><code>/auth/check?group=4</code> answers 200, 401 when nobody is signed in (with an <code>X-HomePort-Signin</code> link to send them to), or 403 when they're signed in but their group isn't allowed. Add <code>&amp;redirect=1</code> to get a redirect instead of the 401.</MudText>
-                <MudText Class="mb-2"><code>/api/v2/auth/4</code> is the Organizr-compatible form for an existing nginx gate: 200 or 401.</MudText>
-                <MudText Class="mb-2">The group is the highest level allowed: 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, 998 anyone signed in, 999 everyone.</MudText>
-                <MudText Class="mud-text-secondary">
-                    Proxies HomePort trusts to forward client addresses and the original URL:
-                    <code>@string.Join(", ", Options.TrustedProxyNetworks.Count > 0 ? [.. Options.TrustedProxyNetworks] : HomePort.Web.Hosting.HomePortOptions.DefaultTrustedProxyNetworks)</code>.
-                    Sign-in links use <code>@(string.IsNullOrWhiteSpace(Options.PublicUrl) ? "the address the proxy called HomePort by (set HomePort__PublicUrl to fix it)" : Options.PublicUrl)</code>.
-                </MudText>
-            </MudCardContent>
-        </MudCard>
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Protected hosts</MudText></MudCardHeader>
+                    <MudCardContent>
+                        @if (_savedHostCount == 0)
+                        {
+                            <EmptyState Icon="@Icons.Material.Outlined.Dns" Text="No hosts are behind forward auth yet. List the apps your proxy checks with HomePort below." />
+                        }
+                        <MudTextField T="string" Label="Hosts behind forward auth" @bind-Value="_hosts" Lines="4"
+                                      HelperText="One per line or comma separated, for example sonarr.example.com or *.example.com. After signing in, people are only sent back to these hosts (and HomePort)." />
+                    </MudCardContent>
+                </MudCard>
 
-        <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Protected hosts</MudText></MudCardHeader>
-            <MudCardContent>
-                @if (_savedHostCount == 0)
-                {
-                    <EmptyState Icon="@Icons.Material.Outlined.Dns" Text="No hosts are behind forward auth yet. List the apps your proxy checks with HomePort below." />
-                }
-                <MudTextField T="string" Label="Hosts behind forward auth" @bind-Value="_hosts" Lines="4"
-                              HelperText="One per line or comma separated, for example sonarr.example.com or *.example.com. After signing in, people are only sent back to these hosts (and HomePort)." />
-            </MudCardContent>
-        </MudCard>
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Organizr's Traefik mode</MudText></MudCardHeader>
+                    <MudCardContent>
+                        <MudSwitch T="bool" @bind-Value="_redirect" Color="Color.Primary" Label="Denials of /api/v2/auth carry a Location header to the portal" />
+                        <MudTextField T="string" Label="Portal URL in that header (optional)" @bind-Value="_redirectUrl" HelperText="https://homepage.example.com; HomePort's own address when empty." />
+                    </MudCardContent>
+                </MudCard>
 
-        <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Organizr's Traefik mode</MudText></MudCardHeader>
-            <MudCardContent>
-                <MudSwitch T="bool" @bind-Value="_redirect" Color="Color.Primary" Label="Denials of /api/v2/auth carry a Location header to the portal" />
-                <MudTextField T="string" Label="Portal URL in that header (optional)" @bind-Value="_redirectUrl" HelperText="https://homepage.example.com; HomePort's own address when empty." />
-            </MudCardContent>
-        </MudCard>
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Allow and deny lists</MudText></MudCardHeader>
+                    <MudCardContent>
+                        <MudTextField T="string" Label="Host names the lists may look up in DNS" @bind-Value="_resolvable" Lines="3"
+                                      HelperText="Only if your proxy config puts host names (not addresses) in /api/v2/auth allow or deny lists, for example nas.example.com. Any other name in a list is never looked up and matches nobody. Answers are kept 5 minutes; when a lookup fails, a deny list denies and an allow list doesn't allow." />
+                    </MudCardContent>
+                </MudCard>
 
-        <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Allow and deny lists</MudText></MudCardHeader>
-            <MudCardContent>
-                <MudTextField T="string" Label="Host names the lists may look up in DNS" @bind-Value="_resolvable" Lines="3"
-                              HelperText="Only if your proxy config puts host names (not addresses) in /api/v2/auth allow or deny lists, for example nas.example.com. Any other name in a list is never looked up and matches nobody. Answers are kept 5 minutes; when a lookup fails, a deny list denies and an allow list doesn't allow." />
-            </MudCardContent>
-        </MudCard>
+                <div>
+                </div>
+            </MudStack>
+        }
 
-        <div>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-        </div>
-    </MudStack>
-}
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _hosts, _redirect, _redirectUrl, _resolvable };
+
+    private Task DiscardAsync() => LoadAsync();
+
     private string? _hosts;
     private int _savedHostCount;
     private bool _redirect;
@@ -86,6 +93,7 @@
         _redirect = redirect.ForwardAuthRedirect;
         _resolvable = string.Join(Environment.NewLine, gate.ResolvableHostNames);
         _redirectUrl = redirect.ForwardAuthRedirectUrl;
+        _saved.Take(Snapshot);
     }
 
     private async Task SaveAsync()

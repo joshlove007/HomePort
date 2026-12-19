@@ -11,70 +11,79 @@
 
 <PageTitle>Seerr requests · Homepage · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Seerr requests</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    Movie and series requests from Seerr (or Overseerr) on the homepage, with a search to request more and approve,
-    decline and delete buttons for Co-Admins and Admins. Switch the card on and choose who sees it under
-    <MudLink Href="/admin/homepage">Homepage widgets</MudLink>.
-</MudText>
+<AdminPageShell Title="Seerr requests">
+    <DescriptionContent>
+        Movie and series requests from Seerr (or Overseerr) on the homepage, with a search to request more and approve,
+        decline and delete buttons for Co-Admins and Admins.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_form is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudCard Outlined="true" Class="mb-4">
+                <MudCardContent>
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+                    <MudText Class="mt-2">
+                        Seerr's address and API key are the ones single sign-on uses (Organizr shares them too). Admins set them on
+                        <MudLink Href="/admin/sso/seerr">Seerr single sign-on</MudLink>.
+                    </MudText>
+                    <MudText Class="mt-2 mud-text-secondary">
+                        URL: @(string.IsNullOrWhiteSpace(_url) ? "not set" : _url) · API key: @(_hasKey ? "set" : "not set")
+                    </MudText>
 
-@if (_form is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudCard Outlined="true" Class="mb-4">
-        <MudCardContent>
-            <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-            <MudText Class="mt-2">
-                Seerr's address and API key are the ones single sign-on uses (Organizr shares them too). Admins set them on
-                <MudLink Href="/admin/sso/seerr">Seerr single sign-on</MudLink>.
-            </MudText>
-            <MudText Class="mt-2 mud-text-secondary">
-                URL: @(string.IsNullOrWhiteSpace(_url) ? "not set" : _url) · API key: @(_hasKey ? "set" : "not set")
-            </MudText>
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Requests</MudText>
+                    <MudSelect T="int" @bind-Value="_form.RequestGroupId" Label="Who may search and request" Class="mt-2"
+                               HelperText="Requests are made as the person's own Seerr account (same Plex email, or Plex or Jellyfin user name), so Seerr's permissions and quotas apply.">
+                        @foreach (var (id, name) in GroupChoices())
+                        {
+                            <MudSelectItem T="int" Value="id">@name</MudSelectItem>
+                        }
+                    </MudSelect>
+                    <MudSwitch @bind-Value="_form.LimitUser" Color="Color.Primary" Class="mt-4" Label="Show people only their own requests (Co-Admins and Admins see everyone's)" />
+                    <MudSelect T="string" @bind-Value="_form.TvDefault" Label="A series request asks for" Class="mt-2">
+                        <MudSelectItem T="string" Value="@("all")">Every season</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("first")">The first season</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("last")">The latest season</MudSelectItem>
+                    </MudSelect>
+                    <MudSwitch @bind-Value="_form.Prefer4k" Color="Color.Primary" Class="mt-4" Label="Request in 4K when Seerr has a 4K server" />
+                    <MudNumericField T="int" @bind-Value="_form.Limit" Label="Requests listed" Min="1" Max="Requests.RequestOptions.MaxLimit" Class="mt-2" HideSpinButtons="true" />
 
-            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Requests</MudText>
-            <MudSelect T="int" @bind-Value="_form.RequestGroupId" Label="Who may search and request" Class="mt-2"
-                       HelperText="Requests are made as the person's own Seerr account (same Plex email, or Plex or Jellyfin user name), so Seerr's permissions and quotas apply.">
-                @foreach (var (id, name) in GroupChoices())
-                {
-                    <MudSelectItem T="int" Value="id">@name</MudSelectItem>
-                }
-            </MudSelect>
-            <MudSwitch @bind-Value="_form.LimitUser" Color="Color.Primary" Class="mt-4" Label="Show people only their own requests (Co-Admins and Admins see everyone's)" />
-            <MudSelect T="string" @bind-Value="_form.TvDefault" Label="A series request asks for" Class="mt-2">
-                <MudSelectItem T="string" Value="@("all")">Every season</MudSelectItem>
-                <MudSelectItem T="string" Value="@("first")">The first season</MudSelectItem>
-                <MudSelectItem T="string" Value="@("last")">The latest season</MudSelectItem>
-            </MudSelect>
-            <MudSwitch @bind-Value="_form.Prefer4k" Color="Color.Primary" Class="mt-4" Label="Request in 4K when Seerr has a 4K server" />
-            <MudNumericField T="int" @bind-Value="_form.Limit" Label="Requests listed" Min="1" Max="Requests.RequestOptions.MaxLimit" Class="mt-2" HideSpinButtons="true" />
+                    <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mt-4">Show</MudText>
+                    <MudSwitch @bind-Value="_form.DefaultFilterAvailable" Color="Color.Primary" Label="Available" />
+                    <MudSwitch @bind-Value="_form.DefaultFilterUnavailable" Color="Color.Primary" Label="Not available yet" />
+                    <MudSwitch @bind-Value="_form.DefaultFilterApproved" Color="Color.Primary" Label="Approved" />
+                    <MudSwitch @bind-Value="_form.DefaultFilterUnapproved" Color="Color.Primary" Label="Waiting for approval" />
+                    <MudSwitch @bind-Value="_form.DefaultFilterDenied" Color="Color.Primary" Label="Declined" />
 
-            <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mt-4">Show</MudText>
-            <MudSwitch @bind-Value="_form.DefaultFilterAvailable" Color="Color.Primary" Label="Available" />
-            <MudSwitch @bind-Value="_form.DefaultFilterUnavailable" Color="Color.Primary" Label="Not available yet" />
-            <MudSwitch @bind-Value="_form.DefaultFilterApproved" Color="Color.Primary" Label="Approved" />
-            <MudSwitch @bind-Value="_form.DefaultFilterUnapproved" Color="Color.Primary" Label="Waiting for approval" />
-            <MudSwitch @bind-Value="_form.DefaultFilterDenied" Color="Color.Primary" Label="Declined" />
+                    <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
+                                     HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+                </MudCardContent>
+                <MudCardActions>
+                    <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" >Test connection</MudButton>
+                </MudCardActions>
+            </MudCard>
 
-            <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
-                             HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
-        </MudCardContent>
-        <MudCardActions>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" Class="ml-2">Test connection</MudButton>
-        </MudCardActions>
-    </MudCard>
+            @if (_test is { } test)
+            {
+                <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)">@test.Message</MudAlert>
+            }
+        }
 
-    @if (_test is { } test)
-    {
-        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)">@test.Message</MudAlert>
-    }
-}
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _form, _url, _refreshSeconds };
+
+    private Task DiscardAsync() => LoadAsync();
+
     private OverseerrSettings? _form;
     private string? _url;
     private bool _hasKey;
@@ -94,6 +103,7 @@ else
         _hasKey = !string.IsNullOrWhiteSpace(sso.ApiKeyFile) || await services.GetRequiredService<SecretStore>().ExistsAsync(SeerrSsoSettings.ApiKeySecret);
         _refreshSeconds = _form.RefreshMs / 1000;
         _groups = await services.GetRequiredService<HomePortDb>().Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
+        _saved.Take(Snapshot);
     }
 
     private IEnumerable<(int Id, string Name)> GroupChoices()

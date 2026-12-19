@@ -16,80 +16,78 @@
 
 <PageTitle>Trakt · Homepage · Admin · HomePort</PageTitle>
 
-<div class="hp-page-header">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Trakt</MudText>
-        <MudText Class="mud-text-secondary">
-            Episodes and movies coming up on one Trakt account's calendar, as a homepage card and in the calendar. HomePort
-            keeps the account's tokens on the server and renews them on its own; nobody's browser ever sees them.
-        </MudText>
-    </div>
-</div>
-
-@if (_form is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    @if (_outcome is { } outcome)
-    {
-        <MudAlert Severity="@(outcome.Ok ? Severity.Success : Severity.Warning)" Class="mb-4" role="status">@outcome.Message</MudAlert>
-    }
-
-    <MudPaper Outlined="true" Class="pa-4 mb-4">
-        <MudText Typo="Typo.h6" HtmlTag="h2">Trakt app</MudText>
-        <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
-            Create an app at <MudLink Href="https://trakt.tv/oauth/applications/new" Target="_blank" rel="noopener noreferrer">trakt.tv/oauth/applications</MudLink>
-            with this redirect URI, then copy its client id and secret here.
-        </MudText>
-        <MudTextField T="string" Value="_redirectUri" Label="Redirect URI" ReadOnly="true" Class="mt-2"
-                      HelperText="Set HomePort's public URL (HomePort__PublicUrl) if Trakt should send people back to another address." />
-        @if (!_isAdmin)
+<AdminPageShell Title="Trakt">
+    <DescriptionContent>
+        Episodes and movies coming up on one Trakt account's calendar, as a homepage card and in the calendar. HomePort
+        keeps the account's tokens on the server and renews them on its own; nobody's browser ever sees them.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_form is null)
         {
-            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-4">@TraktAdmin.OnlyAdmins</MudAlert>
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
         }
-        <MudTextField T="string" @bind-Value="_form.ClientId" Label="Client id" Class="mt-4" MaxLength="TraktAdmin.MaxClientIdLength" Disabled="!_isAdmin" />
-        <MudTextField T="string" @bind-Value="_form.ClientSecret" Label="Client secret" InputType="InputType.Password" Class="mt-4" MaxLength="512"
-                      Disabled="!_isAdmin" autocomplete="new-password"
-                      HelperText="Write-only: leave as is to keep it, clear it to remove it." />
-    </MudPaper>
-
-    <MudPaper Outlined="true" Class="pa-4 mb-4">
-        <MudText Typo="Typo.h6" HtmlTag="h2">Account</MudText>
-        <MudText Class="mt-1" role="status">@AccountText</MudText>
-        <div class="d-flex flex-wrap gap-2 mt-4">
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Connect" Disabled="!CanConnect">
-                @(_linked ? "Connect another account" : "Connect a Trakt account")
-            </MudButton>
-            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin || !_linked">Test connection</MudButton>
-            <MudButton Variant="Variant.Text" Color="Color.Error" OnClick="UnlinkAsync" Disabled="_busy || !_isAdmin || !_linked">Disconnect</MudButton>
-        </div>
-        @if (_isAdmin && !CanConnect)
+        else
         {
-            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Save the client id and secret first.</MudText>
-        }
-        @if (_test is { } test)
-        {
-            <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
-        }
-    </MudPaper>
+            @if (_outcome is { } outcome)
+            {
+                <MudAlert Severity="@(outcome.Ok ? Severity.Success : Severity.Warning)" Class="mb-4" role="status">@outcome.Message</MudAlert>
+            }
 
-    <MudPaper Outlined="true" Class="pa-4">
-        <MudText Typo="Typo.h6" HtmlTag="h2">Calendar</MudText>
-        <MudGrid Class="mt-1">
-            <MudItem xs="12" sm="6">
-                <MudNumericField T="int" @bind-Value="_form.PastDays" Label="Days back" Min="0" Max="TraktSettings.MaxDays" HideSpinButtons="true"
-                                 HelperText="How far back the calendar reads Trakt" />
-            </MudItem>
-            <MudItem xs="12" sm="6">
-                <MudNumericField T="int" @bind-Value="_form.FutureDays" Label="Days ahead" Min="0" Max="TraktSettings.MaxDays" HideSpinButtons="true"
-                                 HelperText="The card shows today to this many days ahead" />
-            </MudItem>
-        </MudGrid>
-    </MudPaper>
-    <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
-}
+            <MudPaper Outlined="true" Class="pa-4 mb-4">
+                <MudText Typo="Typo.h6" HtmlTag="h2">Trakt app</MudText>
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
+                    Create an app at <MudLink Href="https://trakt.tv/oauth/applications/new" Target="_blank" rel="noopener noreferrer">trakt.tv/oauth/applications</MudLink>
+                    with this redirect URI, then copy its client id and secret here.
+                </MudText>
+                <MudTextField T="string" Value="_redirectUri" Label="Redirect URI" ReadOnly="true" Class="mt-2"
+                              HelperText="Set HomePort's public URL (HomePort__PublicUrl) if Trakt should send people back to another address." />
+                @if (!_isAdmin)
+                {
+                    <MudAlert Severity="Severity.Info" Dense="true" Class="mt-4">@TraktAdmin.OnlyAdmins</MudAlert>
+                }
+                <MudTextField T="string" @bind-Value="_form.ClientId" Label="Client id" Class="mt-4" MaxLength="TraktAdmin.MaxClientIdLength" Disabled="!_isAdmin" />
+                <MudTextField T="string" @bind-Value="_form.ClientSecret" Label="Client secret" InputType="InputType.Password" Class="mt-4" MaxLength="512"
+                              Disabled="!_isAdmin" autocomplete="new-password"
+                              HelperText="Write-only: leave as is to keep it, clear it to remove it." />
+            </MudPaper>
+
+            <MudPaper Outlined="true" Class="pa-4 mb-4">
+                <MudText Typo="Typo.h6" HtmlTag="h2">Account</MudText>
+                <MudText Class="mt-1" role="status">@AccountText</MudText>
+                <div class="d-flex flex-wrap gap-2 mt-4">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="Connect" Disabled="!CanConnect">
+                        @(_linked ? "Connect another account" : "Connect a Trakt account")
+                    </MudButton>
+                    <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin || !_linked">Test connection</MudButton>
+                    <MudButton Variant="Variant.Text" Color="Color.Error" OnClick="UnlinkAsync" Disabled="_busy || !_isAdmin || !_linked">Disconnect</MudButton>
+                </div>
+                @if (_isAdmin && !CanConnect)
+                {
+                    <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Save the client id and secret first.</MudText>
+                }
+                @if (_test is { } test)
+                {
+                    <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
+                }
+            </MudPaper>
+
+            <MudPaper Outlined="true" Class="pa-4">
+                <MudText Typo="Typo.h6" HtmlTag="h2">Calendar</MudText>
+                <MudGrid Class="mt-1">
+                    <MudItem xs="12" sm="6">
+                        <MudNumericField T="int" @bind-Value="_form.PastDays" Label="Days back" Min="0" Max="TraktSettings.MaxDays" HideSpinButtons="true"
+                                         HelperText="How far back the calendar reads Trakt" />
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudNumericField T="int" @bind-Value="_form.FutureDays" Label="Days ahead" Min="0" Max="TraktSettings.MaxDays" HideSpinButtons="true"
+                                         HelperText="The card shows today to this many days ahead" />
+                    </MudItem>
+                </MudGrid>
+            </MudPaper>
+            <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+        }
+    </ChildContent>
+</AdminPageShell>
 
 @code {
     private readonly FormSnapshot _saved = new();

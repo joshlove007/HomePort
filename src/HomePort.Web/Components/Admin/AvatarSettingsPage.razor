@@ -9,54 +9,64 @@
 
 <PageTitle>Profile pictures · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-4">Profile pictures</MudText>
-
-@if (_settings is not null)
-{
-    <MudStack Spacing="4">
-        @if (!_isAdmin)
+<AdminPageShell Title="Profile pictures" Description="Where people's pictures come from, and when HomePort copies them again.">
+    <ChildContent>
+        @if (_settings is not null)
         {
-            <MudAlert Severity="Severity.Info">Only admins can change these settings.</MudAlert>
-        }
+            <MudStack Spacing="4">
+                @if (!_isAdmin)
+                {
+                    <MudAlert Severity="Severity.Info">Only admins can change these settings.</MudAlert>
+                }
 
-        <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">At sign-in</MudText></MudCardHeader>
-            <MudCardContent>
-                <MudText Class="mb-2">
-                    After a directory sign-in HomePort copies the person's directory photo; after single sign-on, their Microsoft
-                    photo (Entra ID) or the picture the provider names. People can also upload their own on their account page.
-                </MudText>
-                <MudSwitch T="bool" @bind-Value="_settings.Sync" Color="Color.Primary" Disabled="!_isAdmin" Label="Copy profile pictures when people sign in" />
-                <MudSwitch T="bool" @bind-Value="_settings.Overwrite" Color="Color.Primary" Disabled="!_isAdmin" Label="Replace pictures people picked themselves" />
-                <MudSwitch T="bool" @bind-Value="_settings.FromDirectory" Color="Color.Primary" Disabled="!_isAdmin" Label="Use the directory photo when single sign-on has none (needs LDAP)" />
-            </MudCardContent>
-        </MudCard>
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">At sign-in</MudText></MudCardHeader>
+                    <MudCardContent>
+                        <MudText Class="mb-2">
+                            After a directory sign-in HomePort copies the person's directory photo; after single sign-on, their Microsoft
+                            photo (Entra ID) or the picture the provider names. People can also upload their own on their account page.
+                        </MudText>
+                        <MudSwitch T="bool" @bind-Value="_settings.Sync" Color="Color.Primary" Disabled="!_isAdmin" Label="Copy profile pictures when people sign in" />
+                        <MudSwitch T="bool" @bind-Value="_settings.Overwrite" Color="Color.Primary" Disabled="!_isAdmin" Label="Replace pictures people picked themselves" />
+                        <MudSwitch T="bool" @bind-Value="_settings.FromDirectory" Color="Color.Primary" Disabled="!_isAdmin" Label="Use the directory photo when single sign-on has none (needs LDAP)" />
+                    </MudCardContent>
+                </MudCard>
 
-        <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Scheduled directory refresh</MudText></MudCardHeader>
-            <MudCardContent>
-                <MudText Class="mb-2">Re-reads everyone's directory photo with the LDAP lookup account (set on the sign-in page).</MudText>
-                <MudSwitch T="bool" @bind-Value="_settings.CronEnabled" Color="Color.Primary" Disabled="!_isAdmin" Label="Refresh on a schedule" />
-                <MudTextField T="string" Label="Schedule (cron)" @bind-Value="_settings.CronSchedule" Disabled="!_isAdmin" Immediate="true"
-                              Error="@(!CronExpression.TryParse(_settings.CronSchedule, out _))" ErrorText="Five fields: minute hour day month weekday"
-                              HelperText="@ScheduleHelp" Class="mt-2" />
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Scheduled directory refresh</MudText></MudCardHeader>
+                    <MudCardContent>
+                        <MudText Class="mb-2">Re-reads everyone's directory photo with the LDAP lookup account (set on the sign-in page).</MudText>
+                        <MudSwitch T="bool" @bind-Value="_settings.CronEnabled" Color="Color.Primary" Disabled="!_isAdmin" Label="Refresh on a schedule" />
+                        <MudTextField T="string" Label="Schedule (cron)" @bind-Value="_settings.CronSchedule" Disabled="!_isAdmin" Immediate="true"
+                                      Error="@(!CronExpression.TryParse(_settings.CronSchedule, out _))" ErrorText="Five fields: minute hour day month weekday"
+                                      HelperText="@ScheduleHelp" Class="mt-2" />
+                        @if (_isAdmin)
+                        {
+                            <MudButton Variant="Variant.Outlined" OnClick="RefreshAsync" Disabled="_busy" Class="mt-3">Refresh directory photos now</MudButton>
+                        }
+                    </MudCardContent>
+                </MudCard>
+
                 @if (_isAdmin)
                 {
-                    <MudButton Variant="Variant.Outlined" OnClick="RefreshAsync" Disabled="_busy" Class="mt-3">Refresh directory photos now</MudButton>
+                    <div>
+                    </div>
                 }
-            </MudCardContent>
-        </MudCard>
-
-        @if (_isAdmin)
-        {
-            <div>
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-            </div>
+            </MudStack>
         }
-    </MudStack>
-}
+
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _settings };
+
+    private Task DiscardAsync() => LoadAsync();
+
     private AvatarSettings? _settings;
     private bool _isAdmin;
     private bool _busy;
@@ -72,6 +82,7 @@
     {
         _settings = await ReadAsync(db => new SettingsStore(db, Time).GetAsync<AvatarSettings>(AvatarSettings.Section));
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
+        _saved.Take(Snapshot);
     }
 
     private async Task SaveAsync()

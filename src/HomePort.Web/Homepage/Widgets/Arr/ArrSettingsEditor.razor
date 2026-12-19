@@ -8,68 +8,77 @@
 @inject ILogger<SecretStore> SecretLog
 
 @* The settings form of one *arr app, shared by the Sonarr, Radarr and Lidarr pages. *@
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">@App.Name</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    Upcoming @App.Items from @(App.Name)'s calendar and its download queue, as two homepage cards. HomePort calls @App.Name
-    from the server, so the API key (@App.Name: Settings, General, Security) never reaches anyone's browser. Switch the
-    cards on and choose who sees them under <MudLink Href="/admin/homepage">Homepage widgets</MudLink>.
-</MudText>
+<AdminPageShell Title="@App.Name">
+    <DescriptionContent>
+        Upcoming @App.Items from @(App.Name)'s calendar and its download queue, as two homepage cards. HomePort calls @App.Name
+        from the server, so the API key (@App.Name: Settings, General, Security) never reaches anyone's browser.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_form is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudCard Outlined="true" Class="mb-4">
+                <MudCardContent>
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+                    @if (!_isAdmin)
+                    {
+                        <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">Only admins can change the URL, the API key and the certificate options, or test the connection.</MudAlert>
+                    }
+                    <MudTextField T="string" @bind-Value="_url" Label="URL" Placeholder="@Placeholder" Class="mt-2" MaxLength="ArrAdmin.MaxUrlLength" Disabled="!_isAdmin"
+                                  HelperText="The address HomePort's server uses, with any URL base. Several servers: separate the URLs with commas." />
+                    <MudTextField T="string" @bind-Value="_token" Label="API key" InputType="InputType.Password" Class="mt-4" MaxLength="ArrAdmin.MaxTokenLength" Disabled="!_isAdmin"
+                                  HelperText="Write-only. Leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check. Several servers: one key per URL, in the same order." autocomplete="new-password" />
+                    <MudSwitch T="bool" @bind-Value="_disableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+                    <MudSwitch T="bool" @bind-Value="_useCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin" Label="Check the HTTPS certificate against the custom CA uploaded under Homepage widgets" />
 
-@if (_form is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudCard Outlined="true" Class="mb-4">
-        <MudCardContent>
-            <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-            @if (!_isAdmin)
-            {
-                <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">Only admins can change the URL, the API key and the certificate options, or test the connection.</MudAlert>
-            }
-            <MudTextField T="string" @bind-Value="_url" Label="URL" Placeholder="@Placeholder" Class="mt-2" MaxLength="ArrAdmin.MaxUrlLength" Disabled="!_isAdmin"
-                          HelperText="The address HomePort's server uses, with any URL base. Several servers: separate the URLs with commas." />
-            <MudTextField T="string" @bind-Value="_token" Label="API key" InputType="InputType.Password" Class="mt-4" MaxLength="ArrAdmin.MaxTokenLength" Disabled="!_isAdmin"
-                          HelperText="Write-only. Leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check. Several servers: one key per URL, in the same order." autocomplete="new-password" />
-            <MudSwitch T="bool" @bind-Value="_disableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
-            <MudSwitch T="bool" @bind-Value="_useCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin" Label="Check the HTTPS certificate against the custom CA uploaded under Homepage widgets" />
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Calendar</MudText>
+                    @if (App.HasUnmonitored)
+                    {
+                        <MudSwitch T="bool" @bind-Value="_unmonitored" Color="Color.Primary" Class="mt-2" Label="@($"Include unmonitored {App.Items}")" />
+                    }
+                    @if (App.HasReleaseTypes)
+                    {
+                        <MudSwitch T="bool" @bind-Value="_physicalRelease" Color="Color.Primary" Label="Physical releases" />
+                        <MudSwitch T="bool" @bind-Value="_digitalRelease" Color="Color.Primary" Label="Digital releases" />
+                        <MudSwitch T="bool" @bind-Value="_cinemaRelease" Color="Color.Primary" Label="Cinema releases" />
+                    }
+                    <MudGrid Class="mt-2">
+                        <MudItem xs="12" sm="6">
+                            <MudNumericField T="int" @bind-Value="_pastDays" Label="Days back" Min="0" Max="CalendarWindowSettings.MaxDays" HideSpinButtons="true"
+                                             HelperText="Shared by every calendar app" />
+                        </MudItem>
+                        <MudItem xs="12" sm="6">
+                            <MudNumericField T="int" @bind-Value="_futureDays" Label="Days ahead" Min="0" Max="CalendarWindowSettings.MaxDays" HideSpinButtons="true"
+                                             HelperText="The upcoming card shows today to this many days ahead" />
+                        </MudItem>
+                    </MudGrid>
+                </MudCardContent>
+                <MudCardActions Class="gap-2 px-4 pb-4">
+                    <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin">Test connection</MudButton>
+                </MudCardActions>
+            </MudCard>
 
-            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Calendar</MudText>
-            @if (App.HasUnmonitored)
+            @if (_test is { } test)
             {
-                <MudSwitch T="bool" @bind-Value="_unmonitored" Color="Color.Primary" Class="mt-2" Label="@($"Include unmonitored {App.Items}")" />
+                <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
             }
-            @if (App.HasReleaseTypes)
-            {
-                <MudSwitch T="bool" @bind-Value="_physicalRelease" Color="Color.Primary" Label="Physical releases" />
-                <MudSwitch T="bool" @bind-Value="_digitalRelease" Color="Color.Primary" Label="Digital releases" />
-                <MudSwitch T="bool" @bind-Value="_cinemaRelease" Color="Color.Primary" Label="Cinema releases" />
-            }
-            <MudGrid Class="mt-2">
-                <MudItem xs="12" sm="6">
-                    <MudNumericField T="int" @bind-Value="_pastDays" Label="Days back" Min="0" Max="CalendarWindowSettings.MaxDays" HideSpinButtons="true"
-                                     HelperText="Shared by every calendar app" />
-                </MudItem>
-                <MudItem xs="12" sm="6">
-                    <MudNumericField T="int" @bind-Value="_futureDays" Label="Days ahead" Min="0" Max="CalendarWindowSettings.MaxDays" HideSpinButtons="true"
-                                     HelperText="The upcoming card shows today to this many days ahead" />
-                </MudItem>
-            </MudGrid>
-        </MudCardContent>
-        <MudCardActions Class="gap-2 px-4 pb-4">
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin">Test connection</MudButton>
-        </MudCardActions>
-    </MudCard>
+        }
 
-    @if (_test is { } test)
-    {
-        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
-    }
-}
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _url, _token, _disableCertCheck, _useCustomCertificate, _unmonitored, _cinemaRelease, _digitalRelease, _physicalRelease, _pastDays, _futureDays };
+
+    private Task DiscardAsync() => LoadAsync();
+
     [Parameter]
     [EditorRequired]
     public ArrApp App { get; set; } = default!;
@@ -109,6 +118,7 @@ else
         _isAdmin = await ReadAsync(db => AdminPage.ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is { GroupId: GroupLevels.Admin };
         (_url, _token, _disableCertCheck, _useCustomCertificate, _unmonitored) = (_form.Url, _form.Token, _form.DisableCertCheck, _form.UseCustomCertificate, _form.Unmonitored);
         (_cinemaRelease, _digitalRelease, _physicalRelease, _pastDays, _futureDays) = (_form.CinemaRelease, _form.DigitalRelease, _form.PhysicalRelease, _form.PastDays, _form.FutureDays);
+        _saved.Take(Snapshot);
     }
 
     private ArrForm Form() => new(_url, _token, _disableCertCheck, _useCustomCertificate, _unmonitored, _cinemaRelease, _digitalRelease, _physicalRelease, _pastDays, _futureDays);

@@ -1,0 +1,86 @@
+@using HomePort.Web.Admin.Overview
+@inject NavigationManager Navigation
+
+@* The admin page template (docs/development.md, "Admin page template"): a header with the title, one line of
+   description and the page's primary action on the right; a widget settings page's switch, who-sees-it and refresh
+   strip under it; then one content column at most 720px wide, with an optional help column to its right from 1280px
+   (below the content on narrower screens). Settings save through UnsavedChangesBar, not a Save button per card. *@
+<div class="@Css">
+    <div class="hp-page-header">
+        @if (Icon is not null)
+        {
+            <span class="hp-page-icon" aria-hidden="true">@Icon</span>
+        }
+        <div class="hp-page-heading">
+            <MudText Typo="Typo.h5" HtmlTag="h1">@Title</MudText>
+            @if (Description is not null || DescriptionContent is not null)
+            {
+                <MudText Class="hp-page-description mud-text-secondary">
+                    @Description@DescriptionContent
+                    @if (Docs is { } docs)
+                    {
+                        <MudLink Href="@DocsUrl(docs)" Target="_blank" rel="noopener" Class="hp-page-docs">Read the guide<span class="hp-visually-hidden"> (opens in a new window)</span></MudLink>
+                    }
+                </MudText>
+            }
+        </div>
+        @if (Actions is not null)
+        {
+            <div class="hp-page-actions">@Actions</div>
+        }
+    </div>
+    @if (AdminNav.HomepageSettingsAt(CurrentPath) is { } widgetPage)
+    {
+        <WidgetPlacement @key="widgetPage.Href" SettingsPage="@widgetPage.Href" ShowRefresh="!widgetPage.EditsRefresh" />
+    }
+    <div class="hp-page-body">
+        <div class="hp-page-main">@ChildContent</div>
+        @if (Help is not null)
+        {
+            <aside class="hp-page-help" aria-label="About this page">@Help</aside>
+        }
+    </div>
+</div>
+
+@code {
+    /// <summary>The page's <c>h1</c>.</summary>
+    [Parameter, EditorRequired]
+    public string Title { get; set; } = string.Empty;
+
+    /// <summary>A logo before the title (a single sign-on provider's).</summary>
+    [Parameter]
+    public RenderFragment? Icon { get; set; }
+
+    /// <summary>One line under the title saying what the page is for.</summary>
+    [Parameter]
+    public string? Description { get; set; }
+
+    /// <summary>The description with markup (links); shown after <see cref="Description"/>.</summary>
+    [Parameter]
+    public RenderFragment? DescriptionContent { get; set; }
+
+    /// <summary>A file in the repository's docs folder (<c>gate.md</c>), linked as "Read the guide".</summary>
+    [Parameter]
+    public string? Docs { get; set; }
+
+    /// <summary>The page's one primary action (Add tab, Add app), right of the title.</summary>
+    [Parameter]
+    public RenderFragment? Actions { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>Notes beside the form on wide screens (what a setting does, where to find a key).</summary>
+    [Parameter]
+    public RenderFragment? Help { get; set; }
+
+    /// <summary>Lists and tables: no 720px cap on the content column.</summary>
+    [Parameter]
+    public bool Wide { get; set; }
+
+    private string Css => "hp-admin-page" + (Wide ? " hp-admin-page-wide" : string.Empty) + (Help is null ? string.Empty : " hp-admin-page-help");
+
+    private string CurrentPath => "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0];
+
+    internal static string DocsUrl(string file) => $"{AdminOverview.RepositoryUrl}/blob/main/docs/{file}";
+}

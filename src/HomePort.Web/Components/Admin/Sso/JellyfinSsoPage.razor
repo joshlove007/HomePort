@@ -1,7 +1,7 @@
 @page "/admin/sso/jellyfin"
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Jellyfin", Icon = Icons.Material.Filled.Movie, Group = "Sign-in & SSO", Order = 33)]
+@attribute [AdminNav("Jellyfin", Icon = Icons.Material.Filled.Movie, Group = "Sign-in & SSO", Order = 33, Logo = "jellyfin")]
 @using HomePort.Web.Sso
 @using HomePort.Web.Sso.Jellyfin
 @inject IServiceScopeFactory Scopes
@@ -11,97 +11,108 @@
 
 <PageTitle>Jellyfin · Single sign-on · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Jellyfin</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    Signs people in to Jellyfin when they sign in to HomePort: with their password, or with Quick Connect when they use
-    single sign-on. Jellyfin's web client picks the session up from the <code>jellyfin_credentials</code> cookie through
-    the Organizr SSO plugin.
-</MudText>
+<AdminPageShell Title="Jellyfin">
+    <DescriptionContent>
+        Signs people in to Jellyfin when they sign in to HomePort: with their password, or with Quick Connect when they use
+        single sign-on. Jellyfin's web client picks the session up from the <code>jellyfin_credentials</code> cookie through
+        the Organizr SSO plugin. The plugin reads it with scripts, so put Jellyfin's public address behind the built-in gate
+        (Admin > Gate): then only Jellyfin's own host gets that cookie, not every app under the cookie domain.
+    </DescriptionContent>
+    <ChildContent>
+        @if (string.IsNullOrWhiteSpace(Options.CookieDomain))
+        {
+            <MudAlert Severity="Severity.Warning" Class="mb-4">
+                <code>HomePort__CookieDomain</code> isn't set, so HomePort can't share a cookie with Jellyfin's subdomain and
+                does nothing at sign-in. Set it (for example <code>.example.com</code>) and restart HomePort.
+            </MudAlert>
+        }
 
-@if (string.IsNullOrWhiteSpace(Options.CookieDomain))
-{
-    <MudAlert Severity="Severity.Warning" Class="mb-4">
-        <code>HomePort__CookieDomain</code> isn't set, so HomePort can't share a cookie with Jellyfin's subdomain and
-        does nothing at sign-in. Set it (for example <code>.example.com</code>) and restart HomePort.
-    </MudAlert>
-}
-
-@if (_settings is null)
-{
-    <MudProgressLinear Indeterminate="true" />
-}
-else
-{
-    @if (!_isAdmin)
-    {
-        <MudAlert Severity="Severity.Info" Class="mb-4">Only Admins can change these settings: they decide where people's passwords are sent. You can run the test and manage the plugin.</MudAlert>
-    }
-
-    <MudCard Outlined="true" Class="mb-6">
-        <MudCardContent>
-            <MudForm Disabled="@(!_isAdmin)">
-                <MudSwitch @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Sign people in to Jellyfin when they sign in to HomePort" />
-                <MudTextField @bind-Value="_settings.Url" Label="Jellyfin API URL" Placeholder="http://jellyfin:8096" Class="mt-4"
-                              HelperText="Where HomePort reaches Jellyfin. People's passwords are sent here at sign-in, so prefer https unless it's on a private network." />
-                @if (SsoUrls.IsHttpsIpAddress(_settings.Url) && !_settings.DisableCertCheck)
-                {
-                    <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
-                        This address is an IP address. HomePort still checks its certificate, so the certificate must name
-                        this IP address, unless you check it against the uploaded CA or turn the certificate check off below.
-                    </MudAlert>
-                }
-                <MudTextField @bind-Value="_settings.PublicUrl" Label="Public Jellyfin URL" Placeholder="https://jellyfin.example.com" Class="mt-4"
-                              HelperText="The address browsers use. Leave empty to use the API URL." />
-                <MudTextField @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4"
-                              HelperText="Write-only. Needed for Quick Connect and the plugin install. Leave as is to keep the stored key, clear it to remove it." />
-                <MudTextField @bind-Value="_settings.ApiKeyFile" Label="Or read the API key from a file" Placeholder="file:/run/secrets/jellyfin_api_key" Class="mt-4" />
-                <MudSwitch @bind-Value="_settings.QuickConnectForOidc" Color="Color.Primary" Class="mt-4"
-                           Label="Sign single sign-on users in to Jellyfin and Seerr with Quick Connect (their Jellyfin account is found by the names their identity provider or an admin confirmed)" />
-                <MudSwitch @bind-Value="_settings.DisableCertCheck" Color="Color.Warning" Class="mt-2" Label="Accept any TLS certificate from the API URL" />
-                <MudSwitch @bind-Value="_settings.UseCustomCertificate" Color="Color.Primary" Class="mt-2" Label="Check the API URL's certificate against the CA uploaded in the homepage settings" />
-                <MudTextField @bind-Value="_settings.PluginRepository" Label="Plugin repository" Class="mt-4"
-                              HelperText="The manifest the plugin install adds to Jellyfin. Jellyfin runs code from it, so only use one you trust." />
-            </MudForm>
-        </MudCardContent>
-        <MudCardActions>
-            @if (_isAdmin)
+        @if (_settings is null)
+        {
+            <MudProgressLinear Indeterminate="true" />
+        }
+        else
+        {
+            @if (!_isAdmin)
             {
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+                <MudAlert Severity="Severity.Info" Class="mb-4">Only Admins can change these settings: they decide where people's passwords are sent. You can run the test and manage the plugin.</MudAlert>
             }
-            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" Class="ml-2">Test saved settings</MudButton>
-        </MudCardActions>
-    </MudCard>
 
-    @if (_checks is { Count: > 0 })
-    {
-        <MudStack Spacing="1" Class="mb-6">
-            @foreach (var check in _checks)
-            {
-                <MudAlert Severity="@(check.Ok ? Severity.Success : Severity.Error)" Dense="true">@check.Text</MudAlert>
-            }
-        </MudStack>
-    }
+            <MudCard Outlined="true" Class="mb-6">
+                <MudCardContent>
+                    <MudForm Disabled="@(!_isAdmin)">
+                        <MudSwitch @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Sign people in to Jellyfin when they sign in to HomePort" />
+                        <MudTextField @bind-Value="_settings.Url" Label="Jellyfin API URL" Placeholder="http://jellyfin:8096" Class="mt-4"
+                                      HelperText="Where HomePort reaches Jellyfin. People's passwords are sent here at sign-in, so prefer https unless it's on a private network." />
+                        @if (SsoUrls.IsHttpsIpAddress(_settings.Url) && !_settings.DisableCertCheck)
+                        {
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
+                                This address is an IP address. HomePort still checks its certificate, so the certificate must name
+                                this IP address, unless you check it against the uploaded CA or turn the certificate check off below.
+                            </MudAlert>
+                        }
+                        <MudTextField @bind-Value="_settings.PublicUrl" Label="Public Jellyfin URL" Placeholder="https://jellyfin.example.com" Class="mt-4"
+                                      HelperText="The address browsers use. Leave empty to use the API URL." />
+                        <MudTextField @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4"
+                                      HelperText="Write-only. Needed for Quick Connect and the plugin install. Leave as is to keep the stored key, clear it to remove it." />
+                        <MudTextField @bind-Value="_settings.ApiKeyFile" Label="Or read the API key from a file" Placeholder="file:/run/secrets/jellyfin_api_key" Class="mt-4" />
+                        <MudSwitch @bind-Value="_settings.QuickConnectForOidc" Color="Color.Primary" Class="mt-4"
+                                   Label="Sign single sign-on users in to Jellyfin and Seerr with Quick Connect (their Jellyfin account is found by the names their identity provider or an admin confirmed)" />
+                        <MudSwitch @bind-Value="_settings.DisableCertCheck" Color="Color.Warning" Class="mt-2" Label="Accept any TLS certificate from the API URL" />
+                        <MudSwitch @bind-Value="_settings.UseCustomCertificate" Color="Color.Primary" Class="mt-2" Label="Check the API URL's certificate against the CA uploaded in the homepage settings" />
+                        <MudTextField @bind-Value="_settings.PluginRepository" Label="Plugin repository" Class="mt-4"
+                                      HelperText="The manifest the plugin install adds to Jellyfin. Jellyfin runs code from it, so only use one you trust." />
+                    </MudForm>
+                </MudCardContent>
+                <MudCardActions>
+                    @if (_isAdmin)
+                    {
+                    }
+                    <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" Class="ml-2">Test saved settings</MudButton>
+                </MudCardActions>
+            </MudCard>
 
-    <MudCard Outlined="true" Class="mb-6">
-        <MudCardContent>
-            <MudText Typo="Typo.h6" HtmlTag="h2">Organizr SSO plugin</MudText>
-            <MudText Class="mud-text-secondary">
-                Jellyfin needs this plugin to read the cookie on its own subdomain. Installing adds the repository, installs
-                the plugin and restarts Jellyfin unless someone is watching.
-            </MudText>
-            @if (_plugin is { } plugin)
+            @if (_checks is { Count: > 0 })
             {
-                <MudAlert Severity="@(plugin.Succeeded ? Severity.Info : Severity.Error)" Dense="true" Class="mt-3">@plugin.Message</MudAlert>
+                <MudStack Spacing="1" Class="mb-6">
+                    @foreach (var check in _checks)
+                    {
+                        <MudAlert Severity="@(check.Ok ? Severity.Success : Severity.Error)" Dense="true">@check.Text</MudAlert>
+                    }
+                </MudStack>
             }
-        </MudCardContent>
-        <MudCardActions>
-            <MudButton Variant="Variant.Outlined" OnClick="CheckPluginAsync" Disabled="_busy">Check</MudButton>
-            <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="InstallPluginAsync" Disabled="_busy" Class="ml-2">Install</MudButton>
-        </MudCardActions>
-    </MudCard>
-}
+
+            <MudCard Outlined="true" Class="mb-6">
+                <MudCardContent>
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Organizr SSO plugin</MudText>
+                    <MudText Class="mud-text-secondary">
+                        Jellyfin needs this plugin to read the cookie on its own subdomain. Installing adds the repository, installs
+                        the plugin and restarts Jellyfin unless someone is watching.
+                    </MudText>
+                    @if (_plugin is { } plugin)
+                    {
+                        <MudAlert Severity="@(plugin.Succeeded ? Severity.Info : Severity.Error)" Dense="true" Class="mt-3">@plugin.Message</MudAlert>
+                    }
+                </MudCardContent>
+                <MudCardActions>
+                    <MudButton Variant="Variant.Outlined" OnClick="CheckPluginAsync" Disabled="_busy">Check</MudButton>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="InstallPluginAsync" Disabled="_busy" Class="ml-2">Install</MudButton>
+                </MudCardActions>
+            </MudCard>
+        }
+
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _settings, _apiKey };
+
+    private Task DiscardAsync() => LoadAsync();
+
     private JellyfinSsoSettings? _settings;
     private string? _apiKey;
     private bool _isAdmin;
@@ -126,6 +137,7 @@ else
         await using var scope = Scopes.CreateAsyncScope();
         _settings = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<JellyfinSsoSettings>(JellyfinSsoSettings.Section);
         _apiKey = await scope.ServiceProvider.GetRequiredService<SecretStore>().ExistsAsync(JellyfinSsoSettings.ApiKeySecret) ? SecretStore.Masked : string.Empty;
+        _saved.Take(Snapshot);
     }
 
     private async Task SaveAsync()

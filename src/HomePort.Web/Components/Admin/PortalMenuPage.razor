@@ -8,59 +8,59 @@
 
 <PageTitle>Menu · Admin · HomePort</PageTitle>
 
-<div class="hp-page-header">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Menu</MudText>
-        <MudText Class="mud-text-secondary">How the portal lists tabs. People can choose their own navigation style on their account page.</MudText>
-    </div>
-</div>
-
-@if (_settings is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudPaper Outlined="true" Class="pa-4">
-        <MudStack Spacing="3">
-            <MudSelect T="string" @bind-Value="_settings.NavigationStyle" Disabled="_busy" Label="Navigation style" Variant="Variant.Outlined"
-                       HelperText="One or the other: the sidebar (hidden and shown with the menu button), or the app launcher (9-dot button) with tabs at full width. Ctrl+K search works with both.">
-                <MudSelectItem T="string" Value="@PortalNavigation.Sidebar">Sidebar</MudSelectItem>
-                <MudSelectItem T="string" Value="@PortalNavigation.Launcher">App launcher</MudSelectItem>
-            </MudSelect>
-            <MudSelect T="string" @bind-Value="_settings.UnsortedTabs" Disabled="_busy" Label="Tabs without a category" HelperText="Where the sidebar lists tabs that aren't in a category.">
-                <MudSelectItem T="string" Value="@("top")">Above the categories</MudSelectItem>
-                <MudSelectItem T="string" Value="@("bottom")">Below the categories</MudSelectItem>
-            </MudSelect>
-            <MudSelect T="string" @bind-Value="_settings.IconBackgrounds" Disabled="_busy" Label="Icon backgrounds" Variant="Variant.Outlined"
-                       HelperText="Behind the app icons in the sidebar, the launcher and search. Subtle helps dark or one-colour logos stand out.">
-                <MudSelectItem T="string" Value="@("none")">None</MudSelectItem>
-                <MudSelectItem T="string" Value="@("subtle")">Subtle</MudSelectItem>
-            </MudSelect>
-            <MudSwitch T="bool" @bind-Value="_settings.ExpandCategoriesByDefault" Disabled="_busy" Color="Color.Primary" Label="Open every sidebar category when the portal loads" />
-            <MudSwitch T="bool" @bind-Value="_settings.AutoCollapseCategories" Disabled="_busy" Color="Color.Primary" Label="Opening a sidebar category closes the others" />
-            <MudDivider />
-            <MudText Typo="Typo.subtitle1" HtmlTag="h2">Showing apps inside HomePort</MudText>
-            <MudSelect T="string" @bind-Value="_settings.FrameSources" Label="Pages the portal may show inside it" Variant="Variant.Outlined"
-                       HelperText="Each tab's own security is on the tab (Advanced). This limits which sites the portal may show at all.">
-                <MudSelectItem T="string" Value="@PortalSettings.AnyFrameSources">Any page (the default)</MudSelectItem>
-                <MudSelectItem T="string" Value="@PortalSettings.TabFrameSources">Only my tabs' addresses, plus the list below</MudSelectItem>
-            </MudSelect>
-            @if (_settings.LimitsFrameSources)
-            {
-                <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="hp-warning-text">
-                    An app that sends you to another site inside its tab, for example to sign in with Microsoft, Google or your own
-                    sign-in provider, goes blank there unless that site is in the list below.
-                </MudAlert>
-                <MudTextField T="string" @bind-Value="_settings.FrameSourcesList" Label="Other sites the portal may show" Variant="Variant.Outlined"
-                              Lines="3" Placeholder="https://login.example.com" Error="_invalidSources.Count > 0"
-                              ErrorText="@($"Not an address like https://login.example.com: {string.Join(", ", _invalidSources)}")"
-                              HelperText="One per line: https://host or https://host:port, nothing after it." />
-            }
-        </MudStack>
-    </MudPaper>
-    <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
-}
+<AdminPageShell Title="Menu">
+    <DescriptionContent>
+        How the portal lists tabs. People can choose their own navigation style on their account page.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_settings is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudPaper Outlined="true" Class="pa-4">
+                <MudStack Spacing="3">
+                    <MudSelect T="string" @bind-Value="_settings.NavigationStyle" Disabled="_busy" Label="Navigation style" Variant="Variant.Outlined"
+                               HelperText="One or the other: the sidebar (hidden and shown with the menu button), or the app launcher (9-dot button) with tabs at full width. Ctrl+K search works with both.">
+                        <MudSelectItem T="string" Value="@PortalNavigation.Sidebar">Sidebar</MudSelectItem>
+                        <MudSelectItem T="string" Value="@PortalNavigation.Launcher">App launcher</MudSelectItem>
+                    </MudSelect>
+                    <MudSelect T="string" @bind-Value="_settings.UnsortedTabs" Disabled="_busy" Label="Tabs without a category" HelperText="Where the sidebar lists tabs that aren't in a category.">
+                        <MudSelectItem T="string" Value="@("top")">Above the categories</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("bottom")">Below the categories</MudSelectItem>
+                    </MudSelect>
+                    <MudSelect T="string" @bind-Value="_settings.IconBackgrounds" Disabled="_busy" Label="Icon backgrounds" Variant="Variant.Outlined"
+                               HelperText="Behind the app icons in the sidebar, the launcher and search. Subtle helps dark or one-colour logos stand out.">
+                        <MudSelectItem T="string" Value="@("none")">None</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("subtle")">Subtle</MudSelectItem>
+                    </MudSelect>
+                    <MudSwitch T="bool" @bind-Value="_settings.ExpandCategoriesByDefault" Disabled="_busy" Color="Color.Primary" Label="Open every sidebar category when the portal loads" />
+                    <MudSwitch T="bool" @bind-Value="_settings.AutoCollapseCategories" Disabled="_busy" Color="Color.Primary" Label="Opening a sidebar category closes the others" />
+                    <MudDivider />
+                    <MudText Typo="Typo.subtitle1" HtmlTag="h2">Showing apps inside HomePort</MudText>
+                    <MudSelect T="string" @bind-Value="_settings.FrameSources" Label="Pages the portal may show inside it" Variant="Variant.Outlined"
+                               HelperText="Each tab's own security is on the tab (Advanced). This limits which sites the portal may show at all.">
+                        <MudSelectItem T="string" Value="@PortalSettings.AnyFrameSources">Any page (the default)</MudSelectItem>
+                        <MudSelectItem T="string" Value="@PortalSettings.TabFrameSources">Only my tabs' addresses, plus the list below</MudSelectItem>
+                    </MudSelect>
+                    @if (_settings.LimitsFrameSources)
+                    {
+                        <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="hp-warning-text">
+                            An app that sends you to another site inside its tab, for example to sign in with Microsoft, Google or your own
+                            sign-in provider, goes blank there unless that site is in the list below.
+                        </MudAlert>
+                        <MudTextField T="string" @bind-Value="_settings.FrameSourcesList" Label="Other sites the portal may show" Variant="Variant.Outlined"
+                                      Lines="3" Placeholder="https://login.example.com" Error="_invalidSources.Count > 0"
+                                      ErrorText="@($"Not an address like https://login.example.com: {string.Join(", ", _invalidSources)}")"
+                                      HelperText="One per line: https://host or https://host:port, nothing after it." />
+                    }
+                </MudStack>
+            </MudPaper>
+            <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+        }
+    </ChildContent>
+</AdminPageShell>
 
 @code {
     private PortalSettings? _settings;
