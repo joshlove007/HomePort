@@ -88,6 +88,7 @@ internal static partial class AuditText
         ["homepage.customca"] = "Changed custom certificate",
         ["homepage.pause"] = "Paused downloads",
         ["homepage.resume"] = "Resumed downloads",
+        ["homepage.download"] = "Sent a search result to download",
         ["homepage.unifi"] = "Changed UniFi widget",
         ["bookmark.create"] = "Added bookmark",
         ["bookmark.update"] = "Changed bookmark",

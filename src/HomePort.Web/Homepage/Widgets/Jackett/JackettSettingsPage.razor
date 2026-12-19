@@ -1,0 +1,10 @@
+@page "/admin/homepage/jackett"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Jackett", Icon = Icons.Material.Filled.ManageSearch, Group = "Homepage", Order = 31)]
+@using HomePort.Web.Homepage.Widgets.Indexers
+
+<PageTitle>Jackett · Homepage · Admin · HomePort</PageTitle>
+
+<IndexerSettingsForm App="IndexerApp.Jackett" />

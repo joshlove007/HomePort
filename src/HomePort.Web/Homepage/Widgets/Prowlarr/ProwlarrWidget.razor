@@ -1,0 +1,47 @@
+@attribute [HomepageWidget(TypeId, "Prowlarr", Order = 43, RefreshSeconds = 300, EnabledKey = "homepageProwlarrEnabled",
+    SettingsPage = "/admin/homepage/prowlarr", Script = "js/widgets/indexers.js",
+    Description = "Prowlarr's indexers with their health and last week's numbers, and a search over them; Admins and Co-Admins can send a result to Prowlarr's download client.")]
+@inherits HomepageWidgetComponent
+@using HomePort.Web.Homepage.Widgets.Indexers
+
+@* Each indexer's status is a word as well as a colour; the row's title says it all in one sentence. *@
+<IndexerSearchCard Title="Prowlarr">
+    <style>
+        .hp-widget-prowlarr .hp-prowlarr-health { list-style: none; display: grid; gap: .35rem; margin: .5rem 0 0; padding: 0; }
+        .hp-widget-prowlarr .hp-prowlarr-health li { padding: .4rem .6rem; border-radius: 8px; background: var(--hp-warn-bg); color: var(--hp-warn); font-size: .85rem; }
+        .hp-widget-prowlarr .hp-prowlarr-health li.hp-prowlarr-error { background: var(--hp-error-bg); color: var(--hp-error); }
+        .hp-widget-prowlarr .hp-prowlarr-list { list-style: none; display: grid; gap: .35rem; margin: .5rem 0 0; padding: 0;
+            grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
+        .hp-widget-prowlarr .hp-prowlarr-row { display: grid; grid-template-columns: 1fr auto; gap: .1rem .5rem; min-width: 0; padding: .45rem .6rem;
+            border: 1px solid var(--hp-border); border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); }
+        .hp-widget-prowlarr .hp-prowlarr-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+        .hp-widget-prowlarr .hp-prowlarr-status { font-size: .75rem; font-weight: 700; color: var(--hp-ok); }
+        .hp-widget-prowlarr .hp-prowlarr-failing { border-color: var(--hp-warn); }
+        .hp-widget-prowlarr .hp-prowlarr-failing .hp-prowlarr-status { color: var(--hp-warn); }
+        .hp-widget-prowlarr .hp-prowlarr-off .hp-prowlarr-status,
+        .hp-widget-prowlarr .hp-prowlarr-off .hp-prowlarr-name { color: var(--hp-muted); }
+        .hp-widget-prowlarr .hp-prowlarr-meta { grid-column: 1 / -1; color: var(--hp-muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+        .hp-widget-prowlarr .hp-prowlarr-meta:empty { display: none; }
+        .hp-widget-prowlarr .hp-prowlarr-period { margin: .35rem 0 0; font-size: .8rem; }
+    </style>
+
+    <p class="hp-widget-error" role="status" data-hp-text="problem" data-hp-show="problem" hidden></p>
+    <p class="hp-idx-summary" data-hp-text="summary" data-hp-show="summary" hidden></p>
+    <ul class="hp-prowlarr-health" data-hp-list="health" aria-label="Health checks">
+        <template>
+            <li data-hp-text="message" data-hp-class="hp-prowlarr-error:error"></li>
+        </template>
+    </ul>
+    <p class="hp-muted" data-hp-show="empty" hidden>Prowlarr has no indexers set up yet.</p>
+    <ul class="hp-prowlarr-list" data-hp-list="indexers" aria-label="Indexers">
+        <template>
+            <li class="hp-prowlarr-row" data-hp-attr="title:label" data-hp-class="hp-prowlarr-failing:failing; hp-prowlarr-off:off">
+                <span class="hp-prowlarr-name" data-hp-text="name"></span>
+                <span class="hp-prowlarr-status" data-hp-text="status"></span>
+                <span class="hp-prowlarr-meta" data-hp-text="meta"></span>
+            </li>
+        </template>
+    </ul>
+    <p class="hp-muted hp-idx-message" data-hp-text="more" data-hp-show="more" hidden></p>
+    <p class="hp-muted hp-prowlarr-period" data-hp-text="period" data-hp-show="indexers" hidden></p>
+</IndexerSearchCard>
