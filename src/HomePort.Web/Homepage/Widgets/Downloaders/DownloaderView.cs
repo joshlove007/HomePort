@@ -41,9 +41,8 @@ internal static class DownloaderView
             };
         }
 
-        var (hideSeeding, hideCompleted) = settings is TorrentClientSettings torrent ? (torrent.HideSeeding, torrent.HideCompleted) : (false, false);
         var hideState = settings is DelugeSettings { HideStatus: true };
-        var visible = snapshot.Visible(hideSeeding, hideCompleted);
+        var visible = DownloaderSource.Listed(snapshot, settings);
         var hidden = visible.Count - MaxItems;
         var control = canControl && app.CanPause && snapshot.Paused is not null;
         return new

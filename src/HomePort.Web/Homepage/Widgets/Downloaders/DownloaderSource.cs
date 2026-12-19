@@ -54,11 +54,19 @@ internal static class DownloaderSource
     public static async Task<string?> MissingSettingAsync(DownloaderApp app, HomepageWidgetContext context)
     {
         var (settings, _, hasSecret) = await ReadSavedAsync(context, app);
-        return string.IsNullOrWhiteSpace(settings.Url) ? app.UrlKey
+        return !settings.HasAddress() ? app.UrlKey
             : app.SecretKey is { } key && !hasSecret ? key
             : null;
     }
 
     /// <summary>An app that couldn't be reached or answered in time (as opposed to one that answered something odd).</summary>
     public static bool IsTransport(Exception exception) => exception is HttpRequestException or TaskCanceledException or IOException;
+
+    /// <summary>The queue entries the card and the Organizr route list: the settings' filters, then the app's limit (rTorrent).</summary>
+    public static IReadOnlyList<DownloadItem> Listed(DownloaderSnapshot queue, DownloaderSettings settings)
+    {
+        var (hideSeeding, hideCompleted) = settings is TorrentClientSettings torrent ? (torrent.HideSeeding, torrent.HideCompleted) : (false, false);
+        var visible = queue.Visible(hideSeeding, hideCompleted);
+        return settings.ListLimit() is { } limit && visible.Count > limit ? [.. visible.Take(limit)] : visible;
+    }
 }

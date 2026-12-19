@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace HomePort.Web.Homepage.Widgets.Downloaders;
 
 /// <summary>
-/// What the download client widgets (SABnzbd, NZBGet, Transmission, Deluge) have in common: the card's data, the
+/// What the download client widgets (SABnzbd, NZBGet, torrent clients, JDownloader) have in common: the card's data, the
 /// "not set up" check, the HTTP client and the Organizr queue and test routes. Each widget names its
 /// <see cref="DownloaderApp"/> and renders a <c>DownloaderCard</c>.
 /// </summary>
