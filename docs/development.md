@@ -317,7 +317,17 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   `wwwroot/js/admin-theme.js` passes header.js's `hp:themechange` to MudBlazor. Snackbars are bottom centre (set once
   in `Components/UiSetup.cs`, see [Settings forms](#settings-forms)).
 - The admin Overview (`/admin`, `Components/Admin/AdminHome.razor`) reads `Admin/Overview/AdminOverview.cs`: a setup
-  checklist, a health card and the last ten audit entries in words (`ActivityText`). It must stay fast and work while
+  checklist, a health card and the latest ten lines of audit activity in words (`ActivityText`). Lines fold: someone's
+  successful sign-ins one way on one day ("bob signed in 9 times today"), and any other run of one person's entries of
+  one kind (`ActivityText.Family`: a widget's own settings and the homepage list's switch both "change a homepage
+  widget") at most 10 minutes apart, naming up to three things it touched ("critic changed 8 homepage widgets" with
+  "Calendar, Custom HTML 1, Pi-hole +5"; "3 failed sign-ins (unknown account)" with "this computer"). Failures never
+  fold into successes, so failed sign-ins and refusals stay in view, and changes to access, sign-in or secrets
+  (`ActivityText.StandsAlone`: a group change, lock or password on an account, groups, single sign-on, the gate,
+  settings, a new account in the Admin or Co-Admin group or in a group the entry doesn't name, anything naming a
+  password, key, token, secret or certificate, also as a field name like `apiKey` or `client_secret`) never fold: each
+  keeps its own line and its detail in full. Folded lines count what they touched by the stored id (`Tab 4`), so a
+  renamed tab is one tab, shown by its newest name. It must stay fast and work while
   apps are down, so it never calls an app or identity provider: only the database, settings, local files and memory
   (homepage loads are counted in memory by `Homepage/WidgetHealth.cs`: a card's data load, or a `GET` route with
   `.WithWidgetErrors` whose own path words aren't `test`, `search`, `metadata` or `names`, counts when it fails or
@@ -361,8 +371,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   the safe zone, and a 180px `apple-touch-icon`). There is deliberately no service worker: Chromium no longer needs
   one to install, and HomePort's pages and sessions must never be cached for offline use.
 - The sign-in pages (`/signin` with its two-factor step, `/signin/continue`, `/sso/plex/continue`) use
-  `Components/Layout/SignInLayout.razor`: no header or menu, the brand above one card, a System / Light / Dark switch
-  (the same `homeport_theme` cookie), styles in `wwwroot/signin.css` and behavior in `wwwroot/signin.js`. The single sign-on
+  `Components/Layout/SignInLayout.razor`: no header or menu, the brand above one card and a small "Light · Dark · Auto"
+  row of text buttons under it (the same `homeport_theme` cookie; Auto deletes it), styles in `wwwroot/signin.css` and behavior in `wwwroot/signin.js`. The single sign-on
   error page (`Auth/Oidc/OidcErrors.cs`) builds the same markup through `SignInChrome`. Each step has exactly one filled
   (`hp-button`) action; everything else is outlined (`hp-signin-secondary`) or a link. Admins can upload a background
   photo on `/admin/signin` (JPEG, PNG or WebP up to 8 MB, checked with `ImageCheck`); it's kept in
@@ -385,13 +395,17 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   the default, set on *Admin > Portal > Menu*; signed-in people can pick their own on `/account/preferences`, stored in their own
   section `portal.user.<id>` (`UserPortalSettings`). `PortalNavigation.Resolve` decides; guests get the default.
   The launcher on wide screens is a 472px popover, four tiles to a row, `max-height: min(70vh, 640px)`; its tiles
-  scroll in `.hp-launcher-body`, which shades an edge with more tiles beyond it (CSS only, `--hp-scroll-shadow`). Names
+  scroll in `.hp-launcher-body`, which shades an edge with more tiles beyond it (CSS only, `--hp-scroll-shadow`). On
+  opening, `header.js` sizes the body to whole rows (the tallest grid cell of each row counts; it ends 8px under the
+  last row that fits, or where the next row starts if that's sooner, never through a tile)
+  and, while more tiles wait below, sets `data-hp-more` on the panel for a 16px fade into the surface at the bottom
+  edge (clear of the scrollbar gutter). Names
   wrap to two lines. With more than 12 tabs (`AppLauncher.FilterFrom`) a "Filter apps" field sits at the top: it takes
   focus on opening on wide screens (on phones the current tile does, so no keyboard pops up), matches tab and category
   names, Enter opens the first match, Down moves to the tiles, Up from the top row and typing on a tile go back to it.
-  On phones the launcher is a full-width sheet under the header. In launcher navigation the desktop header shows the
+  On phones the launcher is a full-width sheet under the header. In both navigation styles the desktop header shows the
   open tab's logo and name after the brand (`HeaderModel.TitleIcon`/`Title`; `header.js` copies the logo from the
-  tab's menu link on `hp:tabshown`), since no sidebar shows where you are. Every tab is in the launcher; Organizr's
+  tab's menu link on `hp:tabshown`), so the header's Reload and Open buttons always say which app they act on. Every tab is in the launcher; Organizr's
   `splash` flag is kept for the compat routes and the importer but nothing reads it, and the tab editor doesn't offer it.
 - **Skip to content.** `PortalLayout` starts with a `.hp-skip-link` ("Skip to content", out of sight until focused),
   the first thing Tab reaches; it moves focus to `<main id="hp-main" tabindex="-1">` (`portal.js` does it without a
@@ -402,7 +416,10 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   `.hp-list-group-head`s, a logo on `.hp-list-tile`, the name as a `button.hp-list-title` (row click = edit, the button
   makes it keyboard reachable), one line of `.hp-list-sub` cut with an ellipsis (full text in `title`), at most one
   visible action (a switch), everything else in a kebab `MudMenu` with Delete last as `.hp-menu-danger` (grey until
-  pointed at, always confirmed). Below 600px rows drop the columns and show `.hp-list-sub-mobile` instead.
+  pointed at, always confirmed). Below 600px rows drop the columns and show `.hp-list-sub-mobile` instead. The Tabs
+  list's Opens column shows the experimental "this window, with a HomePort button" mode as "This window" with a flask
+  and a tooltip, and its search matches how a tab opens ("this window", "experimental"). A list or table with nothing
+  in it shows the `EmptyState` alone, not column headings over nothing (the gate's apps).
 - The tab editor (`Components/Admin/TabDialog.razor`) has Basics, Who sees it and Advanced; fields only say what's
   missing once typed in and left, or on Add/Save. New tabs from the admin page start enabled
   (`TabRules.NewForEditorAsync`; the compat routes keep the spec's disabled default). `/admin/tabs?edit=<id>` opens a
@@ -455,6 +472,8 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   `Margin.Dense` on every MudBlazor text field, numeric field, select, autocomplete and picker, so don't pass `Variant`
   or `Margin` on inputs (only to deliberately differ). Buttons are untouched.
 - **Labels say what, helper text says why.** The label is short; `HelperText` (shown below the field) explains it.
+- **Choices that need explaining** are a `MudRadioGroup` with `Class="hp-radio-stack"`: one per row, each `MudRadio`
+  holding a `.hp-radio-title` and a one-line `.hp-radio-hint` (Recovery's self-registration).
 - **Units in words.** Never ask for milliseconds. A duration stored in milliseconds (Organizr's names and values) is
   edited with `<DurationField Label="Lockout" @bind-Milliseconds="_settings.LockoutMs" HelperText="..." />`: a number
   and seconds / minutes / hours, shown in the largest unit that holds the stored value exactly, so opening and saving a
@@ -513,11 +532,13 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Header** (`.hp-page-header`): the `h1` (`Title`), one line saying what the page is for (`Description`, or
   `DescriptionContent` when it needs a link), an optional "Read the guide" link to `docs/<Docs>` on GitHub, an
   optional `Icon` before the title (a provider's logo) and the page's **one** primary action on the right (`Actions`).
+- **Help** is the one pattern for a page's longer story (what a setting does, where to find a key): `Help` folds it
+  under the description as a native `<details>` "Learn more" (keyboard and screen readers know it; no script). Keep
+  the description the short version and don't repeat it in `Help`; no grey side panels.
 - **Widget strip.** On a homepage widget's settings page the shell puts the widget's switch, who-sees-it and refresh
   (`WidgetPlacement`) right under the title; the breadcrumb stays above it (AdminLayout).
 - **Content column** (`.hp-page-main`) at most 720px wide, so fields have the width of their values, not of the screen.
-  `Help` adds a help column (280px) to its right from 1280px, below the form on narrower screens. Lists and tables
-  pass `Wide="true"` (no cap); a form on a wide page (the gate's settings above its table) uses `.hp-form-column`.
+  Lists and tables pass `Wide="true"` (no cap); a form on a wide page (the gate's settings above its table) uses `.hp-form-column`.
 - **One save model:** the unsaved-changes bar ([Settings forms](#settings-forms)). Tests, uploads, generating a key
   and other immediate actions are outlined buttons where they belong.
 - **Buttons.** The brand gradient is for the one primary action of a page: the header's filled primary action, the
@@ -528,10 +549,13 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   but something is missing, `--hp-warn`), **OK** (on and working, `--hp-ok`) and **Problem** (on and failing,
   `--hp-error`). Widgets (a widget whose latest load since HomePort started failed is a Problem), single sign-on
   providers, gated apps and the custom CA use them; a state nobody knows yet (a gated app before its first health
-  check) shows a dash, not a fifth word.
+  check) shows a dash, not a fifth word. A page may name a state more exactly with `Label` and keep its colour: single
+  sign-on cards say **Off**, **Needs a client ID**, **Ready** and **Error** (an expired client secret or certificate).
+  Each card is one link (its name, stretched over the card); "Link my account" sits above it.
 - **Logos.** Pages about one app give `[AdminNav(..., Logo = "plex")]` (a dashboard-icons name) and the drawer and
   the switcher show that logo instead of the Material icon (`Icon` is still required). Widget rows and gallery tiles
-  show the widget's own logo (`TabIcons.Known(widget.Icon)`), single sign-on providers theirs (`ProviderLogo`).
+  show the widget's own logo (`TabIcons.Known(widget.Icon)`), single sign-on providers theirs (`ProviderLogo`, 32px
+  on the provider cards; Synology's is the square `synology-dsm` icon, since its wordmark is unreadable in a tile).
   `TabIcons.Logo(name)` / `TabIcons.Known(icon)` give the generic icon for a name the bundled list doesn't have, and
   header.js swaps one that fails to load, so the admin never shows a broken image.
 - **Chips.** Selected or primary chips write their text in `--hp-info` (one step darker than primary in light, lighter
@@ -561,21 +585,26 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Is the app answering?** Iframe panes carry `data-tab-id`. After the first `load` of another site's page (the app
   stays covered while it asks, for 1.5 seconds at most), when a tab times out, and when a page arrives after the
   timeout (the timeout card stays until the answer), `portal.js` asks
-  `GET /api/tabs/{id}/reachable` (`Tabs/TabReachability.cs`) and shows the `down` card on `{"up": false}`; any other
+  `GET /api/tabs/{id}/reachable` (`Tabs/TabReachability.cs`) and shows the `down` card on `{"state": "down"}`. On
+  `{"state": "unknown"}` (an address the server won't contact, below) the app shows as usual and, if nobody has clicked
+  into it 8 seconds after it started loading (focus moving into its frame counts), a bar at the bottom of the pane says
+  "Not loading? Open <app> in a new window · Try again" with a dismiss button (`.hp-pane-hint` in
+  `FramePaneStatus.razor`, `data-hint="unknown"` on the pane): Chromium's own error page for an app on this computer
+  that refuses the connection fires `load` like any page, and the server can't ask. Any other
   answer, an error or a 429 changes nothing. Try again and the header's reload add `?fresh=1` (ignored for guests).
   The server only ever checks the tab's stored address, and only an absolute http(s) one without URL variables:
   `{domain}` is the request's Host and the others are the caller's own values, so a tab using any of them, or a
-  relative or protocol-relative address, is never contacted and reads as up. Only for an enabled
+  relative or protocol-relative address, is never contacted and reads as unknown. Only for an enabled
   iframe tab the caller can see (404 otherwise, guests included for guest tabs). One HEAD, then a GET when HEAD gets
   405/501 or a hang-up, or when a proxy answers 502/503/504; 3 seconds in all; the frame check's handler (no cookies or
   proxy, no redirects followed, never loopback, link-local, multicast or cloud metadata addresses). Any answer is up
-  except 502, 503 and 504 after the GET; a timeout, refusal or unknown name is down; an address it won't contact or a
-  certificate it doesn't trust can't be judged and reads as up. A tab whose host is on the built-in gate uses the
-  gate's own health check (`GateHealth`, once a minute) and contacts nothing. Answers are kept 30 seconds per tab,
+  except 502, 503 and 504 after the GET; a timeout, refusal or unknown name is down; an address it won't contact is
+  unknown, and a certificate it doesn't trust still answered, so that's up. A tab whose host is on the built-in gate
+  uses the gate's own health check (`GateHealth`, once a minute; unknown before its first check) and contacts nothing. Answers are kept 30 seconds per tab,
   shared by everyone, and a tab is probed at most once every 5 seconds whoever asks (`fresh` included). Each caller (a
   user by id, a guest by address, IPv6 by its /64) may start 20 checks a minute; the counts start afresh each minute
   and hold at most 4096 callers (newcomers past that get 429 until the next minute). The answer is only
-  `{"up": true|false}`, never a status code, body or timing, and nothing is audited.
+  `{"state": "up"|"down"|"unknown"}`, never a status code, body or timing, and nothing is audited.
 - **Server hint.** The tab editor's frame check remembers saved tabs that refuse framing (`Tabs/TabFrameHints.cs`,
   above); `Home.razor` renders `data-frame-hint="blocked"` on that tab's `section.hp-pane` and no iframe `src`, and
   `portal.js` shows the failure panel straight away instead of loading the app (Try again still loads it). The
@@ -693,7 +722,7 @@ exactly) so moving between the portal and admin feels like one app.
 | --- | --- |
 | Height | 64px (`--hp-header-height`; MudBlazor `AppbarHeight`). |
 | Colours | Light: `--hp-surface` (#ffffff) background, `--hp-text` (#0f172a) text, 1px `--hp-border` (#e2e8f0) bottom divider. Dark: #0b1220 background, #e2e8f0 text, 1px #1e293b divider. Tokens `--hp-header-bg`, `--hp-header-text`, `--hp-header-border`. |
-| Order | `[menu (hamburger), sidebar navigation only] [apps 9-dot, launcher navigation only; never in the admin] [logo 32px + "HomePort" (+ open tab name on narrow screens; open tab logo and name after a divider on wide screens in launcher navigation)] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [Search pill on wide screens, a 40px round Search button at 900px and below, when the page has a quick switcher (portal and admin)] [admin gear, Co-Admin and up, portal only (`ShowAdminButton`): in the admin the drawer leads to the Overview] [avatar menu]`. The admin puts its drawer button (phones) and "← Portal" first (`Leading`). Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. Portal pages put a "Skip to content" link before the header. |
+| Order | `[menu (hamburger), sidebar navigation only] [apps 9-dot, launcher navigation only; never in the admin] [logo 32px + "HomePort" (+ open tab name on narrow screens; open tab logo and name after a divider on wide screens, in both navigation styles)] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [Search pill on wide screens, a 40px round Search button at 900px and below, when the page has a quick switcher (portal and admin)] [admin gear, Co-Admin and up, portal only (`ShowAdminButton`): in the admin the drawer leads to the Overview] [avatar menu]`. The admin puts its drawer button (phones) and "← Portal" first (`Leading`). Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. Portal pages put a "Skip to content" link before the header. |
 | Brand | `a.hp-brand` to `/`: `homeport-logo.svg` at 32x32, then `span.hp-brand-name` "HomePort" (Inter 700, 1.25rem), optional `span.hp-brand-tag` (e.g. "Admin"). |
 | Icon buttons | `.hp-icon-button`: 40px circle, Material icon at 24px (`currentColor`), hover and open state `--hp-hover`, focus ring 2px `--hp-focus`, `aria-label` and `title` on each. |
 | Account menu | `details.hp-usermenu[data-hp-popup]`, avatar 32px; panel `.hp-usermenu-panel` (240px, radius 12px, `--hp-shadow`): name, Account, Admin, speed test, chat, Theme, Sign out. |
@@ -789,9 +818,12 @@ Record who did what in `AuditLog` (`AuditEntry`), in the same `SaveChanges` (and
 - Entries have no result column. An action that records a refusal or a failure **ends in** `failed`, `refused`,
   `denied`, `rejected`, `collision`, `unreadable`, `error` or `blocked` (`signin.failed`, `signin.directory-refused`);
   anything else counts as a success (`Admin/Audit/AuditOutcomes.cs`).
+- A new account's entry ends in the group it starts in (`AdminAudit.InGroup`: `User 5 'bob'; in group 4`), so a new
+  Admin can be told from an ordinary account.
 - `Detail` names what changed (`User 5 'bob': email, password`), never a value that could be a secret: no passwords,
   tokens, keys, cookies or URLs with credentials. Don't name an account from what someone typed at sign-in either (a
-  mistyped user name is sometimes a password). The audit page and its CSV export also mask values that look like
+  mistyped user name is sometimes a password): a failed sign-in for a name that matches no account is recorded without
+  one and reads "Unknown account". The audit page and its CSV export also mask values that look like
   secrets, but that is only a safety net.
 
 The audit log is at `/admin/audit` (Admin and Co-Admin; only admins export CSV or change retention). The `audit`
@@ -799,8 +831,15 @@ settings section holds `retentionDays` (default 365, 0 keeps everything); a back
 in small batches and leaves an `audit.prune` entry.
 
 The page shows each entry in words (`Components/Admin/Audit/AuditText.cs`): the action as a phrase ("Changed homepage
-widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers. When you add an action
-key, add its phrase there; an unknown key reads as "Area: verb". The CSV export keeps the stored text.
+widget") with an icon for its area, and the detail without ids, `True`/`False` or group numbers (a widget's type is its
+title, "Custom HTML 1"; an account's `group 4 to 3` is "group: User → Power User", so record group changes that way).
+When you add an action key, add its phrase there; an unknown key reads as "Area: verb". The CSV export keeps the stored
+text.
+
+Its filters apply as soon as they change: When (Any time, Today, Last 7 days, Last 30 days), Who, From and To (whole
+days in the viewer's time zone, from `BrowserZone`; `AuditFilter` carries the zone as `tz`, so the CSV export matches),
+Area (a multi-select of `AuditText.Areas`, sent as repeated `area=` prefixes; an entry in any of them matches), user
+name, action prefix and result.
 
 ### Integrations
 
@@ -892,8 +931,13 @@ How it fits together:
   `error`, and every failing region has failed `warn` three times in a row (automatic retries and Retry both count),
   the card **collapses** (`data-hp-collapsed`) to a 56px row: logo, name, "not answering since 14:02" (the first
   failure of the run, in the browser's time) under it, *Retry*, and a toggle (`data-hp-expand`, `aria-expanded`) that
-  shows the whole card again (`data-hp-expanded`). It keeps retrying and opens up by itself once anything works;
-  keyboard focus on a part that disappears moves to the card's refresh or Retry. The page header (`PageHeader` widget) greets
+  shows the whole card again (`data-hp-expanded`). A collapsed card then leaves the grid (`data-hp-chipped`), so it
+  leaves no hole, for a chip in one **"Not answering (N)" strip** under the grid (`section.hp-down-strip[data-hp-down]`,
+  rendered empty and `hidden`; homepage.js fills it in the cards' order and hides it when it's empty): the logo, the
+  name, "since 14:02", *Retry* (spins while the card loads) and a details toggle that brings the whole card back into
+  the grid; the card's own toggle folds it back into its chip, and focus follows. A card counts as visible for its
+  refreshes while its chip is. It keeps retrying and opens up by itself once anything works;
+  keyboard focus on a part that disappears moves to the card's refresh or Retry, or its chip's Retry. The page header (`PageHeader` widget) greets
   "Good morning/afternoon/evening, <name>" with today's date from the browser's clock. The grid is columns of at least
   320px, 16px apart, at most 1600px wide, filled in the configured order (no dense backfilling, so a narrow card never
   jumps ahead of a wide one and Tab order matches what you see); a card body taller than 36rem scrolls. A card with its own `data-hp-src`
@@ -968,9 +1012,18 @@ How it fits together:
   DOM, and its requests to HomePort are cross-site, so the `SameSite` session cookie stays home), even when the URL is
   opened directly; there's no `allow-top-navigation` and no `allow-forms`. By default there's no `allow-scripts` and the
   policy says `script-src 'none'`, so scripts, inline event handlers and `javascript:` links don't run at all. An admin can
-  allow scripts per block (`allowScripts`): then they run, still in the opaque origin, and a small script reports the
-  content's height so `js/widgets/customhtml.js` fits the frame (messages are matched by `event.source`, only a clamped
-  number is read). Links open in a new tab (`<base target="_blank">`, `allow-popups-to-escape-sandbox`); images, styles,
+  allow scripts per block (`allowScripts`): then they run, still in the opaque origin. Every block's frame fits its
+  content, up to the block's height setting (the frame's `height` attribute; taller content scrolls inside it):
+  `js/widgets/customhtml.js` sizes it from a height message (matched by `event.source`, only a clamped number is read).
+  A block that may run scripts sends it from a small script in its own document. One that may not gets a hidden
+  measuring copy beside its frame (`iframe[data-hp-sizer]`, `visibility: hidden`, `inert`, at the card's width) from
+  `/homepage/customhtml/<type>/size` (same gate as the card; its URL is the card data's `sizer`): `sandbox="allow-scripts"`
+  but a policy whose `script-src` is only the hash of HomePort's height script (so the block's own scripts, handlers and
+  `javascript:` links still don't run), `frame-src 'none'`, nothing to fetch, no forms or popups, and every `<meta>`
+  tag in the block rewritten to an empty `<hp-meta></hp-meta>` (closed at once, so nothing after it changes parent) so
+  a refresh can't take it to a page whose scripts would run. The copy runs a script, which would hide `<noscript>`
+  content the block's frame shows, so there `<noscript>` becomes an ordinary `<hp-noscript>` element. The
+  block's own frame is unchanged, exactly as strict. Links open in a new tab (`<base target="_blank">`, `allow-popups-to-escape-sandbox`); images, styles,
   fonts, media and frames load from any http(s) address. Only admins change a block's HTML or its script switch (the
   page ignores a co-admin's, the config API refuses `customHTML0n` from them); every save is audited by field name.
   `/homepage/customhtml/<type>/preview` serves the saved block to co-admins and up for the settings page, whether it's on.

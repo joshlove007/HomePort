@@ -23,7 +23,7 @@ account in a group you pick, without opening self-registration to everyone.
   and case don't matter when it's typed. Copy it, or tick *Email the invite* (needs [email](email-and-self-service.md)
   and a link address): the email carries a link to `/signin/invite?code=...` and the code.
 - **Each invite** has a group (never Admin, Co-Admin or Guest), a number of uses (1 to 100, default 1) and an
-  expiry (1 to 365 days, default from the settings). An address on the invite becomes the new account's address.
+  expiry (1 to 365 days, default from the settings). An address on the invite becomes the new account's address, so an invite with an address works once.
 - **Redeeming** (`/signin/invite`, or `POST /api/v2/plugins/invites/{code}`) creates a local account under the
   self-registration rules: the user name, email, principal names and directory names must be free, the password
   follows the usual rules, and the account's name and email aren't trusted for single sign-on matching (`AuthSource`
@@ -58,7 +58,7 @@ who may use it.
   Each person can send 20 a minute. Only the newest `CHAT-messageLoadLimit` (default 200, at most 500) are shown.
 - **Live:** the page listens on a server-sent event stream (`/api/plugins/chat/stream`); no outside service (Organizr
   used Pusher, whose keys are kept unused in the unmapped bag and secret store). An open stream checks every 30
-  seconds that its session still works and its group may still chat, and ends otherwise. At most 200 streams, 5 per
+  seconds that its session still works and its group may still chat, and ends otherwise. A stream more than 64 events behind ends too, and the page reconnects and reloads the history. At most 200 streams, 5 per
   person. With several HomePort instances, people on another instance see new messages when they reload.
 - **Deleting:** Co-Admins and Admins delete single messages on the chat page or the admin page, or all of them
   (audited as `chat.delete` / `chat.clear`, without the text). *Keep messages for* deletes older ones once a day (0,

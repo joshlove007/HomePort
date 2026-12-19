@@ -55,8 +55,13 @@ public sealed partial class OrganizrImport
             var email = Text(row, "email");
             invite.Email = email is { Length: <= 254 } && email.Contains('@', StringComparison.Ordinal) ? email : null;
             invite.CreatedByName = Cut(Decode(Text(row, "invitedby")), 100);
-            invite.LastUsed = Loose.Time(row.GetValueOrDefault("dateused"));
-            invite.LastUsedBy = Cut(Decode(Text(row, "usedby")), 100);
+            // A use in HomePort since the last import stays, unless Organizr has a newer one.
+            var usedThere = Loose.Time(row.GetValueOrDefault("dateused"));
+            if (invite.LastUsed is null || usedThere > invite.LastUsed)
+            {
+                invite.LastUsed = usedThere;
+                invite.LastUsedBy = Cut(Decode(Text(row, "usedby")), 100);
+            }
             invite.Type = Cut(Text(row, "type")?.ToLowerInvariant(), 20) ?? "plex";
         }
 

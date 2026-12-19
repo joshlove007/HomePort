@@ -10,6 +10,13 @@
     [Parameter]
     public string? Detail { get; set; }
 
+    /// <summary>
+    /// A more exact word for the same state, where the page's subject has one ("Needs a client ID", "Ready"). The colour
+    /// and dot stay the status's own.
+    /// </summary>
+    [Parameter]
+    public string? Label { get; set; }
+
     /// <summary>A longer explanation on hover.</summary>
     [Parameter]
     public string? Title { get; set; }
@@ -30,5 +37,5 @@
         _ => "Off",
     };
 
-    private string Text => Words(Status);
+    private string Text => Label ?? Words(Status);
 }

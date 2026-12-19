@@ -44,6 +44,14 @@ public sealed class PluginImportTests
             """);
 
         var report = await RunAsync(factory, organizr);
+        // Between the imports: a newer use in HomePort (kept), an older one than Organizr's (replaced).
+        await factory.UpdateAsync(async db =>
+        {
+            await db.Invites.Where(i => i.CodeHash == Invite.HashOf("FAKEOPEN01")).ExecuteUpdateAsync(s => s
+                .SetProperty(i => i.LastUsed, new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc)).SetProperty(i => i.LastUsedBy, "local-person"), Cancel);
+            await db.Invites.Where(i => i.CodeHash == Invite.HashOf("FAKEUSED02")).ExecuteUpdateAsync(s => s
+                .SetProperty(i => i.LastUsed, new DateTime(2025, 12, 1, 0, 0, 0, DateTimeKind.Utc)).SetProperty(i => i.LastUsedBy, "older-use"), Cancel);
+        });
         var again = await RunAsync(factory, organizr);
 
         Assert.Equal(2, report.Count("Invites").Created);
@@ -63,6 +71,7 @@ public sealed class PluginImportTests
             Assert.Null(invites[0].Expires);
             Assert.True(invites[1].IsUsedUp);
             Assert.Equal("dana", invites[1].LastUsedBy);
+            Assert.Equal(("local-person", new DateTime(2026, 3, 1, 0, 0, 0, DateTimeKind.Utc)), (invites[0].LastUsedBy, invites[0].LastUsed));
             Assert.Equal("emby", invites[1].Type);
             Assert.NotNull(await InviteRules.FindUsableAsync(db, "fake-open-01", DateTime.UtcNow, Cancel));
             Assert.Null(await InviteRules.FindUsableAsync(db, "FAKEUSED02", DateTime.UtcNow, Cancel));
@@ -88,7 +97,7 @@ public sealed class PluginImportTests
     private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr)
     {
         await using var scope = factory.Services.CreateAsyncScope();
-        var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider);
+        var importer = HomePort.Web.Import.ImportRunner.Create(scope.ServiceProvider);
         return await importer.ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, null, Cancel);
     }
 

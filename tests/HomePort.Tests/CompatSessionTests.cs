@@ -312,7 +312,7 @@ public sealed class CompatSessionTests : IClassFixture<SigninFixture>
         organizr.Execute($"INSERT INTO tokens VALUES (4, '{token}', 1, 'Real Browser', '192.0.2.20', '2026-01-01 00:00:00', '2999-01-01 00:00:00')");
         await using (var scope = factory.Services.CreateAsyncScope())
         {
-            var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider);
+            var importer = HomePort.Web.Import.ImportRunner.Create(scope.ServiceProvider);
             await importer.ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, new ImportOptions { IncludeSessions = true }, Cancel);
         }
 

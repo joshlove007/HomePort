@@ -48,7 +48,7 @@ public sealed record HeaderModel
     /// <summary>The open tab's name, shown next to the logo on narrow screens (portal.js keeps it current).</summary>
     public string? Title { get; init; }
 
-    /// <summary>The open tab's logo, shown with <see cref="Title"/> on wide screens in launcher navigation.</summary>
+    /// <summary>The open tab's logo, shown with <see cref="Title"/> on wide screens.</summary>
     public TabIcon? TitleIcon { get; init; }
 
     /// <summary>A word after the brand name, such as "Admin".</summary>

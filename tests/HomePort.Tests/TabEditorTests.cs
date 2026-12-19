@@ -50,6 +50,22 @@ public sealed class TabEditorTests : IClassFixture<HomePortFactory>
         Assert.DoesNotContain("Level", groups, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_experimental_this_window_mode_shows_as_its_own_value()
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Lab app", Url = "https://lab.test", Type = TabType.NewWindow, SameWindow = true, Enabled = true, GroupId = GroupLevels.User });
+            await db.SaveChangesAsync(Ct);
+        });
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("lab-admin", GroupLevels.Admin));
+
+        var tabs = await client.GetStringAsync(new Uri("/admin/tabs", UriKind.Relative), Ct);
+
+        Assert.Matches("(?s)class=\"hp-tab-opens-lab\".*?This window.*?\\(experimental\\)", tabs);
+        Assert.Contains("This window (experimental)", tabs, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(TabType.Iframe, "https://app.test/", null, true, "https://app.test/")]
     [InlineData(TabType.NewWindow, "https://app.test/", null, false, "https://app.test/")]

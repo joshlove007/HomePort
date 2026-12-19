@@ -23,6 +23,8 @@ else
     internal static TabIcon Logo(string providerId) => TabIcons.Logo(providerId.ToLowerInvariant() switch
     {
         "pocketid" => "pocket-id",
+        // The "synology" logo is a wide wordmark, unreadable in a square tile; DSM's app icon is square.
+        OidcPresets.Synology => "synology-dsm",
         "generic" => null,
         var id => id,
     });

@@ -15,7 +15,7 @@
 // Cards (.hp-widget, drawn by HomepageView) also get the shared chrome: the status dot, "Updated 2m ago", the refresh
 // button, the skeleton until the first load and a problem panel with Retry. A refresh never brings the skeleton back:
 // the card keeps its data or its problem and the refresh icon spins. After three temporary failures in a row the card
-// collapses to a "not answering since" row. The panel says what went wrong in plain
+// collapses to a "not answering since" chip in the "Not answering" strip under the grid. The panel says what went wrong in plain
 // words chosen here from the status code, or from a 200 answer's `failure` field (HomepageCardFailure.cs); it never
 // shows text from the response, so nothing an app said (or a URL with a token in it) can end up on the page. The page header's greeting uses the browser's own clock.
 (() => {
@@ -337,6 +337,101 @@
       toggle.setAttribute('aria-label', `${open ? 'Hide' : 'Show'} details about ${titleOf(card)}`);
       toggle.title = open ? 'Hide details' : 'Show details';
     }
+
+    const details = chips.get(card)?.querySelector('[data-hp-chip-details]');
+    if (details) {
+      details.setAttribute('aria-expanded', String(open));
+      details.setAttribute('aria-label', `${open ? 'Hide' : 'Show'} details about ${titleOf(card)}`);
+      details.title = open ? 'Hide details' : 'Show details';
+    }
+  };
+
+  // --- "Not answering" strip -----------------------------------------------------------------------------------
+  // A collapsed card leaves the grid, so it leaves no hole, for a chip in one strip under it (HomepageView): its logo,
+  // name, "since 14:02", Retry and a toggle that brings the whole card back into the grid. Chips keep the cards' order.
+  const chips = new Map();
+  const chipCards = new WeakMap();
+  let observer = null;
+
+  const syncStrip = strip => {
+    const count = strip.querySelectorAll('[data-hp-chip]').length;
+    strip.hidden = count === 0;
+    const counter = strip.querySelector('[data-hp-down-count]');
+    if (counter) {
+      counter.textContent = String(count);
+    }
+  };
+
+  const svgOf = card => part(card, 'expand')?.querySelector('svg')?.cloneNode(true) ?? null;
+
+  const addChip = card => {
+    if (chips.has(card)) {
+      return chips.get(card);
+    }
+
+    const strip = card.closest('.hp-home')?.querySelector('[data-hp-down]');
+    const list = strip?.querySelector('[data-hp-down-list]');
+    if (!list) {
+      return null;
+    }
+
+    const title = titleOf(card);
+    const chip = document.createElement('li');
+    chip.className = 'hp-down-chip';
+    chip.setAttribute('data-hp-chip', '');
+    const logo = card.querySelector(':scope > .hp-widget-head > .hp-icon-tile')?.cloneNode(true);
+    const text = document.createElement('span');
+    text.className = 'hp-down-text';
+    const name = document.createElement('span');
+    name.className = 'hp-down-name';
+    name.textContent = title;
+    const since = document.createElement('span');
+    since.className = 'hp-down-since';
+    since.setAttribute('data-hp-chip-since', '');
+    text.append(name, since);
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'hp-widget-action hp-down-retry';
+    retry.setAttribute('data-hp-chip-retry', '');
+    retry.setAttribute('aria-label', `Retry ${title}`);
+    const retryIcon = collapsedRetry(card)?.querySelector('svg')?.cloneNode(true);
+    retry.append(...(retryIcon ? [retryIcon] : []), 'Retry');
+    const details = document.createElement('button');
+    details.type = 'button';
+    details.className = 'hp-icon-button hp-widget-icon-button hp-down-details';
+    details.setAttribute('data-hp-chip-details', '');
+    details.append(...[svgOf(card)].filter(Boolean));
+    chip.append(...[logo, text, retry, details].filter(Boolean));
+
+    const next = [...list.children].find(other => chipCards.get(other) && (card.compareDocumentPosition(chipCards.get(other)) & Node.DOCUMENT_POSITION_FOLLOWING));
+    list.insertBefore(chip, next ?? null);
+    chips.set(card, chip);
+    chipCards.set(chip, card);
+    card.setAttribute('data-hp-chipped', '');
+    observer?.observe(chip);
+    syncStrip(strip);
+    setExpanded(card, card.hasAttribute('data-hp-expanded'));
+    return chip;
+  };
+
+  // Whether the chip had the keyboard focus, so the caller can move it once the card is back.
+  const removeChip = card => {
+    const chip = chips.get(card);
+    if (!chip) {
+      return false;
+    }
+
+    const hadFocus = chip.contains(document.activeElement);
+    const strip = chip.closest('[data-hp-down]');
+    observer?.unobserve(chip);
+    chip.remove();
+    chips.delete(card);
+    card.removeAttribute('data-hp-chipped');
+    if (strip) {
+      syncStrip(strip);
+    }
+
+    return hadFocus;
   };
 
   const sinceText = at => {
@@ -350,9 +445,13 @@
     const row = part(card, 'since');
     if (!since) {
       if (card.hasAttribute('data-hp-collapsed')) {
+        const chipHadFocus = removeChip(card);
         card.removeAttribute('data-hp-collapsed');
         setExpanded(card, false);
         row?.replaceChildren();
+        if (chipHadFocus) {
+          part(card, 'refresh')?.focus();
+        }
         // Which regions count as visible just changed (see visible); any that came due meanwhile load now.
         queueMicrotask(loadStale);
       }
@@ -365,19 +464,23 @@
       queueMicrotask(loadStale);
     }
 
-    if (row) {
-      const time = document.createElement('time');
-      time.dateTime = new Date(since).toISOString();
-      time.textContent = sinceText(since);
-      row.replaceChildren('not answering since ', time);
-    }
+    const chip = addChip(card);
+    const time = () => {
+      const element = document.createElement('time');
+      element.dateTime = new Date(since).toISOString();
+      element.textContent = sinceText(since);
+      return element;
+    };
+    row?.replaceChildren('not answering since ', time());
+    chip?.querySelector('[data-hp-chip-since]')?.replaceChildren('since ', time());
   };
 
   // When what had the keyboard focus disappears (a panel's Retry as the card collapses or recovers), move it to the
-  // card's own refresh or Retry instead of losing it to the top of the page.
+  // card's own refresh or Retry, or its chip's Retry, instead of losing it to the top of the page.
   const keepFocus = (card, focused) => {
     if (focused instanceof HTMLElement && focused !== document.body && card.contains(focused) && focused.getClientRects().length === 0) {
-      [part(card, 'refresh'), collapsedRetry(card)].find(element => element && element.getClientRects().length > 0)?.focus();
+      [part(card, 'refresh'), collapsedRetry(card), chips.get(card)?.querySelector('[data-hp-chip-retry]')]
+        .find(element => element && element.getClientRects().length > 0)?.focus();
     }
   };
 
@@ -490,15 +593,15 @@
   const maximumRetryDelay = 300000;
   const state = new Map(regions.map(region => [region, { timer: 0, busy: false, stale: false, blocked: false, failures: 0, since: 0, result: null }]));
   // A region inside a collapsed card is hidden with the card's body, but it's what the card waits on: it counts as
-  // visible whenever the card itself is, so it keeps retrying and its success can reopen the card.
+  // visible whenever the card itself is (or, once the card has left the grid, its chip in the strip), so it keeps
+  // retrying and its success can reopen the card.
   const visible = region => {
     if (document.hidden) {
       return false;
     }
 
-    const owner = region.parentElement?.closest('.hp-widget[data-hp-src]');
-    const folded = owner && owner.hasAttribute('data-hp-collapsed') && !owner.hasAttribute('data-hp-expanded');
-    return (folded ? owner : region).getClientRects().length > 0;
+    const folded = region.closest('.hp-widget[data-hp-src][data-hp-collapsed]:not([data-hp-expanded])');
+    return (folded ? chips.get(folded) ?? folded : region).getClientRects().length > 0;
   };
 
   const schedule = region => {
@@ -523,6 +626,7 @@
     entry.stale = false;
     const card = isCard(region);
     region.setAttribute('aria-busy', 'true');
+    chips.get(region)?.setAttribute('aria-busy', 'true');
     // The skeleton only stands in before anything is known. A card already showing data or a problem keeps it while
     // it refreshes; its refresh icon spins (homepage.css) instead of the card flickering back to grey lines.
     if (card && !region.hasAttribute('data-hp-loaded') && cardRegions(region).every(other => !state.get(other).result)) {
@@ -576,6 +680,7 @@
     } finally {
       clearTimeout(timeout);
       region.removeAttribute('aria-busy');
+      chips.get(region)?.removeAttribute('aria-busy');
       entry.busy = false;
       const owner = region.closest('.hp-widget[data-hp-src]');
       if (owner && state.has(owner)) {
@@ -588,14 +693,43 @@
 
   const loadStale = () => regions.filter(region => state.get(region).stale && visible(region)).forEach(load);
 
-  // Refresh and Retry: the card and every region inside it, now.
+  // Refresh and Retry: the card and every region inside it, now. A chip's Retry and details toggle act on its card.
+  const retryCard = card => {
+    load(card);
+    regions.filter(region => region !== card && card.contains(region) && visible(region)).forEach(load);
+  };
+
   document.addEventListener('click', event => {
     const target = event.target instanceof Element ? event.target : null;
+    const chip = target?.closest('[data-hp-chip]');
+    const chipCard = chip ? chipCards.get(chip) : null;
+    if (chipCard && state.has(chipCard)) {
+      if (target.closest('[data-hp-chip-retry]')) {
+        retryCard(chipCard);
+      } else if (target.closest('[data-hp-chip-details]')) {
+        const open = !chipCard.hasAttribute('data-hp-expanded');
+        setExpanded(chipCard, open);
+        loadStale();
+        if (open) {
+          part(chipCard, 'expand')?.focus({ preventScroll: true });
+          chipCard.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        }
+      }
+
+      return;
+    }
+
     const toggle = target?.closest('[data-hp-expand]');
     const expandable = toggle?.closest('.hp-widget[data-hp-src]');
     if (expandable && state.has(expandable)) {
-      setExpanded(expandable, !expandable.hasAttribute('data-hp-expanded'));
+      const open = !expandable.hasAttribute('data-hp-expanded');
+      setExpanded(expandable, open);
       loadStale();
+      // Folded back into its chip: the keyboard carries on from there.
+      if (!open) {
+        chips.get(expandable)?.querySelector('[data-hp-chip-details]')?.focus();
+      }
+
       return;
     }
 
@@ -605,13 +739,12 @@
       return;
     }
 
-    load(card);
-    regions.filter(region => region !== card && card.contains(region) && visible(region)).forEach(load);
+    retryCard(card);
   });
 
   document.addEventListener('visibilitychange', loadStale);
   if ('IntersectionObserver' in window) {
-    const observer = new IntersectionObserver(entries => {
+    observer = new IntersectionObserver(entries => {
       if (entries.some(entry => entry.isIntersecting)) {
         loadStale();
       }

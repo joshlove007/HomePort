@@ -9,7 +9,9 @@ namespace HomePort.Web.Homepage.Widgets.Requests;
 /// The checks every request widget route runs, in this order: the request must come from HomePort's own pages (or a
 /// script without browser origin headers), then the item gate (plus the widget's "may request" group for searches and
 /// new requests), then, for changes to existing requests, the caller must be a Co-Admin or Admin. Nothing reaches the app
-/// before they all pass.
+/// before they all pass. The request rule is read from the request's snapshot (<see cref="HomepageWidgetContext.SnapshotAsync"/>)
+/// inside the gate, and the route then talks to the app with that same snapshot through the returned context, so a save
+/// in between can't allow a request with the old settings and send it with the new ones.
 /// </summary>
 internal static class RequestGate
 {
@@ -20,47 +22,52 @@ internal static class RequestGate
     private const int MaxBody = 4096;
 
     /// <summary>The checks for an Organizr-compatible route; failures are Organizr's envelopes.</summary>
-    public static async Task<(RequestCaller? Caller, IResult? Failure)> CompatAsync(HttpContext http, string type, HomepageGateRule? requestRule, bool manage)
+    public static async Task<(RequestCaller? Caller, HomepageWidgetContext? Context, IResult? Failure)> CompatAsync(
+        HttpContext http, string type, Func<HomepageWidgetContext, Task<HomepageGateRule>>? requestRule, bool manage)
     {
         http.Response.Headers.CacheControl = "private, no-store";
         if (!CompatFormKey.IsSameOrigin(http.Request))
         {
-            return (null, CompatFormKey.NotAuthorized(http.Request));
+            return (null, null, CompatFormKey.NotAuthorized(http.Request));
         }
 
-        var (_, failure) = await HomepageGate.CheckCompatAsync(http, type, requestRule is null ? null : [requestRule]);
+        var (context, failure) = await HomepageGate.CheckCompatAsync(http, type, Rules(requestRule));
         if (failure is not null)
         {
-            return (null, failure.ToCompatResult());
+            return (null, null, failure.ToCompatResult());
         }
 
         var caller = await RequestCaller.FromAsync(http, compat: true, http.RequestAborted);
-        return manage && !caller.IsManager ? (null, OrganizrResponse.NotAuthorized()) : (caller, null);
+        return manage && !caller.IsManager ? (null, null, OrganizrResponse.NotAuthorized()) : (caller, context, null);
     }
 
     /// <summary>The checks for HomePort's own routes (the card's search and buttons); failures are <c>{"error": "..."}</c>.</summary>
-    public static async Task<(RequestCaller? Caller, IResult? Failure)> NativeAsync(HttpContext http, string type, HomepageGateRule? requestRule, bool manage)
+    public static async Task<(RequestCaller? Caller, HomepageWidgetContext? Context, IResult? Failure)> NativeAsync(
+        HttpContext http, string type, Func<HomepageWidgetContext, Task<HomepageGateRule>>? requestRule, bool manage)
     {
         http.Response.Headers.CacheControl = "private, no-store";
         if (!CompatFormKey.IsSameOrigin(http.Request))
         {
-            return (null, Error(StatusCodes.Status403Forbidden, "Cross-site requests aren't allowed."));
+            return (null, null, Error(StatusCodes.Status403Forbidden, "Cross-site requests aren't allowed."));
         }
 
         var user = CurrentUser.From(http);
         var widget = http.RequestServices.GetRequiredService<HomepageWidgets>().Find(type)!;
-        var (_, failure) = await HomepageGate.CheckAsync(http, widget, user.GroupId, requestRule is null ? null : [requestRule]);
+        var (context, failure) = await HomepageGate.CheckAsync(http, widget, user.GroupId, Rules(requestRule));
         if (failure is not null)
         {
-            return (null, Error(failure.Status == StatusCodes.Status401Unauthorized && user.IsSignedIn ? StatusCodes.Status403Forbidden : failure.Status, failure.Message));
+            return (null, null, Error(failure.Status == StatusCodes.Status401Unauthorized && user.IsSignedIn ? StatusCodes.Status403Forbidden : failure.Status, failure.Message));
         }
 
         var caller = await RequestCaller.FromAsync(http, compat: false, http.RequestAborted);
-        return manage && !caller.IsManager ? (null, Error(StatusCodes.Status403Forbidden, ManagersOnly)) : (caller, null);
+        return manage && !caller.IsManager ? (null, null, Error(StatusCodes.Status403Forbidden, ManagersOnly)) : (caller, context, null);
     }
 
     /// <summary>The widget's "may request" group as a gate rule (it has no switch of its own).</summary>
     public static HomepageGateRule RequestRule(string key, int groupId) => new(key, true, groupId);
+
+    private static Func<HomepageWidgetContext, Task<IReadOnlyList<HomepageGateRule>>> Rules(Func<HomepageWidgetContext, Task<HomepageGateRule>>? requestRule) =>
+        async context => requestRule is null ? [] : [await requestRule(context)];
 
     public static IResult Error(int status, string message) => Results.Json(new { error = message }, statusCode: status);
 

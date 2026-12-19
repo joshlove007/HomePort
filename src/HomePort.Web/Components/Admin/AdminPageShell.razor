@@ -2,9 +2,9 @@
 @inject NavigationManager Navigation
 
 @* The admin page template (docs/development.md, "Admin page template"): a header with the title, one line of
-   description and the page's primary action on the right; a widget settings page's switch, who-sees-it and refresh
-   strip under it; then one content column at most 720px wide, with an optional help column to its right from 1280px
-   (below the content on narrower screens). Settings save through UnsavedChangesBar, not a Save button per card. *@
+   description (with an optional "Learn more" disclosure under it) and the page's primary action on the right; a widget
+   settings page's switch, who-sees-it and refresh strip under it; then one content column at most 720px wide.
+   Settings save through UnsavedChangesBar, not a Save button per card. *@
 <div class="@Css">
     <div class="hp-page-header">
         @if (Icon is not null)
@@ -23,6 +23,14 @@
                     }
                 </MudText>
             }
+            @if (Help is not null)
+            {
+                @* A native disclosure: keyboard and screen readers know it, and it needs no script. *@
+                <details class="hp-page-more">
+                    <summary>Learn more</summary>
+                    <div class="hp-page-more-body">@Help</div>
+                </details>
+            }
         </div>
         @if (Actions is not null)
         {
@@ -35,10 +43,6 @@
     }
     <div class="hp-page-body">
         <div class="hp-page-main">@ChildContent</div>
-        @if (Help is not null)
-        {
-            <aside class="hp-page-help" aria-label="About this page">@Help</aside>
-        }
     </div>
 </div>
 
@@ -70,7 +74,10 @@
     [Parameter]
     public RenderFragment? ChildContent { get; set; }
 
-    /// <summary>Notes beside the form on wide screens (what a setting does, where to find a key).</summary>
+    /// <summary>
+    /// The longer story behind the description (what a setting does, where to find a key), folded under it as "Learn
+    /// more" until asked for.
+    /// </summary>
     [Parameter]
     public RenderFragment? Help { get; set; }
 
@@ -78,7 +85,7 @@
     [Parameter]
     public bool Wide { get; set; }
 
-    private string Css => "hp-admin-page" + (Wide ? " hp-admin-page-wide" : string.Empty) + (Help is null ? string.Empty : " hp-admin-page-help");
+    private string Css => "hp-admin-page" + (Wide ? " hp-admin-page-wide" : string.Empty);
 
     private string CurrentPath => "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0];
 

@@ -49,7 +49,7 @@ public sealed class DnsConfigTests : IDisposable
 
         await using (var scope = _factory.Services.CreateAsyncScope())
         {
-            var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider);
+            var importer = HomePort.Web.Import.ImportRunner.Create(scope.ServiceProvider);
             await importer.ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, _factory.DataPath, null, Cancel);
         }
 

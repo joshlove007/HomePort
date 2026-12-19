@@ -163,6 +163,28 @@ public sealed class ShuckStopTests : IClassFixture<StubPluginNetwork>, IAsyncLif
     }
 
     [Fact]
+    public async Task A_deal_listed_twice_is_emailed_once()
+    {
+        await UseMailAsync(_smtp.Port);
+        await SaveAsync(ShuckStopSettings.Section, new ShuckStopSettings
+        {
+            Enabled = true, FeedUrl = "https://deals.example.test/feed.json", Emails = "dupes@example.test", Easystore = true, Tb14 = true,
+        });
+        const string Twice = """
+            [{"id":"twice","title":"WD easystore 14TB","family":"easystore","capacityTb":14,"url":"https://shop.example.test/twice"},
+             {"id":"twice","title":"WD easystore 14TB","family":"easystore","capacityTb":14,"url":"https://shop.example.test/twice"}]
+            """;
+        _network.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Twice, Encoding.UTF8, "application/json") };
+        using var admin = await SignInAsync(GroupLevels.CoAdmin);
+
+        var run = await CompatCalls.GetAsync(admin, RunPath);
+        var mail = await _smtp.WaitForAsync(m => m.To == "dupes@example.test");
+
+        Assert.Equal((1, 1), (run.Data.GetProperty("matches").GetInt32(), run.Data.GetProperty("newMatches").GetInt32()));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(mail.Body, "https://shop.example.test/twice"));
+    }
+
+    [Fact]
     public void Deals_still_in_the_feed_are_never_forgotten()
     {
         var listed = Enumerable.Range(0, ShuckStopRunner.MaxDeals).Select(i => $"live-{i}").ToList();

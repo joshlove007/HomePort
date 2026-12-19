@@ -17,6 +17,12 @@ internal static class AdminAudit
             Detail = detail.Length > 2000 ? detail[..2000] : detail,
         });
 
+    /// <summary>
+    /// "; in group 4", after a new account's description: the group it starts in, so the Overview can tell a new Admin
+    /// from an ordinary account (<c>ActivityText.StandsAlone</c>).
+    /// </summary>
+    public static string InGroup(int groupId) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"; in group {groupId}");
+
     /// <summary>For example <c>Tab 5 'Plex': name, url</c>.</summary>
     public static string Describe(string kind, int id, string name, IEnumerable<string>? changed = null)
     {
