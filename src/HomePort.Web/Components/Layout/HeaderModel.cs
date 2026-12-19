@@ -1,5 +1,6 @@
 using HomePort.Data;
 using HomePort.Web.Auth;
+using HomePort.Web.Plugins.Chat;
 using HomePort.Web.Plugins.Speedtest;
 using HomePort.Web.Tabs;
 
@@ -25,6 +26,9 @@ public sealed record HeaderModel
     public bool ShowAdminButton { get; init; } = true;
 
     public bool ShowSpeedtest { get; init; }
+
+    /// <summary>The Chat plugin's page, for people who may use it.</summary>
+    public bool ShowChat { get; init; }
 
     /// <summary>The 9-dot button and its tiles; no button when empty.</summary>
     public IReadOnlyList<LauncherGroup> Launcher { get; init; } = [];
@@ -82,6 +86,7 @@ public sealed record HeaderModel
             Avatar = menu.Avatar,
             ShowAdmin = menu.Caller.Meets(GroupLevels.CoAdmin),
             ShowSpeedtest = !failed && menu.Caller.IsSignedIn && await SpeedtestAccess.CheckAsync(http) == SpeedtestAccessResult.Allowed,
+            ShowChat = !failed && menu.Caller.IsSignedIn && await ChatAccess.CheckAsync(http) == ChatAccessResult.Allowed,
             Launcher = menu.LauncherGroups,
             ShowLauncher = !menu.UsesSidebar,
             ShowMenuButton = menu.UsesSidebar && menu.Tabs.Count > 0,

@@ -74,11 +74,11 @@ internal static class BarInjection
         }
 
         var response = http.Response;
-        // Top-level pages get the tag and frames don't, so caches must keep the two apart. A 304 carries it too: it
-        // replaces the cached Vary, which would otherwise lose the split.
+        // Top-level pages get the tag and frames don't (nor requests asking for no-transform), so caches must keep the
+        // variants apart. A 304 carries it too: it replaces the cached Vary, which would otherwise lose the split.
         if (upstream.StatusCode == System.Net.HttpStatusCode.NotModified)
         {
-            AddVary(response.Headers, "Sec-Fetch-Dest");
+            AddVaries(response.Headers);
             return;
         }
 
@@ -87,7 +87,7 @@ internal static class BarInjection
             return;
         }
 
-        AddVary(response.Headers, "Sec-Fetch-Dest");
+        AddVaries(response.Headers);
         if (http.Items.ContainsKey(NoTransformItem) && !IsAttachment(response.Headers.ContentDisposition))
         {
             response.Headers[StatusHeader] = "skipped-no-transform";
@@ -298,13 +298,25 @@ internal static class BarInjection
 
         var charset = HeaderUtilities.RemoveQuotes(type.Charset).Value?.Trim() ?? string.Empty;
         utf16 = charset.StartsWith("utf-16", StringComparison.OrdinalIgnoreCase) || charset.StartsWith("utf-32", StringComparison.OrdinalIgnoreCase) ||
-                charset.StartsWith("ucs", StringComparison.OrdinalIgnoreCase) || charset.Equals("unicode", StringComparison.OrdinalIgnoreCase);
+                charset.StartsWith("ucs", StringComparison.OrdinalIgnoreCase) || WideCharsetLabels.Contains(charset);
         return true;
     }
+
+    // The WHATWG Encoding Standard's other labels for UTF-16LE and UTF-16BE (browsers decode those pages as UTF-16).
+    private static readonly HashSet<string> WideCharsetLabels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "unicode", "unicodefeff", "unicodefffe", "csunicode", "iso-10646-ucs-2",
+    };
 
     private static bool IsAttachment(StringValues disposition) =>
         ContentDispositionHeaderValue.TryParse(disposition.ToString(), out var value) &&
         value.DispositionType.Equals("attachment", StringComparison.OrdinalIgnoreCase);
+
+    private static void AddVaries(IHeaderDictionary headers)
+    {
+        AddVary(headers, "Sec-Fetch-Dest");
+        AddVary(headers, HeaderNames.CacheControl);
+    }
 
     private static void AddVary(IHeaderDictionary headers, string name)
     {

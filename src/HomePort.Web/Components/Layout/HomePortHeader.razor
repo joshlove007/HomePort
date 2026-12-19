@@ -83,6 +83,10 @@
                 {
                     <a href="@SpeedtestPage.Path">Test server speed</a>
                 }
+                @if (Model.ShowChat)
+                {
+                    <a href="@HomePort.Web.Plugins.Chat.ChatPage.Path">Chat</a>
+                }
                 @ThemeChoice
                 <form method="post" action="@SignOutEndpoints.SignOutPath">
                     <AntiforgeryToken />

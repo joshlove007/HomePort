@@ -11,6 +11,7 @@ using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Import;
 using HomePort.Web.Mail;
+using HomePort.Web.Plugins;
 using HomePort.Web.Plugins.Speedtest;
 using HomePort.Web.SelfService;
 using HomePort.Web.Sso;
@@ -57,6 +58,7 @@ builder.AddHomePortUi();
 builder.AddHomePortTabs();
 builder.AddHomePortAudit();
 builder.AddHomepage(options);
+builder.AddHomePortPlugins();
 
 var app = builder.Build();
 
@@ -84,6 +86,7 @@ app.MapAvatarEndpoints();
 app.MapForwardAuthEndpoints();
 app.MapGateEndpoints();
 app.MapSpeedtestEndpoints();
+app.MapPluginEndpoints();
 app.MapHomepageEndpoints();
 app.MapHomePortUi();
 

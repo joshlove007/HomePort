@@ -100,6 +100,14 @@ internal static class ConfigUpdate
             return null;
         }, cancellationToken);
 
+        // The gate hands Jellyfin's session to Jellyfin's host (JellyfinHandoff), so it reads those settings again. The
+        // settings are committed: reload even if the caller has gone, and before anything else that can be cancelled,
+        // since a retried PUT changes nothing and wouldn't reload.
+        if (saved is null && plan.Changed.Any(IsJellyfinGateKey))
+        {
+            await services.GetRequiredService<Gate.Proxy.GateConfig>().ReloadAsync(CancellationToken.None);
+        }
+
         // Committed: Pi-holes no longer configured as saved get their cached sessions logged out.
         if (saved is null && plan.Changed.Any(key => key is "piholeURL" or "piholeToken"))
         {
@@ -108,6 +116,11 @@ internal static class ConfigUpdate
 
         return saved;
     }
+
+    private static bool IsJellyfinGateKey(string key) =>
+        key.Equals("ssoJellyfin", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("jellyfinURL", StringComparison.OrdinalIgnoreCase) ||
+        key.Equals("jellyfinSSOURL", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A JSON body value as text: null is empty, objects and arrays are their JSON.</summary>
     internal static string Text(JsonNode? value) => value switch
@@ -125,4 +138,8 @@ internal static class ConfigUpdate
         JsonObject => value.ToJsonString(),
         _ => SettingsMap.Scalar(value),
     };
+
+    /// <summary><see cref="Raw(JsonNode?)"/> for <paramref name="rule"/>: a setting that holds JSON keeps an array or object as its JSON.</summary>
+    internal static object? Raw(SettingRule rule, JsonNode? value) =>
+        rule.Kind == ValueKind.JsonText && value is JsonArray or JsonObject ? value.ToJsonString() : Raw(value);
 }
