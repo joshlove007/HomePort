@@ -6,6 +6,7 @@
 @using HomePort.Integrations
 @using HomePort.Web.Admin
 @using HomePort.Web.Homepage
+@using HomePort.Web.Homepage.Widgets.Misc
 @using HomePort.Web.Hosting
 @using HomePort.Web.Components.Portal
 @using HomePort.Web.Tabs
@@ -137,6 +138,16 @@
             {
                 <p class="hp-gallery-empty mud-text-secondary" role="status">No widgets match. Try another word or category.</p>
             }
+        }
+
+        @if (Caller.GroupId == GroupLevels.Admin)
+        {
+            @* Keys for homepage features without a card; the old /admin/youtube lands here. *@
+            <section id="integrations" class="mt-8 hp-form-column" aria-labelledby="hp-integrations-heading">
+                <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1" id="hp-integrations-heading">Integrations and API keys</MudText>
+                <MudText Class="mud-text-secondary mb-3">Keys for homepage features that have no card of their own.</MudText>
+                <YouTubeSettingsCard />
+            </section>
         }
 
         <MudPaper Outlined="true" Class="pa-4 mt-8 hp-form-column">

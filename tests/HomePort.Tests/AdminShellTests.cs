@@ -31,6 +31,42 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public void The_menu_puts_email_with_sign_in_and_the_app_sign_ons_in_one_entry()
+    {
+        var menu = AdminNav.Arrange(AdminNav.Items).ToList();
+
+        var signIn = menu.Single(g => g.Group == "Sign-in & SSO").Items.Select(i => i.Title);
+        Assert.Equal(["Sign-in", "Single sign-on", "App sign-on", "Recovery & sign-up", "Email", "User attributes"], signIn);
+        Assert.DoesNotContain(menu.SelectMany(g => g.Items), item => item.Title is "YouTube" or "Plex" or "Jellyfin" or "Seerr");
+        Assert.InRange(menu.Sum(g => g.Items.Count), 15, 20);
+    }
+
+    [Theory]
+    [InlineData("/admin/sso/plex", "/admin/sso/apps#plex")]
+    [InlineData("/admin/sso/jellyfin", "/admin/sso/apps#jellyfin")]
+    [InlineData("/admin/sso/seerr", "/admin/sso/apps#seerr")]
+    [InlineData("/admin/youtube", "/admin/homepage#integrations")]
+    public async Task Moved_admin_pages_send_old_links_to_their_new_place(string path, string target)
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"shell-moved{path.Replace('/', '-')}", GroupLevels.Admin));
+
+        using var response = await client.GetAsync(new Uri(path, UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.EndsWith(target, response.Headers.Location?.OriginalString, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_youtube_key_is_an_integrations_card_on_the_homepage_page_for_admins_only()
+    {
+        using var admin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-youtube-admin", GroupLevels.Admin));
+        using var coAdmin = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-youtube-co", GroupLevels.CoAdmin));
+
+        Assert.Contains("YouTube Data API key", await GetHtmlAsync(admin, HomepagePage.Path), StringComparison.Ordinal);
+        Assert.DoesNotContain("YouTube Data API key", await GetHtmlAsync(coAdmin, HomepagePage.Path), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Every_menu_entry_and_widget_settings_page_has_an_icon() =>
         Assert.All(AdminNav.Items, item => Assert.False(string.IsNullOrEmpty(item.Icon), $"{item.Href} has no icon"));
 
@@ -255,9 +291,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     [InlineData("/admin/avatars")]
     [InlineData("/admin/audit")]
     [InlineData("/admin/user-attributes")]
-    [InlineData("/admin/sso/plex")]
-    [InlineData("/admin/sso/jellyfin")]
-    [InlineData("/admin/sso/seerr")]
+    [InlineData("/admin/sso/apps")]
     [InlineData("/admin/plugins/bookmarks")]
     [InlineData("/admin/plugins/speedtest")]
     [InlineData("/admin/homepage/pihole")]
@@ -280,7 +314,6 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     [InlineData("/admin/homepage/weather")]
     [InlineData("/admin/homepage/couchpotato")]
     [InlineData("/admin/homepage/sickrage")]
-    [InlineData("/admin/youtube")]
     public async Task Settings_pages_use_the_page_template_and_save_only_through_the_unsaved_changes_bar(string path)
     {
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"shell-save-{path.Replace('/', '-')}", GroupLevels.Admin));
@@ -311,11 +344,12 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     {
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-logos", GroupLevels.Admin));
 
-        var drawer = Drawer(await GetHtmlAsync(client, "/admin"));
+        var apps = await GetHtmlAsync(client, "/admin/sso/apps");
         var oidc = await GetHtmlAsync(client, "/admin/oidc");
 
-        Assert.Matches("(?s)href=\"/admin/sso/plex\"[^>]*>.*?dashboard-icons/svg/plex\\.svg", drawer);
-        Assert.Matches("(?s)href=\"/admin/sso/jellyfin\"[^>]*>.*?dashboard-icons/svg/jellyfin\\.svg", drawer);
+        Assert.Contains("dashboard-icons/svg/plex.svg", apps, StringComparison.Ordinal);
+        Assert.Contains("dashboard-icons/svg/jellyfin.svg", apps, StringComparison.Ordinal);
+        Assert.Contains("dashboard-icons/svg/seerr.svg", apps, StringComparison.Ordinal);
         Assert.Contains("dashboard-icons/svg/keycloak.svg", oidc, StringComparison.Ordinal);
         Assert.Contains("dashboard-icons/svg/pocket-id.svg", oidc, StringComparison.Ordinal);
         // The generic OpenID Connect provider has no logo: the portal's generic icon, never a broken image.

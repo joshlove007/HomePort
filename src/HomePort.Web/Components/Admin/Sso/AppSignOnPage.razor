@@ -1,0 +1,63 @@
+@page "/admin/sso/apps"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("App sign-on", Icon = Icons.Material.Filled.AppRegistration, Group = "Sign-in & SSO", Order = 32)]
+
+@* Plex, Jellyfin and Seerr: each app's own card, one unsaved-changes bar for all three (it saves the ones that changed).
+   Their old pages, /admin/sso/plex and friends, send people here (AdminMoved). *@
+<PageTitle>App sign-on · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="App sign-on" Description="Sign people in to Plex, Jellyfin and Seerr when they sign in to HomePort, so those apps don't ask again.">
+    <ChildContent>
+        <div class="hp-stack hp-app-signon-list" style="--hp-stack-space: 32px">
+            <PlexSsoCard @ref="_plex" DirtyChanged="StateHasChanged" />
+            <JellyfinSsoCard @ref="_jellyfin" DirtyChanged="StateHasChanged" />
+            <SeerrSsoCard @ref="_seerr" DirtyChanged="StateHasChanged" />
+        </div>
+
+        <UnsavedChangesBar Dirty="Dirty" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
+
+@code {
+    private PlexSsoCard? _plex;
+    private JellyfinSsoCard? _jellyfin;
+    private SeerrSsoCard? _seerr;
+    private bool _busy;
+
+    private bool Dirty => _plex?.IsDirty == true || _jellyfin?.IsDirty == true || _seerr?.IsDirty == true;
+
+    // Each card saves itself (and says so); one that's refused stays changed, so the bar stays.
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            if (_plex?.IsDirty == true)
+            {
+                await _plex.SaveAsync();
+            }
+
+            if (_jellyfin?.IsDirty == true)
+            {
+                await _jellyfin.SaveAsync();
+            }
+
+            if (_seerr?.IsDirty == true)
+            {
+                await _seerr.SaveAsync();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DiscardAsync()
+    {
+        await (_plex?.DiscardAsync() ?? Task.CompletedTask);
+        await (_jellyfin?.DiscardAsync() ?? Task.CompletedTask);
+        await (_seerr?.DiscardAsync() ?? Task.CompletedTask);
+    }
+}

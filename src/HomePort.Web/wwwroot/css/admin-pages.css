@@ -621,3 +621,20 @@
 .mud-chip.mud-chip-color-primary:is(.mud-chip-outlined, .mud-chip-text) {
   color: var(--hp-info);
 }
+
+/* App sign-on: one section per app, its logo, name, status and a line about what signing on does on top. */
+.hp-app-signon {
+  scroll-margin-top: calc(var(--hp-header-height, 64px) + 16px);
+}
+
+.hp-app-signon-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.hp-app-signon-heading {
+  flex: 1;
+  min-width: 0;
+}
