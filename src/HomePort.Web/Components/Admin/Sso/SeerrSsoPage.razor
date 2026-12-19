@@ -1,7 +1,7 @@
 @page "/admin/sso/seerr"
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.CoAdmin)]
-@attribute [AdminNav("Seerr", Icon = Icons.Material.Filled.PlaylistAdd, Group = "Sign-in & SSO", Order = 34)]
+@attribute [AdminNav("Seerr", Icon = Icons.Material.Filled.PlaylistAdd, Group = "Sign-in & SSO", Order = 34, Logo = "seerr")]
 @using HomePort.Web.Sso
 @using HomePort.Web.Sso.Seerr
 @inject IServiceScopeFactory Scopes
@@ -10,89 +10,100 @@
 
 <PageTitle>Seerr · Single sign-on · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Seerr</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    Signs people in to Seerr (or Overseerr) when they sign in to HomePort and shares Seerr's session cookie
-    (<code>connect.sid</code>) with Seerr's subdomain. People who use single sign-on are signed in with Quick Connect
-    when Seerr uses Jellyfin; that needs the Jellyfin URL and API key on the Jellyfin page. When Seerr uses Plex, people
-    who linked their Plex account on their account page are signed in with it, however they signed in to HomePort.
-</MudText>
-<MudAlert Severity="Severity.Info" Class="mb-4">
-    Signing out of HomePort ends Seerr access only where the forward-auth gate protects Seerr's address. Once someone
-    uses Seerr it keeps its own session cookie on its own address, which HomePort can't remove, so set Seerr's own
-    session lifetime short.
-</MudAlert>
+<AdminPageShell Title="Seerr">
+    <DescriptionContent>
+        Signs people in to Seerr (or Overseerr) when they sign in to HomePort and shares Seerr's session cookie
+        (<code>connect.sid</code>) with Seerr's subdomain. People who use single sign-on are signed in with Quick Connect
+        when Seerr uses Jellyfin; that needs the Jellyfin URL and API key on the Jellyfin page. When Seerr uses Plex, people
+        who linked their Plex account on their account page are signed in with it, however they signed in to HomePort.
+    </DescriptionContent>
+    <ChildContent>
+        <MudAlert Severity="Severity.Info" Class="mb-4">
+            Signing out of HomePort ends Seerr access only where the forward-auth gate protects Seerr's address. Once someone
+            uses Seerr it keeps its own session cookie on its own address, which HomePort can't remove, so set Seerr's own
+            session lifetime short.
+        </MudAlert>
 
-@if (string.IsNullOrWhiteSpace(Options.CookieDomain))
-{
-    <MudAlert Severity="Severity.Warning" Class="mb-4">
-        <code>HomePort__CookieDomain</code> isn't set, so HomePort can't share a cookie with Seerr's subdomain and does
-        nothing at sign-in. Set it (for example <code>.example.com</code>) and restart HomePort.
-    </MudAlert>
-}
+        @if (string.IsNullOrWhiteSpace(Options.CookieDomain))
+        {
+            <MudAlert Severity="Severity.Warning" Class="mb-4">
+                <code>HomePort__CookieDomain</code> isn't set, so HomePort can't share a cookie with Seerr's subdomain and does
+                nothing at sign-in. Set it (for example <code>.example.com</code>) and restart HomePort.
+            </MudAlert>
+        }
 
-@if (_settings is null)
-{
-    <MudProgressLinear Indeterminate="true" />
-}
-else
-{
-    @if (!_isAdmin)
-    {
-        <MudAlert Severity="Severity.Info" Class="mb-4">Only Admins can change these settings: they decide where people's passwords are sent. You can run the test.</MudAlert>
-    }
-
-    <MudCard Outlined="true" Class="mb-6">
-        <MudCardContent>
-            <MudForm Disabled="@(!_isAdmin)">
-                <MudSwitch @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Sign people in to Seerr when they sign in to HomePort" />
-                <MudTextField @bind-Value="_settings.Url" Label="Seerr URL" Placeholder="http://seerr:5055" Class="mt-4"
-                              HelperText="Where HomePort reaches Seerr. People's passwords are sent here at sign-in, so prefer https unless it's on a private network." />
-                @if (SsoUrls.IsHttpsIpAddress(_settings.Url) && !_settings.DisableCertCheck)
-                {
-                    <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
-                        This address is an IP address. HomePort still checks its certificate, so the certificate must name
-                        this IP address, unless you check it against the uploaded CA or turn the certificate check off below.
-                    </MudAlert>
-                }
-                <MudSelect T="string" @bind-Value="_settings.AuthType" Label="Sign people in with" Class="mt-4">
-                    <MudSelectItem Value="@SeerrSsoSettings.AuthAuto">Whatever Seerr uses (ask Seerr)</MudSelectItem>
-                    <MudSelectItem Value="@SeerrSsoSettings.AuthJellyfin">Their Jellyfin name and password</MudSelectItem>
-                    <MudSelectItem Value="@SeerrSsoSettings.AuthLocal">Their email address and password (Seerr's local accounts), or their linked Plex account when Seerr uses Plex</MudSelectItem>
-                </MudSelect>
-                <MudTextField @bind-Value="_settings.FallbackUser" Label="Fallback account" Placeholder="requests@example.com" Class="mt-4"
-                              HelperText="Optional. A Seerr local account (email) for people whose own sign-in fails. Everyone who falls back shares it." />
-                <MudTextField @bind-Value="_fallbackPassword" Label="Fallback account password" InputType="InputType.Password" Class="mt-4"
-                              HelperText="Write-only. Leave as is to keep the stored password, clear it to remove it." />
-                <MudTextField @bind-Value="_settings.FallbackPasswordFile" Label="Or read the fallback password from a file" Placeholder="file:/run/secrets/seerr_fallback_password" Class="mt-4" />
-                <MudTextField @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4"
-                              HelperText="Write-only. Not needed for sign-in; kept for the homepage. Leave as is to keep the stored key, clear it to remove it." />
-                <MudTextField @bind-Value="_settings.ApiKeyFile" Label="Or read the API key from a file" Placeholder="file:/run/secrets/seerr_api_key" Class="mt-4" />
-                <MudSwitch @bind-Value="_settings.DisableCertCheck" Color="Color.Warning" Class="mt-4" Label="Accept any TLS certificate from the Seerr URL" />
-                <MudSwitch @bind-Value="_settings.UseCustomCertificate" Color="Color.Primary" Class="mt-2" Label="Check the Seerr URL's certificate against the CA uploaded in the homepage settings" />
-            </MudForm>
-        </MudCardContent>
-        <MudCardActions>
-            @if (_isAdmin)
+        @if (_settings is null)
+        {
+            <MudProgressLinear Indeterminate="true" />
+        }
+        else
+        {
+            @if (!_isAdmin)
             {
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+                <MudAlert Severity="Severity.Info" Class="mb-4">Only Admins can change these settings: they decide where people's passwords are sent. You can run the test.</MudAlert>
             }
-            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" Class="ml-2">Test saved settings</MudButton>
-        </MudCardActions>
-    </MudCard>
 
-    @if (_checks is { Count: > 0 })
-    {
-        <MudStack Spacing="1" Class="mb-6">
-            @foreach (var check in _checks)
+            <MudCard Outlined="true" Class="mb-6">
+                <MudCardContent>
+                    <MudForm Disabled="@(!_isAdmin)">
+                        <MudSwitch @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Sign people in to Seerr when they sign in to HomePort" />
+                        <MudTextField @bind-Value="_settings.Url" Label="Seerr URL" Placeholder="http://seerr:5055" Class="mt-4"
+                                      HelperText="Where HomePort reaches Seerr. People's passwords are sent here at sign-in, so prefer https unless it's on a private network." />
+                        @if (SsoUrls.IsHttpsIpAddress(_settings.Url) && !_settings.DisableCertCheck)
+                        {
+                            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">
+                                This address is an IP address. HomePort still checks its certificate, so the certificate must name
+                                this IP address, unless you check it against the uploaded CA or turn the certificate check off below.
+                            </MudAlert>
+                        }
+                        <MudSelect T="string" @bind-Value="_settings.AuthType" Label="Sign people in with" Class="mt-4">
+                            <MudSelectItem Value="@SeerrSsoSettings.AuthAuto">Whatever Seerr uses (ask Seerr)</MudSelectItem>
+                            <MudSelectItem Value="@SeerrSsoSettings.AuthJellyfin">Their Jellyfin name and password</MudSelectItem>
+                            <MudSelectItem Value="@SeerrSsoSettings.AuthLocal">Their email address and password (Seerr's local accounts), or their linked Plex account when Seerr uses Plex</MudSelectItem>
+                        </MudSelect>
+                        <MudTextField @bind-Value="_settings.FallbackUser" Label="Fallback account" Placeholder="requests@example.com" Class="mt-4"
+                                      HelperText="Optional. A Seerr local account (email) for people whose own sign-in fails. Everyone who falls back shares it." />
+                        <MudTextField @bind-Value="_fallbackPassword" Label="Fallback account password" InputType="InputType.Password" Class="mt-4"
+                                      HelperText="Write-only. Leave as is to keep the stored password, clear it to remove it." />
+                        <MudTextField @bind-Value="_settings.FallbackPasswordFile" Label="Or read the fallback password from a file" Placeholder="file:/run/secrets/seerr_fallback_password" Class="mt-4" />
+                        <MudTextField @bind-Value="_apiKey" Label="API key" InputType="InputType.Password" Class="mt-4"
+                                      HelperText="Write-only. Not needed for sign-in; kept for the homepage. Leave as is to keep the stored key, clear it to remove it." />
+                        <MudTextField @bind-Value="_settings.ApiKeyFile" Label="Or read the API key from a file" Placeholder="file:/run/secrets/seerr_api_key" Class="mt-4" />
+                        <MudSwitch @bind-Value="_settings.DisableCertCheck" Color="Color.Warning" Class="mt-4" Label="Accept any TLS certificate from the Seerr URL" />
+                        <MudSwitch @bind-Value="_settings.UseCustomCertificate" Color="Color.Primary" Class="mt-2" Label="Check the Seerr URL's certificate against the CA uploaded in the homepage settings" />
+                    </MudForm>
+                </MudCardContent>
+                <MudCardActions>
+                    @if (_isAdmin)
+                    {
+                    }
+                    <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" Class="ml-2">Test saved settings</MudButton>
+                </MudCardActions>
+            </MudCard>
+
+            @if (_checks is { Count: > 0 })
             {
-                <MudAlert Severity="@(check.Ok ? Severity.Success : Severity.Error)" Dense="true">@check.Text</MudAlert>
+                <MudStack Spacing="1" Class="mb-6">
+                    @foreach (var check in _checks)
+                    {
+                        <MudAlert Severity="@(check.Ok ? Severity.Success : Severity.Error)" Dense="true">@check.Text</MudAlert>
+                    }
+                </MudStack>
             }
-        </MudStack>
-    }
-}
+        }
+
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _settings, _apiKey, _fallbackPassword };
+
+    private Task DiscardAsync() => LoadAsync();
+
     private SeerrSsoSettings? _settings;
     private string? _apiKey;
     private string? _fallbackPassword;
@@ -119,6 +130,7 @@ else
         var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
         _apiKey = await secrets.ExistsAsync(SeerrSsoSettings.ApiKeySecret) ? SecretStore.Masked : string.Empty;
         _fallbackPassword = await secrets.ExistsAsync(SeerrSsoSettings.FallbackPasswordSecret) ? SecretStore.Masked : string.Empty;
+        _saved.Take(Snapshot);
     }
 
     private async Task SaveAsync()

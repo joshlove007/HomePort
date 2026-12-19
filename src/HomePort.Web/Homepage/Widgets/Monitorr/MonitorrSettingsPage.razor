@@ -10,56 +10,54 @@
 
 <PageTitle>Monitorr · Homepage · Admin · HomePort</PageTitle>
 
-<div class="hp-page-header">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Monitorr</MudText>
-        <MudText Class="mud-text-secondary">
-            Shows which services Monitorr sees online, offline or unresponsive, read from its service list
-            (<code>assets/php/loop.php</code>). Monitorr checks every service while it answers, so a card can take a few seconds.
-        </MudText>
-    </div>
-</div>
+<AdminPageShell Title="Monitorr">
+    <DescriptionContent>
+        Shows which services Monitorr sees online, offline or unresponsive, read from its service list
+        (<code>assets/php/loop.php</code>). Monitorr checks every service while it answers, so a card can take a few seconds.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_form is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudPaper Outlined="true" Class="pa-4 mb-4">
+                <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+                <MudStack Spacing="3" Class="mt-2">
+                    <MudTextField @bind-Value="_form.Url" Label="Monitorr URL" Placeholder="http://monitorr.lan" Disabled="!_isAdmin"
+                                  MaxLength="MonitorrAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach Monitorr, including any sub-path." />
+                    <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+                    <MudSwitch T="bool" @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
+                               Label="Check the HTTPS certificate against the custom CA uploaded under Widgets" />
+                    @if (!_isAdmin)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change the connection.</MudText>
+                    }
+                    <div>
+                        <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
+                    </div>
+                    @if (_test is { } test)
+                    {
+                        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
+                    }
+                </MudStack>
+            </MudPaper>
 
-@if (_form is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudPaper Outlined="true" Class="pa-4 mb-4">
-        <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-        <MudStack Spacing="3" Class="mt-2">
-            <MudTextField @bind-Value="_form.Url" Label="Monitorr URL" Placeholder="http://monitorr.lan" Disabled="!_isAdmin"
-                          MaxLength="MonitorrAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach Monitorr, including any sub-path." />
-            <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
-            <MudSwitch T="bool" @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
-                       Label="Check the HTTPS certificate against the custom CA uploaded under Widgets" />
-            @if (!_isAdmin)
-            {
-                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change the connection.</MudText>
-            }
-            <div>
-                <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
-            </div>
-            @if (_test is { } test)
-            {
-                <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
-            }
-        </MudStack>
-    </MudPaper>
+            <MudPaper Outlined="true" Class="pa-4">
+                <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
+                <MudStack Spacing="3" Class="mt-2">
+                    <MudTextField @bind-Value="_form.Header" Label="Title" MaxLength="MonitorrAdmin.MaxHeaderLength" />
+                    <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Label="Show the title" />
+                    <MudSwitch T="bool" @bind-Value="_form.Compact" Color="Color.Primary" Label="Compact tiles" />
+                    <DurationField Label="Refresh" @bind-Milliseconds="_form.RefreshMs" HelperText="How often the card asks Monitorr again. 0 loads once when the page opens." />
+                </MudStack>
+            </MudPaper>
 
-    <MudPaper Outlined="true" Class="pa-4">
-        <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
-        <MudStack Spacing="3" Class="mt-2">
-            <MudTextField @bind-Value="_form.Header" Label="Title" MaxLength="MonitorrAdmin.MaxHeaderLength" />
-            <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Label="Show the title" />
-            <MudSwitch T="bool" @bind-Value="_form.Compact" Color="Color.Primary" Label="Compact tiles" />
-            <DurationField Label="Refresh" @bind-Milliseconds="_form.RefreshMs" HelperText="How often the card asks Monitorr again. 0 loads once when the page opens." />
-        </MudStack>
-    </MudPaper>
-
-    <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
-}
+            <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+        }
+    </ChildContent>
+</AdminPageShell>
 
 @code {
     private MonitorrSettings? _form;

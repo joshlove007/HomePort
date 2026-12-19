@@ -17,6 +17,12 @@ internal sealed class AdminNavAttribute(string title) : Attribute
     public string? Icon { get; set; }
 
     /// <summary>
+    /// An app's dashboard-icons logo name (<c>plex</c>, <c>jellyfin</c>) shown instead of <see cref="Icon"/> for pages
+    /// about one app, so Plex and Jellyfin don't share a glyph. <see cref="Icon"/> is still required.
+    /// </summary>
+    public string? Logo { get; set; }
+
+    /// <summary>
     /// Menu group the link sits in; null puts it at the top level. <see cref="AdminNav.HomepageGroup"/> ("Homepage")
     /// keeps a widget's settings page out of the menu and lists it on the Homepage admin page instead.
     /// </summary>
@@ -32,7 +38,11 @@ internal sealed class AdminNavAttribute(string title) : Attribute
     public bool EditsRefresh { get; set; }
 }
 
-internal sealed record AdminNavItem(string Title, string? Icon, string? Group, int Order, string Href, int MaxLevel, bool EditsRefresh = false);
+internal sealed record AdminNavItem(string Title, string? Icon, string? Group, int Order, string Href, int MaxLevel, bool EditsRefresh = false, string? Logo = null)
+{
+    /// <summary>The app logo when the page has one (the generic icon for a name dashboard-icons doesn't have).</summary>
+    public Tabs.TabIcon? LogoIcon => Logo is null ? null : Tabs.TabIcons.Logo(Logo);
+}
 
 /// <summary>Finds the admin menu entries by looking for <see cref="AdminNavAttribute"/> on routable components.</summary>
 internal static class AdminNav
@@ -56,7 +66,8 @@ internal static class AdminNav
                 page.Route!,
                 // Pages say who may open them; the menu hides what the caller can't open anyway.
                 page.Type.GetCustomAttribute<RequireGroupAttribute>()?.MaxLevel ?? Data.GroupLevels.AnySignedIn,
-                page.Nav.EditsRefresh))
+                page.Nav.EditsRefresh,
+                page.Nav.Logo))
             .OrderBy(item => item.Order)
             .ThenBy(item => item.Title, StringComparer.OrdinalIgnoreCase)];
 

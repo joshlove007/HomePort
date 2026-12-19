@@ -10,101 +10,110 @@
 
 <PageTitle>Netdata · Homepage · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Netdata</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    Up to seven gauges or charts from a Netdata agent's data API. HomePort asks Netdata from the server and draws the
-    charts itself, so visitors' browsers never talk to Netdata. Switch the card on and choose who sees it under
-    <MudLink Href="/admin/homepage">Widgets</MudLink>.
-</MudText>
-
-@if (_form is null || _charts is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudCard Outlined="true" Class="mb-4">
-        <MudCardContent>
-            <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-            <MudTextField @bind-Value="_form.Url" Label="Netdata URL" Placeholder="http://netdata.lan:19999" Class="mt-2" Disabled="!_isAdmin"
-                          MaxLength="NetdataAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach the Netdata agent." />
-            <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
-            <MudSwitch @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
-                       Label="Check the HTTPS certificate against the custom CA uploaded under Widgets" />
-            <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
-                             HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
-            <MudTextField @bind-Value="_custom" Label="Custom charts (JSON)" Lines="6" Class="mt-4" Disabled="!_isAdmin" MaxLength="NetdataAdmin.MaxCustomLength"
-                          HelperText='For example {"wan": {"chart": "net.eth0", "dimensions": "received", "units": "kilobits/s", "max": 1000000}}. A chart can then use "wan" as its data.' />
-            @if (!_isAdmin)
-            {
-                <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change the connection and the custom charts.</MudText>
-            }
-        </MudCardContent>
-    </MudCard>
-
-    <MudExpansionPanels MultiExpansion="true" Class="mb-4">
-        @for (var i = 0; i < _charts.Count; i++)
+<AdminPageShell Title="Netdata">
+    <DescriptionContent>
+        Up to seven gauges or charts from a Netdata agent's data API. HomePort asks Netdata from the server and draws the
+        charts itself, so visitors' browsers never talk to Netdata.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_form is null || _charts is null)
         {
-            var chart = _charts[i];
-            var number = i + 1;
-            <MudExpansionPanel Text="@($"Chart {number}{(chart.Enabled ? $": {Describe(chart)}" : " (off)")}")">
-                <MudSwitch @bind-Value="chart.Enabled" Color="Color.Primary" Label="Show this chart" />
-                <MudGrid Class="mt-1">
-                    <MudItem xs="12" md="6">
-                        <MudTextField @bind-Value="chart.Title" Label="Title" MaxLength="NetdataAdmin.MaxTitleLength" HelperText="Empty uses the data's name." />
-                    </MudItem>
-                    <MudItem xs="12" md="6">
-                        <MudSelect T="string" @bind-Value="chart.Data" Label="Data">
-                            @foreach (var (value, label) in DataChoices(chart.Data))
-                            {
-                                <MudSelectItem T="string" Value="@value">@label</MudSelectItem>
-                            }
-                        </MudSelect>
-                    </MudItem>
-                    <MudItem xs="12" md="4">
-                        <MudSelect T="string" @bind-Value="chart.Chart" Label="Drawn as">
-                            @foreach (var (value, label) in StyleChoices(chart.Chart))
-                            {
-                                <MudSelectItem T="string" Value="@value">@label</MudSelectItem>
-                            }
-                        </MudSelect>
-                    </MudItem>
-                    <MudItem xs="12" md="4">
-                        <MudTextField @bind-Value="chart.Colour" Label="Colour" Placeholder="#14b8a6" MaxLength="20" HelperText="Hex; empty uses the theme's." />
-                    </MudItem>
-                    <MudItem xs="12" md="4">
-                        <MudSelect T="string" @bind-Value="chart.Size" Label="Size">
-                            <MudSelectItem T="string" Value="@("sm")">Small</MudSelectItem>
-                            <MudSelectItem T="string" Value="@("")">Medium</MudSelectItem>
-                            <MudSelectItem T="string" Value="@("lg")">Large</MudSelectItem>
-                            @if (chart.Size is not ("" or "sm" or "lg"))
-                            {
-                                <MudSelectItem T="string" Value="@chart.Size">@chart.Size</MudSelectItem>
-                            }
-                        </MudSelect>
-                    </MudItem>
-                    <MudItem xs="12" Class="d-flex flex-wrap gap-4">
-                        <MudSwitch @bind-Value="chart.Sm" Color="Color.Primary" Label="On phones" />
-                        <MudSwitch @bind-Value="chart.Md" Color="Color.Primary" Label="On tablets" />
-                        <MudSwitch @bind-Value="chart.Lg" Color="Color.Primary" Label="On large screens" />
-                    </MudItem>
-                </MudGrid>
-            </MudExpansionPanel>
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
         }
-    </MudExpansionPanels>
+        else
+        {
+            <MudCard Outlined="true" Class="mb-4">
+                <MudCardContent>
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+                    <MudTextField @bind-Value="_form.Url" Label="Netdata URL" Placeholder="http://netdata.lan:19999" Class="mt-2" Disabled="!_isAdmin"
+                                  MaxLength="NetdataAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach the Netdata agent." />
+                    <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+                    <MudSwitch @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
+                               Label="Check the HTTPS certificate against the custom CA uploaded under Widgets" />
+                    <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
+                                     HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+                    <MudTextField @bind-Value="_custom" Label="Custom charts (JSON)" Lines="6" Class="mt-4" Disabled="!_isAdmin" MaxLength="NetdataAdmin.MaxCustomLength"
+                                  HelperText='For example {"wan": {"chart": "net.eth0", "dimensions": "received", "units": "kilobits/s", "max": 1000000}}. A chart can then use "wan" as its data.' />
+                    @if (!_isAdmin)
+                    {
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary d-block">Only admins can change the connection and the custom charts.</MudText>
+                    }
+                </MudCardContent>
+            </MudCard>
 
-    <div class="d-flex gap-2 mb-4">
-        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-        <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
-    </div>
+            <MudExpansionPanels MultiExpansion="true" Class="mb-4">
+                @for (var i = 0; i < _charts.Count; i++)
+                {
+                    var chart = _charts[i];
+                    var number = i + 1;
+                    <MudExpansionPanel Text="@($"Chart {number}{(chart.Enabled ? $": {Describe(chart)}" : " (off)")}")">
+                        <MudSwitch @bind-Value="chart.Enabled" Color="Color.Primary" Label="Show this chart" />
+                        <MudGrid Class="mt-1">
+                            <MudItem xs="12" md="6">
+                                <MudTextField @bind-Value="chart.Title" Label="Title" MaxLength="NetdataAdmin.MaxTitleLength" HelperText="Empty uses the data's name." />
+                            </MudItem>
+                            <MudItem xs="12" md="6">
+                                <MudSelect T="string" @bind-Value="chart.Data" Label="Data">
+                                    @foreach (var (value, label) in DataChoices(chart.Data))
+                                    {
+                                        <MudSelectItem T="string" Value="@value">@label</MudSelectItem>
+                                    }
+                                </MudSelect>
+                            </MudItem>
+                            <MudItem xs="12" md="6">
+                                <MudSelect T="string" @bind-Value="chart.Chart" Label="Drawn as">
+                                    @foreach (var (value, label) in StyleChoices(chart.Chart))
+                                    {
+                                        <MudSelectItem T="string" Value="@value">@label</MudSelectItem>
+                                    }
+                                </MudSelect>
+                            </MudItem>
+                            <MudItem xs="12" md="6">
+                                <MudTextField @bind-Value="chart.Colour" Label="Colour" Placeholder="#14b8a6" MaxLength="20" HelperText="Hex; empty uses the theme's." />
+                            </MudItem>
+                            <MudItem xs="12" md="6">
+                                <MudSelect T="string" @bind-Value="chart.Size" Label="Size">
+                                    <MudSelectItem T="string" Value="@("sm")">Small</MudSelectItem>
+                                    <MudSelectItem T="string" Value="@("")">Medium</MudSelectItem>
+                                    <MudSelectItem T="string" Value="@("lg")">Large</MudSelectItem>
+                                    @if (chart.Size is not ("" or "sm" or "lg"))
+                                    {
+                                        <MudSelectItem T="string" Value="@chart.Size">@chart.Size</MudSelectItem>
+                                    }
+                                </MudSelect>
+                            </MudItem>
+                            <MudItem xs="12" Class="d-flex flex-wrap gap-4">
+                                <MudSwitch @bind-Value="chart.Sm" Color="Color.Primary" Label="On phones" />
+                                <MudSwitch @bind-Value="chart.Md" Color="Color.Primary" Label="On tablets" />
+                                <MudSwitch @bind-Value="chart.Lg" Color="Color.Primary" Label="On large screens" />
+                            </MudItem>
+                        </MudGrid>
+                    </MudExpansionPanel>
+                }
+            </MudExpansionPanels>
 
-    @if (_test is { } test)
-    {
-        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
-    }
-}
+            <div class="d-flex gap-2 mb-4">
+                <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy">Test connection</MudButton>
+            </div>
+
+            @if (_test is { } test)
+            {
+                <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
+            }
+        }
+
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _form, _charts, _custom, _refreshSeconds };
+
+    private Task DiscardAsync() => LoadAsync();
+
     private NetdataSettings? _form;
     private List<NetdataChartSettings>? _charts;
     private string? _custom;
@@ -131,6 +140,7 @@ else
         _custom = NetdataAdmin.CustomText(settings.Custom);
         _refreshSeconds = settings.RefreshMs / 1000;
         _isAdmin = Caller.GroupId == GroupLevels.Admin;
+        _saved.Take(Snapshot);
     }
 
     private string Describe(NetdataChartSettings chart) =>

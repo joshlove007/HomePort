@@ -46,7 +46,7 @@
   };
 
   const applyTheme = choice => {
-    [document.documentElement, ...document.querySelectorAll('.hp-portal')].forEach(root => {
+    [document.documentElement, ...document.querySelectorAll('.hp-portal, [data-hp-theme-root]')].forEach(root => {
       if (choice === 'system') {
         delete root.dataset.theme;
       } else {
@@ -297,6 +297,26 @@
         link.href = url;
       }
     });
+  });
+
+  // --- Icons and logos that fail to load (img[data-fallback]) get the generic icon -----------------------------------
+  // Here rather than in portal.js so the admin pages get it too; the capture listener also sees images an interactive
+  // page renders later.
+  const useFallback = img => {
+    const fallback = img.dataset.fallback;
+    if (fallback && !img.src.endsWith(fallback)) {
+      img.src = fallback;
+    }
+  };
+  document.addEventListener('error', event => {
+    if (event.target instanceof HTMLImageElement) {
+      useFallback(event.target);
+    }
+  }, true);
+  document.querySelectorAll('img[data-fallback]').forEach(img => {
+    if (img.complete && img.naturalWidth === 0) {
+      useFallback(img);
+    }
   });
 
   window.HomePortHeader = { applyTheme, currentChoice, closeLauncher: () => setLauncherOpen(false, false) };
