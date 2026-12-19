@@ -810,7 +810,8 @@ public sealed class ArrWidgetTests : IDisposable
             ["homepage.sonarr"] = JsonSerializer.SerializeToNode(new ArrSettings(), JsonSerializerOptions.Web)!.AsObject(),
             ["homepage.radarr"] = JsonSerializer.SerializeToNode(new ArrSettings(), JsonSerializerOptions.Web)!.AsObject(),
             ["homepage.lidarr"] = JsonSerializer.SerializeToNode(new ArrSettings(), JsonSerializerOptions.Web)!.AsObject(),
-            [CalendarWindowSettings.Section] = JsonSerializer.SerializeToNode(new CalendarWindowSettings(), JsonSerializerOptions.Web)!.AsObject(),
+            // The section is shared with the calendar card, whose settings class holds every property of it.
+            [CalendarWindowSettings.Section] = JsonSerializer.SerializeToNode(new HomePort.Web.Homepage.Widgets.Calendar.CalendarSettings(), JsonSerializerOptions.Web)!.AsObject(),
         };
 
         foreach (var rule in HomePort.Import.SettingsMap.Settings.Where(r => typed.ContainsKey(r.Section)))
