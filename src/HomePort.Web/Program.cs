@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Admin.Audit;
+using HomePort.Web.Announcements;
 using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
@@ -92,6 +93,7 @@ app.MapGateEndpoints();
 app.MapSpeedtestEndpoints();
 app.MapPluginEndpoints();
 app.MapHomepageEndpoints();
+app.MapAnnouncementEndpoints();
 app.MapHomePortUi();
 
 await app.RunAsync();

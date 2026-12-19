@@ -1,0 +1,383 @@
+@page "/admin/announcements"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Announcements", Icon = Icons.Material.Filled.Campaign, Group = "Portal", Order = 31)]
+@inherits AdminPage
+@using System.Globalization
+@using Microsoft.EntityFrameworkCore
+@using HomePort.Web.Announcements
+
+<PageTitle>Announcements · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="Announcements" Wide="true"
+                Description="Banners at the top of the portal, for everyone or for chosen groups, between two times. Public ones also show on the sign-in page.">
+<Actions>
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="OpenNew" Disabled="_form is not null">New announcement</MudButton>
+</Actions>
+<Help>
+    <p>
+        People see the announcements meant for them right under the header, most severe first. One they close stays closed
+        for them (on every device) until you edit it and choose to show it again. Announcements nobody may close stay until they end.
+    </p>
+    <p>
+        The text takes <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>, links written
+        <code>[label](https://example.com)</code> and lines starting with <code>- </code> as a list. Anything else, HTML
+        included, shows exactly as typed. Only admins manage announcements.
+    </p>
+</Help>
+<ChildContent>
+<BrowserZone @ref="_zoneHost">
+<MudStack Spacing="4">
+    @if (_form is { } form)
+    {
+        <MudPaper Outlined="true" Class="pa-4 hp-form-column">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">@(_editingId is null ? "New announcement" : "Edit announcement")</MudText>
+            <MudStack Spacing="3">
+                <MudTextField T="string" Immediate="true" @bind-Value="form.Title" Label="Title" MaxLength="AnnouncementRules.TitleLimit" Counter="AnnouncementRules.TitleLimit"
+                              HelperText="One line people read first, for example &quot;Plex is down for maintenance tonight&quot;." />
+                <MudTextField T="string" Immediate="true" @bind-Value="form.Text" Label="Text (optional)" Lines="4" MaxLength="AnnouncementRules.TextLimit" Counter="AnnouncementRules.TextLimit"
+                              HelperText="**bold**, *italic*, `code`, [label](https://…) and - lists. HTML shows as text." />
+                <MudSelect T="AnnouncementSeverity" @bind-Value="form.Severity" Label="How it shows"
+                           HelperText="Critical is for something that stops people working; most news is Info.">
+                    <MudSelectItem T="AnnouncementSeverity" Value="AnnouncementSeverity.Info">Info (blue)</MudSelectItem>
+                    <MudSelectItem T="AnnouncementSeverity" Value="AnnouncementSeverity.Warning">Warning (amber)</MudSelectItem>
+                    <MudSelectItem T="AnnouncementSeverity" Value="AnnouncementSeverity.Critical">Critical (red)</MudSelectItem>
+                </MudSelect>
+                <div class="hp-announcement-times">
+                    <MudTextField T="DateTime?" Immediate="true" @bind-Value="form.Starts" Label="Starts" InputType="InputType.DateTimeLocal"
+                                  Format="yyyy-MM-ddTHH:mm" Culture="CultureInfo.InvariantCulture" HelperText="@($"Empty: at once. In {_formZone.Label}.")" />
+                    <MudTextField T="DateTime?" Immediate="true" @bind-Value="form.Ends" Label="Ends" InputType="InputType.DateTimeLocal"
+                                  Format="yyyy-MM-ddTHH:mm" Culture="CultureInfo.InvariantCulture" HelperText="Empty: until you delete it." />
+                </div>
+                <MudRadioGroup T="bool" @bind-Value="form.Everyone" Class="hp-radio-stack">
+                    <MudRadio T="bool" Value="true" Color="Color.Primary">
+                        <span class="hp-radio-title">Everyone signed in</span>
+                        <span class="hp-radio-hint">Every account, whatever its group.</span>
+                    </MudRadio>
+                    <MudRadio T="bool" Value="false" Color="Color.Primary">
+                        <span class="hp-radio-title">Chosen groups</span>
+                        <span class="hp-radio-hint">Only people in the groups ticked below.</span>
+                    </MudRadio>
+                </MudRadioGroup>
+                @if (!form.Everyone)
+                {
+                    <fieldset class="hp-frame-choices">
+                        <legend>Groups</legend>
+                        @foreach (var group in _groups.Where(g => g.Id != GroupLevels.Guest))
+                        {
+                            <MudCheckBox T="bool" Value="form.GroupIds.Contains(group.Id)" ValueChanged="on => Toggle(form, group.Id, on)" Dense="true" Color="Color.Primary"
+                                         Label="@GroupLabels.Name(group.Id, _groups)" />
+                        }
+                    </fieldset>
+                }
+                <MudSwitch T="bool" @bind-Value="form.Public" Color="Color.Primary" Disabled="!form.Everyone"
+                           Label="Also show it on the sign-in page" />
+                <MudText Typo="Typo.body2" Class="mud-text-secondary hp-announcement-hint">
+                    @(form.Everyone ? "Anyone who opens the sign-in page reads it, signed in or not." : "Only an announcement for everyone can be public.")
+                </MudText>
+                <MudSwitch T="bool" @bind-Value="form.Dismissible" Color="Color.Primary" Label="People can close it" />
+                @if (_editingId is not null && _editingDismissed > 0)
+                {
+                    <MudCheckBox T="bool" @bind-Value="form.ShowAgain" Dense="true" Color="Color.Primary"
+                                 Label="@($"Show it again to the {_editingDismissed} {(_editingDismissed == 1 ? "person" : "people")} who closed it")" />
+                }
+                <div>
+                    <MudText Typo="Typo.subtitle2" HtmlTag="h3" Class="mb-1">Preview</MudText>
+                    <div class="hp-announcement-preview">
+                        <AnnouncementBanner Items="[Preview(form)]" />
+                    </div>
+                </div>
+            </MudStack>
+            <MudStack Row="true" Spacing="2" Class="mt-3">
+                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">@(_editingId is null ? "Add announcement" : "Save announcement")</MudButton>
+                <MudButton Variant="Variant.Text" OnClick="Close" Disabled="_busy">Cancel</MudButton>
+            </MudStack>
+        </MudPaper>
+    }
+
+    @if (_list is null)
+    {
+        <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="160px" aria-label="Loading announcements" />
+    }
+    else
+    {
+        <MudTable T="(Announcement Announcement, int Dismissed)" Items="_list" Hover="true" Outlined="true" Elevation="0" Dense="true" Breakpoint="Breakpoint.Sm">
+            <HeaderContent>
+                <MudTh>Announcement</MudTh>
+                <MudTh>For</MudTh>
+                <MudTh>When</MudTh>
+                <MudTh>Status</MudTh>
+                <MudTh>Closed by</MudTh>
+                <MudTh><span class="hp-visually-hidden">Actions</span></MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="Announcement">
+                    <div class="hp-announcement-row">
+                        <span class="hp-announcement-dot" data-severity="@AnnouncementBanner.Css(context.Announcement.Severity)" aria-hidden="true"></span>
+                        <span>
+                            <span class="hp-announcement-name">@context.Announcement.Title</span>
+                            <span class="mud-text-secondary"> · @AnnouncementBanner.Word(context.Announcement.Severity)</span>
+                        </span>
+                    </div>
+                </MudTd>
+                <MudTd DataLabel="For">@Audience(context.Announcement)</MudTd>
+                <MudTd DataLabel="When">
+                    <div>
+                        @if (context.Announcement.Starts is { } starts)
+                        {
+                            <LocalTime Value="starts" Prefix="@(starts > _now ? "starts " : "started ")" />
+                        }
+                        else
+                        {
+                            <span>started when added</span>
+                        }
+                    </div>
+                    <div class="mud-text-secondary">
+                        @if (context.Announcement.Ends is { } ends)
+                        {
+                            <LocalTime Value="ends" Prefix="@(ends > _now ? "ends " : "ended ")" />
+                        }
+                        else
+                        {
+                            <span>no end</span>
+                        }
+                    </div>
+                </MudTd>
+                <MudTd DataLabel="Status">
+                    @switch (State(context.Announcement))
+                    {
+                        case "showing":
+                            <StatusBadge Status="AdminStatus.Ok" Label="Showing" />
+                            break;
+                        case "scheduled":
+                            <StatusBadge Status="AdminStatus.Off" Label="Scheduled" />
+                            break;
+                        default:
+                            <StatusBadge Status="AdminStatus.Off" Label="Ended" />
+                            break;
+                    }
+                </MudTd>
+                <MudTd DataLabel="Closed by">
+                    @(context.Announcement.Dismissible ? $"{context.Dismissed} {(context.Dismissed == 1 ? "person" : "people")}" : "Can't be closed")
+                </MudTd>
+                <MudTd>
+                    <div class="hp-announcement-actions">
+                    <MudIconButton Icon="@Icons.Material.Outlined.Edit" Size="Size.Small" aria-label="@($"Edit {context.Announcement.Title}")" title="Edit"
+                                   OnClick="@(() => OpenEdit(context.Announcement, context.Dismissed))" />
+                    <MudIconButton Icon="@Icons.Material.Outlined.Delete" Size="Size.Small" Class="hp-announcement-delete" aria-label="@($"Delete {context.Announcement.Title}")" title="Delete"
+                                   OnClick="@(() => DeleteAsync(context.Announcement))" Disabled="_busy" />
+                    </div>
+                </MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <EmptyState Icon="@Icons.Material.Outlined.Campaign" Text="No announcements. Add one to tell people about maintenance, a new app or anything else." />
+            </NoRecordsContent>
+        </MudTable>
+    }
+</MudStack>
+</BrowserZone>
+<link rel="stylesheet" href="@Assets["css/announcements.css"]" />
+<link rel="stylesheet" href="@Assets["css/announcements-admin.css"]" />
+</ChildContent>
+</AdminPageShell>
+
+@code {
+    private List<(Announcement Announcement, int Dismissed)>? _list;
+    private List<Group> _groups = [];
+    private BrowserZone? _zoneHost;
+    private BrowserTimeZone _formZone = BrowserTimeZone.Utc;
+    private Form? _form;
+    private int? _editingId;
+    private int _editingDismissed;
+    private bool _busy;
+    private DateTime _now;
+
+    /// <summary>What the editor holds: the draft with its times in the viewer's zone, and everyone or chosen groups.</summary>
+    private sealed class Form
+    {
+        public string Title { get; set; } = string.Empty;
+
+        public string Text { get; set; } = string.Empty;
+
+        public AnnouncementSeverity Severity { get; set; }
+
+        public DateTime? Starts { get; set; }
+
+        public DateTime? Ends { get; set; }
+
+        public bool Everyone { get; set; } = true;
+
+        public HashSet<int> GroupIds { get; set; } = [];
+
+        public bool Public { get; set; }
+
+        public bool Dismissible { get; set; } = true;
+
+        public bool ShowAgain { get; set; }
+    }
+
+    private protected override async Task LoadAsync()
+    {
+        _now = Time.GetUtcNow().UtcDateTime;
+        (_list, _groups) = await ReadAsync(async db => (
+            await AnnouncementRules.ListAsync(db, CancellationToken.None),
+            await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
+    }
+
+    private void OpenNew()
+    {
+        _formZone = _zoneHost?.Zone ?? BrowserTimeZone.Utc;
+        _editingId = null;
+        _editingDismissed = 0;
+        _form = new Form();
+    }
+
+    private void OpenEdit(Announcement announcement, int dismissed)
+    {
+        _formZone = _zoneHost?.Zone ?? BrowserTimeZone.Utc;
+        _editingId = announcement.Id;
+        _editingDismissed = dismissed;
+        _form = new Form
+        {
+            Title = announcement.Title,
+            Text = announcement.Text,
+            Severity = announcement.Severity,
+            Starts = ToLocal(announcement.Starts),
+            Ends = ToLocal(announcement.Ends),
+            Everyone = announcement.GroupIds.Count == 0,
+            GroupIds = [.. announcement.GroupIds],
+            Public = announcement.Public,
+            Dismissible = announcement.Dismissible,
+        };
+    }
+
+    private void Close()
+    {
+        _form = null;
+        _editingId = null;
+    }
+
+    private static void Toggle(Form form, int groupId, bool on)
+    {
+        if (on)
+        {
+            form.GroupIds.Add(groupId);
+        }
+        else
+        {
+            form.GroupIds.Remove(groupId);
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_form is not { } form)
+        {
+            return;
+        }
+
+        if (!TryUtc(form.Starts, out var starts) || !TryUtc(form.Ends, out var ends))
+        {
+            Snackbar.Add("That time doesn't exist in your time zone (the clocks change then). Choose another", Severity.Error);
+            return;
+        }
+
+        var draft = new AnnouncementDraft
+        {
+            Title = form.Title ?? string.Empty,
+            Text = form.Text ?? string.Empty,
+            Severity = form.Severity,
+            Starts = starts,
+            Ends = ends,
+            GroupIds = form.Everyone ? [] : [.. form.GroupIds],
+            Public = form.Everyone && form.Public,
+            Dismissible = form.Dismissible,
+            ShowAgain = form.ShowAgain,
+        };
+        if (!form.Everyone && draft.GroupIds.Count == 0)
+        {
+            Snackbar.Add("Tick at least one group, or choose everyone", Severity.Error);
+            return;
+        }
+
+        var id = _editingId;
+        _busy = true;
+        try
+        {
+            var error = await ChangeAsync(async (db, caller) =>
+            {
+                var (_, failure) = await AnnouncementRules.SaveAsync(db, caller, Time, id, draft, CancellationToken.None);
+                return failure;
+            }, id is null ? "Announcement added" : "Announcement saved");
+            if (error is null)
+            {
+                Close();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteAsync(Announcement announcement)
+    {
+        if (!await ConfirmAsync("Delete announcement", $"\"{announcement.Title}\" disappears for everyone at once.", "Delete"))
+        {
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            var error = await ChangeAsync((db, caller) => AnnouncementRules.DeleteAsync(db, caller, Time, announcement.Id, CancellationToken.None), "Announcement deleted");
+            if (error is null && _editingId == announcement.Id)
+            {
+                Close();
+            }
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static Announcement Preview(Form form) => new()
+    {
+        Title = string.IsNullOrWhiteSpace(form.Title) ? "Your title here" : form.Title,
+        Text = form.Text ?? string.Empty,
+        Severity = form.Severity,
+        Dismissible = form.Dismissible,
+    };
+
+    private DateTime? ToLocal(DateTime? utc) =>
+        utc is { } value ? TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(value, DateTimeKind.Utc), _formZone.Zone) : null;
+
+    private bool TryUtc(DateTime? local, out DateTime? utc)
+    {
+        utc = null;
+        if (local is not { } value)
+        {
+            return true;
+        }
+
+        var unspecified = DateTime.SpecifyKind(value, DateTimeKind.Unspecified);
+        if (_formZone.Zone.IsInvalidTime(unspecified))
+        {
+            return false;
+        }
+
+        utc = TimeZoneInfo.ConvertTimeToUtc(unspecified, _formZone.Zone);
+        return true;
+    }
+
+    private string State(Announcement announcement) =>
+        AnnouncementRules.IsActive(announcement, _now) ? "showing"
+        : announcement.Starts > _now ? "scheduled"
+        : "ended";
+
+    private string Audience(Announcement announcement) =>
+        announcement.GroupIds.Count == 0
+            ? announcement.Public ? "Everyone, and the sign-in page" : "Everyone signed in"
+            : string.Join(", ", announcement.GroupIds.Select(id => GroupLabels.Describe(id, _groups)));
+}
