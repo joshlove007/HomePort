@@ -1187,10 +1187,12 @@ How it fits together:
   doesn't narrow it down enough to offer it safely.
 - **Coverage.** Every Organizr homepage route in docs/spec/api/index.md is mapped except `scrape` (above).
   `plex/search/{query}` searches the configured Plex server (`/search?query=`, at most 50 items, shaped like
-  `plex/metadata`'s list) behind the metadata route's gate: the Plex item, then at least one Plex block for the caller,
-  and nothing from libraries excluded from now playing, recently added or search (`homepage.plex` `searchExclude`). A
-  query is 1 to 100 characters without control characters, sent to Plex escaped in the query string and never
-  logged. There's no search box on the card yet; Organizr's `mediaSearch*` keys stay as imported.
+  `plex/metadata`'s list). Beyond the Plex item it needs Organizr's media search switch and group (`mediaSearch`,
+  `mediaSearchAuth`, read from the unmapped bag over Organizr's defaults, off and 1, exactly as `/api/v2/launch` reads
+  them for the search box): `409 mediaSearch module is not enabled` when off, `401` below the group (or when the group
+  isn't a number). Then the caller needs at least one Plex block, and nothing comes from libraries excluded from now
+  playing, recently added or search (`homepage.plex` `searchExclude`). A query is 1 to 100 characters without control
+  characters, sent to Plex escaped in the query string and never logged. There's no search box on the card yet.
   `HomepageCompatRouteTests` calls the media server, PVR, download client, request, indexer and Donate routes as a guest,
   a user, an admin and the API key and checks the gate's envelopes (409 off, 401 below the item's group, 422 not set up)
   before anything reaches the app; each widget's own tests cover its answers. Routing ignores a trailing slash, so

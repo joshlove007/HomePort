@@ -345,6 +345,7 @@ public sealed class PlexWidgetTests : IDisposable
     public async Task Search_asks_plex_for_the_query_and_leaves_out_excluded_libraries()
     {
         await _app.SetUpAsync(settings => settings.SearchExclude = "5");
+        await UseMediaSearchAsync(true, "4");
         using var user = await _app.ClientAsync("plex-search", GroupLevels.User);
 
         var found = await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/search/%20Road%20%26%20more");
@@ -378,6 +379,7 @@ public sealed class PlexWidgetTests : IDisposable
             settings.RecentGroupId = GroupLevels.CoAdmin;
             settings.Playlist = false;
         });
+        await UseMediaSearchAsync(true, "4");
         using var user = await _app.ClientAsync("plex-search-no-block", GroupLevels.User);
         using var guest = _app.Factory.AnonymousClient();
 
@@ -392,6 +394,51 @@ public sealed class PlexWidgetTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, crossSite.Status);
         Assert.Empty(_app.Fake.Requests);
     }
+
+    [Fact]
+    public async Task Search_follows_organizrs_media_search_switch_and_group()
+    {
+        await _app.SetUpAsync();
+        using var user = await _app.ClientAsync("plex-media-search-user", GroupLevels.User);
+        using var coAdmin = await _app.ClientAsync("plex-media-search-co", GroupLevels.CoAdmin);
+
+        // Never set: Organizr's default is off.
+        var never = await CompatCalls.GetAsync(coAdmin, "/api/v2/homepage/plex/search/road");
+        await UseMediaSearchAsync(false, "4");
+        var off = await CompatCalls.GetAsync(coAdmin, "/api/v2/homepage/plex/search/road");
+        // On for Co-Admins and up: a Plex viewer below that is refused, as the search box is hidden from them.
+        await UseMediaSearchAsync(true, "1");
+        var tooLow = await CompatCalls.GetAsync(user, "/api/v2/homepage/plex/search/road");
+        Assert.Empty(_app.Fake.Requests);
+        var allowed = await CompatCalls.GetAsync(coAdmin, "/api/v2/homepage/plex/search/road");
+        // A group that isn't a number lets nobody in.
+        await UseMediaSearchAsync(true, "co-admins");
+        var unreadable = await CompatCalls.GetAsync(coAdmin, "/api/v2/homepage/plex/search/road");
+
+        never.AssertError(HttpStatusCode.Conflict, "mediaSearch module is not enabled");
+        off.AssertError(HttpStatusCode.Conflict, "mediaSearch module is not enabled");
+        tooLow.AssertError(HttpStatusCode.Unauthorized, HomepageGate.NotApprovedMessage);
+        allowed.AssertSuccess(null);
+        Assert.Equal(["801", "802", "804"], allowed.Data.GetProperty("content").EnumerateArray().Select(item => item.GetProperty("ratingKey").GetString()));
+        unreadable.AssertError(HttpStatusCode.Unauthorized, HomepageGate.NotApprovedMessage);
+        Assert.Equal(1, _app.Fake.CountPath("/search"));
+    }
+
+    /// <summary>Organizr's <c>mediaSearch</c> and <c>mediaSearchAuth</c> as the import keeps them, in the unmapped bag.</summary>
+    private Task UseMediaSearchAsync(bool enabled, string groupId) => _app.Factory.UpdateAsync(async db =>
+    {
+        var json = new System.Text.Json.Nodes.JsonObject { [PlexEndpoints.MediaSearchKey] = enabled, [PlexEndpoints.MediaSearchAuthKey] = groupId }.ToJsonString();
+        if (await db.Settings.FindAsync([HomePort.Import.SettingsMap.UnmappedSection], Cancel) is { } row)
+        {
+            row.Json = json;
+        }
+        else
+        {
+            db.Settings.Add(new SettingsSection { Name = HomePort.Import.SettingsMap.UnmappedSection, Json = json, Updated = DateTime.UtcNow });
+        }
+
+        await db.SaveChangesAsync(Cancel);
+    });
 
     [Fact]
     public async Task A_plex_that_sends_headers_and_then_stalls_fails_within_the_timeout()

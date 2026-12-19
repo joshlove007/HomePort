@@ -2,9 +2,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using HomePort.Data;
+using HomePort.Import;
 using HomePort.Integrations.Plex;
 using HomePort.Web.Auth;
 using HomePort.Web.Compat;
+using HomePort.Web.Settings;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Homepage.Widgets.Plex;
 
@@ -210,14 +213,15 @@ internal static partial class PlexEndpoints
 
     /// <summary>
     /// <c>GET /api/v2/homepage/plex/search/{query}</c>: the library items matching the query, as a list like
-    /// <c>/plex/metadata</c>'s, through the configured server. The same gate as the metadata route: the item gate, then
-    /// at least one block for the caller (else 401), and items from libraries excluded from now playing, recently added
-    /// or search are left out. The query is 1 to <see cref="MaxQueryLength"/> characters without control characters
-    /// (else 422) and is never logged.
+    /// <c>/plex/metadata</c>'s, through the configured server. Beyond the item gate it needs Organizr's media search
+    /// switch and group (<c>mediaSearch</c>, <c>mediaSearchAuth</c>, read as <c>/api/v2/launch</c> reads them for the
+    /// search box: 409 when it's off, 401 below its group), then at least one Plex block for the caller (else 401), and
+    /// items from libraries excluded from now playing, recently added or search are left out. The query is 1 to
+    /// <see cref="MaxQueryLength"/> characters without control characters (else 422) and is never logged.
     /// </summary>
     internal static async Task<IResult> CompatSearchAsync(HttpContext http, string query)
     {
-        var (source, view, failure) = await OpenCompatAsync(http, Rules());
+        var (source, view, failure) = await OpenCompatAsync(http, async context => [await MediaSearchRuleAsync(context)]);
         if (failure is not null)
         {
             return failure;
@@ -249,6 +253,34 @@ internal static partial class PlexEndpoints
             return CompatFailure(http, "Search", exception);
         }
     }
+
+    /// <summary>Organizr's media search switch and its group, the keys the launch settings' search box reads.</summary>
+    public const string MediaSearchKey = "mediaSearch";
+
+    public const string MediaSearchAuthKey = "mediaSearchAuth";
+
+    /// <summary>
+    /// The media search switch and group as a gate rule, read the way <c>/api/v2/launch</c> reads them (the unmapped
+    /// bag over Organizr's defaults, off and group 1; a group that isn't a whole number lets nobody in), inside the
+    /// request's settings snapshot.
+    /// </summary>
+    private static async Task<HomepageGateRule> MediaSearchRuleAsync(HomepageWidgetContext context)
+    {
+        var row = await context.Services.GetRequiredService<HomePortDb>().Settings.AsNoTracking()
+            .FirstOrDefaultAsync(s => s.Name == SettingsMap.UnmappedSection, context.Aborted);
+        var bag = row is null ? [] : ConfigView.Parse(row.Json);
+        var config = new LaunchConfig(
+            new Dictionary<string, JsonNode?>
+            {
+                [MediaSearchKey] = ConfigView.Unmapped(MediaSearchKey, bag),
+                [MediaSearchAuthKey] = ConfigView.Unmapped(MediaSearchAuthKey, bag),
+            },
+            CurrentUser.Guest);
+        return new HomepageGateRule(MediaSearchKey, config.Flag(MediaSearchKey), config.Level(MediaSearchAuthKey) ?? NobodyLevel);
+    }
+
+    // No caller's group is at or below this.
+    private const int NobodyLevel = -1;
 
     /// <summary>
     /// The gate rules of <paramref name="blocks"/>, from the request's snapshot (<see cref="PlexSource.ReadSavedAsync(HomepageWidgetContext)"/>),
