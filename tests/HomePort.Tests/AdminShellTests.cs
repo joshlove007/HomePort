@@ -1,9 +1,11 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using HomePort.Data;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Components.Layout;
 using HomePort.Web.Homepage;
 using HomePort.Web.Tabs;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests;
@@ -74,6 +76,19 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     public async Task Widget_settings_pages_are_listed_on_the_homepage_page_not_in_the_drawer()
     {
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-widgets", GroupLevels.CoAdmin));
+        // A widget's settings link shows once it's on the homepage.
+        var widgets = _factory.Services.GetRequiredService<HomepageWidgets>();
+        await _factory.UpdateAsync(async db =>
+        {
+            var have = await db.HomepageItems.Select(item => item.Type).ToListAsync(Ct);
+            foreach (var widget in widgets.All.Where(widget => !have.Contains(widget.Type)))
+            {
+                db.HomepageItems.Add(new HomepageItem { Type = widget.Type, Enabled = true, Order = 500 });
+            }
+
+            await db.SaveChangesAsync(Ct);
+            await db.HomepageItems.ExecuteUpdateAsync(set => set.SetProperty(item => item.Enabled, true), Ct);
+        });
 
         var drawer = Drawer(await GetHtmlAsync(client, "/admin"));
         var homepage = await GetHtmlAsync(client, HomepagePage.Path);
@@ -169,6 +184,133 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         {
             Assert.Contains($"--mud-palette-{name}: {live[name]};", HomePortTheme.SystemDarkCss, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task Admin_pages_have_the_search_pill_and_a_switcher_over_tabs_and_admin_pages_but_no_gear()
+    {
+        await _factory.UpdateAsync(db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Shell Search Tab", Url = "https://search-tab.example.test/", Type = TabType.Iframe, Enabled = true, GroupId = GroupLevels.User, Order = 1 });
+            return db.SaveChangesAsync(Ct);
+        });
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-search", GroupLevels.CoAdmin));
+
+        var html = await GetHtmlAsync(client, "/admin/tabs");
+
+        var header = html[html.IndexOf("<header class=\"hp-header\"", StringComparison.Ordinal)..html.IndexOf("</header>", StringComparison.Ordinal)];
+        Assert.Contains("class=\"hp-search-pill\" data-hp-palette-open", header, StringComparison.Ordinal);
+        Assert.Contains("href=\"/\" class=\"hp-admin-portal-link\"", header, StringComparison.Ordinal);
+        Assert.DoesNotContain("class=\"hp-icon-button\" aria-label=\"Admin\"", header, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-hp-launcher-toggle", header, StringComparison.Ordinal);
+
+        // The switcher is static markup after the live page, with palette.js: tabs load the portal, admin pages stay live.
+        var palette = Regex.Match(html, "<div id=\"hp-palette\".*?</ul>", RegexOptions.Singleline).Value;
+        Assert.Matches("<a [^>]*href=\"/tab/Shell%20Search%20Tab\" data-hp-tab=\"Shell Search Tab\"[^>]*data-enhance-nav=\"false\"", palette);
+        Assert.Matches("<a [^>]*href=\"/admin/users\" [^>]*data-hp-name=\"Users\"", palette);
+        Assert.DoesNotMatch("<a [^>]*href=\"/admin/users\" [^>]*data-enhance-nav", palette);
+        Assert.DoesNotContain("href=\"/admin/import\"", palette, StringComparison.Ordinal);
+        Assert.Contains("js/palette", html, StringComparison.Ordinal);
+        Assert.True(html.IndexOf("id=\"hp-palette\"", StringComparison.Ordinal) > html.IndexOf("class=\"hp-admin\"", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("/admin/gate")]
+    [InlineData("/admin/oidc")]
+    [InlineData("/admin/oidc/keycloak")]
+    [InlineData("/admin/signin")]
+    [InlineData("/admin/email")]
+    [InlineData("/admin/forward-auth")]
+    [InlineData("/admin/recovery")]
+    [InlineData("/admin/avatars")]
+    [InlineData("/admin/audit")]
+    [InlineData("/admin/user-attributes")]
+    [InlineData("/admin/sso/plex")]
+    [InlineData("/admin/sso/jellyfin")]
+    [InlineData("/admin/sso/seerr")]
+    [InlineData("/admin/plugins/bookmarks")]
+    [InlineData("/admin/plugins/speedtest")]
+    [InlineData("/admin/homepage/pihole")]
+    [InlineData("/admin/homepage/sonarr")]
+    [InlineData("/admin/homepage/deluge")]
+    [InlineData("/admin/homepage/jellyfin")]
+    [InlineData("/admin/homepage/plex")]
+    [InlineData("/admin/homepage/unifi")]
+    [InlineData("/admin/homepage/calendar")]
+    [InlineData("/admin/homepage/rtorrent")]
+    [InlineData("/admin/homepage/utorrent")]
+    [InlineData("/admin/homepage/jdownloader")]
+    [InlineData("/admin/homepage/customhtml")]
+    [InlineData("/admin/homepage/donate")]
+    [InlineData("/admin/homepage/embylivetv")]
+    [InlineData("/admin/homepage/jellystat")]
+    [InlineData("/admin/homepage/monitorr")]
+    [InlineData("/admin/homepage/prompage")]
+    [InlineData("/admin/homepage/trakt")]
+    [InlineData("/admin/homepage/weather")]
+    [InlineData("/admin/homepage/couchpotato")]
+    [InlineData("/admin/homepage/sickrage")]
+    [InlineData("/admin/youtube")]
+    public async Task Settings_pages_use_the_page_template_and_save_only_through_the_unsaved_changes_bar(string path)
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync($"shell-save-{path.Replace('/', '-')}", GroupLevels.Admin));
+
+        var html = await GetHtmlAsync(client, path);
+
+        Assert.Contains("class=\"hp-admin-page", html, StringComparison.Ordinal);
+        Assert.Matches("(?s)<div class=\"hp-page-header\">.*?<h1", html);
+        // The bar only shows once something changed, and there's no other Save on the page.
+        Assert.DoesNotMatch(">\\s*Save\\s*<", html);
+    }
+
+    [Fact]
+    public async Task A_widget_settings_page_shows_its_switch_and_who_sees_it_under_the_title()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-placement", GroupLevels.CoAdmin));
+
+        var html = await GetHtmlAsync(client, "/admin/homepage/pihole");
+
+        var title = html.IndexOf(">Pi-hole</h1>", StringComparison.Ordinal);
+        var strip = html.IndexOf("hp-admin-placement", StringComparison.Ordinal);
+        Assert.True(title > 0 && strip > title, "The widget's strip comes after the page title");
+        Assert.True(html.IndexOf("hp-admin-breadcrumb", StringComparison.Ordinal) < title);
+    }
+
+    [Fact]
+    public async Task App_pages_show_real_logos_in_the_menu_and_on_single_sign_on_providers_with_the_generic_icon_otherwise()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-logos", GroupLevels.Admin));
+
+        var drawer = Drawer(await GetHtmlAsync(client, "/admin"));
+        var oidc = await GetHtmlAsync(client, "/admin/oidc");
+
+        Assert.Matches("(?s)href=\"/admin/sso/plex\"[^>]*>.*?dashboard-icons/svg/plex\\.svg", drawer);
+        Assert.Matches("(?s)href=\"/admin/sso/jellyfin\"[^>]*>.*?dashboard-icons/svg/jellyfin\\.svg", drawer);
+        Assert.Contains("dashboard-icons/svg/keycloak.svg", oidc, StringComparison.Ordinal);
+        Assert.Contains("dashboard-icons/svg/pocket-id.svg", oidc, StringComparison.Ordinal);
+        // The generic OpenID Connect provider has no logo: the portal's generic icon, never a broken image.
+        Assert.Contains($"src=\"{TabIcon.FallbackUrl}\"", oidc, StringComparison.Ordinal);
+        Assert.Equal(TabIcon.Fallback, TabIcons.Logo("no-such-app-logo"));
+        Assert.Equal(TabIcon.Fallback, TabIcons.Known(TabIcons.Resolve("dashboard-icons::no-such-app-logo")));
+        Assert.Equal(TabIcons.Resolve("dashboard-icons::sonarr"), TabIcons.Known(TabIcons.Resolve("sonarr")));
+    }
+
+    [Fact]
+    public void Every_widget_lands_in_a_gallery_category_and_only_the_general_ones_in_other()
+    {
+        // On purpose in Other: widgets about no app. Anything else in Other is a new widget nobody sorted.
+        string[] general = ["welcome", "bookmarks", "donate", "weather", "youtube", .. Enumerable.Range(1, 8).Select(i => $"customhtml{i:00}")];
+        var widgets = _factory.Services.GetRequiredService<HomepageWidgets>().All;
+
+        Assert.All(widgets, widget =>
+        {
+            var category = WidgetCategories.Of(widget, widget.Type);
+            Assert.True(category == WidgetCategories.Other == general.Contains(widget.Type), $"{widget.Type} is in {category}");
+        });
+        // Download clients are found by what they are, so a new one is a download without being listed.
+        Assert.All(widgets.Where(widget => typeof(HomePort.Web.Homepage.Widgets.Downloaders.DownloaderWidget).IsAssignableFrom(widget.Component)),
+            widget => Assert.Equal(WidgetCategories.Downloads, WidgetCategories.Of(widget, widget.Type)));
+        Assert.Contains(widgets, widget => widget.Type == "rtorrent");
     }
 
     [Fact]

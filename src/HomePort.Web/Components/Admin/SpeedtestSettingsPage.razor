@@ -12,73 +12,83 @@
 
 <PageTitle>Speed test · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Speed test</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    An in-browser test of the link between someone's device and HomePort (download, upload, ping and jitter). People in
-    the chosen group and above get "Test server speed" in their account menu; the page is @SpeedtestPage.Path.
-</MudText>
+<AdminPageShell Title="Speed test" Wide="true">
+    <DescriptionContent>
+        An in-browser test of the link between someone's device and HomePort (download, upload, ping and jitter). People in
+        the chosen group and above get "Test server speed" in their account menu; the page is @SpeedtestPage.Path.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_settings is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudPaper Outlined="true" Class="pa-4 mb-6 hp-form-column">
+                <MudStack Spacing="3">
+                    <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Turn on the speed test" />
+                    <MudSelect T="int" @bind-Value="_settings.MenuGroupId" Label="Minimum group" Variant="Variant.Outlined"
+                               HelperText="Signed-in people in this group or a more privileged one can run the test.">
+                        @foreach (var group in _groups)
+                        {
+                            <MudSelectItem T="int" Value="group.Id">@group.Name (level @group.Id)</MudSelectItem>
+                        }
+                    </MudSelect>
+                    <MudStack Row="true" Spacing="2">
+                        <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Tab" OnClick="AddTabAsync" Disabled="_hasTab">
+                            @(_hasTab ? "Speed test tab exists" : "Add a speed test tab")
+                        </MudButton>
+                    </MudStack>
+                </MudStack>
+            </MudPaper>
+        }
 
-@if (_settings is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudPaper Outlined="true" Class="pa-4 mb-6">
-        <MudStack Spacing="3">
-            <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Turn on the speed test" />
-            <MudSelect T="int" @bind-Value="_settings.MenuGroupId" Label="Minimum group" Variant="Variant.Outlined"
-                       HelperText="Signed-in people in this group or a more privileged one can run the test.">
-                @foreach (var group in _groups)
-                {
-                    <MudSelectItem T="int" Value="group.Id">@group.Name (level @group.Id)</MudSelectItem>
-                }
-            </MudSelect>
-            <MudStack Row="true" Spacing="2">
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" OnClick="SaveAsync">Save</MudButton>
-                <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Tab" OnClick="AddTabAsync" Disabled="_hasTab">
-                    @(_hasTab ? "Speed test tab exists" : "Add a speed test tab")
-                </MudButton>
-            </MudStack>
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+            <MudText Typo="Typo.h6" HtmlTag="h2">Recent results</MudText>
+            <MudSpacer />
+            <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.DeleteSweep" OnClick="ClearAsync"
+                       Disabled="_results is not { Count: > 0 }">Clear results</MudButton>
         </MudStack>
-    </MudPaper>
-}
+        <MudText Class="mud-text-secondary mb-2">
+            Everyone's newest @RecentLimit results. Each person keeps their newest @SpeedtestHistory.KeepPerUser; only the network
+            (IPv4 /24, IPv6 /48) is stored, never the full address.
+        </MudText>
+        <MudTable T="SpeedtestResult" Items="_results" Loading="_results is null" Hover="true" Outlined="true" Elevation="0" Dense="true">
+            <HeaderContent>
+                <MudTh>When (UTC)</MudTh>
+                <MudTh>User</MudTh>
+                <MudTh>Network</MudTh>
+                <MudTh>Download</MudTh>
+                <MudTh>Upload</MudTh>
+                <MudTh>Ping</MudTh>
+                <MudTh>Jitter</MudTh>
+            </HeaderContent>
+            <RowTemplate>
+                <MudTd DataLabel="When">@context.Time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)</MudTd>
+                <MudTd DataLabel="User">@context.Username</MudTd>
+                <MudTd DataLabel="Network">@context.ClientNetwork</MudTd>
+                <MudTd DataLabel="Download">@Number(context.DownloadMbps) Mbit/s</MudTd>
+                <MudTd DataLabel="Upload">@Number(context.UploadMbps) Mbit/s</MudTd>
+                <MudTd DataLabel="Ping">@Number(context.PingMs) ms</MudTd>
+                <MudTd DataLabel="Jitter">@Number(context.JitterMs) ms</MudTd>
+            </RowTemplate>
+            <NoRecordsContent>
+                <EmptyState Icon="@Icons.Material.Outlined.Speed" Text="No one has run a speed test yet." Action="@(_canRunTest ? RunTest : null)" />
+            </NoRecordsContent>
+        </MudTable>
 
-<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
-    <MudText Typo="Typo.h6" HtmlTag="h2">Recent results</MudText>
-    <MudSpacer />
-    <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.DeleteSweep" OnClick="ClearAsync"
-               Disabled="_results is not { Count: > 0 }">Clear results</MudButton>
-</MudStack>
-<MudText Class="mud-text-secondary mb-2">
-    Everyone's newest @RecentLimit results. Each person keeps their newest @SpeedtestHistory.KeepPerUser; only the network
-    (IPv4 /24, IPv6 /48) is stored, never the full address.
-</MudText>
-<MudTable T="SpeedtestResult" Items="_results" Loading="_results is null" Hover="true" Outlined="true" Elevation="0" Dense="true">
-    <HeaderContent>
-        <MudTh>When (UTC)</MudTh>
-        <MudTh>User</MudTh>
-        <MudTh>Network</MudTh>
-        <MudTh>Download</MudTh>
-        <MudTh>Upload</MudTh>
-        <MudTh>Ping</MudTh>
-        <MudTh>Jitter</MudTh>
-    </HeaderContent>
-    <RowTemplate>
-        <MudTd DataLabel="When">@context.Time.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)</MudTd>
-        <MudTd DataLabel="User">@context.Username</MudTd>
-        <MudTd DataLabel="Network">@context.ClientNetwork</MudTd>
-        <MudTd DataLabel="Download">@Number(context.DownloadMbps) Mbit/s</MudTd>
-        <MudTd DataLabel="Upload">@Number(context.UploadMbps) Mbit/s</MudTd>
-        <MudTd DataLabel="Ping">@Number(context.PingMs) ms</MudTd>
-        <MudTd DataLabel="Jitter">@Number(context.JitterMs) ms</MudTd>
-    </RowTemplate>
-    <NoRecordsContent>
-        <EmptyState Icon="@Icons.Material.Outlined.Speed" Text="No one has run a speed test yet." Action="@(_canRunTest ? RunTest : null)" />
-    </NoRecordsContent>
-</MudTable>
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _settings };
+
+    private Task DiscardAsync() => LoadAsync();
+
     private const int RecentLimit = 50;
     private const string TabName = "Speed test";
 
@@ -101,6 +111,7 @@ else
             await db.SpeedtestResults.AsNoTracking().OrderByDescending(r => r.Id).Take(RecentLimit).ToListAsync(),
             await HasTabAsync(db)));
         _canRunTest = SpeedtestAccess.Check(_settings, Caller) == SpeedtestAccessResult.Allowed;
+        _saved.Take(Snapshot);
     }
 
     private static Task<bool> HasTabAsync(HomePortDb db) =>

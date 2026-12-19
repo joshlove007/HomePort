@@ -80,8 +80,8 @@ public sealed class WidgetPlacementTests : IDisposable
                 new Dictionary<string, JsonNode?> { ["enabled"] = true, ["menuGroupId"] = GroupLevels.CoAdmin }, Ct);
         });
 
-        Assert.Equal(WidgetStatus.On, await SpeedtestStatusAsync(Principal(coAdmin)));
-        Assert.Equal(WidgetStatus.NeedsSetup, await SpeedtestStatusAsync(new ClaimsPrincipal(new ClaimsIdentity())));
+        Assert.Equal(AdminStatus.Ok, await SpeedtestStatusAsync(Principal(coAdmin)));
+        Assert.Equal(AdminStatus.NeedsSetup, await SpeedtestStatusAsync(new ClaimsPrincipal(new ClaimsIdentity())));
     }
 
     [Fact]
@@ -119,17 +119,17 @@ public sealed class WidgetPlacementTests : IDisposable
         scope.ServiceProvider.GetRequiredService<AdminChanges>().Raise(new object());
 
         var html = string.Empty;
-        for (var attempt = 0; attempt < 100 && !html.Contains("hp-admin-state-on", StringComparison.Ordinal); attempt++)
+        for (var attempt = 0; attempt < 100 && !html.Contains("hp-status-ok", StringComparison.Ordinal); attempt++)
         {
             await Task.Delay(50, Ct);
             html = await renderer.Dispatcher.InvokeAsync(output.ToHtmlString);
         }
 
-        Assert.Contains("hp-admin-state-on", html, StringComparison.Ordinal);
+        Assert.Contains("hp-status-ok", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Needs setup", html, StringComparison.Ordinal);
     }
 
-    private async Task<WidgetStatus> SpeedtestStatusAsync(ClaimsPrincipal caller)
+    private async Task<AdminStatus> SpeedtestStatusAsync(ClaimsPrincipal caller)
     {
         await using var scope = _factory.Services.CreateAsyncScope();
         var rows = await HomepageWidgetRows.LoadAsync(scope.ServiceProvider, scope.ServiceProvider.GetRequiredService<HomepageWidgets>(), caller,

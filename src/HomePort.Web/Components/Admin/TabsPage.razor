@@ -10,11 +10,11 @@
 
 <PageTitle>Tabs · Admin · HomePort</PageTitle>
 
-<div class="hp-page-head">
-    <MudText Typo="Typo.h5" HtmlTag="h1">Tabs</MudText>
+<AdminPageShell Title="Tabs" Wide="true" Description="The apps in the portal's menu, grouped by category. Click a tab to edit it; drag it by its handle to move it.">
+<Actions>
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add tab</MudButton>
-</div>
-<p class="hp-page-intro">The apps in the portal's menu, grouped by category. Click a tab to edit it; drag it by its handle to move it.</p>
+</Actions>
+<ChildContent>
 
 @if (_tabs is null)
 {
@@ -134,6 +134,8 @@ else
         </div>
     }
 }
+</ChildContent>
+</AdminPageShell>
 
 @code {
     private const string UnsortedZone = "unsorted";

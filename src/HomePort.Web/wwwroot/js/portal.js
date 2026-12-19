@@ -1,4 +1,4 @@
-// HomePort portal: the sidebar and its menu button, icon fallbacks and the tab shell. Plain JavaScript, no build step.
+// HomePort portal: the sidebar and its menu button and the tab shell (icon fallbacks are in header.js). Plain JavaScript, no build step.
 // The shell keeps one iframe per opened tab and only hides it when another tab is shown, so apps aren't reloaded.
 (() => {
   'use strict';
@@ -127,23 +127,6 @@
     });
   }
 
-  // --- Icons that fail to load get the generic icon ----------------------------------------------------------------
-  const useFallback = img => {
-    const fallback = img.dataset.fallback;
-    if (fallback && !img.src.endsWith(fallback)) {
-      img.src = fallback;
-    }
-  };
-  document.addEventListener('error', event => {
-    if (event.target instanceof HTMLImageElement) {
-      useFallback(event.target);
-    }
-  }, true);
-  document.querySelectorAll('img[data-fallback]').forEach(img => {
-    if (img.complete && img.naturalWidth === 0) {
-      useFallback(img);
-    }
-  });
 
   // --- Tab shell ------------------------------------------------------------------------------------------------
   const hashName = () => {

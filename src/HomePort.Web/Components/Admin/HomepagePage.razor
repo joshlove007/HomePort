@@ -7,128 +7,149 @@
 @using HomePort.Web.Admin
 @using HomePort.Web.Homepage
 @using HomePort.Web.Hosting
+@using HomePort.Web.Components.Portal
+@using HomePort.Web.Tabs
 @inject HomepageWidgets Widgets
 @inject HomePortOptions Options
 
 <PageTitle>Homepage · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Homepage</MudText>
-<MudText Class="mud-text-secondary mb-6">
-    The cards on the homepage tab. Add a widget, fill in its settings (server, keys, what it shows), choose who sees it,
-    and drag the widgets into order.
-</MudText>
-
-@if (_rows is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">On your homepage</MudText>
-    <MudText Class="mud-text-secondary mb-3">
-        In this order; drag a row by its handle to move it. "Needs setup" widgets stay hidden until their settings are
-        filled in.
-    </MudText>
-    @if (_shown.Count == 0)
-    {
-        <MudAlert Severity="Severity.Info" Class="mb-8">No widgets yet. Add one below.</MudAlert>
-    }
-    else
-    {
-        <MudDropContainer T="WidgetRow" @ref="_container" Items="_shown" ItemsSelector="@((_, _) => true)" ItemDropped="OnDroppedAsync" Class="d-flex flex-column mb-8">
-            <ChildContent>
-                <MudDropZone T="WidgetRow" Identifier="widgets" AllowReorder="true" Class="d-flex flex-column gap-2" />
-            </ChildContent>
-            <ItemRenderer>
-                @{ var (href, icon) = WidgetSettingsLinks.For(context.Widget, _visible); }
-                <MudPaper Outlined="true" Class="d-flex align-center flex-wrap gap-3 pa-2 hp-admin-widget-row" aria-label="@context.Title">
-                    <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" aria-hidden="true" />
-                    <span class="hp-admin-card-icon"><MudIcon Icon="@(icon ?? Icons.Material.Filled.Widgets)" aria-hidden="true" /></span>
-                    <div class="hp-admin-card-body" style="min-width: 10rem">
-                        <div class="hp-admin-card-title">@context.Title</div>
-                        @if (context.Widget is null)
-                        {
-                            <span class="hp-admin-state hp-admin-state-off">Not available in this version</span>
-                        }
-                        else
-                        {
-                            <WidgetStatusBadge Status="context.Status" />
-                        }
-                    </div>
-                    <WidgetRowControls Title="@context.Title" Enabled="context.Enabled" GroupId="context.GroupId" RefreshSeconds="context.RefreshSeconds" DefaultRefreshSeconds="context.Widget?.Attribute.RefreshSeconds" GroupChoices="_groupChoices" EnabledChanged="enabled => SetEnabledAsync(context, enabled)"
-                                       GroupChanged="groupId => SetGroupAsync(context, groupId)" RefreshChanged="seconds => SetRefreshAsync(context, seconds)" />
-                    @if (href is not null)
-                    {
-                        <MudButton Href="@href" Variant="Variant.Outlined" Size="Size.Small" aria-label="@($"{context.Title} settings")">Settings</MudButton>
-                    }
-                </MudPaper>
-            </ItemRenderer>
-        </MudDropContainer>
-    }
-
-    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">Add widget</MudText>
-    <MudText Class="mud-text-secondary mb-3">Widgets that are off. Add one, then fill in its settings.</MudText>
-    @* Icons and settings links come from the widget pages' [AdminNav(Group = "Homepage")], so a new widget shows up by itself. *@
-    <ul class="hp-admin-cards mb-8">
-        @foreach (var row in _gallery)
+<AdminPageShell Title="Homepage" Wide="true" Description="The cards on the homepage tab: add widgets, fill in their settings, choose who sees them and drag them into order.">
+    <ChildContent>
+        @if (_rows is null)
         {
-            var (href, icon) = WidgetSettingsLinks.For(row.Widget, _visible);
-            <li class="hp-admin-card hp-admin-gallery-card">
-                <span class="hp-admin-card-icon"><MudIcon Icon="@(icon ?? Icons.Material.Filled.Widgets)" aria-hidden="true" /></span>
-                <div class="hp-admin-card-body">
-                    <div class="hp-admin-card-title">@row.Title</div>
-                    @if (row.Widget?.Attribute.Description is { } description)
-                    {
-                        <div class="hp-admin-card-text">@description</div>
-                    }
-                    <div class="hp-admin-card-actions">
-                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add"
-                                   OnClick="() => SetEnabledAsync(row, true)" aria-label="@($"Add {row.Title}")">Add</MudButton>
-                        @if (href is not null)
-                        {
-                            <MudButton Href="@href" Variant="Variant.Text" Size="Size.Small" aria-label="@($"{row.Title} settings")">Settings</MudButton>
-                        }
-                    </div>
-                </div>
-            </li>
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
         }
-        @foreach (var orphan in _unclaimed)
+        else
         {
-            <li class="hp-admin-card hp-admin-gallery-card">
-                <span class="hp-admin-card-icon"><MudIcon Icon="@(orphan.Icon ?? Icons.Material.Filled.Widgets)" aria-hidden="true" /></span>
-                <div class="hp-admin-card-body">
-                    <div class="hp-admin-card-title">@orphan.Title</div>
-                    <div class="hp-admin-card-actions">
-                        <MudButton Href="@orphan.Href" Variant="Variant.Text" Size="Size.Small" aria-label="@($"{orphan.Title} settings")">Settings</MudButton>
-                    </div>
-                </div>
-            </li>
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1">On your homepage</MudText>
+            <MudText Class="mud-text-secondary mb-3">
+                In this order; drag a row by its handle to move it. Widgets that need setup stay hidden until their settings are
+                filled in.
+            </MudText>
+            @if (_shown.Count == 0)
+            {
+                <EmptyState Icon="@Icons.Material.Outlined.Dashboard" Text="No widgets on the homepage yet. Add one from the gallery below." />
+            }
+            else
+            {
+                <MudDropContainer T="WidgetRow" @ref="_container" Items="_shown" ItemsSelector="@((_, _) => true)" ItemDropped="OnDroppedAsync" Class="d-flex flex-column mb-8">
+                    <ChildContent>
+                        <MudDropZone T="WidgetRow" Identifier="widgets" AllowReorder="true" Class="d-flex flex-column gap-2" />
+                    </ChildContent>
+                    <ItemRenderer>
+                        @{ var (href, _) = WidgetSettingsLinks.For(context.Widget, _visible); }
+                        <MudPaper Outlined="true" Class="d-flex align-center flex-wrap gap-3 pa-2 hp-admin-widget-row" aria-label="@context.Title">
+                            <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" aria-hidden="true" />
+                            <span class="hp-list-tile"><TabIconView Icon="Logo(context)" /></span>
+                            <div class="hp-admin-card-body" style="min-width: 10rem">
+                                <div class="hp-admin-card-title">@context.Title</div>
+                                @if (context.Widget is null)
+                                {
+                                    <StatusBadge Status="AdminStatus.Off" Detail="not in this version" />
+                                }
+                                else
+                                {
+                                    <StatusBadge Status="context.Status" />
+                                }
+                            </div>
+                            <WidgetRowControls Title="@context.Title" Enabled="context.Enabled" GroupId="context.GroupId" RefreshSeconds="context.RefreshSeconds" DefaultRefreshSeconds="context.Widget?.Attribute.RefreshSeconds" GroupChoices="_groupChoices" EnabledChanged="enabled => SetEnabledAsync(context, enabled)"
+                                               GroupChanged="groupId => SetGroupAsync(context, groupId)" RefreshChanged="seconds => SetRefreshAsync(context, seconds)" />
+                            @if (href is not null)
+                            {
+                                <MudButton Href="@href" Variant="Variant.Outlined" Size="Size.Small" aria-label="@($"{context.Title} settings")">Settings</MudButton>
+                            }
+                        </MudPaper>
+                    </ItemRenderer>
+                </MudDropContainer>
+            }
+
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-1" id="hp-gallery-heading">Widget gallery</MudText>
+            <MudText Class="mud-text-secondary mb-3">Every widget HomePort has. Add one, then fill in its settings.</MudText>
+            <div class="hp-gallery-toolbar">
+                <MudTextField T="string" @bind-Value="_search" Placeholder="Search widgets" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                              Immediate="true" Clearable="true" Class="hp-gallery-search" aria-label="Search widgets" />
+                <MudChipSet T="string" @bind-SelectedValue="_category" SelectionMode="SelectionMode.SingleSelection" CheckMark="false" Size="Size.Small"
+                            Variant="Variant.Outlined" SelectedColor="Color.Primary" aria-label="Widget categories">
+                    <MudChip T="string" Value="@AllCategories" Text="All" Default="true" />
+                    @foreach (var category in WidgetCategories.All)
+                    {
+                        <MudChip T="string" Value="@category" Text="@category" />
+                    }
+                </MudChipSet>
+            </div>
+            @* Logos come from the widgets, settings links from the widget pages' [AdminNav(Group = "Homepage")], so a new
+               widget shows up by itself. Settings only once a widget is on the homepage. *@
+            <ul class="hp-gallery" aria-labelledby="hp-gallery-heading">
+                @foreach (var row in GalleryRows)
+                {
+                    var (href, _) = WidgetSettingsLinks.For(row.Widget, _visible);
+                    <li class="hp-gallery-tile">
+                        <span class="hp-list-tile"><TabIconView Icon="Logo(row)" /></span>
+                        <div class="hp-gallery-text">
+                            <div class="hp-gallery-name">@row.Title</div>
+                            @if (row.Widget?.Attribute.Description is { } description)
+                            {
+                                <div class="hp-gallery-description" title="@description">@description</div>
+                            }
+                        </div>
+                        <div class="hp-gallery-actions">
+                            @if (row.Enabled)
+                            {
+                                <StatusBadge Status="row.Status" />
+                                @if (href is not null)
+                                {
+                                    <MudButton Href="@href" Variant="Variant.Text" Size="Size.Small" aria-label="@($"{row.Title} settings")">Settings</MudButton>
+                                }
+                            }
+                            else
+                            {
+                                <MudButton Variant="Variant.Outlined" Color="Color.Primary" Size="Size.Small" StartIcon="@Icons.Material.Filled.Add"
+                                           OnClick="() => SetEnabledAsync(row, true)" aria-label="@($"Add {row.Title}")">Add</MudButton>
+                            }
+                        </div>
+                    </li>
+                }
+                @foreach (var orphan in GalleryOrphans)
+                {
+                    <li class="hp-gallery-tile">
+                        <span class="hp-list-tile"><TabIconView Icon="TabIcon.Fallback" /></span>
+                        <div class="hp-gallery-text">
+                            <div class="hp-gallery-name">@orphan.Title</div>
+                        </div>
+                        <div class="hp-gallery-actions">
+                            <MudButton Href="@orphan.Href" Variant="Variant.Text" Size="Size.Small" aria-label="@($"{orphan.Title} settings")">Settings</MudButton>
+                        </div>
+                    </li>
+                }
+            </ul>
+            @if (!GalleryRows.Any() && !GalleryOrphans.Any())
+            {
+                <p class="hp-gallery-empty mud-text-secondary" role="status">No widgets match. Try another word or category.</p>
+            }
         }
-    </ul>
-    @if (_gallery.Count == 0 && _unclaimed.Count == 0)
-    {
-        <MudText Class="mud-text-secondary mb-8">Every widget is on the homepage.</MudText>
-    }
-}
-<MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Custom certificate authority</MudText>
-<MudText Class="mud-text-secondary mb-2">
-    For apps whose HTTPS certificate comes from your own CA (or is self-signed): upload the CA certificate here and turn on
-    "use custom certificate" in the widget's settings. Only the certificate chain is checked, not the host name.
-</MudText>
-<MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-    <MudChip T="string" Color="@(_hasCustomCa ? Color.Success : Color.Default)" Variant="Variant.Outlined">
-        @(_hasCustomCa ? "A CA certificate is uploaded" : "No CA certificate")
-    </MudChip>
-    <MudFileUpload T="IBrowserFile" Accept=".pem,.crt,.cer,.der" FilesChanged="UploadCaAsync">
-        <CustomContent>
-            <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Upload" OnClick="@context.OpenFilePickerAsync">Upload CA certificate</MudButton>
-        </CustomContent>
-    </MudFileUpload>
-    @if (_hasCustomCa)
-    {
-        <MudButton Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="RemoveCaAsync">Remove</MudButton>
-    }
-</MudStack>
+
+        <MudPaper Outlined="true" Class="pa-4 mt-8 hp-form-column">
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Custom certificate authority</MudText>
+            <MudText Class="mud-text-secondary mb-2">
+                For apps whose HTTPS certificate comes from your own CA (or is self-signed): upload the CA certificate here and turn on
+                "use custom certificate" in the widget's settings. Only the certificate chain is checked, not the host name.
+            </MudText>
+            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
+                <StatusBadge Status="@(_hasCustomCa ? AdminStatus.Ok : AdminStatus.Off)" Detail="@(_hasCustomCa ? "a CA certificate is uploaded" : "no CA certificate")" />
+                <MudFileUpload T="IBrowserFile" Accept=".pem,.crt,.cer,.der" FilesChanged="UploadCaAsync">
+                    <CustomContent>
+                        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Upload" OnClick="@context.OpenFilePickerAsync">Upload CA certificate</MudButton>
+                    </CustomContent>
+                </MudFileUpload>
+                @if (_hasCustomCa)
+                {
+                    <MudButton Variant="Variant.Text" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete" OnClick="RemoveCaAsync">Remove</MudButton>
+                }
+            </MudStack>
+        </MudPaper>
+    </ChildContent>
+</AdminPageShell>
 
 @code {
     public const string Path = "/admin/homepage";
@@ -138,9 +159,35 @@ else
     private IReadOnlyList<AdminNavItem> _unclaimed = [];
     private List<WidgetRow>? _rows;
     private List<WidgetRow> _shown = [];
-    private List<WidgetRow> _gallery = [];
     private List<(int Id, string Name)> _groupChoices = [];
     private bool _hasCustomCa;
+    private string? _search;
+    private string _category = AllCategories;
+
+    private const string AllCategories = "";
+
+    // The gallery: every widget this version has (on the homepage or not) and settings pages no widget claims, by name,
+    // narrowed to the chosen category and what's typed in the search box (name, description or type).
+    private IEnumerable<WidgetRow> GalleryRows => (_rows ?? [])
+        .Where(row => row.Widget is not null && InCategory(row.Widget, row.Type) && Matches(row.Title, row.Widget.Attribute.Description, row.Type))
+        .OrderBy(row => row.Title, StringComparer.OrdinalIgnoreCase);
+
+    private IEnumerable<AdminNavItem> GalleryOrphans => _unclaimed
+        .Where(page => InCategory(null, string.Empty) && Matches(page.Title, null, null));
+
+    private bool InCategory(HomepageWidgetInfo? widget, string type) => _category.Length == 0 || WidgetCategories.Of(widget, type) == _category;
+
+    private bool Matches(string title, string? description, string? type)
+    {
+        var query = _search?.Trim();
+        return string.IsNullOrEmpty(query) ||
+               title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+               description?.Contains(query, StringComparison.OrdinalIgnoreCase) == true ||
+               type?.Contains(query, StringComparison.OrdinalIgnoreCase) == true;
+    }
+
+    // The widget's own logo (the one its homepage card shows); the generic icon when dashboard-icons doesn't have it.
+    private static TabIcon Logo(WidgetRow row) => row.Widget is { } widget ? TabIcons.Known(widget.Icon) : TabIcon.Fallback;
 
     private protected override async Task LoadAsync()
     {
@@ -154,7 +201,6 @@ else
 
         // Switched on (and items whose widget this version doesn't have, so their place shows) in homepage order; the rest by name.
         _shown = [.. _rows.Where(row => row.Enabled || row.Widget is null)];
-        _gallery = [.. _rows.Except(_shown).OrderBy(row => row.Title, StringComparer.OrdinalIgnoreCase)];
         _hasCustomCa = File.Exists(HomepageSetup.CustomCaPath(Options));
         _container?.Refresh();
     }

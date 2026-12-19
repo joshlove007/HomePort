@@ -1,19 +1,6 @@
 /* Users, sessions, single sign-on and audit log admin pages. Status colours are the shared --hp-ok/-warn/-error tokens
    from app.css. */
 
-.hp-access-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px 16px;
-  margin-bottom: 20px;
-}
-
-.hp-access-head h1 + p {
-  margin-top: 4px;
-}
-
 /* Filter bar: search, then group chips. */
 .hp-access-filters {
   display: flex;

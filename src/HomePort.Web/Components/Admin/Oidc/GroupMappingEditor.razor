@@ -1,5 +1,6 @@
 @* Group mappings as a two-column table (identity provider group -> HomePort group) with a preview of who ends up
-   where. Edits the rows in place; the page turns them into the stored mappings with GroupMappingRows.TryBuild. *@
+   where. Edits the rows in place and says so through RowsChanged (the page's unsaved-changes bar follows it); the page
+   turns them into the stored mappings with GroupMappingRows.TryBuild. *@
 
 <div class="hp-access-mappings">
     @if (Rows.Count == 0)
@@ -11,11 +12,11 @@
         var problem = GroupMappingRows.Problem(row, Rows);
         var groupProblem = problem is not null && row.GroupId is null && !string.IsNullOrWhiteSpace(row.Source);
         <div class="hp-access-mapping-row">
-            <MudTextField T="string" @bind-Value="row.Source" Label="Identity provider group" Placeholder="Name or id, for example Family"
+            <MudTextField T="string" Value="row.Source" ValueChanged="source => SetSourceAsync(row, source)" Label="Identity provider group" Placeholder="Name or id, for example Family"
                           Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" ReadOnly="ReadOnly" MaxLength="GroupMappingRows.SourceLimit"
                           Error="@(problem is not null && !groupProblem)" ErrorText="@problem" />
             <MudIcon Icon="@Icons.Material.Filled.ArrowForward" Class="hp-access-mapping-arrow" aria-hidden="true" />
-            <MudSelect T="int?" @bind-Value="row.GroupId" Label="HomePort group" Variant="Variant.Outlined" Margin="Margin.Dense" ReadOnly="ReadOnly"
+            <MudSelect T="int?" Value="row.GroupId" ValueChanged="groupId => SetGroupAsync(row, groupId)" Label="HomePort group" Variant="Variant.Outlined" Margin="Margin.Dense" ReadOnly="ReadOnly"
                        Error="groupProblem" ErrorText="@problem">
                 @foreach (var group in Groups)
                 {
@@ -28,14 +29,14 @@
             </MudSelect>
             @if (!ReadOnly)
             {
-                <MudIconButton Icon="@Icons.Material.Outlined.Delete" OnClick="() => Rows.Remove(row)"
+                <MudIconButton Icon="@Icons.Material.Outlined.Delete" OnClick="() => RemoveAsync(row)"
                                aria-label="@(string.IsNullOrWhiteSpace(row.Source) ? "Remove this mapping" : $"Remove the mapping for {row.Source.Trim()}")" />
             }
         </div>
     }
     @if (!ReadOnly)
     {
-        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" OnClick="() => Rows.Add(new GroupMappingRow())" Class="mt-1">Add mapping</MudButton>
+        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync" Class="mt-1">Add mapping</MudButton>
     }
 
     @if (GroupMappingRows.Stale(Effective, Groups) is { Count: > 0 } stale)
@@ -105,6 +106,13 @@
     [Parameter]
     public bool UpdateGroups { get; set; }
 
+    /// <summary>
+    /// A row was added, edited or removed. The rows are the page's own list, changed in place, so this is how the page
+    /// learns of it (to re-render, and so its unsaved-changes bar and leave warning see mapping-only edits).
+    /// </summary>
+    [Parameter]
+    public EventCallback RowsChanged { get; set; }
+
     [Parameter]
     public string EmptyText { get; set; } = "No mappings yet.";
 
@@ -144,6 +152,30 @@
     }
 
     private string Fallback => GroupMappingRows.Fallback(DefaultGroupId, Groups);
+
+    internal Task AddAsync()
+    {
+        Rows.Add(new GroupMappingRow());
+        return RowsChanged.InvokeAsync();
+    }
+
+    internal Task RemoveAsync(GroupMappingRow row)
+    {
+        Rows.Remove(row);
+        return RowsChanged.InvokeAsync();
+    }
+
+    internal Task SetSourceAsync(GroupMappingRow row, string? source)
+    {
+        row.Source = source ?? string.Empty;
+        return RowsChanged.InvokeAsync();
+    }
+
+    internal Task SetGroupAsync(GroupMappingRow row, int? groupId)
+    {
+        row.GroupId = groupId;
+        return RowsChanged.InvokeAsync();
+    }
 
     // TODO: switch to the shared GroupLabels helper (Components/Admin/GroupLabels.cs) once it lands.
     private string GroupName(int id) => Groups.FirstOrDefault(g => g.Id == id)?.Name ?? MissingGroup.ToLowerInvariant();

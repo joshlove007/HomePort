@@ -11,6 +11,7 @@ namespace HomePort.Web.Icons;
 internal static class DashboardIcons
 {
     private static readonly Lazy<string[]> Names = new(Load);
+    private static readonly Lazy<HashSet<string>> NameSet = new(() => new HashSet<string>(Names.Value, StringComparer.Ordinal));
 
     /// <summary>Logos whose name matches <paramref name="query"/>: the exact name first, then names starting with it, then the rest.</summary>
     public static IReadOnlyList<string> Search(string? query, int max)
@@ -34,6 +35,9 @@ internal static class DashboardIcons
                 .Select(match => match.name),
         ];
     }
+
+    /// <summary>Whether dashboard-icons has a logo called <paramref name="name"/> (exactly, as listed).</summary>
+    public static bool Has(string name) => NameSet.Value.Contains(name);
 
     /// <summary>The logo named like <paramref name="tabName"/>, if there is one ("Sonarr" gives <c>sonarr</c>).</summary>
     public static string? Suggest(string? tabName)

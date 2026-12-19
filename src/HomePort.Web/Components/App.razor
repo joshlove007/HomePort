@@ -21,8 +21,20 @@
 
 <body>
     <Routes @rendermode="PageRenderMode" />
+    @if (_adminSwitcher.Count > 0)
+    {
+        @* The admin pages' quick switcher (AdminSwitcher): static, outside the live page. Tab links load the portal;
+           admin page links stay in the live admin. header.js keeps data-theme current. *@
+        <div class="hp-admin-switcher" data-hp-theme-root data-theme="@(_theme == Layout.HeaderTheme.System ? null : _theme)">
+            <HomePort.Web.Components.Portal.QuickSwitcher Entries="_adminSwitcher" />
+        </div>
+    }
     <script src="@Assets["_framework/blazor.web.js"]"></script>
     <script src="@Assets["_content/MudBlazor/MudBlazor.min.js"]"></script>
+    @if (_adminSwitcher.Count > 0)
+    {
+        <script src="@Assets["js/palette.js"]"></script>
+    }
 </body>
 
 </html>
@@ -35,4 +47,17 @@
     // layout, interactive too; MudBlazor's providers in AdminLayout need that.
     private IComponentRenderMode? PageRenderMode =>
         HttpContext.GetEndpoint()?.Metadata.GetMetadata<RenderModeAttribute>()?.Mode;
+
+    private IReadOnlyList<HomePort.Web.Components.Portal.QuickSwitcherEntry> _adminSwitcher = [];
+    private string _theme = Layout.HeaderTheme.System;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Every interactive page is an admin page.
+        if (PageRenderMode is not null && HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is null)
+        {
+            _adminSwitcher = await Layout.AdminSwitcher.ForRequestAsync(HttpContext);
+            _theme = Layout.HeaderTheme.From(HttpContext);
+        }
+    }
 }
