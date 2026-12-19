@@ -56,6 +56,8 @@ public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, T
             await ImportCategoriesAsync(run, cancellationToken);
             await ImportTabsAsync(run, cancellationToken);
             await ImportBookmarksAsync(run, cancellationToken);
+            await ImportInvitesAsync(run, cancellationToken);
+            await ImportChatAsync(run, cancellationToken);
             await ImportWidgetsAsync(run, cancellationToken);
             await ImportSettingsAsync(run, cancellationToken);
             await LinkDirectoryAccountsAsync(run, cancellationToken);

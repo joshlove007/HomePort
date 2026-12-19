@@ -1,0 +1,67 @@
+/* The plugins' admin pages (Invites, Chat, HealthChecks, ShuckStop). Status colours are the shared --hp-* tokens. */
+
+.hp-status-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: .75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hp-status-chip-ok {
+  background: var(--hp-ok-bg);
+  color: var(--hp-ok);
+}
+
+.hp-status-chip-warn {
+  background: var(--hp-warn-bg);
+  color: var(--hp-warn);
+}
+
+.hp-status-chip-error {
+  background: var(--hp-error-bg);
+  color: var(--hp-error);
+}
+
+.hp-status-chip-neutral {
+  border: 1px solid var(--mud-palette-lines-inputs);
+  color: var(--mud-palette-text-secondary);
+}
+
+.hp-invite-created {
+  border-color: var(--mud-palette-primary) !important;
+}
+
+.hp-invite-code {
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: rgba(var(--mud-palette-primary-rgb), .08);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: .08em;
+  user-select: all;
+}
+
+/* One visible row action: grey until pointed at, red then (confirmed in a dialog). */
+.hp-row-delete {
+  color: var(--mud-palette-text-secondary) !important;
+}
+
+.hp-row-delete:hover,
+.hp-row-delete:focus-visible {
+  color: var(--mud-palette-error) !important;
+}
+
+.hp-plugin-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.hp-check-detail {
+  color: var(--mud-palette-text-secondary);
+  font-size: .8125rem;
+}

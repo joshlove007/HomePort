@@ -50,6 +50,12 @@ public sealed class CalendarSettings
 
     public string LidarrColor { get; set; } = CalendarColors.Green;
 
+    public string CouchpotatoColor { get; set; } = CalendarColors.Teal;
+
+    public string SickrageColor { get; set; } = CalendarColors.Indigo;
+
+    public string TraktColor { get; set; } = CalendarColors.Red;
+
     /// <summary>Each iCal feed's name, colour and group, by its position in the address list.</summary>
     public List<IcalFeedSettings> IcalFeeds { get; set; } = [];
 
@@ -77,12 +83,21 @@ public sealed class CalendarSettings
 
     public int EffectiveLimit() => Limit <= 0 ? 1000 : Math.Min(Limit, MaxLimit);
 
-    public string ColorOf(string app) => app switch
+    /// <summary>The colour chosen for an app source (<see cref="CalendarColors.Apps"/>), or its default.</summary>
+    public string ColorOf(string app)
     {
-        "sonarr" => CalendarColors.IsValid(SonarrColor) ? SonarrColor : CalendarColors.Blue,
-        "radarr" => CalendarColors.IsValid(RadarrColor) ? RadarrColor : CalendarColors.Orange,
-        _ => CalendarColors.IsValid(LidarrColor) ? LidarrColor : CalendarColors.Green,
-    };
+        var chosen = app switch
+        {
+            "sonarr" => SonarrColor,
+            "radarr" => RadarrColor,
+            "lidarr" => LidarrColor,
+            "couchpotato" => CouchpotatoColor,
+            "sickrage" => SickrageColor,
+            "trakt" => TraktColor,
+            _ => null,
+        };
+        return CalendarColors.IsValid(chosen) ? chosen! : CalendarColors.DefaultFor(app);
+    }
 
     /// <summary>
     /// The configured feeds: each non-empty address in the first <see cref="MaxFeeds"/> places of <paramref name="urls"/>
@@ -150,6 +165,15 @@ public static partial class CalendarColors
         (Blue, "Blue"), (Orange, "Orange"), (Green, "Green"), (Purple, "Purple"), (Pink, "Pink"),
         (Teal, "Teal"), (Red, "Red"), (Amber, "Amber"), (Slate, "Slate"), (Indigo, "Indigo"),
     ];
+
+    /// <summary>The apps that feed the calendar, their names and default colours.</summary>
+    public static IReadOnlyList<(string Source, string Label, string Default)> Apps { get; } =
+    [
+        ("sonarr", "Sonarr", Blue), ("radarr", "Radarr", Orange), ("lidarr", "Lidarr", Green),
+        ("couchpotato", "CouchPotato", Teal), ("sickrage", "SickRage", Indigo), ("trakt", "Trakt", Red),
+    ];
+
+    public static string DefaultFor(string app) => Apps.FirstOrDefault(a => a.Source == app).Default ?? Slate;
 
     /// <summary>A default for feed number <paramref name="index"/>, after the three the *arr apps start with.</summary>
     public static string ForFeed(int index) => Palette[(3 + index) % Palette.Count].Value;

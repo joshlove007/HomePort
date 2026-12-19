@@ -133,7 +133,8 @@ internal static class CalendarCard
 
         var endsHere = TimeZoneInfo.ConvertTime(ends, zone);
         var lastDay = DateOnly.FromDateTime(endsHere.AddTicks(-1).DateTime);
-        var endTime = CalendarTimeFormat.Format(TimeOnly.FromDateTime(endsHere.DateTime), settings.TimeFormat);
+        // An end at midnight closes the day before; a stretch of days ending then has no "until" time on its last day.
+        var endTime = lastDay > first && endsHere.TimeOfDay == TimeSpan.Zero ? null : CalendarTimeFormat.Format(TimeOnly.FromDateTime(endsHere.DateTime), settings.TimeFormat);
         return (first, Drawn(first, lastDay, window), lastDay, time, endTime);
     }
 

@@ -29,7 +29,8 @@ public sealed class PluginsCompatTests
         Assert.Equal("BOOKMARK", all.Data.GetProperty("Bookmark").GetProperty("dbPrefix").GetString());
         Assert.False(all.Data.GetProperty("SpeedTest").TryGetProperty("dbPrefix", out _));
         Assert.Equal(["SpeedTest"], enabled.Data.EnumerateObject().Select(p => p.Name));
-        Assert.Equal(["Bookmark"], disabled.Data.EnumerateObject().Select(p => p.Name));
+        Assert.Equal(["Bookmark", "Chat", "HealthChecks", "Invites", "ShuckStop"], disabled.Data.EnumerateObject().Select(p => p.Name));
+        Assert.Equal("api/v2/plugins/shuck-stop/settings", all.Data.GetProperty("ShuckStop").GetProperty("api").GetString());
     }
 
     [Fact]
