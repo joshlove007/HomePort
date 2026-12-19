@@ -30,7 +30,7 @@ internal static class EmbyLiveTvCard
             .Where(t => !Skipped.Contains(t.Status) && t.Status != "InProgress" && t.Start is { } start && start > now && start <= until)
             .OrderBy(t => t.Start)
             .ToList();
-        var completed = reading.Recordings.Where(r => !IsInProgress(r, now) && (r.Status == "Completed" || r.End <= now))
+        var completed = reading.Recordings.Where(r => r.Status == "Completed" || (IsUnfinished(r.Status) && r.End <= now))
             .OrderByDescending(r => r.End ?? r.Start ?? DateTimeOffset.MinValue)
             .ToList();
         return new Activity(recording, scheduled, completed);
@@ -148,6 +148,13 @@ internal static class EmbyLiveTvCard
             : $"{Math.Max(1, length.Minutes)}m";
     }
 
+    /// <summary>Recording now: Emby says so and its end hasn't passed, or Emby gives no status and now is within its times.</summary>
     private static bool IsInProgress(LiveTvEntry e, DateTimeOffset now) =>
-        e.Status == "InProgress" || (e.Status is null or "" && e.Start <= now && now < e.End);
+        (e.Status == "InProgress" && !(e.End <= now)) || (e.Status is null or "" && e.Start <= now && now < e.End);
+
+    /// <summary>
+    /// A status that isn't final yet (none, new, in progress), so a recording whose end has passed counts as finished.
+    /// A final one (cancelled, error, aborted...) never does: it didn't record.
+    /// </summary>
+    private static bool IsUnfinished(string? status) => status is null or "" or "New" or "InProgress" or "ConflictedOk";
 }

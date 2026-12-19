@@ -181,6 +181,23 @@ public sealed class EmbyLiveTvWidgetTests : IDisposable
     }
 
     [Fact]
+    public void Recordings_that_failed_or_were_cancelled_never_count_as_recorded()
+    {
+        LiveTvEntry Ended(string name, string? status) => new(name, null, "Channel 1", _now.AddHours(-3), _now.AddHours(-2), status, false);
+        var reading = new LiveTvReading(HomePort.Web.Homepage.UpstreamOutcome.Ok, true,
+            [Ended("Done", "Completed"), Ended("Broke", "Error"), Ended("Stopped", "Aborted"), Ended("Dropped", "Cancelled"),
+             Ended("No status", null), Ended("Stale", "InProgress"), new("Live", null, "Channel 2", _now.AddHours(-1), _now.AddHours(1), "InProgress", false)],
+            [], 0);
+
+        var activity = EmbyLiveTvCard.Sort(reading, new EmbyLiveTvSettings(), _now);
+        var stats = JsonSerializer.SerializeToElement(EmbyLiveTvCard.Stats(reading, new EmbyLiveTvSettings(), _now));
+
+        Assert.Equal(["Done", "No status", "Stale"], activity.Completed.Select(e => e.Name).Order());
+        Assert.Equal(["Live"], activity.Recording.Select(e => e.Name));
+        Assert.Equal(3, stats.GetProperty("completed").GetInt32());
+    }
+
+    [Fact]
     public async Task Saving_checks_the_ranges_and_keeps_the_refresh_interval()
     {
         await SetUpAsync(new EmbyLiveTvSettings { RefreshMs = 120_000 });
