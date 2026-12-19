@@ -1,0 +1,88 @@
+@page "/admin/youtube"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("YouTube", Icon = Icons.Material.Filled.SmartDisplay, Group = "Settings", Order = 45)]
+@inherits AdminPage
+@using HomePort.Integrations.YouTube
+@using HomePort.Web.Homepage.Widgets.Misc
+@using Microsoft.AspNetCore.DataProtection
+@inject IDataProtectionProvider Protection
+@inject ILogger<SecretStore> SecretLogger
+
+<PageTitle>YouTube · Admin · HomePort</PageTitle>
+
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">YouTube</MudText>
+        <MudText Class="mud-text-secondary">
+            Organizr's Misc homepage setting: a YouTube Data API key that lets scripts find trailers through
+            <code>/api/v2/homepage/youtube/&lt;search&gt;</code> without seeing the key; only signed-in people on HomePort's own
+            pages can use it, since every search spends your YouTube quota.
+        </MudText>
+    </div>
+</div>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudTextField @bind-Value="_form.ApiKey" Label="YouTube Data API key" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
+                      MaxLength="MiscAdmin.MaxKeyLength"
+                      HelperText="From the Google Cloud console (YouTube Data API v3). Write-only: leave as is to keep it, clear it to remove it." />
+        <MudNumericField T="int" @bind-Value="_form.DailySearches" Label="Searches a day" Min="0" Max="YouTubeSettings.MaxDailySearches" Class="mt-4"
+                         Disabled="!_isAdmin" HideSpinButtons="true" Adornment="Adornment.End" AdornmentText="per 24 hours"
+                         HelperText="@($"Searches that may reach YouTube, everyone together; repeated searches come from HomePort's cache. A search costs 100 of the 10,000 quota units Google gives a day, so the free quota is about 100. Each person may also search {YouTubeCompat.PerPersonPerDay} times a day. 0 turns searching off.")" />
+        @if (!_isAdmin)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mt-2">Only admins can change the YouTube settings.</MudText>
+        }
+    </MudPaper>
+
+    <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+}
+
+@code {
+    private Form? _form;
+    private readonly FormSnapshot _saved = new();
+    private bool _isAdmin;
+    private bool _busy;
+
+    private sealed class Form
+    {
+        public string? ApiKey { get; set; }
+
+        public int DailySearches { get; set; }
+    }
+
+    private protected override async Task LoadAsync()
+    {
+        var (hasKey, settings) = await ReadAsync(async db =>
+            (await Secrets(db).ExistsAsync(YouTubeClient.ApiKeySecret), await new SettingsStore(db, Time).GetAsync<YouTubeSettings>(YouTubeSettings.Section)));
+        _form = new Form { ApiKey = hasKey ? SecretStore.Masked : string.Empty, DailySearches = settings.DailySearches };
+        _saved.Take(_form);
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
+    }
+
+    private SecretStore Secrets(HomePortDb db) => new(db, Protection, Time, SecretLogger);
+
+    private void Discard() => _form = _saved.Restore<Form>();
+
+    private async Task SaveAsync()
+    {
+        var (key, daily) = (_form!.ApiKey, _form.DailySearches);
+        _busy = true;
+        try
+        {
+            await ChangeAsync((db, caller) => MiscAdmin.SaveAsync(db, new SettingsStore(db, Time), Secrets(db), Time, caller, key, daily, CancellationToken.None),
+                "YouTube settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

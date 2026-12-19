@@ -1,0 +1,79 @@
+@attribute [HomepageWidget(TypeId, "Weather & Air", Order = 23, RefreshSeconds = 3600, EnabledKey = "homepageWeatherAndAirEnabled",
+    SettingsPage = "/admin/homepage/weather", Icon = "materialize::weather-partly-cloudy",
+    Description = "The weather, a short forecast, air quality and pollen for one place, from Open-Meteo.")]
+@inherits HomepageWidgetComponent
+
+@* Filled in by homepage.js from LoadAsync's JSON (see WeatherCard). Air quality is told by its words and index as well as
+   its colour. Open-Meteo's data is CC BY 4.0, so the card credits it. *@
+<style>
+    .hp-widget-weather [hidden] { display: none !important; }
+    .hp-widget-weather .hp-wx-now { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }
+    .hp-widget-weather .hp-wx-temp { margin: 0; font-size: 2.5rem; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+    .hp-widget-weather .hp-wx-unit { font-size: 1.1rem; font-weight: 500; color: var(--hp-muted); vertical-align: top; }
+    .hp-widget-weather .hp-wx-condition { margin: 0; font-weight: 600; }
+    .hp-widget-weather .hp-wx-sub { margin: 0; color: var(--hp-muted); font-size: .85rem; }
+    .hp-widget-weather .hp-wx-days { list-style: none; margin: .75rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .3rem; }
+    .hp-widget-weather .hp-wx-day { display: grid; gap: .1rem; justify-items: center; text-align: center; padding: .4rem .25rem;
+        border: 1px solid var(--hp-border); border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); font-size: .75rem; min-width: 0; }
+    .hp-widget-weather .hp-wx-day-name { font-weight: 600; }
+    .hp-widget-weather .hp-wx-day-condition { color: var(--hp-muted); line-height: 1.2; min-height: 2.4em; }
+    .hp-widget-weather .hp-wx-day-rain { color: var(--hp-muted); min-height: 1.2em; }
+    .hp-widget-weather .hp-wx-day-temps { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .hp-widget-weather .hp-wx-day-low { color: var(--hp-muted); }
+    .hp-widget-weather .hp-wx-section { margin-top: .9rem; padding-top: .75rem; border-top: 1px solid var(--hp-border); }
+    .hp-widget-weather .hp-wx-section h3 { margin: 0 0 .35rem; font-size: .8rem; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; color: var(--hp-muted); }
+    .hp-widget-weather .hp-wx-aqi { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+    .hp-widget-weather .hp-wx-aqi-badge { display: inline-flex; align-items: baseline; gap: .35rem; padding: .2rem .6rem; border-radius: 999px; font-weight: 600;
+        background: var(--hp-ok-bg); color: var(--hp-ok); }
+    .hp-widget-weather .hp-wx-aqi-moderate .hp-wx-aqi-badge { background: var(--hp-warn-bg); color: var(--hp-warn); }
+    .hp-widget-weather .hp-wx-aqi-poor .hp-wx-aqi-badge { background: var(--hp-error-bg); color: var(--hp-error); }
+    .hp-widget-weather .hp-wx-pollen { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: .25rem .75rem; font-size: .85rem; }
+    .hp-widget-weather .hp-wx-pollen li { display: flex; justify-content: space-between; gap: .5rem; }
+    .hp-widget-weather .hp-wx-credit { margin: .75rem 0 0; font-size: .75rem; color: var(--hp-muted); }
+    .hp-widget-weather .hp-wx-credit a { color: inherit; }
+</style>
+
+<h2 class="hp-widget-title" data-hp-text="title" data-hp-show="showTitle" hidden></h2>
+<p class="hp-widget-error" role="status" data-hp-text="problem" data-hp-show="problem" hidden></p>
+
+<section data-hp-show="weather" hidden aria-label="Weather">
+    <div class="hp-wx-now">
+        <p class="hp-wx-temp"><span data-hp-text="weather.temperature"></span><span class="hp-wx-unit" data-hp-text="weather.unit"></span></p>
+        <div>
+            <p class="hp-wx-condition" data-hp-text="weather.condition"></p>
+            <p class="hp-wx-sub" data-hp-text="weather.feelsLike" data-hp-show="weather.feelsLike"></p>
+            <p class="hp-wx-sub" data-hp-text="weather.details" data-hp-show="weather.details"></p>
+        </div>
+    </div>
+    <ul class="hp-wx-days" data-hp-list="weather.days" aria-label="Forecast">
+        <template>
+            <li class="hp-wx-day" data-hp-attr="title:label">
+                <span class="hp-wx-day-name" data-hp-text="day"></span>
+                <span class="hp-wx-day-condition" data-hp-text="condition"></span>
+                <span class="hp-wx-day-temps"><strong data-hp-text="high"></strong> <span class="hp-wx-day-low" data-hp-text="low"></span></span>
+                <span class="hp-wx-day-rain" data-hp-text="rain"></span>
+            </li>
+        </template>
+    </ul>
+</section>
+
+<section class="hp-wx-section" data-hp-show="air" data-hp-class="hp-wx-aqi-moderate:air.moderate; hp-wx-aqi-poor:air.poor" hidden>
+    <h3>Air quality</h3>
+    <div class="hp-wx-aqi">
+        <span class="hp-wx-aqi-badge"><span data-hp-text="air.index"></span><span data-hp-text="air.category"></span></span>
+        <span class="hp-wx-sub" data-hp-text="air.scale"></span>
+    </div>
+    <p class="hp-wx-sub" data-hp-text="air.details" data-hp-show="air.details"></p>
+</section>
+
+<section class="hp-wx-section" data-hp-show="pollen" hidden>
+    <h3>Pollen</h3>
+    <p class="hp-wx-sub" data-hp-show="pollen.none" hidden>No pollen readings for this place. Open-Meteo's pollen forecast covers Europe.</p>
+    <ul class="hp-wx-pollen" data-hp-list="pollen.items" aria-label="Pollen">
+        <template>
+            <li data-hp-attr="title:value"><span data-hp-text="name"></span><span data-hp-text="level"></span></li>
+        </template>
+    </ul>
+</section>
+
+<p class="hp-wx-credit"><a data-hp-attr="href:attributionUrl" data-hp-text="attribution" target="_blank" rel="noopener noreferrer">Weather data by Open-Meteo.com</a></p>

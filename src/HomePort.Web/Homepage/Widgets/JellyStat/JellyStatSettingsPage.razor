@@ -1,0 +1,156 @@
+@page "/admin/homepage/jellystat"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("JellyStat", Icon = Icons.Material.Filled.QueryStats, Group = "Homepage", Order = 32)]
+@inherits AdminPage
+@using HomePort.Integrations.JellyStat
+@using Microsoft.AspNetCore.DataProtection
+@inject IServiceScopeFactory ScopeFactory
+@inject IDataProtectionProvider Protection
+@inject ILogger<SecretStore> SecretLog
+
+<PageTitle>JellyStat · Homepage · Admin · HomePort</PageTitle>
+
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">JellyStat</MudText>
+        <MudText Class="mud-text-secondary">
+            Watch statistics from JellyStat, as HomePort's own lists or JellyStat's page inside the card. HomePort calls JellyStat
+            from the server, so the API key never reaches anyone's browser.
+        </MudText>
+    </div>
+</div>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    var s = _form.Settings;
+    <MudPaper Outlined="true" Class="pa-4 mb-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+        @if (!_isAdmin)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">Only admins can change the addresses, the API key and the certificate options, or test the connection.</MudAlert>
+        }
+        <MudTextField T="string" @bind-Value="s.Url" Label="JellyStat URL" Placeholder="https://jellystat.example.com" Class="mt-2" Disabled="!_isAdmin"
+                      MaxLength="JellyStatAdmin.MaxUrlLength" HelperText="Where people open JellyStat; the frame shows this address." />
+        <MudTextField T="string" @bind-Value="s.InternalUrl" Label="Internal URL" Placeholder="http://jellystat:3000" Class="mt-4" Disabled="!_isAdmin"
+                      MaxLength="JellyStatAdmin.MaxUrlLength" HelperText="Optional: the address HomePort's server uses instead, inside your network." />
+        <MudTextField T="string" @bind-Value="_form.ApiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin" autocomplete="new-password"
+                      MaxLength="JellyStatAdmin.MaxApiKeyLength"
+                      HelperText="Make one in JellyStat under Settings, API Keys. Write-only: leave as is to keep it, clear it to remove it. Type it again when you change an address or weaken the certificate check." />
+        <MudSwitch T="bool" @bind-Value="s.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+        <MudSwitch T="bool" @bind-Value="s.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin" Label="Check the HTTPS certificate against the custom CA uploaded under Homepage widgets" />
+        <div class="mt-4">
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin">Test connection</MudButton>
+        </div>
+        @if (_test is { } test)
+        {
+            <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
+        }
+    </MudPaper>
+
+    <MudPaper Outlined="true" Class="pa-4">
+        <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
+        <MudSelect T="string" @bind-Value="s.DisplayMode" Label="Show" Class="mt-2" HelperText="HomePort's lists load with the rest of the homepage; the frame needs JellyStat reachable from people's browsers.">
+            <MudSelectItem T="string" Value="@JellyStatSettings.Native">HomePort's lists</MudSelectItem>
+            <MudSelectItem T="string" Value="@JellyStatSettings.Iframe">JellyStat's page in a frame</MudSelectItem>
+        </MudSelect>
+        @if (s.IsIframe)
+        {
+            <MudGrid Class="mt-1">
+                <MudItem xs="12" sm="6">
+                    <MudNumericField T="int" @bind-Value="s.IframeHeight" Label="Frame height" Min="200" Max="4000" HideSpinButtons="true" Adornment="Adornment.End" AdornmentText="pixels" />
+                </MudItem>
+            </MudGrid>
+            <MudSwitch T="bool" @bind-Value="s.IframeScrolling" Color="Color.Primary" Class="mt-2" Label="Let the frame scroll" />
+        }
+        else
+        {
+            <MudGrid Class="mt-1">
+                <MudItem xs="12" sm="4">
+                    <MudNumericField T="int" @bind-Value="s.Days" Label="Period" Min="1" Max="JellyStatSettings.MaxDays" HideSpinButtons="true" Adornment="Adornment.End" AdornmentText="days" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudNumericField T="int" @bind-Value="s.MaxItems" Label="Rows per list" Min="1" Max="JellyStatSettings.MaxListItems" HideSpinButtons="true"
+                                     HelperText="Libraries, people and recent plays" />
+                </MudItem>
+                <MudItem xs="12" sm="4">
+                    <MudNumericField T="int" @bind-Value="s.MostWatchedCount" Label="Most watched rows" Min="1" Max="JellyStatSettings.MaxListItems" HideSpinButtons="true"
+                                     HelperText="JellyStat gives at most five" />
+                </MudItem>
+            </MudGrid>
+            <MudSwitch T="bool" @bind-Value="s.ShowLibraries" Color="Color.Primary" Class="mt-4" Label="Libraries" />
+            <MudSwitch T="bool" @bind-Value="s.ShowUsers" Color="Color.Primary" Label="Most active people" />
+            <MudSwitch T="bool" @bind-Value="s.ShowRecentActivity" Color="Color.Primary" Label="Recently played" />
+            <MudSwitch T="bool" @bind-Value="s.ShowMostWatched" Color="Color.Primary" Label="Most watched" />
+            <div class="ml-8">
+                <MudSwitch T="bool" @bind-Value="s.ShowMostWatchedMovies" Color="Color.Primary" Disabled="!s.ShowMostWatched" Label="Movies" />
+                <MudSwitch T="bool" @bind-Value="s.ShowMostWatchedShows" Color="Color.Primary" Disabled="!s.ShowMostWatched" Label="Shows" />
+                <MudSwitch T="bool" @bind-Value="s.ShowMostListenedMusic" Color="Color.Primary" Disabled="!s.ShowMostWatched" Label="Music" />
+            </div>
+        }
+    </MudPaper>
+    <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+}
+
+@code {
+    private readonly FormSnapshot _saved = new();
+    private JellyStatForm? _form;
+    private bool _isAdmin;
+    private (bool Ok, string Message)? _test;
+    private bool _busy;
+
+    private protected override async Task LoadAsync()
+    {
+        var (settings, hasKey) = await ReadAsync(async db =>
+            (await new SettingsStore(db, Time).GetAsync<JellyStatSettings>(JellyStatSettings.Section),
+             await new SecretStore(db, Protection, Time, SecretLog).ExistsAsync(JellyStatSettings.ApiKeySecret)));
+        settings.DisplayMode = settings.IsIframe ? JellyStatSettings.Iframe : JellyStatSettings.Native;
+        _isAdmin = await ReadAsync(db => ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None)) is { GroupId: GroupLevels.Admin };
+        _form = new JellyStatForm { Settings = settings, ApiKey = hasKey ? SecretStore.Masked : string.Empty };
+        _saved.Take(_form);
+    }
+
+    private void Discard() => _form = _saved.Restore<JellyStatForm>();
+
+    private async Task SaveAsync()
+    {
+        var form = FormSnapshot.Copy(_form!);
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => JellyStatAdmin.SaveAsync(services, caller, form, CancellationToken.None), "JellyStat settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        _test = null;
+        try
+        {
+            // A fresh scope per test; the caller is checked again first, as for every change.
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            _test = await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is not { } caller
+                ? (false, HomePort.Web.Admin.AdminError.NotAuthorized.Message)
+                : await JellyStatAdmin.TestAsync(scope.ServiceProvider, caller, FormSnapshot.Copy(_form!), CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            _test = (false, "Something went wrong while testing. Check the URL and try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

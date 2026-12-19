@@ -461,11 +461,11 @@ internal sealed class ConfigPlan
         {
             var defaultOrder = widget.DefaultOrder;
             var item = items.Find(i => i.Type == widget.Type);
-            // Without a row a widget reads as off, group 1 and its default position (ConfigView).
+            // Without a row a widget reads as off, its default group and its default position (ConfigView).
             var enabled = change.Enabled ?? item?.Enabled ?? false;
-            var groupId = change.GroupId ?? item?.RequiredGroupId ?? GroupLevels.CoAdmin;
+            var groupId = change.GroupId ?? item?.RequiredGroupId ?? widget.DefaultGroupId;
             var order = change.Order ?? item?.Order ?? defaultOrder;
-            if ((item?.Enabled ?? false) == enabled && (item?.RequiredGroupId ?? GroupLevels.CoAdmin) == groupId && (item?.Order ?? defaultOrder) == order)
+            if ((item?.Enabled ?? false) == enabled && (item?.RequiredGroupId ?? widget.DefaultGroupId) == groupId && (item?.Order ?? defaultOrder) == order)
             {
                 continue;
             }
