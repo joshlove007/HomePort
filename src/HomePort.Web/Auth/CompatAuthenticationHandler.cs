@@ -32,16 +32,16 @@ internal sealed class CompatAuthenticationHandler(IOptionsMonitor<Authentication
 
         var check = await CompatSession.CheckAsync(Context, cookie.Value, Context.RequestAborted);
         var services = Context.RequestServices;
-        if (check is not { State: CompatSession.TokenState.Valid, Session: { } active, SessionId: { } sessionId })
+        if (check is { State: CompatSession.TokenState.Locked })
         {
             // A session behind the lock screen keeps its cookie for the unlock (from the browser it was issued to); the
             // caller is a guest meanwhile.
-            if (check is { State: CompatSession.TokenState.NotApproved, Claims: { } claims } &&
-                await CompatSession.NoteIfLockedAsync(Context, claims, cookie.Value, Context.RequestAborted))
-            {
-                return AuthenticateResult.NoResult();
-            }
+            CompatSession.NoteLocked(Context, check);
+            return AuthenticateResult.NoResult();
+        }
 
+        if (check is not { State: CompatSession.TokenState.Valid, Session: { } active, SessionId: { } sessionId })
+        {
             // Organizr deletes a stale or forged session cookie and treats the caller as a guest.
             CompatCookies.Delete(Context, cookie.Name);
             return AuthenticateResult.NoResult();
