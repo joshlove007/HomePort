@@ -112,11 +112,5 @@ internal static class ConfigDefaults
         ["overseerrDefaultFilterUnapproved"] = true,
         ["overseerrDefaultFilterDenied"] = true,
         ["overseerrRefresh"] = "600000",
-        ["homepageJackettEnabled"] = false,
-        ["homepageJackettAuth"] = "1",
-        ["homepageJackettBackholeDownload"] = false,
-        ["homepageProwlarrEnabled"] = false,
-        ["homepageProwlarrAuth"] = "1",
-        ["homepageProwlarrBackholeDownload"] = false,
     };
 }
