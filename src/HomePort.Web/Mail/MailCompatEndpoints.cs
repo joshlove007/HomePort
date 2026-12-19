@@ -44,7 +44,11 @@ internal static class MailCompatEndpoints
             PluginCompat.Switch("PHPMAILER-verifyCert", "Check the server's certificate", true));
     }
 
-    private static async Task<IResult> TestAsync(HttpContext http, HomePortDb db, IServiceScopeFactory scopes)
+    /// <summary>
+    /// At the caller's compat level (the API key counts as Admin even beside a Co-Admin's session), to the signed-in
+    /// caller's own address. The API key alone has no address to send to.
+    /// </summary>
+    private static async Task<IResult> TestAsync(HttpContext http, HomePortDb db)
     {
         var caller = CompatCaller.From(http);
         var to = caller.Id is { } id
@@ -55,15 +59,10 @@ internal static class MailCompatEndpoints
             return OrganizrResponse.Error("email was not supplied", StatusCodes.Status422UnprocessableEntity);
         }
 
-        var (sent, message) = await MailAdmin.SendTestAsync(scopes, caller, to, http.RequestAborted);
+        var (sent, message) = await MailAdmin.SendTestAsAsync(http.RequestServices, caller, to, "the PHP Mailer test route", http.RequestAborted);
         return sent
             ? OrganizrResponse.Success(null, message)
-            : OrganizrResponse.Error(message, message switch
-            {
-                MailAdmin.AdminOnly => StatusCodes.Status401Unauthorized,
-                MailAdmin.TooManyTests => StatusCodes.Status429TooManyRequests,
-                _ => StatusCodes.Status500InternalServerError,
-            });
+            : OrganizrResponse.Error(message, message == MailAdmin.TooManyTests ? StatusCodes.Status429TooManyRequests : StatusCodes.Status500InternalServerError);
     }
 
     /// <summary>Every account with a usable email address, by user name.</summary>

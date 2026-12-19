@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
@@ -6,11 +7,16 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using HomePort.Data;
 using HomePort.Tests.Avatars;
+using HomePort.Tests.SelfService;
+using HomePort.Web.Auth;
 using HomePort.Web.Compat;
 using HomePort.Web.Homepage;
 using HomePort.Web.Hosting;
 using HomePort.Web.Icons;
 using HomePort.Web.Mail;
+using HomePort.Web.Users.Avatars;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests;
@@ -360,5 +366,156 @@ public sealed class OpsCompatTests(OpsCompatFixture fixture) : IClassFixture<Ops
         Assert.Equal(HttpStatusCode.NotImplemented, send.Status);
         (await CompatCalls.GetAsync(coAdmin, "/api/v2/plugins/php-mailer/settings")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
         (await CompatCalls.GetAsync(coAdmin, "/api/v2/plugins/php-mailer/email/list")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+    }
+
+    [Fact]
+    public async Task Backups_started_together_get_their_own_names_and_a_failed_one_leaves_nothing()
+    {
+        var clock = new FixedTime(new DateTimeOffset(2030, 1, 2, 3, 4, 5, TimeSpan.Zero));
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var folder = DatabaseBackups.Folder(db);
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, ".incomplete-planted.tmp"), "half a backup", Cancel);
+
+        var made = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => DatabaseBackups.CreateAsync(db, clock, Cancel)));
+
+        Assert.Equal(6, made.Select(b => b.Name).Distinct(StringComparer.Ordinal).Count());
+        Assert.All(made, b => Assert.StartsWith("homeport-20300102030405", b.Name, StringComparison.Ordinal));
+        Assert.All(made, b => Assert.True(new FileInfo(Path.Combine(folder, b.Name)).Length > 0));
+        Assert.Equal([Path.Combine(folder, ".incomplete-planted.tmp")], Directory.EnumerateFiles(folder, ".incomplete-*"));
+        Assert.DoesNotContain(DatabaseBackups.List(db), b => b.Name.StartsWith('.'));
+        Assert.Null(DatabaseBackups.Find(db, ".incomplete-planted.tmp"));
+        foreach (var backup in made)
+        {
+            File.Delete(Path.Combine(folder, backup.Name));
+        }
+
+        File.Delete(Path.Combine(folder, ".incomplete-planted.tmp"));
+
+        // The source can't be opened, so the copy fails: no backup and no temporary file stays behind.
+        using var temp = new TempDirectory();
+        await using var missing = new HomePortDb(new DbContextOptionsBuilder<HomePortDb>()
+            .UseSqlite($"Data Source={Path.Combine(temp.Path, "missing.db")};Pooling=False").Options);
+        await Assert.ThrowsAsync<SqliteException>(() => DatabaseBackups.CreateAsync(missing, clock, Cancel));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(temp.Path, DatabaseSetup.BackupFolderName)));
+    }
+
+    private sealed class FixedTime(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
+    [Fact]
+    public async Task Ico_uploads_need_a_sound_directory_and_a_real_png_or_bitmap_inside()
+    {
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+        var dib = Dib();
+        byte[] garbage = [.. Enumerable.Repeat((byte)0x41, 64)];
+
+        Assert.True(ImageCheck.IsWellFormed(Ico(TestImages.Png), ".ico"));
+        Assert.True(ImageCheck.IsWellFormed(Ico(dib), ".ico"));
+        Assert.False(ImageCheck.IsWellFormed([0, 0, 1, 0], ".ico"));
+        Assert.False(ImageCheck.IsWellFormed([0, 0, 1, 0, 0, 0], ".ico"));
+        Assert.False(ImageCheck.IsWellFormed(Ico(TestImages.Png, offset: 4000), ".ico"));
+        Assert.False(ImageCheck.IsWellFormed(Ico(TestImages.Png, offset: 2), ".ico"));
+        Assert.False(ImageCheck.IsWellFormed(Ico(garbage), ".ico"));
+        Assert.False(ImageCheck.IsWellFormed(Ico(TestImages.Png[..^12]), ".ico"));
+        Assert.False(ImageCheck.IsWellFormed(Ico(dib[..^20]), ".ico"));
+
+        var good = await CompatCalls.SendAsync(coAdmin, Upload("/api/v2/image", Ico(TestImages.Png), "favicon.ico"));
+        var signatureOnly = await CompatCalls.SendAsync(coAdmin, Upload("/api/v2/image", [0, 0, 1, 0, 1, 0, .. garbage], "favicon.ico"));
+
+        good.AssertSuccess("Image uploaded");
+        Assert.EndsWith(".ico", good.Data.GetProperty("name").GetString(), StringComparison.Ordinal);
+        signatureOnly.AssertError(HttpStatusCode.UnprocessableEntity, "Upload a PNG, JPEG, GIF, WebP or ICO image");
+    }
+
+    /// <summary>A one-image icon file holding <paramref name="payload"/> at <paramref name="offset"/> (22, right after the directory, by default).</summary>
+    private static byte[] Ico(byte[] payload, uint offset = 22)
+    {
+        var ico = new byte[22 + payload.Length];
+        ico[2] = 1;
+        ico[4] = 1;
+        ico[6] = 2;
+        ico[7] = 2;
+        BinaryPrimitives.WriteUInt16LittleEndian(ico.AsSpan(10), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(ico.AsSpan(12), 32);
+        BinaryPrimitives.WriteUInt32LittleEndian(ico.AsSpan(14), (uint)payload.Length);
+        BinaryPrimitives.WriteUInt32LittleEndian(ico.AsSpan(18), offset);
+        payload.CopyTo(ico, 22);
+        return ico;
+    }
+
+    /// <summary>A 2×2, 32-bit icon bitmap: header (height doubled for the mask), pixel rows, then the mask rows.</summary>
+    private static byte[] Dib()
+    {
+        var dib = new byte[40 + 16 + 8];
+        BinaryPrimitives.WriteUInt32LittleEndian(dib, 40);
+        BinaryPrimitives.WriteInt32LittleEndian(dib.AsSpan(4), 2);
+        BinaryPrimitives.WriteInt32LittleEndian(dib.AsSpan(8), 4);
+        BinaryPrimitives.WriteUInt16LittleEndian(dib.AsSpan(12), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(dib.AsSpan(14), 32);
+        return dib;
+    }
+
+    [Fact]
+    public async Task Leaving_wal_while_another_connection_reads_answers_409_not_500()
+    {
+        using var admin = await ClientAsync(GroupLevels.Admin);
+        var original = (await CompatCalls.GetAsync(admin, "/api/v2/database/journal")).Data.GetString()!;
+        await SetJournalAsync(admin, "WAL");
+
+        await using (var reader = new SqliteConnection($"Data Source={Factory.DatabasePath};Pooling=False"))
+        {
+            await reader.OpenAsync(Cancel);
+            await using var transaction = (SqliteTransaction)await reader.BeginTransactionAsync(Cancel);
+            await using (var read = reader.CreateCommand())
+            {
+                read.Transaction = transaction;
+                read.CommandText = "SELECT count(*) FROM Users";
+                await read.ExecuteScalarAsync(Cancel);
+            }
+
+            var busy = await CompatCalls.PutAsync(admin, "/api/v2/database/journal/DELETE", new { });
+
+            Assert.Equal(HttpStatusCode.Conflict, busy.Status);
+            Assert.Equal("error", busy.Result);
+            Assert.StartsWith("The database is in use", busy.Message, StringComparison.Ordinal);
+        }
+
+        await SetJournalAsync(admin, original);
+    }
+
+    [Fact]
+    public async Task The_php_mailer_test_uses_the_api_keys_level_and_the_callers_own_address()
+    {
+        await using var smtp = new FakeSmtpServer();
+        await Factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(MailSettings.Section,
+            new MailSettings { Host = "127.0.0.1", Port = smtp.Port, Security = MailSettings.SecurityNone, FromAddress = "homeport@example.test" }, Cancel));
+        var address = $"{CompatCalls.Unique("co")}@example.test";
+        var coAdminUser = await Factory.AddUserAsync(CompatCalls.Unique("mail-co"), GroupLevels.CoAdmin);
+        await Factory.UpdateAsync(async db =>
+        {
+            await db.Users.Where(u => u.Id == coAdminUser.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.Email, address), Cancel);
+        });
+        string key;
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            key = await scope.ServiceProvider.GetRequiredService<CompatKeys>().GenerateApiKeyAsync(Cancel);
+        }
+
+        using var coAdmin = await Factory.SignedInClientAsync(coAdminUser);
+        using var guest = Factory.AnonymousClient();
+        HttpRequestMessage WithKey() => new(HttpMethod.Get, new Uri("/api/v2/plugins/php-mailer/email/test", UriKind.Relative)) { Headers = { { "Token", key } } };
+
+        (await CompatCalls.GetAsync(coAdmin, "/api/v2/plugins/php-mailer/email/test")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        var sent = await CompatCalls.SendAsync(coAdmin, WithKey());
+        var keyAlone = await CompatCalls.SendAsync(guest, WithKey());
+
+        sent.AssertSuccess($"Test email sent to {address}. Check that it arrived (and isn't in spam).");
+        Assert.Equal("HomePort test email", (await smtp.WaitForAsync(mail => mail.To.Contains(address, StringComparison.Ordinal))).Subject);
+        Assert.Contains(await Factory.AuditAsync("mail.test"), entry => entry.UserId == coAdminUser.Id);
+        keyAlone.AssertError(HttpStatusCode.UnprocessableEntity, "email was not supplied");
     }
 }

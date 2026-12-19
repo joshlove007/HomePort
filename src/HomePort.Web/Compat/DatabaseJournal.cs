@@ -9,11 +9,16 @@ namespace HomePort.Web.Compat;
 /// SQLite's journal mode for HomePort's database, read and set on a connection of its own. Only <c>WAL</c> and
 /// <c>DELETE</c> are offered. Leaving WAL needs the database to itself, so idle pooled connections (and forward auth's
 /// version connection, which reopens on its next check) are closed first; if something else still holds it, SQLite
-/// keeps the old mode and <see cref="SetAsync"/> says which mode is in effect.
+/// keeps the old mode (<see cref="SetAsync"/> says which mode is in effect) or fails busy (<see cref="IsBusy"/>).
 /// </summary>
 internal static class DatabaseJournal
 {
     public static readonly string[] Modes = ["WAL", "DELETE"];
+
+    public static readonly TimeSpan BusyWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>SQLITE_BUSY or SQLITE_LOCKED (another connection holds the database), including their extended codes.</summary>
+    public static bool IsBusy(SqliteException exception) => (exception.SqliteErrorCode & 0xFF) is 5 or 6;
 
     public static Task<string> ReadAsync(HomePortDb db, CancellationToken cancellationToken) => RunAsync(db, "PRAGMA journal_mode", cancellationToken);
 
@@ -37,6 +42,8 @@ internal static class DatabaseJournal
         await connection.OpenAsync(cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = pragma;
+        // Microsoft.Data.Sqlite retries a busy database for the whole command timeout; don't keep the request waiting.
+        command.CommandTimeout = (int)BusyWait.TotalSeconds;
         return (await command.ExecuteScalarAsync(cancellationToken) as string ?? string.Empty).ToUpperInvariant();
     }
 }

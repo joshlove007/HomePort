@@ -77,7 +77,7 @@ internal static class ImagesCompatEndpoints
         }
 
         var bytes = buffer.ToArray();
-        if (IconFiles.Sniff(bytes) is not { } extension || (extension != ".ico" && !ImageCheck.IsWellFormed(bytes, extension)))
+        if (IconFiles.Sniff(bytes) is not { } extension || !ImageCheck.IsWellFormed(bytes, extension))
         {
             return OrganizrResponse.Error("Upload a PNG, JPEG, GIF, WebP or ICO image", StatusCodes.Status422UnprocessableEntity);
         }

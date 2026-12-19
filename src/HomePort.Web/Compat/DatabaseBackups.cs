@@ -46,32 +46,52 @@ internal static partial class DatabaseBackups
         ];
     }
 
-    /// <summary>Backs the database up now; owner-only on Linux. Returns the new file.</summary>
+    /// <summary>
+    /// Backs the database up now; owner-only on Linux. The copy is written under a temporary name the backup routes never
+    /// match, then moved to its final name without overwriting anything (the next free one when backups start in the
+    /// same second), so a backup that is unfinished or failed is never listed or served. Returns the new file.
+    /// </summary>
     public static async Task<BackupFile> CreateAsync(HomePortDb db, TimeProvider time, CancellationToken cancellationToken)
     {
         var folder = Directory.CreateDirectory(Folder(db)).FullName;
         var stamp = time.GetUtcNow().ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
-        var name = $"homeport-{stamp}.db";
-        for (var n = 2; File.Exists(Path.Combine(folder, name)); n++)
+        var source = DatabasePath(db);
+        var temporary = Path.Combine(folder, $".incomplete-{Guid.NewGuid():N}.tmp");
+        try
         {
-            if (n > 99)
+            // Created empty and owner-only first, so the copy is never readable by others, even for a moment.
+            var create = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+            if (!OperatingSystem.IsWindows())
             {
-                throw new IOException("Too many backups in one second.");
+                create.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
             }
 
-            name = $"homeport-{stamp}-{n.ToString(CultureInfo.InvariantCulture)}.db";
-        }
+            await new FileStream(temporary, create).DisposeAsync();
+            await Task.Run(() => DatabaseSetup.BackUp(source, temporary), cancellationToken);
+            for (var n = 1; n <= 99; n++)
+            {
+                var name = n == 1 ? $"homeport-{stamp}.db" : $"homeport-{stamp}-{n.ToString(CultureInfo.InvariantCulture)}.db";
+                var path = Path.Combine(folder, name);
+                try
+                {
+                    File.Move(temporary, path, overwrite: false);
+                }
+                catch (IOException) when (File.Exists(path))
+                {
+                    continue;
+                }
 
-        var path = Path.Combine(folder, name);
-        var source = DatabasePath(db);
-        await Task.Run(() => DatabaseSetup.BackUp(source, path), cancellationToken);
-        if (!OperatingSystem.IsWindows())
+                var file = new FileInfo(path);
+                return new BackupFile(file.Name, file.Length, file.LastWriteTimeUtc);
+            }
+
+            throw new IOException("Too many backups in one second.");
+        }
+        finally
         {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            File.Delete(temporary);
+            File.Delete(temporary + "-journal");
         }
-
-        var file = new FileInfo(path);
-        return new BackupFile(file.Name, file.Length, file.LastWriteTimeUtc);
     }
 
     /// <summary>The backup's full path when <paramref name="name"/> is a backup that exists, else null.</summary>

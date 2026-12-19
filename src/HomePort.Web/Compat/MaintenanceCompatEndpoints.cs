@@ -3,6 +3,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Plugins;
 using HomePort.Web.SelfService;
+using Microsoft.Data.Sqlite;
 
 namespace HomePort.Web.Compat;
 
@@ -25,8 +26,7 @@ internal static class MaintenanceCompatEndpoints
         api.MapGet("/backup/{filename}", DownloadBackupAsync).RequireCompatGroup(GroupLevels.Admin);
         api.MapDelete("/backup/{filename}", DeleteBackupAsync).RequireCompatGroup(GroupLevels.Admin).RequireSameOrigin();
 
-        api.MapGet("/database/journal", async (HomePortDb db, CancellationToken cancellationToken) =>
-            OrganizrResponse.Success(await DatabaseJournal.ReadAsync(db, cancellationToken))).RequireCompatGroup(GroupLevels.Admin);
+        api.MapGet("/database/journal", ReadJournalAsync).RequireCompatGroup(GroupLevels.Admin);
         api.MapPut("/database/journal/{option}", SetJournalAsync).RequireCompatGroup(GroupLevels.Admin).RequireSameOrigin();
 
         api.MapGet("/log/{number?}/{trace_id?}", () => OrganizrResponse.Success(Array.Empty<object>(), NoLogFiles))
@@ -48,7 +48,16 @@ internal static class MaintenanceCompatEndpoints
             return OrganizrResponse.Error("That's a lot of backups. Try again in a few minutes.", StatusCodes.Status429TooManyRequests);
         }
 
-        var backup = await DatabaseBackups.CreateAsync(db, time, http.RequestAborted);
+        BackupFile backup;
+        try
+        {
+            backup = await DatabaseBackups.CreateAsync(db, time, http.RequestAborted);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException)
+        {
+            return OrganizrResponse.Error("The backup failed; nothing was kept. Try again.", StatusCodes.Status500InternalServerError);
+        }
+
         AdminAudit.Add(db, caller, time, "database.backup", $"Backup {backup.Name}");
         await db.SaveChangesAsync(http.RequestAborted);
         return OrganizrResponse.Success(Row(backup), "Backup created");
@@ -87,11 +96,20 @@ internal static class MaintenanceCompatEndpoints
             return OrganizrResponse.Error("option is invalid, use WAL or DELETE", StatusCodes.Status422UnprocessableEntity);
         }
 
-        var before = await DatabaseJournal.ReadAsync(db, http.RequestAborted);
-        var now = await DatabaseJournal.SetAsync(http.RequestServices, db, mode, http.RequestAborted);
+        string before, now;
+        try
+        {
+            before = await DatabaseJournal.ReadAsync(db, http.RequestAborted);
+            now = await DatabaseJournal.SetAsync(http.RequestServices, db, mode, http.RequestAborted);
+        }
+        catch (SqliteException exception) when (DatabaseJournal.IsBusy(exception))
+        {
+            return InUse(null);
+        }
+
         if (now != mode)
         {
-            return OrganizrResponse.Error($"The database is in use, so the journal mode stays {now}. Try again.", StatusCodes.Status409Conflict, now);
+            return InUse(now);
         }
 
         if (before != now)
@@ -102,6 +120,23 @@ internal static class MaintenanceCompatEndpoints
 
         return OrganizrResponse.Success(now, $"Journal mode is {now}");
     }
+
+    private static async Task<IResult> ReadJournalAsync(HomePortDb db, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return OrganizrResponse.Success(await DatabaseJournal.ReadAsync(db, cancellationToken));
+        }
+        catch (SqliteException exception) when (DatabaseJournal.IsBusy(exception))
+        {
+            return InUse(null);
+        }
+    }
+
+    /// <summary>Another connection holds the database, so SQLite kept (or couldn't even report) the mode.</summary>
+    private static IResult InUse(string? mode) => OrganizrResponse.Error(
+        mode is null ? "The database is in use. Try again." : $"The database is in use, so the journal mode stays {mode}. Try again.",
+        StatusCodes.Status409Conflict, mode);
 
     private static Dictionary<string, object> Row(BackupFile file) => new()
     {
