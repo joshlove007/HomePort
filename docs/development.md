@@ -284,12 +284,19 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   Links without a `Group` come first; groups sort by their lowest `Order`, links inside by `Order` then title. Pages
   whose route has parameters aren't listed, and links the caller's group can't open are hidden. Every entry has an
   `Icon`. Today's groups, most used first: People (10s), Portal (20s), Sign-in & SSO (30s), Settings (40s), Plugins
-  (50s), System (60s). `Group = "Homepage"` (`AdminNav.HomepageGroup`) is special: a homepage widget's settings page
+  (50s), System (60s); about 20 entries in all, so the drawer fits a laptop screen without scrolling. Put a page where
+  it's used, not where its technology lives: Email sits under Sign-in & SSO next to Recovery & sign-up (the only thing
+  it serves), Plex, Jellyfin and Seerr sign-on are one *App sign-on* page with a card each, and settings for homepage
+  features without a card (the YouTube key) are a card on *Portal > Homepage*. A page that moves keeps its old address
+  working: add the route to `Components/Admin/AdminMoved.razor` (a redirect while prerendering, a client-side move
+  once live). `Group = "Homepage"` (`AdminNav.HomepageGroup`) is special: a homepage widget's settings page
   isn't in the menu but on *Portal > Homepage*, which lists every widget with its logo (and a Settings link once
   added), and the page itself gets a "Portal › Homepage" breadcrumb and, under its title, the widget's switch,
   who-sees-it and refresh.
   A page with its own refresh field says `EditsRefresh = true`, and the panel leaves refresh out (one field per
-  setting). The panel's "Needs setup" follows the page's Save: admin pages raise `AdminChanges` after a successful
+  setting). A page for several widgets that are one thing to an admin (Custom HTML's eight blocks) says
+  `GroupsWidgets = true`: it shows each one's switch and who-sees-it itself, so there's no panel, and the Homepage
+  page lists them as one row and one gallery tile (`HomepageWidgetRows.Bundle`). The panel's "Needs setup" follows the page's Save: admin pages raise `AdminChanges` after a successful
   save (`AdminPage.ChangeAsync` does it; a page saving another way calls `Changes.Raise(this)`).
 - The admin shell (`Components/Layout/AdminLayout.razor`, `wwwroot/css/admin.css`) renders the shared
   `HomePortHeader` (see [Header](#header)) with the tag "Admin", and puts a drawer button (phones) and "← Portal" in
@@ -441,6 +448,16 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   edited with `<DurationField Label="Lockout" @bind-Milliseconds="_settings.LockoutMs" HelperText="..." />`: a number
   and seconds / minutes / hours, shown in the largest unit that holds the stored value exactly, so opening and saving a
   page never changes a value (`Durations`). Other units go in an end adornment: `Adornment="Adornment.End" AdornmentText="days"`.
+- **One refresh control.** How often a homepage card reloads is always `<RefreshField @bind-Seconds="_refreshSeconds"
+  DefaultSeconds="..." />`: the same number and seconds / minutes / hours, in whole seconds (at most a day), with
+  "Default: 1 minute. 5 seconds or more; 0 loads once when the page opens." under it. A setting kept in milliseconds
+  binds `Seconds="_form.RefreshMs / 1000" SecondsChanged="s => _form.RefreshMs = s * 1000"`; a value is only rewritten
+  once someone edits it. The widget rows on the Homepage page use it too (`Immediate="false"`, since they save as
+  soon as it changes); there, the widget's default is stored as "none", so a later default applies.
+- **Fields update as you type.** Every `MudTextField` and `MudNumericField` on a page with the unsaved-changes bar,
+  and in the forms and cards such a page is built from, says `Immediate="true"`, so the bar (and the leave warning)
+  sees an edit before the field is left. `AdminFormsTests` walks the pages and the components they use and fails on a
+  field without it.
 - **One save model: the unsaved-changes bar.** No Save button at the bottom of the form; instead
   `UnsavedChangesBar` sticks to the bottom of the window, only while the form differs from what was loaded, with
   "Unsaved changes · Discard · Save". Leaving the page with changes asks first (a dialog inside the admin, the
@@ -470,7 +487,9 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   snapshot them together and discard by reading the saved settings again:
   `private object Snapshot => new { _form, _token, _refreshSeconds };`, `_saved.Take(Snapshot)` at the end of
   `LoadAsync`, `OnDiscard="LoadAsync"`. A page with several forms of the same kind (user attributes: one per source)
-  is dirty when any of them is, and its bar saves each one that changed.
+  is dirty when any of them is, and its bar saves each one that changed. A page made of cards that each load and save
+  themselves (App sign-on: Plex, Jellyfin, Seerr) has one bar too: each card says `IsDirty`, raises `DirtyChanged`
+  when that flips, and has `SaveAsync`/`DiscardAsync`, which the page's bar calls for the cards that changed.
 - **No other Save.** Not per card, not at the bottom. A small editor of one thing that isn't part of the page's
   settings (the gate's "Add app" form, dialogs) keeps its own "Save app" / "Add" and Cancel, as a dialog would.
 - **Messages:** snackbars sit at the bottom centre for 4 seconds, one of each at a time. Success is short and names
@@ -522,7 +541,17 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   then a gallery of every widget with a search box and category chips (`WidgetCategories`: Media, Downloads, Network,
   Monitoring, Other; every download client widget is a download by its type, and a test fails for any widget left in
   Other that isn't one of the general ones) over 96px tiles, four to a row on wide screens and two on phones. A tile is the logo, the name,
-  one line of description and Add; once added it shows its status and Settings instead.
+  one line of description and Add; once added it shows its status and Settings instead. Custom HTML is one tile and
+  one row ("2 blocks shown", Settings), however many of its eight blocks are on; Add switches its first free block on,
+  and dragging the row moves its blocks together.
+- **Widget rows line up.** On wide screens (1100px and up) a row is a grid: handle, logo, name and status, who sees it,
+  refresh, the switch, and a Settings slot that's kept even for a widget without settings (Welcome), so every row's
+  controls sit in the same columns. Narrower, the cells wrap.
+- **Links in text are underlined**, always, not only on hover (`admin-pages.css`): the brand blue against grey text
+  is under 3:1, so colour can't be the only difference (WCAG 1.4.1). Buttons rendered as links keep their look.
+- **Alerts** (`MudAlert`, text and outlined) write their text and icon half in their status colour and half in the text
+  colour (`color-mix`), at least 5:1 on their tint in both themes; MudBlazor's own colours are 2.7:1 to 3.6:1. This
+  uses MudBlazor's palette variables, which follow light/dark in dialogs too.
 
 ### Tab shell
 
@@ -951,11 +980,19 @@ How it fits together:
   fonts, media and frames load from any http(s) address. Only admins change a block's HTML or its script switch (the
   page ignores a co-admin's, the config API refuses `customHTML0n` from them); every save is audited by field name.
   `/homepage/customhtml/<type>/preview` serves the saved block to co-admins and up for the settings page, whether it's on.
+  To an admin it's one widget with blocks: *Portal > Homepage > Custom HTML* lists the blocks in use (switched on, or
+  with HTML or a title) as cards, each with its title, who sees it, on/off, the HTML, the script switch, the height and
+  a preview of the saved block, plus *Add block* (the lowest free number) and *Remove block* (admins; emptied and
+  switched off on Save). The whole page saves through one bar (`CustomHtmlAdmin.SaveBlocksAsync`, one transaction); a
+  block switched on moves right after the last block that's on, so the blocks stay together on the homepage. This is
+  only the admin view: the storage is still one settings section and one homepage item per block, so the importer
+  and the config API are unchanged.
 - **Routes without a card.** Organizr's Misc settings only hold the YouTube key for `/api/v2/homepage/youtube/{query}`;
   `HomepageSetup` registers its client and `HomepageCompatEndpoints` maps it (`Homepage/Widgets/Misc/`); admins set the
-  key on *Admin > Settings > YouTube* (`/admin/youtube`). Answers are cached by query for an hour, and searches that reach
+  key in the *Integrations and API keys* card on *Admin > Portal > Homepage* (`YouTubeSettingsCard`; the old
+  `/admin/youtube` redirects there). Answers are cached by query for an hour, and searches that reach
   YouTube are limited per person (5 a minute with `RequestLimits`, 20 a day) and for everyone together (90 a day by default,
-  set on that page; `YouTubeQuota`), so the free quota of about 100 searches a day can't be drained.
+  set in that card; `YouTubeQuota`), so the free quota of about 100 searches a day can't be drained.
 - **Donation history** is matched only by the tag HomePort puts on each checkout it creates (`client_reference_id` and
   `metadata[homeport_donor]` = `homeport-<install>-<donor>`, plus `metadata[homeport_product]`). Both ids are random: the
   donor id is `Users.DonorId`, made on a person's first donation and cleared by the importer when it gives the row to
