@@ -16,10 +16,14 @@ internal sealed class IcalBudget(int units, CancellationToken cancellationToken)
 {
     public const int PerFeed = 500_000;
 
-    private const int CheckEvery = 4096;
+    /// <summary>Units spent between looks at the cancellation token.</summary>
+    internal const int CheckEvery = 4096;
 
     private long _left = units;
     private int _sinceCheck;
+
+    /// <summary>Units spent so far, including the take that ran out (so tests can measure work instead of time).</summary>
+    public long Used => units - _left;
 
     /// <summary>The budget ran out: whatever was being expanded was cut short.</summary>
     public bool Spent { get; private set; }
@@ -108,9 +112,12 @@ internal sealed class IcalCalendar
     /// either runs out it stops and says the result is <see cref="IcalExpansion.Partial"/>. Throws
     /// <see cref="OperationCanceledException"/> soon after <paramref name="cancellationToken"/> is cancelled.
     /// </summary>
-    public IcalExpansion Expand(int feed, CalendarWindow window, CancellationToken cancellationToken)
+    public IcalExpansion Expand(int feed, CalendarWindow window, CancellationToken cancellationToken) =>
+        Expand(feed, window, new IcalBudget(IcalBudget.PerFeed, cancellationToken));
+
+    /// <summary><see cref="Expand(int, CalendarWindow, CancellationToken)"/> with the caller's budget (tests count its work).</summary>
+    internal IcalExpansion Expand(int feed, CalendarWindow window, IcalBudget budget)
     {
-        var budget = new IcalBudget(IcalBudget.PerFeed, cancellationToken);
         var zones = new IcalZones(_root, window.Zone, window.First.Year - 1, window.Last.Year + 1, budget);
         var range = new Range(window, CalendarWindow.Midnight(window.First, window.Zone), CalendarWindow.Midnight(window.Last.AddDays(1), window.Zone));
         var overrides = Events.Where(e => e.RecurrenceId is not null)

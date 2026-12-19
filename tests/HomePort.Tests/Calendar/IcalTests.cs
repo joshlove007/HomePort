@@ -146,13 +146,14 @@ public sealed class IcalTests
     public void A_rule_from_long_ago_is_expanded_only_around_the_window()
     {
         var ics = Ics([.. Event("old", "DTSTART:19900101T070000Z", null, "Since 1990", "RRULE:FREQ=DAILY")]);
-        var watch = System.Diagnostics.Stopwatch.StartNew();
 
-        var starts = Starts(ics, Window("2026-12-15", "2026-12-31"));
+        var (result, work) = Timed(ics, Window("2026-12-15", "2026-12-31"));
+        var starts = result.Events.Select(e => e.Start).Order(StringComparer.Ordinal).ToList();
 
         Assert.Equal(17, starts.Count);
         Assert.Equal("2026-12-15T07:00:00Z", starts[0]);
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), watch.Elapsed.ToString());
+        // Walking every day since 1990 would cost tens of thousands of units.
+        Assert.InRange(work.Used, 1, 1_000);
     }
 
     [Fact]
@@ -268,12 +269,19 @@ public sealed class IcalTests
     private static string Many(int count, Func<int, IEnumerable<string>> lines, params string[] head) =>
         Ics([.. head, .. Enumerable.Range(0, count).SelectMany(lines)]);
 
-    private static (IcalExpansion Result, TimeSpan Took) Timed(string ics, CalendarWindow window)
+    /// <summary>
+    /// Expands with a budget of its own, so a test can check how much work the expansion did: the budget's units, not
+    /// the clock, are the measure. The time limit is only a backstop against work the budget doesn't see running away
+    /// (minutes rather than the milliseconds these take), far beyond anything a busy machine adds.
+    /// </summary>
+    private static (IcalExpansion Result, IcalBudget Work) Timed(string ics, CalendarWindow window)
     {
         var calendar = IcalCalendar.Read(ics)!;
+        var budget = new IcalBudget(IcalBudget.PerFeed, TestContext.Current.CancellationToken);
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        var result = calendar.Expand(0, window, TestContext.Current.CancellationToken);
-        return (result, watch.Elapsed);
+        var result = calendar.Expand(0, window, budget);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(30), $"Runaway expansion: {watch.Elapsed} for {budget.Used} units");
+        return (result, budget);
     }
 
     [Fact]
@@ -288,9 +296,10 @@ public sealed class IcalTests
                 _ => "RRULE:FREQ=WEEKLY;COUNT=2000000000;BYDAY=" + string.Join(",", Enumerable.Repeat("MO", 500)),
             }));
 
-        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+        var (result, work) = Timed(ics, Window("2026-12-01", "2026-12-31"));
 
-        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        // About one unit per event: none of the rules is walked from year 1 towards the window.
+        Assert.InRange(work.Used, 1, 2 * 10_000);
         Assert.Empty(result.Events);
 
         // Repeats are dropped; more different entries than a rule can have make it unsupported.
@@ -307,11 +316,11 @@ public sealed class IcalTests
     {
         var ics = Many(20_000, i => Event($"d{i}", "DTSTART:20260101T090000Z", null, $"Daily {i}", "RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR,SA,SU"));
 
-        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+        var (result, work) = Timed(ics, Window("2026-12-01", "2026-12-31"));
 
-        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        // Cut short by one of its limits (the budget or the event cap), not left to run.
+        Assert.True(work.Spent || result.Events.Count == IcalCalendar.MaxOccurrences, $"{work.Used} units, {result.Events.Count} events");
         Assert.True(result.Partial);
-        Assert.InRange(result.Events.Count, 1, IcalCalendar.MaxOccurrences);
 
         // A normal feed isn't partial.
         Assert.False(Timed(Ics([.. Event("x", "DTSTART:20261201T090000Z", null, "One", "RRULE:FREQ=DAILY")]), Window("2026-12-01", "2026-12-31")).Result.Partial);
@@ -335,9 +344,10 @@ public sealed class IcalTests
         var ics = Ics(["BEGIN:VTIMEZONE", "TZID:Evil", .. observances, "END:VTIMEZONE",
             .. Enumerable.Range(0, 100).SelectMany(i => Event($"z{i}", "DTSTART;TZID=Evil:20261201T090000", null, $"Zoned {i}", "RRULE:FREQ=DAILY", exdates))]);
 
-        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+        var (result, work) = Timed(ics, Window("2026-12-01", "2026-12-31"));
 
-        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        // Every list converted within the feed's budget, with plenty to spare: the huge lists aren't walked per time.
+        Assert.InRange(work.Used, 1, IcalBudget.PerFeed / 2);
         Assert.Contains(result.Events, e => e.Start == "2026-12-01T14:00:00Z");
     }
 
@@ -358,9 +368,9 @@ public sealed class IcalTests
             "EXDATE;TZID=Evil:" + string.Join(",", Enumerable.Range(0, 1000).Select(n => new DateTime(1001 + (i * 1000 + n) * 7 % 8000, 3, 1).ToString("yyyyMMdd'T'090000", CultureInfo.InvariantCulture)))));
         var ics = Ics(["BEGIN:VTIMEZONE", "TZID:Evil", .. observances, "END:VTIMEZONE", .. events]);
 
-        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+        var (result, work) = Timed(ics, Window("2026-12-01", "2026-12-31"));
 
-        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.InRange(work.Used, 1, IcalBudget.PerFeed / 2);
         Assert.InRange(result.Events.Count, 1, IcalCalendar.MaxOccurrences);
         // The rules still decide the offset inside the window: 09:00 in December is standard time, UTC-5.
         Assert.Contains(result.Events, e => e.Start == "2026-12-01T14:00:00Z");
@@ -374,9 +384,10 @@ public sealed class IcalTests
         var rule = $"RRULE:FREQ=YEARLY;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYDAY={byDay};BYMONTHDAY={string.Join(",", Enumerable.Range(15, 17))}";
         var ics = Many(5_000, i => Event($"n{i}", "DTSTART:20200101T090000Z", null, $"Never {i}", rule));
 
-        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+        var (result, work) = Timed(ics, Window("2026-12-01", "2026-12-31"));
 
-        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        // Their empty periods are paid for: the feed runs out of budget instead of walking on.
+        Assert.True(work.Spent);
         Assert.Empty(result.Events);
         Assert.True(result.Partial);
 
@@ -578,11 +589,13 @@ public sealed class IcalTests
         var ics = Ics([.. zone, .. Enumerable.Range(0, 3000).SelectMany(i =>
             Event($"y{i}", $"DTSTART;TZID=Busy:{1001 + i:0000}0601T090000", $"DTEND;TZID=Busy:{1001 + i:0000}0601T100000", "Yearly", "RRULE:FREQ=YEARLY"))]);
 
-        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+        var (result, work) = Timed(ics, Window("2026-12-01", "2026-12-31"));
 
-        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        // The zone's work is what runs the budget out: no event's own rule needs much.
+        Assert.True(work.Spent);
         Assert.True(result.Partial);
     }
+
     [Fact]
     public void A_full_history_zone_with_local_mean_time_offsets_is_not_partial()
     {
@@ -609,9 +622,10 @@ public sealed class IcalTests
         var junk = string.Join('/', Enumerable.Range(0, 48).Select(i => $"p{i}"));
         var ics = Many(5_000, i => Event($"t{i}", $"DTSTART;TZID=/{junk}/zone{i}:20261201T090000", null, "Unknown zone"));
 
-        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+        var (result, work) = Timed(ics, Window("2026-12-01", "2026-12-31"));
 
-        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        // Each lookup is charged, so the budget ends them rather than letting them all run.
+        Assert.True(work.Spent);
         Assert.True(result.Partial);
         Assert.NotEmpty(result.Events);
     }
@@ -850,10 +864,11 @@ public sealed class IcalTests
         var calendar = IcalCalendar.Read(Many(20_000, i => Event($"d{i}", "DTSTART:20260101T090000Z", null, "Daily", "RRULE:FREQ=DAILY")))!;
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
-        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var budget = new IcalBudget(IcalBudget.PerFeed, cancelled.Token);
 
-        Assert.ThrowsAny<OperationCanceledException>(() => calendar.Expand(0, Window("2026-12-01", "2026-12-31"), cancelled.Token));
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), watch.Elapsed.ToString());
+        Assert.ThrowsAny<OperationCanceledException>(() => calendar.Expand(0, Window("2026-12-01", "2026-12-31"), budget));
+        // It noticed at its first look at the token, before doing more than one stretch of work.
+        Assert.InRange(budget.Used, 0, IcalBudget.CheckEvery);
     }
 
     [Fact]
