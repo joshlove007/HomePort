@@ -272,6 +272,8 @@ public sealed class LaunchCompatTests : IClassFixture<HomePortFactory>
     [Fact]
     public async Task Access_url_falls_back_to_the_local_url_when_a_tab_has_only_that()
     {
+        // Its own user: without any, /launch reports an install not set up yet (no tabs), whichever tests ran before.
+        await _factory.AddUserAsync(Unique("someone"), GroupLevels.User);
         var tab = await AddTabAsync(Unique("local"), GroupLevels.Guest, 1, url: "");
         await _factory.UpdateAsync(db => db.Tabs.Where(t => t.Id == tab.Id).ExecuteUpdateAsync(s => s.SetProperty(t => t.LocalUrl, "http://{domain}/local"), Cancel));
         using var guest = _factory.AnonymousClient();
