@@ -285,8 +285,9 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   whose route has parameters aren't listed, and links the caller's group can't open are hidden. Every entry has an
   `Icon`. Today's groups, most used first: People (10s), Portal (20s), Sign-in & SSO (30s), Settings (40s), Plugins
   (50s), System (60s). `Group = "Homepage"` (`AdminNav.HomepageGroup`) is special: a homepage widget's settings page
-  isn't in the menu but on *Portal > Homepage*, which lists every widget with that page's icon and a Settings link, and
-  the page itself gets a "Portal › Homepage" breadcrumb and the widget's switch, who-sees-it and refresh at the top.
+  isn't in the menu but on *Portal > Homepage*, which lists every widget with its logo (and a Settings link once
+  added), and the page itself gets a "Portal › Homepage" breadcrumb and, under its title, the widget's switch,
+  who-sees-it and refresh.
   A page with its own refresh field says `EditsRefresh = true`, and the panel leaves refresh out (one field per
   setting). The panel's "Needs setup" follows the page's Save: admin pages raise `AdminChanges` after a successful
   save (`AdminPage.ChangeAsync` does it; a page saving another way calls `Changes.Raise(this)`).
@@ -378,7 +379,7 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   the first thing Tab reaches; it moves focus to `<main id="hp-main" tabindex="-1">` (`portal.js` does it without a
   `#fragment`, which would read as a tab name). Nothing takes focus on page load.
 - Admin lists (`wwwroot/css/admin-lists.css`, loaded by AdminLayout; Tabs, Categories and Groups use it, and any
-  admin list can): `.hp-page-head` + `.hp-page-intro`, a `.hp-list-toolbar` with a search box, then `.hp-list` of
+  admin list can): `<AdminPageShell Wide="true">` with the add button as its action, a `.hp-list-toolbar` with a search box, then `.hp-list` of
   48px `.hp-list-row`s laid out by a `--hp-list-grid` the page sets (`.hp-tab-list` and friends), sticky
   `.hp-list-group-head`s, a logo on `.hp-list-tile`, the name as a `button.hp-list-title` (row click = edit, the button
   makes it keyboard reachable), one line of `.hp-list-sub` cut with an ellipsis (full text in `title`), at most one
@@ -430,8 +431,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 
 Every admin settings page follows one pattern (styles in `wwwroot/css/admin-pages.css`):
 
-- **Page header:** `<div class="hp-page-header">` with the `h1` title and one line of description, the page's main
-  action (if any) on the right.
+- **Page template:** wrap the page in `<AdminPageShell>` (see [Admin page template](#admin-page-template)): title,
+  one line of description and the page's main action, then the form in a column at most 720px wide.
 - **Inputs are outlined and dense everywhere.** `Components/MudInputDefaults.cs` sets `Variant.Outlined` and
   `Margin.Dense` on every MudBlazor text field, numeric field, select, autocomplete and picker, so don't pass `Variant`
   or `Margin` on inputs (only to deliberately differ). Buttons are untouched.
@@ -465,10 +466,63 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   A page that edits several objects bundles them in a small record (`SigninSettingsPage`'s `Form`) and snapshots
   that. `FormSnapshot` compares JSON, so everything the record holds counts; keep typed passwords out of it unless
   they're saved with the form (masked placeholders are fine). Pages on `AdminPage.ChangeAsync` get the snapshot
-  retaken for free, since a successful change calls `LoadAsync` again.
+  retaken for free, since a successful change calls `LoadAsync` again. A page whose form is a few loose fields can
+  snapshot them together and discard by reading the saved settings again:
+  `private object Snapshot => new { _form, _token, _refreshSeconds };`, `_saved.Take(Snapshot)` at the end of
+  `LoadAsync`, `OnDiscard="LoadAsync"`. A page with several forms of the same kind (user attributes: one per source)
+  is dirty when any of them is, and its bar saves each one that changed.
+- **No other Save.** Not per card, not at the bottom. A small editor of one thing that isn't part of the page's
+  settings (the gate's "Add app" form, dialogs) keeps its own "Save app" / "Add" and Cancel, as a dialog would.
 - **Messages:** snackbars sit at the bottom centre for 4 seconds, one of each at a time. Success is short and names
   the thing: "Menu settings saved", "Tab deleted" (no "Saved!" and no trailing period); it shows as a neutral
   inverse-surface toast. Errors say what to do next.
+
+### Admin page template
+
+`Components/Admin/AdminPageShell.razor` (styles in `wwwroot/css/admin-pages.css`) is every admin page's anatomy:
+
+```razor
+<AdminPageShell Title="Pi-hole" Description="Queries and blocked domains from Pi-hole." Docs="gate.md">
+    <Actions><MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="AddAsync">Add app</MudButton></Actions>
+    <Help><p>Where to find the app password, what each switch does.</p></Help>
+    <ChildContent>
+        ... cards ...
+        <UnsavedChangesBar ... />
+    </ChildContent>
+</AdminPageShell>
+```
+
+- **Header** (`.hp-page-header`): the `h1` (`Title`), one line saying what the page is for (`Description`, or
+  `DescriptionContent` when it needs a link), an optional "Read the guide" link to `docs/<Docs>` on GitHub, an
+  optional `Icon` before the title (a provider's logo) and the page's **one** primary action on the right (`Actions`).
+- **Widget strip.** On a homepage widget's settings page the shell puts the widget's switch, who-sees-it and refresh
+  (`WidgetPlacement`) right under the title; the breadcrumb stays above it (AdminLayout).
+- **Content column** (`.hp-page-main`) at most 720px wide, so fields have the width of their values, not of the screen.
+  `Help` adds a help column (280px) to its right from 1280px, below the form on narrower screens. Lists and tables
+  pass `Wide="true"` (no cap); a form on a wide page (the gate's settings above its table) uses `.hp-form-column`.
+- **One save model:** the unsaved-changes bar ([Settings forms](#settings-forms)). Tests, uploads, generating a key
+  and other immediate actions are outlined buttons where they belong.
+- **Buttons.** The brand gradient is for the one primary action of a page: the header's filled primary action, the
+  bar's Save and a dialog's confirm button (`app.css`). Any other filled primary MudBlazor button is flat `--hp-blue`
+  (white on it is 5.2:1 in both themes); secondary actions are outlined or text buttons.
+- **Status words** (`<StatusBadge Status="AdminStatus.Ok" Detail="200" />`): exactly four, one colour each from the
+  shared status tokens and a dot, so it never rests on colour alone: **Off** (not in use, muted), **Needs setup** (on
+  but something is missing, `--hp-warn`), **OK** (on and working, `--hp-ok`) and **Problem** (on and failing,
+  `--hp-error`). Widgets (a widget whose latest load since HomePort started failed is a Problem), single sign-on
+  providers, gated apps and the custom CA use them; a state nobody knows yet (a gated app before its first health
+  check) shows a dash, not a fifth word.
+- **Logos.** Pages about one app give `[AdminNav(..., Logo = "plex")]` (a dashboard-icons name) and the drawer and
+  the switcher show that logo instead of the Material icon (`Icon` is still required). Widget rows and gallery tiles
+  show the widget's own logo (`TabIcons.Known(widget.Icon)`), single sign-on providers theirs (`ProviderLogo`).
+  `TabIcons.Logo(name)` / `TabIcons.Known(icon)` give the generic icon for a name the bundled list doesn't have, and
+  header.js swaps one that fails to load, so the admin never shows a broken image.
+- **Chips.** Selected or primary chips write their text in `--hp-info` (one step darker than primary in light, lighter
+  in dark), 4.5:1 on their tint in both themes.
+- **Widget gallery** (Admin > Portal > Homepage): "On your homepage" (drag to order, switch, who sees it, Settings),
+  then a gallery of every widget with a search box and category chips (`WidgetCategories`: Media, Downloads, Network,
+  Monitoring, Other; every download client widget is a download by its type, and a test fails for any widget left in
+  Other that isn't one of the general ones) over 96px tiles, four to a row on wide screens and two on phones. A tile is the logo, the name,
+  one line of description and Add; once added it shows its status and Settings instead.
 
 ### Tab shell
 
@@ -516,8 +570,12 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   (WCAG 2.1.4). Rows are links; tab rows carry `data-hp-tab`, so Enter opens them the way the sidebar does. Tab moves
   between the search box and whichever close button shows (`data-hp-palette-close`); keys are ignored while an IME is composing.
   Closing puts focus back on what opened it, or on the Apps button or account menu when it was opened from inside
-  those; after a tab is picked, on the open tab's link or a header button if the opener is gone. Portal pages only
-  for now; the admin layout could render the same markup.
+  those; after a tab is picked, on the open tab's link or a header button if the opener is gone. The admin pages
+  have it too (same pill, same keys, same list): `App.razor` renders it, with `js/palette.js`, after the live admin
+  page (`Components/Layout/AdminSwitcher.cs`), so the list never rides along in the state carried to the live
+  connection and the circuit never re-renders it under the script; `data-hp-theme-root` lets header.js keep its
+  `data-theme` current. There, tab rows load the portal (`data-enhance-nav="false"`) and admin page rows
+  (`QuickSwitcherEntry.AdminPage`) stay in the live admin, so the unsaved-changes bar still asks first.
 - **Remembered categories.** The sidebar's open and closed categories are kept in `localStorage` under
   `homeport.menu.<hash>` (`data-hp-store` on `#hp-sidebar`: the first 16 hex digits of SHA-256 of
   `homeport-menu:<user id>`, `guest` for guests), by category name. Only what people click counts, so the admin's
@@ -612,12 +670,12 @@ exactly) so moving between the portal and admin feels like one app.
 | --- | --- |
 | Height | 64px (`--hp-header-height`; MudBlazor `AppbarHeight`). |
 | Colours | Light: `--hp-surface` (#ffffff) background, `--hp-text` (#0f172a) text, 1px `--hp-border` (#e2e8f0) bottom divider. Dark: #0b1220 background, #e2e8f0 text, 1px #1e293b divider. Tokens `--hp-header-bg`, `--hp-header-text`, `--hp-header-border`. |
-| Order | `[menu (hamburger), sidebar navigation only] [apps 9-dot, launcher navigation only; never in the admin] [logo 32px + "HomePort" (+ open tab name on narrow screens; open tab logo and name after a divider on wide screens in launcher navigation)] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [Search pill on wide screens, a 40px round Search button at 900px and below, when the page has a quick switcher] [admin gear, Co-Admin and up] [avatar menu]`. Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. Portal pages put a "Skip to content" link before the header. |
+| Order | `[menu (hamburger), sidebar navigation only] [apps 9-dot, launcher navigation only; never in the admin] [logo 32px + "HomePort" (+ open tab name on narrow screens; open tab logo and name after a divider on wide screens in launcher navigation)] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [Search pill on wide screens, a 40px round Search button at 900px and below, when the page has a quick switcher (portal and admin)] [admin gear, Co-Admin and up, portal only (`ShowAdminButton`): in the admin the drawer leads to the Overview] [avatar menu]`. The admin puts its drawer button (phones) and "← Portal" first (`Leading`). Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. Portal pages put a "Skip to content" link before the header. |
 | Brand | `a.hp-brand` to `/`: `homeport-logo.svg` at 32x32, then `span.hp-brand-name` "HomePort" (Inter 700, 1.25rem), optional `span.hp-brand-tag` (e.g. "Admin"). |
 | Icon buttons | `.hp-icon-button`: 40px circle, Material icon at 24px (`currentColor`), hover and open state `--hp-hover`, focus ring 2px `--hp-focus`, `aria-label` and `title` on each. |
 | Account menu | `details.hp-usermenu[data-hp-popup]`, avatar 32px; panel `.hp-usermenu-panel` (240px, radius 12px, `--hp-shadow`): name, Account, Admin, speed test, Theme, Sign out. |
 | Theme | Three states in the menus: System / Light / Dark (`button[data-hp-theme-choice]`, `aria-pressed`). Cookie `homeport_theme` = `light` or `dark`, `Path=/`, `SameSite=Lax`, one year, `Secure` on https; absent means System. The server renders `data-theme` on `.hp-portal`; `<meta name="theme-color">` comes from `Components/Layout/ThemeColor.razor` in `App.razor`; `js/header.js` and `signin.js` swap it when the choice changes (one tag, or a light and a dark one for System). |
-| Script | `wwwroot/js/header.js` (load once per page). Event delegation on `document`, so it survives interactive re-renders. Emits `hp:launcheropen`, `hp:tabreload` and `hp:themechange` (`detail: { choice, dark }`, for MudBlazor's dark mode); listens for `hp:tabshown` (`detail: { name, url }`). `window.HomePortHeader.applyTheme('system'|'light'|'dark')`. The launcher closes when focus leaves both it and the Apps button; a new-window tile puts focus back on the Apps button. |
+| Script | `wwwroot/js/header.js` (load once per page). Event delegation on `document`, so it survives interactive re-renders. It also swaps any `img[data-fallback]` that fails to load (tab icons, app logos, portal and admin alike) for the generic icon. Emits `hp:launcheropen`, `hp:tabreload` and `hp:themechange` (`detail: { choice, dark }`, for MudBlazor's dark mode); listens for `hp:tabshown` (`detail: { name, url }`). `window.HomePortHeader.applyTheme('system'|'light'|'dark')`. The launcher closes when focus leaves both it and the Apps button; a new-window tile puts focus back on the Apps button. |
 | Links | Plain `href`s (`/`, `/admin`, `/account`, `/tab/<name>`); inside an interactive layout wrap the header in `data-enhance-nav="false"` so portal links do a full page load. |
 - Profile pictures (`Users/Avatars/`) are files in `<DataPath>/images/avatars`, served at `/images/avatars/<file>` to
   signed-in users; `users.Image` reads `images/avatars/<file>?v=<version>`. A signed-in hook copies them from the

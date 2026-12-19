@@ -103,6 +103,23 @@ internal static class TabIcons
         _ => null,
     };
 
+    /// <summary>Whether <paramref name="url"/> points at the logo collection.</summary>
+    public static bool IsDashboardIcon(string? url) => url?.StartsWith(DashboardIconsBase, StringComparison.Ordinal) == true;
+
+    /// <summary>
+    /// A dashboard-icons logo by name for the admin pages (widgets, single sign-on providers, menu entries): the generic
+    /// icon, never a broken image, when the bundled name list doesn't have it.
+    /// </summary>
+    public static TabIcon Logo(string? name) =>
+        name is { Length: > 0 } && DashboardIcons.Has(name) ? DashboardIcon(name) : TabIcon.Fallback;
+
+    /// <summary>
+    /// <paramref name="icon"/>, unless it's a dashboard-icons logo the bundled name list doesn't have: then the generic
+    /// icon, so a name that only looks like a logo never shows as a broken image.
+    /// </summary>
+    public static TabIcon Known(TabIcon icon) =>
+        IsDashboardIcon(icon.Url) && !DashboardIcons.Has(icon.Url![DashboardIconsBase.Length..^".svg".Length]) ? TabIcon.Fallback : icon;
+
     /// <summary>Starts with <c>scheme://</c> (a letter, then letters, digits, <c>+ - .</c>).</summary>
     private static bool HasScheme(string reference)
     {

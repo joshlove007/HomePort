@@ -9,145 +9,153 @@
 
 <PageTitle>Bookmarks · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Bookmarks</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    Links grouped in categories, shown on a Bookmarks tab and as a homepage widget. Someone sees a bookmark when it's
-    enabled and their group is allowed. Drag a row by its handle to change the order or move it to another category.
-</MudText>
-
-@if (_loadFailed)
-{
-    <MudAlert Severity="Severity.Error">The bookmarks couldn't be loaded. Reload the page to try again.</MudAlert>
-    return;
-}
-
-@if (_bookmarks is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-    return;
-}
-
-<MudPaper Outlined="true" Class="pa-4 mb-6">
-    <MudStack Spacing="2">
-        <MudSwitch T="bool" @bind-Value="_pluginEnabled" Label="Use the Bookmarks plugin" Color="Color.Primary" />
-        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Wrap="Wrap.Wrap">
-            <MudTextField T="string" @bind-Value="_header" Label="Widget title" Placeholder="@BookmarksSettings.DefaultHeader" MaxLength="BookmarkRules.HeaderLimit"
-                          Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 20rem" />
-            <MudSwitch T="bool" @bind-Value="_showTitle" Label="Show the title on the widget" Color="Color.Primary" />
-        </MudStack>
-        <div>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveSettingsAsync">Save</MudButton>
-        </div>
-        @if (_tabs.Count == 0)
+<AdminPageShell Title="Bookmarks">
+    <DescriptionContent>
+        Links grouped in categories, shown on a Bookmarks tab and as a homepage widget. Someone sees a bookmark when it's
+        enabled and their group is allowed. Drag a row by its handle to change the order or move it to another category.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_loadFailed)
         {
-            <EmptyState Icon="@Icons.Material.Outlined.Tab" Text="There's no Bookmarks tab yet. Create one to put bookmarks in the menu.">
-                <Action>
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateTabAsync">Create the Bookmarks tab</MudButton>
-                </Action>
-            </EmptyState>
+            <MudAlert Severity="Severity.Error">The bookmarks couldn't be loaded. Reload the page to try again.</MudAlert>
+            return;
+        }
+
+        @if (_bookmarks is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+            return;
+        }
+
+        <MudPaper Outlined="true" Class="pa-4 mb-6">
+            <MudStack Spacing="2">
+                <MudSwitch T="bool" @bind-Value="_pluginEnabled" Label="Use the Bookmarks plugin" Color="Color.Primary" />
+                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Wrap="Wrap.Wrap">
+                    <MudTextField T="string" @bind-Value="_header" Label="Widget title" Placeholder="@BookmarksSettings.DefaultHeader" MaxLength="BookmarkRules.HeaderLimit"
+                                  Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 20rem" />
+                    <MudSwitch T="bool" @bind-Value="_showTitle" Label="Show the title on the widget" Color="Color.Primary" />
+                </MudStack>
+                @if (_tabs.Count == 0)
+                {
+                    <EmptyState Icon="@Icons.Material.Outlined.Tab" Text="There's no Bookmarks tab yet. Create one to put bookmarks in the menu.">
+                        <Action>
+                            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="CreateTabAsync">Create the Bookmarks tab</MudButton>
+                        </Action>
+                    </EmptyState>
+                }
+                else
+                {
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                        Shown on the @(_tabs.Count == 1 ? "tab" : "tabs") @string.Join(", ", _tabs.Select(t => t.Name)) (edit who sees @(_tabs.Count == 1 ? "it" : "them") under
+                        <MudLink Href="/admin/tabs">Tabs</MudLink>) and on the homepage when the widget is on (<MudLink Href="/admin/homepage">Homepage widgets</MudLink>).
+                    </MudText>
+                }
+            </MudStack>
+        </MudPaper>
+
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+            <MudText Typo="Typo.h6" HtmlTag="h2">Categories</MudText>
+            <MudSpacer />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="() => OpenCategoryAsync(null)">Add category</MudButton>
+        </MudStack>
+        @if (_categories.Count == 0)
+        {
+            <div class="mb-6">
+                <EmptyState Icon="@Icons.Material.Outlined.Folder" Text="No categories yet. Add one: bookmarks are only shown inside a category." />
+            </div>
         }
         else
         {
-            <MudText Typo="Typo.body2" Class="mud-text-secondary">
-                Shown on the @(_tabs.Count == 1 ? "tab" : "tabs") @string.Join(", ", _tabs.Select(t => t.Name)) (edit who sees @(_tabs.Count == 1 ? "it" : "them") under
-                <MudLink Href="/admin/tabs">Tabs</MudLink>) and on the homepage when the widget is on (<MudLink Href="/admin/homepage">Homepage widgets</MudLink>).
-            </MudText>
+            <MudDropContainer T="BookmarkCategory" @ref="_categoryContainer" Items="_categories" ItemsSelector="@((_, _) => true)" ItemDropped="OnCategoryDroppedAsync" Class="d-flex flex-column mb-6">
+                <ChildContent>
+                    <MudDropZone T="BookmarkCategory" Identifier="categories" AllowReorder="true" Class="d-flex flex-column gap-2" />
+                </ChildContent>
+                <ItemRenderer>
+                    <MudPaper Outlined="true" Class="d-flex align-center gap-3 pa-2" aria-label="@context.Name">
+                        <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" />
+                        <MudText Typo="Typo.subtitle2" Class="flex-grow-1">
+                            @context.Name
+                            @if (context.IsDefault)
+                            {
+                                <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined" Class="ml-2">Default</MudChip>
+                            }
+                        </MudText>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">@Count(context) bookmark(s)</MudText>
+                        @if (!context.IsDefault)
+                        {
+                            <MudTooltip Text="Make default for new bookmarks">
+                                <MudIconButton Icon="@Icons.Material.Outlined.StarOutline" aria-label="@($"Make {context.Name} the default")" OnClick="() => SaveCategoryAsync(context.Id, context.Name, true)" />
+                            </MudTooltip>
+                        }
+                        <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Name}")" OnClick="() => OpenCategoryAsync(context)" />
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Name}")" OnClick="() => DeleteCategoryAsync(context)" />
+                    </MudPaper>
+                </ItemRenderer>
+            </MudDropContainer>
         }
-    </MudStack>
-</MudPaper>
 
-<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
-    <MudText Typo="Typo.h6" HtmlTag="h2">Categories</MudText>
-    <MudSpacer />
-    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="() => OpenCategoryAsync(null)">Add category</MudButton>
-</MudStack>
-@if (_categories.Count == 0)
-{
-    <div class="mb-6">
-        <EmptyState Icon="@Icons.Material.Outlined.Folder" Text="No categories yet. Add one: bookmarks are only shown inside a category." />
-    </div>
-}
-else
-{
-    <MudDropContainer T="BookmarkCategory" @ref="_categoryContainer" Items="_categories" ItemsSelector="@((_, _) => true)" ItemDropped="OnCategoryDroppedAsync" Class="d-flex flex-column mb-6">
-        <ChildContent>
-            <MudDropZone T="BookmarkCategory" Identifier="categories" AllowReorder="true" Class="d-flex flex-column gap-2" />
-        </ChildContent>
-        <ItemRenderer>
-            <MudPaper Outlined="true" Class="d-flex align-center gap-3 pa-2" aria-label="@context.Name">
-                <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" />
-                <MudText Typo="Typo.subtitle2" Class="flex-grow-1">
-                    @context.Name
-                    @if (context.IsDefault)
+        <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+            <MudText Typo="Typo.h6" HtmlTag="h2">Bookmarks</MudText>
+            <MudSpacer />
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddBookmarkAsync">Add bookmark</MudButton>
+        </MudStack>
+        @if (_bookmarks.Count == 0)
+        {
+            <EmptyState Icon="@Icons.Material.Outlined.BookmarkBorder" Text="No bookmarks yet. Add links you open often and choose who sees them." />
+        }
+        else
+        {
+            <MudDropContainer T="Bookmark" @ref="_bookmarkContainer" Items="_bookmarks" ItemsSelector="@((bookmark, zone) => ZoneOf(bookmark) == zone)"
+                              ItemDropped="OnBookmarkDroppedAsync" Class="d-flex flex-column gap-4">
+                <ChildContent>
+                    @foreach (var category in _categories)
                     {
-                        <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined" Class="ml-2">Default</MudChip>
+                        <div>
+                            <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mb-1">@category.Name</MudText>
+                            <MudDropZone T="Bookmark" Identifier="@Zone(category.CategoryId)" AllowReorder="true" Class="d-flex flex-column gap-2 pa-1"
+                                         Style="min-height: 3rem; border: 1px dashed var(--mud-palette-lines-default); border-radius: 8px" />
+                        </div>
                     }
-                </MudText>
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">@Count(context) bookmark(s)</MudText>
-                @if (!context.IsDefault)
-                {
-                    <MudTooltip Text="Make default for new bookmarks">
-                        <MudIconButton Icon="@Icons.Material.Outlined.StarOutline" aria-label="@($"Make {context.Name} the default")" OnClick="() => SaveCategoryAsync(context.Id, context.Name, true)" />
-                    </MudTooltip>
-                }
-                <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Name}")" OnClick="() => OpenCategoryAsync(context)" />
-                <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Name}")" OnClick="() => DeleteCategoryAsync(context)" />
-            </MudPaper>
-        </ItemRenderer>
-    </MudDropContainer>
-}
+                    @if (_bookmarks.Any(b => ZoneOf(b) == OrphanZone))
+                    {
+                        <div>
+                            <MudText Typo="Typo.subtitle1" HtmlTag="h3">No category</MudText>
+                            <MudText Typo="Typo.caption" Class="mud-text-secondary">Not shown to anyone until you drag them into a category.</MudText>
+                            <MudDropZone T="Bookmark" Identifier="@OrphanZone" CanDrop="@(_ => false)" Class="d-flex flex-column gap-2 pa-1" />
+                        </div>
+                    }
+                </ChildContent>
+                <ItemRenderer>
+                    <MudPaper Outlined="true" Class="d-flex align-center flex-wrap gap-3 pa-2" aria-label="@context.Name">
+                        <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" />
+                        <div style="width: 11rem">
+                            <BookmarkPreview Bookmark="context" />
+                        </div>
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary flex-grow-1" Style="overflow-wrap: anywhere; min-width: 8rem">@context.Url</MudText>
+                        <MudText Typo="Typo.body2" Style="width: 10rem" Class="d-none d-md-block">@GroupLabel(context.GroupId, GroupName(context.GroupId))</MudText>
+                        <MudTooltip Text="@(context.Enabled ? "Enabled" : "Disabled")">
+                            <MudSwitch T="bool" Value="context.Enabled" ValueChanged="enabled => SetEnabledAsync(context, enabled)" Color="Color.Primary"
+                                       aria-label="@($"Enable {context.Name}")" />
+                        </MudTooltip>
+                        <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Name}")" OnClick="() => EditBookmarkAsync(context)" />
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Name}")" OnClick="() => DeleteBookmarkAsync(context)" />
+                    </MudPaper>
+                </ItemRenderer>
+            </MudDropContainer>
+        }
 
-<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
-    <MudText Typo="Typo.h6" HtmlTag="h2">Bookmarks</MudText>
-    <MudSpacer />
-    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddBookmarkAsync">Add bookmark</MudButton>
-</MudStack>
-@if (_bookmarks.Count == 0)
-{
-    <EmptyState Icon="@Icons.Material.Outlined.BookmarkBorder" Text="No bookmarks yet. Add links you open often and choose who sees them." />
-}
-else
-{
-    <MudDropContainer T="Bookmark" @ref="_bookmarkContainer" Items="_bookmarks" ItemsSelector="@((bookmark, zone) => ZoneOf(bookmark) == zone)"
-                      ItemDropped="OnBookmarkDroppedAsync" Class="d-flex flex-column gap-4">
-        <ChildContent>
-            @foreach (var category in _categories)
-            {
-                <div>
-                    <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mb-1">@category.Name</MudText>
-                    <MudDropZone T="Bookmark" Identifier="@Zone(category.CategoryId)" AllowReorder="true" Class="d-flex flex-column gap-2 pa-1"
-                                 Style="min-height: 3rem; border: 1px dashed var(--mud-palette-lines-default); border-radius: 8px" />
-                </div>
-            }
-            @if (_bookmarks.Any(b => ZoneOf(b) == OrphanZone))
-            {
-                <div>
-                    <MudText Typo="Typo.subtitle1" HtmlTag="h3">No category</MudText>
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary">Not shown to anyone until you drag them into a category.</MudText>
-                    <MudDropZone T="Bookmark" Identifier="@OrphanZone" CanDrop="@(_ => false)" Class="d-flex flex-column gap-2 pa-1" />
-                </div>
-            }
-        </ChildContent>
-        <ItemRenderer>
-            <MudPaper Outlined="true" Class="d-flex align-center flex-wrap gap-3 pa-2" aria-label="@context.Name">
-                <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" />
-                <div style="width: 11rem">
-                    <BookmarkPreview Bookmark="context" />
-                </div>
-                <MudText Typo="Typo.caption" Class="mud-text-secondary flex-grow-1" Style="overflow-wrap: anywhere; min-width: 8rem">@context.Url</MudText>
-                <MudText Typo="Typo.body2" Style="width: 10rem" Class="d-none d-md-block">@GroupLabel(context.GroupId, GroupName(context.GroupId))</MudText>
-                <MudTooltip Text="@(context.Enabled ? "Enabled" : "Disabled")">
-                    <MudSwitch T="bool" Value="context.Enabled" ValueChanged="enabled => SetEnabledAsync(context, enabled)" Color="Color.Primary"
-                               aria-label="@($"Enable {context.Name}")" />
-                </MudTooltip>
-                <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Name}")" OnClick="() => EditBookmarkAsync(context)" />
-                <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Name}")" OnClick="() => DeleteBookmarkAsync(context)" />
-            </MudPaper>
-        </ItemRenderer>
-    </MudDropContainer>
-}
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" OnSave="SaveSettingsAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _pluginEnabled, _header, _showTitle };
+
+    private Task DiscardAsync() => LoadAsync();
+
     public const string Route = "/admin/plugins/bookmarks";
 
     private const string OrphanZone = "none";
@@ -206,6 +214,7 @@ else
         {
             _loadFailed = true;
         }
+        _saved.Take(Snapshot);
     }
 
     private async Task ReadPageAsync()

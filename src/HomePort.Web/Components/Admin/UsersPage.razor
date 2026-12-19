@@ -16,13 +16,11 @@
 <link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
 <BrowserZone>
-<div class="hp-access-head">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Users</MudText>
-        <MudText Typo="Typo.body2" Class="mud-text-secondary">Everyone who can sign in to HomePort, their group and how they sign in.</MudText>
-    </div>
+<AdminPageShell Title="Users" Wide="true" Description="Everyone who can sign in to HomePort, their group and how they sign in.">
+<Actions>
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd" OnClick="AddAsync">Add user</MudButton>
-</div>
+</Actions>
+<ChildContent>
 
 <div class="hp-access-filters">
     <MudTextField T="string" @bind-Value="_search" Placeholder="Search by name or email" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
@@ -158,6 +156,8 @@
         </div>
     </NoRecordsContent>
 </MudTable>
+</ChildContent>
+</AdminPageShell>
 </BrowserZone>
 
 @code {

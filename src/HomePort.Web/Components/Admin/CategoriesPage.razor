@@ -10,14 +10,15 @@
 
 <PageTitle>Categories · Admin · HomePort</PageTitle>
 
-<div class="hp-page-head">
-    <MudText Typo="Typo.h5" HtmlTag="h1">Categories</MudText>
-    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add category</MudButton>
-</div>
-<p class="hp-page-intro">
+<AdminPageShell Title="Categories" Wide="true">
+<DescriptionContent>
     The headings that group tabs in the menu. Click one to edit it; drag it by its handle to move it. New tabs go into the
     default category, and tabs without one show as @CategoryRules.UnsortedName.
-</p>
+</DescriptionContent>
+<Actions>
+    <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add category</MudButton>
+</Actions>
+<ChildContent>
 
 @if (_categories is null)
 {
@@ -109,6 +110,8 @@ else
         </div>
     }
 }
+</ChildContent>
+</AdminPageShell>
 
 @code {
     private MudDropContainer<Category>? _container;
