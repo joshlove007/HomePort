@@ -33,8 +33,11 @@ internal static class GateFramingRewrite
     /// <c>['self'] P E... S...</c> in the first enforced policy (P <paramref name="portalOrigin"/>, E
     /// <paramref name="extraOrigins"/>, S the sources every enforced <c>frame-ancestors</c> already listed), and is
     /// removed from the other policies and from <c>Content-Security-Policy-Report-Only</c>.
+    /// <paramref name="mayAddPolicy"/> is false for answers whose headers a browser merges over a stored response
+    /// (<c>304</c>, <c>206</c>): a new <c>Content-Security-Policy</c> there would replace the stored page's whole policy,
+    /// so only fields the answer already carries are rewritten.
     /// </summary>
-    public static FramingOutcome Apply(IHeaderDictionary headers, GateFraming framing, string portalOrigin, IReadOnlyList<string> extraOrigins)
+    public static FramingOutcome Apply(IHeaderDictionary headers, GateFraming framing, string portalOrigin, IReadOnlyList<string> extraOrigins, bool mayAddPolicy = true)
     {
         if (framing == GateFraming.AppDecides)
         {
@@ -44,6 +47,11 @@ internal static class GateFramingRewrite
         if (Parse(headers.ContentSecurityPolicy) is not { } fields)
         {
             return FramingOutcome.Unreadable;
+        }
+
+        if (fields.Count == 0 && !mayAddPolicy)
+        {
+            return StripReportOnly(headers) ? FramingOutcome.Rewritten : FramingOutcome.Unchanged;
         }
 
         var frameOptions = FrameOptions(headers);
@@ -79,21 +87,30 @@ internal static class GateFramingRewrite
             headers.ContentSecurityPolicy = Serialize(fields);
         }
 
-        if (headers.TryGetValue(ReportOnlyHeader, out var reportOnly) && Parse(reportOnly) is { } reports &&
-            reports.SelectMany(policies => policies).Sum(policy => policy.RemoveAll(IsAncestors)) > 0)
+        StripReportOnly(headers);
+        return FramingOutcome.Rewritten;
+    }
+
+    /// <summary>Removes <c>frame-ancestors</c> from a readable <c>Content-Security-Policy-Report-Only</c>; true when it did.</summary>
+    private static bool StripReportOnly(IHeaderDictionary headers)
+    {
+        if (!headers.TryGetValue(ReportOnlyHeader, out var reportOnly) || Parse(reportOnly) is not { } reports ||
+            reports.SelectMany(policies => policies).Sum(policy => policy.RemoveAll(IsAncestors)) == 0)
         {
-            var kept = Serialize(reports);
-            if (kept.Count == 0)
-            {
-                headers.Remove(ReportOnlyHeader);
-            }
-            else
-            {
-                headers[ReportOnlyHeader] = kept;
-            }
+            return false;
         }
 
-        return FramingOutcome.Rewritten;
+        var kept = Serialize(reports);
+        if (kept.Count == 0)
+        {
+            headers.Remove(ReportOnlyHeader);
+        }
+        else
+        {
+            headers[ReportOnlyHeader] = kept;
+        }
+
+        return true;
     }
 
     /// <summary>

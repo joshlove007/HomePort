@@ -152,7 +152,9 @@ internal sealed partial class GateTransforms : ITransformProvider
             return;
         }
 
-        if (GateFramingRewrite.Apply(headers, route.Framing, route.PortalOrigin, route.ExtraFrameOrigins) == FramingOutcome.Unreadable &&
+        // A 304 or 206 is merged over the stored response: adding a policy there would replace the stored page's whole one.
+        var full = status is not (StatusCodes.Status304NotModified or StatusCodes.Status206PartialContent);
+        if (GateFramingRewrite.Apply(headers, route.Framing, route.PortalOrigin, route.ExtraFrameOrigins, mayAddPolicy: full) == FramingOutcome.Unreadable &&
             issues.Count(route.Id, GateIssue.UnreadablePolicy))
         {
             LogUnreadablePolicy(logger, route.Host);
@@ -163,13 +165,25 @@ internal sealed partial class GateTransforms : ITransformProvider
             GateFramingRewrite.FixHttpRedirect(headers, route.Host);
         }
 
-        // Only what a frame finally shows counts: not redirects, not 304s (which may leave the policy out).
-        var dest = http.Request.Headers["Sec-Fetch-Dest"].ToString();
-        if (dest is "iframe" or "frame" && status is (>= 200 and < 300) or >= 400 &&
-            GateFramingRewrite.Allows(headers, route.PortalOrigin) is { } allowed)
+        if (IsFramedDocument(http) && GateFramingRewrite.Allows(headers, route.PortalOrigin) is { } allowed)
         {
             services.GetRequiredService<GateFrameHints>().Record(route, refused: !allowed);
         }
+    }
+
+    /// <summary>
+    /// A page a signed-in, allowed person opened in a frame: <c>Sec-Fetch-Dest</c> is the browser's word, so only callers
+    /// the gate named may set or clear the hint everyone sees, and only with a full HTML page (not a redirect, an error,
+    /// a 304 that may leave the policy out, or a 204/206).
+    /// </summary>
+    private static bool IsFramedDocument(HttpContext http)
+    {
+        var response = http.Response;
+        return GateMiddleware.Identity(http) is not null &&
+               http.Request.Headers["Sec-Fetch-Dest"].ToString() is "iframe" or "frame" &&
+               response.StatusCode is StatusCodes.Status200OK or StatusCodes.Status201Created or StatusCodes.Status202Accepted or StatusCodes.Status203NonAuthoritative &&
+               (response.ContentType ?? string.Empty).Split(';')[0].Trim() is var type &&
+               (type.Equals("text/html", StringComparison.OrdinalIgnoreCase) || type.Equals("application/xhtml+xml", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

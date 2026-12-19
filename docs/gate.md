@@ -119,7 +119,8 @@ empty or error frame in the HomePort tab. Each gated app can change that:
 | **Only HomePort may show it** | As above, and an app that says nothing gets `frame-ancestors 'self' <HomePort>` too, so other sites (Home Assistant dashboards included) can't embed it unless you list them under **Other sites allowed to embed it**. |
 
 How the headers change (every proxied answer of the host: pages, redirects, `304 Not Modified`, errors and `HEAD`,
-never a WebSocket upgrade; the new headers depend only on the app's answer and these settings, never on the request,
+never a WebSocket upgrade. A `304` or `206` only has the policies it carries rewritten, never a new one added, because
+browsers merge its headers over the stored page and a lone `frame-ancestors` would replace that page's whole policy; the new headers depend only on the app's answer and these settings, never on the request,
 so no cache can hand one variant to another):
 
 - Only `frame-ancestors` changes. The app's other directives, nonces and hashes stay as they are, in the same order.
@@ -153,9 +154,10 @@ is still better.
 
 ### Frame hint
 
-When a browser opens a gated app inside a frame (`Sec-Fetch-Dest: iframe`) and the answer doesn't let HomePort's
-origin frame it (the app decides and refuses, or its policy couldn't be read), the gate remembers that host for an
-hour (in memory; any gate change, or a later frame load that passes, clears it). The portal uses it to show its
+When someone signed in and allowed opens a gated app inside a frame (`Sec-Fetch-Dest: iframe`) and the full HTML
+page (`200`) that comes back doesn't let HomePort's origin frame it (the app decides and refuses, or its policy couldn't be read), the gate remembers that host for an
+hour (in memory; any gate change, or a later framed page that passes, clears it). Guests, redirects, errors and
+`304`s never set or clear it, so nobody can change the hint for everyone without signing in. The portal uses it to show its
 "can't be shown here" panel straight away, since a refused frame still looks loaded to the page around it.
 
 ## Host-only cookie

@@ -77,6 +77,19 @@ public sealed class GateFramingRewriteTests
     }
 
     [Fact]
+    public void Answers_merged_over_a_stored_page_never_get_a_policy_they_didnt_carry()
+    {
+        var bare = Headers("DENY", null);
+        var carried = Headers("DENY", "default-src 'self'; frame-ancestors 'none'");
+
+        Assert.Equal(FramingOutcome.Unchanged, GateFramingRewrite.Apply(bare, GateFraming.OnlyHomePort, P, [], mayAddPolicy: false));
+        Assert.Equal(FramingOutcome.Rewritten, GateFramingRewrite.Apply(carried, GateFraming.OnlyHomePort, P, [], mayAddPolicy: false));
+
+        Assert.False(bare.ContainsKey("Content-Security-Policy"));
+        Assert.Equal($"default-src 'self'; frame-ancestors {P}", carried.ContentSecurityPolicy.ToString());
+    }
+
+    [Fact]
     public void Report_only_policies_lose_frame_ancestors_so_allowed_framing_isnt_reported()
     {
         var mixed = Headers("DENY", null);
@@ -343,27 +356,57 @@ public sealed class GateFramingTests(GateFramingFixture fixture) : IClassFixture
     }
 
     [Fact]
-    public async Task Hosts_that_refuse_homeports_frame_are_remembered_for_the_portal()
+    public async Task Hosts_that_refuse_homeports_frame_are_remembered_only_from_signed_in_framed_pages()
     {
         var hints = fixture.Factory.Services.GetRequiredService<GateFrameHints>();
-        (string, string)[] frame = [("Sec-Fetch-Dest", "iframe")];
+        var session = await SessionAsync();
+        (string, string)[] guest = [("Sec-Fetch-Dest", "iframe")];
+        (string, string)[] signedIn = [("Sec-Fetch-Dest", "iframe"), ("Cookie", session)];
+        const string RefusingPage = "/x?type=text/html&h=X-Frame-Options:SAMEORIGIN";
 
-        (await SendAsync("decide.example.com", "/x?h=X-Frame-Options:SAMEORIGIN")).Dispose();
-        Assert.False(hints.IsBlocked("decide.example.com"));
-        (await SendAsync("decide.example.com", "/x?h=X-Frame-Options:SAMEORIGIN&status=302", headers: frame)).Dispose();
+        // Nothing a guest, a non-frame load, a redirect, an error or a non-page answer sends sets the hint.
+        (await SendAsync("decide.example.com", RefusingPage, headers: guest)).Dispose();
+        (await SendAsync("decide.example.com", RefusingPage, headers: [("Cookie", session)])).Dispose();
+        (await SendAsync("decide.example.com", RefusingPage + "&status=302", headers: signedIn)).Dispose();
+        (await SendAsync("decide.example.com", RefusingPage + "&status=404", headers: signedIn)).Dispose();
+        (await SendAsync("decide.example.com", "/x?h=X-Frame-Options:SAMEORIGIN", headers: signedIn)).Dispose();
         Assert.False(hints.IsBlocked("decide.example.com"));
 
-        (await SendAsync("decide.example.com", "/x?h=X-Frame-Options:SAMEORIGIN", headers: frame)).Dispose();
-        (await SendAsync("allow.example.com", $"/x?{Refusing}", headers: frame)).Dispose();
+        (await SendAsync("decide.example.com", RefusingPage, headers: signedIn)).Dispose();
+        (await SendAsync("allow.example.com", $"/x?type=text/html&{Refusing}", headers: signedIn)).Dispose();
         Assert.True(hints.IsBlocked("decide.example.com"));
         Assert.True(hints.IsBlockedUrl("https://Decide.example.com:443/calendar"));
         Assert.False(hints.IsBlocked("allow.example.com"));
         Assert.False(hints.IsBlockedUrl("not a url"));
 
-        (await SendAsync("decide.example.com", "/x", headers: frame)).Dispose();
+        // Nor can a guest or an error page clear it; a signed-in page that passes does.
+        (await SendAsync("decide.example.com", "/x?type=text/html", headers: guest)).Dispose();
+        (await SendAsync("decide.example.com", "/x?type=text/html&status=404", headers: signedIn)).Dispose();
+        Assert.True(hints.IsBlocked("decide.example.com"));
+        (await SendAsync("decide.example.com", "/x?type=text/html", headers: signedIn)).Dispose();
         Assert.False(hints.IsBlocked("decide.example.com"));
     }
 
+    [Fact]
+    public async Task A_304_only_has_the_policies_it_carries_rewritten_and_never_gets_a_new_one()
+    {
+        using var bare = await SendAsync("only.example.com", "/x?status=304");
+        using var withPolicy = await SendAsync("only.example.com", "/x?status=304&h=Content-Security-Policy:default-src%20'self';%20frame-ancestors%20'none'");
+        using var full = await SendAsync("only.example.com", "/x");
+
+        Assert.Equal(HttpStatusCode.NotModified, bare.StatusCode);
+        Assert.Null(Header(bare, "Content-Security-Policy"));
+        Assert.Equal($"default-src 'self'; frame-ancestors {GateFramingFixture.PublicUrl} {GateFramingFixture.HomePortAncestor}", Header(withPolicy, "Content-Security-Policy"));
+        Assert.Equal($"frame-ancestors 'self' {GateFramingFixture.PublicUrl} {GateFramingFixture.HomePortAncestor}", Header(full, "Content-Security-Policy"));
+    }
+
+    private async Task<string> SessionAsync()
+    {
+        var user = await fixture.Factory.AddUserAsync("framer-" + Guid.NewGuid().ToString("N")[..8], GroupLevels.User);
+        using var response = await fixture.Client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
+        response.EnsureSuccessStatusCode();
+        return SigninFixture.SetCookies(response).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal));
+    }
     private async Task<HttpResponseMessage> SendAsync(string host, string path, string method = "GET", bool https = true, params (string Name, string Value)[] headers)
     {
         using var request = new HttpRequestMessage(new HttpMethod(method), new Uri(path, UriKind.Relative));

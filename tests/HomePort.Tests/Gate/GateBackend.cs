@@ -12,7 +12,7 @@ namespace HomePort.Tests.Gate;
 /// received (method, path, query, headers) as JSON, echoes WebSocket messages on <c>/ws</c>, counts the bytes posted to
 /// <c>/upload</c>, and sets
 /// <c>Cache-Control: public</c> unless the path is <c>/no-store</c>, and <c>Vary: Accept-Encoding</c> (or the <c>vary</c> query value).
-/// Tests can add response headers (<c>h=Name:Value</c>, repeatable) and pick the status (<c>status=302</c>).
+/// Tests can add response headers (<c>h=Name:Value</c>, repeatable) pick the status (<c>status=302</c>) and answer a short page of a content type (<c>type=text/html</c>).
 /// </summary>
 public sealed class GateBackend : IAsyncDisposable
 {
@@ -62,6 +62,13 @@ public sealed class GateBackend : IAsyncDisposable
                 {
                     return;
                 }
+            }
+
+            if (context.Request.Query["type"] is { Count: > 0 } type)
+            {
+                context.Response.ContentType = type.ToString();
+                await context.Response.WriteAsync("<p>page</p>");
+                return;
             }
 
             context.Response.Headers.CacheControl = context.Request.Path == "/no-store" ? "no-store" : "public, max-age=600";

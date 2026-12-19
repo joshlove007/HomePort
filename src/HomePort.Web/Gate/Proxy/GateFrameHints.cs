@@ -3,8 +3,9 @@ using System.Collections.Concurrent;
 namespace HomePort.Web.Gate.Proxy;
 
 /// <summary>
-/// Gated hosts that refused to be shown inside HomePort the last time a browser opened them in a frame
-/// (<c>Sec-Fetch-Dest: iframe</c>, a policy that leaves out HomePort's origin). A browser can't tell from the portal
+/// Gated hosts that refused to be shown inside HomePort the last time a signed-in, allowed person opened them in a frame
+/// (<c>Sec-Fetch-Dest: iframe</c>, a full HTML page whose policy leaves out HomePort's origin; guests, redirects, errors
+/// and 304s never set or clear it). A browser can't tell from the portal
 /// (a refused frame still fires <c>load</c>), so the portal asks <see cref="IsBlocked"/> and sets
 /// <c>data-frame-hint="blocked"</c> on the pane. In memory only: a hint lasts <see cref="Lifetime"/>, until a frame load
 /// that passes, or until the gate's settings change (any reload).

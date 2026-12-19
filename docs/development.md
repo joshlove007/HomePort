@@ -291,8 +291,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   runs in a write transaction taken before the read, so none is lost). The portal reads it with `var hints = await TabFrameHints.LoadAsync(settings, ct)` once per page and
   `hints.IsBlocked(tab)` per tab, which is false as soon as the tab's `Url` changes; it sets
   `data-frame-hint="blocked"` on that tab's pane.
-- Gated apps add a second, live source: the built-in gate notes hosts whose answer to a frame load
-  (`Sec-Fetch-Dest: iframe`) leaves out HomePort's origin (`Gate/Proxy/GateFrameHints.cs`, a singleton, in memory for
+- Gated apps add a second, live source: the built-in gate notes hosts whose full HTML answer (`200`) to a
+  signed-in, allowed person's frame load (`Sec-Fetch-Dest: iframe`) leaves out HomePort's origin (`Gate/Proxy/GateFrameHints.cs`, a singleton, in memory for
   an hour, forgotten on any gate reload or a later passing load). Inject `GateFrameHints` and call
   `IsBlockedUrl(tab.Url)` (or `IsBlocked(host)`); it's false for hosts that aren't gated right now. Treat either source
   as "blocked".
@@ -342,7 +342,9 @@ never forwards, plus `organizr_token_*`), and, except on `101`, applies the app'
 (`GateFramingRewrite`: `Apply` for `frame-ancestors`, `FixHttpRedirect` for `Location`, `Allows` for the frame hint).
 The rewrite reads only the response and the route (`GateRoute.Framing`, `PortalOrigin` from `HomePort__PublicUrl`,
 `ExtraFrameOrigins` with `HomePort__FrameAncestors` folded in), never request headers, so caches can't mix variants;
-the http redirect fix also needs an https request. Anything it drops or can't read is counted in `GateResponseIssues`
+the http redirect fix also needs an https request. On `304`/`206` (merged over the stored page by browsers) it only
+rewrites policies already present and never adds one. All of this is header work in the response-header phase, before any
+body transform. Anything it drops or can't read is counted in `GateResponseIssues`
 (per app per hour, shown on Admin > Gate) and logged at most once an hour per app, never with a cookie value. A new
 response change belongs there too, with a test in `tests/HomePort.Tests/Gate/GateFramingTests.cs` (the fake backend
 `GateBackend` sends any header with `h=Name:Value` and any status with `status=`).
