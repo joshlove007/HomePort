@@ -229,8 +229,9 @@ directory with a publicly trusted certificate needs no upload. With one uploaded
 ##### Directory group mapping (`groups`)
 
 HomePort's own, never imported (Organizr doesn't use directory groups for LDAP sign-ins, auth-and-sso.md §2.1), so an
-import keeps whatever is saved. Edited on *Admin > Sign-in & SSO > Directory groups* (`/admin/directory-groups`,
-Admins only), with the same table editor and "Who goes where" list as the single sign-on group mappings.
+import keeps whatever is saved. Edited on *Directory groups*, linked from the directory card of *Admin > Sign-in*
+(`/admin/signin/directory-groups`, Admins only), with the same table editor and "Who goes where" list as the single
+sign-on group mappings.
 
 | Property | Type | Default | Meaning |
 | --- | --- | --- | --- |

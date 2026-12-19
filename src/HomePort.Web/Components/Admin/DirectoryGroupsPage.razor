@@ -1,7 +1,6 @@
-@page "/admin/directory-groups"
+@page "/admin/signin/directory-groups"
 @rendermode InteractiveServer
 @attribute [RequireGroup(GroupLevels.Admin)]
-@attribute [AdminNav("Directory groups", Icon = Icons.Material.Filled.AccountTree, Group = "Sign-in & SSO", Order = 33)]
 @inherits AdminPage
 @using HomePort.Web.Auth.DirectoryGroups
 @using HomePort.Web.Components.Admin.Oidc
@@ -13,6 +12,12 @@
 @* In the body: a page's HeadContent would replace the layout's (only one shows). *@
 <link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
+<nav class="hp-admin-breadcrumb" aria-label="Breadcrumb">
+    <ol>
+        <li><a href="/admin/signin">Sign-in</a></li>
+        <li aria-current="page">Directory groups</li>
+    </ol>
+</nav>
 <AdminPageShell Title="Directory groups" Description="Give directory accounts a HomePort group from the groups they're in, like the group mappings of single sign-on." Docs="import.md#directory-group-mapping-groups">
     <Help>
         <p>
@@ -160,6 +165,9 @@
 </AdminPageShell>
 
 @code {
+    /// <summary>A part of the Sign-in page (linked from its directory card), so it isn't a menu entry of its own.</summary>
+    public const string Path = "/admin/signin/directory-groups";
+
     private Form? _form;
     private List<GroupMappingRow> _rows = [];
     private List<Group> _groups = [];

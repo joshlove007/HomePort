@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.DirectoryGroups;
 
-/// <summary>Saving the directory group mapping (<c>/admin/directory-groups</c>): checks, the Admin confirmation and the audit entry.</summary>
+/// <summary>Saving the directory group mapping (<c>/admin/signin/directory-groups</c>): checks, the Admin confirmation and the audit entry.</summary>
 internal static class DirectoryGroupsAdmin
 {
     /// <summary>At most this many mappings, so a sign-in never compares an unbounded list.</summary>

@@ -244,6 +244,15 @@
                             <MudButton Variant="Variant.Outlined" OnClick="TestConnectionAsync" Disabled="_busy">Test LDAP</MudButton>
                             <MudButton Variant="Variant.Outlined" OnClick="TestLoginAsync" Disabled="_busy">Test sign-in</MudButton>
                         </MudItem>
+                        <MudItem xs="12">
+                            <MudText Typo="Typo.subtitle2" HtmlTag="h3">Groups</MudText>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                                @(_ldap.Groups.Enabled
+                                    ? $"Directory accounts get their HomePort group from {(_ldap.Groups.Mappings.Count == 1 ? "1 group mapping" : $"{_ldap.Groups.Mappings.Count} group mappings")}."
+                                    : "Directory accounts keep the group they're given in HomePort.")
+                                <MudLink Href="@DirectoryGroupsPage.Path">Directory groups</MudLink>
+                            </MudText>
+                        </MudItem>
                     </MudGrid>
                     </MudCollapse>
                 </MudCardContent>

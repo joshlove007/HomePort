@@ -247,6 +247,24 @@ public sealed class DirectoryGroupsTests(SigninFixture fixture) : IClassFixture<
     }
 
     [Fact]
+    public async Task The_page_is_for_admins_only_and_the_sign_in_page_links_to_it()
+    {
+        await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser });
+        using var admin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("groups-page-admin", null, GroupLevels.Admin));
+        using var coAdmin = await fixture.Factory.SignedInClientAsync(await fixture.AddUserAsync("groups-page-coadmin", null, GroupLevels.CoAdmin));
+        var page = new Uri(HomePort.Web.Components.Admin.DirectoryGroupsPage.Path, UriKind.Relative);
+
+        using var allowed = await admin.GetAsync(page, Cancel);
+        using var denied = await coAdmin.GetAsync(page, Cancel);
+        using var signIn = await admin.GetAsync(new Uri("/admin/signin", UriKind.Relative), Cancel);
+
+        Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        Assert.Contains("Test as user", await allowed.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        Assert.Contains($"href=\"{HomePort.Web.Components.Admin.DirectoryGroupsPage.Path}\"", await signIn.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Mapping_people_to_Admin_needs_a_confirmation()
     {
         await UseLdapAsync(g => g.Mappings = new() { ["HP Power"] = GroupLevels.PowerUser });
