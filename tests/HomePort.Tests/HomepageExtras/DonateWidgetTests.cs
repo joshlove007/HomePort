@@ -218,6 +218,11 @@ public sealed partial class DonateWidgetTests : IDisposable
         // A guest has no user id, so their checkout carries no donor and no history can ever find it.
         Assert.DoesNotContain("client_reference_id", _forms[1], StringComparison.Ordinal);
         Assert.DoesNotContain("homeport_donor", _forms[1], StringComparison.Ordinal);
+
+        // "donate/" without an amount is Organizr's checkout for the minimum, not the history.
+        var noAmount = await CompatCalls.GetAsync(guest, "/api/v2/homepage/donate/");
+        noAmount.AssertSuccess(null);
+        Assert.Equal("cs_test_synthetic", noAmount.Data.GetProperty("id").GetString());
     }
 
     [Fact]
