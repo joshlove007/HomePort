@@ -90,6 +90,7 @@ public sealed class OrganizrImportTests
             Assert.Equal(TabType.NewWindow, tabs["My App"].Type);
             Assert.Equal("images/tabs/myapp.png", tabs["My App"].Image);
             Assert.False(tabs["Legacy"].Enabled);
+            Assert.All(tabs.Values, t => Assert.Equal(IframeSecurity.Recommended, t.IframeSecurity));
 
             Assert.Equal("Docs", Assert.Single(await db.Bookmarks.ToListAsync(Cancel)).Name);
             Assert.Equal("Links", Assert.Single(await db.BookmarkCategories.ToListAsync(Cancel)).Name);
