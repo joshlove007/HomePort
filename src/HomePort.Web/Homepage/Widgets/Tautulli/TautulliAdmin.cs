@@ -153,6 +153,21 @@ internal static partial class TautulliAdmin
         return stored;
     }
 
+    /// <summary>
+    /// What the page says when the stored URL is an imported list (<see cref="FormOf"/> shows its first address): HomePort
+    /// only uses the first, and an admin's save keeps only it, so the rest isn't dropped unannounced. Null for one address.
+    /// </summary>
+    internal static string? OtherUrlsNote(string? storedUrl)
+    {
+        var others = (storedUrl ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length - 1;
+        return others switch
+        {
+            <= 0 => null,
+            1 => "The imported Tautulli URL listed one more server. HomePort only uses the first, shown here; when an admin saves, the other address is removed.",
+            _ => $"The imported Tautulli URL listed {others} more servers. HomePort only uses the first, shown here; when an admin saves, the other addresses are removed.",
+        };
+    }
+
     /// <summary>Same normalized address and a certificate check at least as strict: where the stored key may go.</summary>
     internal static bool MayKeepKey(TautulliSettings saved, TautulliSettings next) =>
         string.Equals(Address(saved), Address(next), StringComparison.Ordinal) &&

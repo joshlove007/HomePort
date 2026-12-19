@@ -26,15 +26,15 @@ internal static partial class NetdataCard
     }
 
     /// <summary>
-    /// The compat route's <c>data</c>: one entry per enabled slot with Organizr's slot settings and the latest value
-    /// (null when there's none, or when the newest point has no data), its units, the value a gauge is full at, and the
-    /// value as a percentage of that.
+    /// The compat route's <c>data</c>: one entry per enabled slot with Organizr's slot settings and the current value (the
+    /// newest point with data, null when there's none), its units, the value a gauge is full at, and the value as a
+    /// percentage of that.
     /// </summary>
     public static object Compat(IReadOnlyList<NetdataSlot> slots, NetdataReading reading) =>
         slots.Select((slot, i) =>
         {
             var series = reading.Series.ElementAtOrDefault(i);
-            var latest = series is { Count: > 0 } ? series[0] : null;
+            var latest = Latest(series);
             var full = slot.Metric is null || series is null ? (double?)null : FullScale(slot.Metric, series);
             return new Dictionary<string, object?>
             {
@@ -61,11 +61,10 @@ internal static partial class NetdataCard
             : NetdataMetrics.BuiltIn.TryGetValue(slot.Settings.Data.Trim(), out var builtIn) ? builtIn.Label
             : slot.Settings.Data.Trim();
         var hasData = series?.Any(value => value is not null) == true;
-        // The newest point without data means there's no current value; an older one's isn't shown as if it were.
-        var latest = series is { Count: > 0 } ? series[0] : null;
+        // Netdata's newest point is often still empty while it collects it; the current value is the newest that has data.
+        var latest = Latest(series);
         var problem = slot.Metric is null ? "Unknown data: check this chart's settings."
             : !hasData ? "No data."
-            : latest is null ? "No current value."
             : null;
         var full = slot.Metric is null || series is null ? 1 : FullScale(slot.Metric, series);
         var oldestFirst = series?.Reverse().ToList() ?? [];
@@ -93,6 +92,9 @@ internal static partial class NetdataCard
     /// <summary>The value a gauge is full at: the metric's own (100 for percentages), else the highest value in the window.</summary>
     internal static double FullScale(NetdataMetric metric, IReadOnlyList<double?> series) =>
         metric.Max ?? (series.Max() is { } peak && peak > 0 ? peak : 1);
+
+    /// <summary>The newest point that has data (the series is newest first); empty points are skipped, never read as 0.</summary>
+    internal static double? Latest(IReadOnlyList<double?>? series) => series?.FirstOrDefault(value => value is not null);
 
     /// <summary><c>ring</c> for Organizr's easy pie chart, <c>line</c> for line charts, else <c>gauge</c>.</summary>
     internal static string Style(string? chart)
