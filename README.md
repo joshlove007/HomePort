@@ -45,7 +45,8 @@ docker run -d -p 8080:8080 -v homeport-config:/config \
 The Docker image is built from `docker/Dockerfile` and published to Docker Hub as
 [`joshlove007/homeport`](https://hub.docker.com/r/joshlove007/homeport) from the `main` branch.
 
-To run it on a Synology NAS behind DSM's reverse proxy and switch over from Organizr, see [docs/deploy.md](docs/deploy.md).
+To run it on a Synology NAS behind DSM's reverse proxy, see [docs/deploy.md](docs/deploy.md). To switch over from a
+running Organizr, follow the step-by-step runbook in [docs/cutover.md](docs/cutover.md).
 
 ## Not affiliated with Organizr
 
