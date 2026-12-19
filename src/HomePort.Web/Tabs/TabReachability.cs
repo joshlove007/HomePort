@@ -5,6 +5,14 @@ using HomePort.Web.Gate.Proxy;
 
 namespace HomePort.Web.Tabs;
 
+/// <summary>What <see cref="TabReachability"/> says about a tab's app; <see cref="Unknown"/> when it won't or can't ask.</summary>
+internal enum Reachability
+{
+    Up,
+    Down,
+    Unknown,
+}
+
 /// <summary>
 /// "Is this tab's app answering?" for the portal. Chromium fires <c>load</c> for its own error page inside a
 /// cross-origin frame, so a down app looks loaded; portal.js asks here after <c>load</c> and when a tab times out.
@@ -12,12 +20,13 @@ namespace HomePort.Web.Tabs;
 /// sends (Host, cookies, the query) picks what is contacted. One HEAD, then a GET when HEAD isn't allowed or a proxy in
 /// front says the app is down, <see cref="Timeout"/> in all, through the frame check's handler: no cookies, no proxy, no
 /// redirects followed, never to loopback, link-local or metadata addresses. Any answer counts as up except a proxy's
-/// 502, 503 or 504; no answer in time, a refusal or an unknown name is down. An address it won't contact, or a
-/// certificate it doesn't trust, can't be judged and reads as up. Gated apps use the gate's own health check instead.
+/// 502, 503 or 504; no answer in time, a refusal or an unknown name is down. An address it won't contact is unknown
+/// (portal.js then offers a way out after a while); a certificate it doesn't trust still answered, so that's up.
+/// Gated apps use the gate's own health check instead (unknown until its first check).
 /// Answers are kept <see cref="CacheFor"/> per tab, a tab is never probed more than once per <see cref="MinGap"/>
 /// (Try again included), and each caller may start <see cref="ChecksPerMinute"/> checks a minute, counted in a window
-/// shared by everyone that starts afresh each minute, for at most <see cref="MaxCallers"/> callers. Only up or down ever
-/// comes out.
+/// shared by everyone that starts afresh each minute, for at most <see cref="MaxCallers"/> callers. Only up, down or
+/// unknown ever comes out.
 /// </summary>
 internal sealed class TabReachability(FrameCheckSettings settings, GateConfig gate, GateHealth gateHealth, TimeProvider time)
 {
@@ -40,7 +49,7 @@ internal sealed class TabReachability(FrameCheckSettings settings, GateConfig ga
     private readonly Dictionary<string, int> _counts = [];
     private DateTime _windowStart = DateTime.MinValue;
 
-    private sealed record Answer(string Url, Task<bool> Up, DateTime Started);
+    private sealed record Answer(string Url, Task<Reachability> State, DateTime Started);
 
     /// <summary>
     /// Who a check counts against: a signed-in user by id; a guest by address, IPv6 by its /64 (what one household or
@@ -73,22 +82,22 @@ internal sealed class TabReachability(FrameCheckSettings settings, GateConfig ga
     /// already started their share of checks this minute. <paramref name="fresh"/> (Try again) skips a kept answer once
     /// it is <see cref="MinGap"/> old.
     /// </summary>
-    public async Task<bool?> IsUpAsync(int tabId, Uri app, string caller, bool fresh, CancellationToken cancellationToken)
+    public async Task<Reachability?> CheckAsync(int tabId, Uri app, string caller, bool fresh, CancellationToken cancellationToken)
     {
         if (gate.Match(new HostString(app.IdnHost)) is { } route)
         {
-            return gateHealth.Status(route.Id)?.Up ?? true;
+            return gateHealth.Status(route.Id) is { } health ? (health.Up ? Reachability.Up : Reachability.Down) : Reachability.Unknown;
         }
 
         var url = app.AbsoluteUri;
         var now = time.GetUtcNow().UtcDateTime;
-        Task<bool> answer;
+        Task<Reachability> answer;
         lock (_sync)
         {
             var kept = _answers.TryGetValue(tabId, out var found) && found.Url == url ? found : null;
             if (kept is not null && (now - kept.Started < MinGap || (!fresh && now - kept.Started < CacheFor)))
             {
-                answer = kept.Up;
+                answer = kept.State;
             }
             else if (!TryStart(caller, now))
             {
@@ -104,7 +113,8 @@ internal sealed class TabReachability(FrameCheckSettings settings, GateConfig ga
 
         return await answer.WaitAsync(cancellationToken);
     }
-    private async Task<bool> ProbeAsync(Uri app)
+
+    private async Task<Reachability> ProbeAsync(Uri app)
     {
         var limit = settings.Timeout < Timeout ? settings.Timeout : Timeout;
         var certificateRefused = false;
@@ -117,19 +127,19 @@ internal sealed class TabReachability(FrameCheckSettings settings, GateConfig ga
             var status = head is null or 405 or 501 || IsGatewayFailure(head.Value)
                 ? await StatusAsync(http, HttpMethod.Get, app, hangUpIsAnswer: false, budget.Token)
                 : head;
-            return status is not { } code || !IsGatewayFailure(code);
+            return status is { } code && IsGatewayFailure(code) ? Reachability.Down : Reachability.Up;
         }
         catch (Exception exception) when (FrameCheck.IsBlockedAddress(exception))
         {
-            return true;
+            return Reachability.Unknown;
         }
         catch (HttpRequestException) when (certificateRefused)
         {
-            return true;
+            return Reachability.Up;
         }
         catch (Exception exception) when (exception is HttpRequestException or IOException or OperationCanceledException)
         {
-            return false;
+            return Reachability.Down;
         }
     }
 

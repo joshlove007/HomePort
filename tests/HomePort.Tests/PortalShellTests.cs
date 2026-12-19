@@ -228,6 +228,9 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         Assert.Contains("<h2 data-hp-reason=\"timeout insecure blocked\">Pane Sonarr didn't load here</h2>", pane, StringComparison.Ordinal);
         Assert.Contains("class=\"hp-button\" href=\"https://pane-sonarr.example.test/?u=pane-user\" target=\"_blank\" rel=\"noopener\"", pane, StringComparison.Ordinal);
         Assert.Contains("data-hp-retry", pane, StringComparison.Ordinal);
+        // For an app HomePort can't check, a bar portal.js shows over it with the same ways out.
+        Assert.Matches("<div class=\"hp-pane-hint\" role=\"status\">\\s*<span>Not loading\\?</span>\\s*<a href=\"https://pane-sonarr\\.example\\.test/\\?u=pane-user\" target=\"_blank\" rel=\"noopener\">Open Pane Sonarr in a new window</a>", pane);
+        Assert.Contains("data-hp-hint-close aria-label=\"Dismiss\"", pane, StringComparison.Ordinal);
         Assert.DoesNotContain("Edit tab", pane, StringComparison.Ordinal);
         Assert.DoesNotContain("/admin/tabs", userHtml, StringComparison.Ordinal);
         Assert.Contains($"href=\"/admin/tabs?edit={tab.Id}\">Edit tab</a>", adminHtml, StringComparison.Ordinal);

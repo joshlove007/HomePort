@@ -11,7 +11,7 @@ public abstract partial class CustomHtmlWidget
 
     public const string Icon = "materialize::language-html5";
 
-    /// <summary>Fits frames whose block may run scripts to their content's height.</summary>
+    /// <summary>Fits each block's frame to its content's height, up to the block's height setting.</summary>
     public const string ScriptPath = "js/widgets/customhtml.js";
 
     /// <summary>Which block, 1 to 8.</summary>
@@ -25,6 +25,8 @@ public abstract partial class CustomHtmlWidget
         {
             title,
             frame = CustomHtmlFrame.Url(context.Item.Type, settings),
+            // A block whose scripts may not run is measured by a hidden copy that only runs HomePort's height script.
+            sizer = settings.AllowScripts ? null : CustomHtmlFrame.SizerUrl(context.Item.Type, settings),
             height = settings.EffectiveHeight,
             frameTitle = title.Length > 0 ? title : $"Custom HTML {Block}",
         };
