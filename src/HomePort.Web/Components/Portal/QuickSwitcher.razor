@@ -1,4 +1,4 @@
-@* The quick switcher: Ctrl+K (Cmd+K on a Mac), "/" or the header's Search pill opens it. A search box over every tab
+@* The quick switcher: Ctrl+K (Cmd+K on a Mac) or the header's Search pill opens it. A search box over every tab
    the caller can see and, for Co-Admins and up, the admin pages; js/palette.js filters and moves the selection, and
    Enter opens the entry the way the sidebar does (tab links carry data-hp-tab, so portal.js switches panes). The
    rows are links, so a mouse works without any of that. *@
@@ -10,7 +10,9 @@
             @HomePortHeader.Svg(Icons.Material.Filled.Search)
             <input id="hp-palette-input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="true"
                    aria-controls="hp-palette-list" autocomplete="off" spellcheck="false" placeholder="@Placeholder" />
-            <kbd class="hp-palette-esc">Esc</kbd>
+            <button type="button" class="hp-icon-button hp-palette-close" data-hp-palette-close aria-label="Close search" title="Close (Esc)">
+                @HomePortHeader.Svg(Icons.Material.Filled.Close)
+            </button>
         </div>
         <ul id="hp-palette-list" class="hp-palette-list" role="listbox" aria-label="Results">
             @for (var i = 0; i < Entries.Count; i++)
