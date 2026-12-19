@@ -9,8 +9,12 @@
     <base href="/" />
     <ResourcePreloader />
     <link rel="icon" type="image/svg+xml" href="@Assets["homeport-logo.svg"]" />
-    @* Installable ("Add to Home Screen") without a service worker: nothing is cached for offline use. *@
-    <link rel="manifest" href="@Assets["manifest.webmanifest"]" />
+    @* Installable ("Add to Home Screen") unless an admin turned it off (Admin > Portal > Installable app). The service
+       worker js/pwa.js installs only ever keeps fingerprinted static files and the offline page (docs/development.md). *@
+    @if (_pwa)
+    {
+        <link rel="manifest" href="@Assets["manifest.webmanifest"]" />
+    }
     <link rel="apple-touch-icon" href="pwa/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-title" content="HomePort" />
     <link rel="stylesheet" href="@Assets["_content/MudBlazor/MudBlazor.min.css"]" />
@@ -31,6 +35,10 @@
     }
     <script src="@Assets["_framework/blazor.web.js"]"></script>
     <script src="@Assets["_content/MudBlazor/MudBlazor.min.js"]"></script>
+    @if (!_failed)
+    {
+        <script src="@Assets["js/pwa.js"]" data-pwa="@(_pwa ? "on" : "off")" data-origin="@_pwaOrigin" defer></script>
+    }
     @if (_adminSwitcher.Count > 0)
     {
         <script src="@Assets["js/palette.js"]"></script>
@@ -50,9 +58,21 @@
 
     private IReadOnlyList<HomePort.Web.Components.Portal.QuickSwitcherEntry> _adminSwitcher = [];
     private string _theme = Layout.HeaderTheme.System;
+    private bool _failed;
+    private bool _pwa = true;
+    private string? _pwaOrigin;
 
     protected override async Task OnInitializedAsync()
     {
+        // While showing an error page, don't touch the database again: it may be what failed.
+        _failed = HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is not null;
+        if (!_failed)
+        {
+            var settings = HttpContext.RequestServices.GetRequiredService<SettingsStore>();
+            _pwa = (await Pwa.PwaSettings.ReadAsync(settings, HttpContext.RequestAborted)).Enabled;
+            _pwaOrigin = Pwa.PwaEndpoints.PortalOrigin(HttpContext.RequestServices.GetRequiredService<Hosting.HomePortOptions>());
+        }
+
         // Every interactive page is an admin page.
         if (PageRenderMode is not null && HttpContext.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>() is null)
         {

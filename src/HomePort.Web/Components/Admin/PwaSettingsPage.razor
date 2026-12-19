@@ -1,0 +1,65 @@
+@page "/admin/app"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Installable app", Icon = Icons.Material.Filled.InstallDesktop, Group = "Portal", Order = 32)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Web.Pwa
+
+<PageTitle>Installable app · Admin · HomePort</PageTitle>
+
+<AdminPageShell Title="Installable app"
+                Description="Lets people add HomePort to their home screen or desktop as an app, with an offline page when the server can't be reached.">
+    <Help>
+        <p>
+            Browsers offer to install HomePort from its web app manifest. A small service worker keeps only HomePort's own
+            versioned files (styles, scripts, icons) and an offline page. It never stores pages, the API, sign-in or the
+            gate, and it leaves your apps' tabs alone.
+        </p>
+        <p>
+            Turning it off removes the manifest from every page and removes the service worker and its files from each
+            browser the next time it opens HomePort. Apps people already installed stay on their devices until they remove them.
+        </p>
+    </Help>
+    <ChildContent>
+        @if (_form is null)
+        {
+            <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="96px" aria-label="Loading" />
+        }
+        else
+        {
+            <MudPaper Outlined="true" Class="pa-4">
+                <MudSwitch T="bool" @bind-Value="_form.Enabled" Disabled="_busy" Color="Color.Primary" Label="Offer HomePort as an installable app" />
+            </MudPaper>
+            <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
+        }
+    </ChildContent>
+</AdminPageShell>
+
+@code {
+    private PwaSettings? _form;
+    private readonly FormSnapshot _saved = new();
+    private bool _busy;
+
+    private protected override async Task LoadAsync()
+    {
+        _form = await ReadAsync(db => PwaSettings.ReadAsync(new SettingsStore(db, Time), CancellationToken.None));
+        _saved.Take(_form);
+    }
+
+    private void Discard() => _form = _saved.Restore<PwaSettings>();
+
+    private async Task SaveAsync()
+    {
+        var enabled = _form!.Enabled;
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => PwaSettings.SaveAsync(services, caller, Time, enabled), "Installable app settings saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
