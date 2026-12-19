@@ -241,7 +241,8 @@
         _busy = true;
         try
         {
-            var settings = _settings!;
+            // A copy, so edits made while the save is running can't slip in between its checks and the write.
+            var settings = FormSnapshot.Copy(_settings!);
             var typed = new SecurityAlertSecrets(_webhookUrl, _webhookSecret, _ntfyTopic, _ntfyToken);
             await ChangeInScopeAsync((services, caller) => SecurityAlertsAdmin.SaveAsync(services, caller, settings, typed), "Security alerts saved");
         }
