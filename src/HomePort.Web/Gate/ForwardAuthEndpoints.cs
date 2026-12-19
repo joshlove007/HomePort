@@ -203,6 +203,7 @@ internal static class ForwardAuthEndpoints
         headers["Remote-User"] = HeaderValue(caller.Username);
         headers["Remote-Email"] = HeaderValue(caller.Email);
         headers["Remote-Groups"] = HeaderValue(caller.GroupName);
+        headers["Remote-Name"] = HeaderValue(caller.NameToShow);
     }
 
     /// <summary>

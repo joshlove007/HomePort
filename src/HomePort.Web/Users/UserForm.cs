@@ -1,0 +1,180 @@
+using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth;
+using HomePort.Web.Users.Identity;
+
+namespace HomePort.Web.Users;
+
+/// <summary>What the Users page's dialog edits. The password is only used when adding.</summary>
+public sealed class UserForm
+{
+    public string Username { get; set; } = string.Empty;
+
+    public string? Email { get; set; }
+
+    public string? DisplayName { get; set; }
+
+    public string? PrincipalName { get; set; }
+
+    /// <summary>Other email addresses, one per line (commas and spaces work too).</summary>
+    public string? OtherEmails { get; set; }
+
+    public string Password { get; set; } = string.Empty;
+
+    public int GroupId { get; set; }
+
+    public bool Locked { get; set; }
+
+    public bool Disabled { get; set; }
+
+    public static UserForm From(User user) => new()
+    {
+        Username = user.Username,
+        Email = user.Email,
+        DisplayName = user.DisplayName,
+        PrincipalName = user.PrincipalName,
+        OtherEmails = string.Join('\n', user.OtherEmailList()),
+        GroupId = user.GroupId,
+        Locked = user.Locked,
+        Disabled = user.Disabled,
+    };
+
+    /// <summary>The other addresses as a list.</summary>
+    public IEnumerable<string> OtherEmailList() =>
+        (OtherEmails ?? string.Empty).Split([',', ';', ' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries);
+}
+
+/// <summary>
+/// The Users page's add and save, as the caller runs them inside its write transaction (<c>AdminPage.ChangeAsync</c>).
+/// Fields a directory or single sign-on provider manages can't change here, whoever saves (<see cref="UserIdentity"/>).
+/// </summary>
+internal static class UserFormSave
+{
+    public static async Task<AdminError?> CreateAsync(HomePortDb db, CurrentUser caller, UserForm form, TimeProvider time, int minimumPasswordLength, CancellationToken cancellationToken)
+    {
+        if (form.Password.Length > 0 && form.Password.Length < minimumPasswordLength)
+        {
+            return new AdminError(StatusCodes.Status409Conflict, $"Use a password of at least {minimumPasswordLength} characters");
+        }
+
+        var (user, error) = await UserRules.CreateAsync(db, form.Username, form.Password, form.Email, emailRequired: false, time, cancellationToken);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        if (await UserRules.CheckGroupChangeAsync(db, caller, user!, form.GroupId, cancellationToken) is { } groupError)
+        {
+            return groupError;
+        }
+
+        user!.GroupId = form.GroupId;
+        var changed = new List<string>();
+        if (await ApplyIdentityAsync(db, user, form, changed, cancellationToken) is { } identityError)
+        {
+            return identityError;
+        }
+
+        db.Users.Add(user);
+        await db.SaveChangesAsync(cancellationToken);
+        AdminAudit.Add(db, caller, time, "user.create", AdminAudit.Describe("User", user.Id, user.Username, changed));
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    public static async Task<AdminError?> UpdateAsync(HomePortDb db, CurrentUser caller, int id, UserForm form, TimeProvider time, CancellationToken cancellationToken)
+    {
+        var user = await db.Users.FindAsync([id], cancellationToken);
+        if (user is null)
+        {
+            return new AdminError(StatusCodes.Status404NotFound, "User was not found");
+        }
+
+        if (UserRules.CheckCanManage(caller, user) is { } notAdmin)
+        {
+            return notAdmin;
+        }
+
+        var changed = new List<string>();
+        var identifierChanged = false;
+        var username = form.Username.Trim();
+        if (!string.Equals(username, user.Username, StringComparison.Ordinal))
+        {
+            if (await UserRules.CheckUsernameAsync(db, username, user.Id, cancellationToken) is { } usernameError)
+            {
+                return usernameError;
+            }
+
+            identifierChanged |= !UserRules.SameIdentifier(username, user.Username);
+            user.Username = username;
+            changed.Add("username");
+        }
+
+        // An emptied box clears the address, which a directory or provider that manages it refuses like any change.
+        var email = string.IsNullOrWhiteSpace(form.Email) ? null : form.Email.Trim();
+        if (!string.Equals(email, user.Email, StringComparison.Ordinal))
+        {
+            if (await UserRules.CheckEmailChangeAsync(db, email, user.Id, cancellationToken) is { } emailError)
+            {
+                return emailError;
+            }
+
+            identifierChanged |= !UserRules.SameIdentifier(email, user.Email);
+            await UserRules.SetEmailAsync(db, user, email, cancellationToken);
+            changed.Add("email");
+        }
+
+        if (identifierChanged)
+        {
+            UserRules.NoteIdentifierChange(caller, user);
+        }
+
+        if (await ApplyIdentityAsync(db, user, form, changed, cancellationToken) is { } identityError)
+        {
+            return identityError;
+        }
+
+        if (form.GroupId != user.GroupId)
+        {
+            if (await UserRules.CheckGroupChangeAsync(db, caller, user, form.GroupId, cancellationToken) is { } groupError)
+            {
+                return groupError;
+            }
+
+            user.GroupId = form.GroupId;
+            changed.Add("group");
+        }
+
+        if ((form.Locked && !user.Locked) || (form.Disabled && !user.Disabled))
+        {
+            if (await UserRules.CheckDisableAsync(db, caller, user, cancellationToken) is { } disableError)
+            {
+                return disableError;
+            }
+
+            // Locking or disabling ends anything pending for the account (see User.SecurityStamp).
+            user.RotateSecurityStamp();
+        }
+
+        if (form.Locked != user.Locked)
+        {
+            user.Locked = form.Locked;
+            changed.Add("locked");
+        }
+
+        if (form.Disabled != user.Disabled)
+        {
+            user.Disabled = form.Disabled;
+            changed.Add("disabled");
+        }
+
+        AdminAudit.Add(db, caller, time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
+        await db.SaveChangesAsync(cancellationToken);
+        return null;
+    }
+
+    private static async Task<AdminError?> ApplyIdentityAsync(HomePortDb db, User user, UserForm form, List<string> changed, CancellationToken cancellationToken) =>
+        await UserIdentityEdits.SetDisplayNameAsync(db, user, form.DisplayName, changed, cancellationToken)
+        ?? await UserIdentityEdits.SetPrincipalNameAsync(db, user, form.PrincipalName, changed, cancellationToken)
+        ?? await UserIdentityEdits.SetOtherEmailsAsync(db, user, form.OtherEmailList(), changed, cancellationToken);
+}

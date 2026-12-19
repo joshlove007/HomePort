@@ -532,5 +532,12 @@ where listed in settings.md.
     email changed, doesn't store it from a directory, single sign-on or an import, and clears it at startup from
     accounts that already had it (with an audit entry), so `X-Organizr-Email` never makes such a guest look like a real
     person.
+19. **Sign-in names find one account, and the directory checks that account's own name.** Besides the user name,
+    the password sign-in takes an account's principal name or any of its email addresses (HomePort's identity
+    attributes, docs/development.md "Identity attributes"), but only when exactly one account has it; otherwise the
+    sign-in fails like an unknown name. Once the typed name found an account, the directory bind uses that account's
+    user name with the configured prefix and suffix, so a different directory person whose sign-in name happens to be
+    the account's email no longer gets into it (Organizr signed them in, §2.1). `X-Organizr-User` and
+    `X-Organizr-Email` keep meaning the user name and the primary email.
 Each divergence must be listed in HomePort's compatibility notes and covered by a parity test that
 expects the *documented* difference.

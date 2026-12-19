@@ -53,8 +53,8 @@ does. Blocked and disabled accounts have no valid session, so they only pass `99
 | `rd` | Optional page to return to after signing in. Otherwise HomePort builds it from `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Uri` (or `X-Original-URI`), only when the request comes from a trusted proxy. Either way it must be on a protected host. |
 | `redirect=1` | Answer a `302` to the sign-in page instead of the `401`, for proxies that pass the check's answer to the browser (Traefik, Caddy). |
 
-On `200` the response carries `Remote-User`, `Remote-Email` and `Remote-Groups` (the group's name) for signed-in
-people. On `401` it carries `X-HomePort-Signin` with the absolute sign-in URL, for example
+On `200` the response carries `Remote-User` (the short user name), `Remote-Email` (the primary address),
+`Remote-Groups` (the group's name) and `Remote-Name` (the display name, else the user name) for signed-in people. On `401` it carries `X-HomePort-Signin` with the absolute sign-in URL, for example
 `https://homepage.example.com/signin?rd=https%3A%2F%2Fsonarr.example.com%2Fcalendar%3Fweek%3D2`; only the `rd` value
 is percent-encoded, so the return URL survives with its query string. A `403` has neither: the person is signed in,
 sending them to the sign-in page wouldn't help. The install API key grants nothing here.
@@ -75,12 +75,14 @@ server {
         auth_request_set $homeport_user $upstream_http_remote_user;
         auth_request_set $homeport_email $upstream_http_remote_email;
         auth_request_set $homeport_groups $upstream_http_remote_groups;
+        auth_request_set $homeport_name $upstream_http_remote_name;
         error_page 401 = @homeport_signin;
 
-        # Always set all three, so a browser can't send its own. An empty value (a guest) drops the header.
+        # Always set all four, so a browser can't send its own. An empty value (a guest) drops the header.
         proxy_set_header Remote-User $homeport_user;
         proxy_set_header Remote-Email $homeport_email;
         proxy_set_header Remote-Groups $homeport_groups;
+        proxy_set_header Remote-Name $homeport_name;
         proxy_pass http://sonarr:8989;
     }
 
@@ -101,7 +103,7 @@ server {
 }
 ```
 
-Apps behind the proxy trust `Remote-User`, `Remote-Email` and `Remote-Groups`, so every example sets or removes all three
+Apps behind the proxy trust `Remote-User`, `Remote-Email`, `Remote-Groups` and `Remote-Name`, so every example sets or removes all four
 on every request: otherwise a browser could send them itself, for example on a page that allows guests (`group=999`),
 where HomePort answers without them.
 
@@ -116,7 +118,7 @@ http:
     homeport:
       forwardAuth:
         address: "http://homeport:8080/auth/check?group=4&redirect=1"
-        authResponseHeaders: ["Remote-User", "Remote-Email", "Remote-Groups"]
+        authResponseHeaders: ["Remote-User", "Remote-Email", "Remote-Groups", "Remote-Name"]
     # An empty value removes the header: drop whatever the browser sent before HomePort's answer is copied in.
     homeport-clear:
       headers:
@@ -124,6 +126,7 @@ http:
           Remote-User: ""
           Remote-Email: ""
           Remote-Groups: ""
+          Remote-Name: ""
   routers:
     sonarr:
       rule: "Host(`sonarr.example.com`)"
@@ -143,9 +146,10 @@ sonarr.example.com {
         request_header -Remote-User
         request_header -Remote-Email
         request_header -Remote-Groups
+        request_header -Remote-Name
         forward_auth homeport:8080 {
             uri /auth/check?group=4&redirect=1
-            copy_headers Remote-User Remote-Email Remote-Groups
+            copy_headers Remote-User Remote-Email Remote-Groups Remote-Name
         }
         reverse_proxy sonarr:8989
     }
@@ -163,7 +167,8 @@ The Organizr forward-auth endpoint as docs/spec/api/auth.md describes it, so an 
   `apikey` query, as `Organizr API` at level 0), else a guest. An `organizr_token_<uuid>` that isn't valid makes the
   caller a guest whose email reads `guest@guest.com` (in `data.email` and `X-Organizr-Email`), as in Organizr. No account may have that address (auth-and-sso.md §9 item 18).
 - Allowed: `200` with Organizr's JSON envelope and `X-Organizr-User`, `X-Organizr-Email`, `X-Organizr-Group` (plus
-  `Remote-User`, `Remote-Email`, `Remote-Groups` for signed-in people). Anything else: `401`. Header values keep visible
+  `Remote-User`, `Remote-Email`, `Remote-Groups`, `Remote-Name` for signed-in people). `X-Organizr-User` is always the
+  short user name and `X-Organizr-Email` the primary address, whatever display name or principal name the account has. Anything else: `401`. Header values keep visible
   ASCII and inner spaces as they are; `%`, control characters, non-ASCII letters and leading or trailing spaces are
   percent-encoded as UTF-8 (`josé` becomes `jos%C3%A9`, a literal `jos%C3%A9` becomes `jos%25C3%25A9`), so two
   different names never produce the same header.
