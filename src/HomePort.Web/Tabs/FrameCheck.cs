@@ -346,7 +346,9 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
             throw;
         }
     }
-    private static bool IsBlockedAddress(Exception exception)
+
+    /// <summary>Whether <paramref name="exception"/> comes from <see cref="ConnectAsync"/> refusing the address.</summary>
+    internal static bool IsBlockedAddress(Exception exception)
     {
         for (Exception? current = exception; current is not null; current = current.InnerException)
         {
