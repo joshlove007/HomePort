@@ -30,6 +30,7 @@ internal static class CompatEndpoints
         });
         api.MapAuthCompat();
         api.MapLdapTestCompat();
+        api.MapTestCompat();
         api.MapOidcCompat();
         api.MapJellyfinPluginCompat();
         api.MapTabsCompat();
