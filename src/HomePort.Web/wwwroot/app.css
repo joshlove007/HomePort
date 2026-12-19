@@ -1263,6 +1263,82 @@ details[open] > .hp-icon-button,
   display: none;
 }
 
+/* "Not loading? Open <app> in a new window · Try again": a bar at the bottom of an app HomePort can't check, over the
+   app but not blocking it (FramePaneStatus.razor; portal.js sets data-hint). */
+.hp-pane-hint {
+  display: none;
+}
+
+.hp-scripted .hp-pane[data-state="loaded"][data-hint="unknown"] > .hp-pane-hint {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  box-sizing: border-box;
+  max-width: calc(100% - 32px);
+  padding: 4px 4px 4px 16px;
+  border: 1px solid var(--hp-border);
+  border-radius: var(--hp-radius);
+  background: var(--hp-surface);
+  color: var(--hp-text);
+  box-shadow: var(--hp-shadow);
+  font-size: .875rem;
+  line-height: 1.5;
+  transform: translateX(-50%);
+}
+
+.hp-pane-hint a,
+.hp-pane-hint button:not(.hp-pane-hint-close) {
+  padding: 6px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--hp-selected-text);
+  font: inherit;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.hp-pane-hint a:hover,
+.hp-pane-hint button:not(.hp-pane-hint-close):hover {
+  text-decoration: underline;
+}
+
+.hp-pane-hint-dot {
+  color: var(--hp-muted);
+}
+
+.hp-pane-hint-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--hp-muted);
+  cursor: pointer;
+}
+
+.hp-pane-hint-close:hover {
+  background: var(--hp-hover);
+  color: var(--hp-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hp-scripted .hp-pane[data-state="loaded"][data-hint="unknown"] > .hp-pane-hint {
+    animation: hp-fade-in var(--hp-motion-medium) var(--hp-ease);
+  }
+}
+
 /* Quick switcher (QuickSwitcher.razor, js/palette.js): a centred search box over a dimmed page. */
 .hp-palette {
   position: fixed;

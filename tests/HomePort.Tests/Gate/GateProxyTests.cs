@@ -577,8 +577,8 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         var up = await client.GetStringAsync(new Uri(TabsEndpoints.ReachablePath(tabs[0].Id), UriKind.Relative), Cancel);
         var down = await client.GetStringAsync(new Uri(TabsEndpoints.ReachablePath(tabs[1].Id), UriKind.Relative), Cancel);
 
-        Assert.Equal("{\"up\":true}", up);
-        Assert.Equal("{\"up\":false}", down);
+        Assert.Equal("{\"state\":\"up\"}", up);
+        Assert.Equal("{\"state\":\"down\"}", down);
     }
 
     private async Task<(string Code, string State)> NewCodeAsync(string session)

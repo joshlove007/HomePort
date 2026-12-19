@@ -543,21 +543,26 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Is the app answering?** Iframe panes carry `data-tab-id`. After the first `load` of another site's page (the app
   stays covered while it asks, for 1.5 seconds at most), when a tab times out, and when a page arrives after the
   timeout (the timeout card stays until the answer), `portal.js` asks
-  `GET /api/tabs/{id}/reachable` (`Tabs/TabReachability.cs`) and shows the `down` card on `{"up": false}`; any other
+  `GET /api/tabs/{id}/reachable` (`Tabs/TabReachability.cs`) and shows the `down` card on `{"state": "down"}`. On
+  `{"state": "unknown"}` (an address the server won't contact, below) the app shows as usual and, if nobody has clicked
+  into it 8 seconds after it started loading (focus moving into its frame counts), a bar at the bottom of the pane says
+  "Not loading? Open <app> in a new window · Try again" with a dismiss button (`.hp-pane-hint` in
+  `FramePaneStatus.razor`, `data-hint="unknown"` on the pane): Chromium's own error page for an app on this computer
+  that refuses the connection fires `load` like any page, and the server can't ask. Any other
   answer, an error or a 429 changes nothing. Try again and the header's reload add `?fresh=1` (ignored for guests).
   The server only ever checks the tab's stored address, and only an absolute http(s) one without URL variables:
   `{domain}` is the request's Host and the others are the caller's own values, so a tab using any of them, or a
-  relative or protocol-relative address, is never contacted and reads as up. Only for an enabled
+  relative or protocol-relative address, is never contacted and reads as unknown. Only for an enabled
   iframe tab the caller can see (404 otherwise, guests included for guest tabs). One HEAD, then a GET when HEAD gets
   405/501 or a hang-up, or when a proxy answers 502/503/504; 3 seconds in all; the frame check's handler (no cookies or
   proxy, no redirects followed, never loopback, link-local, multicast or cloud metadata addresses). Any answer is up
-  except 502, 503 and 504 after the GET; a timeout, refusal or unknown name is down; an address it won't contact or a
-  certificate it doesn't trust can't be judged and reads as up. A tab whose host is on the built-in gate uses the
-  gate's own health check (`GateHealth`, once a minute) and contacts nothing. Answers are kept 30 seconds per tab,
+  except 502, 503 and 504 after the GET; a timeout, refusal or unknown name is down; an address it won't contact is
+  unknown, and a certificate it doesn't trust still answered, so that's up. A tab whose host is on the built-in gate
+  uses the gate's own health check (`GateHealth`, once a minute; unknown before its first check) and contacts nothing. Answers are kept 30 seconds per tab,
   shared by everyone, and a tab is probed at most once every 5 seconds whoever asks (`fresh` included). Each caller (a
   user by id, a guest by address, IPv6 by its /64) may start 20 checks a minute; the counts start afresh each minute
   and hold at most 4096 callers (newcomers past that get 429 until the next minute). The answer is only
-  `{"up": true|false}`, never a status code, body or timing, and nothing is audited.
+  `{"state": "up"|"down"|"unknown"}`, never a status code, body or timing, and nothing is audited.
 - **Server hint.** The tab editor's frame check remembers saved tabs that refuse framing (`Tabs/TabFrameHints.cs`,
   above); `Home.razor` renders `data-frame-hint="blocked"` on that tab's `section.hp-pane` and no iframe `src`, and
   `portal.js` shows the failure panel straight away instead of loading the app (Try again still loads it). The
