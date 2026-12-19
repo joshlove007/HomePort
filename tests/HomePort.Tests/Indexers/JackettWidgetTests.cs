@@ -247,6 +247,8 @@ public sealed class JackettWidgetTests : IDisposable
     [InlineData("https://tracker.example.test/details.php?id=1&torrent_pass=abc", null)]
     [InlineData("https://tracker.example.test/details.php?id=1&u%69d=7", null)]
     [InlineData("https://tracker.example.test/details;jsessionid=abc?id=1", null)]
+    [InlineData("https://tracker.example.test/details%3Bjsessionid=abc?id=1", null)]
+    [InlineData("https://tracker.example.test/details%3bjsessionid=abc?id=1", null)]
     [InlineData("https://user:pw@tracker.example.test/details.php?id=1", null)]
     [InlineData("ftp://tracker.example.test/details?id=1", null)]
     public void Details_links_only_keep_parameters_that_name_a_torrent(string url, string? expected) =>

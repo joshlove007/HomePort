@@ -78,7 +78,8 @@ public static class IndexerLinks
         if (string.IsNullOrWhiteSpace(url) || url.Length > MaxUrlLength ||
             !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
-            uri.UserInfo.Length > 0 || string.IsNullOrEmpty(uri.Host) || uri.AbsolutePath.Contains(';', StringComparison.Ordinal))
+            uri.UserInfo.Length > 0 || string.IsNullOrEmpty(uri.Host) ||
+            Uri.UnescapeDataString(uri.AbsolutePath).Contains(';', StringComparison.Ordinal))
         {
             return null;
         }
