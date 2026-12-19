@@ -89,17 +89,19 @@ internal static class CredentialBindings
     }
 
     /// <summary>
-    /// The importer's side of the rule when it skips secrets (<see cref="KeepCredentialAddresses"/>): for each binding of
-    /// <paramref name="section"/> with a stored credential, the properties <see cref="NeedsSecretsAgain"/> reads (URL,
-    /// override, certificate options) go back to their saved values until the change no longer needs it. Returns a note
-    /// for the report about each binding whose settings were kept.
+    /// The importer's side of the rule (<see cref="KeepCredentialAddresses"/>): for each binding of <paramref name="section"/>
+    /// with a credential HomePort keeps (one of <paramref name="storedSecrets"/>, or a file reference in the saved
+    /// section, which wins at runtime whatever the import stores), the properties <see cref="NeedsSecretsAgain"/> reads
+    /// (address, override, TLS options) go back to their saved values until the change no longer needs it. Returns a
+    /// note for the report about each binding whose settings were kept.
     /// </summary>
     public static IReadOnlyList<string> KeepForImport(string section, JsonObject saved, JsonObject merged, IReadOnlySet<string> storedSecrets)
     {
         var notes = new List<string>();
         foreach (var binding in All.Where(b => b.Section == section))
         {
-            if (!binding.Secrets.Any(storedSecrets.Contains) && !binding.Files.Any(file => Text(saved[file]).Trim().Length > 0))
+            var file = Array.Find(binding.Files, file => Text(saved[file]).Trim().Length > 0);
+            if (file is null && !binding.Secrets.Any(storedSecrets.Contains))
             {
                 continue;
             }
@@ -138,9 +140,11 @@ internal static class CredentialBindings
 
             if (kept.Count > 0)
             {
-                notes.Add($"{section}: kept HomePort's saved {string.Join(", ", kept)} instead of Organizr's, because secrets weren't " +
-                          "imported and the stored credential would otherwise go to another address or with a weaker certificate check. " +
-                          "To use Organizr's, change it on the admin page and enter the credential again.");
+                var why = file is null
+                    ? "secrets weren't imported and the stored credential"
+                    : $"HomePort reads the credential from the file named in {section}.{file}, which";
+                notes.Add($"{section}: kept HomePort's saved {string.Join(", ", kept)} instead of Organizr's, because {why} would otherwise " +
+                          "go to another address or with weaker TLS. To use Organizr's, change it on the admin page and enter the credential again.");
             }
         }
 

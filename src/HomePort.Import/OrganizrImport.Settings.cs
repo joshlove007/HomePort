@@ -79,10 +79,11 @@ public sealed partial class OrganizrImport
         WarnAboutWeakSettings(run, sections);
 
         var count = run.Report.Count("Settings sections");
-        // Skipped secrets stay as stored, so a changed URL must not take them along (KeepCredentialAddresses).
-        IReadOnlySet<string>? storedSecrets = run.Options.SkipSecrets
+        // Skipped secrets stay as stored, so a changed address must not take them along (KeepCredentialAddresses); in a
+        // full import Organizr's secrets replace them, and only credentials read from files stay.
+        IReadOnlySet<string> storedSecrets = run.Options.SkipSecrets
             ? await db.Secrets.Select(s => s.Name).ToHashSetAsync(StringComparer.Ordinal, cancellationToken)
-            : null;
+            : new HashSet<string>();
         foreach (var (name, values) in sections)
         {
             count.Read++;
@@ -176,12 +177,12 @@ public sealed partial class OrganizrImport
     }
 
     /// <summary>
-    /// Sets the imported properties on a settings section, keeping any others already there. With
-    /// <paramref name="storedSecrets"/> (secrets skipped), a URL or certificate option a stored credential is bound to
-    /// keeps its saved value, as <see cref="KeepCredentialAddresses"/> decides, and the report says so.
+    /// Sets the imported properties on a settings section, keeping any others already there. An address or TLS option a
+    /// credential HomePort keeps is bound to (one of <paramref name="storedSecrets"/>, or one read from a file) keeps its
+    /// saved value, as <see cref="KeepCredentialAddresses"/> decides, and the report says so.
     /// </summary>
     /// <returns>True when the section didn't exist yet.</returns>
-    private async Task<bool> MergeSectionAsync(Run run, string name, JsonObject values, IReadOnlySet<string>? storedSecrets, CancellationToken cancellationToken)
+    private async Task<bool> MergeSectionAsync(Run run, string name, JsonObject values, IReadOnlySet<string> storedSecrets, CancellationToken cancellationToken)
     {
         var row = await db.Settings.FindAsync([name], cancellationToken);
         var saved = row is null ? [] : ParseObject(row.Json);
@@ -191,12 +192,9 @@ public sealed partial class OrganizrImport
             merged[property] = value?.DeepClone();
         }
 
-        if (storedSecrets is not null)
+        foreach (var note in keepCredentialAddresses(name, saved, merged, storedSecrets))
         {
-            foreach (var note in keepCredentialAddresses!(name, saved, merged, storedSecrets))
-            {
-                run.Report.Warn(note);
-            }
+            run.Report.Warn(note);
         }
 
         if (row is null)

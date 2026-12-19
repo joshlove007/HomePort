@@ -295,6 +295,31 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
+    public async Task A_full_import_keeps_the_address_a_credential_read_from_a_file_goes_to()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection
+            {
+                Name = "sso.jellyfin",
+                Json = new JsonObject { ["url"] = "https://jellyfin.example.test", ["apiKeyFile"] = "file:/run/secrets/synthetic" }.ToJsonString(),
+            });
+            await db.SaveChangesAsync(Cancel);
+        });
+        organizr.EditConfig("'title' => 'Test Portal',", "'title' => 'Test Portal', 'jellyfinURL' => 'https://other.example.test',");
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        // The file wins over the key the import stores, so Organizr's address would get the Docker secret.
+        var jellyfin = await SectionAsync(factory, "sso.jellyfin");
+        Assert.Equal(("https://jellyfin.example.test", "file:/run/secrets/synthetic"), (jellyfin["url"]!.GetValue<string>(), jellyfin["apiKeyFile"]!.GetValue<string>()));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith(
+            "sso.jellyfin: kept HomePort's saved url instead of Organizr's, because HomePort reads the credential from the file named in sso.jellyfin.apiKeyFile", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_config_without_organizr_hash_is_refused()
     {
         using var factory = new HomePortFactory();

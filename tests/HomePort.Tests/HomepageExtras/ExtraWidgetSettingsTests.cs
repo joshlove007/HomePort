@@ -49,7 +49,7 @@ public sealed class ExtraWidgetSettingsTests
 
         await using (var scope = factory.Services.CreateAsyncScope())
         {
-            var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider);
+            var importer = HomePort.Web.Import.ImportRunner.Create(scope.ServiceProvider);
             await importer.ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, null, Cancel);
         }
 

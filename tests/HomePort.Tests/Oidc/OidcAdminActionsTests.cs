@@ -369,7 +369,7 @@ public sealed class OidcAdminActionsTests : IDisposable
     private async Task ImportAsync(OrganizrFixture organizr)
     {
         await using var scope = _test.App.Services.CreateAsyncScope();
-        var importer = ActivatorUtilities.CreateInstance<HomePort.Import.OrganizrImport>(scope.ServiceProvider);
+        var importer = HomePort.Web.Import.ImportRunner.Create(scope.ServiceProvider);
         var dataPath = scope.ServiceProvider.GetRequiredService<HomePort.Web.Hosting.HomePortOptions>().ResolvedDataPath;
         await importer.ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, dataPath, null, Ct);
     }
