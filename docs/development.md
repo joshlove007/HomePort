@@ -1049,10 +1049,13 @@ certificate options; co-admins change the rest.
     name first, else HomePort's zone). An explicit time the clocks skip is read with the offset from before the change,
     so it lands as far past the change as it is past its start (30 minutes on Lord Howe Island).
   - `VTIMEZONE`: up to 100 `STANDARD`/`DAYLIGHT` parts with 100 `RDATE`s each (more mark the feed partial); yearly rules
-    honour `INTERVAL`, `COUNT` and `UNTIL`. A `TZOFFSETTO` beyond ±14 hours leaves that part out and marks the feed
+    honour `INTERVAL`, `COUNT` (the changes that happen, from the part's start: a 29 February rule with `COUNT=2`
+    changes in 2024 and 2028) and `UNTIL`. A `TZOFFSETTO` beyond ±14 hours leaves that part out and marks the feed
     partial; a `TZOFFSETFROM` that far (the local mean times old histories start with) is brought within range. Fixed
     changes are sorted once; yearly rules are worked out for the window's years and one either side, and exactly for an
-    event's own start and end whatever their year (an `EXDATE` far away only looks at the fixed changes).
+    event's instances, their ends and its `RDATE`s whatever their year (a long event can start years before the window).
+    An `EXDATE` or `RECURRENCE-ID` on the event's own clock is matched by wall-clock time, any other one by the exact
+    moment.
   - Bounds, so a hostile feed can't tie up the server: 10,000 VEVENTs per feed (more mark it partial), 10,000 periods per
     rule, a rule stops after 1,000 empty periods in a row once 8 years have passed without a day (leap days still
     work), and a `COUNT` that would take more than 20,000 steps to reach the window shows only its first instance (the
@@ -1065,8 +1068,9 @@ certificate options; co-admins change the rest.
   events listed below it; titles in the cells once the card is 600px wide), week and agenda views from the card's
   JSON (days and times worked out on the server, in HomePort's zone; an overnight event shows "from 11p" and
   "until 1a", a stretch of days ending at midnight no "until" on its last day). Rendering is bounded: the agenda lists
-  an event once, on its first day from today, 150 rows at a time with "Show more"; a day in the month or week view
-  shows 40 rows and "and N more". Phones start in the agenda; each browser remembers the last view chosen
+  an event once, on its first day from today, with its whole span ("Fri 18 Dec – Sun 20 Dec", "11p – Sat 19 Dec 1a"),
+  150 rows at a time with "Show more" (offered only when something is left; it moves focus to the first new row); a
+  day in the month or week view shows what the event is that day, 40 rows and "and N more". Phones start in the agenda; each browser remembers the last view chosen
   (`localStorage` `homeport.calendar.view`). Every event names its source in text beside its colour, and the palette
   (`CalendarColors`) keeps 3:1 against the card in both themes.
 ### Database changes and migrations

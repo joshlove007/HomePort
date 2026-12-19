@@ -739,6 +739,45 @@ public sealed class IcalTests
     }
 
     [Fact]
+    public void Instances_and_ends_far_from_the_window_are_resolved_exactly()
+    {
+        // Started in June 2020 (daylight time, UTC-4) and still going in December 2026: its start is exact even though
+        // 2020 is far outside the years worked out for the window. The 2021 instance is an EXDATE on the event's clock.
+        var ics = Ics(
+            [.. CustomEastern,
+             .. Event("long", "DTSTART;TZID=Custom Eastern:20200601T090000", "DTEND;TZID=Custom Eastern:20270601T090000", "Seven years"),
+             .. Event("nominal", "DTSTART;TZID=Custom Eastern:20200601T090000", null, "Nominal", "DURATION:P2400D", "RRULE:FREQ=YEARLY;COUNT=2",
+                "EXDATE;TZID=Custom Eastern:20210601T090000", "RDATE;TZID=Custom Eastern:20200701T090000")]);
+
+        var events = Expand(ics, Window("2026-12-01", "2026-12-31")).ToLookup(e => e.Title);
+
+        Assert.Equal(("2020-06-01T13:00:00Z", "2027-06-01T13:00:00Z"), (events["Seven years"].Single().Start, events["Seven years"].Single().End));
+        var end = new DateTime(2020, 6, 1).AddDays(2400);
+        Assert.Equal(
+            [("2020-06-01T13:00:00Z", $"{end:yyyy-MM-dd}T14:00:00Z"), ("2020-07-01T13:00:00Z", $"{new DateTime(2020, 7, 1).AddDays(2400):yyyy-MM-dd}T14:00:00Z")],
+            events["Nominal"].Select(e => (e.Start, e.End!)));
+    }
+
+    [Fact]
+    public void A_zone_rules_count_counts_the_changes_that_happen()
+    {
+        // A part that starts on 29 February with COUNT=2 changes in 2024 and 2028 (the years between have no such day),
+        // and not in 2032.
+        string[] zone =
+        [
+            "BEGIN:VTIMEZONE", "TZID:Leap",
+            "BEGIN:STANDARD", "DTSTART:19700101T000000", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0500", "END:STANDARD",
+            "BEGIN:DAYLIGHT", "DTSTART:20240229T000000", "RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;COUNT=2", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0400", "END:DAYLIGHT",
+            "BEGIN:STANDARD", "DTSTART:20240301T000000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYMONTHDAY=1", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500", "END:STANDARD",
+            "END:VTIMEZONE",
+        ];
+        var ics = Ics([.. zone, .. Event("a", "DTSTART;TZID=Leap:20280229T120000", null, "2028"), .. Event("b", "DTSTART;TZID=Leap:20320229T120000", null, "2032")]);
+
+        var starts = Expand(ics, Window("2028-02-01", "2032-02-29")).ToDictionary(e => e.Title, e => e.Start);
+
+        Assert.Equal(("2028-02-29T16:00:00Z", "2032-02-29T17:00:00Z"), (starts["2028"], starts["2032"]));
+    }
+    [Fact]
     public void The_card_script_keeps_to_its_rendered_row_budget()
     {
         // 5,000 events lasting weeks would otherwise be hundreds of thousands of rows: the agenda lists an event once and
@@ -753,9 +792,19 @@ public sealed class IcalTests
 
         Assert.Contains("const agendaPageRows = 150;", script, StringComparison.Ordinal);
         Assert.Contains("const dayRows = 40;", script, StringComparison.Ordinal);
-        Assert.Contains("const listed = events.slice(0, room);", script, StringComparison.Ordinal);
+        Assert.Contains("const listed = events.slice(0, state.agendaRows - shown);", script, StringComparison.Ordinal);
         Assert.Contains(".filter(event => (event.date < todayKey ? todayKey : event.date) === key)", script, StringComparison.Ordinal);
         Assert.Contains("state.agendaRows += agendaPageRows;", script, StringComparison.Ordinal);
+
+        // The agenda shows each event's whole span; the month and week views what it is on each day.
+        Assert.Contains("eventList(state, listed, key, true)", script, StringComparison.Ordinal);
+        Assert.Contains("whole ? rangeLabel(event) : when(event, dayKey)", script, StringComparison.Ordinal);
+        // "Show more" is only offered when something is left (looking ahead past a full page) and hands focus to the first
+        // new row, a programmatic focus target.
+        Assert.Contains("more = agendaEvents(state, iso(date), todayKey).length > 0;", script, StringComparison.Ordinal);
+        Assert.Contains("row.tabIndex = -1;", script, StringComparison.Ordinal);
+        Assert.Contains("state.focusRow = state.agendaRows;", script, StringComparison.Ordinal);
+        Assert.Contains("card.querySelector('[data-cal-focus]')?.focus();", script, StringComparison.Ordinal);
         Assert.Contains("eventList(state, events.slice(0, dayRows), dayKey)", script, StringComparison.Ordinal);
         Assert.DoesNotContain("eventList(state, events, key)", script, StringComparison.Ordinal);
     }
