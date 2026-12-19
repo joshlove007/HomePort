@@ -119,21 +119,28 @@ empty or error frame in the HomePort tab. Each gated app can change that:
 | **Only HomePort may show it** | As above, and an app that says nothing gets `frame-ancestors 'self' <HomePort>` too, so other sites (Home Assistant dashboards included) can't embed it unless you list them under **Other sites allowed to embed it**. |
 
 How the headers change (every proxied answer of the host: pages, redirects, `304 Not Modified`, errors and `HEAD`,
-never a WebSocket upgrade. A `304` or `206` only has the policies it carries rewritten, never a new one added, because
-browsers merge its headers over the stored page and a lone `frame-ancestors` would replace that page's whole policy; the new headers depend only on the app's answer and these settings, never on the request,
-so no cache can hand one variant to another):
+never a WebSocket upgrade. A `304`, a `206` and a `HEAD` answer only have the policies they carry rewritten,
+never a new one added, because browsers may merge their headers over the stored page and a lone `frame-ancestors`
+would replace that page's whole policy. The new headers depend only on the app's answer and these settings, never on
+the request, so no cache can hand one variant to another):
 
 - Only `frame-ancestors` changes. The app's other directives, nonces and hashes stay as they are, in the same order.
   `X-Frame-Options` is kept: browsers ignore it once `frame-ancestors` is present, and older ones stay safe.
-- The new list is `'self'` (when the app allowed its own origin: `X-Frame-Options: SAMEORIGIN` or no
-  `X-Frame-Options`, and `'self'` or `*` in every `frame-ancestors`), HomePort's origin, the extra origins, the
+- `X-Frame-Options` only counts when no enforced policy has `frame-ancestors` (browsers ignore it otherwise): an app
+  with `frame-ancestors *` lets everyone frame it, whatever its `X-Frame-Options` says.
+- The new list is `'self'` (when the app allowed its own origin: `'self'` or `*` in every `frame-ancestors`, or,
+  without one, `X-Frame-Options: SAMEORIGIN` or none), HomePort's origin, the extra origins, the
   origins in `HomePort__FrameAncestors` (a frame inside HomePort is checked against HomePort's own ancestors too), and
   the sites the app already listed in every policy (Vaultwarden's browser extension origins, for example).
   `'none'`, `*` and scheme-only sources like `https:` are dropped. It goes into the first policy; any other
   `frame-ancestors` is removed, as is `frame-ancestors` in `Content-Security-Policy-Report-Only` (so the app's
-  reports don't flag the framing you allowed).
-- A policy the gate can't read (a directive name that isn't letters, digits and `-`, or a control character) is left
-  exactly as it is, so the app stays unframable. It is counted on Admin > Gate and logged at most once an hour.
+  reports don't flag the framing you allowed; also for an app **Allow** leaves alone).
+- A policy the gate can't read (a directive name that isn't letters, digits and `-`, or a control character) is kept
+  exactly as it is and counted on Admin > Gate (logged at most once an hour). With **Allow** the app stays as framable
+  as it was. With **Only HomePort** the gate adds a second `Content-Security-Policy` field with just
+  `frame-ancestors ['self'] <HomePort> <extra origins>` (`'self'` unless `X-Frame-Options` refused it): browsers
+  enforce every policy, so that can only narrow who may frame the app.
+- If HomePort's origin can't be worked out from `HomePort__PublicUrl`, nothing is rewritten; the apps keep working.
 
 Admin > Gate shows what the app's start page sends (from the last health check, for example "Sends X-Frame-Options:
 SAMEORIGIN") and the `frame-ancestors` the gate would send with the settings in the form.
@@ -201,7 +208,8 @@ host. `/.homeport/` on a gated host belongs to the gate.
 - When the app can't be reached, people see a HomePort "App unavailable" page (503) instead of an error; with
   Maintenance on, the maintenance page. These pages (and the 403 page) may be framed by HomePort's own origin from
   `PublicUrl`, so they show inside iframe tabs, and by no other site.
-- The health check also notes the app's framing headers for the admin page ([Showing inside HomePort](#showing-inside-homeport)).
+- The health check also notes the app's framing headers for the admin page ([Showing inside HomePort](#showing-inside-homeport)),
+  sending the same `Host` live requests do (the public host name when **Send the public host name** is on).
 - Decisions are logged at Debug; denied requests, dropped HomePort cookies and unreadable framing policies are counted
   per app per hour on the admin page. Every admin change is in the audit log: `gate.app.update` names the changed
   fields, with `Framing (AppDecides -> OnlyHomePort)`, `ExtraFrameAncestors` and `FixHttpRedirects` among them.

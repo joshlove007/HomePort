@@ -59,7 +59,7 @@ internal sealed partial class GateHealth(GateConfig config, IHttpClientFactory c
         try
         {
             var client = clients.CreateClient(route.AcceptAnyCertificate ? UnverifiedClient : Client);
-            using var request = new HttpRequestMessage(HttpMethod.Get, route.Backend);
+            using var request = Request(route);
             // Headers are enough; disposing the response drops the body unread.
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             return new GateBackendStatus(true, (int)response.StatusCode, null, time.GetUtcNow(), new GateFramingHeaders(
@@ -71,6 +71,21 @@ internal sealed partial class GateHealth(GateConfig config, IHttpClientFactory c
             LogDown(logger, route.Host, problem);
             return new GateBackendStatus(false, null, problem, time.GetUtcNow());
         }
+    }
+
+    /// <summary>
+    /// The check's GET of the backend, with the same <c>Host</c> live requests carry (the public host name when
+    /// <see cref="GateRoute.PreserveHost"/> is on), so the framing headers it notes are the ones people get.
+    /// </summary>
+    internal static HttpRequestMessage Request(GateRoute route)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, route.Backend);
+        if (route.PreserveHost)
+        {
+            request.Headers.Host = route.Host;
+        }
+
+        return request;
     }
 
     // A few fields at most: it's only shown on the admin page.

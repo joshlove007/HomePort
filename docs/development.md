@@ -347,8 +347,9 @@ never forwards, plus `organizr_token_*`), and, except on `101`, applies the app'
 (`GateFramingRewrite`: `Apply` for `frame-ancestors`, `FixHttpRedirect` for `Location`, `Allows` for the frame hint).
 The rewrite reads only the response and the route (`GateRoute.Framing`, `PortalOrigin` from `HomePort__PublicUrl`,
 `ExtraFrameOrigins` with `HomePort__FrameAncestors` folded in), never request headers, so caches can't mix variants;
-the http redirect fix also needs an https request. On `304`/`206` (merged over the stored page by browsers) it only
-rewrites policies already present and never adds one. All of this is header work in the response-header phase, before any
+the http redirect fix also needs an https request. On `304`/`206`/`HEAD` (which browsers may merge over the stored
+page) it only rewrites policies already present and never adds one. `GateFramingRewrite.Origin(Uri)` builds origins
+(punycode, IPv6 brackets, non-default port); a missing HomePort origin turns framing off, never the routes. All of this is header work in the response-header phase, before any
 body transform. Anything it drops or can't read is counted in `GateResponseIssues`
 (per app per hour, shown on Admin > Gate) and logged at most once an hour per app, never with a cookie value. A new
 response change belongs there too, with a test in `tests/HomePort.Tests/Gate/GateFramingTests.cs` (the fake backend

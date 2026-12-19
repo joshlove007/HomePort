@@ -29,6 +29,10 @@ public sealed class GateFramingRewriteTests
     [InlineData(GateFraming.AllowHomePort, "DENY", "default-src 'self'; frame-ancestors 'none'", $"default-src 'self'; frame-ancestors {P}")]
     [InlineData(GateFraming.AllowHomePort, null, "frame-ancestors 'self' chrome-extension://a", $"frame-ancestors 'self' {P} chrome-extension://a")]
     [InlineData(GateFraming.AllowHomePort, null, "frame-ancestors *", "frame-ancestors *")]
+    // An enforced frame-ancestors makes browsers ignore X-Frame-Options, so it decides alone.
+    [InlineData(GateFraming.AllowHomePort, "DENY", "frame-ancestors *", "frame-ancestors *")]
+    [InlineData(GateFraming.AllowHomePort, "DENY", "frame-ancestors 'self'", $"frame-ancestors 'self' {P}")]
+    [InlineData(GateFraming.OnlyHomePort, "SAMEORIGIN", "frame-ancestors https://a.example", $"frame-ancestors {P} https://a.example")]
     [InlineData(GateFraming.OnlyHomePort, null, "frame-ancestors *", $"frame-ancestors 'self' {P}")]
     [InlineData(GateFraming.AllowHomePort, null, "frame-ancestors https: 'none'", $"frame-ancestors {P}")]
     // Only frame-ancestors changes: the nonce and every other directive stay as they were.
@@ -70,10 +74,59 @@ public sealed class GateFramingRewriteTests
     {
         var headers = Headers("DENY", csp);
 
-        Assert.Equal(FramingOutcome.Unreadable, GateFramingRewrite.Apply(headers, GateFraming.OnlyHomePort, P, []));
+        Assert.Equal(FramingOutcome.Unreadable, GateFramingRewrite.Apply(headers, GateFraming.AllowHomePort, P, []));
 
         Assert.Equal(csp, headers.ContentSecurityPolicy.ToString());
         Assert.Equal("DENY", headers.XFrameOptions.ToString());
+    }
+
+    [Theory]
+    [InlineData(null, $"frame-ancestors 'self' {P} https://dash.example.com")]
+    [InlineData("SAMEORIGIN", $"frame-ancestors 'self' {P} https://dash.example.com")]
+    [InlineData("DENY", $"frame-ancestors {P} https://dash.example.com")]
+    public void Only_homeport_keeps_an_unreadable_policy_and_adds_one_that_only_tightens(string? xfo, string added)
+    {
+        const string Unreadable = "default-src 'self'; bad@directive x";
+        var headers = Headers(xfo, Unreadable);
+
+        Assert.Equal(FramingOutcome.Unreadable, GateFramingRewrite.Apply(headers, GateFraming.OnlyHomePort, P, ["https://dash.example.com"]));
+
+        Assert.Equal([Unreadable, added], headers.ContentSecurityPolicy.ToArray());
+    }
+
+    [Fact]
+    public void Allowing_an_app_that_lets_everyone_frame_it_still_cleans_its_report_only_policy()
+    {
+        var headers = Headers(null, null);
+        headers[GateFramingRewrite.ReportOnlyHeader] = "default-src 'none'; frame-ancestors 'none'";
+
+        GateFramingRewrite.Apply(headers, GateFraming.AllowHomePort, P, []);
+
+        Assert.False(headers.ContainsKey("Content-Security-Policy"));
+        Assert.Equal("default-src 'none'", headers[GateFramingRewrite.ReportOnlyHeader].ToString());
+    }
+
+    [Theory]
+    [InlineData("https://[2001:db8::1]/", "https://[2001:db8::1]")]
+    [InlineData("https://[2001:DB8::1]:8443/homeport", "https://[2001:db8::1]:8443")]
+    [InlineData("HTTPS://Portal.Example.com:443/", "https://portal.example.com")]
+    [InlineData("http://bücher.example:8080/", "http://xn--bcher-kva.example:8080")]
+    [InlineData("ftp://portal.example.com/", null)]
+    public void Homeports_origin_keeps_ipv6_brackets_punycode_and_a_non_default_port(string url, string? expected) =>
+        Assert.Equal(expected, GateFramingRewrite.Origin(new Uri(url)));
+
+    [Fact]
+    public void Routes_never_depend_on_a_usable_homeport_origin_and_health_checks_send_the_live_host()
+    {
+        var preserved = GateConfig.ToRoute(new GatedApp { Host = "grafana.example.com", BackendUrl = "http://192.168.1.10:3000/", Framing = GateFraming.OnlyHomePort }, [], null, [], 1);
+        var backendHost = GateConfig.ToRoute(new GatedApp { Host = "kuma.example.com", BackendUrl = "http://192.168.1.11:3001/", PreserveHost = false }, [], P, [], 1);
+
+        Assert.NotNull(preserved);
+        Assert.Null(preserved.PortalOrigin);
+        using var live = GateHealth.Request(preserved);
+        using var own = GateHealth.Request(backendHost!);
+        Assert.Equal("grafana.example.com", live.Headers.Host);
+        Assert.Null(own.Headers.Host);
     }
 
     [Fact]
@@ -343,7 +396,7 @@ public sealed class GateFramingTests(GateFramingFixture fixture) : IClassFixture
     }
 
     [Fact]
-    public async Task An_unreadable_policy_stays_as_it_is_and_is_counted()
+    public async Task An_unreadable_policy_is_kept_and_counted_and_only_homeport_adds_its_own()
     {
         var issues = fixture.Factory.Services.GetRequiredService<GateResponseIssues>();
         var app = fixture.Apps["only.example.com"];
@@ -351,7 +404,7 @@ public sealed class GateFramingTests(GateFramingFixture fixture) : IClassFixture
 
         using var response = await SendAsync("only.example.com", "/x?h=Content-Security-Policy:fr@me-ancestors%20'none'");
 
-        Assert.Equal("fr@me-ancestors 'none'", Header(response, "Content-Security-Policy"));
+        Assert.Equal($"fr@me-ancestors 'none', frame-ancestors 'self' {GateFramingFixture.PublicUrl} {GateFramingFixture.HomePortAncestor}", Header(response, "Content-Security-Policy"));
         Assert.Equal(before + 1, issues.ThisHour(app, GateIssue.UnreadablePolicy));
     }
 
@@ -393,11 +446,39 @@ public sealed class GateFramingTests(GateFramingFixture fixture) : IClassFixture
         using var bare = await SendAsync("only.example.com", "/x?status=304");
         using var withPolicy = await SendAsync("only.example.com", "/x?status=304&h=Content-Security-Policy:default-src%20'self';%20frame-ancestors%20'none'");
         using var full = await SendAsync("only.example.com", "/x");
+        using var head = await SendAsync("only.example.com", "/x", "HEAD");
 
         Assert.Equal(HttpStatusCode.NotModified, bare.StatusCode);
         Assert.Null(Header(bare, "Content-Security-Policy"));
         Assert.Equal($"default-src 'self'; frame-ancestors {GateFramingFixture.PublicUrl} {GateFramingFixture.HomePortAncestor}", Header(withPolicy, "Content-Security-Policy"));
         Assert.Equal($"frame-ancestors 'self' {GateFramingFixture.PublicUrl} {GateFramingFixture.HomePortAncestor}", Header(full, "Content-Security-Policy"));
+        // A HEAD answer can update a stored GET's headers too.
+        Assert.Null(Header(head, "Content-Security-Policy"));
+    }
+
+    [Fact]
+    public async Task An_ipv6_public_url_keeps_every_gated_app_running_with_a_bracketed_origin()
+    {
+        await using var backend = await GateBackend.StartAsync();
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://[2001:db8::1]/")] };
+        await factory.UpdateAsync(async db =>
+        {
+            await new SettingsStore(db, TimeProvider.System).SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true });
+            db.GatedApps.AddRange(
+                new GatedApp { Host = "plain.example.com", BackendUrl = backend.Url, AllowLocalBackend = true, Mode = GateMode.Paths, PathPrefixes = ["/admin"] },
+                new GatedApp { Host = "framed.example.com", BackendUrl = backend.Url, AllowLocalBackend = true, Mode = GateMode.Paths, PathPrefixes = ["/admin"], Framing = GateFraming.OnlyHomePort });
+            await db.SaveChangesAsync();
+        });
+        var config = factory.Services.GetRequiredService<GateConfig>();
+        await config.ReloadAsync(Cancel);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/x", UriKind.Relative));
+        request.Headers.Host = "framed.example.com";
+        using var response = await client.SendAsync(request, Cancel);
+
+        Assert.Equal("https://[2001:db8::1]", config.PortalOrigin);
+        Assert.Equal(2, config.Routes.Count);
+        Assert.Equal("frame-ancestors 'self' https://[2001:db8::1]", Header(response, "Content-Security-Policy"));
     }
 
     private async Task<string> SessionAsync()

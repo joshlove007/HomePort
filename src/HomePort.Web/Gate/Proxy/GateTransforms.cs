@@ -152,20 +152,27 @@ internal sealed partial class GateTransforms : ITransformProvider
             return;
         }
 
-        // A 304 or 206 is merged over the stored response: adding a policy there would replace the stored page's whole one.
-        var full = status is not (StatusCodes.Status304NotModified or StatusCodes.Status206PartialContent);
-        if (GateFramingRewrite.Apply(headers, route.Framing, route.PortalOrigin, route.ExtraFrameOrigins, mayAddPolicy: full) == FramingOutcome.Unreadable &&
-            issues.Count(route.Id, GateIssue.UnreadablePolicy))
-        {
-            LogUnreadablePolicy(logger, route.Host);
-        }
-
         if (route.FixHttpRedirects && http.Request.IsHttps)
         {
             GateFramingRewrite.FixHttpRedirect(headers, route.Host);
         }
 
-        if (IsFramedDocument(http) && GateFramingRewrite.Allows(headers, route.PortalOrigin) is { } allowed)
+        // Without a usable HomePort origin there's nothing to allow: the app's own headers stay.
+        if (route.PortalOrigin is not { } portal)
+        {
+            return;
+        }
+
+        // A 304, a 206 and a HEAD answer can be merged over a stored GET response: adding a policy there would replace
+        // the stored page's whole one.
+        var full = status is not (StatusCodes.Status304NotModified or StatusCodes.Status206PartialContent) && !HttpMethods.IsHead(http.Request.Method);
+        if (GateFramingRewrite.Apply(headers, route.Framing, portal, route.ExtraFrameOrigins, mayAddPolicy: full) == FramingOutcome.Unreadable &&
+            issues.Count(route.Id, GateIssue.UnreadablePolicy))
+        {
+            LogUnreadablePolicy(logger, route.Host);
+        }
+
+        if (IsFramedDocument(http) && GateFramingRewrite.Allows(headers, portal) is { } allowed)
         {
             services.GetRequiredService<GateFrameHints>().Record(route, refused: !allowed);
         }

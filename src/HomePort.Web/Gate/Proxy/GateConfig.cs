@@ -32,7 +32,7 @@ internal sealed record GateRoute(
     bool Maintenance,
     string? MaintenanceMessage,
     GateFraming Framing,
-    string PortalOrigin,
+    string? PortalOrigin,
     IReadOnlyList<string> ExtraFrameOrigins,
     bool FixHttpRedirects,
     long Revision)
@@ -68,7 +68,10 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     /// <summary>HomePort's own host from <see cref="HomePortOptions.PublicUrl"/>, lower case; never proxied.</summary>
     public string? PortalHost { get; } = PublicHost(options.PublicUrl);
 
-    /// <summary>HomePort's origin from <see cref="HomePortOptions.PublicUrl"/> (never from a request): what the framing rewrite allows.</summary>
+    /// <summary>
+    /// HomePort's origin from <see cref="HomePortOptions.PublicUrl"/> (never from a request): what the framing rewrite
+    /// allows. Should it ever be unusable, only framing stops (apps keep their own headers); routing never depends on it.
+    /// </summary>
     public string? PortalOrigin { get; } = PublicOrigin(options.PublicUrl);
 
     /// <summary>
@@ -101,7 +104,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             await using var scope = scopes.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             var gate = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<GateSettings>(GateSettings.Section, cancellationToken);
-            var enabled = gate.ProxyEnabled && PortalHost is not null && PortalOrigin is not null;
+            var enabled = gate.ProxyEnabled && PortalHost is not null;
             var apps = enabled
                 ? await db.GatedApps.AsNoTracking().Where(a => a.Enabled).OrderBy(a => a.Id).ToListAsync(cancellationToken)
                 : [];
@@ -111,7 +114,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             var byHost = new Dictionary<string, GateRoute>(StringComparer.Ordinal);
             foreach (var app in apps)
             {
-                if (ToRoute(app, globalLan, PortalOrigin!, HomePortFrameAncestors, revision) is { } route && route.Host != PortalHost)
+                if (ToRoute(app, globalLan, PortalOrigin, HomePortFrameAncestors, revision) is { } route && route.Host != PortalHost)
                 {
                     byHost.TryAdd(route.Host, route);
                 }
@@ -166,7 +169,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
         return index.ByRoute.GetValueOrDefault(route.RouteId);
     }
 
-    internal static GateRoute? ToRoute(GatedApp app, IReadOnlyList<IPNetwork> globalLan, string portalOrigin, IReadOnlyList<string> homePortAncestors, long revision)
+    internal static GateRoute? ToRoute(GatedApp app, IReadOnlyList<IPNetwork> globalLan, string? portalOrigin, IReadOnlyList<string> homePortAncestors, long revision)
     {
         if (!Uri.TryCreate(app.BackendUrl, UriKind.Absolute, out var backend))
         {
@@ -223,9 +226,8 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
     };
 
     private static string? PublicOrigin(string? publicUrl) =>
-        Uri.TryCreate(publicUrl, UriKind.Absolute, out var url)
-            ? GateFramingRewrite.NormalizeOrigin(url.IsDefaultPort ? $"{url.Scheme}://{url.IdnHost}" : string.Create(CultureInfo.InvariantCulture, $"{url.Scheme}://{url.IdnHost}:{url.Port}"))
-            : null;
+        Uri.TryCreate(publicUrl, UriKind.Absolute, out var url) ? GateFramingRewrite.Origin(url) : null;
+
 
     private static string? PublicHost(string? publicUrl) =>
         Uri.TryCreate(publicUrl, UriKind.Absolute, out var url) ? GateSettings.NormalizeHostName(url.IdnHost) : null;

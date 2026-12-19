@@ -44,8 +44,20 @@ internal static class GateFramingRewrite
             return FramingOutcome.Unchanged;
         }
 
+        // Several or unknown X-Frame-Options values (ALLOW-FROM too) count as DENY.
+        var frameOptions = FrameOptions(headers);
+        var frameOptionsAllowSelf = frameOptions.Count == 0 || frameOptions is [var only] && only.Equals("SAMEORIGIN", StringComparison.OrdinalIgnoreCase);
         if (Parse(headers.ContentSecurityPolicy) is not { } fields)
         {
+            // "Only HomePort" must not leave an unreadable app open to every site. Another policy can only tighten what the
+            // app's own (kept as they are) allow, so add one with just frame-ancestors. Fields are present, so this never
+            // gives a 304 a policy it didn't carry.
+            if (framing == GateFraming.OnlyHomePort)
+            {
+                string[] allowed = [.. frameOptionsAllowSelf ? [Self] : Array.Empty<string>(), portalOrigin, .. extraOrigins];
+                headers.ContentSecurityPolicy = StringValues.Concat(headers.ContentSecurityPolicy, $"{Ancestors} {string.Join(' ', allowed.Distinct(StringComparer.OrdinalIgnoreCase))}");
+            }
+
             return FramingOutcome.Unreadable;
         }
 
@@ -54,17 +66,18 @@ internal static class GateFramingRewrite
             return StripReportOnly(headers) ? FramingOutcome.Rewritten : FramingOutcome.Unchanged;
         }
 
-        var frameOptions = FrameOptions(headers);
+        // Browsers ignore X-Frame-Options as soon as one enforced policy has frame-ancestors, so it only counts without one.
         var lists = fields.SelectMany(policies => policies).Select(FirstAncestors).OfType<string[]>().ToList();
-        var restricts = frameOptions.Count > 0 || lists.Any(sources => !sources.Contains("*"));
+        var restricts = lists.Count > 0 ? lists.Any(sources => !sources.Contains("*")) : frameOptions.Count > 0;
         if (!restricts && framing == GateFraming.AllowHomePort)
         {
-            return FramingOutcome.Unchanged;
+            return StripReportOnly(headers) ? FramingOutcome.Rewritten : FramingOutcome.Unchanged;
         }
 
-        // Several or unknown X-Frame-Options values (ALLOW-FROM too) count as DENY; '*' also allows the app's own origin.
-        var selfAllowed = (frameOptions.Count == 0 || frameOptions is [var only] && only.Equals("SAMEORIGIN", StringComparison.OrdinalIgnoreCase)) &&
-                          lists.All(sources => sources.Any(source => source == "*" || source.Equals(Self, StringComparison.OrdinalIgnoreCase)));
+        // '*' also allows the app's own origin.
+        var selfAllowed = lists.Count > 0
+            ? lists.All(sources => sources.Any(source => source == "*" || source.Equals(Self, StringComparison.OrdinalIgnoreCase)))
+            : frameOptionsAllowSelf;
         // Sources the app allowed in every enforced policy (a policy that leaves one out already refused it).
         var listed = lists.Count == 0
             ? []
@@ -156,6 +169,21 @@ internal static class GateFramingRewrite
         // The gated host is never HomePort's own, so SAMEORIGIN refuses HomePort too.
         return !FrameOptions(headers).Any(value =>
             value.Equals("DENY", StringComparison.OrdinalIgnoreCase) || value.Equals("SAMEORIGIN", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// The origin of <paramref name="url"/> as a CSP source: scheme, host in punycode (an IPv6 address keeps its
+    /// brackets) and a non-default port. Null for anything but an absolute http(s) URL.
+    /// </summary>
+    public static string? Origin(Uri url)
+    {
+        if (!url.IsAbsoluteUri || url.Scheme is not ("http" or "https"))
+        {
+            return null;
+        }
+
+        var host = url.HostNameType == UriHostNameType.IPv6 ? $"[{url.IdnHost.Trim('[', ']')}]" : url.IdnHost;
+        return NormalizeOrigin(url.IsDefaultPort ? $"{url.Scheme}://{host}" : $"{url.Scheme}://{host}:{url.Port.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
     }
 
     /// <summary>
