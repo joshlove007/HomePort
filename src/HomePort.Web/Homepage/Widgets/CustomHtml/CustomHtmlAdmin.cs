@@ -124,47 +124,64 @@ internal static class CustomHtmlAdmin
     }
 
     /// <summary>
-    /// Saves the page: each block's settings (<see cref="SaveAsync"/>, so a co-admin's HTML is ignored) and its switch
-    /// and group. A block taken off the list is emptied and switched off. A block switched on joins the others on the
-    /// homepage, right after the last one that's on, since the Homepage page lists them as one row. One transaction:
-    /// the caller runs it in <c>AdminWrite</c>, so the first error leaves everything as it was.
+    /// Saves the page: only the blocks the admin changed since the page loaded (<paramref name="loaded"/>), and of those
+    /// only what changed, each on top of what's stored now, so a block or a field someone else changed meanwhile (another
+    /// tab, the config API, the importer) keeps their change. Settings go through <see cref="SaveAsync"/> (a co-admin's
+    /// HTML is ignored); the switch and group through the block's homepage item. A block taken off the list is emptied
+    /// and switched off. A block switched on joins the others on the homepage, right after the last one that's on, since
+    /// the Homepage page lists them as one row. One transaction: the caller runs it in <c>AdminWrite</c>, so the first
+    /// error leaves everything as it was.
     /// </summary>
     public static async Task<AdminError?> SaveBlocksAsync(
-        HomePortDb db, SettingsStore settings, HomepageWidgets widgets, TimeProvider time, CurrentUser caller, IReadOnlyList<CustomHtmlBlock> blocks,
-        CancellationToken cancellationToken)
+        HomePortDb db, SettingsStore settings, HomepageWidgets widgets, TimeProvider time, CurrentUser caller,
+        IReadOnlyList<CustomHtmlBlock> loaded, IReadOnlyList<CustomHtmlBlock> edited, CancellationToken cancellationToken)
     {
         var switchedOn = new List<string>();
-        var on = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var block in blocks)
+        foreach (var block in edited)
         {
             if (block.Block is < 1 or > CustomHtmlSettings.Blocks || widgets.Find(block.Type) is not { } widget)
             {
                 return AdminError.Invalid("Block");
             }
 
-            if (await SaveAsync(db, settings, time, caller, block.Block, block.Listed ? block.Settings : new CustomHtmlSettings(), cancellationToken) is { } error)
+            var before = loaded.FirstOrDefault(b => b.Block == block.Block) ?? new CustomHtmlBlock { Block = block.Block };
+            var (was, now) = (Shown(before), Shown(block));
+            if (Changed(was, now))
             {
-                return error;
+                var stored = await settings.GetAsync<CustomHtmlSettings>(CustomHtmlSettings.SectionFor(block.Block), cancellationToken);
+                var next = new CustomHtmlSettings
+                {
+                    Html = now.Html != was.Html ? now.Html : stored.Html,
+                    AllowScripts = now.AllowScripts != was.AllowScripts ? now.AllowScripts : stored.AllowScripts,
+                    Title = now.Title != was.Title ? now.Title : stored.Title,
+                    Height = now.Height != was.Height ? now.Height : stored.Height,
+                };
+                if (await SaveAsync(db, settings, time, caller, block.Block, next, cancellationToken) is { } error)
+                {
+                    return error;
+                }
             }
 
-            var enabled = block.Listed && block.Enabled;
-            if (enabled)
-            {
-                on.Add(block.Type);
-            }
-
-            var item = await db.HomepageItems.AsNoTracking().Where(i => i.Type == block.Type).OrderBy(i => i.Order).ThenBy(i => i.Id).FirstOrDefaultAsync(cancellationToken);
-            if (item is null ? !enabled : item.Enabled == enabled && item.RequiredGroupId == block.GroupId)
+            var (wasOn, isOn) = (before.Listed && before.Enabled, block.Listed && block.Enabled);
+            if (wasOn == isOn && before.GroupId == block.GroupId)
             {
                 continue;
             }
 
-            if (await HomepageRules.SaveItemAsync(db, widget, enabled, block.GroupId, cancellationToken) is { } invalid)
+            var item = await db.HomepageItems.AsNoTracking().Where(i => i.Type == block.Type).OrderBy(i => i.Order).ThenBy(i => i.Id).FirstOrDefaultAsync(cancellationToken);
+            var enabled = wasOn != isOn ? isOn : item?.Enabled ?? false;
+            var groupId = before.GroupId != block.GroupId ? block.GroupId : item?.RequiredGroupId ?? GroupLevels.User;
+            if (item is null ? !enabled : item.Enabled == enabled && item.RequiredGroupId == groupId)
+            {
+                continue;
+            }
+
+            if (await HomepageRules.SaveItemAsync(db, widget, enabled, groupId, cancellationToken) is { } invalid)
             {
                 return invalid;
             }
 
-            AdminAudit.Add(db, caller, time, "homepage.update", $"Homepage widget '{block.Type}': enabled {enabled}, group {block.GroupId}");
+            AdminAudit.Add(db, caller, time, "homepage.update", $"Homepage widget '{block.Type}': enabled {enabled}, group {groupId}");
             await db.SaveChangesAsync(cancellationToken);
             if (enabled && item is not { Enabled: true })
             {
@@ -174,7 +191,9 @@ internal static class CustomHtmlAdmin
 
         if (switchedOn.Count > 0)
         {
-            var order = await db.HomepageItems.OrderBy(i => i.Order).ThenBy(i => i.Id).Select(i => i.Type).ToListAsync(cancellationToken);
+            var items = await db.HomepageItems.OrderBy(i => i.Order).ThenBy(i => i.Id).Select(i => new { i.Type, i.Enabled }).ToListAsync(cancellationToken);
+            var on = items.Where(i => i.Enabled && CustomHtmlSettings.BlockOf(i.Type) is not null).Select(i => i.Type).ToHashSet(StringComparer.Ordinal);
+            var order = items.Select(i => i.Type).ToList();
             foreach (var type in switchedOn)
             {
                 var at = order.IndexOf(type);
@@ -193,6 +212,12 @@ internal static class CustomHtmlAdmin
 
         return null;
     }
+
+    // What a block holds once saved: one taken off the list is emptied.
+    private static CustomHtmlSettings Shown(CustomHtmlBlock block) => block.Listed ? block.Settings : new CustomHtmlSettings();
+
+    private static bool Changed(CustomHtmlSettings a, CustomHtmlSettings b) =>
+        a.Html != b.Html || a.AllowScripts != b.AllowScripts || a.Title != b.Title || a.Height != b.Height;
 }
 
 /// <summary>One custom HTML block as its settings page edits it.</summary>

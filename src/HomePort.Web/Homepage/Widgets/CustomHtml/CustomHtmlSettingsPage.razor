@@ -192,13 +192,15 @@
 
     private async Task SaveAsync()
     {
-        var blocks = FormSnapshot.Copy(Snapshot);
+        // What the page loaded and what it holds now: only the difference is written, so changes made elsewhere stay.
+        var (loaded, blocks) = (FormSnapshot.Copy(_loaded), FormSnapshot.Copy(Snapshot));
+
         _busy = true;
         try
         {
             await ChangeInScopeAsync((services, caller) =>
                 CustomHtmlAdmin.SaveBlocksAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(), Widgets, Time, caller,
-                    blocks, CancellationToken.None),
+                    loaded, blocks, CancellationToken.None),
                 "Custom HTML saved");
         }
         finally
