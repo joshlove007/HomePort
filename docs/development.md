@@ -832,6 +832,14 @@ publish):
   `/test/database`, which only look at HomePort's own data folder and database (admins only; `path` only before the
   first account) and never at a path or server named in the request.
 - Implement only from `docs/spec/`. If the spec doesn't say, ask for it to be extended; don't go looking.
+- Housekeeping routes are mapped from `OpsCompatEndpoints.MapOpsCompat`: tab images and the icon catalogue
+  (`ImagesCompatEndpoints`), backups, the journal mode and logs (`MaintenanceCompatEndpoints`, Admin only except the
+  log routes; HomePort keeps no log files, so those answer an empty list), host ping (`PingCompatEndpoints`, Admin
+  only, at most 10 hosts, through `HostPing`, which never dials loopback, link-local, multicast or metadata
+  addresses), the custom CA upload, PHP Mailer (`Mail/MailCompatEndpoints`, Admin only) and the homepage item debug
+  dump. Routes for things HomePort deliberately doesn't do (self-update, the setup wizard, marketplaces, sponsors,
+  upstream help content, Organizr's own pages and settings forms, mailing users) answer **501** with a "not supported
+  in HomePort" message after the spec's level check, and never fetch or run anything.
 - Account routes (`TwoFactorCompatEndpoints`, `LockCompatEndpoints`, `RegisterCompatEndpoints`, `PlexCompatEndpoints`)
   reuse HomePort's own rules. **2FA**: `POST /2fa/google` keeps a set-up for 15 minutes in the secret
   `users.<id>.totpPending` (never the stored secret; refused with 409 once 2FA is on), `POST /2fa` checks a code

@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 namespace HomePort.Web.Users.Avatars;
 
 /// <summary>
-/// Checks that a JPEG, PNG, GIF or WebP file is complete and well formed, since HomePort has no image library to decode
+/// Checks that a JPEG, PNG, GIF, WebP or ICO file is complete and well formed, since HomePort has no image library to decode
 /// one: a header with real dimensions, every block inside the file, the image data and the end marker present, and for
 /// PNG every chunk's checksum. That catches cut-off downloads, mangled directory attributes and files that only start
 /// like an image. Pixel data isn't decompressed.
@@ -12,15 +12,96 @@ internal static class ImageCheck
 {
     private static readonly uint[] CrcTable = BuildCrcTable();
 
-    /// <summary>Whether <paramref name="bytes"/> is a well-formed image of the type <paramref name="extension"/> names (<c>.png</c>, <c>.jpg</c>, <c>.gif</c>, <c>.webp</c>).</summary>
+    /// <summary>Whether <paramref name="bytes"/> is a well-formed image of the type <paramref name="extension"/> names (<c>.png</c>, <c>.jpg</c>, <c>.gif</c>, <c>.webp</c>, <c>.ico</c>).</summary>
     public static bool IsWellFormed(ReadOnlySpan<byte> bytes, string extension) => extension switch
     {
         ".png" => IsPng(bytes),
         ".jpg" => IsJpeg(bytes),
         ".gif" => IsGif(bytes),
         ".webp" => IsWebp(bytes),
+        ".ico" => IsIco(bytes),
         _ => false,
     };
+
+    // ICO: a directory of at least one entry (at most MaxIcoImages), every entry's data inside the file, past the
+    // directory and not overlapping another entry's, and at least one image that is a well-formed PNG or a BMP DIB
+    // (header, palette and pixel rows all present). Overlaps are refused so the bytes checked never exceed the file.
+    private const int MaxIcoImages = 256;
+
+    private static bool IsIco(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < 6 || BinaryPrimitives.ReadUInt16LittleEndian(bytes) != 0 || BinaryPrimitives.ReadUInt16LittleEndian(bytes[2..]) is not (1 or 2))
+        {
+            return false;
+        }
+
+        int count = BinaryPrimitives.ReadUInt16LittleEndian(bytes[4..]);
+        var directoryEnd = 6L + (16L * count);
+        if (count == 0 || count > MaxIcoImages || directoryEnd > bytes.Length)
+        {
+            return false;
+        }
+
+        var entries = new (long Offset, long Size)[count];
+        for (var i = 0; i < count; i++)
+        {
+            var entry = bytes.Slice(6 + (16 * i), 16);
+            long size = BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]);
+            long offset = BinaryPrimitives.ReadUInt32LittleEndian(entry[12..]);
+            if (size == 0 || offset < directoryEnd || offset + size > bytes.Length)
+            {
+                return false;
+            }
+
+            entries[i] = (offset, size);
+        }
+
+        Array.Sort(entries);
+        for (var i = 1; i < entries.Length; i++)
+        {
+            if (entries[i - 1].Offset + entries[i - 1].Size > entries[i].Offset)
+            {
+                return false;
+            }
+        }
+
+        foreach (var (offset, size) in entries)
+        {
+            var image = bytes.Slice((int)offset, (int)size);
+            if (image.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47]) ? IsPng(image) : IsDib(image))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // A BITMAPINFOHEADER (or a later, longer version) as icons hold it: the height counts the image and its mask.
+    private static bool IsDib(ReadOnlySpan<byte> image)
+    {
+        if (image.Length < 40)
+        {
+            return false;
+        }
+
+        long headerSize = BinaryPrimitives.ReadUInt32LittleEndian(image);
+        var width = BinaryPrimitives.ReadInt32LittleEndian(image[4..]);
+        var height = BinaryPrimitives.ReadInt32LittleEndian(image[8..]);
+        var planes = BinaryPrimitives.ReadUInt16LittleEndian(image[12..]);
+        var bits = BinaryPrimitives.ReadUInt16LittleEndian(image[14..]);
+        var compression = BinaryPrimitives.ReadUInt32LittleEndian(image[16..]);
+        long colorsUsed = BinaryPrimitives.ReadUInt32LittleEndian(image[32..]);
+        if (headerSize is not (40 or 52 or 56 or 108 or 124) || headerSize > image.Length || width is < 1 or > 4096 ||
+            height is < 2 or > 8192 || planes != 1 || bits is not (1 or 4 or 8 or 16 or 24 or 32) || compression is not (0 or 3))
+        {
+            return false;
+        }
+
+        var palette = bits <= 8 ? (colorsUsed is > 0 and <= 256 ? colorsUsed : 1L << bits) * 4 : 0;
+        var rowBytes = ((((long)width * bits) + 31) / 32) * 4;
+        return headerSize + palette + (rowBytes * (height / 2)) <= image.Length;
+    }
 
     // PNG: IHDR first, a palette before the data when the image needs one, IDAT chunks with some data, then IEND.
     private static bool IsPng(ReadOnlySpan<byte> bytes)

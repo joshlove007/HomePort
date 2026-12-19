@@ -135,33 +135,45 @@ internal static class MailAdmin
             return (false, AdminOnly);
         }
 
+        return await SendTestAsAsync(services, current, to, "the email settings page", cancellationToken);
+    }
+
+    /// <summary>
+    /// The test email itself, for a sender someone already authorized (the page above, or the compat route at the
+    /// API key's level): the address check, the sender's limit, the send and its audit entry.
+    /// </summary>
+    public static async Task<(bool Sent, string Message)> SendTestAsAsync(
+        IServiceProvider services, CurrentUser sender, string? to, string from, CancellationToken cancellationToken)
+    {
+        var db = services.GetRequiredService<HomePortDb>();
+        var time = services.GetRequiredService<TimeProvider>();
         to = to?.Trim();
         if (!MailAddresses.IsUsable(to))
         {
             return (false, "Enter the address to send the test email to.");
         }
 
-        if (!services.GetRequiredService<RequestLimits>().TryHit($"mail-test:{current.Id}", TestsPerWindow, TestWindow))
+        if (!services.GetRequiredService<RequestLimits>().TryHit($"mail-test:{sender.Id}", TestsPerWindow, TestWindow))
         {
             return (false, TooManyTests);
         }
 
         var mail = new OutgoingMail(to, "HomePort test email",
             $"""
-            This is a test email from HomePort, sent by {current.Username} from the email settings page.
+            This is a test email from HomePort, sent by {sender.Username} from {from}.
 
             If you can read this, HomePort can send password reset and confirmation emails.
             """);
         try
         {
             await services.GetRequiredService<Mailer>().SendAsync(mail, cancellationToken);
-            AdminAudit.Add(db, current, time, "mail.test", $"Test email sent to {MailAddresses.Mask(to)}");
+            AdminAudit.Add(db, sender, time, "mail.test", $"Test email sent to {MailAddresses.Mask(to)}");
             await db.SaveChangesAsync(cancellationToken);
             return (true, $"Test email sent to {to}. Check that it arrived (and isn't in spam).");
         }
         catch (MailException exception)
         {
-            AdminAudit.Add(db, current, time, "mail.test.failed", $"Test email to {MailAddresses.Mask(to)}: {exception.Message}");
+            AdminAudit.Add(db, sender, time, "mail.test.failed", $"Test email to {MailAddresses.Mask(to)}: {exception.Message}");
             await db.SaveChangesAsync(cancellationToken);
             return (false, exception.Message);
         }
