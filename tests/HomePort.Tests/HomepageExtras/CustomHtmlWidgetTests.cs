@@ -413,6 +413,29 @@ public sealed partial class CustomHtmlWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task A_block_added_back_saves_the_settings_shown_against_what_it_still_had_stored()
+    {
+        await using (var seed = _factory.Services.CreateAsyncScope())
+        {
+            // Not on the page's list (no HTML, no title, no item), but scripts and a height are still stored.
+            await seed.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(CustomHtmlSettings.SectionFor(6),
+                new CustomHtmlSettings { AllowScripts = true, Height = 600 }, Cancel);
+        }
+
+        var (db, store, save) = BlockSaver();
+        var loaded = await CustomHtmlAdmin.LoadBlocksAsync(db, store, Cancel);
+        var page = await CustomHtmlAdmin.LoadBlocksAsync(db, store, Cancel);
+        var six = page.Single(block => block.Block == 6);
+        Assert.False(six.Listed);
+        (six.Listed, six.Enabled, six.Settings.Html, six.Settings.AllowScripts, six.Settings.Height) = (true, true, "<p>six</p>", false, 240);
+
+        Assert.Null(await save(loaded, page));
+
+        var stored = await store.GetAsync<CustomHtmlSettings>(CustomHtmlSettings.SectionFor(6), Cancel);
+        Assert.Equal(("<p>six</p>", false, 240), (stored.Html, stored.AllowScripts, stored.Height));
+    }
+
+    [Fact]
     public async Task The_config_api_lets_only_admins_write_a_blocks_html()
     {
         using var admin = await UserAsync(GroupLevels.Admin);

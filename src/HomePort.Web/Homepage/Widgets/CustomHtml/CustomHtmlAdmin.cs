@@ -157,8 +157,10 @@ internal static class CustomHtmlAdmin
             }
 
             var before = loaded.FirstOrDefault(b => b.Block == block.Block) ?? new CustomHtmlBlock { Block = block.Block };
-            var (was, now) = (Shown(before), Shown(block));
-            if (Changed(was, now))
+            // The loaded values are what's compared, also for a block that wasn't listed (it can hold scripts allowed
+            // or a height from before it was removed, or from an import); only a removed block's new state is empty.
+            var (was, now) = (before.Settings, block.Listed ? block.Settings : new CustomHtmlSettings());
+            if ((before.Listed || block.Listed) && Changed(was, now))
             {
                 var stored = await settings.GetAsync<CustomHtmlSettings>(CustomHtmlSettings.SectionFor(block.Block), cancellationToken);
                 var next = new CustomHtmlSettings
@@ -231,8 +233,6 @@ internal static class CustomHtmlAdmin
         return null;
     }
 
-    // What a block holds once saved: one taken off the list is emptied.
-    private static CustomHtmlSettings Shown(CustomHtmlBlock block) => block.Listed ? block.Settings : new CustomHtmlSettings();
 
     private static bool Changed(CustomHtmlSettings a, CustomHtmlSettings b) =>
         a.Html != b.Html || a.AllowScripts != b.AllowScripts || a.Title != b.Title || a.Height != b.Height || a.RefreshMs != b.RefreshMs;
