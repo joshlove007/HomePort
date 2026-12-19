@@ -34,10 +34,13 @@ public sealed class PwaTests(HomePortFactory factory) : IClassFixture<HomePortFa
         var script = PwaEndpoints.Worker;
 
         var bypass = Assert.Single(script.Split('\n'), line => line.StartsWith("const BYPASS", StringComparison.Ordinal));
-        foreach (var path in new[] { "'/api/'", "'/auth/'", "'/.homeport/'", "'/gate/'", "'/_blazor'", "'/_framework/'", "'/signin'", "'/signout'", "'/sso/'" })
-        {
-            Assert.Contains(path, bypass, StringComparison.Ordinal);
-        }
+        Assert.Equal(
+            "const BYPASS = ['/api', '/auth', '/.homeport', '/gate', '/_blazor', '/_framework', '/signin', '/signout', '/sso'];",
+            bypass.Trim());
+        // Whole segments of the decoded, lower-case path, so /API/x, /%61pi/x and /api?x are bypassed too.
+        Assert.Contains("path = decodeURIComponent(pathname).toLowerCase();", script, StringComparison.Ordinal);
+        Assert.Contains("return BYPASS.some((root) => path === root || path.startsWith(root + '/'));", script, StringComparison.Ordinal);
+        Assert.Contains("url.origin !== self.location.origin || bypassed(url.pathname)", script, StringComparison.Ordinal);
 
         // Requests it might answer: GET only, never with credentials in an Authorization header, same origin only.
         Assert.Contains("request.method !== 'GET' || request.headers.has('Authorization')", script, StringComparison.Ordinal);
@@ -52,6 +55,13 @@ public sealed class PwaTests(HomePortFactory factory) : IClassFixture<HomePortFa
         Assert.Contains("!/cookie|authorization|\\*/.test(vary)", script, StringComparison.Ordinal);
         Assert.Contains("response.headers.has('Set-Cookie')", script, StringComparison.Ordinal);
         Assert.Contains("url.search === '' && FINGERPRINTED.test(url.pathname)", script, StringComparison.Ordinal);
+        // Files for a same-origin page in a tab's iframe, or for a requester it can't identify, bypass the cache.
+        Assert.Contains("const client = event.clientId ? await self.clients.get(event.clientId) : null;", script, StringComparison.Ordinal);
+        Assert.Contains("if (!client || client.frameType !== 'top-level') {\n    return fetch(request);", script, StringComparison.Ordinal);
+        // What's stored is fetched without cookies and keyed by address only.
+        Assert.Contains("fetch(new Request(request.url, { credentials: 'omit', redirect: 'error' }))", script, StringComparison.Ordinal);
+        Assert.Contains("cache.put(request.url, response.clone())", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("cache.put(request,", script, StringComparison.Ordinal);
         // A new version replaces the old cache.
         Assert.Contains("key.startsWith(PREFIX) && key !== CACHE", script, StringComparison.Ordinal);
     }

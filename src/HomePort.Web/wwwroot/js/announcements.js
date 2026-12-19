@@ -22,10 +22,12 @@
       method: 'POST',
       body: new FormData(form),
       credentials: 'same-origin',
+      // A redirect (to sign-in, say) isn't a closed announcement; don't follow it.
+      redirect: 'manual',
       headers: { 'X-HomePort-Fetch': '1' }
     }).then(function (response) {
-      // 404: it ended or changed meanwhile, so it's gone either way.
-      if (response.ok || response.status === 404) {
+      // Only the endpoint's own answer for a stored dismissal counts.
+      if (response.status === 204) {
         remove(banner, hadFocus);
       } else {
         restore(button, hadFocus);

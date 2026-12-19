@@ -3,6 +3,7 @@ using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 
 namespace HomePort.Web.Announcements;
 
@@ -104,18 +105,58 @@ internal static class AnnouncementRules
 
         if (!await db.AnnouncementDismissals.AnyAsync(d => d.AnnouncementId == id && d.UserId == userId, cancellationToken))
         {
-            db.AnnouncementDismissals.Add(new AnnouncementDismissal { AnnouncementId = id, UserId = userId, Time = now });
+            var dismissal = db.AnnouncementDismissals.Add(new AnnouncementDismissal { AnnouncementId = id, UserId = userId, Time = now });
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
             }
             catch (DbUpdateException)
             {
-                // Closed in another tab at the same moment: it's closed either way.
+                // Closed in another tab at the same moment is fine: it's closed either way.
+                if (!await ClosedMeanwhileAsync(db, dismissal, cancellationToken))
+                {
+                    throw;
+                }
             }
         }
 
         return true;
+    }
+
+    // Only a dismissal that is really stored counts; any other failure (the announcement deleted meanwhile, a locked
+    // database) reaches the caller, so the close button comes back.
+    private static async Task<bool> ClosedMeanwhileAsync(
+        HomePortDb db, EntityEntry<AnnouncementDismissal> dismissal, CancellationToken cancellationToken)
+    {
+        dismissal.State = EntityState.Detached;
+        var (announcementId, userId) = (dismissal.Entity.AnnouncementId, dismissal.Entity.UserId);
+        return await db.AnnouncementDismissals.AsNoTracking().AnyAsync(d => d.AnnouncementId == announcementId && d.UserId == userId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Takes a group that is being deleted out of every announcement's audience, in the caller's transaction: its id can
+    /// be given to the next new group. An announcement left without any group is deleted rather than shown to everyone.
+    /// </summary>
+    public static async Task ForgetGroupAsync(HomePortDb db, CurrentUser caller, TimeProvider time, int groupId, CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow().UtcDateTime;
+        var targeted = (await db.Announcements.ToListAsync(cancellationToken)).Where(a => a.GroupIds.Contains(groupId));
+        foreach (var announcement in targeted)
+        {
+            announcement.GroupIds = [.. announcement.GroupIds.Where(g => g != groupId)];
+            if (announcement.GroupIds.Count == 0)
+            {
+                db.Announcements.Remove(announcement);
+                AdminAudit.Add(db, caller, time, "announcement.delete",
+                    string.Create(CultureInfo.InvariantCulture, $"{Describe(announcement)}; its only group, {groupId}, was deleted"));
+            }
+            else
+            {
+                announcement.Updated = now;
+                AdminAudit.Add(db, caller, time, "announcement.update",
+                    string.Create(CultureInfo.InvariantCulture, $"{Describe(announcement)}: groups; group {groupId} was deleted"));
+            }
+        }
     }
 
     /// <summary>Every announcement, newest first, with how many people closed each.</summary>

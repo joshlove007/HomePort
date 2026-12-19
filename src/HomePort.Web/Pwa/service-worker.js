@@ -10,8 +10,9 @@ const CACHE = PREFIX + VERSION;
 const OFFLINE_URL = '/pwa/offline.html';
 
 // Never answered by this worker, not even passed through it: the API, forward auth and sign-in, the gate's own paths
-// and handshake, Blazor's live connection and framework files, and sign-out.
-const BYPASS = ['/api/', '/auth/', '/.homeport/', '/gate/', '/_blazor', '/_framework/', '/signin', '/signout', '/sso/'];
+// and handshake, Blazor's live connection and framework files, and sign-out. Each is a whole first path segment,
+// compared without case (bypassed below), as the server routes them.
+const BYPASS = ['/api', '/auth', '/.homeport', '/gate', '/_blazor', '/_framework', '/signin', '/signout', '/sso'];
 
 // MapStaticAssets names fingerprinted files <name>.<10 letters and digits>.<ext> and serves them as immutable.
 const FINGERPRINTED = /\.[a-z0-9]{10}\.(?:css|js|mjs|woff2?|ttf|otf|png|svg|webp|gif|jpe?g|ico)$/;
@@ -41,7 +42,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || BYPASS.some((path) => url.pathname.startsWith(path))) {
+  if (url.origin !== self.location.origin || bypassed(url.pathname)) {
     return;
   }
 
@@ -59,16 +60,37 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
+// The server decodes and ignores case in paths, so /API/..., /%61pi/... and /api?x all reach the API: compare the
+// decoded, lower-case path with each root, whole segments only. A path that can't be decoded is left alone too.
+function bypassed(pathname) {
+  let path;
+  try {
+    path = decodeURIComponent(pathname).toLowerCase();
+  } catch {
+    return true;
+  }
+
+  return BYPASS.some((root) => path === root || path.startsWith(root + '/'));
+}
+
 async function fromCache(event, request) {
+  // Only for the portal window itself. A tab showing a same-origin page in an iframe (or a requester the worker can't
+  // identify) gets its files straight from the network, never from or into this cache.
+  const client = event.clientId ? await self.clients.get(event.clientId) : null;
+  if (!client || client.frameType !== 'top-level') {
+    return fetch(request);
+  }
+
   const cache = await caches.open(CACHE);
-  const stored = await cache.match(request);
+  const stored = await cache.match(request.url);
   if (stored) {
     return stored;
   }
 
-  const response = await fetch(request);
+  // Asked again without cookies, so what's stored can't depend on who is signed in.
+  const response = await fetch(new Request(request.url, { credentials: 'omit', redirect: 'error' }));
   if (storable(response)) {
-    event.waitUntil(cache.put(request, response.clone()));
+    event.waitUntil(cache.put(request.url, response.clone()));
   }
 
   return response;

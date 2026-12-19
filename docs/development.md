@@ -991,9 +991,15 @@ Tables `Announcements` and `AnnouncementDismissals`.
   `*italic*`, `` `code` ``, `[label](https://…)` or `/path` links, `- ` lists, blank-line paragraphs); everything
   typed is HTML-encoded, only those tags are ever written, and links are http(s), mailto or a local path.
 - Closing one is a form post to `/announcements/{id}/dismiss` (antiforgery token, signed in) stored per user, so it
-  stays closed on every device. `js/announcements.js` sends it in the background (`X-HomePort-Fetch: 1`, 204) and moves
-  focus to the next banner's close button or the content; without script the post redirects back to the local page it
-  came from. An admin can show an edited announcement again to the people who closed it.
+  stays closed on every device. `js/announcements.js` sends it in the background (`X-HomePort-Fetch: 1`, redirects not
+  followed) and only removes the banner on the endpoint's 204, then moves focus to the next banner's close button or
+  the content; anything else brings the close button back. A failed write only counts as closed when the dismissal row
+  is there afterwards (another tab got there first). Without script the post redirects back to the local page it came
+  from. An admin can show an edited announcement again to the people who closed it.
+- Group ids are reused (the next custom group gets the highest free one), so deleting a group calls
+  `AnnouncementRules.ForgetGroupAsync` in the same transaction (the Groups page and `DELETE /api/v2/groups/{id}`): the
+  group leaves every announcement's audience, and an announcement left without groups is deleted, never widened to
+  everyone.
 - Changes are audited as `announcement.create`, `announcement.update` (with the fields that changed) and
   `announcement.delete`; closing one isn't audited.
 
@@ -1009,11 +1015,14 @@ HomePort is a small progressive web app, on by default; the "Installable app" ca
 - **The worker** (`Pwa/service-worker.js`, embedded and served by `Pwa/PwaEndpoints.cs` with `Cache-Control: no-cache,
   no-store`) keeps one cache, `homeport-static-<version>` (a hash of the build and the worker), and drops older ones
   when it activates. It stores only same-origin `GET`s without a query or `Authorization` header for files whose name
-  carries `MapStaticAssets`' fingerprint (`app.<10 letters and digits>.css`) and whose answer is a 200 marked
-  `immutable` and not `private`, `no-store`, varying by cookie or setting one; plus the offline page
-  (`wwwroot/pwa/offline.html`, self-contained) at install. It never answers `/api/`, `/auth/`, `/.homeport/`, `/gate/`,
-  `/_blazor`, `/_framework/`, `/signin`, `/signout` or `/sso/`, never stores a page, and only steps into top-level page
-  loads (never a tab's iframe) to show the offline page when the network fails. Because it only ever serves files that
+  carries `MapStaticAssets`' fingerprint (`app.<10 letters and digits>.css`), requested by the top-level portal window
+  (`clients.get(event.clientId)`, `frameType` `top-level`; a same-origin page in a tab's iframe, or a requester it
+  can't identify, goes to the network), fetched again without cookies (`credentials: 'omit'`), keyed by address, and
+  whose answer is a 200 marked `immutable` and not `private`, `no-store`, varying by cookie or setting one; plus the
+  offline page (`wwwroot/pwa/offline.html`, self-contained) at install. It never answers paths under `/api`, `/auth`,
+  `/.homeport`, `/gate`, `/_blazor`, `/_framework`, `/signin`, `/signout` or `/sso` (whole first segments of the
+  decoded, lower-case path, as the server routes them, so `/API/x`, `/%61pi/x` and `/api?x` count), never stores a
+  page, and only steps into top-level page loads (never a tab's iframe) to show the offline page when the network fails. Because it only ever serves files that
   can't change, it takes over at once (`skipWaiting`, `clients.claim`) without mixing versions.
 - `PwaTests` checks these rules in the served worker; change them together.
 

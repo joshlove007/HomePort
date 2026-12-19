@@ -4,7 +4,9 @@ using HomePort.Data;
 using HomePort.Web.Announcements;
 using HomePort.Web.Auth;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests;
@@ -198,6 +200,129 @@ public sealed partial class AnnouncementTests(HomePortFactory factory) : IClassF
         Assert.Equal(message, (await AnnouncementRules.CheckAsync(db, draft, Cancel))?.Message);
         Assert.Equal("The end has to be after the start.",
             (await AnnouncementRules.CheckAsync(db, new AnnouncementDraft { Title = "x", Starts = Now, Ends = Now.AddHours(-1) }, Cancel))?.Message);
+    }
+
+    [Fact]
+    public async Task Deleting_a_group_takes_it_out_of_announcements_and_never_hands_them_to_the_next_group_with_its_id()
+    {
+        using var own = new HomePortFactory();
+        await own.UpdateAsync(async db =>
+        {
+            db.Groups.AddRange(new HomePort.Data.Group { Id = 5, Name = "Family" }, new HomePort.Data.Group { Id = 6, Name = "Friends" });
+            await db.SaveChangesAsync(Cancel);
+        });
+        var onlyFriends = await AddAsync(own, "For friends only", [6]);
+        var both = await AddAsync(own, "For family and friends", [5, 6]);
+        var family = await AddAsync(own, "For family", [5]);
+        using var coAdmin = await own.SignedInClientAsync(await own.AddUserAsync("group-deleter", GroupLevels.CoAdmin));
+
+        using var deleted = await coAdmin.DeleteAsync(new Uri("/api/v2/groups/6", UriKind.Relative), Cancel);
+        // The next custom group gets the free id 6 again.
+        await own.UpdateAsync(async db =>
+        {
+            db.Groups.Add(new HomePort.Data.Group { Id = 6, Name = "Newcomers" });
+            await db.SaveChangesAsync(Cancel);
+        });
+        using var newcomer = await own.SignedInClientAsync(await own.AddUserAsync("newcomer", 6));
+        var html = await newcomer.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
+
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.DoesNotContain("For friends only", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("For family and friends", html, StringComparison.Ordinal);
+        await own.UpdateAsync(async db =>
+        {
+            var left = await db.Announcements.AsNoTracking().ToDictionaryAsync(a => a.Id, a => a.GroupIds, Cancel);
+            Assert.False(left.ContainsKey(onlyFriends));
+            Assert.Equal(5, Assert.Single(left[both]));
+            Assert.Equal(5, Assert.Single(left[family]));
+            var audit = await db.AuditLog.AsNoTracking().Where(a => a.Action.StartsWith("announcement.")).Select(a => a.Action + " " + a.Detail).ToListAsync(Cancel);
+            Assert.Contains($"announcement.delete Announcement {onlyFriends} 'For friends only'; its only group, 6, was deleted", audit);
+            Assert.Contains($"announcement.update Announcement {both} 'For family and friends': groups; group 6 was deleted", audit);
+        });
+    }
+
+    [Fact]
+    public async Task A_failed_close_only_counts_when_the_close_was_stored_meanwhile()
+    {
+        var gone = await AddAsync("Deleted while closing");
+        var twice = await AddAsync("Closed in two tabs");
+        var user = await factory.AddUserAsync("racing-closer", GroupLevels.User);
+        var caller = new CurrentUser(user.Id, user.Username, GroupLevels.User, null);
+
+        // The announcement disappears just before the dismissal is written: that failure must reach the browser.
+        await using (var db = DatabaseWith(new BeforeSaving($"DELETE FROM Announcements WHERE Id = {gone}")))
+        {
+            await Assert.ThrowsAsync<DbUpdateException>(() => AnnouncementRules.DismissAsync(db, caller, gone, DateTime.UtcNow, Cancel));
+        }
+
+        // Another tab stores the same dismissal first: closed either way.
+        await using (var db = DatabaseWith(new BeforeSaving(
+            $"INSERT INTO AnnouncementDismissals (AnnouncementId, UserId, Time) VALUES ({twice}, {user.Id}, '2026-12-19 12:00:00')")))
+        {
+            Assert.True(await AnnouncementRules.DismissAsync(db, caller, twice, DateTime.UtcNow, Cancel));
+        }
+    }
+
+    [Fact]
+    public void The_editor_waits_while_a_save_runs_and_only_closes_the_draft_it_saved()
+    {
+        var page = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "HomePort.Web", "Components", "Admin", "AnnouncementsPage.razor"));
+
+        Assert.Contains("<MudForm Disabled=\"_busy\">", page, StringComparison.Ordinal);
+        Assert.Contains("OnClick=\"@(() => OpenEdit(context.Announcement, context.Dismissed))\" Disabled=\"_busy\"", page, StringComparison.Ordinal);
+        Assert.Contains("OnClick=\"OpenNew\" Disabled=\"@(_form is not null || _busy)\"", page, StringComparison.Ordinal);
+        Assert.Contains("if (error is null && ReferenceEquals(_form, form))", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_banner_script_only_removes_a_banner_on_the_endpoints_own_204()
+    {
+        var script = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "HomePort.Web", "wwwroot", "js", "announcements.js"));
+
+        Assert.Contains("redirect: 'manual'", script, StringComparison.Ordinal);
+        Assert.Contains("if (response.status === 204) {", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("response.ok", script, StringComparison.Ordinal);
+    }
+
+    private HomePortDb DatabaseWith(BeforeSaving interceptor) =>
+        new(new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={factory.DatabasePath};Pooling=False").AddInterceptors(interceptor).Options);
+
+    /// <summary>Runs one statement on a connection of its own right before the context saves, as another request would.</summary>
+    private sealed class BeforeSaving(string sql) : SaveChangesInterceptor
+    {
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            var path = ((SqliteConnection)eventData.Context!.Database.GetDbConnection()).DataSource;
+            await using var other = new SqliteConnection($"Data Source={path};Pooling=False");
+            await other.OpenAsync(cancellationToken);
+            await using var command = other.CreateCommand();
+            command.CommandText = sql;
+            await command.ExecuteNonQueryAsync(cancellationToken);
+            return result;
+        }
+    }
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "HomePort.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory?.FullName ?? throw new InvalidOperationException("Run the tests from the repository.");
+    }
+
+    private static async Task<int> AddAsync(HomePortFactory target, string title, List<int> groups)
+    {
+        var announcement = new Announcement { Title = title, GroupIds = groups, Created = Now, Updated = Now };
+        await target.UpdateAsync(async db =>
+        {
+            db.Announcements.Add(announcement);
+            await db.SaveChangesAsync(Cancel);
+        });
+        return announcement.Id;
     }
 
     private async Task<int> AddAsync(
