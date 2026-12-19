@@ -29,6 +29,12 @@ public sealed class Session
 
     public bool Revoked { get; set; }
 
+    /// <summary>
+    /// The lock screen is on (Organizr's <c>POST /api/v2/users/lock</c>): the session counts as signed out everywhere,
+    /// but keeps its cookie until the account's password unlocks it again. Not the same as <see cref="User.Locked"/>.
+    /// </summary>
+    public bool ScreenLocked { get; set; }
+
     /// <summary>How it was signed in (<c>local</c>, <c>ldap</c>, <c>oidc:entra</c>, ...). Null for older and imported sessions.</summary>
     [MaxLength(50)]
     public string? Method { get; set; }

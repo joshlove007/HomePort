@@ -31,14 +31,22 @@ internal sealed class CompatAuthenticationHandler(IOptionsMonitor<Authentication
         }
 
         var check = await CompatSession.CheckAsync(Context, cookie.Value, Context.RequestAborted);
+        var services = Context.RequestServices;
         if (check is not { State: CompatSession.TokenState.Valid, Session: { } active, SessionId: { } sessionId })
         {
+            // A session behind the lock screen keeps its cookie for the unlock; the caller is a guest meanwhile.
+            if (check is { State: CompatSession.TokenState.NotApproved, Claims: { } claims } &&
+                await ScreenLock.NoteIfLockedAsync(Context, CompatSession.SessionIdOf(claims, cookie.Value), claims.UserId,
+                    services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime, Context.RequestAborted))
+            {
+                return AuthenticateResult.NoResult();
+            }
+
             // Organizr deletes a stale or forged session cookie and treats the caller as a guest.
             CompatCookies.Delete(Context, cookie.Name);
             return AuthenticateResult.NoResult();
         }
 
-        var services = Context.RequestServices;
         Sessions.Touch(services, sessionId, active, services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime);
         var principal = Sessions.CreatePrincipal(active.UserId, active.Username, active.GroupId, sessionId);
         return AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName));

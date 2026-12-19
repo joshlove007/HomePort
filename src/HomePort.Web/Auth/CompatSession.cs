@@ -135,6 +135,15 @@ internal static class CompatSession
     }
 
 
+    /// <summary>
+    /// The session a token names, as <see cref="CheckAsync"/> finds it: its <c>sid</c>, or for an imported Organizr token
+    /// the imported row's id. Null for a token naming an imported session itself, which HomePort never issues.
+    /// </summary>
+    internal static string? SessionIdOf(CompatTokenClaims claims, string token) =>
+        string.IsNullOrEmpty(claims.SessionId) ? OrganizrImport.ImportedSessionId(token)
+        : claims.SessionId.StartsWith(OrganizrImport.ImportedSessionPrefix, StringComparison.Ordinal) ? null
+        : claims.SessionId;
+
     // Organizr's optional binding of a session to the browser and address it was issued to (local addresses exempt).
     private static async Task<bool> IssuedToThisBrowserAsync(HttpContext http, HomePortDb db, string sessionId, CancellationToken cancellationToken)
     {
