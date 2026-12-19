@@ -6,73 +6,74 @@
 @inject IServiceScopeFactory Scopes
 @inject TimeProvider Time
 
-@* An icon reference: a URL typed in, an uploaded image, an app logo from dashboard-icons by name, or an icon from one
-   of the bundled icon fonts (Font Awesome, Material Design Icons, ...), found by searching. *@
-<MudStack Spacing="2">
-    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3">
-        <MudAvatar Rounded="true" Variant="Variant.Outlined" Size="Size.Large">
+@* One control for an icon reference: search app logos (dashboard-icons) and the bundled icon fonts together, upload
+   an image, or type an image address or reference. The preview shows what the portal will show. *@
+<div class="hp-icon-picker">
+    <div class="hp-icon-picker-head">
+        <div class="hp-icon-picker-tile @(Error ? "hp-icon-picker-tile-error" : null)">
             @if (string.IsNullOrWhiteSpace(Value))
             {
-                <MudIcon Icon="@Icons.Material.Outlined.Image" />
+                <MudIcon Icon="@Icons.Material.Outlined.Image" Class="mud-text-secondary" aria-hidden="true" />
             }
             else
             {
-                <TabIconView Icon="TabIcons.Resolve(Value)" Class="hp-icon-preview" Label="Icon preview" />
-            }
-        </MudAvatar>
-        <MudTextField T="string" Label="@Label" Value="Value" ValueChanged="SetAsync" Immediate="false" Variant="Variant.Outlined"
-                      Required="Required" Clearable="true" HelperText="An image URL, an uploaded image, dashboard-icons::plex or fontawesome::gear" />
-    </MudStack>
-    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
-        <MudTextField T="string" @bind-Value="_iconName" Label="dashboard-icons name" Placeholder="plex" Variant="Variant.Outlined"
-                      Margin="Margin.Dense" Style="max-width: 16rem" OnKeyDown="OnIconNameKeyAsync" />
-        <MudButton Variant="Variant.Text" OnClick="UseDashboardIconAsync" StartIcon="@Icons.Material.Filled.Search">Use logo</MudButton>
-        <MudFileUpload T="IBrowserFile" Accept=".png,.jpg,.jpeg,.gif,.webp,.ico" FilesChanged="UploadAsync">
-            <CustomContent>
-                <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Upload" OnClick="@context.OpenFilePickerAsync">Upload image</MudButton>
-            </CustomContent>
-        </MudFileUpload>
-    </MudStack>
-    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Wrap="Wrap.Wrap">
-        <MudTextField T="string" Value="_fontQuery" ValueChanged="SearchFontsAsync" Label="Search icon fonts" Placeholder="gear, home, account"
-                      Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 16rem" Immediate="true" DebounceInterval="250"
-                      Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" />
-        <MudSelect T="string" Value="_fontSet" ValueChanged="ChooseFontSetAsync" Label="Icon set" Variant="Variant.Outlined" Margin="Margin.Dense"
-                   Dense="true" Style="max-width: 14rem">
-            <MudSelectItem T="string" Value="@AllSets">All sets</MudSelectItem>
-            @foreach (var (name, label) in IconFonts.Sets)
-            {
-                <MudSelectItem T="string" Value="@name">@label</MudSelectItem>
-            }
-        </MudSelect>
-    </MudStack>
-    @if (_matches.Count > 0)
-    {
-        <div class="hp-icon-choices" role="group" aria-label="Matching icons">
-            @foreach (var match in _matches)
-            {
-                <MudTooltip Text="@match.Title">
-                    <MudButton Variant="@(match.Reference == Value ? Variant.Filled : Variant.Outlined)" Color="@(match.Reference == Value ? Color.Primary : Color.Default)"
-                               Class="hp-icon-choice" OnClick="@(() => SetAsync(match.Reference))" aria-label="@match.Title" aria-pressed="@(match.Reference == Value ? "true" : "false")">
-                        <TabIconView Icon="new TabIcon(TabIcon.FallbackUrl, null, match.Glyph)" />
-                    </MudButton>
-                </MudTooltip>
+                <TabIconView Icon="TabIcons.Resolve(Value)" Class="hp-icon-preview" Label="@($"{Label} preview")" />
             }
         </div>
-        @if (_matches.Count == MaxMatches)
-        {
-            <MudText Typo="Typo.caption">Showing the first @MaxMatches matches. Type more of the name to narrow them down.</MudText>
-        }
-    }
-    else if (!string.IsNullOrWhiteSpace(_fontQuery))
+        <div class="hp-icon-picker-main">
+            <MudTextField T="string" Value="_query" ValueChanged="SearchAsync" Label="@($"{Label}{(Required ? " *" : null)}")" Placeholder="Search logos and icons: plex, gear, home"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" DebounceInterval="250" Clearable="true"
+                          Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search" Error="Error" ErrorText="@ErrorText"
+                          HelperText="@(Error ? null : Describe(Value))" />
+            <div class="hp-icon-picker-actions">
+                <MudFileUpload T="IBrowserFile" Accept=".png,.jpg,.jpeg,.gif,.webp,.ico" FilesChanged="UploadAsync">
+                    <CustomContent>
+                        <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Upload" OnClick="@context.OpenFilePickerAsync">Upload</MudButton>
+                    </CustomContent>
+                </MudFileUpload>
+                <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Link" OnClick="() => _showReference = !_showReference"
+                           aria-expanded="@(_showReference ? "true" : "false")">Image address</MudButton>
+                @if (!string.IsNullOrWhiteSpace(Value))
+                {
+                    <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Clear" OnClick="() => SetAsync(null)">Remove</MudButton>
+                }
+            </div>
+        </div>
+    </div>
+    @if (_showReference)
     {
-        <MudText Typo="Typo.caption">No icon font has an icon by that name.</MudText>
+        <MudTextField T="string" Value="Value" ValueChanged="SetAsync" Immediate="false" Label="Image address or icon reference" Variant="Variant.Outlined"
+                      Margin="Margin.Dense" Placeholder="https://..." HelperText="An https:// image, dashboard-icons::plex or fontawesome::gear" />
+    }
+    @if (_logos.Count > 0 || _glyphs.Count > 0)
+    {
+        <div class="hp-icon-choices" role="group" aria-label="Matching logos and icons">
+            @foreach (var logo in _logos)
+            {
+                var reference = IconFiles.DashboardIconsPrefix + logo;
+                <button type="button" class="hp-icon-choice" title="@logo" aria-label="@($"{logo} logo")" aria-pressed="@(reference == Value ? "true" : "false")"
+                        @onclick="() => SetAsync(reference)">
+                    <TabIconView Icon="TabIcons.Resolve(reference)" />
+                </button>
+            }
+            @foreach (var match in _glyphs)
+            {
+                <button type="button" class="hp-icon-choice" title="@match.Title" aria-label="@match.Title" aria-pressed="@(match.Reference == Value ? "true" : "false")"
+                        @onclick="() => SetAsync(match.Reference)">
+                    <TabIconView Icon="new TabIcon(TabIcon.FallbackUrl, null, match.Glyph)" />
+                </button>
+            }
+        </div>
+    }
+    else if (!string.IsNullOrWhiteSpace(_query))
+    {
+        <MudText Typo="Typo.caption" Class="mud-text-secondary">Nothing matches "@_query". Try the app's name, or upload its logo.</MudText>
     }
     @if (_problem is not null)
     {
-        <MudText Typo="Typo.caption" Color="Color.Error">@_problem</MudText>
+        <MudText Typo="Typo.caption" Color="Color.Warning" role="alert">@_problem</MudText>
     }
-</MudStack>
+</div>
 
 @code {
     [CascadingParameter]
@@ -87,56 +88,69 @@
     [Parameter]
     public string Label { get; set; } = "Icon";
 
+    /// <summary>Marks the label as required; the form decides when to say it's missing (<see cref="Error"/>).</summary>
     [Parameter]
     public bool Required { get; set; }
 
-    private string? _iconName;
+    [Parameter]
+    public bool Error { get; set; }
+
+    [Parameter]
+    public string? ErrorText { get; set; }
+
+    /// <summary>Searches for this text (the tab's name, say) until someone types their own search.</summary>
+    [Parameter]
+    public string? SuggestFrom { get; set; }
+
+    private const int MaxLogos = 12;
+    private const int MaxGlyphs = 36;
+    private string? _query;
+    private bool _typed;
+    private bool _showReference;
     private string? _problem;
+    private IReadOnlyList<string> _logos = [];
+    private IReadOnlyList<IconFontMatch> _glyphs = [];
 
-    private const string AllSets = "";
-    private const int MaxMatches = 48;
-    private string? _fontQuery;
-    private string _fontSet = AllSets;
-    private IReadOnlyList<IconFontMatch> _matches = [];
-
-    private Task SearchFontsAsync(string? query)
+    protected override void OnParametersSet()
     {
-        _fontQuery = query;
-        _matches = IconFonts.Search(_fontQuery, _fontSet, MaxMatches);
+        // Suggest from the name only while there's no icon yet; an icon that's set shows in the preview instead.
+        var suggestion = string.IsNullOrWhiteSpace(Value) ? SuggestFrom : null;
+        if (!_typed && suggestion != _query)
+        {
+            Search(suggestion);
+        }
+    }
+
+    private Task SearchAsync(string? query)
+    {
+        _typed = true;
+        Search(query);
         return Task.CompletedTask;
     }
 
-    private Task ChooseFontSetAsync(string? set)
+    private void Search(string? query)
     {
-        _fontSet = set ?? AllSets;
-        return SearchFontsAsync(_fontQuery);
+        _query = query;
+        _logos = DashboardIcons.Search(query, MaxLogos);
+        _glyphs = IconFonts.Search(query, string.Empty, MaxGlyphs);
     }
+
+    /// <summary>A short note under the search box saying what the current icon is.</summary>
+    private static string Describe(string? value) => value?.Trim() switch
+    {
+        null or "" => "Pick a logo or icon below, or upload one",
+        var v when v.StartsWith(IconFiles.DashboardIconsPrefix, StringComparison.OrdinalIgnoreCase) => $"App logo: {v[IconFiles.DashboardIconsPrefix.Length..]}",
+        var v when v.StartsWith(IconFiles.UploadReferencePrefix, StringComparison.OrdinalIgnoreCase) => "Uploaded image",
+        var v when v.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || v.StartsWith("https://", StringComparison.OrdinalIgnoreCase) => "Image from an address",
+        var v when v.Contains("::", StringComparison.Ordinal) => $"Icon: {v.Replace("::", ": ", StringComparison.Ordinal)}",
+        var v => $"Icon: {v}",
+    };
 
     private async Task SetAsync(string? value)
     {
         _problem = null;
         Value = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
         await ValueChanged.InvokeAsync(Value);
-    }
-
-    private async Task UseDashboardIconAsync()
-    {
-        if (IconFiles.DashboardIconReference(_iconName) is { } reference)
-        {
-            await SetAsync(reference);
-        }
-        else
-        {
-            _problem = "Use the logo's name as dashboardicons.com shows it: lower case letters, digits and dashes.";
-        }
-    }
-
-    private async Task OnIconNameKeyAsync(KeyboardEventArgs args)
-    {
-        if (args.Key == "Enter")
-        {
-            await UseDashboardIconAsync();
-        }
     }
 
     private async Task UploadAsync(IBrowserFile? file)
