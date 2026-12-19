@@ -161,7 +161,7 @@
                             </MudSelect>
                             @if (_form.ForwardCookies == GateCookieForwarding.OnlyNamed)
                             {
-                                <MudTextField T="string" Label="Cookie names the app gets" @bind-Value="_form.CookieAllowList"
+                                <MudTextField T="string" Immediate="true" Label="Cookie names the app gets" @bind-Value="_form.CookieAllowList"
                                               HelperText="Names like SonarrAuth or connect.sid, separated by commas; a name ending in * covers every cookie starting with it. List every cookie the app itself uses, or it signs people out." />
                                 @if (_form.Id is { } cookieAppId && AppCookies.Seen(cookieAppId) is { Count: > 0 } seenCookies)
                                 {
