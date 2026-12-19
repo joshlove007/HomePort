@@ -29,6 +29,7 @@ internal static partial class GateMiddleware
     public static void UseGate(this WebApplication app)
     {
         var config = app.Services.GetRequiredService<GateConfig>();
+        var options = app.Services.GetRequiredService<HomePortOptions>();
         app.Use(async (context, next) =>
         {
             if (config.Match(context.Request.Host) is not { } route)
@@ -55,6 +56,14 @@ internal static partial class GateMiddleware
             }
 
             SetRoute(context, route);
+
+            // A LAN-only app has nothing for anyone else, the gate's own paths included.
+            if (route.Mode == Data.GateMode.LanOnly && !GateRules.IsLan(route, context, options.GetTrustedProxyNetworks()))
+            {
+                await RefuseOffLanAsync(context, route);
+                return;
+            }
+
             if (context.Request.Path.Equals(HandshakePath, StringComparison.OrdinalIgnoreCase))
             {
                 await GateHandshake.RedeemAsync(context, route);
@@ -115,6 +124,17 @@ internal static partial class GateMiddleware
 
         var services = http.RequestServices;
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GateMiddleware).FullName!);
+        var trusted = services.GetRequiredService<HomePortOptions>().GetTrustedProxyNetworks();
+        var access = GatePathRules.Access(route, http.Request.Path);
+        var lan = (access.LanOnly || access.Need == GateNeed.SignInUnlessLan) && GateRules.IsLan(route, http, trusted);
+
+        // LAN-only comes first: someone off the LAN learns nothing, not even that the app is in maintenance.
+        if (access.LanOnly && !lan)
+        {
+            await RefuseOffLanAsync(http, route);
+            return;
+        }
+
         if (route.Maintenance)
         {
             await GatePages.MaintenanceAsync(http, route);
@@ -126,9 +146,8 @@ internal static partial class GateMiddleware
         var caller = route.HostOnlyCookie
             ? await GateHandshake.ReadHostCookieAsync(http, route, http.RequestAborted)
             : await ForwardAuthCaller.ResolveAsync(http, allowApiKey: false, allowCompatCookie: !crossSite, http.RequestAborted);
-        var allowed = GateRules.IsAllowed(route, caller);
-        var trusted = services.GetRequiredService<HomePortOptions>().GetTrustedProxyNetworks();
-        var needsSignIn = GateRules.NeedsSignIn(route, http, trusted);
+        var allowed = GateRules.IsAllowed(route, caller, access);
+        var needsSignIn = access.Need == GateNeed.SignIn || (access.Need == GateNeed.SignInUnlessLan && !lan);
         if (needsSignIn && !allowed)
         {
             LogDenied(logger, route.Host, caller.Username);
@@ -148,11 +167,12 @@ internal static partial class GateMiddleware
             http.Items[SessionItem] = sessionId;
         }
 
-        // Only an anonymous request for an open path may keep the app's public caching: anything gated, anything carrying
-        // identity headers and anything a signed-in browser asked for is private, so no shared cache serves it to others.
+        // Only an anonymous request for a path open to everyone may keep the app's public caching: anything gated (LAN
+        // guests included), anything carrying identity headers and anything a signed-in browser asked for is private, so
+        // no shared cache serves it to others.
         // So is the guest answer to a rejected Organizr cookie (stale, or from another address under matchUserIP): the
         // same cookie may be good elsewhere or later, and a cache must not replay that answer then.
-        if (route.Mode != Data.GateMode.Paths || needsSignIn || caller.UserId is not null || caller.StaleCookie)
+        if (!access.IsPublic || needsSignIn || caller.UserId is not null || caller.StaleCookie)
         {
             http.Items[PrivateItem] = true;
         }
@@ -168,14 +188,7 @@ internal static partial class GateMiddleware
 
     private static async Task DenyAsync(HttpContext http, GateRoute route, ForwardAuthIdentity caller)
     {
-        // A denied caller has no valid Jellyfin hand-off here, so a readable Jellyfin cookie an ended session left is
-        // deleted too. Registered for when the headers go out: the answers below clear the response first.
-        http.Response.OnStarting(() =>
-        {
-            Sso.Jellyfin.JellyfinHandoff.Apply(http, route, sessionId: null);
-            return Task.CompletedTask;
-        });
-
+        ClearJellyfinHandoffOnStart(http, route);
         var portal = SignInLinks.PortalBase(http);
         var browser = GateRules.IsBrowserNavigation(http.Request);
         if (caller.UserId is not null)
@@ -205,6 +218,36 @@ internal static partial class GateMiddleware
             : SignInLinks.SignInUrl(http, returnUrl);
     }
 
+    /// <summary>
+    /// A client off the LAN asking for a LAN-only app or path: a plain 403 (a page for browsers), never a sign-in
+    /// redirect, since signing in wouldn't help.
+    /// </summary>
+    internal static async Task RefuseOffLanAsync(HttpContext http, GateRoute route)
+    {
+        var services = http.RequestServices;
+        var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GateMiddleware).FullName!);
+        LogOffLan(logger, route.Host);
+        services.GetRequiredService<GateDenials>().Count(route.Id);
+        ClearJellyfinHandoffOnStart(http, route);
+        if (GateRules.IsBrowserNavigation(http.Request))
+        {
+            await GatePages.LanOnlyAsync(http);
+        }
+        else
+        {
+            GatePages.Status(http, StatusCodes.Status403Forbidden);
+        }
+    }
+
+    // A refused caller has no valid Jellyfin hand-off here, so a readable Jellyfin cookie an ended session left is
+    // deleted too. Registered for when the headers go out: the gate's answers clear the response first.
+    private static void ClearJellyfinHandoffOnStart(HttpContext http, GateRoute route) =>
+        http.Response.OnStarting(() =>
+        {
+            Sso.Jellyfin.JellyfinHandoff.Apply(http, route, sessionId: null);
+            return Task.CompletedTask;
+        });
+
     /// <summary>The URL the browser asked for, on the gated host (null when it is absurdly long).</summary>
     internal static string? ReturnUrl(HttpContext http)
     {
@@ -218,6 +261,9 @@ internal static partial class GateMiddleware
 
     [LoggerMessage(EventId = 911, Level = LogLevel.Debug, Message = "Gate allowed {Host} to {User} (sign-in needed: {NeedsSignIn})")]
     private static partial void LogAllowed(ILogger logger, string host, string user, bool needsSignIn);
+
+    [LoggerMessage(EventId = 912, Level = LogLevel.Debug, Message = "Gate refused {Host} to a client off the LAN")]
+    private static partial void LogOffLan(ILogger logger, string host);
 }
 
 /// <summary>Denied gate requests per app in the current hour, for the admin page (one counter per configured app).</summary>

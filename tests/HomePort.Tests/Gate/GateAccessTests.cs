@@ -1,0 +1,314 @@
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Gate;
+using HomePort.Web.Gate.Proxy;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.Gate;
+
+/// <summary>LAN-only apps and path rules, through a real gate with a backend that echoes what it got.</summary>
+public sealed class GateAccessFixture : IAsyncLifetime
+{
+    public GateBackend Backend { get; private set; } = null!;
+
+    public HomePortFactory Factory { get; private set; } = null!;
+
+    public HttpClient Client { get; private set; } = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        Backend = await GateBackend.StartAsync();
+        Factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
+        Client = Factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false, HandleCookies = false });
+        await Factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            await settings.SaveAsync(GateSettings.Section, new GateSettings { ProxyEnabled = true, LanNetworks = ["192.168.0.0/24"] });
+            db.GatedApps.AddRange(
+                new GatedApp { Host = "solver.example.com", BackendUrl = Backend.Url, AllowLocalBackend = true, Mode = GateMode.LanOnly, HostOnlyCookie = true },
+                new GatedApp
+                {
+                    Host = "vault.example.com",
+                    BackendUrl = Backend.Url,
+                    AllowLocalBackend = true,
+                    Mode = GateMode.Lan,
+                    PathRules =
+                    [
+                        new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn, MinGroupId = GroupLevels.Admin },
+                        new GatePathRule { Prefix = "/api", Access = GatePathAccess.Public },
+                        new GatePathRule { Prefix = "/api/internal", Access = GatePathAccess.LanOnly },
+                    ],
+                });
+            await db.SaveChangesAsync();
+        });
+        await Factory.Services.GetRequiredService<GateConfig>().ReloadAsync();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Client.Dispose();
+        await Factory.DisposeAsync();
+        await Backend.DisposeAsync();
+    }
+}
+
+public sealed class GateAccessTests(GateAccessFixture fixture) : IClassFixture<GateAccessFixture>
+{
+    private const string Proxy = "127.0.0.1";
+    private const string LanClient = "192.168.0.10";
+    private const string Outside = "203.0.113.6";
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task A_lan_only_app_lets_lan_clients_in_and_refuses_everyone_else_without_a_sign_in_path()
+    {
+        var admin = await SessionAsync(GroupLevels.Admin);
+
+        using var lan = await SendAsync("solver.example.com", "/v1", clientIp: LanClient);
+        using var direct = await SendAsync("solver.example.com", "/v1", from: "192.168.0.11", clientIp: null);
+        using var outside = await SendAsync("solver.example.com", "/v1", clientIp: Outside);
+        using var outsidePage = await SendAsync("solver.example.com", "/", clientIp: Outside, html: true);
+        using var outsideAdmin = await SendAsync("solver.example.com", "/", admin, clientIp: Outside, html: true);
+        using var spoofed = await SendAsync("solver.example.com", "/", from: "203.0.113.5", clientIp: LanClient);
+        using var proxyNamesNobody = await SendAsync("solver.example.com", "/", clientIp: null);
+        using var handshake = await SendAsync("solver.example.com", GateMiddleware.HandshakePath + "?code=x&rd=/", clientIp: Outside, html: true);
+
+        Assert.Equal(HttpStatusCode.OK, lan.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, direct.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, outside.StatusCode);
+        Assert.Empty(await outside.Content.ReadAsStringAsync(Cancel));
+        Assert.Equal(HttpStatusCode.Forbidden, outsidePage.StatusCode);
+        Assert.Contains("Only on the local network", await outsidePage.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.DoesNotContain("signin", await outsidePage.Content.ReadAsStringAsync(Cancel), StringComparison.OrdinalIgnoreCase);
+        Assert.Null(outsidePage.Headers.Location);
+        Assert.Equal(HttpStatusCode.Forbidden, outsideAdmin.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, spoofed.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, proxyNamesNobody.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, handshake.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_sign_in_path_rule_takes_the_lan_bypass_away_and_asks_for_its_own_group()
+    {
+        var user = await SessionAsync(GroupLevels.User);
+        var admin = await SessionAsync(GroupLevels.Admin);
+
+        using var lanHome = await SendAsync("vault.example.com", "/", clientIp: LanClient);
+        using var lanAdminPage = await SendAsync("vault.example.com", "/admin/users", clientIp: LanClient, html: true);
+        using var lanUserOnAdmin = await SendAsync("vault.example.com", "/admin", user, clientIp: LanClient);
+        using var lanAdmin = await SendAsync("vault.example.com", "/admin", admin, clientIp: LanClient);
+        using var outsideHome = await SendAsync("vault.example.com", "/", clientIp: Outside);
+        using var outsideUser = await SendAsync("vault.example.com", "/", user, clientIp: Outside);
+
+        Assert.Equal(HttpStatusCode.OK, lanHome.StatusCode);
+        Assert.Equal(HttpStatusCode.Found, lanAdminPage.StatusCode);
+        Assert.StartsWith("https://portal.example.com/signin?rd=", lanAdminPage.Headers.Location!.AbsoluteUri, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, lanUserOnAdmin.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, lanAdmin.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, outsideHome.StatusCode);
+        // The app's own group (User) still lets the user in off the /admin prefix.
+        Assert.Equal(HttpStatusCode.OK, outsideUser.StatusCode);
+    }
+
+    [Fact]
+    public async Task Public_and_lan_only_rules_open_and_close_their_paths_longest_first()
+    {
+        using var api = await SendAsync("vault.example.com", "/api/sync", clientIp: Outside);
+        using var internalOutside = await SendAsync("vault.example.com", "/api/internal/x", clientIp: Outside);
+        using var internalLan = await SendAsync("vault.example.com", "/api/internal/x", clientIp: LanClient);
+        using var apiLookalike = await SendAsync("vault.example.com", "/apis", clientIp: Outside);
+
+        Assert.Equal(HttpStatusCode.OK, api.StatusCode);
+        Assert.True(api.Headers.CacheControl?.Public, "An anonymous answer on a public path keeps the app's caching.");
+        Assert.Equal(HttpStatusCode.Forbidden, internalOutside.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, internalLan.StatusCode);
+        Assert.True(internalLan.Headers.CacheControl?.Private, "A LAN guest's answer is never shared.");
+        Assert.Equal(HttpStatusCode.Unauthorized, apiLookalike.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/Admin")]
+    [InlineData("/ADMIN/users")]
+    [InlineData("//admin")]
+    [InlineData("/x/%2e%2e/admin")]
+    [InlineData("/%2e%2e/admin")]
+    [InlineData("/%2fadmin")]
+    [InlineData("/x%2F..%2Fadmin")]
+    [InlineData("/api%2F..%2Fadmin")]
+    [InlineData("/api/..%5Cadmin")]
+    [InlineData("/api;x/../admin")]
+    [InlineData("/admin.")]
+    [InlineData("/api/%252e%252e/admin")]
+    public async Task Tricks_never_reach_a_protected_path_without_sign_in_even_from_the_lan(string path)
+    {
+        using var response = await SendAsync("vault.example.com", path, clientIp: LanClient);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(string host, string path, string? cookie = null, string? from = Proxy, string? clientIp = null, bool html = false)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("http://localhost" + path));
+        request.Headers.Host = host;
+        request.Headers.Accept.ParseAdd(html ? "text/html" : "application/json");
+        if (from is not null)
+        {
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, from);
+        }
+
+        if (clientIp is not null)
+        {
+            request.Headers.Add("X-Forwarded-For", clientIp);
+            request.Headers.Add("X-Forwarded-Proto", "https");
+        }
+
+        if (cookie is not null)
+        {
+            request.Headers.Add("Cookie", cookie);
+        }
+
+        return await fixture.Client.SendAsync(request, Cancel);
+    }
+
+    private async Task<string> SessionAsync(int groupId)
+    {
+        var user = await fixture.Factory.AddUserAsync("access-" + Guid.NewGuid().ToString("N")[..8], groupId);
+        using var response = await fixture.Client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel);
+        response.EnsureSuccessStatusCode();
+        var cookie = SigninFixture.SetCookies(response).Select(c => c.Split(';')[0]).Single(c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal));
+        return cookie;
+    }
+}
+
+public sealed class GatePathRuleTests
+{
+    private static GateRoute Route(GateMode mode, params GatePathRule[] rules) =>
+        GateConfig.ToRoute(new GatedApp { Host = "app.example.com", BackendUrl = "http://192.168.1.10/", Mode = mode, MinGroupId = GroupLevels.User, PathPrefixes = ["/settings"], PathRules = [.. rules] }, [], null, [], 1)!;
+
+    private static readonly GateRoute Vault = Route(GateMode.Lan,
+        new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn, MinGroupId = GroupLevels.Admin },
+        new GatePathRule { Prefix = "/admin/assets", Access = GatePathAccess.App },
+        new GatePathRule { Prefix = "/api", Access = GatePathAccess.Public },
+        new GatePathRule { Prefix = "/api/internal", Access = GatePathAccess.LanOnly });
+
+    [Theory]
+    [InlineData("/", "SignInUnlessLan", false, GroupLevels.User)]
+    [InlineData("/administrator", "SignInUnlessLan", false, GroupLevels.User)]
+    [InlineData("/admin", "SignIn", false, GroupLevels.Admin)]
+    [InlineData("/admin/", "SignIn", false, GroupLevels.Admin)]
+    [InlineData("/admin/users", "SignIn", false, GroupLevels.Admin)]
+    [InlineData("/admin/assets/logo.png", "SignInUnlessLan", false, GroupLevels.User)]
+    [InlineData("/api", "Open", false, GroupLevels.User)]
+    [InlineData("/api/sync", "Open", false, GroupLevels.User)]
+    [InlineData("/api/internal/x", "Open", true, GroupLevels.User)]
+    [InlineData("/./admin", "SignIn", false, GroupLevels.Admin)]
+    [InlineData("/x/../admin", "SignIn", false, GroupLevels.Admin)]
+    [InlineData("/api/../admin", "SignIn", false, GroupLevels.Admin)]
+    [InlineData("/../../admin", "SignIn", false, GroupLevels.Admin)]
+    [InlineData("/admin/../api", "Open", false, GroupLevels.User)]
+    [InlineData("/admin/assets/../users", "SignIn", false, GroupLevels.Admin)]
+    public void The_longest_matching_prefix_decides_after_dot_segments_are_resolved(string path, string need, bool lanOnly, int group)
+    {
+        var access = GatePathRules.Access(Vault, new PathString(path));
+
+        Assert.Equal((Enum.Parse<GateNeed>(need), lanOnly, group), (access.Need, access.LanOnly, access.MinGroupId));
+    }
+
+    [Theory]
+    [InlineData("/Admin")]
+    [InlineData("/ADMIN/users")]
+    [InlineData("/API/../admin")]
+    public void A_path_that_matches_a_rule_only_ignoring_case_gets_that_rule_too(string path)
+    {
+        var access = GatePathRules.Access(Vault, new PathString(path));
+
+        Assert.Equal((GateNeed.SignIn, GroupLevels.Admin), (access.Need, access.MinGroupId));
+    }
+
+    [Fact]
+    public void Case_never_opens_a_path_a_public_rule_names_in_another_case()
+    {
+        var access = GatePathRules.Access(Vault, new PathString("/API/sync"));
+
+        Assert.Equal(GateNeed.SignInUnlessLan, access.Need);
+    }
+
+    [Theory]
+    [InlineData("//admin")]
+    [InlineData("/api//../admin")]
+    [InlineData("/%2fadmin")]
+    [InlineData("/api%2F..%2Fadmin")]
+    [InlineData("/api/%2e%2e/admin")]
+    [InlineData("/api\\..\\admin")]
+    [InlineData("/api;x/../admin")]
+    [InlineData("/admin.")]
+    [InlineData("/admin /x")]
+    [InlineData("/api/\u0000/admin")]
+    public void A_path_backends_could_read_differently_gets_every_rule_at_once(string path)
+    {
+        var access = GatePathRules.Access(Vault, new PathString(path));
+
+        Assert.Equal(new GateAccess(GateNeed.SignIn, true, GroupLevels.Admin, false), access);
+    }
+
+    [Fact]
+    public void Without_rules_the_mode_decides_as_before()
+    {
+        Assert.Equal(GateNeed.SignIn, GatePathRules.Access(Route(GateMode.Gate), new PathString("//x")).Need);
+        Assert.Equal(GateNeed.Open, GatePathRules.Access(Route(GateMode.Paths), new PathString("/public")).Need);
+        Assert.Equal(GateNeed.SignIn, GatePathRules.Access(Route(GateMode.Paths), new PathString("/Settings")).Need);
+        Assert.True(GatePathRules.Access(Route(GateMode.LanOnly), new PathString("/")).LanOnly);
+        Assert.Equal(GateNeed.SignInUnlessLan, GatePathRules.Access(Route(GateMode.Lan), new PathString("/")).Need);
+    }
+
+    [Fact]
+    public void A_lan_only_app_can_still_ask_for_sign_in_on_a_path()
+    {
+        var route = Route(GateMode.LanOnly, new GatePathRule { Prefix = "/admin", Access = GatePathAccess.SignIn });
+
+        Assert.Equal(new GateAccess(GateNeed.Open, true, GroupLevels.User, true), GatePathRules.Access(route, new PathString("/")));
+        Assert.Equal(new GateAccess(GateNeed.SignIn, true, GroupLevels.User, true), GatePathRules.Access(route, new PathString("/admin")));
+        Assert.Equal(new GateAccess(GateNeed.SignIn, true, GroupLevels.User, true), GatePathRules.Access(route, new PathString("/x%2F..%2Fadmin")));
+    }
+
+    [Theory]
+    [InlineData("admin")]
+    [InlineData("/")]
+    [InlineData("/a%2fb")]
+    [InlineData("/a%20b")]
+    [InlineData("/a\\b")]
+    [InlineData("/a;b")]
+    [InlineData("/a?b")]
+    [InlineData("/a#b")]
+    [InlineData("//a")]
+    [InlineData("/a//b")]
+    [InlineData("/./a")]
+    [InlineData("/a/../b")]
+    [InlineData("/a.")]
+    [InlineData("/a /b")]
+    public void Ambiguous_or_unusable_prefixes_are_refused(string prefix) =>
+        Assert.NotNull(GatePathRules.PrefixError(prefix));
+
+    [Fact]
+    public void Rules_are_tidied_and_checked()
+    {
+        var (rules, error) = GatePathRules.Parse(
+        [
+            new GatePathRule { Prefix = " /admin/ ", Access = GatePathAccess.SignIn, MinGroupId = 0 },
+            new GatePathRule { Prefix = "/api", Access = GatePathAccess.Public, MinGroupId = 3 },
+            new GatePathRule { Prefix = "/café", Access = GatePathAccess.LanOnly },
+        ]);
+
+        Assert.Null(error);
+        Assert.Equal(["/admin", "/api", "/café"], rules.Select(r => r.Prefix));
+        Assert.Equal([0, null, null], rules.Select(r => r.MinGroupId));
+        Assert.NotNull(GatePathRules.Parse([new() { Prefix = "/admin" }, new() { Prefix = "/Admin" }]).Error);
+        Assert.NotNull(GatePathRules.Parse([new() { Prefix = "/admin", Access = GatePathAccess.SignIn, MinGroupId = GroupLevels.Guest }]).Error);
+        Assert.NotNull(GatePathRules.Parse([new() { Prefix = "/admin", Access = (GatePathAccess)9 }]).Error);
+        Assert.NotNull(GatePathRules.Parse(Enumerable.Range(0, GatePathRules.MaxRules + 1).Select(i => new GatePathRule { Prefix = $"/p{i}" })).Error);
+    }
+}

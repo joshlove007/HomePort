@@ -13,6 +13,38 @@ public enum GateMode
 
     /// <summary>Only the listed path prefixes need sign-in; the rest of the app is open.</summary>
     Paths,
+
+    /// <summary>Only clients on a LAN network reach the app (without signing in); everyone else gets a 403, never a sign-in page.</summary>
+    LanOnly,
+}
+
+/// <summary>What a <see cref="GatePathRule"/> asks of requests under its prefix (stored as the name).</summary>
+public enum GatePathAccess
+{
+    /// <summary>The app's own mode decides, as if there were no rule (to carve a path out of a shorter rule).</summary>
+    App,
+
+    /// <summary>Anyone, signed in or not.</summary>
+    Public,
+
+    /// <summary>A signed-in, allowed user, even on the LAN.</summary>
+    SignIn,
+
+    /// <summary>Only clients on a LAN network (without signing in); everyone else gets a 403.</summary>
+    LanOnly,
+}
+
+/// <summary>A path prefix of a <see cref="GatedApp"/> with its own access rule (docs/gate.md "Path rules"). Stored as JSON on the app.</summary>
+public sealed class GatePathRule
+{
+    /// <summary>A decoded path such as <c>/admin</c>, matched by whole segments and case-sensitively.</summary>
+    [MaxLength(200)]
+    public string Prefix { get; set; } = string.Empty;
+
+    public GatePathAccess Access { get; set; }
+
+    /// <summary>For <see cref="GatePathAccess.SignIn"/>: the highest group allowed instead of the app's (the app's allow lists then don't apply). Null uses the app's.</summary>
+    public int? MinGroupId { get; set; }
 }
 
 /// <summary>Whether the gate changes an app's answers so HomePort can show it in an iframe tab (stored as the number).</summary>
@@ -71,11 +103,14 @@ public sealed class GatedApp
     /// <summary>Groups allowed even when they are above <see cref="MinGroupId"/>.</summary>
     public List<int> AllowedGroupIds { get; set; } = [];
 
-    /// <summary>LAN networks for <see cref="GateMode.Lan"/> (CIDR). Empty means the gate's global LAN list.</summary>
+    /// <summary>LAN networks for <see cref="GateMode.Lan"/>, <see cref="GateMode.LanOnly"/> and LAN-only path rules (CIDR). Empty means the gate's global LAN list.</summary>
     public List<string> LanCidrs { get; set; } = [];
 
     /// <summary>Path prefixes that need sign-in in <see cref="GateMode.Paths"/>, such as <c>/admin</c>.</summary>
     public List<string> PathPrefixes { get; set; } = [];
+
+    /// <summary>Path prefixes with their own access rule, longest first, in any mode. Empty (the default) leaves the mode alone.</summary>
+    public List<GatePathRule> PathRules { get; set; } = [];
 
     /// <summary>Sends the public host name to the backend instead of the backend's own.</summary>
     public bool PreserveHost { get; set; } = true;

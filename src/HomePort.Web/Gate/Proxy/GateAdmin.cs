@@ -25,6 +25,10 @@ internal sealed class GateAppForm
 
     public string? LanCidrs { get; set; }
     public string? PathPrefixes { get; set; }
+
+    /// <summary>Path rules as edited; copies, so editing never changes a loaded app.</summary>
+    public List<GatePathRule> PathRules { get; set; } = [];
+
     public bool PreserveHost { get; set; } = true;
     public bool PassPortalCookies { get; set; }
     public GateCookieForwarding ForwardCookies { get; set; }
@@ -88,83 +92,144 @@ internal static class GateAdmin
             return AdminError.NotAuthorized;
         }
 
+        var (app, changed, error) = await StageAppAsync(db, time, options, form);
+        if (error is not null)
+        {
+            return error;
+        }
+
+        await db.SaveChangesAsync();
+        AdminAudit.Add(db, caller, time, changed is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app!.Id, app.Host, changed));
+        await db.SaveChangesAsync();
+        return null;
+    }
+
+    /// <summary>
+    /// Checks <paramref name="form"/> and puts it on a tracked app (new or existing) without saving. Returns the app and
+    /// the names of the changed fields (null for a new app), or the error.
+    /// </summary>
+    internal static async Task<(GatedApp? App, List<string>? Changed, AdminError? Error)> StageAppAsync(HomePortDb db, TimeProvider time, HomePortOptions options, GateAppForm form)
+    {
+        var (app, error) = await CheckAsync(db, time, options, form);
+        if (error is not null)
+        {
+            return (null, null, error);
+        }
+
+        var entry = db.Entry(app!);
+        if (entry.State == EntityState.Added)
+        {
+            return (app, null, null);
+        }
+
+        var changed = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name is nameof(GatedApp.Framing) or nameof(GatedApp.ForwardCookies) or nameof(GatedApp.Mode)
+            ? $"{p.Metadata.Name} ({p.OriginalValue} -> {p.CurrentValue})"
+            : p.Metadata.Name).ToList();
+        if (entry.ComplexCollection(a => a.PathRules).IsModified)
+        {
+            changed.Add(nameof(GatedApp.PathRules));
+        }
+
+        return (app, changed, null);
+    }
+
+    private static async Task<(GatedApp? App, AdminError? Error)> CheckAsync(HomePortDb db, TimeProvider time, HomePortOptions options, GateAppForm form)
+    {
         var host = GateRules.NormalizeAppHost(form.Host);
         if (host is null)
         {
-            return Invalid("The host must be a host name like sonarr.example.com.");
+            return Fail("The host must be a host name like sonarr.example.com.");
         }
 
         var portalHost = Uri.TryCreate(options.PublicUrl, UriKind.Absolute, out var portal) ? GateSettings.NormalizeHostName(portal.IdnHost) : null;
         if (host == portalHost)
         {
-            return Invalid("That is HomePort's own host; it can't be gated.");
+            return Fail("That is HomePort's own host; it can't be gated.");
         }
 
         var (backend, backendError) = GateRules.CheckBackend(form.BackendUrl, form.AllowLocalBackend);
         if (backend is null)
         {
-            return Invalid(backendError!);
+            return Fail(backendError!);
         }
 
         var backendHost = GateSettings.NormalizeHostName(backend.IdnHost);
         if (backendHost == host || backendHost == portalHost)
         {
-            return Invalid("The backend can't be the gated host or HomePort itself.");
+            return Fail("The backend can't be the gated host or HomePort itself.");
+        }
+
+        if (!Enum.IsDefined(form.Mode))
+        {
+            return Fail("Pick a mode.");
         }
 
         if (form.MinGroupId is < GroupLevels.Admin or > GroupLevels.AnySignedIn)
         {
-            return Invalid("The group must be 0 to 998 (998 is anyone signed in).");
+            return Fail("The group must be 0 to 998 (998 is anyone signed in).");
         }
 
         if (await ExistingIdsAsync(form.AllowedUserIds, db.Users.Select(u => u.Id)) is not { } users)
         {
-            return Invalid($"Allowed users must be existing users, at most {GateRules.MaxAllowed}.");
+            return Fail($"Allowed users must be existing users, at most {GateRules.MaxAllowed}.");
         }
 
         if (await ExistingIdsAsync(form.AllowedGroupIds, db.Groups.Select(g => g.Id)) is not { } groups)
         {
-            return Invalid($"Allowed groups must be existing groups, at most {GateRules.MaxAllowed}.");
+            return Fail($"Allowed groups must be existing groups, at most {GateRules.MaxAllowed}.");
         }
 
         var lan = GateRules.SplitList(form.LanCidrs);
         if (GateRules.ParseNetworks(lan).Invalid is { } badNetwork)
         {
-            return Invalid($"Not a LAN network: {badNetwork}");
+            return Fail($"Not a LAN network: {badNetwork}");
         }
 
         var (prefixes, badPrefix) = GateRules.ParsePathPrefixes(form.PathPrefixes);
         if (badPrefix is not null)
         {
-            return Invalid($"Not a path prefix: {badPrefix}");
+            return Fail($"Not a path prefix: {badPrefix}");
         }
 
         if (form.Mode == GateMode.Paths && prefixes.Count == 0)
         {
-            return Invalid("Paths mode needs at least one path prefix, such as /admin.");
+            return Fail("Paths mode needs at least one path prefix, such as /admin.");
+        }
+
+        var (rules, badRule) = GatePathRules.Parse(form.PathRules);
+        if (badRule is not null)
+        {
+            return Fail($"Path rule: {badRule}");
+        }
+
+        // A LAN-only app or path with no LAN networks anywhere would refuse everyone.
+        if ((form.Mode == GateMode.LanOnly || rules.Any(r => r.Access == GatePathAccess.LanOnly)) && lan.Count == 0 &&
+            (await new SettingsStore(db, time).GetAsync<GateSettings>(GateSettings.Section)).LanNetworks.Count == 0)
+        {
+            return Fail("LAN only needs LAN networks: list them for this app, or under the gate's LAN networks first.");
         }
 
         var (ancestors, badAncestor) = ParseFrameAncestors(form.ExtraFrameAncestors);
         if (badAncestor is not null)
         {
-            return Invalid($"Not a site address: {badAncestor}. Use an origin like https://dash.example.com, at most {MaxFrameAncestors}.");
+            return Fail($"Not a site address: {badAncestor}. Use an origin like https://dash.example.com, at most {MaxFrameAncestors}.");
         }
 
         var (cookieNames, badCookie) = GateCookiePolicy.Parse(form.CookieAllowList);
         if (badCookie is not null)
         {
-            return Invalid(badCookie);
+            return Fail(badCookie);
         }
 
         var message = form.MaintenanceMessage?.Trim();
         if (message?.Length > 500)
         {
-            return Invalid("The maintenance message is longer than 500 characters.");
+            return Fail("The maintenance message is longer than 500 characters.");
         }
 
         if (await db.GatedApps.AnyAsync(a => a.Host == host && a.Id != (form.Id ?? 0)))
         {
-            return new AdminError(StatusCodes.Status409Conflict, $"{host} is already gated.");
+            return (null, new AdminError(StatusCodes.Status409Conflict, $"{host} is already gated."));
         }
 
         GatedApp app;
@@ -172,14 +237,14 @@ internal static class GateAdmin
         {
             if (await db.GatedApps.FindAsync(id) is not { } existing)
             {
-                return new AdminError(StatusCodes.Status404NotFound, "That app no longer exists.");
+                return (null, new AdminError(StatusCodes.Status404NotFound, "That app no longer exists."));
             }
 
             app = existing;
         }
         else if (await db.GatedApps.CountAsync() >= GateRules.MaxApps)
         {
-            return new AdminError(StatusCodes.Status409Conflict, $"The gate holds at most {GateRules.MaxApps} apps.");
+            return (null, new AdminError(StatusCodes.Status409Conflict, $"The gate holds at most {GateRules.MaxApps} apps."));
         }
         else
         {
@@ -197,6 +262,11 @@ internal static class GateAdmin
         app.AllowedGroupIds = groups;
         app.LanCidrs = lan;
         app.PathPrefixes = prefixes;
+        if (!SameRules(app.PathRules, rules))
+        {
+            app.PathRules = rules;
+        }
+
         app.PreserveHost = form.PreserveHost;
         app.PassPortalCookies = form.PassPortalCookies;
         app.ForwardCookies = Enum.IsDefined(form.ForwardCookies) ? form.ForwardCookies : GateCookieForwarding.All;
@@ -209,18 +279,14 @@ internal static class GateAdmin
         app.Enabled = form.Enabled;
         app.Maintenance = form.Maintenance;
         app.MaintenanceMessage = string.IsNullOrEmpty(message) ? null : message;
+        return (app, null);
 
-        var entry = db.Entry(app);
-        var changed = entry.State == EntityState.Added
-            ? null
-            : entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name is nameof(GatedApp.Framing) or nameof(GatedApp.ForwardCookies)
-                ? $"{p.Metadata.Name} ({p.OriginalValue} -> {p.CurrentValue})"
-                : p.Metadata.Name).ToList();
-        await db.SaveChangesAsync();
-        AdminAudit.Add(db, caller, time, form.Id is null ? "gate.app.create" : "gate.app.update", AdminAudit.Describe("Gated app", app.Id, app.Host, changed));
-        await db.SaveChangesAsync();
-        return null;
+        static (GatedApp?, AdminError?) Fail(string message) => (null, Invalid(message));
     }
+
+    private static bool SameRules(List<GatePathRule> stored, List<GatePathRule> wanted) =>
+        stored.Count == wanted.Count &&
+        stored.Zip(wanted).All(pair => pair.First.Prefix == pair.Second.Prefix && pair.First.Access == pair.Second.Access && pair.First.MinGroupId == pair.Second.MinGroupId);
 
     public static async Task<AdminError?> DeleteAppAsync(HomePortDb db, CurrentUser caller, TimeProvider time, int id)
     {
@@ -258,6 +324,7 @@ internal static class GateAdmin
         AllowedGroupIds = [.. app.AllowedGroupIds.Where(groupIds.Contains)],
         LanCidrs = string.Join(", ", app.LanCidrs),
         PathPrefixes = string.Join(", ", app.PathPrefixes),
+        PathRules = [.. app.PathRules.Select(rule => new GatePathRule { Prefix = rule.Prefix, Access = rule.Access, MinGroupId = rule.MinGroupId })],
         PreserveHost = app.PreserveHost,
         PassPortalCookies = app.PassPortalCookies,
         ForwardCookies = app.ForwardCookies,
