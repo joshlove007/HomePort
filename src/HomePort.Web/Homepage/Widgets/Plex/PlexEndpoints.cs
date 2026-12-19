@@ -253,6 +253,7 @@ internal static partial class PlexEndpoints
     private static IResult CompatFailure(HttpContext http, string what, Exception exception)
     {
         LogLoadFailed(Logger(http), what, exception.GetType().Name);
+        UpstreamReads.Failed(http);
         return exception is HttpRequestException { StatusCode: not null }
             ? OrganizrResponse.Error("Plex API error", StatusCodes.Status401Unauthorized, Array.Empty<object>())
             : OrganizrResponse.Error("Plex connection error", StatusCodes.Status422UnprocessableEntity, UnreachableData);

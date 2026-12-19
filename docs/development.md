@@ -325,7 +325,9 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   (homepage loads are counted in memory by `Homepage/WidgetHealth.cs`: a card's data load, or a `GET` route with
   `.WithWidgetErrors` whose own path words aren't `test`, `search`, `metadata` or `names`, counts when it fails or
   when it got an answer from the app; one that read nothing counts as neither, and a 200 answer with a `failure`
-  field (`HomepageCardFailure`) counts as failed, since the card shows a problem). Facts only admins may see (database, backups,
+  field (`HomepageCardFailure`) counts as failed, since the card shows a problem; so does a route that answers its app's
+  failure with a 4xx, as the Plex, Emby and Jellyfin compat reads do with 401 "API error" and 422 "connection error":
+  they call `UpstreamReads.Failed(http)`, which gate refusals with the same statuses never do). Facts only admins may see (database, backups,
   two-factor sign-in of admins, the importer) are left out for co-admins.
 - Admin pages don't use `<HeadContent>`: only the last one rendered shows, and AdminLayout's carries `admin.css` and
   `header.js`. A page that needs its own stylesheet links it in its body (as the users, single sign-on and audit pages
@@ -974,7 +976,9 @@ How it fits together:
   When the app answered but the card has nothing to show, return 200 with a `failure` field (`HomepageCardFailure`):
   `credentials` (the app refused the saved key or password) and `settings` (the settings can't work as they are) are
   red and not retried, `unavailable` (try again later) is amber and retried. homepage.js words the panel itself; keep a
-  `problem` line for the widget's own markup if you like. A card that shows some data with a note (one of two servers
+  `problem` line for the widget's own markup if you like. A card made of several sources may add `failureNames`, the
+  names HomePort gives the ones that failed (app names, an admin's labels; never an address, a key or an app's text),
+  and the panel names them instead of the card: "Sonarr and Holidays didn't answer." A card that shows some data with a note (one of two servers
   down) has no `failure`.
 - **Markup.** Mark elements with `data-hp-*` and `homepage.js` fills them in from the JSON (text and checked attribute
   values only, never HTML): `data-hp-text="path"`, `data-hp-datetime`, `data-hp-attr="href:url; title:name"`
@@ -1121,7 +1125,11 @@ replaces the refresh token each time), and the card says `failure: credentials` 
 merges Sonarr, Radarr and Lidarr (through `ArrSource`), every other app's `CalendarFeed` (CouchPotato, SickRage, Trakt)
 and the admin's iCal feeds, in the `homepage.calendar` window. Each app is only read for callers who pass that app's own
 card gate, and an app feed's events (Trakt reads its own window) are trimmed to the calendar's; an app or feed that
-fails, or throws, is that source's "couldn't be read", never the whole card's. Any set-up app counts as a source when
+fails, or throws, is that source's failure, never the whole card's: the grid stays and one line under it names the
+failed sources with Retry ("Sonarr and Holidays didn't answer"; "Work needs a look in settings" for a refused key).
+Only when every source fails does the card show its problem panel, `unavailable` (or `credentials`/`settings`) with
+`failureNames`, the sources' labels, so it says "Sonarr and Holidays didn't answer." Labels are app names and the
+admin's feed names, never a feed's address. Any set-up app counts as a source when
 the calendar decides whether it's set up. Settings (`CalendarSettings`, merged into the section the *arr pages share):
 `defaultView` (`month`, `week`, `agenda`; Organizr's FullCalendar names are mapped), `firstDay` (0 Sunday), `timeFormat`
 (`h(:mm)t` and the other moment-style tokens in `CalendarTimeFormat`), `limit` (the events nearest today are kept),
@@ -1162,8 +1170,8 @@ certificate options; co-admins change the rest.
     partial; a `TZOFFSETFROM` that far (the local mean times old histories start with) is brought within range. Fixed
     changes are sorted once; yearly rules are worked out for the window's years and one either side, and exactly for an
     event's instances, their ends and its `RDATE`s whatever their year (a long event can start years before the window).
-    An `EXDATE` or `RECURRENCE-ID` on the event's own clock is matched by wall-clock time, any other one by the exact
-    moment.
+    An `EXDATE` or `RECURRENCE-ID` on the event's own clock is matched by wall-clock time, and every one by the exact
+    moment too (so an `RDATE` written in UTC can't bring back an instance taken out).
   - Bounds, so a hostile feed can't tie up the server: 10,000 VEVENTs per feed (more mark it partial), 10,000 periods per
     rule, a rule stops after 1,000 empty periods in a row once 8 years have passed without a day (leap days still
     work), and a `COUNT` that would take more than 20,000 steps to reach the window shows only its first instance (the
@@ -1176,7 +1184,7 @@ certificate options; co-admins change the rest.
   events listed below it; titles in the cells once the card is 600px wide), week and agenda views from the card's
   JSON (days and times worked out on the server, in HomePort's zone; an overnight event shows "from 11p" and
   "until 1a", a stretch of days ending at midnight no "until" on its last day). Rendering is bounded: the agenda lists
-  an event once, on its first day from today, with its whole span ("Fri 18 Dec – Sun 20 Dec", "11p – Sat 19 Dec 1a"),
+  an event once, on its first day from today, with its whole span ("Fri 18 Dec – Sun 20 Dec", "11p – Sat 19 Dec 1a"; one still going names its start day too, "Fri 18 Dec 11p – Sun 20 Dec 1a"),
   150 rows at a time with "Show more" (offered only when something is left; it moves focus to the first new row); a
   day in the month or week view shows what the event is that day, 40 rows and "and N more". Phones start in the agenda; each browser remembers the last view chosen
   (`localStorage` `homeport.calendar.view`). Every event names its source in text beside its colour, and the palette

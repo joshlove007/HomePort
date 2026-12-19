@@ -5,10 +5,10 @@
 
 @* Laid out by js/widgets/calendar.js from CalendarCard's JSON (text only, never HTML). The view buttons, the month grid
    (arrow keys move between days, the chosen day's events are listed below it) and the lists are all keyboard reachable.
-   Each event names its source in text as well as by colour. The card spans two columns when the grid has them. *@
+   Each event names its source in text as well as by colour. The card spans two columns when the grid has them. When
+   every source fails, the card's own problem panel names them (CalendarCard's failureNames). *@
 <link rel="stylesheet" href="@Assets["css/widgets/calendar.css"]" />
 <div class="hp-cal hp-widget-wide">
-    <p class="hp-widget-error" role="status" data-hp-text="problem" data-hp-show="problem" hidden></p>
     <div class="hp-cal-bar" data-cal-bar hidden>
         <div class="hp-cal-views" role="group" aria-label="Calendar view">
             <button type="button" class="hp-cal-view" data-cal-view="month" aria-pressed="false">Month</button>
@@ -28,5 +28,11 @@
     </div>
     <div class="hp-cal-body" data-cal-body></div>
     <ul class="hp-cal-legend" data-cal-legend aria-label="Calendars"></ul>
+    @* Sources that failed while others answered, named by their labels (never an address): one line and Retry. *@
+    <p class="hp-widget-error hp-cal-failed" data-cal-failed hidden>
+        <span role="status" data-cal-failed-text></span><span aria-hidden="true">·</span>
+        <button type="button" class="hp-widget-action hp-cal-retry" data-hp-retry>Retry</button>
+    </p>
+    <p class="hp-muted hp-cal-more" data-hp-text="tooBig" data-hp-show="tooBig" hidden></p>
     <p class="hp-muted hp-cal-more" data-hp-text="more" data-hp-show="more" hidden></p>
 </div>
