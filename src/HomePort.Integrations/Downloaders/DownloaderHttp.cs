@@ -66,6 +66,22 @@ public static class DownloaderHttp
         return new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
     }
 
+    /// <summary>UTF-8 bytes as a JSON tree read like <see cref="ReadJsonAsync"/>, nested at most <paramref name="maxDepth"/> deep; null when it isn't.</summary>
+    public static JsonNode? ParseJson(byte[] body, int maxDepth)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        try
+        {
+            var node = JsonNode.Parse(body, documentOptions: new JsonDocumentOptions { MaxDepth = maxDepth });
+            Materialize(node);
+            return node;
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>HTTP basic authentication, or null when there's neither a username nor a password.</summary>
     public static AuthenticationHeaderValue? Basic(string? username, string? password) =>
         string.IsNullOrEmpty(username) && string.IsNullOrEmpty(password)
