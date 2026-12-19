@@ -92,8 +92,16 @@ internal sealed record IcalRule(
     {
         yield return start;
         var emitted = 1;
-        if (!Supported || emitted >= Count || (Count is not null && FirstUsefulPeriod(start, from) * DaysPerPeriod > MaxCountWalk))
+        if (!Supported || emitted >= Count)
         {
+            yield break;
+        }
+
+        // With COUNT the walk starts at the first instance; when the window is out of its reach (more periods than are
+        // stepped through, or too much work), only the first instance is shown and the feed counts as partial.
+        if (Count is not null && FirstUsefulPeriod(start, from) is var toWindow && (toWindow >= MaxPeriods - 1 || toWindow * DaysPerPeriod > MaxCountWalk))
+        {
+            budget.MarkCut();
             yield break;
         }
 
@@ -145,9 +153,13 @@ internal sealed record IcalRule(
 
             if (empty >= MaxEmptyPeriods && PeriodStart(start, k) is { } quiet && lastDay.Year <= 9998 - MaxEmptyYears && quiet > lastDay.AddYears(MaxEmptyYears))
             {
+                budget.MarkCut();
                 yield break;
             }
         }
+
+        // Every period was stepped through and the caller still wanted more.
+        budget.MarkCut();
     }
 
     /// <summary>For a VTIMEZONE observance: when, in <paramref name="year"/>, its yearly change happens.</summary>
@@ -158,12 +170,10 @@ internal sealed record IcalRule(
             return null;
         }
 
+        // The first day BYDAY and BYMONTHDAY agree on (BYDAY=SU;BYMONTHDAY=8,...,14 is the second Sunday).
         var month = ByMonth.Count > 0 ? ByMonth[0] : start.Month;
-        var first = new DateTime(year, month, 1);
-        DateTime? day = ByDay.Count > 0 ? NthWeekday(first, ByDay[0].Ordinal == 0 ? 1 : ByDay[0].Ordinal, ByDay[0].Day)
-            : ByMonthDay.Count > 0 ? MonthDay(first, ByMonthDay[0])
-            : MonthDay(first, start.Day);
-        return day + start.TimeOfDay;
+        var days = MonthDays(new DateTime(year, month, 1), start).ToList();
+        return days.Count > 0 ? days[0] + start.TimeOfDay : null;
     }
 
     /// <summary>At most how many candidate days one period has.</summary>

@@ -24,6 +24,11 @@ internal sealed class IcalBudget(int units, CancellationToken cancellationToken)
     /// <summary>The budget ran out: whatever was being expanded was cut short.</summary>
     public bool Spent { get; private set; }
 
+    /// <summary>A rule was cut short for another reason (its COUNT out of reach, its period limit): the result is partial.</summary>
+    public bool Cut { get; private set; }
+
+    public void MarkCut() => Cut = true;
+
     /// <summary>Spends <paramref name="units"/>; false (from then on) once the budget is gone. Throws when cancelled.</summary>
     public bool Take(int units = 1)
     {
@@ -47,7 +52,7 @@ internal sealed class IcalBudget(int units, CancellationToken cancellationToken)
 
 /// <summary>One VEVENT as written: its first start, how long it lasts and how it repeats.</summary>
 internal sealed record IcalEvent(
-    string Uid, string Title, string? Location, IcalTime Start, IcalTime? End, TimeSpan? Duration, IcalRule? Rule,
+    string Uid, string Title, string? Location, IcalTime Start, IcalTime? End, IcalDuration? Duration, IcalRule? Rule,
     IReadOnlyList<IcalTime> ExDates, IReadOnlyList<IcalTime> RDates, IcalTime? RecurrenceId, bool Cancelled);
 
 /// <summary>
@@ -69,13 +74,17 @@ internal sealed class IcalCalendar
 
     private readonly IcalComponent _root;
 
-    private IcalCalendar(IcalComponent root, IReadOnlyList<IcalEvent> events)
+    private IcalCalendar(IcalComponent root, IReadOnlyList<IcalEvent> events, bool truncated)
     {
         _root = root;
         Events = events;
+        Truncated = truncated;
     }
 
     public IReadOnlyList<IcalEvent> Events { get; }
+
+    /// <summary>The feed has more than <see cref="MaxEvents"/> VEVENTs; the rest weren't read.</summary>
+    public bool Truncated { get; }
 
     /// <summary>The calendar in <paramref name="text"/>, or null when it isn't one (no <c>BEGIN:VCALENDAR</c>).</summary>
     public static IcalCalendar? Read(string text)
@@ -85,8 +94,9 @@ internal sealed class IcalCalendar
             return null;
         }
 
-        var events = root.Children.Where(c => c.Name == "VEVENT").Take(MaxEvents).Select(Event).OfType<IcalEvent>().ToList();
-        return new IcalCalendar(root, events);
+        var vevents = root.Children.Where(c => c.Name == "VEVENT").Take(MaxEvents + 1).ToList();
+        var events = vevents.Take(MaxEvents).Select(Event).OfType<IcalEvent>().ToList();
+        return new IcalCalendar(root, events, vevents.Count > MaxEvents);
     }
 
     /// <summary>
@@ -136,7 +146,7 @@ internal sealed class IcalCalendar
             }
         }
 
-        return new IcalExpansion(results, budget.Spent || results.Count >= MaxOccurrences);
+        return new IcalExpansion(results, Truncated || budget.Spent || budget.Cut || results.Count >= MaxOccurrences);
     }
 
     private sealed record Range(CalendarWindow Window, DateTimeOffset From, DateTimeOffset To);
@@ -163,15 +173,17 @@ internal sealed class IcalCalendar
     {
         var start = DateOnly.FromDateTime(e.Start.Value);
         var days = e.End is { } end ? DateOnly.FromDateTime(end.Value).DayNumber - start.DayNumber
-            : e.Duration is { } duration ? (int)duration.TotalDays
+            : e.Duration is { } duration ? duration.Days
             : 1;
         days = Math.Clamp(days, 1, 366);
         var (first, last) = (range.Window.First, range.Window.Last);
         var skip = e.ExDates.Concat(overrides.Select(o => o.RecurrenceId!)).Select(t => DateOnly.FromDateTime(t.Value)).ToHashSet();
+        // An RDATE that repeats DTSTART or a rule's day is the same instance, shown once.
+        var emitted = new HashSet<DateOnly>();
 
         void Emit(DateOnly day)
         {
-            if (day <= last && day.AddDays(days - 1) >= first && !skip.Contains(day) && results.Count < MaxOccurrences)
+            if (day <= last && day.AddDays(days - 1) >= first && !skip.Contains(day) && results.Count < MaxOccurrences && emitted.Add(day))
             {
                 results.Add(Build(feed, e, CalendarEvent.DateText(day), days > 1 ? CalendarEvent.DateText(day.AddDays(days)) : null, allDay: true));
             }
@@ -193,9 +205,9 @@ internal sealed class IcalCalendar
 
         if (!single)
         {
-            foreach (var extra in e.RDates.Select(r => DateOnly.FromDateTime(r.Value)).Distinct())
+            foreach (var extra in e.RDates)
             {
-                Emit(extra);
+                Emit(DateOnly.FromDateTime(extra.Value));
             }
         }
     }
@@ -206,28 +218,40 @@ internal sealed class IcalCalendar
             ? new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), TimeSpan.Zero)
             : zones.ToInstant(local, e.Start.TzId);
 
+        var maxLength = TimeSpan.FromDays(366);
         var begins = zones.ToInstant(e.Start);
-        var length = e.End is { } end ? zones.ToInstant(end) - begins : e.Duration ?? TimeSpan.Zero;
-        length = length < TimeSpan.Zero ? TimeSpan.Zero : length > TimeSpan.FromDays(366) ? TimeSpan.FromDays(366) : length;
+        // DTEND gives every instance the first one's exact length. A DURATION's days are nominal: they're added to each
+        // instance's wall-clock start, so a P1D event ends at the same time of day even across a clock change.
+        var exact = e.End is { } end ? zones.ToInstant(end) - begins : (TimeSpan?)null;
+        var duration = exact is null ? e.Duration : null;
+
+        DateTimeOffset EndOf(DateTimeOffset at, DateTime local, Func<DateTime, DateTimeOffset> instant)
+        {
+            var ends = duration is { } d ? (d.Days != 0 ? instant(local.AddDays(Math.Clamp(d.Days, -366, 366))) : at) + d.Exact : at + (exact ?? TimeSpan.Zero);
+            return ends < at ? at : ends - at > maxLength ? at + maxLength : ends;
+        }
 
         // EXDATEs and replaced instances by moment; a date-only EXDATE removes that day's instance.
         var skipMoments = e.ExDates.Where(t => !t.IsDate).Concat(overrides.Select(o => o.RecurrenceId!).Where(t => !t.IsDate))
             .Select(t => zones.ToInstant(t)).ToHashSet();
         var skipDays = e.ExDates.Where(t => t.IsDate).Select(t => DateOnly.FromDateTime(t.Value)).ToHashSet();
+        // An RDATE that repeats DTSTART or a rule's instance is the same instance, shown once.
+        var emitted = new HashSet<DateTimeOffset>();
 
-        void Emit(DateTimeOffset at, DateTime local)
+        void Emit(DateTimeOffset at, DateTime local, Func<DateTime, DateTimeOffset> instant)
         {
-            var ends = at + length;
-            var inside = at < range.To && (length > TimeSpan.Zero ? ends > range.From : at >= range.From);
-            if (inside && !skipMoments.Contains(at) && !skipDays.Contains(DateOnly.FromDateTime(local)) && results.Count < MaxOccurrences)
+            var ends = EndOf(at, local, instant);
+            var inside = at < range.To && (ends > at ? ends > range.From : at >= range.From);
+            if (inside && !skipMoments.Contains(at) && !skipDays.Contains(DateOnly.FromDateTime(local)) && results.Count < MaxOccurrences && emitted.Add(at))
             {
-                results.Add(Build(feed, e, CalendarEvent.InstantText(at), length > TimeSpan.Zero ? CalendarEvent.InstantText(ends) : null, allDay: false));
+                results.Add(Build(feed, e, CalendarEvent.InstantText(at), ends > at ? CalendarEvent.InstantText(ends) : null, allDay: false));
             }
         }
 
         var rule = single ? null : e.Rule;
+        var longest = duration is { } nominal ? nominal.Nominal.Duration() + TimeSpan.FromDays(1) : exact ?? TimeSpan.Zero;
         // Wall-clock bounds with two days to spare either way: no zone is more than 14 hours from UTC.
-        var from = range.From.UtcDateTime.AddDays(-2) - length;
+        var from = range.From.UtcDateTime.AddDays(-2) - (longest > maxLength ? maxLength : longest < TimeSpan.Zero ? TimeSpan.Zero : longest);
         var to = range.To.UtcDateTime.AddDays(2);
         var occurrences = rule?.Occurrences(e.Start.Value, from, local => PastUntil(rule.Until, local, Instant), budget) ?? [e.Start.Value];
         foreach (var local in occurrences)
@@ -237,14 +261,16 @@ internal sealed class IcalCalendar
                 break;
             }
 
-            Emit(Instant(local), local);
+            Emit(Instant(local), local, Instant);
         }
 
         if (!single)
         {
-            foreach (var extra in e.RDates.Where(r => !r.IsDate).Select(r => (At: zones.ToInstant(r), Local: r.Value)).DistinctBy(r => r.At))
+            foreach (var extra in e.RDates.Where(r => !r.IsDate))
             {
-                Emit(extra.At, extra.Local);
+                Emit(zones.ToInstant(extra), extra.Value, local => extra.Kind == IcalTimeKind.Utc
+                    ? new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), TimeSpan.Zero)
+                    : zones.ToInstant(local, extra.TzId));
             }
         }
     }
@@ -284,8 +310,9 @@ internal sealed class IcalCalendar
             uid, title, location, start, end,
             IcalReader.Duration(component.First("DURATION")?.Value),
             component.First("RRULE") is { } rule ? IcalRule.Parse(rule.Value) : null,
-            [.. IcalReader.Times(component.All("EXDATE")).Take(1000)],
-            [.. IcalReader.Times(component.All("RDATE")).Take(1000)],
+            // Not capped here: the feed's size bounds them, and every one is charged to the expansion's budget.
+            [.. IcalReader.Times(component.All("EXDATE"))],
+            [.. IcalReader.Times(component.All("RDATE"))],
             IcalReader.Time(component.First("RECURRENCE-ID")),
             string.Equals(component.First("STATUS")?.Value.Trim(), "CANCELLED", StringComparison.OrdinalIgnoreCase));
     }

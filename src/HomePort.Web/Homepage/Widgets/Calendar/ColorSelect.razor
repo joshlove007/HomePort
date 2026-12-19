@@ -1,5 +1,5 @@
 @* A colour from the calendar's palette (CalendarColors), each shown with its swatch and its name. *@
-<MudSelect T="string" Label="@Label" Value="Value" ValueChanged="ValueChanged">
+<MudSelect T="string" Label="@Label" Value="@Value" ValueChanged="ValueChanged">
     @foreach (var (value, name) in Choices)
     {
         <MudSelectItem T="string" Value="@value">

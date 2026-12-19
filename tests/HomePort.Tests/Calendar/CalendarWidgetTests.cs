@@ -258,6 +258,39 @@ public sealed class CalendarWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task A_shared_read_outlives_the_request_that_started_it()
+    {
+        using var hold = new ManualResetEventSlim();
+        _servers.Feeds["cal.test/old.ics"] = _ =>
+        {
+            hold.Wait(TimeSpan.FromSeconds(10), Cancel);
+            return new HttpResponseMessage(HttpStatusCode.MovedPermanently) { Headers = { Location = new Uri("/family.ics", UriKind.Relative) } };
+        };
+        _servers.Feed("cal.test/family.ics", Ics(("a", Now.AddHours(30), "Family dinner")));
+        var feed = new IcalFeed(0, "http://cal.test/old.ics", new IcalFeedSettings());
+        var window = CalendarWindow.For(Now, TimeZoneInfo.Utc, 14, 14);
+
+        // The first viewer leaves while the feed is still redirecting: their request's scope is gone.
+        var request = _factory.Services.CreateAsyncScope();
+        using var leaving = new CancellationTokenSource();
+        var first = Task.Run(() => IcalSource.ReadAsync(request.ServiceProvider, feed, new CalendarSettings(), window, leaving.Token), Cancel);
+        SpinWait.SpinUntil(() => _servers.Count("cal.test/old.ics") == 1, TimeSpan.FromSeconds(10));
+        await leaving.CancelAsync();
+        await request.DisposeAsync();
+        hold.Set();
+        // Whether the first viewer saw it end or had already stopped waiting, the read itself carried on.
+        var firstOutcome = await first.ContinueWith(t => t.IsCompletedSuccessfully ? t.Result.Outcome : (UpstreamOutcome?)null, TaskScheduler.Default);
+        Assert.NotEqual(UpstreamOutcome.Unreachable, firstOutcome);
+
+        await using var next = _factory.Services.CreateAsyncScope();
+        var reading = await IcalSource.ReadAsync(next.ServiceProvider, feed, new CalendarSettings(), window, Cancel);
+
+        Assert.Equal(UpstreamOutcome.Ok, reading.Outcome);
+        Assert.Equal(["Family dinner"], reading.Events.Select(e => e.Title));
+        Assert.Equal(1, _servers.Count("cal.test/old.ics"));
+    }
+
+    [Fact]
     public async Task Nothing_readable_is_a_card_failure_or_the_usual_unreachable_answer()
     {
         _servers.Feeds["cal.test/family.ics"] = _ => new HttpResponseMessage(HttpStatusCode.Unauthorized);

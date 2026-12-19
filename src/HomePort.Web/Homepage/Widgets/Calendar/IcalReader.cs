@@ -197,11 +197,11 @@ internal static class IcalReader
     }
 
     /// <summary>
-    /// A DURATION value (<c>P1D</c>, <c>PT1H30M</c>, <c>-PT15M</c>, <c>P2W</c>), or null when it can't be read. Whole
-    /// days are given as <see cref="TimeSpan"/> days and added to the wall-clock time, so a <c>P1D</c> event keeps its
-    /// time of day across a clock change.
+    /// A DURATION value (<c>P1D</c>, <c>PT1H30M</c>, <c>-PT15M</c>, <c>P2W</c>), or null when it can't be read. Days
+    /// and weeks are nominal and kept apart from the exact hours, minutes and seconds, so a <c>P1D</c> event keeps its
+    /// time of day across a clock change (RFC 5545 §3.3.6).
     /// </summary>
-    public static TimeSpan? Duration(string? value)
+    public static IcalDuration? Duration(string? value)
     {
         var text = value?.Trim().ToUpperInvariant() ?? string.Empty;
         var negative = text.StartsWith('-');
@@ -211,7 +211,8 @@ internal static class IcalReader
             return null;
         }
 
-        var total = TimeSpan.Zero;
+        var days = 0L;
+        var exact = TimeSpan.Zero;
         var number = 0L;
         var digits = false;
         var time = false;
@@ -235,25 +236,32 @@ internal static class IcalReader
                 return null;
             }
 
-            TimeSpan? part = (c, time) switch
+            switch (c, time)
             {
-                ('W', false) => TimeSpan.FromDays(number * 7),
-                ('D', false) => TimeSpan.FromDays(number),
-                ('H', true) => TimeSpan.FromHours(number),
-                ('M', true) => TimeSpan.FromMinutes(number),
-                ('S', true) => TimeSpan.FromSeconds(number),
-                _ => null,
-            };
-            if (part is null)
-            {
-                return null;
+                case ('W', false):
+                    days += number * 7;
+                    break;
+                case ('D', false):
+                    days += number;
+                    break;
+                case ('H', true):
+                    exact += TimeSpan.FromHours(number);
+                    break;
+                case ('M', true):
+                    exact += TimeSpan.FromMinutes(number);
+                    break;
+                case ('S', true):
+                    exact += TimeSpan.FromSeconds(number);
+                    break;
+                default:
+                    return null;
             }
 
-            total += part.Value;
             (number, digits) = (0, false);
         }
 
-        return digits ? null : negative ? -total : total;
+        var whole = (int)Math.Min(days, 100_000);
+        return digits ? null : negative ? new IcalDuration(-whole, -exact) : new IcalDuration(whole, exact);
     }
 
     /// <summary>A DATE (<c>20261218</c>) or DATE-TIME (<c>20261218T190000</c>, <c>...Z</c>; seconds optional) value.</summary>
@@ -312,6 +320,13 @@ internal static class IcalReader
 
     private static bool IsDateValue(IcalProperty property) =>
         string.Equals(property.Parameter("VALUE"), "DATE", StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>A DURATION: nominal <see cref="Days"/> (calendar days, weeks counted as seven) and an <see cref="Exact"/> part.</summary>
+internal readonly record struct IcalDuration(int Days, TimeSpan Exact)
+{
+    /// <summary>Its length when the days are all 24 hours.</summary>
+    public TimeSpan Nominal => TimeSpan.FromDays(Days) + Exact;
 }
 
 internal enum IcalTimeKind

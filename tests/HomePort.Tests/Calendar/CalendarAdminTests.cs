@@ -4,8 +4,12 @@ using HomePort.Integrations;
 using HomePort.Integrations.Arr;
 using HomePort.Web.Auth;
 using HomePort.Web.Homepage.Widgets.Calendar;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using MudBlazor.Services;
 
 namespace HomePort.Tests.Calendar;
 
@@ -170,5 +174,34 @@ public sealed class CalendarAdminTests : IDisposable
         Assert.False(ok);
         Assert.Equal("Family: 1 event in the calendar's days. Missing: the server answered, but not with an iCal calendar of at most 2 MB.", message);
         Assert.Contains(_servers.Requests, r => r.Url == "cal.test/family.ics?token=s3cr3t-0123456789");
+    }
+
+    [Fact]
+    public async Task The_colour_picker_shows_the_colour_it_was_given()
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddMudServices();
+        services.AddSingleton<NavigationManager, StaticNavigation>();
+        services.AddSingleton<Microsoft.JSInterop.IJSRuntime, NoScripts>();
+        await using var provider = services.BuildServiceProvider();
+        await using var renderer = new HtmlRenderer(provider, provider.GetRequiredService<ILoggerFactory>());
+        var html = await renderer.Dispatcher.InvokeAsync(async () => (await renderer.RenderComponentAsync<ColorSelect>(ParameterView.FromDictionary(
+            new Dictionary<string, object?> { [nameof(ColorSelect.Label)] = "Colour", [nameof(ColorSelect.Value)] = CalendarColors.Teal }))).ToHtmlString());
+
+        Assert.Contains(CalendarColors.Teal, html, StringComparison.Ordinal);
+        Assert.DoesNotContain("value=\"Value\"", html, StringComparison.Ordinal);
+    }
+
+    private sealed class StaticNavigation : NavigationManager
+    {
+        public StaticNavigation() => Initialize("http://homeport.test/", "http://homeport.test/admin/homepage/calendar");
+    }
+
+    private sealed class NoScripts : Microsoft.JSInterop.IJSRuntime
+    {
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => ValueTask.FromResult(default(TValue)!);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => ValueTask.FromResult(default(TValue)!);
     }
 }

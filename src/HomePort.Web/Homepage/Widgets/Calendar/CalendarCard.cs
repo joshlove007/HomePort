@@ -43,7 +43,7 @@ internal static class CalendarCard
             return new { title = Title, failure, problem = Problem(result.Failed), common.view, common.firstDay, common.today, common.first, common.last, common.sources, events = Array.Empty<object>() };
         }
 
-        var events = result.Events.Select(e => Row(e, settings, window.Zone)).ToList();
+        var events = result.Events.Select(e => Row(e, settings, window)).ToList();
         var ahead = window.Last.DayNumber - window.Today.DayNumber;
         return new
         {
@@ -88,18 +88,19 @@ internal static class CalendarCard
         return text.Length > 0 ? text : null;
     }
 
-    private static object Row(CalendarEvent e, CalendarSettings settings, TimeZoneInfo zone)
+    private static object Row(CalendarEvent e, CalendarSettings settings, CalendarWindow window)
     {
-        var (date, lastDate, time, until) = Days(e, settings, zone);
+        var days = Days(e, settings, window);
         return new
         {
             source = CalendarSource.SourceKey(e),
             title = e.Title,
             subtitle = e.Subtitle,
-            date = CalendarEvent.DateText(date),
-            lastDate = CalendarEvent.DateText(lastDate),
-            time,
-            until,
+            date = CalendarEvent.DateText(days.Date),
+            lastDate = CalendarEvent.DateText(days.LastDate),
+            endDate = CalendarEvent.DateText(days.EndDate),
+            time = days.Time,
+            endTime = days.EndTime,
             allDay = e.AllDay,
             downloaded = e.HasFile,
             unmonitored = !e.Monitored,
@@ -107,16 +108,19 @@ internal static class CalendarCard
     }
 
     /// <summary>
-    /// The first and last day an event is on in <paramref name="zone"/>, and its start (and same-day end) time in the
-    /// configured format. An end is exclusive: an event ending at midnight doesn't reach into the next day.
+    /// When an event is, in <paramref name="window"/>'s time zone: <c>Date</c> and <c>EndDate</c> are its real first and
+    /// last day (an end is exclusive: ending at midnight doesn't reach into the next day); <c>LastDate</c> is the last
+    /// day to draw it on, at most <see cref="MaxSpanDays"/> after the first day it's visible in the window; <c>Time</c>
+    /// and <c>EndTime</c> are its start and end in the configured format (timed events only).
     /// </summary>
-    internal static (DateOnly Date, DateOnly LastDate, string? Time, string? Until) Days(CalendarEvent e, CalendarSettings settings, TimeZoneInfo zone)
+    internal static (DateOnly Date, DateOnly LastDate, DateOnly EndDate, string? Time, string? EndTime) Days(CalendarEvent e, CalendarSettings settings, CalendarWindow window)
     {
+        var zone = window.Zone;
         if (e.AllDay)
         {
             var day = e.Day(zone);
             var last = e.End is { } end && DateOnly.TryParseExact(end, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var endDay) && endDay > day ? endDay.AddDays(-1) : day;
-            return (day, Clamp(day, last), null, null);
+            return (day, Drawn(day, last, window), last, null, null);
         }
 
         var starts = TimeZoneInfo.ConvertTime(e.StartsAt(zone), zone);
@@ -124,15 +128,21 @@ internal static class CalendarCard
         var time = CalendarTimeFormat.Format(TimeOnly.FromDateTime(starts.DateTime), settings.TimeFormat);
         if (e.End is not { } endText || !DateTimeOffset.TryParse(endText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var ends) || ends <= starts)
         {
-            return (first, first, time, null);
+            return (first, first, first, time, null);
         }
 
         var endsHere = TimeZoneInfo.ConvertTime(ends, zone);
         var lastDay = DateOnly.FromDateTime(endsHere.AddTicks(-1).DateTime);
-        var until = lastDay == first ? CalendarTimeFormat.Format(TimeOnly.FromDateTime(endsHere.DateTime), settings.TimeFormat) : null;
-        return (first, Clamp(first, lastDay), time, until);
+        var endTime = CalendarTimeFormat.Format(TimeOnly.FromDateTime(endsHere.DateTime), settings.TimeFormat);
+        return (first, Drawn(first, lastDay, window), lastDay, time, endTime);
     }
 
-    private static DateOnly Clamp(DateOnly first, DateOnly last) =>
-        last < first ? first : last.DayNumber - first.DayNumber > MaxSpanDays ? first.AddDays(MaxSpanDays) : last;
+    /// <summary>The last day to draw an event from <paramref name="first"/> to <paramref name="last"/> on: in the window, and capped from where it becomes visible.</summary>
+    private static DateOnly Drawn(DateOnly first, DateOnly last, CalendarWindow window)
+    {
+        var visible = first < window.First ? window.First : first;
+        var cap = visible.AddDays(MaxSpanDays);
+        var drawn = last > cap ? cap : last;
+        return drawn < first ? first : drawn;
+    }
 }

@@ -732,15 +732,15 @@ logged. Only admins add, remove or re-address feeds or change their certificate 
   go as basic authentication. Each feed's events for the window are shared by every viewer (`IcalFeedCache`) for 5
   minutes (a failure for 1), keyed by the address hash, certificate options and window.
 - **What's read** (`IcalReader`, `IcalRule`, `IcalZones`, `IcalCalendar`, RFC 5545): VEVENT `DTSTART`, `DTEND` or
-  `DURATION`, `SUMMARY`, `LOCATION`, `UID`, `STATUS:CANCELLED` (left out), `CLASS:PRIVATE`/`CONFIDENTIAL` (shown as
+  `DURATION` (its days are calendar days, so a `P1D` event keeps its time of day across a clock change), `SUMMARY`, `LOCATION`, `UID`, `STATUS:CANCELLED` (left out), `CLASS:PRIVATE`/`CONFIDENTIAL` (shown as
   "Busy" without a location), `RRULE` (`FREQ` DAILY/WEEKLY/MONTHLY/YEARLY with `INTERVAL`, `COUNT`, `UNTIL`, `BYDAY`
   incl. ordinals within a month, `BYMONTHDAY` (with WEEKLY too, as a filter on every day of the week), `BYMONTH`, `WKST`), `RDATE`, `EXDATE` and `RECURRENCE-ID` (changed or
   cancelled instances). All-day dates, UTC, `TZID` (a system zone by IANA or Windows name, else the feed's own
   `VTIMEZONE` with yearly rules) and floating times (`X-WR-TIMEZONE`, else HomePort's zone). A rule using anything
   else (`BYSETPOS`, `BYWEEKNO`, `BYYEARDAY`, `BYHOUR`..., HOURLY and finer, or a `BY` list longer than a rule can need:
   53 days, 31 month days, 12 months; repeats are dropped) shows only its first occurrence, and so does a rule with
-  `COUNT` that would take more than 20,000 steps to walk from its start to the window. Bounded so a hostile feed
-  can't tie up the server: 10,000 VEVENTs per feed, 10,000 periods per rule, and one budget of 500,000 steps (rule
+  `COUNT` that would take more than 20,000 steps to walk from its start to the window. An `RDATE` that repeats an instance is shown once. Bounded so a hostile feed
+  can't tie up the server: 10,000 VEVENTs per feed (more mark the feed partial), 10,000 periods per rule, and one budget of 500,000 steps (rule
   periods, candidate days, events, exception dates) and 5,000 events per feed, after which it stops and the card says
   the feed is too big to show in full; a rule stops after 1,000 periods in a row that give no day once 8 years have passed without one (leap days still work), and a period costs
   what building its candidate days does. A `VTIMEZONE` is read up to 100 parts with 100 `RDATE`s each; its fixed

@@ -30,13 +30,18 @@ internal static partial class IcalSource
     /// <summary>The feed's events in <paramref name="window"/>, from the shared cache or one download for everyone.</summary>
     public static Task<IcalReading> ReadAsync(IServiceProvider services, IcalFeed feed, CalendarSettings settings, CalendarWindow window, CancellationToken cancellationToken)
     {
-        // Taken now: a shared read can outlive the request whose services these are.
-        var clients = services.GetRequiredService<IntegrationClients>();
+        // A shared read can outlive the request that started it, so it gets a scope of its own for its whole life
+        // (typed clients are made from it on every redirect), never the request's.
+        var scopes = services.GetRequiredService<IServiceScopeFactory>();
         var timeout = Timeout(services);
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(IcalSource));
         return services.GetRequiredService<IcalFeedCache>().GetAsync(
             feed.Index, Key(feed, settings, window),
-            token => FetchAsync(clients, timeout, feed, settings, window, logger, token),
+            async token =>
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                return await FetchAsync(scope.ServiceProvider.GetRequiredService<IntegrationClients>(), timeout, feed, settings, window, logger, token);
+            },
             cancellationToken);
     }
 

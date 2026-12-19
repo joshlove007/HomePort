@@ -95,14 +95,29 @@
     }
   };
 
+  // What the time column says on one of the days an event covers: a timed event that runs past midnight starts
+  // "from 11p" and ends "until 1a"; a day it covers whole, or an all-day event, is "All day".
+  const when = (event, dayKey) => {
+    const endDate = event.endDate || event.lastDate || event.date;
+    if (event.allDay) {
+      return 'All day';
+    }
+
+    if (event.date === endDate) {
+      return event.endTime ? `${text(event.time)}–${text(event.endTime)}` : text(event.time);
+    }
+
+    if (dayKey === event.date) {
+      return `from ${text(event.time)}`;
+    }
+
+    return dayKey === endDate && event.endTime ? `until ${text(event.endTime)}` : 'All day';
+  };
   const eventItem = (state, event, dayKey) => {
     const source = sourceOf(state, event);
     const item = element('li', 'hp-cal-event');
     paint(item, source.color);
-    const continued = event.date !== event.lastDate;
-    const when = event.allDay || (continued && dayKey !== event.date) ? 'All day'
-      : event.until ? `${text(event.time)}–${text(event.until)}` : text(event.time);
-    item.append(element('span', 'hp-cal-time', when));
+    item.append(element('span', 'hp-cal-time', when(event, dayKey)));
     const body = element('span', 'hp-cal-text');
     const title = element('span', 'hp-cal-title', text(event.title));
     title.title = text(event.title);
