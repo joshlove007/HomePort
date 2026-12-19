@@ -19,7 +19,10 @@ homepage settings) and answers the Organizr endpoints that reverse proxies and p
 without reconfiguring everything else ([how the import works](docs/import.md)). It's written from scratch in C# with a new UI, and it's a sibling of
 [SHIP](https://github.com/joshlove007/SHIP) (Self-Hosted Identity Portal), which it can use as its identity provider.
 
-> **Status:** early development. Nothing works yet beyond a placeholder page. Don't point it at production.
+> **Status:** pre-release. The portal, admin, Organizr import, sign-in (local, AD/LDAP, OIDC including Entra and
+> Synology), forward auth, the built-in gate, homepage widgets, plugins and the Organizr-compatible API work and are
+> tested, but nothing has been released yet. Try it next to Organizr first; [moving from Organizr](docs/cutover.md)
+> walks through a careful switch with a rollback.
 
 ## Building
 
@@ -45,7 +48,8 @@ docker run -d -p 8080:8080 -v homeport-config:/config \
 The Docker image is built from `docker/Dockerfile` and published to Docker Hub as
 [`joshlove007/homeport`](https://hub.docker.com/r/joshlove007/homeport) from the `main` branch.
 
-To run it on a Synology NAS behind DSM's reverse proxy and switch over from Organizr, see [docs/deploy.md](docs/deploy.md).
+To run it on a Synology NAS behind DSM's reverse proxy, see [docs/deploy.md](docs/deploy.md). To switch over from a
+running Organizr, follow the step-by-step runbook in [docs/cutover.md](docs/cutover.md).
 Scripts that call the API should use a scoped [API token](docs/api-tokens.md) rather than the install-wide API key.
 
 ## Not affiliated with Organizr
