@@ -303,7 +303,9 @@ id. Details: [admin-cli.md](admin-cli.md#a-fresh-install).
 ## 8. Cutover
 
 Run HomePort next to Organizr on its own host name, check it, then move the portal's host name over. Organizr keeps
-running untouched until then, and going back is one switch.
+running untouched until then, and going back is one switch. The full runbook, with backups, how to read the import
+report, the checks, moving to the built-in gate later, rollback and a checklist, is [cutover.md](cutover.md); the
+steps below are the short version.
 
 1. **Side by side.** HomePort on `homeport-test.josh-nas.com` (steps 1 to 5), with `HOMEPORT_PUBLIC_URL` set to that
    name and **`HOMEPORT_COOKIE_DOMAIN` empty**. After an import, HomePort writes its Organizr-compatible session cookie
@@ -318,9 +320,11 @@ running untouched until then, and going back is one switch.
      [Single sign-on redirect URIs](#9-single-sign-on-redirect-uris),
    - an Admin account can open the admin pages (this also proves the WebSocket header works).
 
-   If AD sign-in uses LDAPS or StartTLS with a certificate from your own CA, the container has to trust that CA, and
-   on Linux the "don't check the certificate" switch has no effect. The image has no documented way to add a CA yet.
-   If AD sign-in fails with a TLS or certificate error here, stop and sort that out before switching.
+   If AD sign-in uses LDAPS or StartTLS with a certificate from your own CA, upload that CA on *Admin > Sign-in*
+   (`/admin/signin`, LDAP card, *Upload CA certificate*) and use the server name the certificate names, not an IP
+   address; on Linux the "don't check the certificate" switch has no effect. See
+   [import.md](import.md#ldap). If AD sign-in still fails with a TLS or certificate error here, stop and sort that out
+   before switching.
 4. **Final re-import** right before the switch (step 7 again) if Organizr changed meanwhile. A re-import overwrites
    what the admin command fixed for imported accounts: their password hash goes back to Organizr's and their imported
    two-factor secret comes back. So after it, **repeat the [first admin sign-in](#first-admin-sign-in) steps**
@@ -339,13 +343,17 @@ running untouched until then, and going back is one switch.
    gate is in use, and leave `HOMEPORT_COOKIE_DOMAIN` empty. If it prints `401`, prepare the gate now (this changes
    nothing yet): attach it to HomePort's network, `sudo docker network connect homeport organizr-gate` (or, in the
    gate's compose file, add the network `homeport` with `external: true`). The gate can't reach `127.0.0.1:8090` from
-   inside its own container; on that network HomePort is `http://homeport:8080`.
+   inside its own container; on that network HomePort is `http://homeport:8080`. A gate with host networking
+   (`docker inspect organizr-gate --format '{{.HostConfig.NetworkMode}}'` prints `host`; it reaches Organizr at
+   `127.0.0.1:<port>`) can't join a network: it reaches HomePort at `http://127.0.0.1:8090` instead, and HomePort sees
+   it from the trusted network's gateway.
 6. **Switch**, in this order and in one go. From here on, stop using the test host name.
    1. In DSM's reverse proxy, open the existing `homepage.josh-nas.com` rule (the one pointing at Organizr) and
       **write down its current destination protocol, hostname and port**; the rollback needs them.
    2. In `.env` set `HOMEPORT_PUBLIC_URL=https://homepage.josh-nas.com` and
       `HOMEPORT_COOKIE_DOMAIN=.josh-nas.com`, then `sudo docker compose up -d`.
-   3. **Gate:** point the address its `auth_request` location proxies to at `http://homeport:8080`. Keep the path
+   3. **Gate:** point the address its `auth_request` location proxies to at `http://homeport:8080` (or
+      `http://127.0.0.1:8090` for a gate with host networking). Keep the path
       (`/api/v2/auth/<group>`) and the forwarded `Cookie` header as they are, and restart the gate. HomePort answers
       that route the way Organizr did and reads the same `organizr_token_<uuid>` cookie. The gate's address is inside
       the trusted subnet, so HomePort uses the client address the gate sends in `X-Forwarded-For` (which the IP
