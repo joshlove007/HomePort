@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using HomePort.Data;
+using HomePort.Import;
 using HomePort.Integrations;
 using HomePort.Web.Admin;
 using HomePort.Web.Homepage;
@@ -105,30 +106,37 @@ internal static class OpsCompatEndpoints
     }
 
     /// <summary>
-    /// The config keys of one homepage item, as <c>GET /api/v2/config</c> shows them (secrets read <c>***Secure***</c>):
-    /// keys starting with the item's name, <c>homepage&lt;item&gt;</c> or <c>homepageOrder&lt;item&gt;</c>.
+    /// The config keys of one homepage item (<see cref="SettingsMap.Widgets"/>; anything else is 404), as
+    /// <c>GET /api/v2/config</c> shows them (secrets read <c>***Secure***</c>): every key the settings map puts in the
+    /// item's <c>homepage.&lt;item&gt;</c> section or its secrets, its enabled, group and order keys, and keys starting
+    /// with the item's name, <c>homepage&lt;item&gt;</c> or <c>homepageOrder&lt;item&gt;</c>.
     /// </summary>
     private static async Task<IResult> HomepageItemDebugAsync(string item, HttpContext http, HomePortDb db, CancellationToken cancellationToken)
     {
         var name = item.Trim();
-        if (name.Length is 0 or > 50 || !name.All(char.IsAsciiLetterOrDigit))
+        if (name.Length is 0 or > 50 || !name.All(char.IsAsciiLetterOrDigit) ||
+            SettingsMap.Widgets.FirstOrDefault(w => string.Equals(w.Type, name, StringComparison.OrdinalIgnoreCase)) is not { } widget)
         {
             return OrganizrResponse.Error("Homepage item not found", StatusCodes.Status404NotFound);
         }
+
+        var section = "homepage." + widget.Type;
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { widget.EnabledKey, widget.GroupKey };
+        keys.UnionWith(widget.OrderKeys.Select(order => order.Key));
+        keys.UnionWith(SettingsMap.Settings.Where(rule => rule.Section == section).Select(rule => rule.Key));
+        keys.UnionWith(SettingsMap.Secrets.Where(rule => rule.Name.StartsWith(section + ".", StringComparison.Ordinal)).Select(rule => rule.Key));
 
         string[] prefixes = [name, "homepage" + name, "homepageOrder" + name];
         var config = await ConfigCompatEndpoints.ReadAsync(http, db, cancellationToken);
         var settings = new SortedDictionary<string, JsonNode?>(StringComparer.Ordinal);
         foreach (var (key, value) in config)
         {
-            if (prefixes.Any(prefix => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
+            if (keys.Contains(key) || prefixes.Any(prefix => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)))
             {
                 settings[key] = value;
             }
         }
 
-        return settings.Count == 0
-            ? OrganizrResponse.Error("Homepage item not found", StatusCodes.Status404NotFound)
-            : OrganizrResponse.Success(settings, $"Settings of {name}");
+        return OrganizrResponse.Success(settings, $"Settings of {name}");
     }
 }

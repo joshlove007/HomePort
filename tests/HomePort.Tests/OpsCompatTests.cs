@@ -323,13 +323,38 @@ public sealed class OpsCompatTests(OpsCompatFixture fixture) : IClassFixture<Ops
 
         debug.AssertSuccess("Settings of plex");
         var keys = debug.Data.EnumerateObject().Select(p => p.Name).ToList();
-        Assert.NotEmpty(keys);
-        Assert.All(keys, key => Assert.True(
-            key.StartsWith("plex", StringComparison.OrdinalIgnoreCase) || key.StartsWith("homepageplex", StringComparison.OrdinalIgnoreCase) ||
-            key.StartsWith("homepageOrderplex", StringComparison.OrdinalIgnoreCase), key));
+        Assert.Contains("plexToken", keys);
+        Assert.Contains("homepagePlexEnabled", keys);
+        Assert.Contains("homepageOrderplexrecent", keys);
+        // In the plex section without the item's name in front.
+        Assert.Contains("cacheImageSize", keys);
+        Assert.DoesNotContain("jellyfinURL", keys);
         Assert.DoesNotContain("synthetic-plex-token-123", debug.Data.GetRawText(), StringComparison.Ordinal);
         (await CompatCalls.GetAsync(coAdmin, "/api/v2/settings/homepage/nosuchitem/debug")).AssertError(HttpStatusCode.NotFound, "Homepage item not found");
         (await CompatCalls.GetAsync(user, "/api/v2/settings/homepage/plex/debug")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+    }
+
+    [Fact]
+    public async Task Homepage_item_debug_is_only_for_homepage_items_and_shows_their_whole_section()
+    {
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync("homepage.trakt.clientSecret", "synthetic-trakt-secret-456", Cancel);
+        }
+
+        var trakt = await CompatCalls.GetAsync(coAdmin, "/api/v2/settings/homepage/Trakt/debug");
+
+        trakt.AssertSuccess("Settings of Trakt");
+        var keys = trakt.Data.EnumerateObject().Select(p => p.Name).ToList();
+        Assert.Contains("calendarStartTrakt", keys);
+        Assert.Contains("calendarEndTrakt", keys);
+        Assert.Contains("traktClientSecret", keys);
+        Assert.Contains("homepageTraktEnabled", keys);
+        Assert.DoesNotContain("synthetic-trakt-secret-456", trakt.Data.GetRawText(), StringComparison.Ordinal);
+        // Config keys start with these names, but they aren't homepage items.
+        (await CompatCalls.GetAsync(coAdmin, "/api/v2/settings/homepage/sso/debug")).AssertError(HttpStatusCode.NotFound, "Homepage item not found");
+        (await CompatCalls.GetAsync(coAdmin, "/api/v2/settings/homepage/ldap/debug")).AssertError(HttpStatusCode.NotFound, "Homepage item not found");
     }
 
     [Fact]
