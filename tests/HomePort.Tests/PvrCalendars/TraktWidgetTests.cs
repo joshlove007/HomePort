@@ -26,6 +26,8 @@ public sealed class TraktWidgetTests : IDisposable
     private string _refresh = "synthetic-refresh-1";
     private int _issued = 1;
     private int _refreshes;
+    private HttpStatusCode? _tokenAnswer;
+    private Action? _onRenewal;
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -87,6 +89,11 @@ public sealed class TraktWidgetTests : IDisposable
     private HttpResponseMessage Token(JsonElement body)
     {
         string Field(string name) => body.TryGetProperty(name, out var value) ? value.GetString() ?? string.Empty : string.Empty;
+        if (_tokenAnswer is { } status)
+        {
+            return FakeUpstream.Status(status);
+        }
+
         lock (_lock)
         {
             var ok = Field("client_id") == ClientId && Field("client_secret") == ClientSecret && Field("redirect_uri") == RedirectUri &&
@@ -97,6 +104,11 @@ public sealed class TraktWidgetTests : IDisposable
             }
 
             _refreshes += Field("grant_type") == "refresh_token" ? 1 : 0;
+            if (Field("grant_type") == "refresh_token")
+            {
+                _onRenewal?.Invoke();
+            }
+
             _issued++;
             _access = $"synthetic-access-{_issued}";
             _refresh = $"synthetic-refresh-{_issued}";
@@ -208,9 +220,8 @@ public sealed class TraktWidgetTests : IDisposable
         var services = scope.ServiceProvider;
         var saved = await TraktFeed.ReadSavedAsync(services, Cancel);
         var keeper = services.GetRequiredService<TraktTokenKeeper>();
-        var clients = services.GetRequiredService<IntegrationClients>();
 
-        var tokens = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => keeper.AccessTokenAsync(clients, saved, refused: false, Cancel)));
+        var tokens = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => keeper.AccessTokenAsync(saved, refused: false, Cancel)));
 
         Assert.Equal(1, _refreshes);
         Assert.All(tokens, token => Assert.Equal("synthetic-access-2", token));
@@ -340,6 +351,64 @@ public sealed class TraktWidgetTests : IDisposable
         Assert.Contains(RedirectUri, page, StringComparison.Ordinal);
         Assert.DoesNotContain("synthetic-access", page, StringComparison.Ordinal);
         Assert.DoesNotContain(ClientSecret, page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Renewal_and_the_shared_read_use_their_own_services_not_the_viewers()
+    {
+        await SetUpAsync(expires: DateTimeOffset.UtcNow.AddHours(-1).ToString("O"));
+        TraktSaved saved;
+        TraktTokenKeeper keeper;
+        await using (var request = _app.Factory.Services.CreateAsyncScope())
+        {
+            saved = await TraktFeed.ReadSavedAsync(request.ServiceProvider, Cancel);
+            keeper = request.ServiceProvider.GetRequiredService<TraktTokenKeeper>();
+        }
+
+        // The viewer whose request started the read has gone; the read and the renewal carry on without its services.
+        var window = TraktFeed.Window(_app.Factory.Services, saved.Settings);
+        var reading = await TraktFeed.FetchAsync(_app.Factory.Services.GetRequiredService<IServiceScopeFactory>(), keeper, saved, window, Cancel);
+
+        Assert.True(reading.Result.AnyOk);
+        Assert.Equal(1, _refreshes);
+        Assert.Equal("synthetic-refresh-2", await _app.SecretAsync(TraktSettings.RefreshTokenSecret));
+    }
+
+    [Fact]
+    public async Task An_expired_token_trakt_cant_renew_right_now_is_a_retryable_error_not_wrong_credentials()
+    {
+        _access = "synthetic-access-2";
+        _tokenAnswer = HttpStatusCode.ServiceUnavailable;
+        await SetUpAsync(expires: DateTimeOffset.UtcNow.AddHours(-1).ToString("O"));
+        using var user = await _app.UserAsync();
+
+        var (status, body) = await MonitorTestApp.CardAsync(user, TraktWidget.TypeId);
+        // Within the renewal's back-off a refused token still reads as "try later".
+        await using var scope = _app.Factory.Services.CreateAsyncScope();
+        var saved = await TraktFeed.ReadSavedAsync(scope.ServiceProvider, Cancel);
+        var later = await Record.ExceptionAsync(() => scope.ServiceProvider.GetRequiredService<TraktTokenKeeper>().AccessTokenAsync(saved, refused: true, Cancel));
+
+        Assert.Equal(HttpStatusCode.BadGateway, status);
+        Assert.DoesNotContain("credentials", body, StringComparison.Ordinal);
+        Assert.IsType<HttpRequestException>(later);
+        Assert.Equal("synthetic-refresh-1", await _app.SecretAsync(TraktSettings.RefreshTokenSecret));
+    }
+
+    [Fact]
+    public async Task A_rotated_refresh_token_is_stored_even_when_the_waiting_read_gives_up()
+    {
+        await SetUpAsync();
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(Cancel);
+        _onRenewal = waiting.Cancel;
+        await using var scope = _app.Factory.Services.CreateAsyncScope();
+        var saved = await TraktFeed.ReadSavedAsync(scope.ServiceProvider, Cancel);
+
+        // Trakt rotates the tokens just as the read that asked runs out of time.
+        await Record.ExceptionAsync(() => scope.ServiceProvider.GetRequiredService<TraktTokenKeeper>().AccessTokenAsync(saved, refused: true, waiting.Token));
+
+        Assert.True(waiting.IsCancellationRequested);
+        Assert.Equal("synthetic-refresh-2", await _app.SecretAsync(TraktSettings.RefreshTokenSecret));
+        Assert.Equal("synthetic-access-2", await _app.SecretAsync(TraktSettings.AccessTokenSecret));
     }
 
     [Fact]

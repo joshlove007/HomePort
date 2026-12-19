@@ -24,15 +24,22 @@ internal sealed partial class TraktTokenKeeper(IServiceScopeFactory scopes, Time
     /// <summary>What Trakt's docs give for apps that show the code instead of redirecting; the last resort for renewal.</summary>
     public const string OutOfBandRedirect = "urn:ietf:wg:oauth:2.0:oob";
 
+    /// <summary>How long one renewal (Trakt's answer and storing the new pair) may take, whoever is waiting for it.</summary>
+    public static readonly TimeSpan RenewTimeout = TimeSpan.FromSeconds(30);
+
     private readonly SemaphoreSlim _renewing = new(1, 1);
-    private DateTimeOffset? _failedAt;
+
+    /// <summary>The last failed renewal, and whether Trakt said no for good (400/401) rather than "not now".</summary>
+    private (DateTimeOffset At, bool Definitive)? _failed;
 
     /// <summary>
     /// The access token to send: <paramref name="saved"/>'s, or a renewed one when it runs out within
-    /// <see cref="RenewBefore"/> or Trakt <paramref name="refused"/> it. Null when Trakt refused it and it can't be renewed:
-    /// the account has to be linked again. Throws when Trakt can't be reached to renew a refused token.
+    /// <see cref="RenewBefore"/> or Trakt <paramref name="refused"/> it. Null only when Trakt refused it and turned the
+    /// renewal down for good: the account has to be linked again. Throws <see cref="HttpRequestException"/> when a refused
+    /// token can't be renewed right now (Trakt down, slow or unreachable), so the card says so and tries again later.
+    /// Uses its own services and deadline, never the request's: a viewer leaving can't break the renewal for everyone.
     /// </summary>
-    public async Task<string?> AccessTokenAsync(IntegrationClients clients, TraktSaved saved, bool refused, CancellationToken cancellationToken)
+    public async Task<string?> AccessTokenAsync(TraktSaved saved, bool refused, CancellationToken cancellationToken)
     {
         if (!refused && !RunsOutSoon(saved.Settings))
         {
@@ -42,11 +49,9 @@ internal sealed partial class TraktTokenKeeper(IServiceScopeFactory scopes, Time
         await _renewing.WaitAsync(cancellationToken);
         try
         {
-            TraktSaved current;
-            await using (var scope = scopes.CreateAsyncScope())
-            {
-                current = await TraktFeed.ReadSavedAsync(scope.ServiceProvider, cancellationToken);
-            }
+            using var deadline = new CancellationTokenSource(RenewTimeout);
+            await using var scope = scopes.CreateAsyncScope();
+            var current = await TraktFeed.ReadSavedAsync(scope.ServiceProvider, deadline.Token);
 
             // Someone renewed (or linked) while this one waited.
             if (!string.IsNullOrEmpty(current.AccessToken) && current.AccessToken != saved.AccessToken)
@@ -54,27 +59,41 @@ internal sealed partial class TraktTokenKeeper(IServiceScopeFactory scopes, Time
                 return current.AccessToken;
             }
 
-            var keep = refused ? null : current.AccessToken;
             var clientId = current.Settings.ClientId.Trim();
-            if (string.IsNullOrEmpty(current.RefreshToken) || string.IsNullOrEmpty(current.ClientSecret) || clientId.Length == 0 ||
-                (_failedAt is { } failed && time.GetUtcNow() - failed < RetryAfter))
+            if (string.IsNullOrEmpty(current.RefreshToken) || string.IsNullOrEmpty(current.ClientSecret) || clientId.Length == 0)
             {
-                return keep;
+                return refused ? null : current.AccessToken;
             }
 
-            var answer = await clients.Create<TraktClient>(TraktFeed.ClientName, TraktFeed.Server)
-                .RefreshAsync(clientId, current.ClientSecret, current.RefreshToken, RedirectUri(current.Settings), cancellationToken);
+            if (_failed is { } failed && time.GetUtcNow() - failed.At < RetryAfter)
+            {
+                return Failed(refused, failed.Definitive, current.AccessToken);
+            }
+
+            TraktTokenAnswer answer;
+            try
+            {
+                answer = await scope.ServiceProvider.GetRequiredService<IntegrationClients>().Create<TraktClient>(TraktFeed.ClientName, TraktFeed.Server)
+                    .RefreshAsync(clientId, current.ClientSecret, current.RefreshToken, RedirectUri(current.Settings), deadline.Token);
+            }
+            catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or IOException)
+            {
+                _failed = (time.GetUtcNow(), false);
+                LogRenewUnreachable(logger, exception.GetType().Name);
+                return Failed(refused, definitive: false, current.AccessToken);
+            }
+
             if (answer.Tokens is not { } tokens)
             {
-                _failedAt = time.GetUtcNow();
+                var definitive = answer.Status is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized;
+                _failed = (time.GetUtcNow(), definitive);
                 LogRenewFailed(logger, (int)answer.Status);
-                return answer.Status is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden || !refused
-                    ? keep
-                    : throw new HttpRequestException("Trakt didn't renew the tokens.");
+                return Failed(refused, definitive, current.AccessToken);
             }
 
-            _failedAt = null;
-            await StoreAsync(tokens, current.RefreshToken, null, cancellationToken);
+            _failed = null;
+            // Trakt has replaced the refresh token now: storing the new one mustn't depend on anyone still waiting.
+            await StoreAsync(tokens, current.RefreshToken, null, CancellationToken.None);
             LogRenewed(logger);
             return tokens.AccessToken;
         }
@@ -84,6 +103,14 @@ internal sealed partial class TraktTokenKeeper(IServiceScopeFactory scopes, Time
         }
     }
 
+    /// <summary>
+    /// After a failed renewal: a token Trakt didn't refuse is still worth trying; a refused one means the account must be
+    /// linked again when Trakt said no for good (null), else "try later" (thrown, so it's never read as wrong credentials).
+    /// </summary>
+    private static string? Failed(bool refused, bool definitive, string? current) =>
+        !refused ? current
+        : definitive ? null
+        : throw new HttpRequestException("Trakt couldn't renew the tokens right now.");
     /// <summary>
     /// Stores a new token pair and its expiry. With <paramref name="replacing"/>, only while the stored refresh token is
     /// still that one, so a renewal racing an admin linking another account never overwrites the new link. With
@@ -138,6 +165,9 @@ internal sealed partial class TraktTokenKeeper(IServiceScopeFactory scopes, Time
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Renewed the Trakt tokens.")]
     private static partial void LogRenewed(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Trakt couldn't be reached to renew the tokens ({Error}); trying again later.")]
+    private static partial void LogRenewUnreachable(ILogger logger, string error);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Trakt didn't renew the tokens ({Status}); the account may have to be linked again.")]
     private static partial void LogRenewFailed(ILogger logger, int status);

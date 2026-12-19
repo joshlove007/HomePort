@@ -101,11 +101,11 @@ internal static class TraktAdmin
             var clients = services.GetRequiredService<IntegrationClients>();
             var keeper = services.GetRequiredService<TraktTokenKeeper>();
             var client = clients.Create<TraktClient>(TraktFeed.ClientName, TraktFeed.Server);
-            var token = await keeper.AccessTokenAsync(clients, saved, refused: false, cancellationToken);
+            var token = await keeper.AccessTokenAsync(saved, refused: false, cancellationToken);
             var answer = token is null ? null : await client.GetUserSettingsAsync(saved.Settings.ClientId.Trim(), token, cancellationToken);
             if (answer is null || answer.IsRejected)
             {
-                token = await keeper.AccessTokenAsync(clients, saved, refused: true, cancellationToken);
+                token = await keeper.AccessTokenAsync(saved, refused: true, cancellationToken);
                 answer = token is null ? null : await client.GetUserSettingsAsync(saved.Settings.ClientId.Trim(), token, cancellationToken);
             }
 
