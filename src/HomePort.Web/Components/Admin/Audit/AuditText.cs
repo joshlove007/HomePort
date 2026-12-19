@@ -23,6 +23,7 @@ internal static partial class AuditText
         new("session.", "Sessions", MudBlazor.Icons.Material.Outlined.Devices),
         new("oidc.", "Single sign-on", MudBlazor.Icons.Material.Outlined.Key),
         new("sso.", "App sign-on", MudBlazor.Icons.Material.Outlined.VpnKey),
+        new("apitoken.", "API tokens", MudBlazor.Icons.Material.Outlined.Token),
         new("tab.", "Tabs", MudBlazor.Icons.Material.Outlined.Tab),
         new("category.", "Categories", MudBlazor.Icons.Material.Outlined.Category),
         new("group.", "Groups", MudBlazor.Icons.Material.Outlined.Groups),
@@ -143,6 +144,10 @@ internal static partial class AuditText
         ["audit.prune"] = "Deleted old audit entries",
         ["admin-cli.list-admins"] = "Listed admins",
         ["admin-cli.refused"] = "Command refused",
+        ["apitoken.create"] = "Made an API token",
+        ["apitoken.revoke"] = "Revoked an API token",
+        ["apitoken.clear"] = "Cleared ended API tokens",
+        ["apitoken.refused"] = "API token refused",
     };
 
     // Media requests from the homepage widgets: homepage.request.<verb>.
