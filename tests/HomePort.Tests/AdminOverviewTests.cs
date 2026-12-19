@@ -302,6 +302,41 @@ public sealed class AdminOverviewTests : IDisposable
         Assert.Equal(["Sonarr", "Tab 'Sonarr': name"], lines.Select(line => line.Detail));
     }
 
+    [Theory]
+    [InlineData("user.update", 2, 1, "bob changed a user 2 times")]
+    [InlineData("user.create", 1, 1, "bob added a user 1 time")]
+    [InlineData("invite.create", 2, 1, "bob added an invite 2 times")]
+    [InlineData("category.delete", 3, 1, "bob deleted a category 3 times")]
+    public void Folded_changes_use_the_article_the_noun_needs(string family, int total, int things, string expected) =>
+        Assert.Equal(expected, ActivityText.DescribeMany(family, "bob", total, things));
+
+    [Theory]
+    [InlineData("invite.delete", "bob deleted an invite")]
+    [InlineData("user.create", "bob added a user")]
+    [InlineData("unifi.update", "bob changed a unifi")]
+    [InlineData("uptime.create", "bob added an uptime")]
+    public void Single_changes_use_the_article_the_noun_needs(string action, string expected) =>
+        Assert.Equal(expected, ActivityText.Describe(action, "bob"));
+
+    [Fact]
+    public void A_widget_switched_and_set_up_on_its_own_page_counts_once()
+    {
+        var now = new DateTime(2026, 12, 18, 18, 0, 0, DateTimeKind.Utc);
+        AuditEntry[] entries =
+        [
+            new() { Id = 4, Time = now.AddMinutes(-1), Action = "homepage.plex.update", Username = "bob", Detail = "Plex settings: url" },
+            new() { Id = 3, Time = now.AddMinutes(-2), Action = "homepage.update", Username = "bob", Detail = "Homepage widget 'plex': enabled True, group 4" },
+            new() { Id = 2, Time = now.AddMinutes(-3), Action = "homepage.update", Username = "bob", Detail = "Ombi settings" },
+            new() { Id = 1, Time = now.AddMinutes(-4), Action = "homepage.update", Username = "bob", Detail = "Homepage widget 'ombi': enabled False, group 4" },
+        ];
+        var titles = new Dictionary<string, string> { ["plex"] = "Plex", ["ombi"] = "Ombi requests" };
+
+        var lines = AdminOverview.ActivityLines(entries, new Dictionary<int, string>(), now, titles);
+
+        Assert.Equal("bob changed 2 homepage widgets", Assert.Single(lines).Text);
+        Assert.Equal("Ombi, Plex", lines[0].Detail);
+    }
+
     [Fact]
     public void A_widget_is_failing_until_it_loads_again()
     {

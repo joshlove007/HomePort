@@ -131,39 +131,57 @@ internal static class MediaServerAdmin
             connection = await SettingsSnapshot.ReadAsync(db, () => app.ReadConnectionAsync(services, cancellationToken), cancellationToken);
         }
 
+        var shared = await services.GetRequiredService<SettingsStore>().GetAsync<PlexSettings>(PlexSettings.Section, cancellationToken);
+        var (_, ok, message) = await CheckAsync(services, app, typed, connection, shared, cancellationToken);
+        return (ok, message);
+    }
+
+    /// <summary>
+    /// <c>POST /api/v2/test/jellyfin</c> and <c>/test/emby</c>: the same check with the saved settings, connection and
+    /// key, which co-admins may run since they can't change where the key goes. A null outcome: no URL or key.
+    /// </summary>
+    public static async Task<(UpstreamOutcome? Outcome, bool Ok, string Message)> TestSavedAsync(IServiceProvider services, MediaServerApp app, CancellationToken cancellationToken)
+    {
+        var saved = await app.ReadAsync(services, cancellationToken);
+        return await CheckAsync(services, app, saved.Settings, saved.Connection, saved.Shared, cancellationToken);
+    }
+
+    /// <summary>Reads the server's name and finds the library account; Ok only when both worked. Messages never hold an exception's text.</summary>
+    private static async Task<(UpstreamOutcome? Outcome, bool Ok, string Message)> CheckAsync(
+        IServiceProvider services, MediaServerApp app, MediaServerWidgetSettings settings, MediaConnection connection, PlexSettings shared, CancellationToken cancellationToken)
+    {
         if (connection.BaseUri is null)
         {
-            return (false, app.ConnectionOf(typed) is null ? $"Set the {app.Title} URL on the single sign-on page first." : $"Enter the {app.Title} URL first.");
+            return (null, false, app.ConnectionOf(settings) is null ? $"Set the {app.Title} URL on the single sign-on page first." : $"Enter the {app.Title} URL first.");
         }
 
         if (string.IsNullOrEmpty(connection.ApiKey))
         {
-            return (false, app.ConnectionOf(typed) is null ? $"Set the {app.Title} API key on the single sign-on page first." : "Enter the API key first.");
+            return (null, false, app.ConnectionOf(settings) is null ? $"Set the {app.Title} API key on the single sign-on page first." : "Enter the API key first.");
         }
 
         try
         {
-            var shared = await services.GetRequiredService<SettingsStore>().GetAsync<PlexSettings>(PlexSettings.Section, cancellationToken);
-            var source = MediaSource.Open(app, services, typed, connection, shared, TestTimeout);
+            var source = MediaSource.Open(app, services, settings, connection, shared, TestTimeout);
             var info = await source.Client.GetSystemInfoAsync(source.Auth, cancellationToken);
-            var account = MediaLibraryAccess.Choose(await source.Client.GetUsersAsync(source.Auth, cancellationToken), typed.LibraryUser);
+            var account = MediaLibraryAccess.Choose(await source.Client.GetUsersAsync(source.Auth, cancellationToken), settings.LibraryUser);
             var server = $"{Short(info.ServerName)} ({app.Title} {Short(info.Version)})";
             return account is null
-                ? (false, typed.LibraryUser.Trim().Length > 0
+                ? (UpstreamOutcome.Ok, false, settings.LibraryUser.Trim().Length > 0
                     ? $"Connected to {server}, but it has no enabled account with that name."
                     : $"Connected to {server}, but it has no enabled administrator to show the libraries of. Choose an account.")
-                : (true, $"Connected to {server}. The homepage shows what {Short(account.Name)} can see.");
+                : (UpstreamOutcome.Ok, true, $"Connected to {server}. The homepage shows what {Short(account.Name)} can see.");
         }
         catch (HttpRequestException exception) when (exception.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
-            return (false, $"{app.Title} refused the API key.");
+            return (UpstreamOutcome.Refused, false, $"{app.Title} refused the API key.");
         }
         catch (Exception exception) when (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             // Never the exception's text: it can hold the URL.
-            return (false, exception is HttpRequestException { StatusCode: { } status }
-                ? $"{app.Title} answered {(int)status}."
-                : $"Couldn't connect to {app.Title}. Check the URL and the certificate options.");
+            return exception is HttpRequestException { StatusCode: { } status }
+                ? (UpstreamOutcome.BadAnswer, false, $"{app.Title} answered {(int)status}.")
+                : (Upstream.OutcomeOf(exception), false, $"Couldn't connect to {app.Title}. Check the URL and the certificate options.");
         }
     }
 

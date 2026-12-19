@@ -283,12 +283,15 @@ internal static partial class AuditText
     private static string Capitalise(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
     // "User 5 'bob'", "Bookmark category 12 'Media'", "Gated app 3 'app.example.com'". A name may hold apostrophes: it
-    // runs to the quote that ends the detail or comes just before a colon (AdminAudit.Describe writes "'name': fields").
-    [GeneratedRegex(@"\b([A-Z][a-z]+(?: [a-z]+)?) [0-9]+ ('.*?'(?=:|$))")]
+    // runs to the quote that ends the detail or comes just before a colon (AdminAudit.Describe writes "'name': fields"),
+    // a new account's "; in group 4" (AdminAudit.InGroup) at the very end, or an invite redemption's whole metadata
+    // (InviteRules: " created with invite 3 (1 of 5 used); in group 4; ip=…"), also at the very end, so the same words
+    // inside a name never end it.
+    [GeneratedRegex(@"\b([A-Z][a-z]+(?: [a-z]+)?) [0-9]+ ('.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=\S*$|$))")]
     private static partial Regex IdBeforeName();
 
     // Split keeps the captured names, so they're the odd parts.
-    [GeneratedRegex(@"('.*?'(?=:|$))")]
+    [GeneratedRegex(@"('.*?'(?=:|; in group [0-9]+$| created with invite [0-9]+ \([0-9]+ of [0-9]+ used\)(?:; in group [0-9]+)?; ip=\S*$|$))")]
     private static partial Regex Quoted();
 
     [GeneratedRegex(@"\benabled (True|False)\b")]

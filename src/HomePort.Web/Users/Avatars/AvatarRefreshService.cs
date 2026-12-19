@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Plugins;
 using HomePort.Web.Users.Identity;
 
 namespace HomePort.Web.Users.Avatars;
@@ -11,7 +12,8 @@ namespace HomePort.Web.Users.Avatars;
 /// (<see cref="AvatarFiles.SweepOrphansAsync"/>).
 /// </summary>
 internal sealed partial class AvatarRefreshService(
-    IServiceScopeFactory scopes, AvatarSync sync, DirectoryAttributeRefresh attributes, AvatarFiles files, TimeProvider time, ILogger<AvatarRefreshService> logger) : BackgroundService
+    IServiceScopeFactory scopes, AvatarSync sync, DirectoryAttributeRefresh attributes, AvatarFiles files, SchedulerHeartbeat heartbeat, TimeProvider time,
+    ILogger<AvatarRefreshService> logger) : BackgroundService
 {
     /// <summary>How often the settings are re-read while nothing is due.</summary>
     internal static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(5);
@@ -27,6 +29,7 @@ internal sealed partial class AvatarRefreshService(
         {
             try
             {
+                heartbeat.Beat(SchedulerHeartbeat.Avatars, time.GetUtcNow());
                 if (time.GetUtcNow() - lastSweep >= SweepInterval)
                 {
                     lastSweep = time.GetUtcNow();
@@ -41,7 +44,7 @@ internal sealed partial class AvatarRefreshService(
 
                 try
                 {
-                    await RunDirectoryRefreshAsync(sync, attributes, stoppingToken);
+                    await heartbeat.WhileAsync(SchedulerHeartbeat.Avatars, time, () => RunDirectoryRefreshAsync(sync, attributes, stoppingToken));
                 }
                 finally
                 {

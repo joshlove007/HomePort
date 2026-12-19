@@ -145,7 +145,7 @@ public sealed partial class CustomHtmlWidgetTests : IDisposable
         var home = await user.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
         using var card = await user.GetHomepageDataAsync(new Uri("/homepage/data/customhtml01", UriKind.Relative), Cancel);
         var data = JsonElement.Parse(await card.Content.ReadAsStringAsync(Cancel));
-        using var response = await user.GetAsync(new Uri("/homepage/customhtml/customhtml01/size", UriKind.Relative), Cancel);
+        using var response = await user.GetAsync(new Uri("/homepage/customhtml/customhtml01?size=1", UriKind.Relative), Cancel);
         var body = await response.Content.ReadAsStringAsync(Cancel);
         var policy = response.Headers.GetValues("Content-Security-Policy").Single();
 
@@ -153,7 +153,12 @@ public sealed partial class CustomHtmlWidgetTests : IDisposable
         var frame = Assert.Single(Frame().Matches(home)).Value;
         Assert.Contains("sandbox=\"allow-popups allow-popups-to-escape-sandbox\"", frame, StringComparison.Ordinal);
         Assert.Contains("<iframe class=\"hp-customhtml-sizer\" data-hp-sizer sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" tabindex=\"-1\" aria-hidden=\"true\" inert", home, StringComparison.Ordinal);
-        Assert.Matches("^homepage/customhtml/customhtml01/size\\?v=[0-9a-f]{12}$", data.GetProperty("sizer").GetString());
+        Assert.Matches("^homepage/customhtml/customhtml01\\?size=1&v=[0-9a-f]{12}$", data.GetProperty("sizer").GetString());
+        // The same document address as the block's frame, so relative addresses in the block resolve the same in both.
+        var frameUrl = new Uri(new Uri("https://portal.example.test/"), data.GetProperty("frame").GetString());
+        var sizerUrl = new Uri(new Uri("https://portal.example.test/"), data.GetProperty("sizer").GetString());
+        Assert.Equal(frameUrl.AbsolutePath, sizerUrl.AbsolutePath);
+        Assert.Equal(new Uri(frameUrl, "logo.png"), new Uri(sizerUrl, "logo.png"));
 
         // Only HomePort's own height script may run in it: the policy names it by hash, nothing else.
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -182,7 +187,7 @@ public sealed partial class CustomHtmlWidgetTests : IDisposable
             "<noscript><p>Without scripts</p></noscript><NOSCRIPT class=x><meta http-equiv=refresh content=0></noscript >");
         using var user = await UserAsync();
 
-        var copy = await user.GetStringAsync(new Uri("/homepage/customhtml/customhtml01/size", UriKind.Relative), Cancel);
+        var copy = await user.GetStringAsync(new Uri("/homepage/customhtml/customhtml01?size=1", UriKind.Relative), Cancel);
         var frame = await user.GetStringAsync(new Uri("/homepage/customhtml/customhtml01", UriKind.Relative), Cancel);
 
         // Metadata becomes an empty element closed at once, so what follows keeps its parent and stays visible, and
@@ -219,9 +224,9 @@ public sealed partial class CustomHtmlWidgetTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, await FrameAsync(guest, "customhtml03"));
         Assert.Equal(HttpStatusCode.Forbidden, await FrameAsync(user, "customhtml03"));
         Assert.Equal(HttpStatusCode.OK, await FrameAsync(power, "customhtml03"));
-        Assert.Equal(HttpStatusCode.Forbidden, await FrameAsync(user, "customhtml03/size"));
-        Assert.Equal(HttpStatusCode.OK, await FrameAsync(power, "customhtml03/size"));
-        Assert.Equal(HttpStatusCode.Conflict, await FrameAsync(power, "customhtml05/size"));
+        Assert.Equal(HttpStatusCode.Forbidden, await FrameAsync(user, "customhtml03?size=1"));
+        Assert.Equal(HttpStatusCode.OK, await FrameAsync(power, "customhtml03?size=1"));
+        Assert.Equal(HttpStatusCode.Conflict, await FrameAsync(power, "customhtml05?size=1"));
         Assert.Equal(HttpStatusCode.Conflict, await FrameAsync(power, "customhtml05"));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, await FrameAsync(power, "customhtml07"));
         Assert.Equal(HttpStatusCode.NotFound, await FrameAsync(power, "customhtml09"));
