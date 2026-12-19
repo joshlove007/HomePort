@@ -1,0 +1,78 @@
+using System.Globalization;
+
+namespace HomePort.Web.Components.Admin;
+
+/// <summary>
+/// The viewer's time zone as their browser reports it (<see cref="BrowserZone"/>). UTC until the browser has answered,
+/// or when the server doesn't know the zone's name and only its current offset could be used.
+/// </summary>
+internal sealed record BrowserTimeZone(TimeZoneInfo Zone, string Label)
+{
+    public static BrowserTimeZone Utc { get; } = new(TimeZoneInfo.Utc, "UTC");
+
+    public static BrowserTimeZone From(string? name, int offsetMinutes)
+    {
+        if (!string.IsNullOrWhiteSpace(name) && TimeZoneInfo.TryFindSystemTimeZoneById(name, out var zone))
+        {
+            return new(zone, name);
+        }
+
+        if (offsetMinutes == 0 || Math.Abs(offsetMinutes) > 14 * 60)
+        {
+            return Utc;
+        }
+
+        var offset = TimeSpan.FromMinutes(offsetMinutes);
+        var label = $"UTC{(offset < TimeSpan.Zero ? "-" : "+")}{offset.Duration():hh\\:mm}";
+        return new(TimeZoneInfo.CreateCustomTimeZone(label, offset, label, label), label);
+    }
+
+    /// <summary>For example <c>Fri 18 Dec 2026, 14:05:32 (Europe/London)</c>.</summary>
+    public string Full(DateTime utc) =>
+        $"{TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), Zone).ToString("ddd d MMM yyyy, HH:mm:ss", CultureInfo.InvariantCulture)} ({Label})";
+}
+
+/// <summary>Times in words, the way people say them: "just now", "3 hours ago", "yesterday", "in 5 days".</summary>
+internal static class RelativeTime
+{
+    /// <summary>Older than a month, the day itself (in <paramref name="zone"/>, UTC when not given).</summary>
+    public static string Describe(DateTime utc, DateTime nowUtc, TimeZoneInfo? zone = null)
+    {
+        var difference = nowUtc - utc;
+        var future = difference < TimeSpan.Zero;
+        var span = difference.Duration();
+        if (span < TimeSpan.FromMinutes(1))
+        {
+            return future ? "in a moment" : "just now";
+        }
+
+        if (span < TimeSpan.FromHours(1))
+        {
+            return Phrase((int)span.TotalMinutes, "minute", future);
+        }
+
+        if (span < TimeSpan.FromHours(24))
+        {
+            return Phrase((int)span.TotalHours, "hour", future);
+        }
+
+        if (span < TimeSpan.FromHours(48))
+        {
+            return future ? "tomorrow" : "yesterday";
+        }
+
+        if (span < TimeSpan.FromDays(30))
+        {
+            return Phrase((int)span.TotalDays, "day", future);
+        }
+
+        var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), zone ?? TimeZoneInfo.Utc);
+        return "on " + local.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
+    }
+
+    private static string Phrase(int count, string unit, bool future)
+    {
+        var amount = $"{count.ToString(CultureInfo.InvariantCulture)} {unit}{(count == 1 ? string.Empty : "s")}";
+        return future ? $"in {amount}" : $"{amount} ago";
+    }
+}
