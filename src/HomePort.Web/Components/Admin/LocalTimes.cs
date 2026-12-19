@@ -27,6 +27,23 @@ internal sealed record BrowserTimeZone(TimeZoneInfo Zone, string Label)
         return new(TimeZoneInfo.CreateCustomTimeZone(label, offset, label, label), label);
     }
 
+    /// <summary>The zone a <see cref="Label"/> names (a zone id, or a fixed offset like <c>UTC+05:30</c>); UTC for anything else.</summary>
+    public static BrowserTimeZone Find(string? label)
+    {
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            return Utc;
+        }
+
+        if (label.StartsWith("UTC", StringComparison.Ordinal) && label.Length == 9 && (label[3] == '+' || label[3] == '-') &&
+            TimeSpan.TryParseExact(label[4..], "hh\\:mm", CultureInfo.InvariantCulture, out var offset))
+        {
+            return From(null, (int)(label[3] == '-' ? -offset : offset).TotalMinutes);
+        }
+
+        return From(label, 0);
+    }
+
     /// <summary>For example <c>Fri 18 Dec 2026, 14:05:32 (Europe/London)</c>.</summary>
     public string Full(DateTime utc) =>
         $"{TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), Zone).ToString("ddd d MMM yyyy, HH:mm:ss", CultureInfo.InvariantCulture)} ({Label})";

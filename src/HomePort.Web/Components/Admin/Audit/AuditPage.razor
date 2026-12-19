@@ -6,12 +6,13 @@
 @using System.Globalization
 @using HomePort.Web.Admin.Audit
 @using Microsoft.EntityFrameworkCore
+@inject HomePort.Web.Homepage.HomepageWidgets Widgets
 
 <PageTitle>Audit log · Admin · HomePort</PageTitle>
 @* In the body: a page's HeadContent would replace the layout's (only one shows). *@
 <link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
-<BrowserZone>
+<BrowserZone @ref="_browserZone">
 <AdminPageShell Title="Audit log" Wide="true" Description="Every sign-in and every change to HomePort's settings, people and access, newest first.">
 <Actions>
     @if (_isAdmin && !_ended)
@@ -29,14 +30,13 @@ else
 {
     <MudPaper Outlined="true" Class="pa-4 mb-4 hp-access-audit-filters">
         <div class="hp-access-chip-row">
-            <span class="hp-access-chip-label" id="audit-area-label">Area</span>
-            <MudChipSet T="string" SelectedValue="@(_applied.ActionPrefix ?? string.Empty)" SelectedValueChanged="PickAreaAsync" SelectionMode="SelectionMode.SingleSelection"
-                        CheckMark="false" Size="Size.Small" Variant="Variant.Outlined" SelectedColor="Color.Primary" aria-labelledby="audit-area-label">
-                <MudChip T="string" Value="@string.Empty" Text="All" />
-                @foreach (var area in AuditText.Areas)
-                {
-                    <MudChip T="string" Value="@area.Prefix" Icon="@area.Icon" Text="@area.Label" />
-                }
+            <span class="hp-access-chip-label" id="audit-when-label">When</span>
+            <MudChipSet T="string" SelectedValue="@Preset" SelectedValueChanged="PickPresetAsync" SelectionMode="SelectionMode.SingleSelection"
+                        CheckMark="false" Size="Size.Small" Variant="Variant.Outlined" SelectedColor="Color.Primary" aria-labelledby="audit-when-label">
+                <MudChip T="string" Value="@AnyTime" Text="Any time" />
+                <MudChip T="string" Value="@Today" Text="Today" />
+                <MudChip T="string" Value="@Week" Text="Last 7 days" />
+                <MudChip T="string" Value="@Month" Text="Last 30 days" />
             </MudChipSet>
         </div>
         @if (_people.Count > 0)
@@ -54,30 +54,42 @@ else
             </div>
         }
         <MudGrid Spacing="2" Class="mt-1">
-            <MudItem xs="12" sm="6" md="2">
-                <MudDatePicker Label="From (UTC day)" @bind-Date="_from" DateFormat="yyyy-MM-dd" Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
-            </MudItem>
-            <MudItem xs="12" sm="6" md="2">
-                <MudDatePicker Label="To (UTC day)" @bind-Date="_to" DateFormat="yyyy-MM-dd" Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            <MudItem xs="12" sm="6" md="3">
+                <MudDatePicker Label="From" Date="_from" DateChanged="SetFromAsync" Clearable="true" MaxDate="@At(TodayHere)" />
             </MudItem>
             <MudItem xs="12" sm="6" md="3">
-                <MudTextField T="string" Label="User name" @bind-Value="_user" Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                <MudDatePicker Label="To" Date="_to" DateChanged="SetToAsync" Clearable="true" MaxDate="@At(TodayHere)" />
             </MudItem>
-            <MudItem xs="12" sm="6" md="3">
-                <MudTextField T="string" Label="Action starts with" @bind-Value="_action" Placeholder="signin." Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" />
+            <MudItem xs="12" md="6">
+                <MudSelect T="string" Label="Area" MultiSelection="true" SelectedValues="_areas" SelectedValuesChanged="PickAreasAsync"
+                           ToStringFunc="AreaLabel" Placeholder="All areas" Clearable="true">
+                    @foreach (var area in AuditText.Areas)
+                    {
+                        <MudSelectItem T="string" Value="@area.Prefix">@area.Label</MudSelectItem>
+                    }
+                </MudSelect>
             </MudItem>
-            <MudItem xs="12" sm="6" md="2">
-                <MudSelect T="AuditResult" Label="Result" @bind-Value="_result" Variant="Variant.Outlined" Margin="Margin.Dense">
+            <MudItem xs="12" sm="6" md="4">
+                <MudTextField T="string" Label="User name" Value="_user" ValueChanged="SetUserAsync" Clearable="true" />
+            </MudItem>
+            <MudItem xs="12" sm="6" md="4">
+                <MudTextField T="string" Label="Action starts with" Value="_action" ValueChanged="SetActionAsync" Placeholder="signin." Clearable="true" />
+            </MudItem>
+            <MudItem xs="12" sm="6" md="4">
+                <MudSelect T="AuditResult" Label="Result" Value="_result" ValueChanged="SetResultAsync">
                     <MudSelectItem Value="AuditResult.Any">Any</MudSelectItem>
                     <MudSelectItem Value="AuditResult.Success">Success</MudSelectItem>
                     <MudSelectItem Value="AuditResult.Failure">Failure</MudSelectItem>
                 </MudSelect>
             </MudItem>
-            <MudItem xs="12" Class="d-flex flex-wrap align-center justify-end gap-2">
-                <MudButton Variant="Variant.Text" OnClick="ClearAsync">Clear</MudButton>
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApplyAsync">Apply</MudButton>
-            </MudItem>
         </MudGrid>
+        <div class="hp-access-audit-filter-foot">
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">Days are in your time zone, @Zone.Label.</MudText>
+            @if (_applied with { Zone = null } != AuditFilter.None)
+            {
+                <MudButton Variant="Variant.Text" OnClick="ClearAsync">Clear filters</MudButton>
+            }
+        </div>
     </MudPaper>
 
     @if (_rows.Count == 0)
@@ -106,7 +118,7 @@ else
                                 <span class="hp-access-pill hp-access-pill-warn">Failed</span>
                             }
                         </div>
-                        @if (AuditText.Detail(entry.Action, detail, _groupNames) is { Length: > 0 } words)
+                        @if (AuditText.Detail(entry.Action, detail, _groupNames, WidgetTitles) is { Length: > 0 } words)
                         {
                             <div class="hp-access-audit-detail">@words</div>
                         }
@@ -156,7 +168,14 @@ else
 @code {
     private static readonly Dictionary<string, object> Download = new() { ["download"] = string.Empty };
 
+    private const string AnyTime = "any";
+    private const string Today = "today";
+    private const string Week = "week";
+    private const string Month = "month";
+
+    private BrowserZone? _browserZone;
     private AuditFilter _applied = AuditFilter.None;
+    private IReadOnlyCollection<string> _areas = [];
     private DateTime? _from;
     private DateTime? _to;
     private string? _user;
@@ -218,20 +237,63 @@ else
 
     private async Task ApplyAsync()
     {
-        _applied = AuditFilter.Create(Day(_from), Day(_to), _user, _action, _result);
+        _applied = AuditFilter.Create(Day(_from), Day(_to), _user, _action, _result, Zone.Label, _areas);
         _page = 1;
         await LoadAsync();
     }
 
     private async Task ClearAsync()
     {
-        (_from, _to, _user, _action, _result) = (null, null, null, null, AuditResult.Any);
+        (_from, _to, _user, _action, _result, _areas) = (null, null, null, null, AuditResult.Any, []);
         await ApplyAsync();
     }
 
-    private async Task PickAreaAsync(string? prefix)
+    private async Task PickPresetAsync(string? preset)
     {
-        _action = string.IsNullOrEmpty(prefix) ? null : prefix;
+        var today = TodayHere;
+        (_from, _to) = preset switch
+        {
+            Today => (At(today), At(today)),
+            Week => (At(today.AddDays(-6)), At(today)),
+            Month => (At(today.AddDays(-29)), At(today)),
+            _ => ((DateTime?)null, (DateTime?)null),
+        };
+        await ApplyAsync();
+    }
+
+    private async Task SetFromAsync(DateTime? date)
+    {
+        _from = date;
+        await ApplyAsync();
+    }
+
+    private async Task SetToAsync(DateTime? date)
+    {
+        _to = date;
+        await ApplyAsync();
+    }
+
+    private async Task PickAreasAsync(IReadOnlyCollection<string>? areas)
+    {
+        _areas = areas?.ToList() ?? [];
+        await ApplyAsync();
+    }
+
+    private async Task SetUserAsync(string? name)
+    {
+        _user = name;
+        await ApplyAsync();
+    }
+
+    private async Task SetActionAsync(string? prefix)
+    {
+        _action = prefix;
+        await ApplyAsync();
+    }
+
+    private async Task SetResultAsync(AuditResult result)
+    {
+        _result = result;
         await ApplyAsync();
     }
 
@@ -240,7 +302,6 @@ else
         _user = string.IsNullOrEmpty(name) ? null : name;
         await ApplyAsync();
     }
-
     private async Task GoToAsync(int page)
     {
         _page = page;
@@ -251,4 +312,42 @@ else
         await ChangeAsync((db, caller) => AuditRetention.SetDaysAsync(db, caller, _retentionDays, Time, CancellationToken.None), "Saved");
 
     private static DateOnly? Day(DateTime? date) => date is { } value ? DateOnly.FromDateTime(value) : null;
+
+    private static DateTime At(DateOnly day) => day.ToDateTime(TimeOnly.MinValue);
+
+    private IReadOnlyDictionary<string, string>? _widgetTitles;
+
+    private IReadOnlyDictionary<string, string> WidgetTitles =>
+        _widgetTitles ??= Widgets.All.ToDictionary(widget => widget.Type, widget => widget.Title, StringComparer.Ordinal);
+
+    private BrowserTimeZone Zone => _browserZone?.Zone ?? BrowserTimeZone.Utc;
+
+    // The viewer's today: the presets and the pickers count days where they are.
+    private DateOnly TodayHere => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(Time.GetUtcNow().UtcDateTime, Zone.Zone));
+
+    private string? Preset
+    {
+        get
+        {
+            if (_from is null && _to is null)
+            {
+                return AnyTime;
+            }
+
+            if (Day(_to) != TodayHere || Day(_from) is not { } from)
+            {
+                return null;
+            }
+
+            return (TodayHere.DayNumber - from.DayNumber) switch
+            {
+                0 => Today,
+                6 => Week,
+                29 => Month,
+                _ => null,
+            };
+        }
+    }
+
+    private static string AreaLabel(string? prefix) => AuditText.Areas.FirstOrDefault(area => area.Prefix == prefix)?.Label ?? string.Empty;
 }
