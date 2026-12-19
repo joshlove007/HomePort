@@ -19,12 +19,7 @@
                                       Error="NameError is not null" ErrorText="@NameError" />
                     </MudItem>
                     <MudItem xs="12" sm="6">
-                        <MudSelect T="TabType" @bind-Value="Tab.Type" Label="Opens" Variant="Variant.Outlined" Margin="Margin.Dense">
-                            @foreach (var type in TypeOrder)
-                            {
-                                <MudSelectItem Value="type">@TabsPage.TypeName(type)</MudSelectItem>
-                            }
-                        </MudSelect>
+                        <TabDisplaySelect Tab="Tab" Changed="() => _frame = null" />
                     </MudItem>
                     <MudItem xs="12">
                         <MudTextField T="string" Value="Tab.Url" ValueChanged="SetUrl" Immediate="true" Label="Address" Variant="Variant.Outlined" Margin="Margin.Dense"
@@ -172,8 +167,6 @@
     [Parameter, EditorRequired]
     public Func<Task<bool>> Save { get; set; } = default!;
 
-    private static readonly TabType[] TypeOrder = [TabType.Iframe, TabType.NewWindow, TabType.Internal];
-
     private readonly HashSet<string> _touched = [];
     private readonly HashSet<string> _edited = [];
     private bool _submitted;
@@ -255,6 +248,7 @@
     private void OpenInNewWindow()
     {
         Tab.Type = TabType.NewWindow;
+        Tab.SameWindow = false;
         _frame = null;
     }
 
