@@ -1,5 +1,6 @@
 using HomePort.Web.Auth;
 using HomePort.Web.Compat;
+using Microsoft.AspNetCore.Routing.Patterns;
 
 namespace HomePort.Web.Homepage;
 
@@ -52,14 +53,23 @@ internal static partial class HomepageEndpoints
             return MissingHeader();
         }
 
+        var upstream = UpstreamReads.Watch(http);
         try
         {
-            return Results.Json(await widget.Create().LoadAsync(context!) ?? new { });
+            var data = await widget.Create().LoadAsync(context!) ?? new { };
+            // A card whose regions load separately, or that skipped its read, says nothing about its app.
+            if (upstream.Seen)
+            {
+                http.RequestServices.GetService<WidgetHealth>()?.Succeeded(widget.Type);
+            }
+
+            return Results.Json(data);
         }
         catch (Exception exception) when (IsWidgetFailure(exception, http))
         {
             // The exception text can carry the upstream URL (and with it a token), so only its type is logged.
             LogLoadFailed(loggers.CreateLogger(typeof(HomepageEndpoints)), widget.Type, exception.GetType().Name);
+            http.RequestServices.GetService<WidgetHealth>()?.Failed(widget.Type);
             return Error(StatusCodes.Status502BadGateway, $"{widget.Title} couldn't be reached.");
         }
     }
@@ -88,20 +98,35 @@ internal static partial class HomepageEndpoints
     /// handler throws (except the caller going away) is answered like the framework's own routes: Organizr's error
     /// envelope with a 500 and <see cref="CompatFailureMessage"/> under <c>/api/v2</c>, a 502 <c>{"error": ...}</c>
     /// elsewhere. Only the widget type and the exception's type are logged; its text can hold an upstream URL with a
-    /// token, and an unhandled exception would be logged in full.
+    /// token, and an unhandled exception would be logged in full. Data reads (<see cref="IsDataLoad"/>) also count
+    /// towards the widget's health on the admin Overview (<see cref="WidgetHealth"/>), successes as well as failures.
     /// </summary>
     public static TBuilder WithWidgetErrors<TBuilder>(this TBuilder builder, string type)
         where TBuilder : IEndpointConventionBuilder =>
         builder.AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;
+            var health = IsDataLoad(http.Request.Method, http.GetEndpoint()) ? http.RequestServices.GetService<WidgetHealth>() : null;
+            var upstream = health is null ? null : UpstreamReads.Watch(http);
             try
             {
-                return await next(context);
+                var result = await next(context);
+                switch ((result as IStatusCodeHttpResult)?.StatusCode)
+                {
+                    case null or < 400 when upstream?.Seen == true:
+                        health?.Succeeded(type);
+                        break;
+                    case >= 500:
+                        health?.Failed(type);
+                        break;
+                }
+
+                return result;
             }
             catch (Exception exception) when (IsWidgetFailure(exception, http))
             {
                 LogLoadFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(HomepageEndpoints)), type, exception.GetType().Name);
+                health?.Failed(type);
                 if (http.Request.Path.StartsWithSegments(CompatEndpoints.BasePath))
                 {
                     return OrganizrResponse.Error(CompatFailureMessage, StatusCodes.Status500InternalServerError);
@@ -111,6 +136,24 @@ internal static partial class HomepageEndpoints
                 return Error(StatusCodes.Status502BadGateway, $"{title} couldn't be reached.");
             }
         });
+
+    // Route words that mark a lookup or a check rather than a card's data.
+    private static readonly string[] NotDataLoads = ["test", "search", "metadata", "names"];
+
+    /// <summary>
+    /// Whether a widget route reads data a card shows (Plex's recent list, a compat <c>.../queue</c> or <c>.../stats</c>),
+    /// as opposed to a connection test, a search, a metadata or name lookup or an action (approve, request): only
+    /// reads say whether the widget is loading. Decided by the route's own words, never by what fills its parameters
+    /// (a healthchecks tag called "test" is still a read). A good answer counts only when the widget really asked its
+    /// app (<see cref="UpstreamReads"/>); gate refusals (4xx) count as neither.
+    /// </summary>
+    internal static bool IsDataLoad(string method, Endpoint? endpoint) =>
+        HttpMethods.IsGet(method) &&
+        endpoint is RouteEndpoint route &&
+        !route.RoutePattern.PathSegments
+            .SelectMany(segment => segment.Parts)
+            .OfType<RoutePatternLiteralPart>()
+            .Any(literal => NotDataLoads.Contains(literal.Content, StringComparer.OrdinalIgnoreCase));
 
     internal static bool HasRequestHeader(HttpContext http) => http.Request.Headers[RequestHeader] == "1";
 
