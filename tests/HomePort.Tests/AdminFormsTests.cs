@@ -132,6 +132,24 @@ public sealed class AdminFormsTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public void A_setting_only_a_subclass_has_still_makes_the_form_dirty()
+    {
+        // DownloaderSettingsForm's snapshot: the settings field is declared as the base class but holds a torrent client.
+        HomePort.Integrations.Downloaders.DownloaderSettings settings = new HomePort.Integrations.Deluge.DelugeSettings();
+        object Snapshot() => new { _form = settings, _secret = "***Secure***", _refreshSeconds = 60 };
+        var snapshot = new FormSnapshot();
+        snapshot.Take(Snapshot());
+
+        ((HomePort.Integrations.Downloaders.TorrentClientSettings)settings).HideSeeding = true;
+        Assert.True(snapshot.IsDirty(Snapshot()));
+
+        ((HomePort.Integrations.Downloaders.TorrentClientSettings)settings).HideSeeding = false;
+        // HideStatus starts on for Deluge.
+        ((HomePort.Integrations.Deluge.DelugeSettings)settings).HideStatus = false;
+        Assert.True(snapshot.IsDirty(Snapshot()));
+    }
+
+    [Fact]
     public void Every_saved_text_and_number_field_on_the_sign_in_page_updates_as_you_type()
     {
         // Deferred binding would only update the form on blur, so closing the tab while typing would skip the warning.
