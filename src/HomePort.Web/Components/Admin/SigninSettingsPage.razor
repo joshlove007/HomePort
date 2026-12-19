@@ -449,8 +449,9 @@
                 }
 
                 var oldIssuer = PasswordSignIn.DirectoryIssuer(storedLdap);
-                // The attribute mapping has its own page (User attributes); keep what that saved.
+                // The attribute and group mappings have their own pages (User attributes, Directory groups); keep what they saved.
                 form.Ldap.Attributes = storedLdap.Attributes;
+                form.Ldap.Groups = storedLdap.Groups;
                 await Settings.SaveAsync(SigninSettings.Section, form.Signin);
                 await Settings.SaveAsync(LdapSettings.Section, form.Ldap);
                 await Secrets.ApplyAsync(LdapSettings.BindPasswordSecret, form.BindPassword);

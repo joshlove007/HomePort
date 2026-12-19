@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using HomePort.Data;
+using HomePort.Web.Auth.DirectoryGroups;
 using HomePort.Web.Users.Identity;
 
 namespace HomePort.Web.Auth;
@@ -58,6 +59,9 @@ internal sealed class LdapSettings
 
     /// <summary>HomePort's own: which directory attributes fill an account's name, principal name and addresses.</summary>
     public IdentityMapping Attributes { get; set; } = new();
+
+    /// <summary>HomePort's own: directory groups to HomePort groups (see <see cref="DirectoryGroupSettings"/>).</summary>
+    public DirectoryGroupSettings Groups { get; set; } = new();
 
     /// <summary>The identity mapping's defaults for this kind of directory.</summary>
     [JsonIgnore]

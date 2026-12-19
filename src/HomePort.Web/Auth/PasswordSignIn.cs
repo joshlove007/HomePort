@@ -1,4 +1,6 @@
 using HomePort.Data;
+using HomePort.Web.Admin;
+using HomePort.Web.Auth.DirectoryGroups;
 using HomePort.Web.Users.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
@@ -120,6 +122,7 @@ internal sealed partial class PasswordSignIn(
             DirectoryPhoto.Remember(http, person);
             var issuer = DirectoryIssuer(directory);
             var subject = DirectorySubject(loginName);
+            var groups = directory.Groups.InUse ? DirectoryGroupMapper.Decide(directory.Groups, person.Groups) : null;
             // Two first sign-ins can race to create the account or the link; the loser reloads and checks the winner's.
             for (var attempt = 0; attempt < 2; attempt++)
             {
@@ -136,8 +139,16 @@ internal sealed partial class PasswordSignIn(
                 {
                     if (local is null && linkedTo is null)
                     {
+                        // A new account needs a group the mapping vouches for when "no match" means "no sign-in".
+                        if (groups is { Outcome: DirectoryGroupOutcome.Deny } || (groups is { Outcome: DirectoryGroupOutcome.Unreadable } && directory.Groups.DenyWhenNoMatch))
+                        {
+                            return await DenyByGroupsAsync(null, groups.Outcome, cancellationToken);
+                        }
+
+                        var group = groups is null ? null : await DirectoryGroupSync.TargetAsync(db, directory.Groups, groups, cancellationToken);
                         var values = IdentityValues.FromDirectory(person, directory.Attributes, directory.AttributeDefaults);
-                        var (created, outcome) = await CreateDirectoryUserAsync(name, password, issuer, subject, values?.Email is { } mapped ? mapped.Value : person.Email, cancellationToken);
+                        var (created, outcome) = await CreateDirectoryUserAsync(
+                            name, password, issuer, subject, values?.Email is { } mapped ? mapped.Value : person.Email, group, cancellationToken);
                         if (created is not null)
                         {
                             await SyncDirectoryAttributesAsync(created, issuer, subject, values, cancellationToken);
@@ -164,6 +175,11 @@ internal sealed partial class PasswordSignIn(
 
                     // Compared against what was read before the bind, unless this account only appeared since (a race).
                     var readBeforeBind = local.Id == loadedId;
+                    if (groups is { Outcome: DirectoryGroupOutcome.Deny } && DirectoryGroupSync.Manages(local, subject))
+                    {
+                        return await DenyByGroupsAsync(local, groups.Outcome, cancellationToken);
+                    }
+
                     var result = await UseExistingAccountAsync(
                         local, password, issuer, subject, readBeforeBind ? loadedHash : null, readBeforeBind ? loadedStamp : null, cancellationToken);
                     switch (result)
@@ -171,6 +187,11 @@ internal sealed partial class PasswordSignIn(
                         case DirectoryOutcome.Accepted:
                             await SyncDirectoryAttributesAsync(
                                 local, issuer, subject, IdentityValues.FromDirectory(person, directory.Attributes, directory.AttributeDefaults), cancellationToken);
+                            if (groups is not null)
+                            {
+                                await SyncDirectoryGroupsAsync(local, subject, directory.Groups, groups, cancellationToken);
+                            }
+
                             return await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
                         case DirectoryOutcome.Blocked:
                             return await FailAsync(ip, account, local, settings, cancellationToken);
@@ -378,6 +399,42 @@ internal sealed partial class PasswordSignIn(
     }
 
     /// <summary>
+    /// Gives a directory account the group the directory group mapping says (<see cref="DirectoryGroupSync"/>), in a scope
+    /// of its own like the attribute sync, so a failed write never touches this sign-in's changes. A failure is logged and
+    /// the account keeps its group.
+    /// </summary>
+    private async Task SyncDirectoryGroupsAsync(User user, string subject, DirectoryGroupSettings settings, DirectoryGroupDecision decision, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var own = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            if (await DirectoryGroupSync.ApplyAsync(own, settings, user.Id, subject, decision, time.GetUtcNow().UtcDateTime, logger, cancellationToken) is { } change)
+            {
+                SyncTracked(user, nameof(User.GroupId), change.To);
+            }
+        }
+        catch (Exception exception) when (exception is DbUpdateException or System.Data.Common.DbException)
+        {
+            LogGroupSyncFailed(logger, exception, user.Id);
+        }
+    }
+
+    /// <summary>
+    /// Refuses a directory sign-in the group mapping doesn't allow. The password was right, so it doesn't count towards the
+    /// lockout, and it's final: with "both", the local copy of the directory password mustn't get them in instead.
+    /// </summary>
+    private async Task<PasswordCheck> DenyByGroupsAsync(User? user, DirectoryGroupOutcome outcome, CancellationToken cancellationToken)
+    {
+        LogDeniedByGroups(logger, user?.Id);
+        Audit(user, "signin.directory-denied", outcome == DirectoryGroupOutcome.Unreadable
+            ? "the directory groups of a new account couldn't be read, and sign-in needs a group mapping to match"
+            : "no directory group mapping matches, and sign-in needs one to");
+        await db.SaveChangesAsync(cancellationToken);
+        return PasswordCheck.Failed;
+    }
+
+    /// <summary>
     /// Identifies the configured directory (its servers and base DN), so a directory link only counts for the directory
     /// that made it. Pointing the settings at another server gives a different issuer.
     /// </summary>
@@ -548,7 +605,8 @@ internal sealed partial class PasswordSignIn(
     /// <see cref="CreateOutcome.Collision"/> when the name or the directory's email already belongs to another account
     /// as its user name or email, which is refused rather than creating a look-alike.
     /// </summary>
-    private async Task<(User? User, CreateOutcome Outcome)> CreateDirectoryUserAsync(string name, string password, string issuer, string subject, string? directoryEmail, CancellationToken cancellationToken)
+    private async Task<(User? User, CreateOutcome Outcome)> CreateDirectoryUserAsync(
+        string name, string password, string issuer, string subject, string? directoryEmail, int? mappedGroup, CancellationToken cancellationToken)
     {
         var email = string.IsNullOrWhiteSpace(directoryEmail) || User.IsReservedEmail(directoryEmail) ? null : directoryEmail.Trim();
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
@@ -568,7 +626,7 @@ internal sealed partial class PasswordSignIn(
             return (null, CreateOutcome.Collision);
         }
 
-        var defaultGroup = await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
+        var defaultGroup = mappedGroup ?? await db.Groups.Where(g => g.IsDefault).Select(g => (int?)g.Id).FirstOrDefaultAsync(cancellationToken) ?? GroupLevels.User;
         var user = new User
         {
             Username = name,
@@ -583,7 +641,9 @@ internal sealed partial class PasswordSignIn(
         db.Users.Add(user);
         db.ExternalLogins.Add(NewLink(user, issuer, subject));
         await db.SaveChangesAsync(cancellationToken);
-        Audit(user, "user.create", "from the LDAP directory at sign-in");
+        // Names the account and ends in its group (AdminAudit.InGroup), so the overview and the security alerts can tell
+        // an account a group mapping made an Admin from an ordinary one.
+        Audit(user, "user.create", AdminAudit.Describe("User", user.Id, user.Username, ["from the LDAP directory at sign-in"]) + AdminAudit.InGroup(user.GroupId));
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         LogCreatedFromDirectory(logger, user.Id);
@@ -649,4 +709,10 @@ internal sealed partial class PasswordSignIn(
 
     [LoggerMessage(EventId = 406, Level = LogLevel.Warning, Message = "User {UserId}'s security stamp changed during sign-in (password reset, sign out everywhere, block or 2FA change); the new session was revoked")]
     private static partial void LogStampChangedDuringSignIn(ILogger logger, int userId);
+
+    [LoggerMessage(EventId = 773, Level = LogLevel.Warning, Message = "Couldn't apply the directory group mapping to user {UserId}; they keep their group")]
+    private static partial void LogGroupSyncFailed(ILogger logger, Exception exception, int userId);
+
+    [LoggerMessage(EventId = 774, Level = LogLevel.Information, Message = "Directory sign-in refused for user {UserId}: no directory group mapping matches")]
+    private static partial void LogDeniedByGroups(ILogger logger, int? userId);
 }

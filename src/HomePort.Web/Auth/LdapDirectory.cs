@@ -25,7 +25,8 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
         var bindName = ldap.UserPrefix + username + ldap.UserSuffix;
         var lookup = string.IsNullOrWhiteSpace(ldap.BaseDn) && !bindName.Contains('=', StringComparison.Ordinal)
             ? null
-            : new LdapLookup(bindName.Contains('=', StringComparison.Ordinal) ? bindName : null, username, ldap.BaseDn, IncludePhoto: true, ldap.AttributeNames());
+            : new LdapLookup(
+                bindName.Contains('=', StringComparison.Ordinal) ? bindName : null, username, ldap.BaseDn, IncludePhoto: true, ldap.AttributeNames(), ldap.Groups.Query(ldap));
 
         var result = await gateway.BindAsync(ldap, bindName, password, lookup, cancellationToken);
         switch (result.Status)
@@ -53,9 +54,10 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
 
     /// <summary>
     /// One person's entry read with the bind account, like <see cref="GetPhotoAsync"/>, with the attributes the identity
-    /// mapping names (<see cref="LdapSettings.AttributeNames"/>) and the photo only when <paramref name="includePhoto"/>.
+    /// mapping names (<see cref="LdapSettings.AttributeNames"/>), the photo only when <paramref name="includePhoto"/> and
+    /// their groups only when <paramref name="groups"/> says so.
     /// </summary>
-    public async Task<LdapBindResult> LookUpAsync(LdapSettings ldap, string username, bool includePhoto, CancellationToken cancellationToken)
+    public async Task<LdapBindResult> LookUpAsync(LdapSettings ldap, string username, bool includePhoto, CancellationToken cancellationToken, LdapGroupQuery? groups = null)
     {
         if (!ldap.Enabled || !ldap.IsConfigured || string.IsNullOrWhiteSpace(ldap.BaseDn) || string.IsNullOrWhiteSpace(username))
         {
@@ -63,7 +65,7 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
         }
 
         var bindPassword = await secrets.GetAsync(LdapSettings.BindPasswordSecret, cancellationToken) ?? string.Empty;
-        var lookup = new LdapLookup(null, username, ldap.BaseDn, includePhoto, ldap.AttributeNames());
+        var lookup = new LdapLookup(null, username, ldap.BaseDn, includePhoto, ldap.AttributeNames(), groups);
         var result = await gateway.BindAsync(ldap, ldap.BindUsername.Trim(), bindPassword, lookup, cancellationToken);
         if (result.Status != LdapBindStatus.Ok)
         {

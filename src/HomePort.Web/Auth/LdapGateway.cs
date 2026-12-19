@@ -2,6 +2,7 @@ using System.DirectoryServices.Protocols;
 using System.Net;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography.X509Certificates;
+using HomePort.Web.Auth.DirectoryGroups;
 
 namespace HomePort.Web.Auth;
 
@@ -15,16 +16,35 @@ internal enum LdapBindStatus
 
 /// <summary>
 /// What to read after a successful bind: the entry at <see cref="Dn"/>, or a search for <see cref="LoginName"/> under
-/// <see cref="BaseDn"/>. <see cref="Attributes"/> are further text attributes to read (the identity mapping's).
+/// <see cref="BaseDn"/>. <see cref="Attributes"/> are further text attributes to read (the identity mapping's);
+/// <see cref="Groups"/>, when set, also reads the groups the person is in.
 /// </summary>
-internal sealed record LdapLookup(string? Dn, string? LoginName, string BaseDn, bool IncludePhoto, IReadOnlyList<string>? Attributes = null);
+internal sealed record LdapLookup(string? Dn, string? LoginName, string BaseDn, bool IncludePhoto, IReadOnlyList<string>? Attributes = null, LdapGroupQuery? Groups = null);
+
+/// <summary>
+/// Read the person's groups: <c>memberOf</c> plus one search under the base DN for groups listing them as a member, at
+/// most <see cref="Limit"/> of them. <see cref="Nested"/> (Active Directory only) makes that search follow nested groups
+/// with the LDAP_MATCHING_RULE_IN_CHAIN rule (OID 1.2.840.113556.1.4.1941).
+/// </summary>
+internal sealed record LdapGroupQuery(bool Nested, int Limit = LdapGroupQuery.DefaultLimit)
+{
+    public const int DefaultLimit = 1000;
+}
+
+/// <summary>One directory group: its DN and the names it goes by (<c>cn</c>, <c>sAMAccountName</c>).</summary>
+internal sealed record LdapGroup(string Dn, IReadOnlyList<string> Names);
+
+/// <summary>The groups read for a person. <see cref="Truncated"/>: there were more than the query's limit.</summary>
+internal sealed record LdapGroups(IReadOnlyList<LdapGroup> Items, bool Truncated = false);
 
 /// <summary>
 /// <see cref="PhotoRead"/>: the photo attributes were asked for, so a null <see cref="Photo"/> means the person has none.
 /// <see cref="Values"/>: every text attribute read from the entry (all values of each, attribute names case-insensitive),
-/// or null when the entry's attributes weren't read.
+/// or null when the entry's attributes weren't read. <see cref="Groups"/>: the person's groups when they were asked for
+/// and could be read, else null.
 /// </summary>
-internal sealed record LdapPerson(string? Email, string? DisplayName, byte[]? Photo, bool PhotoRead = false, IReadOnlyDictionary<string, string[]>? Values = null);
+internal sealed record LdapPerson(
+    string? Email, string? DisplayName, byte[]? Photo, bool PhotoRead = false, IReadOnlyDictionary<string, string[]>? Values = null, LdapGroups? Groups = null);
 
 /// <summary><see cref="Error"/> is the directory's own message (never contains the password); <see cref="Server"/> the configured host that answered (or was tried last).</summary>
 internal sealed record LdapBindResult(LdapBindStatus Status, string? Error = null, LdapPerson? Person = null, string? Server = null);
@@ -154,7 +174,7 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
                 connection.Bind(new NetworkCredential(name, password));
             }
 
-            return new LdapBindResult(LdapBindStatus.Ok, null, lookup is null ? null : Find(connection, lookup), host);
+            return new LdapBindResult(LdapBindStatus.Ok, null, lookup is null ? null : Find(connection, lookup, settings.DirectoryType), host);
         }
         catch (DirectoryException) when (refused.Value)
         {
@@ -218,9 +238,9 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
 
     private static readonly string[] StandardAttributes = ["mail", "displayName"];
 
-    private static LdapPerson? Find(LdapConnection connection, LdapLookup lookup)
+    private static LdapPerson? Find(LdapConnection connection, LdapLookup lookup, string directoryType)
     {
-        string[] text = [.. StandardAttributes.Concat(lookup.Attributes ?? []).Distinct(StringComparer.OrdinalIgnoreCase)];
+        string[] text = [.. StandardAttributes.Concat(lookup.Attributes ?? []).Concat(lookup.Groups is null ? [] : ["memberOf"]).Distinct(StringComparer.OrdinalIgnoreCase)];
         string[] attributes = lookup.IncludePhoto ? [.. text, "thumbnailPhoto", "jpegPhoto"] : text;
         var request = lookup.Dn is { Length: > 0 } dn
             ? new SearchRequest(dn, "(objectClass=*)", SearchScope.Base, attributes)
@@ -237,13 +257,74 @@ internal class LdapGateway(LdapCertificateAuthority? authority = null)
             var entry = response.Entries[0];
             var values = text.ToDictionary(name => name, name => Texts(entry, name), StringComparer.OrdinalIgnoreCase);
             return new LdapPerson(
-                Text(entry, "mail"), Text(entry, "displayName"), lookup.IncludePhoto ? Bytes(entry, "thumbnailPhoto") ?? Bytes(entry, "jpegPhoto") : null, lookup.IncludePhoto, values);
+                Text(entry, "mail"), Text(entry, "displayName"), lookup.IncludePhoto ? Bytes(entry, "thumbnailPhoto") ?? Bytes(entry, "jpegPhoto") : null, lookup.IncludePhoto, values,
+                lookup.Groups is { } query ? FindGroups(connection, lookup.BaseDn, entry, query, directoryType) : null);
         }
         catch (DirectoryException)
         {
             // The bind already succeeded; a person we can't read is still signed in, just without directory details.
             return null;
         }
+    }
+
+    /// <summary>
+    /// The person's groups: <c>memberOf</c> and a search for groups naming them as a member, merged by DN. Null when the
+    /// search fails, so a partial answer never counts as the whole list (group mapping keeps the current group then).
+    /// </summary>
+    private static LdapGroups? FindGroups(LdapConnection connection, string baseDn, SearchResultEntry person, LdapGroupQuery query, string directoryType)
+    {
+        var groups = new Dictionary<string, (string Dn, List<string> Names)>(StringComparer.Ordinal);
+        var truncated = false;
+        foreach (var dn in Texts(person, "memberOf"))
+        {
+            if (groups.Count >= query.Limit)
+            {
+                truncated = true;
+                break;
+            }
+
+            groups.TryAdd(LdapNames.NormalizeDn(dn), (dn, []));
+        }
+
+        if (!string.IsNullOrWhiteSpace(baseDn) && !truncated)
+        {
+            var filter = LdapFilter.ForGroupsOf(person.DistinguishedName, directoryType, query.Nested);
+            var request = new SearchRequest(baseDn, filter, SearchScope.Subtree, "cn", "sAMAccountName") { SizeLimit = query.Limit };
+            SearchResponse response;
+            try
+            {
+                response = (SearchResponse)connection.SendRequest(request);
+            }
+            catch (DirectoryOperationException exception) when (exception.Response is SearchResponse { ResultCode: ResultCode.SizeLimitExceeded } partial)
+            {
+                response = partial;
+                truncated = true;
+            }
+            catch (DirectoryException)
+            {
+                return null;
+            }
+
+            foreach (SearchResultEntry group in response.Entries)
+            {
+                var key = LdapNames.NormalizeDn(group.DistinguishedName);
+                if (!groups.TryGetValue(key, out var found))
+                {
+                    if (groups.Count >= query.Limit)
+                    {
+                        truncated = true;
+                        break;
+                    }
+
+                    found = (group.DistinguishedName, []);
+                    groups[key] = found;
+                }
+
+                found.Names.AddRange(Texts(group, "cn").Concat(Texts(group, "sAMAccountName")));
+            }
+        }
+
+        return new LdapGroups([.. groups.Values.Select(g => new LdapGroup(g.Dn, [.. g.Names.Distinct(StringComparer.OrdinalIgnoreCase)]))], truncated);
     }
 
     private static string? Text(SearchResultEntry entry, string attribute) =>
@@ -268,6 +349,25 @@ internal static class LdapFilter
         var value = Escape(slash >= 0 ? loginName[(slash + 1)..] : loginName);
         return $"(|(sAMAccountName={value})(userPrincipalName={value})(mail={value})(uid={value}))";
     }
+
+    /// <summary>
+    /// Groups listing <paramref name="personDn"/> as a member. Active Directory: <c>(&amp;(objectClass=group)(member=dn))</c>,
+    /// or with <paramref name="nested"/> the in-chain rule <c>member:1.2.840.113556.1.4.1941:=dn</c>, which also finds the
+    /// groups those groups are in. Other directories: <c>member</c> or <c>uniqueMember</c> (groupOfNames,
+    /// groupOfUniqueNames); they have no in-chain rule, so <paramref name="nested"/> is ignored.
+    /// </summary>
+    public static string ForGroupsOf(string personDn, string directoryType, bool nested)
+    {
+        var dn = Escape(personDn);
+        return directoryType is "openLdap" or "freeIpa"
+            ? $"(|(member={dn})(uniqueMember={dn}))"
+            : nested
+                ? $"(&(objectClass=group)(member:{InChainRule}:={dn}))"
+                : $"(&(objectClass=group)(member={dn}))";
+    }
+
+    /// <summary>LDAP_MATCHING_RULE_IN_CHAIN, Active Directory's rule for walking nested membership.</summary>
+    public const string InChainRule = "1.2.840.113556.1.4.1941";
 
     public static string Escape(string value)
     {
