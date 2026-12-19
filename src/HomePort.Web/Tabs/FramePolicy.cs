@@ -64,8 +64,24 @@ internal sealed record FramePolicy(string? Sandbox, string? Allow, string? Refer
         new("same-origin", "Nothing, unless the app is on HomePort's own address."),
     ];
 
-    /// <summary>The <c>allow</c> features, one per entry (for the Permissions-Policy header).</summary>
+    /// <summary>The <c>allow</c> features the tab is granted, one per entry (for the Permissions-Policy header).</summary>
     public IReadOnlyList<string> Features => PortalSettings.Tokens(Allow);
+
+    /// <summary>
+    /// The <c>allow</c> attribute as rendered: <see cref="Allow"/>, then <c>&lt;feature&gt; 'none'</c> for every feature
+    /// the portal's Permissions-Policy restricts that this tab isn't granted. Leaving a feature out isn't enough: camera,
+    /// microphone and the rest default to <c>'self'</c> in a frame, so once another tab gets the camera (the page's
+    /// policy then allows <c>self</c>), an app on HomePort's own origin could otherwise ask for it too.
+    /// </summary>
+    public string AllowAttribute
+    {
+        get
+        {
+            var granted = Features;
+            var denied = Hosting.SecurityHeaders.RestrictedFeatures.Where(feature => !granted.Contains(feature)).Select(feature => $"{feature} 'none'");
+            return string.Join("; ", [.. granted, .. denied]);
+        }
+    }
 
     /// <summary>The attributes for <paramref name="tab"/>; <paramref name="portal"/> gives Compatible's.</summary>
     public static FramePolicy For(Tab tab, PortalSettings portal) => tab.IframeSecurity switch

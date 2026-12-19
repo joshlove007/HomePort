@@ -56,7 +56,7 @@ else
                         var frame = _menu.FrameFor(tab);
                         var loadNow = isSelected && !refuses;
                         <iframe class="hp-frame" title="@tab.Name" data-src="@tab.Url" src="@(loadNow ? tab.Url : null)"
-                                data-loaded="@(loadNow ? "true" : null)" sandbox="@frame.Sandbox" allow="@frame.Allow" referrerpolicy="@frame.ReferrerPolicy"></iframe>
+                                data-loaded="@(loadNow ? "true" : null)" sandbox="@frame.Sandbox" allow="@frame.AllowAttribute" referrerpolicy="@frame.ReferrerPolicy"></iframe>
                         <FramePaneStatus Tab="tab" CanEdit="canEdit" />
                         break;
                     case TabKind.Homepage:

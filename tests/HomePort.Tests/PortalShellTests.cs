@@ -52,7 +52,7 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         Assert.Contains("Shell Media", html, StringComparison.Ordinal);
         Assert.Contains("data-hp-tab=\"Shell Movies\"", html, StringComparison.Ordinal);
         Assert.Contains("src=\"https://shell-movies.example.test/?u=shell-viewer\"", html, StringComparison.Ordinal);
-        Assert.Contains($"sandbox=\"{FramePolicy.Recommended.Sandbox}\" allow=\"{FramePolicy.Recommended.Allow}\" referrerpolicy=\"no-referrer\"", html, StringComparison.Ordinal);
+        Assert.Contains($"sandbox=\"{FramePolicy.Recommended.Sandbox}\" allow=\"{FramePolicy.Recommended.Allow}{FramePolicyShellTests.Deny()}\" referrerpolicy=\"no-referrer\"", html, StringComparison.Ordinal);
         Assert.Contains("href=\"https://docs.example.test\" target=\"_blank\" rel=\"noopener\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Shell Admin Only", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Shell Off", html, StringComparison.Ordinal);

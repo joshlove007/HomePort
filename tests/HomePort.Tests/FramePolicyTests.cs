@@ -88,6 +88,16 @@ public sealed class FramePolicyTests
     }
 
     [Fact]
+    public void Restricted_features_a_tab_is_not_granted_are_denied_outright()
+    {
+        Assert.Equal("fullscreen; camera 'none'; microphone 'none'; display-capture 'none'; geolocation 'none'; payment 'none'; usb 'none'",
+            FramePolicy.Strict.AllowAttribute);
+        Assert.Equal("camera; geolocation; microphone 'none'; display-capture 'none'; payment 'none'; usb 'none'",
+            new FramePolicy("", "camera; geolocation", null).AllowAttribute);
+        Assert.Equal(["camera", "geolocation"], new FramePolicy("", "camera; geolocation", null).Features);
+    }
+
+    [Fact]
     public void Permissions_policy_lists_only_the_origins_whose_preset_delegates_each_feature()
     {
         var policy = SecurityHeaders.BuildPermissionsPolicy(
@@ -179,6 +189,31 @@ public sealed class FramePolicyShellTests : IClassFixture<HomePortFactory>
         return db.SaveChangesAsync(Ct);
     });
 
+    /// <summary>The explicit <c>'none'</c> entries a pane's <c>allow</c> ends with, as rendered (HTML-encoded quotes).</summary>
+    internal static string Deny(params string[] granted) =>
+        string.Concat(SecurityHeaders.RestrictedFeatures.Except(granted).Select(feature => $"; {feature} &#x27;none&#x27;"));
+
+    [Fact]
+    public async Task A_same_origin_tab_is_denied_the_camera_another_tab_was_given()
+    {
+        var camera = Iframe("Deny Camera", GroupLevels.Admin, 1, IframeSecurity.Custom);
+        camera.IframeSandbox = "allow-scripts allow-same-origin";
+        camera.IframeAllow = "camera";
+        var local = Iframe("Deny Local", GroupLevels.Admin, 2);
+        local.Url = "/local-app/";
+        await SeedAsync(camera, local);
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("deny-admin", GroupLevels.Admin));
+
+        using var shell = await client.GetAsync(new Uri("/tab/Deny%20Local", UriKind.Relative), Ct);
+        var html = await shell.Content.ReadAsStringAsync(Ct);
+
+        // The page's policy now allows the camera for self, so the same-origin pane has to refuse it itself.
+        Assert.StartsWith("camera=(self \"https://deny-camera.example.test\")", shell.Headers.GetValues("Permissions-Policy").Single(), StringComparison.Ordinal);
+        Assert.Contains($"title=\"Deny Local\" data-src=\"/local-app/\" src=\"/local-app/\" data-loaded=\"true\" sandbox=\"{FramePolicy.Recommended.Sandbox}\" " +
+            $"allow=\"{FramePolicy.Recommended.Allow}{Deny()}\"", html, StringComparison.Ordinal);
+        Assert.Contains($"allow=\"camera{Deny("camera")}\"", html, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Each_pane_renders_its_preset_and_compatible_matches_the_old_markup_without_media()
     {
@@ -196,25 +231,25 @@ public sealed class FramePolicyShellTests : IClassFixture<HomePortFactory>
 
         var html = await client.GetStringAsync(new Uri("/tab/Preset%20First", UriKind.Relative), Ct);
 
-        // Today's markup for a pane that isn't open yet, minus camera, microphone and display-capture.
+        // Today's markup for a pane that isn't open yet, minus camera, microphone and display-capture (now denied outright).
         Assert.Contains(
             "<iframe class=\"hp-frame\" title=\"Preset Compatible\" data-src=\"https://preset-compatible.example.test/\" " +
             "sandbox=\"allow-presentation allow-forms allow-same-origin allow-pointer-lock allow-scripts allow-popups allow-modals allow-top-navigation " +
             "allow-downloads allow-orientation-lock allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation\" " +
-            "allow=\"fullscreen; autoplay; clipboard-read; clipboard-write; speaker-selection; web-share; encrypted-media; picture-in-picture\"></iframe>",
+            $"allow=\"fullscreen; autoplay; clipboard-read; clipboard-write; speaker-selection; web-share; encrypted-media; picture-in-picture{Deny()}\"></iframe>",
             html, StringComparison.Ordinal);
         Assert.Contains(
             "<iframe class=\"hp-frame\" title=\"Preset Recommended\" data-src=\"https://preset-recommended.example.test/\" " +
             "sandbox=\"allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals allow-top-navigation-by-user-activation\" " +
-            "allow=\"fullscreen; autoplay; encrypted-media; picture-in-picture; clipboard-write\" referrerpolicy=\"no-referrer\"></iframe>",
+            $"allow=\"fullscreen; autoplay; encrypted-media; picture-in-picture; clipboard-write{Deny()}\" referrerpolicy=\"no-referrer\"></iframe>",
             html, StringComparison.Ordinal);
         Assert.Contains(
             "<iframe class=\"hp-frame\" title=\"Preset Strict\" data-src=\"https://preset-strict.example.test/\" " +
-            "sandbox=\"allow-scripts allow-same-origin allow-forms\" allow=\"fullscreen\" referrerpolicy=\"no-referrer\"></iframe>",
+            $"sandbox=\"allow-scripts allow-same-origin allow-forms\" allow=\"fullscreen{Deny()}\" referrerpolicy=\"no-referrer\"></iframe>",
             html, StringComparison.Ordinal);
         Assert.Contains(
             "<iframe class=\"hp-frame\" title=\"Preset Custom\" data-src=\"https://preset-custom.example.test/\" " +
-            "sandbox=\"allow-scripts allow-same-origin\" allow=\"camera\" referrerpolicy=\"origin\"></iframe>",
+            $"sandbox=\"allow-scripts allow-same-origin\" allow=\"camera{Deny("camera")}\" referrerpolicy=\"origin\"></iframe>",
             html, StringComparison.Ordinal);
         Assert.Contains("src=\"https://preset-first.example.test/\" data-loaded=\"true\" sandbox=\"allow-scripts allow-same-origin", html, StringComparison.Ordinal);
     }

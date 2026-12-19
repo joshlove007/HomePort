@@ -418,7 +418,8 @@ microphone and screen capture are off by default; a tab that needs them (a video
   with any page, silently); Recommended drops it and broke nothing. Strict loses downloads, popups (sign-in popups,
   links that open a new tab) and alert boxes. Without `allow-same-origin` every app behind the gate fails: its files are
   requested from an opaque origin, without the HomePort sign-in cookie.
-- Compatible renders exactly what the portal rendered before presets, minus camera, microphone and screen capture,
+- Compatible renders exactly what the portal rendered before presets, minus camera, microphone and screen capture
+  (and plus the `'none'` entries below),
   so admins who customised `portal.sandbox`/`portal.iframeAllow` keep their values on the tabs they set to it.
 - Custom: the editor has a checkbox per `sandbox` token and per `allow` feature, each with one line on what it allows,
   and a choice of referrer policy (`no-referrer`, `origin`, `strict-origin`, `strict-origin-when-cross-origin`,
@@ -429,6 +430,9 @@ microphone and screen capture are off by default; a tab that needs them (a video
 - **Permissions-Policy** on the tab shell is per feature: `camera=(self "<origin>" ...)` lists only the origins of the
   caller's iframe tabs whose `allow` grants that feature, and a feature no tab gets stays `()`. Every other response
   sends `camera=(), microphone=(), display-capture=(), geolocation=(), payment=(), usb=()`.
+- Each pane's `allow` then ends with `<feature> 'none'` for every one of those six features the tab isn't granted
+  (`FramePolicy.AllowAttribute`). Leaving a feature out isn't enough: they default to `'self'` in a frame, so once one
+  tab gets the camera (and the page's policy allows `self`), an app on HomePort's own origin could otherwise ask too.
 - **Which pages the portal may frame** (`portal.frameSources`, on *Admin > Portal > Menu*): `any` (the default,
   CSP `frame-src 'self' http: https:`) or `tabs`: only the origins of the caller's iframe tabs plus the origins in
   `portal.frameSourcesList` (one per line; only bare `https://host[:port]` origins are accepted). It applies to the tab
