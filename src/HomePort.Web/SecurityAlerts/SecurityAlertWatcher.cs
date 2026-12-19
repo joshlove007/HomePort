@@ -259,10 +259,10 @@ internal sealed partial class SecurityAlertWatcher(
     {
         try
         {
-            // The version first: a change made while saving shows up as a difference next time.
-            var version = sender.PendingVersion;
-            _state!.Pending = sender.Pending();
-            _state.HeldBack = sender.HeldBack();
+            // One consistent read; a change after it shows up as a different version on the next look.
+            var (version, pending, heldBack) = sender.Checkpoint();
+            _state!.Pending = pending;
+            _state.HeldBack = heldBack;
             _state.Save(StatePath);
             _stateWritten = now;
             _pendingSaved = version;

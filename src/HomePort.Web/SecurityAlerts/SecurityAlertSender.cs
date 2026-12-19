@@ -87,7 +87,7 @@ internal sealed partial class SecurityAlertSender(
     }
 
     /// <summary>
-    /// Goes up whenever <see cref="Pending"/> or <see cref="HeldBack"/> changes (an alert queued or finished), so the
+    /// Goes up whenever the pending alerts or the held-back count change (an alert queued or finished), so the
     /// watcher knows its checkpoint is out of date: one still listing a delivered alert would send it again after a crash.
     /// </summary>
     public long PendingVersion
@@ -110,12 +110,16 @@ internal sealed partial class SecurityAlertSender(
         }
     }
 
-    /// <summary>How many alerts didn't fit, per event, not yet sent as a summary.</summary>
-    public Dictionary<SecurityEvent, int> HeldBack()
+    /// <summary>
+    /// What the watcher's checkpoint saves, read under one lock so it's consistent: an alert is either still pending
+    /// or counted as held back (or in the summary that replaced the count), never neither. <see cref="PendingVersion"/>
+    /// at that moment comes with it.
+    /// </summary>
+    public (long Version, List<SecurityAlert> Pending, Dictionary<SecurityEvent, int> HeldBack) Checkpoint()
     {
         lock (_lock)
         {
-            return new(_heldBack);
+            return (_version, [.. _open.Values.Select(open => open.Alert)], new(_heldBack));
         }
     }
 
