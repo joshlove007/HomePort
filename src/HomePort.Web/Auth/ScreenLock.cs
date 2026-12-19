@@ -42,13 +42,18 @@ internal static class ScreenLock
     /// <summary>Records <paramref name="sessionId"/> as this request's locked session (<see cref="LockedSessionId"/>).</summary>
     internal static void Note(HttpContext http, string sessionId) => http.Items[Item] = sessionId;
 
-    /// <summary>Locks or unlocks one of <paramref name="userId"/>'s live sessions. False when there's no such session or the account is blocked or disabled.</summary>
-    public static async Task<bool> SetAsync(HomePortDb db, string sessionId, int userId, bool locked, DateTime now, CancellationToken cancellationToken)
+    /// <summary>
+    /// Locks or unlocks one of <paramref name="userId"/>'s live sessions. False when there's no such session, the account
+    /// is blocked or disabled, or (when given) its security stamp is no longer <paramref name="stamp"/>.
+    /// </summary>
+    public static async Task<bool> SetAsync(HomePortDb db, string sessionId, int userId, bool locked, DateTime now, CancellationToken cancellationToken, string? stamp = null)
     {
         var changed = await db.Sessions
-            // The account's block and disabled flags are part of the update, so an account an admin blocked after its
-            // password was checked can't unlock (blocking doesn't revoke sessions).
-            .Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
+            // The account's block and disabled flags (and for an unlock the stamp the password was checked under) are part
+            // of the update, so an account blocked, reset or re-synced from the directory after the check can't unlock
+            // (blocking doesn't revoke sessions).
+            .Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked && s.Expires > now && !s.User!.Locked && !s.User.Disabled &&
+                        (stamp == null || s.User.SecurityStamp == stamp))
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.ScreenLocked, locked), cancellationToken);
         // Forward auth keeps sessions for a few seconds; this makes it look again.
         db.AccessChanged();

@@ -158,8 +158,21 @@ internal static class CompatSession
 
         var db = http.RequestServices.GetRequiredService<HomePortDb>();
         var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
-        if (!await ScreenLock.IsLockedAsync(db, sessionId, claims.UserId, now, cancellationToken) ||
-            !await IssuedToThisBrowserAsync(http, db, sessionId, cancellationToken))
+        if (!await ScreenLock.IsLockedAsync(db, sessionId, claims.UserId, now, cancellationToken))
+        {
+            return false;
+        }
+
+        // As in CheckAsync: an imported Organizr token is revoked once its user's group changed since it was issued.
+        if (string.IsNullOrEmpty(claims.SessionId) &&
+            await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => s.User!.GroupId).FirstAsync(cancellationToken) != claims.GroupId)
+        {
+            await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
+            db.AccessChanged();
+            return false;
+        }
+
+        if (!await IssuedToThisBrowserAsync(http, db, sessionId, cancellationToken))
         {
             return false;
         }

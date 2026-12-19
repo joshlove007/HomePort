@@ -186,26 +186,34 @@ internal static class TwoFactorCompatEndpoints
             return OrganizrResponse.NotAuthorized();
         }
 
+        // As on the account page: a current code or a recovery code, counted towards the sign-in lockout.
+        var body = await CompatBody.ReadAsync(http.Request);
+        var code = body.Text("code") ?? body.Text("tfaCode");
+
+        // One serialized write (SQLite BEGIN IMMEDIATE): the code is checked against the secret and recovery codes stored
+        // now, and they are removed in the same write, so two removals can't both pass and a delayed one can't remove a
+        // secret enabled after its check.
+        await using var transaction = await BeginAsync(db, cancellationToken);
+        await db.Entry(user).ReloadAsync(cancellationToken);
         if (!await signIn.HasTwoFactorAsync(user, cancellationToken))
         {
             return OrganizrResponse.Error("2FA is not enabled", StatusCodes.Status409Conflict);
         }
 
-        // As on the account page: a current code or a recovery code, counted towards the sign-in lockout.
-        var body = await CompatBody.ReadAsync(http.Request);
-        var code = body.Text("code") ?? body.Text("tfaCode");
         if (string.IsNullOrWhiteSpace(code))
         {
             return OrganizrResponse.Error("code was not supplied", StatusCodes.Status422UnprocessableEntity);
         }
 
         var settings = await signIn.GetSettingsAsync(cancellationToken);
-        switch (await signIn.CheckTwoFactorAsync(http, settings, user, code, user.SecurityStamp, cancellationToken))
+        var status = await signIn.CheckTwoFactorAsync(http, settings, user, code, user.SecurityStamp, cancellationToken);
+        if (status != SignInStatus.Success)
         {
-            case SignInStatus.LockedOut:
-                return OrganizrResponse.Error("User is locked out", StatusCodes.Status403Forbidden);
-            case SignInStatus.Failed:
-                return OrganizrResponse.Error("Wrong 2FA", StatusCodes.Status422UnprocessableEntity);
+            // Keeps what the failed check recorded (its audit entry).
+            await transaction.CommitAsync(cancellationToken);
+            return status == SignInStatus.LockedOut
+                ? OrganizrResponse.Error("User is locked out", StatusCodes.Status403Forbidden)
+                : OrganizrResponse.Error("Wrong 2FA", StatusCodes.Status422UnprocessableEntity);
         }
 
         await secrets.RemoveAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken);
@@ -215,6 +223,7 @@ internal static class TwoFactorCompatEndpoints
         user.RotateSecurityStamp();
         AdminAudit.Add(db, CompatCaller.From(http), time, "user.2fa.off", $"{AdminAudit.Describe("User", user.Id, user.Username)} through the API");
         await db.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return OrganizrResponse.Success(message: "2FA removed");
     }
 

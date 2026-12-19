@@ -96,7 +96,8 @@ internal static class LockCompatEndpoints
         }
 
         // Read now, not before the password check: a directory bind can take a while, and the session may expire meanwhile.
-        if (!await ScreenLock.SetAsync(db, sessionId, user.Id, locked: false, time.GetUtcNow().UtcDateTime, cancellationToken))
+        // The stamp the password was checked under must still hold, as for a sign-in (PasswordSignIn.CompleteAsync).
+        if (!await ScreenLock.SetAsync(db, sessionId, user.Id, locked: false, time.GetUtcNow().UtcDateTime, cancellationToken, check.Stamp ?? check.User!.SecurityStamp))
         {
             return OrganizrResponse.NotAuthorized();
         }

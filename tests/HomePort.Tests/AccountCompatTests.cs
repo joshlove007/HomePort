@@ -228,6 +228,41 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
     }
 
     [Fact]
+    public async Task Two_removals_racing_with_different_recovery_codes_remove_once()
+    {
+        for (var round = 0; round < 5; round++)
+        {
+            var user = await AddUserAsync(CompatCalls.Unique("tfa-race-off"));
+            using var client = await Factory.SignedInClientAsync(user);
+            var (_, recoveryCodes) = await EnableAsync(client);
+
+            var results = await Task.WhenAll(
+                SendAsync(client, HttpMethod.Delete, "/api/v2/2fa", new { code = recoveryCodes[0] }),
+                SendAsync(client, HttpMethod.Delete, "/api/v2/2fa", new { code = recoveryCodes[1] }));
+
+            Assert.Single(results, r => r.Status == HttpStatusCode.OK);
+            Assert.Single(results, r => r.Status == HttpStatusCode.Conflict && r.Message == "2FA is not enabled");
+            Assert.Single(await Factory.AuditAsync("user.2fa.off"), a => a.UserId == user.Id);
+        }
+    }
+
+    [Fact]
+    public async Task A_wrong_removal_code_is_audited_and_a_new_secret_survives_an_old_code()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("tfa-old-code"));
+        using var client = await Factory.SignedInClientAsync(user);
+        var (firstSecret, firstCodes) = await EnableAsync(client);
+        (await SendAsync(client, HttpMethod.Delete, "/api/v2/2fa", new { code = firstCodes[0] })).AssertSuccess("2FA removed");
+        var (secondSecret, _) = await EnableAsync(client);
+
+        (await SendAsync(client, HttpMethod.Delete, "/api/v2/2fa", new { code = firstCodes[1] })).AssertError(HttpStatusCode.UnprocessableEntity, "Wrong 2FA");
+
+        Assert.Equal(secondSecret, await SecretAsync(PasswordSignIn.TotpSecretName(user.Id)));
+        Assert.NotEqual(firstSecret, secondSecret);
+        Assert.Contains(await Factory.AuditAsync("signin.failed"), a => a.UserId == user.Id);
+    }
+
+    [Fact]
     public async Task Two_factor_routes_need_a_signed_in_account()
     {
         using var guest = Factory.AnonymousClient();
@@ -500,6 +535,60 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         }
     }
 
+    [Fact]
+    public async Task A_password_change_during_the_unlock_check_keeps_the_session_locked()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("restamped"));
+        using var client = await Factory.SignedInClientAsync(user);
+        (await SendAsync(client, HttpMethod.Post, "/api/v2/users/lock")).AssertSuccess("User locked");
+
+        // Like a directory sign-in elsewhere replacing the cached password while this unlock's check is under way.
+        await UseDirectoryAsync(async () => await Factory.UpdateAsync(db =>
+            db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.SecurityStamp, User.NewSecurityStamp()), Ct)));
+        try
+        {
+            (await SendAsync(client, HttpMethod.Post, "/api/v2/users/unlock", new { password = Password })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+            Assert.True(await Factory.QueryAsync(db => db.Sessions.AnyAsync(s => s.UserId == user.Id && s.ScreenLocked, Ct)));
+            Assert.DoesNotContain(await Factory.AuditAsync(LockCompatEndpoints.UnlockAction), a => a.UserId == user.Id);
+        }
+        finally
+        {
+            await StopDirectoryAsync();
+        }
+    }
+
+    [Fact]
+    public async Task An_imported_token_whose_group_changed_while_locked_cannot_unlock()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("imported-lock"));
+        var name = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetCookieNameAsync(Ct));
+        var key = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetSigningKeyAsync(Ct));
+        var now = DateTimeOffset.UtcNow;
+        var token = CompatToken.Create(new CompatTokenClaims(user.Id, user.Username, null, null, "User", GroupLevels.User, null, now, now.AddDays(3)), key);
+        var sessionId = HomePort.Import.OrganizrImport.ImportedSessionId(token);
+        await Factory.UpdateAsync(async db =>
+        {
+            db.Sessions.Add(new Session { Id = sessionId, UserId = user.Id, Created = now.UtcDateTime, Expires = now.AddDays(3).UtcDateTime, LastSeen = now.UtcDateTime, ScreenLocked = true });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        async Task<CompatResult> UnlockAsync()
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/users/unlock", UriKind.Relative)) { Content = JsonContent.Create(new { password = "wrong-on-purpose" }) };
+            request.Headers.Add("Cookie", $"{name}={token}");
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, SigninFixture.NewIp());
+            using var other = Factory.AnonymousClient();
+            return await CompatCalls.SendAsync(other, request);
+        }
+
+        // Unlockable while the group is the one the token was issued for (the wrong password only shows it got that far).
+        (await UnlockAsync()).AssertError(HttpStatusCode.Unauthorized, "User credentials incorrect");
+
+        await Factory.UpdateAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.PowerUser), Ct));
+        (await UnlockAsync()).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        Assert.True(await Factory.QueryAsync(db => db.Sessions.Where(s => s.Id == sessionId).Select(s => s.Revoked).SingleAsync(Ct)));
+    }
+
     // ---- Registration ----
 
     [Fact]
@@ -670,6 +759,12 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
     {
         fixture.Ldap.DuringBind = null;
         await SaveSectionAsync(LdapSettings.Section, new LdapSettings());
+    }
+
+    private async Task<T> WithScopeAsync<T>(Func<IServiceProvider, Task<T>> work)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        return await work(scope.ServiceProvider);
     }
 
     private async Task SaveSettingsAsync(SelfServiceSettings settings) => await SaveSectionAsync(SelfServiceSettings.Section, settings);
