@@ -37,7 +37,7 @@ public sealed class WidgetPlacementTests : IDisposable
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
             // The panel's refresh fields, and every refresh field on the page (the panel's included).
-            var panel = Regex.Count(html, "aria-label=\"Refresh [^\"]* every so many seconds\"");
+            var panel = Regex.Count(html, "aria-label=\"Refresh [^\"]* every\"");
             var all = Regex.Count(html, ">Refresh[^<]*</label>");
             if (page.EditsRefresh)
             {

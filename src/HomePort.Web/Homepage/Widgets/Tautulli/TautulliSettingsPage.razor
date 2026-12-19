@@ -34,10 +34,10 @@
                         }
                         <MudGrid>
                             <MudItem xs="12" md="6">
-                                <MudTextField T="string" Label="Tautulli URL" @bind-Value="_form.Url" Disabled="!_isAdmin" HelperText="For example http://tautulli.lan:8181" />
+                                <MudTextField T="string" Immediate="true" Label="Tautulli URL" @bind-Value="_form.Url" Disabled="!_isAdmin" HelperText="For example http://tautulli.lan:8181" />
                             </MudItem>
                             <MudItem xs="12" md="6">
-                                <MudTextField T="string" Label="API key" @bind-Value="_apiKey" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
+                                <MudTextField T="string" Immediate="true" Label="API key" @bind-Value="_apiKey" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
                                               HelperText="Write-only. Leave as it is to keep it, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
                             </MudItem>
                             <MudItem xs="12">
@@ -61,13 +61,13 @@
                     <MudCardContent>
                         <MudGrid>
                             <MudItem xs="12" md="6">
-                                <MudTextField T="string" Label="Title" @bind-Value="_form.Header" MaxLength="100" />
+                                <MudTextField T="string" Immediate="true" Label="Title" @bind-Value="_form.Header" MaxLength="100" />
                             </MudItem>
                             <MudItem xs="12" md="6">
                                 <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Label="Show the title" />
                             </MudItem>
                             <MudItem xs="12" md="6">
-                                <MudNumericField T="int" Label="Refresh (seconds, 0 = once)" @bind-Value="_refreshSeconds" Min="0" Max="HomepageRules.MaxRefreshSeconds" HideSpinButtons="true" />
+                                <RefreshField @bind-Seconds="_refreshSeconds" DefaultSeconds="TautulliSettings.DefaultRefreshMs / 1000" />
                             </MudItem>
 
                             <MudItem xs="12" md="6">
@@ -77,7 +77,7 @@
                                 @GroupPicker("Who sees library stats", _form.LibraryGroupId, id => _form.LibraryGroupId = id)
                             </MudItem>
                             <MudItem xs="12" md="6">
-                                <MudTextField T="string" Label="Leave out these libraries" @bind-Value="_form.LibraryStatsExclude" HelperText="Library section ids, comma separated" />
+                                <MudTextField T="string" Immediate="true" Label="Leave out these libraries" @bind-Value="_form.LibraryStatsExclude" HelperText="Library section ids, comma separated" />
                             </MudItem>
 
                             <MudItem xs="12" md="6">
@@ -90,7 +90,7 @@
                                 @GroupPicker("Who sees movies and TV", _form.ViewsGroupId, id => _form.ViewsGroupId = id)
                             </MudItem>
                             <MudItem xs="12" md="6">
-                                <MudTextField T="string" Label="Leave out items from these libraries" @bind-Value="_form.ViewingStatsExclude" HelperText="Library section ids, comma separated" />
+                                <MudTextField T="string" Immediate="true" Label="Leave out items from these libraries" @bind-Value="_form.ViewingStatsExclude" HelperText="Library section ids, comma separated" />
                             </MudItem>
 
                             <MudItem xs="12" md="6">

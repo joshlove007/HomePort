@@ -31,7 +31,7 @@
             <MudStack Spacing="2">
                 <MudSwitch T="bool" @bind-Value="_pluginEnabled" Label="Use the Bookmarks plugin" Color="Color.Primary" />
                 <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="3" Wrap="Wrap.Wrap">
-                    <MudTextField T="string" @bind-Value="_header" Label="Widget title" Placeholder="@BookmarksSettings.DefaultHeader" MaxLength="BookmarkRules.HeaderLimit"
+                    <MudTextField T="string" Immediate="true" @bind-Value="_header" Label="Widget title" Placeholder="@BookmarksSettings.DefaultHeader" MaxLength="BookmarkRules.HeaderLimit"
                                   Variant="Variant.Outlined" Margin="Margin.Dense" Style="max-width: 20rem" />
                     <MudSwitch T="bool" @bind-Value="_showTitle" Label="Show the title on the widget" Color="Color.Primary" />
                 </MudStack>

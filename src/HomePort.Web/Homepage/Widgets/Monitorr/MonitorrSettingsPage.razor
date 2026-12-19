@@ -25,7 +25,7 @@
             <MudPaper Outlined="true" Class="pa-4 mb-4">
                 <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
                 <MudStack Spacing="3" Class="mt-2">
-                    <MudTextField @bind-Value="_form.Url" Label="Monitorr URL" Placeholder="http://monitorr.lan" Disabled="!_isAdmin"
+                    <MudTextField Immediate="true" @bind-Value="_form.Url" Label="Monitorr URL" Placeholder="http://monitorr.lan" Disabled="!_isAdmin"
                                   MaxLength="MonitorrAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach Monitorr, including any sub-path." />
                     <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
                     <MudSwitch T="bool" @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
@@ -47,10 +47,10 @@
             <MudPaper Outlined="true" Class="pa-4">
                 <MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText>
                 <MudStack Spacing="3" Class="mt-2">
-                    <MudTextField @bind-Value="_form.Header" Label="Title" MaxLength="MonitorrAdmin.MaxHeaderLength" />
+                    <MudTextField Immediate="true" @bind-Value="_form.Header" Label="Title" MaxLength="MonitorrAdmin.MaxHeaderLength" />
                     <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Label="Show the title" />
                     <MudSwitch T="bool" @bind-Value="_form.Compact" Color="Color.Primary" Label="Compact tiles" />
-                    <DurationField Label="Refresh" @bind-Milliseconds="_form.RefreshMs" HelperText="How often the card asks Monitorr again. 0 loads once when the page opens." />
+                    <RefreshField Seconds="_form.RefreshMs / 1000" SecondsChanged="seconds => _form.RefreshMs = seconds * 1000" DefaultSeconds="new HomePort.Integrations.Monitorr.MonitorrSettings().RefreshMs / 1000" HelperText="How often the card asks Monitorr again. 0 loads once when the page opens." />
                 </MudStack>
             </MudPaper>
 

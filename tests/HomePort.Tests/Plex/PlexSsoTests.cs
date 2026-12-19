@@ -570,9 +570,9 @@ public sealed partial class PlexSsoTests(PlexSsoTests.Fixture fixture) : IClassF
         Assert.True(await EnabledAsync());
 
         using var client = await Factory.SignedInClientAsync(await Factory.AddUserAsync("plex-page-admin", GroupLevels.Admin));
-        using var page = await client.GetAsync(new Uri("/admin/sso/plex", UriKind.Relative), Ct);
+        using var page = await client.GetAsync(new Uri("/admin/sso/apps", UriKind.Relative), Ct);
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
-        Assert.Contains("Plex single sign-on", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("Sign people in to Plex Web with the Plex account they linked", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
     [Fact]

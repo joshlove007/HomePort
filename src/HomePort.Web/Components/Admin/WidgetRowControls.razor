@@ -1,27 +1,36 @@
 @using HomePort.Web.Homepage
 
-@* A widget's switch, who sees it and how often it refreshes; the page around it saves the changes. Nothing for a
-   widget this version doesn't have (no default refresh). *@
-@if (DefaultRefreshSeconds is { } defaultRefresh)
-{
-    <MudSelect T="int" Value="GroupId" ValueChanged="GroupChanged" Label="Who sees it" Dense="true" Variant="Variant.Outlined"
-               Margin="Margin.Dense" Style="width: 14rem" aria-label="@($"Who sees {Title}")">
-        @foreach (var (id, name) in GroupChoices)
-        {
-            <MudSelectItem T="int" Value="id">@name</MudSelectItem>
-        }
-    </MudSelect>
-    @if (ShowRefresh)
+@* A widget's switch, who sees it and how often it refreshes; the page around it saves the changes. Always three
+   cells (empty ones for a widget this version doesn't have, or where the page has its own refresh field), so rows
+   in a list line up. *@
+<div class="hp-widget-cell hp-widget-who">
+    @if (DefaultRefreshSeconds is not null)
     {
-        <MudNumericField T="int?" Value="RefreshSeconds" ValueChanged="RefreshChanged" Label="Refresh (seconds)"
-                         Placeholder="@($"Default: {defaultRefresh}")" Min="0" Max="HomepageRules.MaxRefreshSeconds" Clearable="true"
-                         HideSpinButtons="true" Immediate="false" Variant="Variant.Outlined" Margin="Margin.Dense" Style="width: 10rem"
-                         aria-label="@($"Refresh {Title} every so many seconds")" />
+        <MudSelect T="int" Value="GroupId" ValueChanged="GroupChanged" Label="Who sees it" Dense="true" aria-label="@($"Who sees {Title}")">
+            @foreach (var (id, name) in GroupChoices)
+            {
+                <MudSelectItem T="int" Value="id">@name</MudSelectItem>
+            }
+        </MudSelect>
     }
-    <MudSwitch T="bool" Value="Enabled" ValueChanged="EnabledChanged" Color="Color.Primary" aria-label="@($"Show {Title} on the homepage")">
-        @(Enabled ? "Shown" : "Hidden")
-    </MudSwitch>
-}
+</div>
+<div class="hp-widget-cell hp-widget-refresh">
+    @if (DefaultRefreshSeconds is { } defaultRefresh && ShowRefresh)
+    {
+        @* Saves as soon as it changes, so it waits until the field is left rather than saving every keystroke. The
+           widget's own interval is stored as "none" (null), so a later default applies to it. *@
+        <RefreshField Seconds="RefreshSeconds ?? defaultRefresh" SecondsChanged="seconds => RefreshChanged.InvokeAsync(seconds == defaultRefresh ? null : seconds)"
+                      DefaultSeconds="defaultRefresh" HelperText="" Immediate="false" AriaLabel="@($"Refresh {Title} every")" />
+    }
+</div>
+<div class="hp-widget-cell hp-widget-switch">
+    @if (DefaultRefreshSeconds is not null)
+    {
+        <MudSwitch T="bool" Value="Enabled" ValueChanged="EnabledChanged" Color="Color.Primary" aria-label="@($"Show {Title} on the homepage")">
+            @(Enabled ? "Shown" : "Hidden")
+        </MudSwitch>
+    }
+</div>
 
 @code {
     [Parameter, EditorRequired]

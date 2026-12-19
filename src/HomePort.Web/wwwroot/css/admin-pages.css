@@ -125,6 +125,62 @@
   margin-bottom: 24px;
 }
 
+/* A widget row (the Homepage page's list, the strip above): logo, name and status, then who sees it, refresh and the
+   switch in fixed cells, so every row's controls line up whatever the widget has. */
+.hp-admin-widget-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.hp-widget-who {
+  width: 14rem;
+}
+
+.hp-widget-refresh {
+  width: 16rem;
+}
+
+.hp-widget-switch {
+  width: 7.5rem;
+}
+
+.hp-admin-placement .hp-widget-cell:empty {
+  display: none;
+}
+
+/* The list: handle, logo, name, the three cells and a Settings slot kept even when a widget has no settings page. The
+   grid needs about 1010px (its columns, gaps, padding and border), so it's measured on the list itself, not the
+   window: with the drawer open, a 1100px window leaves the list far less. Narrower, the cells wrap. */
+.hp-widget-list {
+  container: hp-widget-list / inline-size;
+}
+
+@container hp-widget-list (min-width: 1010px) {
+  .hp-widget-list-row {
+    display: grid;
+    grid-template-columns: 24px 32px minmax(10rem, 1fr) 14rem 16rem 7.5rem 6rem;
+  }
+
+  .hp-widget-list-row .hp-widget-cell {
+    width: auto;
+  }
+}
+
+.hp-widget-settings {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 6rem;
+}
+
+/* A row that stands for several widgets (Custom HTML's blocks): a sentence where the controls would be. */
+.hp-widget-summary {
+  grid-column: 4 / 7;
+  color: var(--mud-palette-text-secondary);
+  font-size: .875rem;
+}
+
 /* Card sections inside the content column. */
 .hp-form-section + .hp-form-section {
   margin-top: 16px;
@@ -484,8 +540,24 @@
   min-width: 0;
 }
 
-.hp-duration-unit {
+.hp-duration-unit,
+.hp-duration > .mud-select {
   flex: 0 0 132px;
+  min-width: 0;
+}
+
+/* In a widget row the cell is narrow: the unit takes a fixed share, so rows line up whatever unit they show. */
+.hp-widget-cell .hp-duration > .mud-select {
+  flex-basis: 112px;
+}
+
+/* RefreshField's help line, under the number and the unit together. */
+.hp-refresh-help {
+  margin-top: 3px;
+  padding: 0 14px;
+  color: var(--mud-palette-text-secondary);
+  font-size: .75rem;
+  line-height: 1.66;
 }
 
 /* Snackbars (bottom centre, UiSetup): plain messages and successes are a calm inverse surface, not saturated green. */
@@ -507,6 +579,45 @@
 
 .mud-snackbar {
   border-radius: 8px;
+}
+
+/* Links inside running text are always underlined: blue on grey text is under 3:1, so colour alone can't tell them
+   apart (WCAG 1.4.1). Buttons rendered as links keep their own look. */
+.mud-typography a:not(.mud-button-root),
+.mud-alert-message a:not(.mud-button-root),
+.mud-input-helper-text a {
+  text-decoration: underline;
+}
+
+/* Alert text (and its icon) half status colour, half text colour: MudBlazor's own is 2.7:1 (warning) to 3.6:1 (info)
+   on its tint, this is at least 5:1 in both themes. MudBlazor's variables follow the admin's light/dark choice, dialogs
+   included, which the --hp-* status tokens (scoped to .hp-admin) don't. */
+.mud-alert.mud-alert-text-info,
+.mud-alert.mud-alert-outlined-info,
+.mud-alert-text-info .mud-alert-icon,
+.mud-alert-outlined-info .mud-alert-icon {
+  color: color-mix(in srgb, var(--mud-palette-info) 50%, var(--mud-palette-text-primary));
+}
+
+.mud-alert.mud-alert-text-success,
+.mud-alert.mud-alert-outlined-success,
+.mud-alert-text-success .mud-alert-icon,
+.mud-alert-outlined-success .mud-alert-icon {
+  color: color-mix(in srgb, var(--mud-palette-success) 50%, var(--mud-palette-text-primary));
+}
+
+.mud-alert.mud-alert-text-warning,
+.mud-alert.mud-alert-outlined-warning,
+.mud-alert-text-warning .mud-alert-icon,
+.mud-alert-outlined-warning .mud-alert-icon {
+  color: color-mix(in srgb, var(--mud-palette-warning) 50%, var(--mud-palette-text-primary));
+}
+
+.mud-alert.mud-alert-text-error,
+.mud-alert.mud-alert-outlined-error,
+.mud-alert-text-error .mud-alert-icon,
+.mud-alert-outlined-error .mud-alert-icon {
+  color: color-mix(in srgb, var(--mud-palette-error) 50%, var(--mud-palette-text-primary));
 }
 
 /* A form inside a Wide page (the gate's settings above its table of apps). */
@@ -564,6 +675,23 @@
    the one-step-darker (light) or lighter (dark) blue of --hp-info. */
 .mud-chip.mud-chip-color-primary:is(.mud-chip-outlined, .mud-chip-text) {
   color: var(--hp-info);
+}
+
+/* App sign-on: one section per app, its logo, name, status and a line about what signing on does on top. */
+.hp-app-signon {
+  scroll-margin-top: calc(var(--hp-header-height, 64px) + 16px);
+}
+
+.hp-app-signon-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.hp-app-signon-heading {
+  flex: 1;
+  min-width: 0;
 }
 
 /* Choices that need a line of explanation each: one per row, the explanation under the label. */

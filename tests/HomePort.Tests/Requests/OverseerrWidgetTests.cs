@@ -738,7 +738,7 @@ public sealed class OverseerrWidgetTests : IDisposable
         using var client = await _factory.SignedInClientAsync(coAdmin);
         var (pageStatus, page) = await GetAsync(client, "/admin/homepage/overseerr");
         Assert.Equal(HttpStatusCode.OK, pageStatus);
-        Assert.Contains("Seerr single sign-on", page, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/sso/apps#seerr\"", page, StringComparison.Ordinal);
         AssertNoSecrets(page);
 
         await using var scope = _factory.Services.CreateAsyncScope();
