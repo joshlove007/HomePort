@@ -134,6 +134,29 @@ public sealed class PasswordRecoveryTests : IClassFixture<SelfServiceFixture>
     }
 
     [Fact]
+    public async Task A_principal_name_or_any_address_finds_the_account_and_the_link_goes_to_its_primary_address()
+    {
+        await UseDefaultsAsync();
+        await _fixture.AddUserAsync("reset-upn", Password, email: "reset-upn@example.test", change: u =>
+        {
+            u.PrincipalName = "Reset.UPN@corp.example.test";
+            u.OtherEmails = "reset-alias@example.test\nreset-old@example.test";
+        });
+        var unknown = SelfServiceFixture.Card(await RequestAsync("nobody-at-all@corp.example.test", SigninFixture.NewIp()));
+
+        var seen = new List<string>();
+        foreach (var typed in new[] { "reset.upn@CORP.example.test", "reset-old@example.test" })
+        {
+            Assert.Equal(unknown, SelfServiceFixture.Card(await RequestAsync(typed, SigninFixture.NewIp())));
+            var mail = await _fixture.Smtp.WaitForAsync(m => m.To == "reset-upn@example.test" && !seen.Contains(m.Body));
+            seen.Add(mail.Body);
+            Assert.Contains("/signin/reset?token=", mail.Body, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain(_fixture.Smtp.Messages, m => m.To is "reset-alias@example.test" or "reset-old@example.test" or "Reset.UPN@corp.example.test");
+    }
+
+    [Fact]
     public async Task Requests_are_limited_per_address_and_emails_per_account()
     {
         await UseDefaultsAsync();

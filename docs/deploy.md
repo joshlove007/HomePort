@@ -181,8 +181,9 @@ Check from a browser: `https://homeport-test.josh-nas.com/healthz` says `Healthy
   public client* under *HomePort proves itself with*. HomePort then never sends a client secret to it. A provider set
   to *A client secret* is treated as a confidential client: while its secret (stored or in its file) can't be read,
   its links don't count as a way in when someone removes another sign-in method. Until an Admin chooses (an imported
-  provider, say), HomePort sends the secret if there is one, and a provider with no secret stored and no secret file
-  counts as a public client.
+  provider, say), HomePort sends the secret if there is one and nothing otherwise; for that check such a provider counts
+  like one with a client secret, because without one only the provider knows whether the client is registered as
+  public. Choose *Nothing: a public client* to make its links count without a secret.
 
 ## 7. Import from Organizr
 
