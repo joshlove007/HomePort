@@ -54,7 +54,7 @@ public sealed class PvrAndStatsImportTests
 
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
-        await ActivatorUtilities.CreateInstance<OrganizrImport>(services)
+        await HomePort.Web.Import.ImportRunner.Create(services)
             .ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, factory.DataPath, new ImportOptions(), Cancel);
 
         var db = services.GetRequiredService<HomePortDb>();

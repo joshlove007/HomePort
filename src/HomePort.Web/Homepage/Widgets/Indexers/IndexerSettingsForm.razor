@@ -23,9 +23,9 @@
             }
             <MudPaper Outlined="true" Class="pa-4 mb-4">
                 <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-                <MudTextField T="string" @bind-Value="_form.Settings.Url" Label="URL" Placeholder="@App.UrlExample" Class="mt-2" Disabled="!_isAdmin"
+                <MudTextField T="string" Immediate="true" @bind-Value="_form.Settings.Url" Label="URL" Placeholder="@App.UrlExample" Class="mt-2" Disabled="!_isAdmin"
                               MaxLength="IndexerAdmin.MaxUrlLength" HelperText="@($"The address HomePort's server uses to reach {App.Title}.")" />
-                <MudTextField T="string" @bind-Value="_form.ApiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
+                <MudTextField T="string" Immediate="true" @bind-Value="_form.ApiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
                               autocomplete="new-password" MaxLength="IndexerAdmin.MaxApiKeyLength"
                               HelperText="@($"From {App.Title}'s settings. Write-only: leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check.")" />
                 <MudSwitch T="bool" @bind-Value="_form.Settings.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />

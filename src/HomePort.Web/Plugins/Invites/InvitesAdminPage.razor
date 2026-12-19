@@ -57,10 +57,10 @@
             <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">New invite</MudText>
             <MudGrid Spacing="2">
                 <MudItem xs="12" sm="6">
-                    <MudTextField T="string" @bind-Value="_form.Name" Label="Who it's for" MaxLength="InviteRules.NameLimit" HelperText="Optional. Only admins see it." />
+                    <MudTextField T="string" Immediate="true" @bind-Value="_form.Name" Label="Who it's for" MaxLength="InviteRules.NameLimit" HelperText="Optional. Only admins see it." />
                 </MudItem>
                 <MudItem xs="12" sm="6">
-                    <MudTextField T="string" @bind-Value="_form.Email" Label="Email" InputType="InputType.Email" HelperText="Optional. The account gets this address." />
+                    <MudTextField T="string" Immediate="true" @bind-Value="_form.Email" Label="Email" InputType="InputType.Email" HelperText="Optional. The account gets this address." />
                 </MudItem>
                 <MudItem xs="12" sm="4">
                     <MudSelect T="int" @bind-Value="_form.GroupId" Label="Group of the new account">
@@ -71,10 +71,10 @@
                     </MudSelect>
                 </MudItem>
                 <MudItem xs="6" sm="4">
-                    <MudNumericField T="int" @bind-Value="_form.Days" Label="Works for" Min="1" Max="InvitesSettings.MaxExpiryDays" Adornment="Adornment.End" AdornmentText="days" />
+                    <MudNumericField T="int" Immediate="true" @bind-Value="_form.Days" Label="Works for" Min="1" Max="InvitesSettings.MaxExpiryDays" Adornment="Adornment.End" AdornmentText="days" />
                 </MudItem>
                 <MudItem xs="6" sm="4">
-                    <MudNumericField T="int" @bind-Value="_form.Uses" Label="Accounts it can create" Min="1" Max="InvitesSettings.MaxUsesLimit"
+                    <MudNumericField T="int" Immediate="true" @bind-Value="_form.Uses" Label="Accounts it can create" Min="1" Max="InvitesSettings.MaxUsesLimit"
                                      Disabled="_form.HasEmail" HelperText="@(_form.HasEmail ? "One, with an email address" : null)" />
                 </MudItem>
                 <MudItem xs="12">
@@ -164,9 +164,9 @@
                     <MudSelectItem T="int?" Value="group.Id">@GroupLabels.Name(group.Id, _groups)</MudSelectItem>
                 }
             </MudSelect>
-            <MudNumericField T="int" @bind-Value="_settings.ExpiryDays" Label="New invites work for" Min="1" Max="InvitesSettings.MaxExpiryDays"
+            <MudNumericField T="int" Immediate="true" @bind-Value="_settings.ExpiryDays" Label="New invites work for" Min="1" Max="InvitesSettings.MaxExpiryDays"
                              Adornment="Adornment.End" AdornmentText="days" />
-            <MudNumericField T="int" @bind-Value="_settings.MaximumInvites" Label="Unused invites per person" Min="0" Max="1000" Disabled="!_isAdmin"
+            <MudNumericField T="int" Immediate="true" @bind-Value="_settings.MaximumInvites" Label="Unused invites per person" Min="0" Max="1000" Disabled="!_isAdmin"
                              HelperText="For people below Co-Admin. 0 is no limit." />
             <MudSwitch T="bool" @bind-Value="_settings.AllowDelete" Color="Color.Primary" Label="People below Co-Admin may delete their own invites" Disabled="!_isAdmin" />
             @if (!_isAdmin)

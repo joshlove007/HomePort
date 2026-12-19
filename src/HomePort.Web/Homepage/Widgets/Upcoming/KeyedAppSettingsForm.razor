@@ -27,9 +27,9 @@
                 {
                     <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">Only admins can change the connection or test it.</MudAlert>
                 }
-                <MudTextField T="string" @bind-Value="_form.Url" Label="URL" Placeholder="@App.Placeholder" Class="mt-2" MaxLength="ArrAdmin.MaxUrlLength" Disabled="!_isAdmin"
+                <MudTextField T="string" Immediate="true" @bind-Value="_form.Url" Label="URL" Placeholder="@App.Placeholder" Class="mt-2" MaxLength="ArrAdmin.MaxUrlLength" Disabled="!_isAdmin"
                               HelperText="The address HomePort's server uses, with any URL base. Several servers: separate the URLs with commas." />
-                <MudTextField T="string" @bind-Value="_form.Token" Label="API key" InputType="InputType.Password" Class="mt-4" MaxLength="ArrAdmin.MaxTokenLength"
+                <MudTextField T="string" Immediate="true" @bind-Value="_form.Token" Label="API key" InputType="InputType.Password" Class="mt-4" MaxLength="ArrAdmin.MaxTokenLength"
                               Disabled="!_isAdmin" autocomplete="new-password"
                               HelperText="@($"{App.KeyHelp} Write-only: leave as is to keep it, clear it to remove it. Type it again when you change the URL or weaken the certificate check. Several servers: one key per URL, in the same order.")" />
                 <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />

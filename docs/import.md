@@ -28,7 +28,7 @@ dotnet HomePort.Web.dll import --db /path/to/organizr.db --config /path/to/confi
 | --- | --- |
 | `--apply` | Write the import. Without it nothing is written. |
 | `--include-sessions` | Carry over Organizr's unexpired sessions (see [Sessions](#sessions)). |
-| `--skip-secrets` | Don't import passwords, tokens and API keys; enter them again in HomePort. |
+| `--skip-secrets` | Don't import passwords, tokens and API keys; enter them again in HomePort. A URL a stored credential is sent to keeps its saved value ([Secrets](#secrets)). |
 | `--webroot <dir>` | Organizr's web root, for copying images. By default it's worked out from `config.php`'s location (`<web root>/data/config/` or `api/config/`). |
 
 The command uses the same data folder (`HomePort__DataPath`) and Data Protection keys as the web app, so stop
@@ -101,7 +101,11 @@ directory link (an `ExternalLogin` with provider `ldap`, issuer = the imported d
 the user's own normalised user name; `DirectoryIdentity` in HomePort.Data builds both). Importing that config is the
 admin's word that these accounts belong to that directory; without the link, sign-in never lets a directory into an
 Admin or Co-Admin account (auth-and-sso.md §9 item 11). If another HomePort account already holds that directory name,
-the user isn't linked and the report warns. Re-importing adds nothing twice; an account linked to another directory before (other servers) has its one directory link moved to the imported directory. The `organizr-import` provenance record
+the user isn't linked and the report warns. When the import keeps HomePort's saved LDAP servers instead of Organizr's
+([Secrets](#secrets)), so the endpoints the client binds to (servers and port) differ from Organizr's directory, they
+aren't the directory these people came from: no imported account (admins least of all) is linked or moved to them, and
+the report says how many were left unlinked. Kept TLS options alone (StartTLS, say) leave it the same directory, so
+accounts are linked as usual. Re-importing adds nothing twice; an account linked to another directory before (other servers) has its one directory link moved to the imported directory. The `organizr-import` provenance record
 stays as well.
 
 Per-user secrets go to the secret store: a TOTP secret (`auth_service` = `google::<secret>`) as
@@ -1055,6 +1059,19 @@ report flags it. The other secrets are stored in clear in `config.php` and taken
 out of `config.php` removes the stored secret, and so does a TOTP secret or Plex token a user no longer has (unless
 secrets are skipped).
 
+A credential HomePort keeps must not follow an address the import changes: with `--skip-secrets` that is every stored
+credential, and in a full import a credential HomePort reads from a file (`sso.jellyfin.apiKeyFile`,
+`sso.seerr.apiKeyFile` and `fallbackPasswordFile`, an OIDC provider's `clientSecretFile`), which wins over the
+imported secret at runtime. Wherever such a credential would then go to another address or with weaker TLS (the rule
+`PUT /api/v2/config` applies, for every widget, single sign-on app, the directory's bind password with `ldap.hosts`,
+`useSsl` and `useStartTls`, and each `oidc.<provider>` client secret with its discovery URL, or Entra's tenant when
+there's none), the import keeps HomePort's saved address and TLS options for it and the report lists each section kept
+that way. Every secret sent to a kept address stays as HomePort has it too, neither replaced by Organizr's nor removed
+(Organizr's credentials belong to Organizr's address), and the report names each config key not imported for that
+reason. So do the settings naming whom those secrets belong to there (a binding's `username`, Seerr's `fallbackUser`,
+the directory's `bindUsername`, an OIDC provider's `clientId` and `tenantId`), so a kept secret is never paired with
+Organizr's account. Change them on the admin page and enter the credential again to use Organizr's.
+
 | Secret | From |
 | --- | --- |
 | `ldap.bindPassword` | `ldapBindPassword` |
@@ -1158,6 +1175,15 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   file (`apiKeyFile`, `fallbackPasswordFile`), which the config can't replace, those changes are refused outright:
   make them on the admin page. Every change is in the audit log as `config.update`,
   with key names only.
+- The directory and the identity providers follow it too. `ldapBindPassword` must be sent again (or cleared) when
+  `authBackendHost` gives other endpoints than the directory client uses now: every usable host in order (entries
+  without a host are skipped, as the client skips them) and the port, defaults included (389, or 636 with LDAPS; so
+  turning LDAPS on with the default port is another port). It must also be sent again when TLS gets weaker: from
+  LDAPS (`ldapSSL`, or an `ldaps://` first host) or StartTLS (`ldapTLS`) to a plain bind. `oidcEntraClientSecret` and
+  `oidcSynologyClientSecret` must be sent again when their discovery URL changes (`oidcEntraDiscoveryUrl`,
+  `oidcSynologyDiscoveryUrl`; for Entra without one, `oidcEntraTenantId`, which builds it), since sign-in sends the
+  secret to the token endpoint that document names. While a provider's secret is read from `clientSecretFile`, those
+  changes are refused: make them on the provider's page.
 - Sonarr, Radarr and Lidarr follow the same rule: changing `sonarrURL`, `radarrURL` or `lidarrURL` (or loosening
   their certificate check) needs `sonarrToken`, `radarrToken` or `lidarrToken` sent again or cleared. A list of several
   URLs is compared entry by entry, in order, each normalized like the client does.

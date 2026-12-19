@@ -28,8 +28,7 @@ internal static class OverseerrEndpoints
 
     internal static async Task<IResult> SearchAsync(HttpContext http, string? q)
     {
-        var (sso, apiKey, options) = await OverseerrSource.ReadSavedAsync(http.RequestServices, http.RequestAborted);
-        var (_, failure) = await RequestGate.NativeAsync(http, OverseerrWidget.TypeId, RequestRule(options), manage: false);
+        var (_, context, failure) = await RequestGate.NativeAsync(http, OverseerrWidget.TypeId, RequestRuleAsync, manage: false);
         if (failure is not null)
         {
             return failure;
@@ -40,7 +39,7 @@ internal static class OverseerrEndpoints
             return RequestGate.Error(StatusCodes.Status422UnprocessableEntity, $"Type 2 to {RequestGate.MaxQueryLength} characters to search.");
         }
 
-        var connection = OverseerrSource.Connect(http.RequestServices, sso, apiKey, options);
+        var connection = await OverseerrSource.OpenAsync(context!);
         var results = (await connection.Client.SearchAsync(connection.Caller, query, http.RequestAborted)).Take(MaxSearchResults).ToList();
         var rows = new List<object>();
         foreach (var r in results)
@@ -56,8 +55,7 @@ internal static class OverseerrEndpoints
 
     internal static async Task<IResult> RequestAsync(HttpContext http)
     {
-        var (sso, apiKey, options) = await OverseerrSource.ReadSavedAsync(http.RequestServices, http.RequestAborted);
-        var (who, failure) = await RequestGate.NativeAsync(http, OverseerrWidget.TypeId, RequestRule(options), manage: false);
+        var (who, context, failure) = await RequestGate.NativeAsync(http, OverseerrWidget.TypeId, RequestRuleAsync, manage: false);
         if (failure is not null)
         {
             return failure;
@@ -69,7 +67,7 @@ internal static class OverseerrEndpoints
             return RequestGate.Error(StatusCodes.Status422UnprocessableEntity, "Send the type (movie or tv) and id of the title to request.");
         }
 
-        var connection = OverseerrSource.Connect(http.RequestServices, sso, apiKey, options);
+        var connection = await OverseerrSource.OpenAsync(context!);
         var result = await OverseerrSource.CreateAsync(connection, who!, type, id, null, http.RequestAborted);
         if (result.Ok)
         {
@@ -81,7 +79,7 @@ internal static class OverseerrEndpoints
 
     internal static async Task<IResult> ManageAsync(HttpContext http)
     {
-        var (who, failure) = await RequestGate.NativeAsync(http, OverseerrWidget.TypeId, null, manage: true);
+        var (who, context, failure) = await RequestGate.NativeAsync(http, OverseerrWidget.TypeId, null, manage: true);
         if (failure is not null)
         {
             return failure;
@@ -94,7 +92,7 @@ internal static class OverseerrEndpoints
             return RequestGate.Error(StatusCodes.Status422UnprocessableEntity, "Send the request's id and an action: approve, deny or delete.");
         }
 
-        var connection = await OverseerrSource.OpenAsync(http.RequestServices, http.RequestAborted);
+        var connection = await OverseerrSource.OpenAsync(context!);
         var result = await OverseerrSource.ManageAsync(connection, action, id, http.RequestAborted);
         if (result.Ok)
         {
@@ -105,9 +103,10 @@ internal static class OverseerrEndpoints
     }
 
     /// <summary>
-    /// <c>homepageOverseerrRequestAuth</c> as a gate rule. Routes take it from the snapshot they then talk to Seerr with
-    /// (<see cref="OverseerrSource.ReadSavedAsync"/>), so a save in between can't allow one request with old settings and
-    /// send it with new ones.
+    /// <c>homepageOverseerrRequestAuth</c> as a gate rule, from the request's snapshot the route then talks to Seerr with
+    /// (<see cref="OverseerrSource.ReadSavedAsync(HomepageWidgetContext)"/>), so a save in between can't allow one request
+    /// with old settings and send it with new ones.
     /// </summary>
-    internal static HomepageGateRule RequestRule(OverseerrSettings options) => RequestGate.RequestRule(OverseerrWidget.RequestKey, options.RequestGroupId);
+    internal static async Task<HomepageGateRule> RequestRuleAsync(HomepageWidgetContext context) =>
+        RequestGate.RequestRule(OverseerrWidget.RequestKey, (await OverseerrSource.ReadSavedAsync(context)).Options.RequestGroupId);
 }

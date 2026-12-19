@@ -88,10 +88,17 @@ internal abstract class MediaServerApp
             await store.GetAsync<PlexSettings>(PlexSettings.Section, cancellationToken)), cancellationToken);
     }
 
-    /// <summary>Organizr's not_empty check: the URL, then the API key.</summary>
-    public async Task<string?> MissingSettingAsync(IServiceProvider services, CancellationToken cancellationToken)
+    /// <summary>
+    /// The request's snapshot of <see cref="ReadAsync"/> (<see cref="HomepageWidgetContext.SnapshotAsync"/>): read in the
+    /// gate's own snapshot by <see cref="MissingSettingAsync"/>, so a route or an image loads with exactly what the gate
+    /// authorized, even when an admin saves meanwhile.
+    /// </summary>
+    public Task<MediaSaved> SnapshotAsync(HomepageWidgetContext context) => context.SnapshotAsync(() => ReadAsync(context.Services, context.Aborted));
+
+    /// <summary>Organizr's not_empty check, on the request's snapshot: the URL, then the API key.</summary>
+    public async Task<string?> MissingSettingAsync(HomepageWidgetContext context)
     {
-        var connection = await ReadConnectionAsync(services, cancellationToken);
+        var connection = (await SnapshotAsync(context)).Connection;
         return connection.BaseUri is null ? UrlKey : string.IsNullOrEmpty(connection.ApiKey) ? ApiKeyKey : null;
     }
 }

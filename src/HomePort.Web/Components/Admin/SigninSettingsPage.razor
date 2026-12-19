@@ -227,10 +227,10 @@
                             </div>
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Label="Test user name" @bind-Value="_testUser" />
+                            <MudTextField T="string" Immediate="true" Label="Test user name" @bind-Value="_testUser" />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Label="Test password" @bind-Value="_testPassword" InputType="InputType.Password" />
+                            <MudTextField T="string" Immediate="true" Label="Test password" @bind-Value="_testPassword" InputType="InputType.Password" />
                         </MudItem>
                         <MudItem xs="12" Class="d-flex align-center gap-2">
                             <MudButton Variant="Variant.Outlined" OnClick="TestConnectionAsync" Disabled="_busy">Test LDAP</MudButton>
@@ -445,9 +445,8 @@
         _busy = true;
         try
         {
-            var typed = _bindPassword == SecretStore.Masked ? null : _bindPassword ?? string.Empty;
             _ldap!.Hosts = Split(_hosts);
-            var result = await Directory.TestConnectionAsync(_ldap, CancellationToken.None, typed);
+            var result = await Directory.TestConnectionAsync(_ldap, CancellationToken.None, _bindPassword ?? string.Empty);
             Report(result, "Connected and bound.");
         }
         finally

@@ -220,47 +220,179 @@ public sealed class ConfigTrustTests : IDisposable
         }
     }
 
-    // Every binding whose URL may be a comma-separated list, and whether its client only uses the first entry.
-    public static TheoryData<string, string, bool> ListBindings => new()
+    // Every binding whose URL may hold commas, and how its client reads them: "each" entry is a server (keys by
+    // position), only the "first" entry is used, or the "whole" text is one URL.
+    public static TheoryData<string, string, string> ListBindings => new()
     {
-        { "sonarrURL", "sonarrToken", false },
-        { "radarrURL", "radarrToken", false },
-        { "lidarrURL", "lidarrToken", false },
-        { "healthChecksURL", "healthChecksToken", false },
-        { "piholeURL", "piholeToken", false },
-        { "sabnzbdURL", "sabnzbdToken", true },
-        { "tautulliURL", "tautulliApikey", true },
+        { "sonarrURL", "sonarrToken", "each" },
+        { "radarrURL", "radarrToken", "each" },
+        { "lidarrURL", "lidarrToken", "each" },
+        { "couchpotatoURL", "couchpotatoToken", "each" },
+        { "sickrageURL", "sickrageToken", "each" },
+        { "healthChecksURL", "healthChecksToken", "each" },
+        { "piholeURL", "piholeToken", "each" },
+        { "sabnzbdURL", "sabnzbdToken", "first" },
+        { "tautulliURL", "tautulliApikey", "first" },
+        { "unifiURL", "unifiPassword", "whole" },
+        { "qBittorrentURL", "qBittorrentPassword", "whole" },
+        { "plexURL", "plexToken", "whole" },
+        { "embyURL", "embyToken", "whole" },
+        { "ombiURL", "ombiToken", "whole" },
     };
 
     [Theory]
     [MemberData(nameof(ListBindings))]
-    public async Task A_url_list_is_compared_entry_by_entry_as_its_client_uses_it(string urlKey, string secretKey, bool firstOnly)
+    public async Task A_url_list_is_compared_as_its_client_reads_it(string urlKey, string secretKey, string reads)
     {
         using var admin = await SignedInAsync(GroupLevels.Admin);
         var again = $"Send {secretKey} again: with these changes it would go to another address or with a weaker certificate check.";
         (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [urlKey] = "http://a.test/p,http://q.test", [secretKey] = "synthetic-a,synthetic-q" }))
             .AssertSuccess("Config items updated");
 
-        // The same servers spelled differently (spaces, trailing slashes) are the same, entry by entry.
-        (await PutAsync(admin, urlKey, " http://a.test/p/ , http://q.test/")).AssertSuccess("Config items updated");
+        // The same servers spelled differently (spaces, trailing slashes) are the same, entry by entry; for a client that
+        // reads one URL, a slash inside the path (before the comma) is part of another address.
+        (await PutAsync(admin, urlKey, reads == "whole" ? " http://a.test/p, http://q.test/ " : " http://a.test/p/ , http://q.test/"))
+            .AssertSuccess("Config items updated");
 
-        // Read as one URL, ".." would swallow "evil.test" across the comma; per entry it's another server. A client that
-        // only uses the first entry still sends the key to http://a.test/p, so for it nothing moved.
+        // Read as one URL, ".." swallows "evil.test" across the comma; per entry it's another server. A client that only
+        // uses the first entry still sends the key to http://a.test/p, and one that reads the whole text as one URL
+        // resolves the ".." too and so calls exactly the address it called before: for those two nothing moved.
         var dotSegments = await PutAsync(admin, urlKey, "http://a.test/p,http://evil.test/../q.test");
-        if (firstOnly)
+        if (reads == "each")
         {
-            dotSegments.AssertSuccess("Config items updated");
+            dotSegments.AssertError(HttpStatusCode.UnprocessableEntity, again);
         }
         else
         {
-            dotSegments.AssertError(HttpStatusCode.UnprocessableEntity, again);
+            dotSegments.AssertSuccess("Config items updated");
         }
 
         (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [urlKey] = "http://a.test/p", [secretKey] = "synthetic-a" }))
             .AssertSuccess("Config items updated");
-        // A dot-segment entry after a comma mustn't make another first address read like the stored one.
-        (await PutAsync(admin, urlKey, "http://a.test/q,/../p")).AssertError(HttpStatusCode.UnprocessableEntity, again);
-        Assert.Equal("http://a.test/p", (await GetAsync(admin, $"/api/v2/config/{urlKey}")).Data.GetString());
+        // A dot-segment entry after a comma mustn't make another first address read like the stored one. Only a client
+        // that reads the whole text as one URL really calls http://a.test/p/ with it.
+        var hidden = await PutAsync(admin, urlKey, "http://a.test/q,/../p");
+        if (reads == "whole")
+        {
+            hidden.AssertSuccess("Config items updated");
+        }
+        else
+        {
+            hidden.AssertError(HttpStatusCode.UnprocessableEntity, again);
+            Assert.Equal("http://a.test/p", (await GetAsync(admin, $"/api/v2/config/{urlKey}")).Data.GetString());
+        }
+    }
+
+    [Fact]
+    public async Task Jellystat_s_key_follows_the_internal_url_when_there_is_one()
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        var again = "Send jellyStatApikey again: with these changes it would go to another address or with a weaker certificate check.";
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject
+        {
+            ["jellyStatURL"] = "https://stats.example.test", ["jellyStatInternalURL"] = "http://jellystat.lan:3000", ["jellyStatApikey"] = "synthetic-jellystat",
+        })).AssertSuccess("Config items updated");
+
+        // The server calls the internal URL, so the public one (only for people's browsers) may change...
+        (await PutAsync(admin, "jellyStatURL", "https://elsewhere.example.test")).AssertSuccess("Config items updated");
+        // ...but clearing the internal URL sends the key to the public one, which is a new address.
+        (await PutAsync(admin, "jellyStatInternalURL", "")).AssertError(HttpStatusCode.UnprocessableEntity, again);
+        (await PutAsync(admin, "jellyStatInternalURL", "http://evil.lan:3000")).AssertError(HttpStatusCode.UnprocessableEntity, again);
+        Assert.Equal("synthetic-jellystat", await SecretAsync("homepage.jellystat.apiKey"));
+    }
+    [Fact]
+    public async Task The_directory_bind_password_follows_neither_new_endpoints_nor_weaker_tls()
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        var again = CredentialBindings.Message("ldapBindPassword");
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject
+        {
+            ["authBackendHost"] = "ldap://dc1.example.test, ldap://dc2.example.test", ["ldapTLS"] = true, ["ldapBindPassword"] = "synthetic-bind",
+        })).AssertSuccess("Config items updated");
+
+        // The same servers, tried in the same order on the same port.
+        (await PutAsync(admin, "authBackendHost", "ldap://DC1.example.test:389, ldap://dc2.example.test")).AssertSuccess("Config items updated");
+        // Another order tries another server first; another server is another directory.
+        (await PutAsync(admin, "authBackendHost", "ldap://dc2.example.test, ldap://dc1.example.test")).AssertError(HttpStatusCode.UnprocessableEntity, again);
+        (await PutAsync(admin, "authBackendHost", "ldap://dc1.example.test, ldap://evil.example.test")).AssertError(HttpStatusCode.UnprocessableEntity, again);
+        // A plain bind would send the password in clear.
+        (await PutAsync(admin, "ldapTLS", false)).AssertError(HttpStatusCode.UnprocessableEntity, again);
+        // LDAPS on its default port 636 is another port; LDAPS on the same port only tightens TLS.
+        (await PutAsync(admin, "authBackendHost", "ldaps://dc1.example.test, ldap://dc2.example.test")).AssertError(HttpStatusCode.UnprocessableEntity, again);
+        (await PutAsync(admin, "authBackendHost", "ldaps://dc1.example.test:389, ldap://dc2.example.test")).AssertSuccess("Config items updated");
+        Assert.Equal("synthetic-bind", await SecretAsync("ldap.bindPassword"));
+    }
+
+    [Theory]
+    // An entry without a host is skipped by the directory client, so the next one decides the port.
+    [InlineData("ldap://dc.example.test", "file:///ignored,ldap://dc.example.test:1389", false)]
+    [InlineData("ldap://dc.example.test", "file:///ignored,ldap://dc.example.test", true)]
+    // Default and explicit ports: 389 plain, 636 with LDAPS.
+    [InlineData("ldap://dc.example.test", "ldap://dc.example.test:389", true)]
+    [InlineData("ldap://dc.example.test", "ldap://dc.example.test:1389", false)]
+    [InlineData("ldaps://dc.example.test", "ldaps://dc.example.test:636", true)]
+    [InlineData("ldaps://dc.example.test", "ldaps://dc.example.test:3269", false)]
+    [InlineData("ldaps://dc.example.test", "ldaps://dc.example.test, ldaps://evil.example.test", false)]
+    public async Task Directory_hosts_count_as_the_same_only_with_the_same_endpoints(string stored, string changed, bool same)
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { ["authBackendHost"] = stored, ["ldapBindPassword"] = "synthetic-bind" }))
+            .AssertSuccess("Config items updated");
+
+        var result = await PutAsync(admin, "authBackendHost", changed);
+
+        if (same)
+        {
+            result.AssertSuccess("Config items updated");
+        }
+        else
+        {
+            result.AssertError(HttpStatusCode.UnprocessableEntity, CredentialBindings.Message("ldapBindPassword"));
+        }
+    }
+    [Theory]
+    [InlineData("oidcEntraDiscoveryUrl", "oidcEntraClientSecret", "oidc.entra.clientSecret")]
+    [InlineData("oidcSynologyDiscoveryUrl", "oidcSynologyClientSecret", "oidc.synology.clientSecret")]
+    public async Task An_oidc_client_secret_follows_a_new_discovery_url_only_when_sent_again(string urlKey, string secretKey, string secretName)
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [urlKey] = "https://idp.example.test/.well-known/openid-configuration", [secretKey] = "synthetic-client" }))
+            .AssertSuccess("Config items updated");
+
+        (await PutAsync(admin, urlKey, "https://evil.example.test/.well-known/openid-configuration"))
+            .AssertError(HttpStatusCode.UnprocessableEntity, CredentialBindings.Message(secretKey));
+        Assert.Equal("synthetic-client", await SecretAsync(secretName));
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { [urlKey] = "https://new.example.test/.well-known/openid-configuration", [secretKey] = "synthetic-new" }))
+            .AssertSuccess("Config items updated");
+    }
+
+    [Fact]
+    public async Task Entra_s_tenant_moves_its_client_secret_too()
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        (await CompatCalls.PutAsync(admin, "/api/v2/config", new JsonObject { ["oidcEntraTenantId"] = "contoso.example", ["oidcEntraClientSecret"] = "synthetic-client" }))
+            .AssertSuccess("Config items updated");
+
+        // Without a discovery URL, the tenant decides where sign-in sends the secret.
+        (await PutAsync(admin, "oidcEntraTenantId", "fabrikam.example")).AssertError(HttpStatusCode.UnprocessableEntity, CredentialBindings.Message("oidcEntraClientSecret"));
+    }
+
+    [Fact]
+    public async Task An_oidc_client_secret_read_from_a_file_keeps_its_discovery_url()
+    {
+        using var admin = await SignedInAsync(GroupLevels.Admin);
+        await _factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection
+            {
+                Name = "oidc.synology",
+                Json = new JsonObject { ["discoveryUrl"] = "https://nas.example.test/.well-known/openid-configuration", ["clientSecretFile"] = "file:/run/secrets/synthetic" }.ToJsonString(),
+            });
+            await db.SaveChangesAsync(Cancel);
+        });
+
+        (await PutAsync(admin, "oidcSynologyDiscoveryUrl", "https://evil.example.test/.well-known/openid-configuration"))
+            .AssertError(HttpStatusCode.UnprocessableEntity, CredentialBindings.FileMessage("oidc.synology", "clientSecretFile"));
     }
 
     // The URL, secret and certificate option keys of every binding that has certificate options in the config.

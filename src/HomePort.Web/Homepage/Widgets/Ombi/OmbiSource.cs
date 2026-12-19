@@ -34,10 +34,18 @@ internal static class OmbiSource
             await services.GetRequiredService<SecretStore>().GetAsync(OmbiSettings.ApiKeySecret, cancellationToken)
         ), cancellationToken);
 
-    public static async Task<OmbiConnection> OpenAsync(IServiceProvider services, CancellationToken cancellationToken)
+    /// <summary>
+    /// The request's snapshot of <see cref="ReadSavedAsync(IServiceProvider, CancellationToken)"/>
+    /// (<see cref="HomepageWidgetContext.SnapshotAsync"/>): read in the gate's own snapshot (by the setup check and the
+    /// request rule), so the card and the routes talk to Ombi with exactly the settings and key the gate authorized.
+    /// </summary>
+    public static Task<(OmbiSettings Settings, string? ApiKey)> ReadSavedAsync(HomepageWidgetContext context) =>
+        context.SnapshotAsync(() => ReadSavedAsync(context.Services, context.Aborted));
+
+    public static async Task<OmbiConnection> OpenAsync(HomepageWidgetContext context)
     {
-        var (settings, apiKey) = await ReadSavedAsync(services, cancellationToken);
-        return Connect(services, settings, apiKey);
+        var (settings, apiKey) = await ReadSavedAsync(context);
+        return Connect(context.Services, settings, apiKey);
     }
 
     /// <summary>The client for <paramref name="settings"/>; throws <see cref="HttpRequestException"/> when the URL or the key is missing.</summary>

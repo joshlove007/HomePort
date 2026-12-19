@@ -25,14 +25,13 @@
             <MudCard Outlined="true" Class="mb-4">
                 <MudCardContent>
                     <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-                    <MudTextField @bind-Value="_form.Url" Label="Netdata URL" Placeholder="http://netdata.lan:19999" Class="mt-2" Disabled="!_isAdmin"
+                    <MudTextField Immediate="true" @bind-Value="_form.Url" Label="Netdata URL" Placeholder="http://netdata.lan:19999" Class="mt-2" Disabled="!_isAdmin"
                                   MaxLength="NetdataAdmin.MaxUrlLength" HelperText="The address HomePort's server uses to reach the Netdata agent." />
                     <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
                     <MudSwitch @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
                                Label="Check the HTTPS certificate against the custom CA uploaded under Widgets" />
-                    <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
-                                     HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
-                    <MudTextField @bind-Value="_custom" Label="Custom charts (JSON)" Lines="6" Class="mt-4" Disabled="!_isAdmin" MaxLength="NetdataAdmin.MaxCustomLength"
+                    <RefreshField @bind-Seconds="_refreshSeconds" DefaultSeconds="new HomePort.Integrations.Netdata.NetdataSettings().RefreshMs / 1000" Class="mt-4" />
+                    <MudTextField Immediate="true" @bind-Value="_custom" Label="Custom charts (JSON)" Lines="6" Class="mt-4" Disabled="!_isAdmin" MaxLength="NetdataAdmin.MaxCustomLength"
                                   HelperText='For example {"wan": {"chart": "net.eth0", "dimensions": "received", "units": "kilobits/s", "max": 1000000}}. A chart can then use "wan" as its data.' />
                     @if (!_isAdmin)
                     {
@@ -50,7 +49,7 @@
                         <MudSwitch @bind-Value="chart.Enabled" Color="Color.Primary" Label="Show this chart" />
                         <MudGrid Class="mt-1">
                             <MudItem xs="12" md="6">
-                                <MudTextField @bind-Value="chart.Title" Label="Title" MaxLength="NetdataAdmin.MaxTitleLength" HelperText="Empty uses the data's name." />
+                                <MudTextField Immediate="true" @bind-Value="chart.Title" Label="Title" MaxLength="NetdataAdmin.MaxTitleLength" HelperText="Empty uses the data's name." />
                             </MudItem>
                             <MudItem xs="12" md="6">
                                 <MudSelect T="string" @bind-Value="chart.Data" Label="Data">
@@ -69,7 +68,7 @@
                                 </MudSelect>
                             </MudItem>
                             <MudItem xs="12" md="6">
-                                <MudTextField @bind-Value="chart.Colour" Label="Colour" Placeholder="#14b8a6" MaxLength="20" HelperText="Hex; empty uses the theme's." />
+                                <MudTextField Immediate="true" @bind-Value="chart.Colour" Label="Colour" Placeholder="#14b8a6" MaxLength="20" HelperText="Hex; empty uses the theme's." />
                             </MudItem>
                             <MudItem xs="12" md="6">
                                 <MudSelect T="string" @bind-Value="chart.Size" Label="Size">

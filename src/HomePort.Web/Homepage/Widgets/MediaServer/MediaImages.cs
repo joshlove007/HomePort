@@ -6,7 +6,7 @@ namespace HomePort.Web.Homepage.Widgets.MediaServer;
 /// Artwork for <c>/api/v2/homepage/image?source=jellyfin|emby</c>: <c>img</c> is an item id, the caller must be allowed
 /// a block, and the library account must see the item (<see cref="MediaLibraryAccess"/>). Anything else is refused,
 /// which is final. The API key is added here, on the server; the image comes only from the configured server. One image
-/// request reads the settings and the connection once (<see cref="SnapshotAsync"/>), so the cache scope, the visibility
+/// request reads the settings and the connection once (<see cref="MediaServerApp.SnapshotAsync"/>), so the cache scope, the visibility
 /// check and the fetch are all for the same server even when an admin saves another one meanwhile.
 /// </summary>
 internal static class MediaImages
@@ -23,11 +23,11 @@ internal static class MediaImages
 
     /// <summary>The server (address and a fingerprint of its key): artwork cached from another server is never served for this one.</summary>
     public static async Task<string?> CacheScopeAsync(MediaServerApp app, HomepageWidgetContext context) =>
-        (await SnapshotAsync(app, context)).Connection.ServerKey;
+        (await app.SnapshotAsync(context)).Connection.ServerKey;
 
     private static async Task<MediaSource?> OpenAllowedAsync(MediaServerApp app, HomepageImageRequest request, HomepageWidgetContext context)
     {
-        var snapshot = await SnapshotAsync(app, context);
+        var snapshot = await app.SnapshotAsync(context);
         if (!MediaServerClient.IsItemId(request.Image) || !MediaAccess.AllowsAny(app, snapshot.Settings, context.CallerGroupId))
         {
             return null;
@@ -35,19 +35,5 @@ internal static class MediaImages
 
         var source = MediaSource.Open(app, context.Services, snapshot);
         return await source.ShowsAsync(request.Image, context.Aborted) ? source : null;
-    }
-
-    /// <summary>The settings and the connection this image request uses, read once (in one snapshot) and kept for the request.</summary>
-    private static async Task<MediaSaved> SnapshotAsync(MediaServerApp app, HomepageWidgetContext context)
-    {
-        var key = $"HomePort.MediaImages.{app.Type}";
-        if (context.Http.Items.TryGetValue(key, out var kept) && kept is MediaSaved snapshot)
-        {
-            return snapshot;
-        }
-
-        snapshot = await app.ReadAsync(context.Services, context.Aborted);
-        context.Http.Items[key] = snapshot;
-        return snapshot;
     }
 }

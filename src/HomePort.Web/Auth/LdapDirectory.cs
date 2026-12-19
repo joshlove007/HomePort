@@ -73,10 +73,17 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
         return result;
     }
 
-    /// <summary>Binds with the bind account (anonymously when there is none), for the connection test. <paramref name="bindPassword"/> overrides the stored one.</summary>
+    /// <summary>
+    /// Binds with the bind account (anonymously when there is none), for the connection test. <paramref name="bindPassword"/>
+    /// overrides the stored one unless it's null or the mask (<see cref="SecretStore.KeepsStored"/>, as saving reads it).
+    /// </summary>
     public async Task<LdapBindResult> TestConnectionAsync(LdapSettings ldap, CancellationToken cancellationToken, string? bindPassword = null)
     {
-        bindPassword ??= await secrets.GetAsync(LdapSettings.BindPasswordSecret, cancellationToken) ?? string.Empty;
+        if (SecretStore.KeepsStored(bindPassword))
+        {
+            bindPassword = await secrets.GetAsync(LdapSettings.BindPasswordSecret, cancellationToken) ?? string.Empty;
+        }
+
         return await gateway.BindAsync(ldap, ldap.BindUsername.Trim(), bindPassword, null, cancellationToken);
     }
 

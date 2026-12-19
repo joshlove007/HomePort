@@ -47,7 +47,7 @@ public sealed class AuditWriterSecretTests : IClassFixture<SigninFixture>
         using var organizr = new OrganizrFixture();
         await using (var scope = importInstance.Services.CreateAsyncScope())
         {
-            await ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider)
+            await HomePort.Web.Import.ImportRunner.Create(scope.ServiceProvider)
                 .ApplyAsync(organizr.DatabasePath, organizr.ConfigPath, importInstance.DataPath, null, Cancel);
         }
 

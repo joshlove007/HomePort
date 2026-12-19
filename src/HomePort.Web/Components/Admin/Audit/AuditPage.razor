@@ -70,10 +70,10 @@ else
                 </MudSelect>
             </MudItem>
             <MudItem xs="12" sm="6" md="4">
-                <MudTextField T="string" Label="User name" Value="_user" ValueChanged="SetUserAsync" Clearable="true" />
+                <MudTextField T="string" Immediate="false" Label="User name" Value="_user" ValueChanged="SetUserAsync" Clearable="true" />
             </MudItem>
             <MudItem xs="12" sm="6" md="4">
-                <MudTextField T="string" Label="Action starts with" Value="_action" ValueChanged="SetActionAsync" Placeholder="signin." Clearable="true" />
+                <MudTextField T="string" Immediate="false" Label="Action starts with" Value="_action" ValueChanged="SetActionAsync" Placeholder="signin." Clearable="true" />
             </MudItem>
             <MudItem xs="12" sm="6" md="4">
                 <MudSelect T="AuditResult" Label="Result" Value="_result" ValueChanged="SetResultAsync">
@@ -144,7 +144,7 @@ else
             @if (_isAdmin)
             {
                 <MudStack Row="true" AlignItems="AlignItems.Center">
-                    <MudNumericField T="int" Label="Keep entries for" @bind-Value="_retentionDays" Min="0" Max="AuditSettings.MaxRetentionDays"
+                    <MudNumericField T="int" Immediate="true" Label="Keep entries for" @bind-Value="_retentionDays" Min="0" Max="AuditSettings.MaxRetentionDays"
                                      Adornment="Adornment.End" AdornmentText="days"
                                      HelperText="0 keeps them forever. Older entries are deleted once a day." Style="max-width: 20rem" />
                 </MudStack>
