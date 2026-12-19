@@ -413,11 +413,16 @@ Everything is in `/volume1/docker/homeport/config`:
 | --- | --- | --- |
 | `homeport.db` (and `homeport.db-wal`, `homeport.db-shm` when present) | The database: users, tabs, settings, encrypted secrets. | Yes |
 | `keys/` | Data Protection keys (and the Entra certificate). **Without them every stored secret is unreadable** and sign-in cookies stop working; secrets then have to be entered again. | Yes, always together with the database |
-| `backups/` | Automatic database copies made before each upgrade's migrations, and the ones Admins make with `POST /api/v2/backup`. | Yes |
+| `backups/` | Automatic database copies made before each upgrade's migrations and before a restore, scheduled ones, and the ones Admins make on *Backup & restore* or with `POST /api/v2/backup`. | Yes |
 | `images/` | Uploaded and imported tab images and avatars. | Yes |
 | `certs/` | The custom CA uploaded on the Homepage admin page. | Yes |
 | `cache/` | Homepage artwork cache. Rebuilt on demand. | No |
 | `import/` | Temporary import copies, deleted after each import. | No |
+| `backup-work/`, `restore-pending/` | Exports waiting to be downloaded, archives being checked, a restore staged for the next start. Short-lived. | No |
+| `restore-previous/` | What the last three restores replaced (database, images, certificates). | Optional |
+
+Without a shell, *Admin › System › Backup & restore* makes scheduled copies of the database and encrypted exports
+(with the keys, if you choose) you can download and restore, see [backup.md](backup.md).
 
 The simplest consistent backup: stop the container, copy or Hyper Backup the folder, start it again.
 
@@ -470,8 +475,8 @@ sudo docker logs homeport
 ```
 
 At startup HomePort copies the database to `config/backups/homeport-<yyyyMMddHHmmss>.db` (UTC) before applying
-schema changes, and logs "Backed up the database to ...". Old copies aren't removed automatically; delete the ones
-you no longer need.
+schema changes, and logs "Backed up the database to ...". Old copies are only removed by the retention set on
+*Backup & restore* ("keep the newest"); otherwise delete the ones you no longer need.
 
 To go back to the previous version after an upgrade that changed the database: stop the container, copy the backup
 over `config/homeport.db` (remove any `homeport.db-wal` and `homeport.db-shm` next to it), set the `image:` line in

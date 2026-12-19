@@ -1,0 +1,139 @@
+# Backup and restore
+
+*Admin › System › Backup & restore* (`/admin/backups`, Admins only; Co-Admins don't see it) keeps copies of the
+database on the server, makes encrypted exports you can take elsewhere, and restores an export. This is a HomePort
+extra; Organizr has nothing like it.
+
+## What's where
+
+| | What it holds | Where |
+| --- | --- | --- |
+| **Backup** (on this server) | A copy of the database: users and password hashes, groups, tabs, settings, audit log, and the stored secrets (API keys, tokens), which stay encrypted. | `<data>/backups/homeport-<yyyyMMddHHmmss>.db`, with a small note `….db.json` (why it was made, HomePort version, newest migration) |
+| **Encrypted export** | One `.hpbackup` file: the database, the uploaded tab images, profile pictures and sign-in background (`images/`), the uploaded CA certificates (`certs/`), a manifest and, if you ask for it, the key ring. All of it encrypted with your passphrase. | Downloaded by your browser; never kept on the server |
+| **Key ring** | The ASP.NET Core Data Protection keys that decrypt the stored secrets and sign-in cookies, and the Entra sign-in certificate protected with them. | `<data>/keys/` (mode 700) |
+
+### Why the key ring matters
+
+Stored secrets are encrypted with the key ring, which is kept outside the database on purpose: a stolen database or
+backup is useless without it. The flip side is that a database restored *somewhere else* can't read its secrets.
+
+- **Restoring on the same server** (going back in time): the key ring is still there, so every secret reads as before.
+  Leave the key ring out of the export.
+- **Moving to a new server**, or recovering from a lost data folder: include the key ring in the export, or be ready
+  to enter every integration's API key, the SMTP password, the directory and single sign-on secrets again.
+  The Entra certificate travels with the key ring; without it, make a new certificate on the single sign-on page and
+  upload it to the app registration.
+
+An export **with** the key ring is as sensitive as the whole data folder: anyone with the file and the passphrase can
+read every stored secret. Use a long, unique passphrase (a few random words), store the file where only you can
+reach it, and delete exports you no longer need. HomePort can't recover a forgotten passphrase.
+
+## Backups on this server
+
+- **Back up now** makes a copy of the live database with SQLite's online backup (consistent, nothing stops). The page
+  lists every copy, newest first, with its size, why it was made (by hand, scheduled, before an update, before a
+  restore), the HomePort version and the database schema (newest migration). Download or delete each one.
+- **Schedule and keep**: back up every day or every week (counted from the last scheduled backup; checked every 15
+  minutes), and keep only the newest *N* backups of any kind (0 keeps all). The retention runs after each new backup.
+- The copy HomePort takes before applying migrations at startup, and the one it takes before a restore, are listed
+  here too and count towards the retention.
+- The same copies are behind the Organizr-compatible routes (`/api/v2/backup`), see [deploy.md](deploy.md#10-backups).
+
+A backup on the server is a plain SQLite file: its secrets are encrypted, but password hashes and user data are not.
+Treat downloads like the data folder.
+
+## Encrypted export
+
+Type a passphrase (at least 12 characters) twice, decide about the key ring and choose **Create export**. HomePort
+copies the database (online backup, into an owner-only work folder that is deleted right after), packs it with the
+files and encrypts the lot. The download link works **once**, only for you, for 15 minutes; the encrypted file is
+deleted after the download or when the link expires. Nothing unencrypted is ever written into the archive: the only
+plaintext part is the header below.
+
+## Restore
+
+Restoring takes three steps on the page and a restart:
+
+1. **Open the archive.** Upload the `.hpbackup` file (512 MB at most) and type its passphrase. HomePort decrypts it
+   into an owner-only work folder, checks it strictly (below) and shows what it holds: when and by which HomePort
+   version it was made, whether its database is the same as this install's, older (the missing migrations are
+   applied) or **newer, which is refused** (update HomePort first), whether the key ring is included, and the number of
+   users, groups, tabs, categories, homepage items, bookmarks, settings sections, stored secrets, API tokens, audit
+   entries, images and certificates. A wrong passphrase and a damaged or altered file are told apart.
+2. **Rehearse.** HomePort restores the archive's database into a throwaway folder, applies this version's migrations
+   there, runs SQLite's integrity and foreign key checks, reads the main tables through its own model, checks that the
+   settings are valid JSON and counts how many stored secrets can be decrypted with the key ring the install will have
+   after the restore. Then it deletes the folder. Problems stop the restore; notes (secrets that will need entering
+   again, no enabled Admin account) are shown.
+3. **Restore at the next start.** Only after a rehearsal passed. The checked files are moved to `<data>/restore-pending/`
+   and a marker is written last. Nothing changes yet; the page says "Restart HomePort to finish the restore" and can
+   cancel it.
+
+At the next start, before anything opens the database:
+
+- the current database is copied to `backups/` (its note says *before a restore*);
+- the current database (with its `-wal`/`-shm` files), `images/` and `certs/` move to
+  `<data>/restore-previous/<time>/` (the newest three are kept);
+- the archive's database and files take their place, with its sessions, password reset links and sign-in codes
+  removed, so everyone signs in again and nothing revoked since the export comes back;
+- the archive's keys are **added** to the key ring (none are removed, so the copy from before the restore can still
+  read its secrets); the Entra certificate is replaced;
+- then the migrations run as on every start, and the audit log gets *Restored from a backup archive* naming who
+  staged it and the safety copy.
+
+If the swap fails, the old database is put back, the marker is renamed `restore.failed.json` and HomePort starts as it
+was, with the reason in its log and on the page. If even putting it back fails, HomePort stops instead of starting
+with an empty database, and says where the old one is.
+
+To undo a restore (the safety copy is a database, not an export, so the page can't stage it): stop HomePort, copy
+`backups/homeport-<time>.db` (the *before a restore* one) over `homeport.db` (removing any `homeport.db-wal` and
+`homeport.db-shm`), copy `images/` and `certs/` back from `restore-previous/<time>/` and start it.
+
+## Audit
+
+Every step is in the audit log under *Database*, without passphrases or file contents: `database.backup`
+(`.download`, `.delete`, `.settings`, `.prune`), `database.export` (`.download`), `database.restore.preview`,
+`database.restore.rejected` (wrong passphrase, damaged or refused archive), `database.restore.rehearsal`
+(`.rehearsal.failed`), `database.restore.staged`, `database.restore.cancel`, `database.restore.applied` and
+`database.restore.failed`. Exports and restores always get their own line on the Overview.
+
+## Limits and checks
+
+- Exports and archive opens are rate limited per Admin (6 exports and 10 opens per 10 minutes; backups share the
+  compat route's 6 per 10 minutes).
+- An uploaded archive is at most 512 MB, unpacks to at most 2 GB and at most 20,000 files.
+- Only regular files at exactly these paths are accepted, each once (names compared without case):
+  `database/homeport.db`, `images/tabs|avatars|signin/<name>`, `certs/<name>`, `keys/key-<guid>.xml`,
+  `keys/oidc-entra-client.pfx.protected` and, last, `manifest.json`. `<name>` is letters, digits, `.`, `_` and `-`,
+  not starting with a dot or ending with one, and no device names. Anything else (links, folders, `..`, absolute
+  paths, backslashes, a file the manifest doesn't list or lists with another size) refuses the whole archive.
+- Nothing from an archive is used before the whole file was decrypted and authenticated.
+
+## File format
+
+```
+header (57 bytes, authenticated, not secret)
+  "HPBACKUP"            8 bytes
+  format version        1 byte   (1)
+  key derivation        1 byte   (1 = PBKDF2-HMAC-SHA256)
+  iterations            uint32, big-endian (600,000; archives may say 100,000 to 10,000,000)
+  salt                  16 random bytes
+  nonce prefix          7 random bytes
+  chunk size            uint32, big-endian (1 MiB)
+  passphrase check      16 bytes
+chunks
+  AES-256-GCM ciphertext of up to one chunk of payload, then its 16-byte tag
+```
+
+- PBKDF2-HMAC-SHA256 turns the passphrase (Unicode NFC, UTF-8) and salt into 32 bytes; HKDF-SHA256 expands those into
+  the AES key (`info` "HomePort backup v1 aes-256-gcm") and the passphrase check ("HomePort backup v1 passphrase
+  check"). The check only tells a wrong passphrase from a damaged file; it costs an attacker as much as trying the key.
+- Chunk *i* uses the nonce `nonce prefix ‖ i (uint32, big-endian) ‖ 1 if it is the last chunk, else 0` and the whole
+  header as associated data. So the header can't be changed, and chunks can't be reordered, dropped, added or cut off
+  without a tag failing.
+- The payload is a gzip-compressed POSIX (pax) tar with the paths above; `manifest.json` (camelCase JSON) has
+  `format`, `created`, `homePortVersion`, `migration`, `includesKeyRing` and `files` (`path`, `size`).
+
+Code: `src/HomePort.Web/Backups/` (`BackupCrypto`, `BackupArchive`, `BackupExport`, `RestoreChecks`,
+`PendingRestore`, `BackupScheduler`, `BackupsAdmin`) and `Components/Admin/BackupsPage.razor`; the database copies are
+`Compat/DatabaseBackups.cs`.

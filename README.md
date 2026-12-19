@@ -51,6 +51,7 @@ The Docker image is built from `docker/Dockerfile` and published to Docker Hub a
 To run it on a Synology NAS behind DSM's reverse proxy, see [docs/deploy.md](docs/deploy.md). To switch over from a
 running Organizr, follow the step-by-step runbook in [docs/cutover.md](docs/cutover.md).
 Scripts that call the API should use a scoped [API token](docs/api-tokens.md) rather than the install-wide API key.
+Admins back up, export (encrypted) and restore on *Admin › System › Backup & restore*, see [docs/backup.md](docs/backup.md).
 
 ## Not affiliated with Organizr
 
