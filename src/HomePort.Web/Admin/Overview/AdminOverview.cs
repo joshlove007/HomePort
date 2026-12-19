@@ -143,6 +143,20 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         var lines = new List<Fold>();
         var signIns = new Dictionary<(string?, DateOnly, string), Fold>();
         var bursts = new Dictionary<(string?, string), Fold>();
+        // Widget settings pages name their widget by its title ("Plex settings"); the homepage list by its type.
+        var widgetTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (type, title) in widgetTitles ?? new Dictionary<string, string>())
+        {
+            widgetTypes.TryAdd(title, type);
+        }
+
+        Fold Start(AuditEntry entry, string? user, string detail, bool signIn)
+        {
+            var fold = new Fold(entry, user, detail, signIn, widgetTypes);
+            lines.Add(fold);
+            return fold;
+        }
+
         foreach (var entry in newestFirst.Where(entry => !QuietActions.Contains(entry.Action)))
         {
             var user = entry.Username is null ? null : AuditRedaction.Redact(entry.Username);
@@ -158,7 +172,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
                 if (lines.Count < ActivityCount)
                 {
-                    signIns[key] = Start(lines, entry, user, detail, signIn: true);
+                    signIns[key] = Start(entry, user, detail, signIn: true);
                 }
 
                 continue;
@@ -170,7 +184,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             {
                 if (lines.Count < ActivityCount)
                 {
-                    Start(lines, entry, user, detail, signIn: false);
+                    Start(entry, user, detail, signIn: false);
                 }
 
                 continue;
@@ -186,7 +200,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             // Once the list is full, older entries only count towards a line already in it.
             if (lines.Count < ActivityCount)
             {
-                bursts[family] = Start(lines, entry, user, detail, signIn: false);
+                bursts[family] = Start(entry, user, detail, signIn: false);
             }
         }
 
@@ -195,13 +209,6 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
 
     /// <summary>The most time between two entries of one person's run of changes on the Overview.</summary>
     internal static readonly TimeSpan BurstGap = TimeSpan.FromMinutes(10);
-
-    private static Fold Start(List<Fold> lines, AuditEntry entry, string? user, string detail, bool signIn)
-    {
-        var fold = new Fold(entry, user, detail, signIn);
-        lines.Add(fold);
-        return fold;
-    }
 
     /// <summary>
     /// One Overview line while it's being gathered: its newest entry, how many more joined it and what they touched. Things
@@ -216,11 +223,12 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
         private readonly string _detail;
         private readonly bool _signIn;
         private readonly Dictionary<string, string> _things = new(StringComparer.OrdinalIgnoreCase);
+        private readonly IReadOnlyDictionary<string, string> _widgetTypes;
         private int _count;
 
-        public Fold(AuditEntry newest, string? user, string detail, bool signIn)
+        public Fold(AuditEntry newest, string? user, string detail, bool signIn, IReadOnlyDictionary<string, string> widgetTypes)
         {
-            (_newest, _user, _detail, _signIn) = (newest, user, detail, signIn);
+            (_newest, _user, _detail, _signIn, _widgetTypes) = (newest, user, detail, signIn, widgetTypes);
             Add(newest, detail);
         }
 
@@ -232,7 +240,7 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             Oldest = entry.Time;
             var thing = Thing(detail);
             // Entries come newest first, so the first name seen for a thing is its latest.
-            _things.TryAdd(ThingKey(AuditRedaction.Redact(entry.Detail), thing), thing);
+            _things.TryAdd(ThingKey(entry.Action, AuditRedaction.Redact(entry.Detail), thing), thing);
         }
 
         public ActivityLine ToLine(DateTime now)
@@ -256,13 +264,16 @@ public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep
             return new(newest.Time, ActivityText.DescribeMany(ActivityText.Family(newest.Action), user, _count, Math.Max(_things.Count, 1)), Shorten(named ?? string.Empty), failed, _count);
         }
 
-        // "Tab 4 'Sonarr'" is Tab 4 whatever it's called now, "Homepage widget 'plex'" the plex widget; anything else is
-        // its name in words.
-        private static string ThingKey(string? stored, string thing) =>
+        // "Tab 4 'Sonarr'" is Tab 4 whatever it's called now, "Homepage widget 'plex'" the plex widget, and so is a widget
+        // settings page's "Plex settings" (by the widget's title, else its name squashed like a type: "Pi-hole" is pihole);
+        // anything else is its name in words.
+        private string ThingKey(string action, string? stored, string thing) =>
             stored is null ? thing
             : StoredId().Match(stored) is { Success: true } id ? id.Groups[1].Value + " #" + id.Groups[2].Value
             : StoredWidget().Match(stored) is { Success: true } widget ? "widget " + widget.Groups[1].Value
-            : thing;
+            : ActivityText.Family(action) != "homepage.update" ? thing
+            : _widgetTypes.TryGetValue(thing, out var type) ? "widget " + type
+            : "widget " + new string([.. thing.Where(char.IsAsciiLetterOrDigit).Select(char.ToLowerInvariant)]);
 
         // What an entry's detail is about: "User 'bob': email" is bob, "Custom HTML 1: turned on" is Custom HTML 1, "Pi-hole
         // settings and password" is Pi-hole, a failed sign-in's "this computer" is itself.

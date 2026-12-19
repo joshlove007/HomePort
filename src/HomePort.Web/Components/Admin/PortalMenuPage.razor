@@ -39,7 +39,7 @@
                     <MudSwitch T="bool" @bind-Value="_settings.AutoCollapseCategories" Disabled="_busy" Color="Color.Primary" Label="Opening a sidebar category closes the others" />
                     <MudDivider />
                     <MudText Typo="Typo.subtitle1" HtmlTag="h2">Showing apps inside HomePort</MudText>
-                    <MudSelect T="string" @bind-Value="_settings.FrameSources" Label="Pages the portal may show inside it" Variant="Variant.Outlined"
+                    <MudSelect T="string" @bind-Value="_settings.FrameSources" Disabled="_busy" Label="Pages the portal may show inside it" Variant="Variant.Outlined"
                                HelperText="Each tab's own security is on the tab (Advanced). This limits which sites the portal may show at all.">
                         <MudSelectItem T="string" Value="@PortalSettings.AnyFrameSources">Any page (the default)</MudSelectItem>
                         <MudSelectItem T="string" Value="@PortalSettings.TabFrameSources">Only my tabs' addresses, plus the list below</MudSelectItem>
@@ -50,7 +50,7 @@
                             An app that sends you to another site inside its tab, for example to sign in with Microsoft, Google or your own
                             sign-in provider, goes blank there unless that site is in the list below.
                         </MudAlert>
-                        <MudTextField T="string" Immediate="true" @bind-Value="_settings.FrameSourcesList" Label="Other sites the portal may show" Variant="Variant.Outlined"
+                        <MudTextField T="string" Immediate="true" @bind-Value="_settings.FrameSourcesList" Disabled="_busy" Label="Other sites the portal may show" Variant="Variant.Outlined"
                                       Lines="3" Placeholder="https://login.example.com" Error="_invalidSources.Count > 0"
                                       ErrorText="@($"Not an address like https://login.example.com: {string.Join(", ", _invalidSources)}")"
                                       HelperText="One per line: https://host or https://host:port, nothing after it." />
