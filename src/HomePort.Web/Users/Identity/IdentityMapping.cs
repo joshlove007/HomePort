@@ -52,11 +52,20 @@ internal sealed partial class IdentityMapping
         var configured = field == IdentityField.OtherEmails ? OtherEmails.SelectMany(Split).ToList() : Split(Configured(field));
         var names = (configured.Count > 0 ? configured : defaults.For(field))
             .Where(name => IsAllowedName(name, defaults.IsDirectory))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Distinct(NameComparer(defaults.IsDirectory))
             .ToList();
-        var graph = field == IdentityField.OtherEmails && GraphOtherMails && defaults.CanUseGraph;
+        var graph = field == IdentityField.OtherEmails && ReadsGraphOtherMails(defaults);
         return names.Count > 0 || graph ? names : null;
     }
+
+    /// <summary>LDAP attribute names ignore case; claim names don't (<c>name</c> and <c>Name</c> are two claims).</summary>
+    public static StringComparer NameComparer(bool directory) => directory ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    /// <summary>
+    /// Whether a sign-in asks Graph for <c>otherMails</c>: switched on, for a provider that can (Entra), and only while
+    /// other addresses are read from it at all.
+    /// </summary>
+    public bool ReadsGraphOtherMails(IdentityDefaults defaults) => GraphOtherMails && defaults.CanUseGraph && Syncs(IdentityField.OtherEmails);
 
     /// <summary>Whether <paramref name="field"/> is read from this source at all.</summary>
     public bool Maps(IdentityField field, IdentityDefaults defaults) => Names(field, defaults) is not null;
@@ -119,7 +128,7 @@ internal sealed partial class IdentityMapping
         Username = Clean(Username);
         PrincipalName = Clean(PrincipalName);
         Email = Clean(Email);
-        OtherEmails = [.. OtherEmails.SelectMany(Split).Distinct(StringComparer.OrdinalIgnoreCase)];
+        OtherEmails = [.. OtherEmails.SelectMany(Split).Distinct(NameComparer(directory))];
         NotSynced = [.. Enum.GetValues<IdentityField>().Where(field => !Syncs(field)).Select(field => field.ToString())];
         GraphOtherMails &= !directory;
         var all = new[] { DisplayName, Username, PrincipalName, Email }.SelectMany(Split).Concat(OtherEmails);

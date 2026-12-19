@@ -76,8 +76,8 @@ internal static class UserIdentity
 
     /// <summary>
     /// The account a password sign-in means by <paramref name="name"/> (already normalised): the one with that user
-    /// name, else the only one with it as principal name, primary or other email. Several such accounts mean none, so
-    /// the sign-in fails like an unknown name.
+    /// name, else the only one with it as user name, principal name, primary or other email under <see cref="Key"/>.
+    /// Several such accounts mean none, so the sign-in fails like an unknown name.
     /// </summary>
     public static async Task<User?> FindForSignInAsync(HomePortDb db, string name, CancellationToken cancellationToken)
     {
@@ -86,35 +86,59 @@ internal static class UserIdentity
             return null;
         }
 
+        // The user name column is unique (ignoring ASCII case), so this finds at most one account.
         if (await db.Users.FirstOrDefaultAsync(u => u.Username == name, cancellationToken) is { } byName)
         {
             return byName;
         }
 
-        var wrapped = Wrapped(name);
-        var ids = await db.Users
-            .Where(u => u.Email == name || u.PrincipalName == name || ("\n" + u.OtherEmails + "\n").Contains(wrapped))
-            .Select(u => u.Id)
-            .Take(2)
-            .ToListAsync(cancellationToken);
+        var key = Key(name);
+        var ids = (await IdentifiersAsync(db, cancellationToken)).Where(row => row.Has(key)).Select(row => row.Id).Take(2).ToList();
         return ids.Count == 1 ? await db.Users.FirstOrDefaultAsync(u => u.Id == ids[0], cancellationToken) : null;
     }
 
     /// <summary>
     /// The id of another account (not <paramref name="exceptUserId"/>) that already has <paramref name="value"/> as its
-    /// user name, principal name, primary or other email, or null.
+    /// user name, principal name, primary or other email, compared under <see cref="Key"/>, or null.
     /// </summary>
     public static async Task<int?> TakenByAsync(HomePortDb db, string value, int exceptUserId, CancellationToken cancellationToken)
     {
-        var trimmed = value.Trim();
-        var wrapped = Wrapped(trimmed);
-        return await db.Users
-            .Where(u => u.Id != exceptUserId &&
-                        (u.Username == trimmed || u.Email == trimmed || u.PrincipalName == trimmed || ("\n" + u.OtherEmails + "\n").Contains(wrapped)))
-            .Select(u => (int?)u.Id)
-            .FirstOrDefaultAsync(cancellationToken);
+        var key = Key(value);
+        return (await IdentifiersAsync(db, cancellationToken)).FirstOrDefault(row => row.Id != exceptUserId && row.Has(key))?.Id;
     }
 
-    // Other emails are stored lower case, one per line.
-    private static string Wrapped(string value) => "\n" + value.Trim().ToLowerInvariant() + "\n";
+    /// <summary>
+    /// How identifiers compare, for sign-in matching and collision checks alike: trimmed, Unicode NFC, lower-cased with
+    /// the invariant culture. SQLite's NOCASE only folds ASCII, so this is done here rather than in the database.
+    /// </summary>
+    public static string Key(string value)
+    {
+        var trimmed = value.Trim();
+        try
+        {
+            trimmed = trimmed.Normalize(System.Text.NormalizationForm.FormC);
+        }
+        catch (ArgumentException)
+        {
+            // Not valid Unicode (a lone surrogate): compare it as it is.
+        }
+
+        return trimmed.ToLowerInvariant();
+    }
+
+    // Every account's identifiers, read in one small query: a home portal has tens or hundreds of accounts.
+    private static async Task<List<IdentifierRow>> IdentifiersAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        [.. (await db.Users.AsNoTracking()
+                .Select(u => new { u.Id, u.Username, u.Email, u.PrincipalName, u.OtherEmails })
+                .ToListAsync(cancellationToken))
+            .Select(u => new IdentifierRow(u.Id, u.Username, u.Email, u.PrincipalName, u.OtherEmails))];
+
+    private sealed record IdentifierRow(int Id, string Username, string? Email, string? PrincipalName, string? OtherEmails)
+    {
+        public bool Has(string key) =>
+            Key(Username) == key ||
+            (Email is { } email && Key(email) == key) ||
+            (PrincipalName is { } principal && Key(principal) == key) ||
+            (OtherEmails ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries).Any(address => Key(address) == key);
+    }
 }

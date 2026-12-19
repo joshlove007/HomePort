@@ -133,6 +133,22 @@ public sealed class IdentityValuesTests
         Assert.Contains("unverified@example.test", verified.OtherEmails!);
     }
 
+    [Fact]
+    public void Claim_names_keep_their_case_while_ldap_attribute_names_ignore_it()
+    {
+        var claims = Claims(new Dictionary<string, object> { ["Name"] = "Upper Name" });
+        var values = IdentityValues.FromClaims(claims, new IdentityMapping { DisplayName = "name, Name" }, Generic, identifiersVouched: false, trustedEmail: null);
+        var oidc = new IdentityMapping { OtherEmails = ["alt", "Alt"] };
+        var ldap = new IdentityMapping { OtherEmails = ["mail", "Mail"] };
+
+        Assert.Null(oidc.Normalize(directory: false));
+        Assert.Null(ldap.Normalize(directory: true));
+
+        Assert.Equal("Upper Name", values.DisplayName!.Value);
+        Assert.Equal(["alt", "Alt"], oidc.OtherEmails);
+        Assert.Equal(["mail"], ldap.OtherEmails);
+    }
+
     [Theory]
     [InlineData("otherMailbox", true, null)]
     [InlineData("ms-Mcs-AdmPwd", true, "can't be used")]

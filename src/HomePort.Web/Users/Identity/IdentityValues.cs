@@ -60,7 +60,7 @@ internal sealed record IdentityValues
     {
         IEnumerable<string> Read(string name) => ClaimStrings(claims, name);
         var values = Build(mapping, defaults, Read, identifiersVouched, trustedEmail);
-        if (values.OtherEmails is { } others && mapping.GraphOtherMails && defaults.CanUseGraph)
+        if (values.OtherEmails is { } others && mapping.ReadsGraphOtherMails(defaults))
         {
             // Without Graph's answer the list is incomplete, so it isn't changed at all.
             values = values with { OtherEmails = graphOtherMails is null ? null : CleanEmails(others.Concat(graphOtherMails)) };

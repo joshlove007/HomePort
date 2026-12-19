@@ -189,7 +189,8 @@ attributes* (`Components/Admin/UserAttributesPage.razor`).
   same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
   directory link and the lockout counter (`id:<user id>`) are the same whatever was typed. Account creation, edits
   and new SSO accounts refuse a user name or address that is another account's user name, principal name or address
-  (`UserIdentity.TakenByAsync`). An account single sign-on creates only gets an email the provider vouches for
+  (`UserIdentity.TakenByAsync`). Both compare identifiers with one rule, `UserIdentity.Key` (trimmed, Unicode NFC,
+  invariant lower case), in code rather than in SQLite, whose NOCASE only folds ASCII. An account single sign-on creates only gets an email the provider vouches for
   (`OidcIdentity.TrustedEmail`) and no other account has; otherwise it starts without one.
 
 ### Sign-in hooks

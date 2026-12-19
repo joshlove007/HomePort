@@ -155,6 +155,26 @@ public sealed class OidcAttributeTests : IDisposable
         Assert.Equal(new string('x', 99), OidcAccounts.StoredUsername(new string('x', 99) + "\uD83D\uDE00"));
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task Entra_asks_graph_for_other_mails_only_while_other_addresses_are_read(bool otherEmailsOn, bool graphCalled)
+    {
+        const string Tenant = "11111111-0000-4000-8000-00000000abce";
+        _test.Idp.TokenIssuer = $"{FakeIdp.Issuer}/{Tenant}/v2.0";
+        await _test.ConfigureAsync("entra", provider: p =>
+        {
+            p.TenantId = Tenant;
+            p.Attributes.GraphOtherMails = true;
+            p.Attributes.SetSyncs(IdentityField.OtherEmails, otherEmailsOn);
+        });
+        _test.Idp.Claims = new() { ["sub"] = "m", ["oid"] = "o-graph", ["tid"] = Tenant, ["name"] = "Graph Member", ["preferred_username"] = "graph@example.test" };
+
+        await SignInAsync("entra");
+
+        Assert.Equal(graphCalled, _test.Idp.GraphRequests.Any(r => r.Url.AbsolutePath == "/v1.0/me"));
+    }
+
     private async Task SignInAsync(string provider = "keycloak")
     {
         using var client = _test.Client();

@@ -217,7 +217,7 @@ internal static partial class OidcFlow
 
         // What the provider says about the person's display name, principal name and addresses (the identity mapping).
         IReadOnlyList<string>? graphOtherMails = null;
-        if (preset.IsEntra && provider.Attributes.GraphOtherMails && identity.IdentifiersVouched && !string.IsNullOrEmpty(tokens.AccessToken))
+        if (provider.Attributes.ReadsGraphOtherMails(IdentitySources.Defaults(preset)) && identity.IdentifiersVouched && !string.IsNullOrEmpty(tokens.AccessToken))
         {
             graphOtherMails = await oidc.GetEntraOtherMailsAsync(tokens.AccessToken, cancellationToken);
         }

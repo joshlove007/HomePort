@@ -41,9 +41,7 @@ internal sealed partial class AvatarRefreshService(
 
                 try
                 {
-                    await sync.RefreshDirectoryPhotosAsync(stoppingToken);
-                    // The same scheduled directory refresh re-reads the identity attributes of linked accounts.
-                    await attributes.RefreshAsync(stoppingToken);
+                    await RunDirectoryRefreshAsync(sync, attributes, stoppingToken);
                 }
                 finally
                 {
@@ -60,6 +58,19 @@ internal sealed partial class AvatarRefreshService(
                 LogRunFailed(logger, exception);
                 await Task.Delay(CheckInterval, time, stoppingToken);
             }
+        }
+    }
+
+    /// <summary>
+    /// One scheduled directory refresh: photos, then the identity attributes of linked accounts. When the photo pass
+    /// stopped on a failed lookup bind (or changed settings), the attribute pass doesn't try the same credentials again:
+    /// one failed bind per run, so a stale lookup password can't lock the account out.
+    /// </summary>
+    internal static async Task RunDirectoryRefreshAsync(AvatarSync sync, DirectoryAttributeRefresh attributes, CancellationToken cancellationToken)
+    {
+        if (!(await sync.RefreshPhotosAsync(cancellationToken)).Stopped)
+        {
+            await attributes.RefreshAsync(cancellationToken);
         }
     }
 

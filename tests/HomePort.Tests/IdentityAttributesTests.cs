@@ -360,6 +360,60 @@ public sealed class IdentityAttributesTests(SigninFixture fixture) : IClassFixtu
         Assert.Contains("HomePort keeps at most 4000", error.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_failed_lookup_bind_happens_once_per_scheduled_refresh()
+    {
+        await UseLdapAsync(ldap => ldap.BindUsername = "svc-stale@corp.test");
+        await fixture.SaveAsync(HomePort.Web.Users.Avatars.AvatarSettings.Section, new HomePort.Web.Users.Avatars.AvatarSettings());
+        AddPerson("uma", "Uma", "uma@corp.example", "uma@corp.example");
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("uma"));
+        int StaleBinds()
+        {
+            lock (fixture.Ldap.Binds)
+            {
+                return fixture.Ldap.Binds.Count(b => b.Name == "svc-stale@corp.test");
+            }
+        }
+
+        var before = StaleBinds();
+        await HomePort.Web.Users.Avatars.AvatarRefreshService.RunDirectoryRefreshAsync(
+            fixture.Factory.Services.GetRequiredService<HomePort.Web.Users.Avatars.AvatarSync>(),
+            fixture.Factory.Services.GetRequiredService<DirectoryAttributeRefresh>(),
+            Cancel);
+
+        Assert.Equal(1, StaleBinds() - before);
+    }
+
+    [Fact]
+    public async Task Identifiers_compare_with_one_unicode_aware_rule_for_collisions_and_sign_in()
+    {
+        await UseLocalAsync();
+        var anne = await fixture.AddUserAsync("anne-u", "Anne-pass-1", change: u => u.PrincipalName = "Änne@example.test");
+        var other = await fixture.AddUserAsync("anne-other", null);
+        await fixture.AddUserAsync("olaf-u", "Olaf-pass-1", change: u => u.PrincipalName = "Ölaf@corp.example");
+        // Data from before this rule: two accounts sharing an address that only differs in a non-ASCII letter's case.
+        await fixture.AddUserAsync("unal-a", "Unal-pass-1", change: u => u.PrincipalName = "Ünal@x.example");
+        await fixture.AddUserAsync("unal-b", "Unal-pass-2", change: u => u.OtherEmails = "ünal@x.example");
+
+        var refusals = await fixture.WithScopeAsync(async s =>
+        {
+            var db = s.GetRequiredService<HomePortDb>();
+            var row = await db.Users.SingleAsync(u => u.Id == other.Id, Cancel);
+            return new[]
+            {
+                await UserIdentityEdits.SetPrincipalNameAsync(db, row, "änne@example.test", [], Cancel),
+                await UserIdentityEdits.SetPrincipalNameAsync(db, row, "A\u0308NNE@example.test", [], Cancel),
+                await UserRules.CheckUsernameAsync(db, "ÄNNE@EXAMPLE.TEST", other.Id, Cancel),
+            };
+        });
+
+        Assert.All(refusals, error => Assert.Contains("is already taken", error!.Message, StringComparison.Ordinal));
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("ölaf@CORP.example", "Olaf-pass-1"));
+        Assert.Equal(HttpStatusCode.OK, await SignInAsync("A\u0308nne@example.test", "Anne-pass-1"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await SignInAsync("Ünal@x.example", "Unal-pass-1"));
+        Assert.Equal("Änne@example.test", (await fixture.ReloadAsync(anne.Id)).PrincipalName);
+    }
+
     private static async Task<HttpResponseMessage> PostProfileAsync(HttpClient client, params (string Key, string Value)[] fields)
     {
         var url = new Uri("/account", UriKind.Relative);
