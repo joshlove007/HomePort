@@ -50,8 +50,8 @@
                         </MudList>
                     }
                     <div class="d-flex gap-3 flex-wrap">
-                        <MudTextField @bind-Value="_form.Latitude" Label="Latitude" Placeholder="30.26715" HelperText="Decimal degrees, -90 to 90." />
-                        <MudTextField @bind-Value="_form.Longitude" Label="Longitude" Placeholder="-97.74306" HelperText="Decimal degrees, -180 to 180." />
+                        <MudTextField Immediate="true" @bind-Value="_form.Latitude" Label="Latitude" Placeholder="30.26715" HelperText="Decimal degrees, -90 to 90." />
+                        <MudTextField Immediate="true" @bind-Value="_form.Longitude" Label="Longitude" Placeholder="-97.74306" HelperText="Decimal degrees, -180 to 180." />
                     </div>
                     <MudSelect T="string" @bind-Value="_form.Units" Label="Units"
                                HelperText="Imperial uses °F, mph, inches and the US air quality index; metric °C, km/h, mm and the European one.">
@@ -67,9 +67,9 @@
                     <MudSwitch T="bool" @bind-Value="_form.WeatherEnabled" Color="Color.Primary" Label="Weather and forecast" />
                     <MudSwitch T="bool" @bind-Value="_form.AirQualityEnabled" Color="Color.Primary" Label="Air quality" />
                     <MudSwitch T="bool" @bind-Value="_form.PollenEnabled" Color="Color.Primary" Label="Pollen (Europe only, in season)" />
-                    <MudTextField @bind-Value="_form.Header" Label="Title" MaxLength="WeatherAdmin.MaxHeaderLength" HelperText="Empty shows Weather & Air." />
+                    <MudTextField Immediate="true" @bind-Value="_form.Header" Label="Title" MaxLength="WeatherAdmin.MaxHeaderLength" HelperText="Empty shows Weather & Air." />
                     <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Label="Show the title" />
-                    <DurationField Label="Refresh" @bind-Milliseconds="_form.RefreshMs" HelperText="How often the card reloads. 0 loads once when the page opens." />
+                    <RefreshField Seconds="_form.RefreshMs / 1000" SecondsChanged="seconds => _form.RefreshMs = seconds * 1000" DefaultSeconds="new WeatherSettings().RefreshMs / 1000" HelperText="How often the card reloads. 0 loads once when the page opens." />
                 </MudStack>
             </MudPaper>
 

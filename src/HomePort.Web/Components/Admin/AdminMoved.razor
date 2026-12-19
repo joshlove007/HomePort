@@ -1,0 +1,27 @@
+@page "/admin/youtube"
+@page "/admin/sso/plex"
+@page "/admin/sso/jellyfin"
+@page "/admin/sso/seerr"
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@inject NavigationManager Navigation
+
+@* Admin pages that moved: bookmarks and links to the old addresses land on the new place (a redirect while
+   prerendering, a client-side move once live). *@
+
+@code {
+    internal static readonly IReadOnlyDictionary<string, string> Moved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["/admin/youtube"] = HomepagePage.Path + "#integrations",
+        ["/admin/sso/plex"] = AppSignOn + "#plex",
+        ["/admin/sso/jellyfin"] = AppSignOn + "#jellyfin",
+        ["/admin/sso/seerr"] = AppSignOn + "#seerr",
+    };
+
+    internal const string AppSignOn = "/admin/sso/apps";
+
+    protected override void OnInitialized()
+    {
+        var path = "/" + Navigation.ToBaseRelativePath(Navigation.Uri).Split('?', '#')[0].TrimEnd('/');
+        Navigation.NavigateTo(Moved.GetValueOrDefault(path, "/admin"), replace: true);
+    }
+}

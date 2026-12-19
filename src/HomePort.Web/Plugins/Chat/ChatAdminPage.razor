@@ -36,9 +36,9 @@
                     <MudSelectItem T="int" Value="id">@label</MudSelectItem>
                 }
             </MudSelect>
-            <MudNumericField T="int" @bind-Value="_settings.MessageLoadLimit" Label="Messages shown" Min="1" Max="ChatSettings.MaxLoadLimit"
+            <MudNumericField T="int" Immediate="true" @bind-Value="_settings.MessageLoadLimit" Label="Messages shown" Min="1" Max="ChatSettings.MaxLoadLimit"
                              HelperText="The newest messages people see when they open the chat." />
-            <MudNumericField T="int" @bind-Value="_settings.RetentionDays" Label="Keep messages for" Min="0" Max="3650"
+            <MudNumericField T="int" Immediate="true" @bind-Value="_settings.RetentionDays" Label="Keep messages for" Min="0" Max="3650"
                              Adornment="Adornment.End" AdornmentText="days" HelperText="Older messages are deleted once a day. 0 keeps them." />
         </MudStack>
     </MudPaper>

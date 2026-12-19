@@ -28,14 +28,14 @@
                     {
                         <MudAlert Severity="Severity.Info" Class="mt-2">Only admins can change the connection, the password and the certificate options, and test the connection.</MudAlert>
                     }
-                    <MudTextField @bind-Value="_form.Url" Label="Web UI URL" Placeholder="http://qbittorrent.lan:8080" Class="mt-2" Disabled="!_isAdmin"
+                    <MudTextField Immediate="true" @bind-Value="_form.Url" Label="Web UI URL" Placeholder="http://qbittorrent.lan:8080" Class="mt-2" Disabled="!_isAdmin"
                                   HelperText="The address HomePort's server uses to reach qBittorrent." />
                     <MudSelect T="string" @bind-Value="_form.ApiVersion" Label="Web API" Class="mt-4" Disabled="!_isAdmin">
                         <MudSelectItem T="string" Value="@QBittorrentSettings.CurrentApi">v2 (qBittorrent 4.1 and later)</MudSelectItem>
                         <MudSelectItem T="string" Value="@QBittorrentSettings.LegacyApi">Legacy (qBittorrent before 4.1)</MudSelectItem>
                     </MudSelect>
-                    <MudTextField @bind-Value="_form.Username" Label="Username" Class="mt-4" Disabled="!_isAdmin" />
-                    <MudTextField @bind-Value="_password" Label="Password" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
+                    <MudTextField Immediate="true" @bind-Value="_form.Username" Label="Username" Class="mt-4" Disabled="!_isAdmin" />
+                    <MudTextField Immediate="true" @bind-Value="_password" Label="Password" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
                                   HelperText="Write-only. Leave as is to keep the stored password, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
                     <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
                     <MudSwitch @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin" Label="Check the HTTPS certificate against the custom CA uploaded under Homepage widgets" />
@@ -51,8 +51,7 @@
                     <MudSwitch @bind-Value="_form.HideSeeding" Color="Color.Primary" Label="Hide seeding torrents" />
                     <MudSwitch @bind-Value="_form.HideCompleted" Color="Color.Primary" Label="Hide completed, paused torrents" />
                     <MudSwitch @bind-Value="_form.Combine" Color="Color.Primary" Label="Title the card &quot;Downloaders&quot; (combined with other download clients once HomePort has them)" />
-                    <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
-                                     HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+                    <RefreshField @bind-Seconds="_refreshSeconds" DefaultSeconds="new HomePort.Integrations.QBittorrent.QBittorrentSettings().RefreshMs / 1000" Class="mt-4" />
                     @if (_form.SocksEnabled)
                     {
                         <MudAlert Severity="Severity.Info" Class="mt-4">

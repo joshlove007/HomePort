@@ -16,7 +16,9 @@ public abstract class DownloaderSettings
 
     public bool UseCustomCertificate { get; set; }
 
-    public int RefreshMs { get; set; } = 60_000;
+    public const int DefaultRefreshMs = 60_000;
+
+    public int RefreshMs { get; set; } = DefaultRefreshMs;
 
     /// <summary>
     /// Where the app is and how to reach it; null when the URL is empty or not a usable http(s) URL. Requests get the
