@@ -73,8 +73,9 @@ internal static class SsoAdmin
             return refused;
         }
 
+        // Saved: reload even if the caller has gone, or the gate keeps the old Jellyfin settings until the next change.
         await using var scope = scopes.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<Gate.Proxy.GateConfig>().ReloadAsync(cancellationToken);
+        await scope.ServiceProvider.GetRequiredService<Gate.Proxy.GateConfig>().ReloadAsync(CancellationToken.None);
         return null;
     }
 

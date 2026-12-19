@@ -100,16 +100,18 @@ internal static class ConfigUpdate
             return null;
         }, cancellationToken);
 
+        // The gate hands Jellyfin's session to Jellyfin's host (JellyfinHandoff), so it reads those settings again. The
+        // settings are committed: reload even if the caller has gone, and before anything else that can be cancelled,
+        // since a retried PUT changes nothing and wouldn't reload.
+        if (saved is null && plan.Changed.Any(IsJellyfinGateKey))
+        {
+            await services.GetRequiredService<Gate.Proxy.GateConfig>().ReloadAsync(CancellationToken.None);
+        }
+
         // Committed: Pi-holes no longer configured as saved get their cached sessions logged out.
         if (saved is null && plan.Changed.Any(key => key is "piholeURL" or "piholeToken"))
         {
             await Homepage.Widgets.Pihole.PiholeSource.ReconcileAsync(services, cancellationToken);
-        }
-
-        // The gate hands Jellyfin's session to Jellyfin's host (JellyfinHandoff), so it reads those settings again.
-        if (saved is null && plan.Changed.Any(IsJellyfinGateKey))
-        {
-            await services.GetRequiredService<Gate.Proxy.GateConfig>().ReloadAsync(cancellationToken);
         }
 
         return saved;
