@@ -12,6 +12,12 @@ public enum ValueKind
 
     /// <summary>JSON object text (group mappings), becomes a JSON object; empty text becomes <c>{}</c>.</summary>
     JsonObject,
+
+    /// <summary>
+    /// A JSON list kept as JSON text (HealthChecks' services): a list or keyed object (a PHP array), stored compact.
+    /// Empty text stays empty; anything else isn't one.
+    /// </summary>
+    JsonText,
 }
 
 /// <summary>

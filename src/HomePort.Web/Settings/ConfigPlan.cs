@@ -6,6 +6,7 @@ using HomePort.Import;
 using HomePort.Integrations.Netdata;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Plugins.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Settings;
@@ -129,7 +130,7 @@ internal sealed class ConfigPlan
     /// </summary>
     private static JsonNode? Normalise(SettingRule rule, JsonNode? value)
     {
-        var setting = SettingsMap.ToSetting(rule, ConfigUpdate.Raw(value), out var valid);
+        var setting = SettingsMap.ToSetting(rule, ConfigUpdate.Raw(rule, value), out var valid);
         if (!valid || (rule.Property == "groupMappings" && setting is JsonObject mappings && !GroupMappings(mappings)))
         {
             return null;
@@ -298,6 +299,12 @@ internal sealed class ConfigPlan
                 // Netdata's custom charts become queries, so a changed value must be charts HomePort can query. Checked
                 // only when it changes, so an imported value HomePort doesn't understand can still be saved back.
                 if (rule.Key == "netdataCustom" && !NetdataMetrics.AllValid(value as JsonObject))
+                {
+                    return AdminError.Invalid(rule.Key);
+                }
+
+                // The HealthChecks plugin's services are requested and pinged, so a changed list must be one it can run.
+                if (rule.Key == HealthCheckItem.ConfigKey && !HealthCheckItem.TryParseStrict(value?.GetValue<string>(), out _))
                 {
                     return AdminError.Invalid(rule.Key);
                 }

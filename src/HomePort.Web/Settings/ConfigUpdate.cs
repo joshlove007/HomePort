@@ -125,4 +125,8 @@ internal static class ConfigUpdate
         JsonObject => value.ToJsonString(),
         _ => SettingsMap.Scalar(value),
     };
+
+    /// <summary><see cref="Raw(JsonNode?)"/> for <paramref name="rule"/>: a setting that holds JSON keeps an array or object as its JSON.</summary>
+    internal static object? Raw(SettingRule rule, JsonNode? value) =>
+        rule.Kind == ValueKind.JsonText && value is JsonArray or JsonObject ? value.ToJsonString() : Raw(value);
 }

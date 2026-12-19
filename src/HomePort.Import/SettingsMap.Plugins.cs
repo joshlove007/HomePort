@@ -13,7 +13,7 @@ public static partial class SettingsMap
 
         new("healthchecks", "enabled", "HEALTHCHECKS-enabled", Flag, false),
         new("healthchecks", "pingUrl", "HEALTHCHECKS-PingURL", Text, "https://hc-ping.com/"),
-        new("healthchecks", "items", "HEALTHCHECKS-all-items", Text, ""),
+        new("healthchecks", "items", "HEALTHCHECKS-all-items", ValueKind.JsonText, ""),
         new("healthchecks", "unauthorizedIsUp", "HEALTHCHECKS-401-enabled", Flag, false),
         new("healthchecks", "forbiddenIsUp", "HEALTHCHECKS-403-enabled", Flag, false),
         new("healthchecks", "runGroupId", "HEALTHCHECKS-Auth-include", Number, 1),

@@ -63,6 +63,9 @@ internal sealed partial class HealthCheckItem
 {
     public const int MaxItems = 100;
 
+    /// <summary>Organizr's config key for the list.</summary>
+    public const string ConfigKey = "HEALTHCHECKS-all-items";
+
     public string Name { get; set; } = string.Empty;
 
     public string Uuid { get; set; } = string.Empty;
@@ -104,8 +107,21 @@ internal sealed partial class HealthCheckItem
             : "Addresses must be http:// or https:// without a user name or password";
     }
 
-    public static List<HealthCheckItem> Parse(string? json)
+    public static List<HealthCheckItem> Parse(string? json) => Read(json, out _);
+
+    /// <summary>
+    /// The list when every entry is an object HomePort can run (<see cref="Problem"/>), there are at most
+    /// <see cref="MaxItems"/> and it's JSON at all; empty text is an empty list. For lists someone sends, not imported ones.
+    /// </summary>
+    public static bool TryParseStrict(string? json, out List<HealthCheckItem> items)
     {
+        items = Read(json, out var clean);
+        return clean && items.All(item => item.Problem() is null);
+    }
+
+    private static List<HealthCheckItem> Read(string? json, out bool clean)
+    {
+        clean = true;
         var items = new List<HealthCheckItem>();
         if (string.IsNullOrWhiteSpace(json))
         {
@@ -119,6 +135,7 @@ internal sealed partial class HealthCheckItem
         }
         catch (JsonException)
         {
+            clean = false;
             return items;
         }
 
@@ -129,6 +146,7 @@ internal sealed partial class HealthCheckItem
             JsonObject map => map.Select(pair => pair.Value).ToList(),
             _ => [],
         };
+        clean = root is JsonArray or JsonObject && entries.Count <= MaxItems && entries.All(entry => entry is JsonObject);
         foreach (var entry in entries.OfType<JsonObject>().Take(MaxItems))
         {
             var fields = entry.ToDictionary(pair => pair.Key.Replace("_", string.Empty, StringComparison.Ordinal).Replace("-", string.Empty, StringComparison.Ordinal),

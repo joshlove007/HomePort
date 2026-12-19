@@ -69,7 +69,7 @@ public sealed partial class OrganizrImport
             }
 
             // A text setting given as a PHP array (HEALTHCHECKS-all-items) is kept as its JSON.
-            if (raw is OrderedDictionary<string, object?> nested && rule.Kind == ValueKind.Text)
+            if (raw is OrderedDictionary<string, object?> nested && rule.Kind is ValueKind.Text or ValueKind.JsonText)
             {
                 raw = ToJson(nested)!.ToJsonString();
             }
@@ -126,6 +126,7 @@ public sealed partial class OrganizrImport
             {
                 ValueKind.Flag => $"{rule.Key} isn't true or false; Organizr's default is used.",
                 ValueKind.Number => $"{rule.Key} isn't a whole number; Organizr's default is used.",
+                ValueKind.JsonText => $"{rule.Key} isn't a JSON list, so it was imported empty; add the services again.",
                 _ => $"{rule.Key} isn't a JSON object, so it was imported empty; set the group mappings again.",
             });
         }
