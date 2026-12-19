@@ -81,9 +81,17 @@
       return;
     }
 
+    // Messages can arrive out of order (a late event or send answer): keep them in id order, and like the history
+    // keep only the newest the settings allow, so a late old one never pushes out newer ones.
+    const id = Number(message.id);
+    const items = Array.from(log.children);
+    if (items.length >= limit && items.every((item) => Number(item.dataset.id) > id)) {
+      return;
+    }
+
     const follow = atBottom() || message.userId === me;
-    log.appendChild(render(message));
-    // Like the history: only the newest messages the settings allow.
+    const next = items.find((item) => Number(item.dataset.id) > id);
+    log.insertBefore(render(message), next ?? null);
     while (log.children.length > limit) {
       log.firstElementChild.remove();
     }
