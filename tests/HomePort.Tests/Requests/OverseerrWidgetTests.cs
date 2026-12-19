@@ -25,7 +25,7 @@ public sealed class OverseerrWidgetTests : IDisposable
 
     // Read when the app is first used, so a test may change them before its first request.
     // Generous, so a busy machine never turns a fake's instant answer into a timeout; the stalled test sets its own.
-    private TimeSpan _requestTimeout = TimeSpan.FromSeconds(30);
+    private TimeSpan _requestTimeout = TimeSpan.FromMinutes(2);
 
     // The lookups' deadline only fires when a test fires it.
     private OverseerrTitles _titles = new() { Time = new ManualTimers() };
@@ -419,7 +419,8 @@ public sealed class OverseerrWidgetTests : IDisposable
         // One deadline for all nine: firing it once ends the stalled four and the five still waiting.
         Assert.Equal(1, timers.Count);
         timers.FireAll();
-        var (status, body) = await card.WaitAsync(Cancel);
+        // Only a guard against a hang: the deadline has fired, nothing else is waited for.
+        var (status, body) = await card.WaitAsync(TimeSpan.FromMinutes(2), Cancel);
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.All(Rows(body), r => Assert.Equal("Unknown title", r.GetProperty("title").GetString()));
