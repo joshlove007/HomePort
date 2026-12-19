@@ -11,8 +11,8 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261219062438_AddGateCookieForwarding")]
-partial class _20261219062438_AddGateCookieForwarding
+[Migration("20261219065837_AddGateCookieForwarding")]
+partial class _20261219065837_AddGateCookieForwarding
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -707,6 +707,10 @@ partial class _20261219062438_AddGateCookieForwarding
 
                 b.Property<string>("DisplayName")
                     .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("DonorId")
+                    .HasMaxLength(64)
                     .HasColumnType("TEXT");
 
                 b.Property<string>("Email")

@@ -1,0 +1,46 @@
+@attribute [HomepageWidget(TypeId, "PromPage", Order = 45, RefreshSeconds = 60, EnabledKey = "homepagePromPageEnabled",
+    SettingsPage = "/admin/homepage/prompage", Icon = "materialize::list-status", Description = "The services on a PromPage status page, up or down, with their uptime.")]
+@inherits HomepageWidgetComponent
+
+@* Filled in by homepage.js from LoadAsync's JSON (see PromPageCard). The token never leaves the server. Each status has
+   its own symbol as well as its colour. *@
+<style>
+    .hp-widget-prompage [hidden] { display: none !important; }
+    .hp-widget-prompage .hp-pp-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem 1rem; }
+    .hp-widget-prompage .hp-pp-head .hp-widget-title { margin: 0; }
+    .hp-widget-prompage .hp-pp-summary { margin: 0; font-size: .85rem; }
+    .hp-widget-prompage .hp-pp-list { list-style: none; margin: .5rem 0 0; padding: 0; display: grid; gap: .35rem; }
+    .hp-widget-prompage .hp-pp-list.hp-pp-compact { grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr)); gap: .4rem; }
+    .hp-widget-prompage .hp-pp-item { position: relative; display: flex; align-items: center; gap: .5rem; min-width: 0; padding: .4rem .6rem;
+        border: 1px solid var(--hp-border); border-radius: calc(var(--hp-radius) - 4px); background: var(--hp-bg); }
+    .hp-widget-prompage .hp-pp-dot { flex: none; display: inline-grid; place-items: center; width: 1.1rem; height: 1.1rem; border-radius: 50%;
+        background: var(--hp-ok); color: var(--hp-surface); font-size: .7rem; font-weight: 700; line-height: 1; }
+    .hp-widget-prompage .hp-pp-down { border-color: var(--hp-error); }
+    .hp-widget-prompage .hp-pp-down .hp-pp-dot { background: var(--hp-error); }
+    .hp-widget-prompage .hp-pp-text { min-width: 0; flex: 1; display: grid; }
+    .hp-widget-prompage .hp-pp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    .hp-widget-prompage .hp-pp-group { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--hp-muted); font-size: .75rem; }
+    .hp-widget-prompage .hp-pp-meta { flex: none; color: var(--hp-muted); font-size: .8rem; font-variant-numeric: tabular-nums; }
+    .hp-widget-prompage .hp-pp-compact .hp-pp-status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>
+
+<header class="hp-pp-head">
+    <h2 class="hp-widget-title" data-hp-text="title" data-hp-show="showTitle">Status Page</h2>
+    <p class="hp-muted hp-pp-summary" data-hp-text="summary" data-hp-show="summary" hidden></p>
+</header>
+<p class="hp-widget-error" role="status" data-hp-text="problem" data-hp-show="problem" hidden></p>
+<p class="hp-muted" data-hp-show="empty" hidden>PromPage has no services yet.</p>
+<ul class="hp-pp-list" data-hp-list="services" data-hp-class="hp-pp-compact:compact" aria-label="Services">
+    <template>
+        <li class="hp-pp-item" data-hp-attr="title:label" data-hp-class="hp-pp-up:up; hp-pp-down:down">
+            <span class="hp-pp-dot" aria-hidden="true" data-hp-text="symbol"></span>
+            <span class="hp-pp-text">
+                <span class="hp-pp-name" data-hp-text="name"></span>
+                <span class="hp-pp-group" data-hp-text="group" data-hp-show="group"></span>
+            </span>
+            <span class="hp-pp-meta" data-hp-text="uptime" data-hp-show="uptime"></span>
+            <span class="hp-pp-meta hp-pp-status" data-hp-text="status"></span>
+        </li>
+    </template>
+</ul>
+<p class="hp-muted" data-hp-text="more" data-hp-show="more" hidden></p>

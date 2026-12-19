@@ -50,6 +50,7 @@ internal static class CredentialBindings
         new("homepage.tautulli", ["homepage.tautulli.apiKey"], [], TautulliAddress),
         new("homepage.uptimekuma", ["homepage.uptimekuma.apiKey"], [], IntegrationAddress),
         new("homepage.healthchecks", ["homepage.healthchecks.apiKey"], [], HealthChecksAddresses),
+        new("homepage.prompage", ["homepage.prompage.token"], [], IntegrationAddress),
         new("homepage.pihole", ["homepage.pihole.token"], [], PiholeAddresses),
         new("homepage.adguard", ["homepage.adguard.password"], [], IntegrationAddress),
         new("homepage.jackett", ["homepage.jackett.apiKey"], [], IntegrationAddress),
