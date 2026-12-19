@@ -264,8 +264,9 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   no tab of their own get a small `no-store` page instead of a redirect, because only the browser knows the `#<name>`:
   portal.js sends `/#<name>` on to `/tab/<name>` (always a site-relative path, the name URL-encoded) and anything else
   to `/signin`; without JavaScript a `<noscript>` refresh goes to `/signin`.
-- Tabs are reached through the sidebar or the app launcher (the 9-dot button, `Components/Portal/AppLauncher.razor`).
-  The `portal` section's `navigationStyle` (`sidebar`, the default, or `launcher`: no sidebar, content full width) is
+- Tabs are reached through the sidebar or the app launcher (the 9-dot button, `Components/Portal/AppLauncher.razor`),
+  never both; the quick switcher (Ctrl+K) works with either. The `portal` section's `navigationStyle` (`sidebar`,
+  the default: the header's menu button hides and shows it; or `launcher`: no sidebar, content full width) is
   the default, set on *Admin > Portal > Menu*; signed-in people can pick their own on `/account/preferences`, stored in their own
   section `portal.user.<id>` (`UserPortalSettings`). `PortalNavigation.Resolve` decides; guests get the default.
 - Admin lists (`wwwroot/css/admin-lists.css`, loaded by AdminLayout; Tabs, Categories and Groups use it, and any
@@ -347,6 +348,39 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   the thing: "Menu settings saved", "Tab deleted" (no "Saved!" and no trailing period); it shows as a neutral
   inverse-surface toast. Errors say what to do next.
 
+### Tab shell
+
+- **Loading and failure.** Each iframe pane has `FramePaneStatus.razor` under its iframe; `portal.js` sets `data-state`
+  on the pane: `pending` (the app stays hidden under `--hp-bg`, so dark mode never flashes white; `visibility: hidden` while covered, so Tab and screen readers skip it; only under `.hp-scripted`, which `js/portal-start.js` sets), `loading` after
+  300ms (logo, "Opening <app>…", a 2px bar), `loaded`, or `failed` with `data-reason`. `js/portal-start.js` runs before
+  the markup so an app that loads before `portal.js` still counts. The failure panel offers Open in a new window, Try
+  again, Edit tab (Co-Admin and up) and, after a timeout, Show the page anyway. A browser can't see into another
+  site's frame (an app refusing to be framed fires `load` like any other), so the detectable reasons are: `timeout`
+  (no `load` in 8 seconds), `insecure` (http:// app in an https:// portal, except localhost), `blocked` (a same-origin
+  frame left at `about:blank`, or the server hint below). For the rest, the header shows Reload and Open in a new
+  window while an iframe tab is open (`HeaderModel.ShowTabActions`/`FrameUrl`, `hp:tabshown` carries `url`).
+- **Server hint (TODO, tab editor).** An admin-only, cached check of a *saved* tab URL's `X-Frame-Options` and
+  `Content-Security-Policy: frame-ancestors` belongs with the tab editor. When it knows a tab can't be framed by the
+  portal's origin, render `data-frame-hint="blocked"` on that tab's `section.hp-pane` in `Home.razor`: `portal.js`
+  then shows the failure panel straight away instead of loading the app (Try again still loads it). The panel's Edit
+  tab link is `/admin/tabs?edit=<tab id>` (`FramePaneStatus.EditHref`); the tabs page should open that tab's editor.
+- **Quick switcher.** Ctrl+K / Cmd+K, `/` (when not typing) or the header's Search pill (wide screens) opens
+  `Components/Portal/QuickSwitcher.razor` (`js/palette.js`): every tab the caller can see and, for Co-Admin and up, the
+  admin pages from `AdminNav` (`QuickSwitcherEntries.For`). Rows are links; tab rows carry `data-hp-tab`, so Enter
+  opens them the way the sidebar does. Portal pages only for now; the admin layout could render the same markup.
+- **Remembered categories.** The sidebar's open and closed categories are kept in `localStorage` under
+  `homeport.menu.<hash>` (`data-hp-store` on `#hp-sidebar`: the first 16 hex digits of SHA-256 of
+  `homeport-menu:<user id>`, `guest` for guests), by category name. Only what people click counts, so the admin's
+  "expanded by default" still applies to the other categories. On wide screens the menu button hides the sidebar,
+  remembered as `homeport.sidebar.<hash>` = `hidden`; `js/portal-start.js` (given the hash as `data-hp-store`) applies it
+  before the first paint. On phones the sidebar slides over the content instead.
+- **Icons.** App icons are drawn bare by default; the `portal` section's `iconBackgrounds` (`none` or `subtle`, on
+  *Admin > Portal > Menu*) puts them on a theme-aware tile (`data-icon-tiles="subtle"` on `.hp-portal`, tokens
+  `--hp-icon-tile*`). Font glyphs and letters use the text colour, so they read in both themes either way.
+- **Scrollbars.** The sidebar, launcher and quick switcher share thin overlay-style scrollbars (`app.css`): 8px with a
+  kept gutter (`scrollbar-gutter: stable`, no shift when scrolling starts), a rounded thumb in the text colour at low
+  opacity, no track or arrows; `scrollbar-width`/`scrollbar-color` for Firefox only.
+
 ### Header
 
 One header for the whole product: `Components/Layout/HomePortHeader.razor`, given a `HeaderModel`
@@ -357,12 +391,12 @@ exactly) so moving between the portal and admin feels like one app.
 | --- | --- |
 | Height | 64px (`--hp-header-height`; MudBlazor `AppbarHeight`). |
 | Colours | Light: `--hp-surface` (#ffffff) background, `--hp-text` (#0f172a) text, 1px `--hp-border` (#e2e8f0) bottom divider. Dark: #0b1220 background, #e2e8f0 text, 1px #1e293b divider. Tokens `--hp-header-bg`, `--hp-header-text`, `--hp-header-border`. |
-| Order | `[menu, narrow screens with a sidebar only] [apps 9-dot] [logo 32px + "HomePort" (+ open tab name on narrow screens)] [spacer] [admin gear, Co-Admin and up] [avatar menu]`. Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. |
+| Order | `[menu (hamburger), sidebar navigation only] [apps 9-dot, launcher navigation only; never in the admin] [logo 32px + "HomePort" (+ open tab name on narrow screens)] [spacer] [reload + open in new window, while an iframe tab is open; reload on wide screens only] [Search pill, wide screens, when the page has a quick switcher] [admin gear, Co-Admin and up] [avatar menu]`. Guests: a theme button and "Sign in" (not on `/signin`) instead of the avatar menu. |
 | Brand | `a.hp-brand` to `/`: `homeport-logo.svg` at 32x32, then `span.hp-brand-name` "HomePort" (Inter 700, 1.25rem), optional `span.hp-brand-tag` (e.g. "Admin"). |
 | Icon buttons | `.hp-icon-button`: 40px circle, Material icon at 24px (`currentColor`), hover and open state `--hp-hover`, focus ring 2px `--hp-focus`, `aria-label` and `title` on each. |
 | Account menu | `details.hp-usermenu[data-hp-popup]`, avatar 32px; panel `.hp-usermenu-panel` (240px, radius 12px, `--hp-shadow`): name, Account, Admin, speed test, Theme, Sign out. |
-| Theme | Three states in the menus: System / Light / Dark (`button[data-hp-theme-choice]`, `aria-pressed`). Cookie `homeport_theme` = `light` or `dark`, `Path=/`, `SameSite=Lax`, one year, `Secure` on https; absent means System. The server renders `data-theme` on `.hp-portal`; `<meta name="theme-color">` comes from `Components/Layout/ThemeColor.razor` in `App.razor`. |
-| Script | `wwwroot/js/header.js` (load once per page). Event delegation on `document`, so it survives interactive re-renders. Emits `hp:launcheropen` and `hp:themechange` (`detail: { choice, dark }`, for MudBlazor's dark mode); listens for `hp:tabshown` (`detail: { name }`). `window.HomePortHeader.applyTheme('system'|'light'|'dark')`. |
+| Theme | Three states in the menus: System / Light / Dark (`button[data-hp-theme-choice]`, `aria-pressed`). Cookie `homeport_theme` = `light` or `dark`, `Path=/`, `SameSite=Lax`, one year, `Secure` on https; absent means System. The server renders `data-theme` on `.hp-portal`; `<meta name="theme-color">` comes from `Components/Layout/ThemeColor.razor` in `App.razor`; `js/header.js` and `signin.js` swap it when the choice changes (one tag, or a light and a dark one for System). |
+| Script | `wwwroot/js/header.js` (load once per page). Event delegation on `document`, so it survives interactive re-renders. Emits `hp:launcheropen`, `hp:tabreload` and `hp:themechange` (`detail: { choice, dark }`, for MudBlazor's dark mode); listens for `hp:tabshown` (`detail: { name, url }`). `window.HomePortHeader.applyTheme('system'|'light'|'dark')`. The launcher closes when focus leaves both it and the Apps button; a new-window tile puts focus back on the Apps button. |
 | Links | Plain `href`s (`/`, `/admin`, `/account`, `/tab/<name>`); inside an interactive layout wrap the header in `data-enhance-nav="false"` so portal links do a full page load. |
 - Profile pictures (`Users/Avatars/`) are files in `<DataPath>/images/avatars`, served at `/images/avatars/<file>` to
   signed-in users; `users.Image` reads `images/avatars/<file>?v=<version>`. A signed-in hook copies them from the

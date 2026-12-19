@@ -3,8 +3,8 @@ using HomePort.Data;
 namespace HomePort.Web.Tabs;
 
 /// <summary>
-/// How people move between tabs: the <c>sidebar</c> (with the app launcher in the header too) or only the
-/// <c>launcher</c>, with the content full width. The admin sets the default (<see cref="PortalSettings.NavigationStyle"/>);
+/// How people move between tabs, one or the other: the <c>sidebar</c> (no app launcher) or the <c>launcher</c> (no
+/// sidebar, the content full width). The admin sets the default (<see cref="PortalSettings.NavigationStyle"/>);
 /// each signed-in user may pick their own on the account page, stored in their own settings section.
 /// </summary>
 internal static class PortalNavigation

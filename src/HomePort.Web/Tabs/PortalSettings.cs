@@ -36,6 +36,15 @@ internal sealed class PortalSettings
     /// </summary>
     public string NavigationStyle { get; set; } = PortalNavigation.Sidebar;
 
+    /// <summary>
+    /// <c>none</c> (the default: app icons drawn bare) or <c>subtle</c> (on a theme-aware tile). HomePort's own, set on
+    /// Admin › Portal › Menu.
+    /// </summary>
+    public string IconBackgrounds { get; set; } = "none";
+
+    [JsonIgnore]
+    public bool SubtleIconTiles => string.Equals(IconBackgrounds?.Trim(), "subtle", StringComparison.OrdinalIgnoreCase);
+
     [JsonIgnore]
     public bool UnsortedAtBottom => string.Equals(UnsortedTabs?.Trim(), "bottom", StringComparison.OrdinalIgnoreCase);
 

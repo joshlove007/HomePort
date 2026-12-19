@@ -1,0 +1,60 @@
+@* The quick switcher: Ctrl+K (Cmd+K on a Mac), "/" or the header's Search pill opens it. A search box over every tab
+   the caller can see and, for Co-Admins and up, the admin pages; js/palette.js filters and moves the selection, and
+   Enter opens the entry the way the sidebar does (tab links carry data-hp-tab, so portal.js switches panes). The
+   rows are links, so a mouse works without any of that. *@
+<div id="hp-palette" class="hp-palette" hidden>
+    <div class="hp-palette-scrim" data-hp-palette-close></div>
+    <div class="hp-palette-box" role="dialog" aria-modal="true" aria-labelledby="hp-palette-label">
+        <div class="hp-palette-field">
+            <label id="hp-palette-label" for="hp-palette-input" class="hp-visually-hidden">Go to</label>
+            @HomePortHeader.Svg(Icons.Material.Filled.Search)
+            <input id="hp-palette-input" type="text" role="combobox" aria-autocomplete="list" aria-expanded="true"
+                   aria-controls="hp-palette-list" autocomplete="off" spellcheck="false" placeholder="@Placeholder" />
+            <kbd class="hp-palette-esc">Esc</kbd>
+        </div>
+        <ul id="hp-palette-list" class="hp-palette-list" role="listbox" aria-label="Results">
+            @for (var i = 0; i < Entries.Count; i++)
+            {
+                var entry = Entries[i];
+                <li role="presentation">
+                    <a id="@($"hp-palette-option-{i}")" class="hp-palette-option" role="option" aria-selected="false" tabindex="-1"
+                       href="@entry.Href" data-hp-tab="@entry.TabName" data-hp-name="@entry.Name" data-hp-detail="@entry.Detail"
+                       target="@(entry.NewWindow ? "_blank" : null)" rel="@(entry.NewWindow ? "noopener" : null)">
+                        @if (entry.Icon is { } icon)
+                        {
+                            <span class="hp-icon-tile"><TabIconView Icon="icon" /></span>
+                        }
+                        else
+                        {
+                            <span class="hp-palette-glyph">@HomePortHeader.Svg(entry.Svg!)</span>
+                        }
+                        <span class="hp-palette-name">@entry.Name</span>
+                        @if (entry.Detail is { } detail)
+                        {
+                            <span class="hp-palette-detail">@detail</span>
+                        }
+                        @if (entry.NewWindow)
+                        {
+                            <svg class="hp-newwindow" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true" focusable="false">@((MarkupString)Icons.Material.Filled.NorthEast)</svg>
+                            <span class="hp-visually-hidden">(opens in a new window)</span>
+                        }
+                    </a>
+                </li>
+            }
+        </ul>
+        <p class="hp-palette-empty hp-muted" role="status" hidden>Nothing matches.</p>
+        <p class="hp-palette-hint" aria-hidden="true">
+            <span><kbd>↑</kbd><kbd>↓</kbd> to move</span>
+            <span><kbd>Enter</kbd> to open</span>
+            <span><kbd>Esc</kbd> to close</span>
+        </p>
+    </div>
+</div>
+
+@code {
+    /// <summary>Tabs in menu order, then admin pages; see <see cref="QuickSwitcherEntries.For"/>.</summary>
+    [Parameter, EditorRequired]
+    public IReadOnlyList<QuickSwitcherEntry> Entries { get; set; } = [];
+
+    private string Placeholder => Entries.Any(entry => entry.Svg is not null) ? "Search apps and admin pages" : "Search apps";
+}
