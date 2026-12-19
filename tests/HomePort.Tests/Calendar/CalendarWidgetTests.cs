@@ -367,7 +367,7 @@ public sealed class CalendarWidgetTests : IDisposable
         Assert.DoesNotContain("synthetic failure", string.Join('\n', _factory.Logs.Entries.Select(e => e.Message)), StringComparison.Ordinal);
     }
     [Fact]
-    public async Task Nothing_readable_is_a_card_failure_or_the_usual_unreachable_answer()
+    public async Task Nothing_readable_is_a_card_failure_naming_the_sources()
     {
         _servers.Feeds["cal.test/family.ics"] = _ => new HttpResponseMessage(HttpStatusCode.Unauthorized);
         await SetUpAsync(FamilyFeed);
@@ -382,6 +382,76 @@ public sealed class CalendarWidgetTests : IDisposable
             await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(CalendarSettings.IcalSecret, "https://down.test/x.ics", Cancel);
         }
 
-        Assert.Equal(HttpStatusCode.BadGateway, (await CardAsync(user)).Status);
+        var (downStatus, down) = await CardAsync(user);
+        Assert.Equal((HttpStatusCode.OK, HomepageCardFailure.Unavailable), (downStatus, down.GetProperty("failure").GetString()));
+        Assert.Equal(["Calendar 1"], down.GetProperty("failureNames").EnumerateArray().Select(n => n.GetString()));
+    }
+
+    [Fact]
+    public async Task When_every_source_fails_the_card_names_them_never_their_addresses()
+    {
+        _servers.Feeds["cal.test/family.ics"] = _ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        await SetUpAsync($"{FamilyFeed},https://alice:pw%2Fsecret@down.test/holidays.ics",
+            [new IcalFeedSettings { Name = "Family" }, new IcalFeedSettings { Name = "Holidays" }]);
+        using var user = await UserAsync();
+
+        var (status, card) = await CardAsync(user);
+
+        Assert.Equal((HttpStatusCode.OK, HomepageCardFailure.Unavailable), (status, card.GetProperty("failure").GetString()));
+        Assert.Equal(["Family", "Holidays"], card.GetProperty("failureNames").EnumerateArray().Select(n => n.GetString()));
+        AssertNoAddresses(card.GetRawText());
+    }
+
+    [Fact]
+    public async Task With_one_source_up_the_grid_stays_and_the_failed_ones_are_named_under_it()
+    {
+        _servers.Feed("cal.test/family.ics", Ics(("a", Now.AddHours(30), "Family dinner")));
+        _servers.Feeds["work.test/work.ics"] = _ => new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        await SetUpAsync($"{FamilyFeed},https://alice:pw%2Fsecret@down.test/holidays.ics,{WorkFeed}",
+            [new IcalFeedSettings { Name = "Family" }, new IcalFeedSettings { Name = "Holidays" }, new IcalFeedSettings { Name = "Work" }]);
+        using var user = await UserAsync();
+
+        var (status, card) = await CardAsync(user);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.False(card.TryGetProperty("failure", out var failure) && failure.ValueKind != JsonValueKind.Null);
+        Assert.Equal(["Family dinner"], Titles(card.GetProperty("events")));
+        // Holidays didn't answer; Work refused its address's key, so it needs a look in settings.
+        Assert.Equal([("Family", false, false), ("Holidays", true, false), ("Work", true, true)],
+            card.GetProperty("sources").EnumerateArray().Select(s => (s.GetProperty("label").GetString()!, s.GetProperty("failed").GetBoolean(), s.GetProperty("fix").GetBoolean())));
+        AssertNoAddresses(card.GetRawText());
+    }
+
+    private static void AssertNoAddresses(string text)
+    {
+        foreach (var secret in new[] { Token, "pw/secret", "pw%2Fsecret", "alice", "cal.test", "down.test", "work.test", "https://" })
+        {
+            Assert.DoesNotContain(secret, text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void The_failed_sources_are_named_in_the_cards_own_words()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "HomePort.slnx")))
+        {
+            root = root.Parent;
+        }
+
+        var web = Path.Combine(root!.FullName, "src", "HomePort.Web");
+        var chrome = File.ReadAllText(Path.Combine(web, "wwwroot", "js", "homepage.js"));
+        var script = File.ReadAllText(Path.Combine(web, "wwwroot", "js", "widgets", "calendar.js"));
+        var markup = File.ReadAllText(Path.Combine(web, "Homepage", "Widgets", "Calendar", "CalendarWidget.razor"));
+
+        // Every source down: the card's panel (with its Retry) says "Sonarr and Holidays didn't answer."
+        Assert.Contains("throw new CardFailure(data.failure, data.failureNames);", chrome, StringComparison.Ordinal);
+        Assert.Contains("case 'unavailable': return { severity: 'warn', text: who ? `${who} didn't answer.`", chrome, StringComparison.Ordinal);
+        // Some down: the grid, then one line naming them with its own Retry; no line above the grid.
+        Assert.Contains("`${names(quiet)} didn't answer`", script, StringComparison.Ordinal);
+        Assert.Contains("unanswered(card, state);", script, StringComparison.Ordinal);
+        Assert.Contains("<button type=\"button\" class=\"hp-widget-action hp-cal-retry\" data-hp-retry>Retry</button>", markup, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-hp-text=\"problem\"", markup, StringComparison.Ordinal);
+        Assert.True(markup.IndexOf("data-cal-failed", StringComparison.Ordinal) > markup.IndexOf("data-cal-body", StringComparison.Ordinal));
     }
 }
