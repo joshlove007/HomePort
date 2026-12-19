@@ -1,0 +1,56 @@
+/* Security alerts page (Components/Admin/SecurityAlertsPage.razor). */
+
+.hp-alert-threshold {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 12rem));
+  gap: 16px;
+  padding-left: 52px;
+}
+
+.hp-secret-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.hp-secret-row > .mud-input-control {
+  flex: 1;
+}
+
+.hp-secret-row > .mud-button-root {
+  margin-top: 6px;
+  flex: none;
+}
+
+.hp-alert-test {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 0 8px 8px;
+}
+
+.hp-alert-deliveries td {
+  vertical-align: top;
+}
+
+.hp-alert-deliveries td:first-child {
+  white-space: nowrap;
+}
+
+@media (max-width: 599.98px) {
+  .hp-alert-threshold {
+    grid-template-columns: minmax(0, 1fr);
+    padding-left: 0;
+  }
+
+  .hp-secret-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .hp-alert-deliveries th:nth-child(3),
+  .hp-alert-deliveries td:nth-child(3) {
+    display: none;
+  }
+}
