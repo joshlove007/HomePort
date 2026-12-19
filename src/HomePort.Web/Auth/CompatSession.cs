@@ -21,6 +21,9 @@ internal static class CompatSession
         Invalid,
         NotApproved,
         WrongBrowser,
+
+        /// <summary>The session is fine but behind the lock screen (<see cref="ScreenLock"/>), and the token is used where it was issued.</summary>
+        Locked,
         Valid,
     }
 
@@ -92,7 +95,8 @@ internal static class CompatSession
     /// <summary>
     /// Checks a compat token: <see cref="TokenState.Invalid"/> when it doesn't parse, has a bad signature or has expired,
     /// <see cref="TokenState.NotApproved"/> when its session is gone (revoked, expired, user locked or disabled),
-    /// <see cref="TokenState.WrongBrowser"/> when <c>matchUserAgent</c>/<c>matchUserIp</c> say it was issued elsewhere.
+    /// <see cref="TokenState.WrongBrowser"/> when <c>matchUserAgent</c>/<c>matchUserIp</c> say it was issued elsewhere,
+    /// <see cref="TokenState.Locked"/> when its session is behind the lock screen (from elsewhere: not approved).
     /// Tokens HomePort issued name their session in <c>sid</c>. A token without one is an Organizr token whose session the
     /// importer carried over (opt-in): its row id is <see cref="OrganizrImport.ImportedSessionId"/> of the token, and a
     /// group change since the token was issued revokes it.
@@ -116,70 +120,38 @@ internal static class CompatSession
         }
 
         var sessionId = imported ? OrganizrImport.ImportedSessionId(token!) : claims.SessionId!;
-        var active = await Sessions.FindActiveAsync(db, sessionId, now.UtcDateTime, cancellationToken);
-        if (active is null || active.UserId != claims.UserId)
+        // One read decides both whether the session is usable and whether it's behind the lock screen, so a check
+        // straddling an unlock can't take a usable session for a gone one (and delete its cookie).
+        var snapshot = await Sessions.ReadAsync(db, sessionId, now.UtcDateTime, cancellationToken);
+        if ((snapshot.Active ?? snapshot.Locked) is not { } found || found.UserId != claims.UserId)
         {
             return new TokenCheck(TokenState.NotApproved, claims, null, null);
         }
 
-        if (imported && active.GroupId != claims.GroupId)
+        if (imported && found.GroupId != claims.GroupId)
         {
             await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
             db.AccessChanged();
             return new TokenCheck(TokenState.NotApproved, claims, null, null);
         }
 
-        return await IssuedToThisBrowserAsync(http, db, sessionId, cancellationToken)
-            ? new TokenCheck(TokenState.Valid, claims, active, sessionId)
-            : new TokenCheck(TokenState.WrongBrowser, claims, null, null);
+        var thisBrowser = await IssuedToThisBrowserAsync(http, db, sessionId, cancellationToken);
+        if (snapshot.Active is { } active)
+        {
+            return thisBrowser ? new TokenCheck(TokenState.Valid, claims, active, sessionId) : new TokenCheck(TokenState.WrongBrowser, claims, null, null);
+        }
+
+        // Like a valid token, a locked one only counts from the browser and address it was issued to.
+        return thisBrowser ? new TokenCheck(TokenState.Locked, claims, null, sessionId) : new TokenCheck(TokenState.NotApproved, claims, null, null);
     }
 
-
     /// <summary>
-    /// The session a token names, as <see cref="CheckAsync"/> finds it: its <c>sid</c>, or for an imported Organizr token
-    /// the imported row's id. Null for a token naming an imported session itself, which HomePort never issues.
+    /// For a <see cref="TokenState.Locked"/> check: records its session as this request's locked session
+    /// (<see cref="ScreenLock.LockedSessionId"/>) so the password can unlock it, with the group an imported Organizr
+    /// token was issued for, which the unlock must still find.
     /// </summary>
-    internal static string? SessionIdOf(CompatTokenClaims claims, string token) =>
-        string.IsNullOrEmpty(claims.SessionId) ? OrganizrImport.ImportedSessionId(token)
-        : claims.SessionId.StartsWith(OrganizrImport.ImportedSessionPrefix, StringComparison.Ordinal) ? null
-        : claims.SessionId;
-
-    /// <summary>
-    /// For a token whose session is behind the lock screen: records it as this request's locked session
-    /// (<see cref="ScreenLock.LockedSessionId"/>) so the password can unlock it, but like a valid token only from the
-    /// browser and address it was issued to while <c>matchUserAgent</c>/<c>matchUserIp</c> are on.
-    /// </summary>
-    internal static async Task<bool> NoteIfLockedAsync(HttpContext http, CompatTokenClaims claims, string token, CancellationToken cancellationToken)
-    {
-        if (SessionIdOf(claims, token) is not { } sessionId)
-        {
-            return false;
-        }
-
-        var db = http.RequestServices.GetRequiredService<HomePortDb>();
-        var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
-        if (!await ScreenLock.IsLockedAsync(db, sessionId, claims.UserId, now, cancellationToken))
-        {
-            return false;
-        }
-
-        // As in CheckAsync: an imported Organizr token is revoked once its user's group changed since it was issued.
-        if (string.IsNullOrEmpty(claims.SessionId) &&
-            await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => s.User!.GroupId).FirstAsync(cancellationToken) != claims.GroupId)
-        {
-            await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), cancellationToken);
-            db.AccessChanged();
-            return false;
-        }
-
-        if (!await IssuedToThisBrowserAsync(http, db, sessionId, cancellationToken))
-        {
-            return false;
-        }
-
-        ScreenLock.Note(http, sessionId);
-        return true;
-    }
+    internal static void NoteLocked(HttpContext http, TokenCheck check) =>
+        ScreenLock.Note(http, check.SessionId!, string.IsNullOrEmpty(check.Claims!.SessionId) ? check.Claims.GroupId : null);
 
     // Organizr's optional binding of a session to the browser and address it was issued to (local addresses exempt).
     private static async Task<bool> IssuedToThisBrowserAsync(HttpContext http, HomePortDb db, string sessionId, CancellationToken cancellationToken)

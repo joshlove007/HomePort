@@ -81,12 +81,17 @@ internal static class Sessions
         var db = services.GetRequiredService<HomePortDb>();
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
 
-        var active = sessionId is null ? null : await FindActiveAsync(db, sessionId, now, context.HttpContext.RequestAborted);
-        if (active is null)
+        // One read decides both, so an unlock between two reads can't make a usable session look gone.
+        var snapshot = sessionId is null ? default : await ReadAsync(db, sessionId, now, context.HttpContext.RequestAborted);
+        if (snapshot.Active is not { } active)
         {
             context.RejectPrincipal();
             // A locked screen keeps its cookie, so the password can unlock it again.
-            if (sessionId is null || !await ScreenLock.NoteIfLockedAsync(context.HttpContext, sessionId, null, now, context.HttpContext.RequestAborted))
+            if (snapshot.Locked is not null)
+            {
+                ScreenLock.Note(context.HttpContext, sessionId!);
+            }
+            else
             {
                 await context.HttpContext.SignOutAsync(AuthSetup.Scheme);
             }
@@ -106,19 +111,34 @@ internal static class Sessions
     /// The session and its user's current group, or null when it's revoked, expired, unknown, behind the lock screen
     /// (<see cref="ScreenLock"/>), or the user is locked or disabled.
     /// </summary>
-    internal static async Task<ActiveSession?> FindActiveAsync(HomePortDb db, string sessionId, DateTime now, CancellationToken cancellationToken)
+    internal static async Task<ActiveSession?> FindActiveAsync(HomePortDb db, string sessionId, DateTime now, CancellationToken cancellationToken) =>
+        (await ReadAsync(db, sessionId, now, cancellationToken)).Active;
+
+    /// <summary>
+    /// The session as one read of its row and user finds it: <see cref="SessionSnapshot.Active"/> when usable (as
+    /// <see cref="FindActiveAsync"/>), <see cref="SessionSnapshot.Locked"/> when only the lock screen stands in the way,
+    /// neither when it's revoked, expired, unknown, or the user is locked or disabled.
+    /// </summary>
+    internal static async Task<SessionSnapshot> ReadAsync(HomePortDb db, string sessionId, DateTime now, CancellationToken cancellationToken)
     {
         var row = await db.Sessions.AsNoTracking()
             .Where(s => s.Id == sessionId)
             .Select(s => new { s.UserId, s.Revoked, s.ScreenLocked, s.Expires, s.LastSeen, s.User!.Username, s.User.GroupId, s.User.Locked, s.User.Disabled })
             .FirstOrDefaultAsync(cancellationToken);
 
-        return row is null || row.Revoked || row.ScreenLocked || row.Expires <= now || row.Locked || row.Disabled
-            ? null
-            : new ActiveSession(row.UserId, row.Username, row.GroupId, row.LastSeen, row.Expires);
+        if (row is null || row.Revoked || row.Expires <= now || row.Locked || row.Disabled)
+        {
+            return default;
+        }
+
+        var session = new ActiveSession(row.UserId, row.Username, row.GroupId, row.LastSeen, row.Expires);
+        return row.ScreenLocked ? new SessionSnapshot(null, session) : new SessionSnapshot(session, null);
     }
 
     internal sealed record ActiveSession(int UserId, string Username, int GroupId, DateTime LastSeen, DateTime Expires);
+
+    /// <summary>What <see cref="ReadAsync"/> found: at most one of the two is set.</summary>
+    internal readonly record struct SessionSnapshot(ActiveSession? Active, ActiveSession? Locked);
 
     internal static ClaimsPrincipal CreatePrincipal(int userId, string username, int groupId, string sessionId) =>
         new(new ClaimsIdentity(
