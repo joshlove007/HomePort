@@ -123,7 +123,7 @@ public sealed class OidcAdminActionsTests : IDisposable
     [InlineData("discovery unreachable", false)]
     [InlineData("public client", true)]
     [InlineData("confidential, no secret", false)]
-    [InlineData("not chosen, no secret", true)]
+    [InlineData("not chosen, no secret", false)]
     [InlineData("not chosen, secret undecryptable", false)]
     [InlineData("not chosen, secret file missing", false)]
     [InlineData("secret undecryptable", false)]
@@ -151,8 +151,8 @@ public sealed class OidcAdminActionsTests : IDisposable
                 "secret from a file" or "secret file unreadable" => "file:" + secretFile,
                 _ => string.Empty,
             };
-            // An explicit public client counts without a secret, and so does one whose mode no Admin chose yet while it
-            // has no secret at all (sign-in then sends none); a confidential client can't get in without one.
+            // Only an explicit public client counts without a secret. One whose mode no Admin chose yet counts like a
+            // confidential client: without a secret, only the provider knows whether it would let HomePort in.
             p.ClientAuth = state switch
             {
                 "public client" => OidcProviderSettings.AuthNone,
