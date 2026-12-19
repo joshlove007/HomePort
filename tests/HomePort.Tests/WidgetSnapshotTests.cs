@@ -1,5 +1,8 @@
 using HomePort.Data;
 using HomePort.Integrations.AdGuard;
+using HomePort.Integrations.Emby;
+using HomePort.Integrations.JellyStat;
+using HomePort.Integrations.Trakt;
 using HomePort.Integrations.HealthChecks;
 using HomePort.Integrations.Netdata;
 using HomePort.Integrations.Pihole;
@@ -9,6 +12,12 @@ using HomePort.Integrations.UniFi;
 using HomePort.Integrations.UptimeKuma;
 using HomePort.Web.Homepage;
 using HomePort.Web.Homepage.Widgets.AdGuard;
+using HomePort.Web.Homepage.Widgets.CouchPotato;
+using HomePort.Web.Homepage.Widgets.EmbyLiveTv;
+using HomePort.Web.Homepage.Widgets.JellyStat;
+using HomePort.Web.Homepage.Widgets.SickRage;
+using HomePort.Web.Homepage.Widgets.Trakt;
+using HomePort.Web.Homepage.Widgets.Upcoming;
 using HomePort.Web.Homepage.Widgets.HealthChecks;
 using HomePort.Web.Homepage.Widgets.Netdata;
 using HomePort.Web.Homepage.Widgets.Pihole;
@@ -47,10 +56,17 @@ public sealed class WidgetSnapshotTests : IDisposable
         "uptimekuma" => (UptimeKumaSettings.Section, UptimeKumaSettings.ApiKeySecret, async c => (await UptimeKumaFeed.ReadSavedAsync(c)).Settings.Url),
         "healthchecks" => (HealthChecksSettings.Section, HealthChecksSettings.ApiKeySecret, async c => (await HealthChecksFeed.ReadSavedAsync(c)).Settings.Url),
         "netdata" => (NetdataSettings.Section, null, async c => (await NetdataFeed.ReadSavedAsync(c)).Settings.Url),
-        _ => throw new ArgumentOutOfRangeException(nameof(type)),
+        "couchpotato" => (CouchPotatoApp.Instance.Section, CouchPotatoApp.Instance.TokenSecret, async c => (await KeyedCalendarSource.ReadSavedAsync(c, CouchPotatoApp.Instance)).Settings.Url),
+        "sickrage" => (SickRageApp.Instance.Section, SickRageApp.Instance.TokenSecret, async c => (await KeyedCalendarSource.ReadSavedAsync(c, SickRageApp.Instance)).Settings.Url),
+        // Trakt has no URL: its client id (saved alongside) stands in for it, its access token for the credential.
+        "trakt" => (TraktSettings.Section, TraktSettings.AccessTokenSecret, async c => (await TraktFeed.ReadSavedAsync(c)).Settings.ClientId),
+        // Emby Live TV reads the Emby widget's server and API key.
+        "embylivetvtracker" => (EmbySettings.Section, EmbySettings.ApiKeySecret, async c => (await EmbyLiveTvFeed.ReadSavedAsync(c)).Emby.Url),
+        "jellystat" => (JellyStatSettings.Section, JellyStatSettings.ApiKeySecret, async c => (await JellyStatFeed.ReadSavedAsync(c)).Settings.Url),        _ => throw new ArgumentOutOfRangeException(nameof(type)),
     };
 
-    public static TheoryData<string> Widgets => ["plex", "qbittorrent", "unifi", "pihole", "adguard", "uptimekuma", "healthchecks", "netdata"];
+    public static TheoryData<string> Widgets =>
+        ["plex", "qbittorrent", "unifi", "pihole", "adguard", "uptimekuma", "healthchecks", "netdata", "couchpotato", "sickrage", "trakt", "embylivetvtracker", "jellystat"];
 
     [Theory]
     [MemberData(nameof(Widgets))]
@@ -79,7 +95,7 @@ public sealed class WidgetSnapshotTests : IDisposable
     private async Task SaveAsync(string section, string? secretName, string url, string secret)
     {
         await using var scope = _factory.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(section, new { url, username = "viewer" }, Cancel);
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(section, new { url, internalUrl = url, clientId = url, username = "viewer" }, Cancel);
         var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
         if (secretName is not null)
         {

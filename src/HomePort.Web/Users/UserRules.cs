@@ -287,6 +287,8 @@ internal static class UserRules
         await db.ExternalLogins.Where(l => l.UserId == user.Id).ExecuteDeleteAsync(cancellationToken);
         await db.Secrets.Where(s => s.Name.StartsWith(secretPrefix)).ExecuteDeleteAsync(cancellationToken);
         await db.SpeedtestResults.Where(r => r.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(r => r.UserId, (int?)null), cancellationToken);
+        await db.ChatMessages.Where(m => m.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(m => m.UserId, (int?)null), cancellationToken);
+        await db.Invites.Where(i => i.CreatedByUserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.CreatedByUserId, (int?)null), cancellationToken);
         db.Users.Remove(user);
         await db.SaveChangesAsync(cancellationToken);
     }

@@ -177,6 +177,22 @@ public sealed class CalendarAdminTests : IDisposable
     }
 
     [Fact]
+    public async Task Every_source_colour_counts_as_an_unsaved_change()
+    {
+        var form = await FormAsync();
+        var saved = new HomePort.Web.Components.Admin.FormSnapshot();
+        saved.Take(form);
+
+        foreach (var change in new Action<CalendarForm>[] { f => f.CouchpotatoColor = CalendarColors.Pink, f => f.SickrageColor = CalendarColors.Pink, f => f.TraktColor = CalendarColors.Pink })
+        {
+            var copy = HomePort.Web.Components.Admin.FormSnapshot.Copy(form);
+            change(copy);
+            Assert.True(saved.IsDirty(copy));
+        }
+
+        Assert.False(saved.IsDirty(HomePort.Web.Components.Admin.FormSnapshot.Copy(form)));
+    }
+    [Fact]
     public async Task The_colour_picker_shows_the_colour_it_was_given()
     {
         var services = new ServiceCollection();

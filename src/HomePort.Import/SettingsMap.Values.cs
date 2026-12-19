@@ -100,6 +100,26 @@ public static partial class SettingsMap
 
                 valid = false;
                 return new Nodes.JsonObject();
+            case ValueKind.JsonText:
+                var json = Loose.Text(value);
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    return string.Empty;
+                }
+
+                try
+                {
+                    if (JsonNode.Parse(json) is (JsonArray or Nodes.JsonObject) and var list)
+                    {
+                        return list.ToJsonString();
+                    }
+                }
+                catch (JsonException)
+                {
+                }
+
+                valid = false;
+                return string.Empty;
             default:
                 return Loose.Text(value) ?? string.Empty;
         }
