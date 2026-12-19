@@ -246,12 +246,13 @@ internal sealed class IcalCalendar
             : CalendarEvent.InstantText(zones.ToInstant(replaced, exact: true));
 
         // EXDATEs and replaced instances: those written on the event's own clock (the usual case) are matched by wall-clock
-        // time, so no conversion can tell them apart from their instance; the rest by moment, resolved exactly like the
-        // instances. A date-only EXDATE removes that day's instance.
+        // time, so no conversion can tell them apart from their instance. Every one is also matched by moment, resolved
+        // exactly like the instances, so an RDATE written in another way (in UTC, say) can't bring an excluded, replaced
+        // or cancelled instance back. A date-only EXDATE removes that day's instance.
         bool SameClock(IcalTime time) => e.Start.Kind == IcalTimeKind.Local && time.Kind == IcalTimeKind.Local && time.TzId == e.Start.TzId;
         var exceptions = e.ExDates.Where(t => !t.IsDate).Concat(overrides.Select(o => o.RecurrenceId!).Where(t => !t.IsDate)).ToList();
         var skipClock = exceptions.Where(SameClock).Select(t => t.Value).ToHashSet();
-        var skipMoments = exceptions.Where(t => !SameClock(t)).Select(t => zones.ToInstant(t, exact: true)).ToHashSet();
+        var skipMoments = exceptions.Select(t => zones.ToInstant(t, exact: true)).ToHashSet();
         var skipDays = e.ExDates.Where(t => t.IsDate).Select(t => DateOnly.FromDateTime(t.Value)).ToHashSet();
         // An RDATE that repeats DTSTART or a rule's instance is the same instance, shown once.
         var emitted = new HashSet<DateTimeOffset>();

@@ -641,6 +641,19 @@ public sealed class IcalTests
         Assert.Equal(["2026-12-01T09:00:00Z", "2026-12-03T09:00:00Z"], Starts(ics, Window("2026-12-01", "2026-12-31")));
     }
 
+    [Fact]
+    public void A_utc_rdate_cant_bring_back_an_instance_taken_out_on_the_events_own_clock()
+    {
+        // 09:00 in New York is 14:00 UTC in December: each RDATE names an instance that was excluded, moved or cancelled.
+        var ics = Ics(
+            [.. Event("series", "DTSTART;TZID=America/New_York:20261201T090000", null, "Daily", "RRULE:FREQ=DAILY;COUNT=4",
+                "EXDATE;TZID=America/New_York:20261202T090000", "RDATE:20261202T140000Z,20261203T140000Z,20261204T140000Z"),
+             .. Event("series", "DTSTART;TZID=America/New_York:20261203T150000", null, "Daily, moved", "RECURRENCE-ID;TZID=America/New_York:20261203T090000"),
+             "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID;TZID=America/New_York:20261204T090000", "STATUS:CANCELLED", "END:VEVENT"]);
+
+        Assert.Equal(["2026-12-01T14:00:00Z", "2026-12-03T20:00:00Z"], Starts(ics, Window("2026-12-01", "2026-12-31", NewYork)));
+    }
+
     [Theory]
     [InlineData("FREQ=DAILY;COUNT=abc")]
     [InlineData("FREQ=DAILY;COUNT=99999999999")]

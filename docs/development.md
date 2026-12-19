@@ -1116,8 +1116,8 @@ certificate options; co-admins change the rest.
     partial; a `TZOFFSETFROM` that far (the local mean times old histories start with) is brought within range. Fixed
     changes are sorted once; yearly rules are worked out for the window's years and one either side, and exactly for an
     event's instances, their ends and its `RDATE`s whatever their year (a long event can start years before the window).
-    An `EXDATE` or `RECURRENCE-ID` on the event's own clock is matched by wall-clock time, any other one by the exact
-    moment.
+    An `EXDATE` or `RECURRENCE-ID` on the event's own clock is matched by wall-clock time, and every one by the exact
+    moment too (so an `RDATE` written in UTC can't bring back an instance taken out).
   - Bounds, so a hostile feed can't tie up the server: 10,000 VEVENTs per feed (more mark it partial), 10,000 periods per
     rule, a rule stops after 1,000 empty periods in a row once 8 years have passed without a day (leap days still
     work), and a `COUNT` that would take more than 20,000 steps to reach the window shows only its first instance (the
