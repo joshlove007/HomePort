@@ -34,10 +34,10 @@ internal sealed class CompatAuthenticationHandler(IOptionsMonitor<Authentication
         var services = Context.RequestServices;
         if (check is not { State: CompatSession.TokenState.Valid, Session: { } active, SessionId: { } sessionId })
         {
-            // A session behind the lock screen keeps its cookie for the unlock; the caller is a guest meanwhile.
+            // A session behind the lock screen keeps its cookie for the unlock (from the browser it was issued to); the
+            // caller is a guest meanwhile.
             if (check is { State: CompatSession.TokenState.NotApproved, Claims: { } claims } &&
-                await ScreenLock.NoteIfLockedAsync(Context, CompatSession.SessionIdOf(claims, cookie.Value), claims.UserId,
-                    services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime, Context.RequestAborted))
+                await CompatSession.NoteIfLockedAsync(Context, claims, cookie.Value, Context.RequestAborted))
             {
                 return AuthenticateResult.NoResult();
             }

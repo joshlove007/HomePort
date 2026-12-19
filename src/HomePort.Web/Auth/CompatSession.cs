@@ -144,6 +144,30 @@ internal static class CompatSession
         : claims.SessionId.StartsWith(OrganizrImport.ImportedSessionPrefix, StringComparison.Ordinal) ? null
         : claims.SessionId;
 
+    /// <summary>
+    /// For a token whose session is behind the lock screen: records it as this request's locked session
+    /// (<see cref="ScreenLock.LockedSessionId"/>) so the password can unlock it, but like a valid token only from the
+    /// browser and address it was issued to while <c>matchUserAgent</c>/<c>matchUserIp</c> are on.
+    /// </summary>
+    internal static async Task<bool> NoteIfLockedAsync(HttpContext http, CompatTokenClaims claims, string token, CancellationToken cancellationToken)
+    {
+        if (SessionIdOf(claims, token) is not { } sessionId)
+        {
+            return false;
+        }
+
+        var db = http.RequestServices.GetRequiredService<HomePortDb>();
+        var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        if (!await ScreenLock.IsLockedAsync(db, sessionId, claims.UserId, now, cancellationToken) ||
+            !await IssuedToThisBrowserAsync(http, db, sessionId, cancellationToken))
+        {
+            return false;
+        }
+
+        ScreenLock.Note(http, sessionId);
+        return true;
+    }
+
     // Organizr's optional binding of a session to the browser and address it was issued to (local addresses exempt).
     private static async Task<bool> IssuedToThisBrowserAsync(HttpContext http, HomePortDb db, string sessionId, CancellationToken cancellationToken)
     {

@@ -1,6 +1,8 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Sso;
+using HomePort.Web.Sso.Plex;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
 
@@ -42,6 +44,12 @@ internal static class LockCompatEndpoints
 
         AdminAudit.Add(db, caller, time, LockAction, $"ip={PasswordSignIn.ClientIp(http)}");
         await db.SaveChangesAsync(cancellationToken);
+
+        // The middleware that deletes app SSO cookies of signed-out browsers ran before this request was locked, so delete
+        // them here (Jellyfin, its gate hand-off, Seerr, Plex). The HomePort and compat cookies stay for the unlock.
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        await SsoSignIn.SigningOutAsync(http, user, cancellationToken);
+        await PlexSso.ClearCookieAsync(http, user, cancellationToken);
         return OrganizrResponse.Success(message: "User locked");
     }
 
@@ -56,7 +64,6 @@ internal static class LockCompatEndpoints
                 : OrganizrResponse.NotAuthorized();
         }
 
-        var now = time.GetUtcNow().UtcDateTime;
         var user = await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => s.User).FirstOrDefaultAsync(cancellationToken);
         if (user is null)
         {
@@ -88,7 +95,8 @@ internal static class LockCompatEndpoints
             return OrganizrResponse.Error("User credentials incorrect", StatusCodes.Status401Unauthorized);
         }
 
-        if (!await ScreenLock.SetAsync(db, sessionId, user.Id, locked: false, now, cancellationToken))
+        // Read now, not before the password check: a directory bind can take a while, and the session may expire meanwhile.
+        if (!await ScreenLock.SetAsync(db, sessionId, user.Id, locked: false, time.GetUtcNow().UtcDateTime, cancellationToken))
         {
             return OrganizrResponse.NotAuthorized();
         }

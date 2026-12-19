@@ -23,14 +23,31 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
     {
         internal FakePlexResources PlexTv { get; } = new();
 
+        internal FakeLdapGateway Ldap { get; } = new();
+
+        internal ShiftedClock Clock { get; } = new();
+
         public HomePortFactory Factory { get; }
 
         public Fixture() => Factory = new HomePortFactory
         {
-            ConfigureServices = services => services.AddHttpClient<PlexTvClient>().ConfigurePrimaryHttpMessageHandler(() => PlexTv),
+            ConfigureServices = services =>
+            {
+                services.AddHttpClient<PlexTvClient>().ConfigurePrimaryHttpMessageHandler(() => PlexTv);
+                services.AddSingleton<LdapGateway>(Ldap);
+                services.AddSingleton<TimeProvider>(Clock);
+            },
         };
 
         public void Dispose() => Factory.Dispose();
+    }
+
+    /// <summary>The real time, moved by <see cref="Offset"/> (tests that move it put it back).</summary>
+    internal sealed class ShiftedClock : TimeProvider
+    {
+        public TimeSpan Offset { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Offset;
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -83,6 +100,66 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         using var anonymous = Factory.AnonymousClient();
         using var login = await SigninFixture.CompatLoginAsync(anonymous, SigninFixture.NewIp(), ("username", user.Username), ("password", Password));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, login.StatusCode);
+    }
+
+    [Fact]
+    public async Task The_newest_checked_step_is_kept_so_no_checked_code_works_again_at_sign_in()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("tfa-step"));
+        using var client = await Factory.SignedInClientAsync(user);
+        var secret = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google")).Data.GetProperty("secret").GetString()!;
+        var step = Totp.StepAt(DateTimeOffset.UtcNow);
+
+        // The current code, then the previous one (still inside the window), then save.
+        (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa", new { secret, code = Totp.Code(secret, step) })).AssertSuccess("2FA code verified");
+        (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa", new { secret, code = Totp.Code(secret, step - 1) })).AssertSuccess("2FA code verified");
+        (await SendAsync(client, HttpMethod.Put, "/api/v2/2fa", new { secret })).AssertSuccess("2FA enabled");
+
+        Assert.Equal(step, await Factory.QueryAsync(db => db.Users.Where(u => u.Id == user.Id).Select(u => u.TotpLastStep).SingleAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task A_new_set_up_racing_a_save_never_leaves_both_done()
+    {
+        for (var round = 0; round < 8; round++)
+        {
+            var user = await AddUserAsync(CompatCalls.Unique("tfa-race"));
+            using var client = await Factory.SignedInClientAsync(user);
+            var first = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google")).Data.GetProperty("secret").GetString()!;
+            (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa", new { secret = first, code = CodeNow(first) })).AssertSuccess("2FA code verified");
+
+            var save = SendAsync(client, HttpMethod.Put, "/api/v2/2fa", new { secret = first });
+            var replace = SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google");
+            var (saved, replaced) = (await save, await replace);
+
+            // Either the save won (and the new set-up was refused), or the new set-up won (and the save found it replaced).
+            Assert.NotEqual(saved.Status == HttpStatusCode.OK, replaced.Status == HttpStatusCode.OK);
+            var pending = await SecretAsync(TwoFactorCompatEndpoints.PendingSecretName(user.Id));
+            if (replaced.Status == HttpStatusCode.OK)
+            {
+                Assert.False(await HasTwoFactorAsync(user.Id));
+                Assert.Contains(replaced.Data.GetProperty("secret").GetString()!, pending, StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.Equal(first, await SecretAsync(PasswordSignIn.TotpSecretName(user.Id)));
+                Assert.Null(pending);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Checking_a_code_for_a_replaced_set_up_never_writes_it_back()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("tfa-replaced"));
+        using var client = await Factory.SignedInClientAsync(user);
+        var first = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google")).Data.GetProperty("secret").GetString()!;
+        var second = (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa/google")).Data.GetProperty("secret").GetString()!;
+
+        (await SendAsync(client, HttpMethod.Post, "/api/v2/2fa", new { secret = first, code = CodeNow(first) }))
+            .AssertError(HttpStatusCode.UnprocessableEntity, "No 2FA set-up for this secret, or it expired. Start again.");
+
+        Assert.Contains(second, await SecretAsync(TwoFactorCompatEndpoints.PendingSecretName(user.Id)), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -287,10 +364,10 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
 
             (await SendAsync(client, HttpMethod.Post, "/api/v2/users/lock", ip: ip)).AssertSuccess("User locked");
 
-            // Locked counts as signed out, so the Plex token cookie goes as a stale one.
-            using (var stale = await client.GetAsync(new Uri("/api/v2/token/me", UriKind.Relative), Ct))
+            // The lock deleted the Plex token cookie (see Locking_deletes_the_app_sso_cookies_but_keeps_the_session_cookies).
+            using (var me = await client.GetAsync(new Uri("/api/v2/token/me", UriKind.Relative), Ct))
             {
-                Assert.Contains(SigninFixture.SetCookies(stale), c => c.StartsWith("mpt=;", StringComparison.Ordinal));
+                Assert.Contains("\"loggedin\":false", await me.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
             }
 
             using var unlock = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/users/unlock", UriKind.Relative)) { Content = JsonContent.Create(new { password = Password }) };
@@ -304,6 +381,122 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         finally
         {
             await SaveSectionAsync(HomePort.Web.Sso.Plex.PlexSsoSettings.Section, new HomePort.Web.Sso.Plex.PlexSsoSettings());
+        }
+    }
+
+    [Fact]
+    public async Task Locking_deletes_the_app_sso_cookies_but_keeps_the_session_cookies()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("sso-lock"));
+        await SetSecretAsync(HomePort.Web.Sso.Plex.PlexSsoSettings.TokenSecretName(user.Id), PlexToken);
+        await SaveSectionAsync(HomePort.Web.Sso.Plex.PlexSsoSettings.Section, new HomePort.Web.Sso.Plex.PlexSsoSettings { Enabled = true });
+        try
+        {
+            using var client = Factory.AnonymousClient();
+            var ip = SigninFixture.NewIp();
+            using (var login = await SigninFixture.CompatLoginAsync(client, ip, ("username", user.Username), ("password", Password)))
+            {
+                Assert.Equal(PlexToken, SigninFixture.FindCookie(login, "mpt")?.Value);
+            }
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/users/lock", UriKind.Relative));
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+            using var locked = await client.SendAsync(request, Ct);
+
+            Assert.Equal(HttpStatusCode.OK, locked.StatusCode);
+            var cookies = SigninFixture.SetCookies(locked).ToList();
+            Assert.Contains(cookies, c => c.StartsWith("mpt=;", StringComparison.Ordinal));
+            Assert.DoesNotContain(cookies, c => c.StartsWith(AuthSetup.CookieName + "=", StringComparison.Ordinal) || c.StartsWith(CompatKeys.CookiePrefix, StringComparison.Ordinal));
+            (await SendAsync(client, HttpMethod.Post, "/api/v2/users/unlock", new { password = Password }, ip)).AssertSuccess("User unlocked");
+        }
+        finally
+        {
+            await SaveSectionAsync(HomePort.Web.Sso.Plex.PlexSsoSettings.Section, new HomePort.Web.Sso.Plex.PlexSsoSettings());
+        }
+    }
+
+    [Fact]
+    public async Task A_copied_compat_token_unlocks_only_from_the_browser_it_was_issued_to()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("copied"));
+        await SaveSectionAsync(SigninSettings.Section, new SigninSettings { MatchUserAgent = true });
+        try
+        {
+            using var client = Factory.AnonymousClient();
+            var ip = SigninFixture.NewIp();
+            (string Name, string Value) token;
+            using (var login = await SigninFixture.CompatLoginAsync(client, ip, ("username", user.Username), ("password", Password)))
+            {
+                token = SigninFixture.FindCookie(login, CompatKeys.CookiePrefix)!.Value;
+            }
+
+            (await SendAsync(client, HttpMethod.Post, "/api/v2/users/lock", ip: ip)).AssertSuccess("User locked");
+
+            async Task<CompatResult> UnlockWithTokenAsync(string? userAgent)
+            {
+                var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/users/unlock", UriKind.Relative)) { Content = JsonContent.Create(new { password = Password }) };
+                request.Headers.Add("Cookie", $"{token.Name}={token.Value}");
+                request.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+                if (userAgent is not null)
+                {
+                    request.Headers.UserAgent.ParseAdd(userAgent);
+                }
+
+                using var other = Factory.AnonymousClient();
+                return await CompatCalls.SendAsync(other, request);
+            }
+
+            (await UnlockWithTokenAsync("OtherBrowser/1.0")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+            Assert.True(await Factory.QueryAsync(db => db.Sessions.AnyAsync(s => s.UserId == user.Id && s.ScreenLocked, Ct)));
+            (await UnlockWithTokenAsync(null)).AssertSuccess("User unlocked");
+        }
+        finally
+        {
+            await SaveSectionAsync(SigninSettings.Section, new SigninSettings());
+        }
+    }
+
+    [Fact]
+    public async Task An_account_blocked_during_the_password_check_stays_locked()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("blocked"));
+        using var client = await Factory.SignedInClientAsync(user);
+        (await SendAsync(client, HttpMethod.Post, "/api/v2/users/lock")).AssertSuccess("User locked");
+        await UseDirectoryAsync(async () => await Factory.UpdateAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.Locked, true), Ct)));
+        try
+        {
+            (await SendAsync(client, HttpMethod.Post, "/api/v2/users/unlock", new { password = Password })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+            Assert.True(await Factory.QueryAsync(db => db.Sessions.AnyAsync(s => s.UserId == user.Id && s.ScreenLocked, Ct)));
+            Assert.DoesNotContain(await Factory.AuditAsync(LockCompatEndpoints.UnlockAction), a => a.UserId == user.Id);
+        }
+        finally
+        {
+            await StopDirectoryAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_session_that_expires_during_the_password_check_stays_locked()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("expiring"));
+        using var client = await Factory.SignedInClientAsync(user);
+        (await SendAsync(client, HttpMethod.Post, "/api/v2/users/lock")).AssertSuccess("User locked");
+
+        // The test session lasts an hour; the directory takes "two hours" to answer.
+        await UseDirectoryAsync(() =>
+        {
+            fixture.Clock.Offset = TimeSpan.FromHours(2);
+            return Task.CompletedTask;
+        });
+        try
+        {
+            (await SendAsync(client, HttpMethod.Post, "/api/v2/users/unlock", new { password = Password })).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+            Assert.True(await Factory.QueryAsync(db => db.Sessions.AnyAsync(s => s.UserId == user.Id && s.ScreenLocked, Ct)));
+        }
+        finally
+        {
+            fixture.Clock.Offset = TimeSpan.Zero;
+            await StopDirectoryAsync();
         }
     }
 
@@ -461,6 +654,22 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         {
             await secrets.SetAsync(name, value, Ct);
         }
+    }
+
+    /// <summary>
+    /// Sign-in asks a (fake) directory first, which refuses everyone, then the HomePort password; <paramref name="duringBind"/>
+    /// runs while the directory is "answering", between the unlock's session check and its password check.
+    /// </summary>
+    private async Task UseDirectoryAsync(Func<Task> duringBind)
+    {
+        fixture.Ldap.DuringBind = duringBind;
+        await SaveSectionAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Mode = LdapSettings.Both, Hosts = ["ldaps://dc.corp.test"], BaseDn = "DC=corp,DC=test", UserSuffix = "@corp.test" });
+    }
+
+    private async Task StopDirectoryAsync()
+    {
+        fixture.Ldap.DuringBind = null;
+        await SaveSectionAsync(LdapSettings.Section, new LdapSettings());
     }
 
     private async Task SaveSettingsAsync(SelfServiceSettings settings) => await SaveSectionAsync(SelfServiceSettings.Section, settings);

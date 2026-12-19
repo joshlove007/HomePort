@@ -23,29 +23,32 @@ internal static class ScreenLock
     /// </summary>
     internal static async Task<bool> NoteIfLockedAsync(HttpContext http, string? sessionId, int? userId, DateTime now, CancellationToken cancellationToken)
     {
-        if (sessionId is null)
+        if (sessionId is null || !await IsLockedAsync(http.RequestServices.GetRequiredService<HomePortDb>(), sessionId, userId, now, cancellationToken))
         {
             return false;
         }
 
-        var db = http.RequestServices.GetRequiredService<HomePortDb>();
-        var locked = await db.Sessions.AsNoTracking().AnyAsync(
+        Note(http, sessionId);
+        return true;
+    }
+
+    /// <summary>Whether <paramref name="sessionId"/> is a session behind the lock screen, otherwise usable (of <paramref name="userId"/> when given).</summary>
+    internal static Task<bool> IsLockedAsync(HomePortDb db, string sessionId, int? userId, DateTime now, CancellationToken cancellationToken) =>
+        db.Sessions.AsNoTracking().AnyAsync(
             s => s.Id == sessionId && s.ScreenLocked && !s.Revoked && s.Expires > now && !s.User!.Locked && !s.User.Disabled &&
                  (userId == null || s.UserId == userId),
             cancellationToken);
-        if (locked)
-        {
-            http.Items[Item] = sessionId;
-        }
 
-        return locked;
-    }
+    /// <summary>Records <paramref name="sessionId"/> as this request's locked session (<see cref="LockedSessionId"/>).</summary>
+    internal static void Note(HttpContext http, string sessionId) => http.Items[Item] = sessionId;
 
-    /// <summary>Locks or unlocks one of <paramref name="userId"/>'s live sessions. False when there's no such session.</summary>
+    /// <summary>Locks or unlocks one of <paramref name="userId"/>'s live sessions. False when there's no such session or the account is blocked or disabled.</summary>
     public static async Task<bool> SetAsync(HomePortDb db, string sessionId, int userId, bool locked, DateTime now, CancellationToken cancellationToken)
     {
         var changed = await db.Sessions
-            .Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked && s.Expires > now)
+            // The account's block and disabled flags are part of the update, so an account an admin blocked after its
+            // password was checked can't unlock (blocking doesn't revoke sessions).
+            .Where(s => s.Id == sessionId && s.UserId == userId && !s.Revoked && s.Expires > now && !s.User!.Locked && !s.User.Disabled)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.ScreenLocked, locked), cancellationToken);
         // Forward auth keeps sessions for a few seconds; this makes it look again.
         db.AccessChanged();

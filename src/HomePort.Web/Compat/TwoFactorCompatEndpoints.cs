@@ -56,18 +56,24 @@ internal static class TwoFactorCompatEndpoints
             return OrganizrResponse.NotAuthorized();
         }
 
-        if (await signIn.HasTwoFactorAsync(user, cancellationToken))
-        {
-            return AlreadyOn();
-        }
-
         if (!limits.TryHit($"2fa-setup:{user.Id.ToString(CultureInfo.InvariantCulture)}", SetupsPerHour, TimeSpan.FromHours(1)))
         {
             return TooMany();
         }
 
         var secret = Totp.NewSecret();
-        await secrets.SetAsync(PendingSecretName(user.Id), new PendingSetup(time.GetUtcNow() + SetupLifetime, null, secret).ToText(), cancellationToken);
+        await using (var transaction = await BeginAsync(db, cancellationToken))
+        {
+            if (await signIn.HasTwoFactorAsync(user, cancellationToken))
+            {
+                return AlreadyOn();
+            }
+
+            // Replaces any set-up in progress; a save or check of the old one waiting for this write then finds it gone.
+            await secrets.SetAsync(PendingSecretName(user.Id), new PendingSetup(time.GetUtcNow() + SetupLifetime, null, secret).ToText(), cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
+
         var uri = Totp.OtpAuthUri("HomePort", user.Username, secret);
         // A QR image of its own rather than a link to a QR service, which would see the secret.
         return OrganizrResponse.Success(new Dictionary<string, string> { ["secret"] = secret, ["url"] = QrCode(uri), ["uri"] = uri });
@@ -92,6 +98,8 @@ internal static class TwoFactorCompatEndpoints
             return missing;
         }
 
+        // Read, check and write the set-up as one serialized write, so a set-up replaced meanwhile is never written back.
+        await using var transaction = await BeginAsync(db, cancellationToken);
         var (pending, problem) = await CheckCodeAsync(secrets, limits, time, user, body.Text("secret"), body.Text("code"), cancellationToken);
         if (problem is not null)
         {
@@ -99,6 +107,7 @@ internal static class TwoFactorCompatEndpoints
         }
 
         await secrets.SetAsync(PendingSecretName(user.Id), pending!.ToText(), cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
         return OrganizrResponse.Success(message: "2FA code verified");
     }
 
@@ -121,44 +130,40 @@ internal static class TwoFactorCompatEndpoints
             return missing;
         }
 
-        if (await signIn.HasTwoFactorAsync(user, cancellationToken))
-        {
-            return AlreadyOn();
-        }
-
-        // A code sent along is checked now; without one, POST /2fa must have checked one for this secret.
-        PendingSetup? pending;
-        var code = body.Text("code") ?? body.Text("tfaCode");
-        if (!string.IsNullOrEmpty(code))
-        {
-            (pending, var problem) = await CheckCodeAsync(secrets, limits, time, user, body.Text("secret"), code, cancellationToken);
-            if (problem is not null)
-            {
-                return problem;
-            }
-        }
-        else
-        {
-            pending = await PendingAsync(secrets, time, user.Id, body.Text("secret"), cancellationToken);
-            if (pending is null)
-            {
-                return SetupMissing();
-            }
-
-            if (pending.CheckedStep is null)
-            {
-                return OrganizrResponse.Error("Verify a code from the app first", StatusCodes.Status422UnprocessableEntity);
-            }
-        }
-
-        // One serialized write (SQLite BEGIN IMMEDIATE), as on the account page: of two racing saves only the first turns
-        // it on, and the secret, recovery codes, last used step and new security stamp are saved together.
+        // One serialized write (SQLite BEGIN IMMEDIATE), as on the account page: the set-up is read, checked and used up in
+        // it, so of two racing saves (or a save racing a new set-up) only one acts, on the set-up that is current; the
+        // secret, recovery codes, last used step and new security stamp are saved together.
         var codes = Totp.NewRecoveryCodes();
-        await using (var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken))
+        await using (var transaction = await BeginAsync(db, cancellationToken))
         {
-            if (await secrets.ExistsAsync(PasswordSignIn.TotpSecretName(user.Id), cancellationToken))
+            if (await signIn.HasTwoFactorAsync(user, cancellationToken))
             {
                 return AlreadyOn();
+            }
+
+            // A code sent along is checked now; without one, POST /2fa must have checked one for this secret.
+            PendingSetup? pending;
+            var code = body.Text("code") ?? body.Text("tfaCode");
+            if (!string.IsNullOrEmpty(code))
+            {
+                (pending, var problem) = await CheckCodeAsync(secrets, limits, time, user, body.Text("secret"), code, cancellationToken);
+                if (problem is not null)
+                {
+                    return problem;
+                }
+            }
+            else
+            {
+                pending = await PendingAsync(secrets, time, user.Id, body.Text("secret"), cancellationToken);
+                if (pending is null)
+                {
+                    return SetupMissing();
+                }
+
+                if (pending.CheckedStep is null)
+                {
+                    return OrganizrResponse.Error("Verify a code from the app first", StatusCodes.Status422UnprocessableEntity);
+                }
             }
 
             user.TotpRecoveryCodes = Totp.HashRecoveryCodes(codes);
@@ -230,10 +235,15 @@ internal static class TwoFactorCompatEndpoints
             return (null, SetupMissing());
         }
 
+        // The newest step any code was checked at: an older code in the window mustn't move it back, or the first code
+        // could be used again at sign-in.
         return Totp.Match(pending.Secret, code, time.GetUtcNow(), null) is { } step
-            ? (pending with { CheckedStep = step }, null)
+            ? (pending with { CheckedStep = Math.Max(step, pending.CheckedStep ?? long.MinValue) }, null)
             : (null, OrganizrResponse.Error("Wrong 2FA", StatusCodes.Status422UnprocessableEntity));
     }
+
+    private static Task<Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction> BeginAsync(HomePortDb db, CancellationToken cancellationToken) =>
+        db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
 
     private static async Task<PendingSetup?> PendingAsync(SecretStore secrets, TimeProvider time, int userId, string? secret, CancellationToken cancellationToken) =>
         PendingSetup.Parse(await secrets.GetAsync(PendingSecretName(userId), cancellationToken)) is { } pending &&

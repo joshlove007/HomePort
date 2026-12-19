@@ -814,13 +814,17 @@ publish):
   `users.<id>.totpPending` (never the stored secret; refused with 409 once 2FA is on), `POST /2fa` checks a code
   against it, `PUT /2fa` turns 2FA on only after a checked code (or with `code` in its body) and answers the recovery
   codes once, `DELETE /2fa` needs a current or recovery code in its JSON body and counts towards the sign-in lockout.
-  Set-up codes are limited per account (`2fa-code:<user id>` in `RequestLimits`). **Lock screen**: `POST /users/lock`
-  sets `Session.ScreenLocked` on the caller's session (`Auth/ScreenLock.cs`); `FindActiveAsync` then doesn't find it,
-  so pages, compat routes, forward auth and open admin pages treat the browser as signed out, but the cookies stay.
+  Set-up codes are limited per account (`2fa-code:<user id>` in `RequestLimits`). Each route reads, checks and writes
+  the set-up in one serialized write, so a set-up replaced meanwhile is never used or written back, and the checked
+  step only moves forward (it becomes `TotpLastStep`, so no checked code works again at sign-in). **Lock screen**:
+  `POST /users/lock` sets `Session.ScreenLocked` on the caller's session (`Auth/ScreenLock.cs`) and deletes the app SSO
+  cookies in its own response; `FindActiveAsync` then doesn't find the session, so pages, compat routes, forward auth
+  and open admin pages treat the browser as signed out, but the HomePort and compat cookies stay (a compat cookie only
+  counts from the browser and address `matchUserAgent`/`matchUserIp` bind it to).
   `POST /users/unlock` takes the account's password through `PasswordSignIn.CheckPasswordAsync` (same backends,
   lockout and audit) and runs the signed-in hooks again with it, so the compat cookie and the app SSO cookies the lock
-  cleared as stale come back. Signing in again replaces the locked session; signing out ends
-  it. **Registration** goes through
+  cleared come back. The unlock's update itself requires the account to be neither blocked nor disabled, and reads the
+  time after the password check. Signing in again replaces the locked session; signing out ends it. **Registration** goes through
   `Registration.RegisterAsync`. **Plex**: `GET /plex/servers` (Admin only) lists plex.tv's servers for the admin's
   linked Plex token, else the Plex settings' token, without tokens or addresses; `POST /plex/register` and
   `POST /emby/register` answer 501 (they'd create third-party accounts for anonymous callers).
