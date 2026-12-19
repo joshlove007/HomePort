@@ -1017,7 +1017,9 @@ imported secret at runtime. Wherever such a credential would then go to another 
 `PUT /api/v2/config` applies, for every widget, single sign-on app, the directory's bind password with `ldap.hosts`,
 `useSsl` and `useStartTls`, and each `oidc.<provider>` client secret with its discovery URL, or Entra's tenant when
 there's none), the import keeps HomePort's saved address and TLS options for it and the report lists each section kept
-that way. Change them on the admin page and enter the credential again to use Organizr's.
+that way. Every secret sent to a kept address stays as HomePort has it too, neither replaced by Organizr's nor removed
+(Organizr's credentials belong to Organizr's address), and the report names each config key not imported for that
+reason. Change them on the admin page and enter the credential again to use Organizr's.
 
 | Secret | From |
 | --- | --- |

@@ -339,6 +339,51 @@ public sealed class OrganizrImportTests
     }
 
     [Fact]
+    public async Task Secrets_bound_to_a_kept_address_are_neither_replaced_nor_removed()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Settings.Add(new SettingsSection
+            {
+                Name = "sso.seerr",
+                Json = new JsonObject { ["url"] = "https://seerr.example.test", ["fallbackPasswordFile"] = "file:/run/secrets/synthetic" }.ToJsonString(),
+            });
+            db.Settings.Add(new SettingsSection
+            {
+                Name = "oidc.synology",
+                Json = new JsonObject { ["discoveryUrl"] = "https://nas.example.test/.well-known/openid-configuration", ["clientSecretFile"] = "file:/run/secrets/synthetic" }.ToJsonString(),
+            });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<SecretStore>();
+            await store.SetAsync("sso.seerr.apiKey", "synthetic-homeport-key", Cancel);
+            await store.SetAsync("sso.seerr.fallbackPassword", "synthetic-homeport-fallback", Cancel);
+            await store.SetAsync("oidc.synology.clientSecret", "synthetic-homeport-client", Cancel);
+        }
+
+        // Organizr has other addresses, a key for its own Seerr (and no fallback password), and its own Synology secret.
+        organizr.EditConfig("'title' => 'Test Portal',",
+            "'title' => 'Test Portal', 'overseerrURL' => 'https://other.example.test', 'overseerrToken' => 'fake-organizr-seerr-key', " +
+            "'oidcSynologyDiscoveryUrl' => 'https://other.example.test/.well-known/openid-configuration', 'oidcSynologyClientSecret' => 'fake-organizr-client',");
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        // The file keeps the saved address, so Organizr's key (or its missing fallback password) must not reach it.
+        Assert.Equal("https://seerr.example.test", (await SectionAsync(factory, "sso.seerr"))["url"]!.GetValue<string>());
+        Assert.Equal("synthetic-homeport-key", await SecretAsync(factory, "sso.seerr.apiKey"));
+        Assert.Equal("synthetic-homeport-fallback", await SecretAsync(factory, "sso.seerr.fallbackPassword"));
+        Assert.Equal("https://nas.example.test/.well-known/openid-configuration", (await SectionAsync(factory, "oidc.synology"))["discoveryUrl"]!.GetValue<string>());
+        Assert.Equal("synthetic-homeport-client", await SecretAsync(factory, "oidc.synology.clientSecret"));
+        Assert.DoesNotContain("sso.seerr.apiKey", report.Secrets);
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("overseerrToken wasn't imported", StringComparison.Ordinal));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("oidcSynologyClientSecret wasn't imported", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_config_without_organizr_hash_is_refused()
     {
         using var factory = new HomePortFactory();

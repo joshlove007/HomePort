@@ -199,9 +199,10 @@ public sealed partial class OrganizrImport
             merged[property] = value?.DeepClone();
         }
 
-        foreach (var note in keepCredentialAddresses(name, saved, merged, storedSecrets))
+        foreach (var kept in keepCredentialAddresses(name, saved, merged, storedSecrets))
         {
-            run.Report.Warn(note);
+            run.Report.Warn(kept.Note);
+            run.HeldSecrets.UnionWith(kept.Secrets);
         }
 
         if (row is null)
@@ -235,7 +236,15 @@ public sealed partial class OrganizrImport
         foreach (var rule in SettingsMap.Secrets)
         {
             var value = run.Config.Text(rule.Key);
-            if (!string.IsNullOrEmpty(value))
+            if (run.HeldSecrets.Contains(rule.Name))
+            {
+                // Its address kept HomePort's saved value, so Organizr's credential (or its absence) belongs elsewhere.
+                if (!run.Options.SkipSecrets)
+                {
+                    run.Report.Warn($"{rule.Key} wasn't imported and secret {rule.Name} stays as it is: HomePort kept the saved address it's sent to.");
+                }
+            }
+            else if (!string.IsNullOrEmpty(value))
             {
                 run.Report.Mappings.Add(new(rule.Key, $"secret {rule.Name}"));
                 await StoreSecretAsync(run, rule.Name, Reveal(run, rule.Key, value), cancellationToken);

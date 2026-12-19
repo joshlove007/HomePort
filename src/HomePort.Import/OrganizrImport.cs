@@ -221,5 +221,7 @@ public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, T
 
         /// <summary>Users written by this run. Only their sessions may be imported.</summary>
         public HashSet<int> ImportedUserIds { get; } = [];
-    }
+
+        /// <summary>Secrets bound to an address the import kept (<see cref="KeptAddress"/>): neither replaced nor removed.</summary>
+        public HashSet<string> HeldSecrets { get; } = new(StringComparer.Ordinal);    }
 }

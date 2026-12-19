@@ -8,7 +8,13 @@ namespace HomePort.Import;
 /// Organizr's replace them) or a credential the section reads from a file (<c>file:/run/secrets/...</c>, which wins over
 /// the stored secret at runtime). Given one settings section as saved and as the import would leave it (<c>merged</c>),
 /// it puts the saved address and TLS settings back into <c>merged</c> wherever such a credential would otherwise be sent
-/// to another address or with weaker TLS, and returns a note for the report about each. HomePort.Web's
-/// CredentialBindings knows which settings carry which credential and how each client reads its address.
+/// to another address or with weaker TLS, and returns what it kept. HomePort.Web's CredentialBindings knows which
+/// settings carry which credential and how each client reads its address.
 /// </summary>
-public delegate IReadOnlyList<string> KeepCredentialAddresses(string section, JsonObject saved, JsonObject merged, IReadOnlySet<string> storedSecrets);
+public delegate IReadOnlyList<KeptAddress> KeepCredentialAddresses(string section, JsonObject saved, JsonObject merged, IReadOnlySet<string> storedSecrets);
+
+/// <summary>
+/// One saved address the import kept: the note for the report, and every secret sent to that address. The import
+/// neither replaces nor removes those secrets, since Organizr's credentials belong to Organizr's address.
+/// </summary>
+public sealed record KeptAddress(string Note, IReadOnlyList<string> Secrets);
