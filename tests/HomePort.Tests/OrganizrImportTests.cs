@@ -1621,6 +1621,45 @@ public sealed class OrganizrImportTests
         Assert.Equal((2, 2), (report.Count(OrganizrImport.DisabledWidgets).Read, report.Count(OrganizrImport.DisabledWidgets).Created));
     }
 
+    [Fact]
+    public async Task Secrets_homeport_does_not_read_are_reported_as_kept_but_unused_and_an_admin_can_delete_them()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'title' => 'Test Portal',", "'title' => 'Test Portal', 'breezometerToken' => 'fake-breezometer-token', 'oidcAuthentikClientSecret' => 'fake-authentik-secret',");
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.Equal(["unmapped.breezometerToken", "unmapped.examplePluginToken", "unmapped.myPlugin", "unmapped.oidcAuthentikClientSecret"], report.UnusedSecrets.Order(StringComparer.Ordinal));
+        Assert.Contains("Secrets kept but unused by HomePort", report.ToText(), StringComparison.Ordinal);
+        Assert.False(SecretsInUse.IsKeptButUnused("users.2.totpSecret"));
+
+        var admin = new CurrentUser(1, "admin", GroupLevels.Admin, null);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            Assert.Equal(report.UnusedSecrets.Order(StringComparer.Ordinal), await UnusedSecrets.ListAsync(db, Cancel));
+            Assert.True(await UnusedSecrets.DeleteAsync(db, admin, TimeProvider.System, "unmapped.breezometerToken", Cancel));
+            // Only kept-but-unused secrets can go this way, never one HomePort reads.
+            Assert.False(await UnusedSecrets.DeleteAsync(db, admin, TimeProvider.System, "ldap.bindPassword", Cancel));
+        }
+
+        Assert.Null(await SecretAsync(factory, "unmapped.breezometerToken"));
+        Assert.NotNull(await SecretAsync(factory, "ldap.bindPassword"));
+        await factory.UpdateAsync(async db =>
+        {
+            var entry = await db.AuditLog.SingleAsync(e => e.Action == UnusedSecrets.DeleteAction, Cancel);
+            Assert.Equal(("admin", "Unused secret 'unmapped.breezometerToken'"), (entry.Username, entry.Detail));
+        });
+
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync("unused-secrets-admin", GroupLevels.Admin));
+        var page = await client.GetStringAsync(new Uri("/admin/import", UriKind.Relative), Cancel);
+        Assert.Contains("unmapped.oidcAuthentikClientSecret", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("unmapped.breezometerToken", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("ldap.bindPassword", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("fake-", page, StringComparison.Ordinal);
+    }
+
     private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();

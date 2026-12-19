@@ -328,6 +328,12 @@ public sealed partial class OrganizrImport
             }
         }
 
+        if (run.Report.UnusedSecrets.Count > 0)
+        {
+            run.Report.Info($"{run.Report.UnusedSecrets.Count} secret(s) for integrations HomePort doesn't use are kept anyway, so nothing is lost " +
+                "(see \"Secrets kept but unused\"). An Admin can delete them under Admin > Import from Organizr.");
+        }
+
         var row = await db.Settings.FindAsync([UnmappedSection], cancellationToken);
         if (row is null)
         {
@@ -368,6 +374,10 @@ public sealed partial class OrganizrImport
 
         await secrets.SetAsync(name, value, cancellationToken);
         run.Report.Secrets.Add(name);
+        if (SecretsInUse.IsKeptButUnused(name))
+        {
+            run.Report.UnusedSecrets.Add(name);
+        }
     }
 
     /// <summary>Removes a secret the source no longer has (kept when secrets are skipped, since nothing replaces it).</summary>
