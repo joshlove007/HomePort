@@ -149,8 +149,10 @@ internal sealed partial class SecurityAlertSender(
             return true;
         }
 
+        // Every alert not finished counts, queued, being sent or waiting to retry, so a receiver that fails fast can't let
+        // pending work grow without bound.
         var urgent = IsUrgent(alert);
-        if (urgent ? _urgent.Count + _normal.Count >= Capacity : _normal.Count + _urgent.Count >= Capacity - Reserved)
+        if (_open.Count >= (urgent ? Capacity : Capacity - Reserved))
         {
             return false;
         }
@@ -166,7 +168,7 @@ internal sealed partial class SecurityAlertSender(
     // Under _lock.
     private void FlushHeldBack()
     {
-        if (_heldBack.Count == 0 || _normal.Count + _urgent.Count >= Capacity - Reserved)
+        if (_heldBack.Count == 0 || _open.Count >= Capacity - Reserved)
         {
             return;
         }
@@ -292,8 +294,19 @@ internal sealed partial class SecurityAlertSender(
         ChannelResult result;
         await using (var scope = scopes.CreateAsyncScope())
         {
+            if (job.Recipient is { } recipient &&
+                !await SecurityAlertChannels.IsStillRecipientAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), recipient, cancellationToken))
+            {
+                // Demoted, disabled, locked or a new address since: dropped without sending.
+                await RecordAsync(scopes, time, job.Channel, job.Open.Alert,
+                    new ChannelResult(false, $"Not sent: {Mail.MailAddresses.Mask(recipient.Address)} is no longer an Admin to email", false),
+                    job.Attempts - 1, audit: false, cancellationToken);
+                JobDone(job.Open);
+                return;
+            }
+
             result = await scope.ServiceProvider.GetRequiredService<SecurityAlertChannels>()
-                .SendAsync(job.Channel, job.Open.Alert, job.Config, job.Recipient, cancellationToken);
+                .SendAsync(job.Channel, job.Open.Alert, job.Config, job.Recipient?.Address, cancellationToken);
         }
 
         if (!result.Delivered && result.Retry && job.Attempts <= retry.Delays.Count)
@@ -354,6 +367,8 @@ internal sealed partial class SecurityAlertSender(
             if (_open.Remove(open.Alert.Id))
             {
                 _version++;
+                // Room again: what didn't fit goes out as its summary now, not only when something new comes along.
+                FlushHeldBack();
             }
         }
 
@@ -405,13 +420,13 @@ internal sealed partial class SecurityAlertSender(
     }
 
     // One channel (one admin, for email) of one alert, with the settings and secrets it was started with.
-    private sealed class Job(Open open, AlertChannel channel, string? recipient, SecurityAlertConfig config)
+    private sealed class Job(Open open, AlertChannel channel, EmailRecipient? recipient, SecurityAlertConfig config)
     {
         public Open Open { get; } = open;
 
         public AlertChannel Channel { get; } = channel;
 
-        public string? Recipient { get; } = recipient;
+        public EmailRecipient? Recipient { get; } = recipient;
 
         public SecurityAlertConfig Config { get; } = config;
 

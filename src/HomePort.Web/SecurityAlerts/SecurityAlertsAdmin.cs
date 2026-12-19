@@ -114,6 +114,12 @@ internal static partial class SecurityAlertsAdmin
 
         var admins = await db.Users.AsNoTracking().Where(u => u.GroupId == GroupLevels.Admin).Select(u => u.Id).ToListAsync();
         submitted.Email.UserIds = [.. submitted.Email.UserIds.Distinct().Where(admins.Contains)];
+        // Checked again once only Admins are left, so email can't be saved on with nobody to send to.
+        if (submitted.Email.Enabled && submitted.Email.UserIds.Count == 0)
+        {
+            return Invalid("Choose at least one admin to email.");
+        }
+
         submitted.Webhook.Host = url.Length == 0 ? string.Empty : SecurityAlertNetwork.HostOf(url);
         submitted.Webhook.Url = null;
         submitted.Ntfy.Topic = null;
@@ -189,7 +195,7 @@ internal static partial class SecurityAlertsAdmin
             time.GetUtcNow().UtcDateTime, "test", current.Username);
         // Email goes to each chosen admin separately, like an alert.
         List<string?> recipients = channel == AlertChannel.Email
-            ? [.. await SecurityAlertChannels.RecipientsAsync(db, config.Settings.Email.UserIds, cancellationToken)]
+            ? [.. (await SecurityAlertChannels.RecipientsAsync(db, config.Settings.Email.UserIds, cancellationToken)).Select(r => r.Address)]
             : [null];
         if (recipients.Count == 0)
         {

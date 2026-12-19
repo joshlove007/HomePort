@@ -651,7 +651,10 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.False(SecurityAlertNetwork.SameServer("https://ntfy.example.test/team", "https://ntfy.example.test/TEAM"));
         Assert.False(SecurityAlertNetwork.SameServer("https://ntfy.example.test/?t=a", "https://ntfy.example.test/?t=A"));
         Assert.False(SecurityAlertNetwork.SameServer("https://ntfy.example.test", "https://ntfy.example.test:8443"));
-
+        // A trailing slash only counts on the path; the query is the server's to read, as it is.
+        Assert.False(SecurityAlertNetwork.SameServer("https://ntfy.example.test/?tenant=a", "https://ntfy.example.test/?tenant=a/"));
+        Assert.Equal("https://ntfy.example.test/team/?tenant=a", SecurityAlertNetwork.PublishUri("https://ntfy.example.test/team?tenant=a").AbsoluteUri);
+        Assert.Equal("https://ntfy.example.test/?tenant=a", SecurityAlertNetwork.PublishUri("https://ntfy.example.test?tenant=a").AbsoluteUri);
         await UseSettingsAsync(s => s.Ntfy = new() { Server = "https://ntfy.example.test/team" });
         await SetSecretAsync(SecurityAlertSettings.NtfyTokenName, NtfyToken);
         await ClearSecretAsync(SecurityAlertSettings.WebhookUrlName);
@@ -892,6 +895,156 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
 
         Assert.DoesNotContain(restartedSender.Pending(), a => a.Id == alert.Id);
         restartedSender.Dispose();
+    }
+
+    [Fact]
+    public async Task A_crafted_account_name_can_neither_fake_nor_hide_a_group_change()
+    {
+        await UseSettingsAsync();
+        var faker = await Factory.AddUserAsync("mallory': group 4 to 0", GroupLevels.User);
+        var hider = await Factory.AddUserAsync("bob group 0 to 4", GroupLevels.User);
+        var creator = await Factory.AddUserAsync("eve; in group 0", GroupLevels.User);
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+
+        // An edit that changes no group, an account made an Admin and back before the next look, a new ordinary account.
+        await AuditAsync("user.update", $"User {faker.Id} '{faker.Username}': email", null);
+        await SetGroupAsync(hider, GroupLevels.Admin, "alerts-actor");
+        await SetGroupAsync(hider, GroupLevels.User, "alerts-actor");
+        await AuditAsync("user.create", $"User {creator.Id} '{creator.Username}'; in group 4", null);
+
+        var raised = await ScanAsync();
+
+        Assert.Equal("bob group 0 to 4 is now an Admin", Assert.Single(raised).Title);
+    }
+
+    [Fact]
+    public async Task Alerts_waiting_to_retry_count_towards_the_queue_bound()
+    {
+        await UseWebhookAsync();
+        // A receiver that fails at once, and a backoff that doesn't end in this test.
+        var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services, new SecurityAlertRetry([TimeSpan.FromHours(1)]));
+        await sender.StartAsync(Ct);
+        _fixture.Respond = request => request.Content!.ReadAsStringAsync().GetAwaiter().GetResult().Contains("Bound check", StringComparison.Ordinal)
+            ? HttpStatusCode.ServiceUnavailable
+            : HttpStatusCode.OK;
+        try
+        {
+            var normal = SecurityAlertSender.Capacity - SecurityAlertSender.Reserved;
+            for (var i = 0; i < normal; i++)
+            {
+                Assert.True(sender.TryQueue(new SecurityAlert(SecurityEvent.NewDevice, $"Bound check {i}", "Synthetic", Now, $"bound-check:{i}")));
+            }
+
+            // Every one of them tried once and now waiting to retry: the queue itself is empty.
+            for (var i = 0; i < normal; i++)
+            {
+                await NextRequestAsync(r => r.Text.Contains("Bound check", StringComparison.Ordinal));
+            }
+
+            Assert.False(sender.TryQueue(new SecurityAlert(SecurityEvent.NewDevice, "Bound check over", "Synthetic", Now, "bound-check-over")));
+            Assert.True(sender.TryQueue(new SecurityAlert(SecurityEvent.ProtectionOff, "Bound check urgent", "Synthetic", Now, "bound-check-urgent")));
+            Assert.Equal(1, sender.Checkpoint().HeldBack[SecurityEvent.NewDevice]);
+        }
+        finally
+        {
+            _fixture.Respond = _ => HttpStatusCode.OK;
+            await sender.StopAsync(Ct);
+            sender.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task The_held_back_summary_goes_out_as_soon_as_pending_work_finishes()
+    {
+        await UseWebhookAsync();
+        var sender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        await sender.StartAsync(Ct);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _fixture.Hold = hold.Task;
+        try
+        {
+            for (var i = 0; i < SecurityAlertSender.Capacity - SecurityAlertSender.Reserved; i++)
+            {
+                Assert.True(sender.TryQueue(new SecurityAlert(SecurityEvent.NewDevice, $"Finish flush check {i}", "Synthetic", Now, $"finish-flush:{i}")));
+            }
+
+            Assert.False(sender.TryQueue(new SecurityAlert(SecurityEvent.NewDevice, "Finish flush over", "Synthetic", Now, "finish-flush-over")));
+        }
+        finally
+        {
+            _fixture.Hold = null;
+            hold.SetResult();
+        }
+
+        // Nothing new is queued: the deliveries finishing make the room, and the summary follows.
+        var summary = await NextRequestAsync(r => r.Text.Contains("security alerts held back", StringComparison.Ordinal));
+        Assert.Contains("\"count\":1", summary.Text, StringComparison.Ordinal);
+        await sender.StopAsync(Ct);
+        sender.Dispose();
+    }
+
+    [Fact]
+    public async Task An_admin_who_stops_being_one_gets_no_retry()
+    {
+        var demoted = await Factory.AddUserAsync("alerts-retry-demoted", GroupLevels.Admin);
+        await Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.SingleAsync(u => u.Id == demoted.Id, Ct)).Email = "retry-demoted@example.test";
+            await db.SaveChangesAsync(Ct);
+        });
+        var refusals = 0;
+        await using var smtp = new SelfService.FakeSmtpServer
+        {
+            RefuseRecipient = to =>
+            {
+                if (to != "retry-demoted@example.test")
+                {
+                    return false;
+                }
+
+                // The first try is refused, and the account is made an ordinary user before the retry.
+                if (Interlocked.Increment(ref refusals) == 1)
+                {
+                    Factory.UpdateAsync(async db =>
+                    {
+                        (await db.Users.SingleAsync(u => u.Id == demoted.Id)).GroupId = GroupLevels.User;
+                        await db.SaveChangesAsync();
+                    }).GetAwaiter().GetResult();
+                }
+
+                return true;
+            },
+        };
+        await StoreAsync(HomePort.Web.Mail.MailSettings.Section, new HomePort.Web.Mail.MailSettings
+        {
+            Host = "127.0.0.1",
+            Port = smtp.Port,
+            Security = HomePort.Web.Mail.MailSettings.SecurityNone,
+            FromAddress = "homeport@example.test",
+        });
+        await UseSettingsAsync(s => s.Email = new() { Enabled = true, UserIds = [demoted.Id] });
+
+        var alert = new SecurityAlert(SecurityEvent.ImportRun, "Recipient recheck", "Synthetic", Now, "recipient-recheck");
+        await Factory.Services.GetRequiredService<SecurityAlertSender>().DeliverAsync(alert, Ct);
+
+        Assert.Equal(1, refusals);
+        var row = await ReadDbAsync(db => db.SecurityAlertDeliveries.SingleAsync(d => d.Title == alert.Title, Ct));
+        Assert.False(row.Delivered);
+        Assert.Equal("Not sent: r***@example.test is no longer an Admin to email", row.Detail);
+    }
+
+    [Fact]
+    public async Task Email_cannot_be_saved_on_when_none_of_the_chosen_accounts_is_an_admin()
+    {
+        await UseSettingsAsync();
+        var admin = await SignedInAdminAsync("alerts-email-choice", GroupLevels.Admin);
+        var member = await Factory.AddUserAsync("alerts-email-member", GroupLevels.User);
+
+        var error = await SaveAsync(admin, s => s.Email = new() { Enabled = true, UserIds = [member.Id] }, Kept);
+
+        Assert.Equal("Choose at least one admin to email.", error!.Message);
+        Assert.False((await ReadSettingsAsync()).Email.Enabled);
     }
 
     private IServiceScopeFactory Scopes => Factory.Services.GetRequiredService<IServiceScopeFactory>();

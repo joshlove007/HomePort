@@ -927,8 +927,8 @@ channel; settings section `securityAlerts`. The webhook address (Discord and Sla
 secret, the ntfy topic (on ntfy.sh, a read credential) and token are write-only secrets (`securityAlerts.webhookUrl`,
 `.webhookSecret`, `.ntfyTopic`, `.ntfyToken`); the section only keeps the webhook's host and the ntfy server.
 `SecurityAlertSettings.LoadAsync` moves a plain address or topic an older version saved into the secret store. A
-topic or token only stays with the ntfy server it was saved for (scheme and host compared without case, the path and
-query exactly: `SecurityAlertNetwork.SameServer`).
+topic or token only stays with the ntfy server it was saved for (scheme and host compared without case, the path (a
+trailing slash aside) and query exactly: `SecurityAlertNetwork.SameServer`).
 
 - **Watcher** (`SecurityAlertWatcher`, a hosted service): every 5 seconds it reads the audit entries after its cursor
   in order (`AuditAlerts` turns them into alerts, and follows `user.create`/`user.update`/`invite.redeem`/`user.delete`
@@ -960,11 +960,12 @@ query exactly: `SecurityAlertNetwork.SameServer`).
   In memory.
 - **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
   protection off, an admin's failed sign-ins or lockout) may take, read before everything else; what doesn't fit is
-  counted into one "held back" summary sent once there's room, never silently dropped. A few at a time, each delivery
+  counted into one "held back" summary sent as soon as there's room (also when deliveries finish), never silently
+  dropped. The bound counts every alert not finished: queued, being sent or waiting to retry. A few at a time, each delivery
   with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never
   sends one server's token to another. Two retries with backoff, waited out without holding a worker, through email
   (`Mailer`, to each chosen account still in the Admin group separately, so only a refused address is retried and
-  audited), a webhook (JSON `POST`, header
+  audited; each try first checks the account is still an Admin, enabled, unlocked and at that address), a webhook (JSON `POST`, header
   `X-HomePort-Signature-256: sha256=<hex HMAC-SHA256 of the body>`) and ntfy (JSON publish, optional bearer token).
   Webhook and ntfy are https only and go through `SecurityAlertNetwork`: the frame check's connection rules, plus
   private LAN addresses only with the channel's "Allow LAN addresses". Each delivery is listed on the page

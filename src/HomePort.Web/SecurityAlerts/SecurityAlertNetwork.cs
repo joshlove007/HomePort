@@ -72,14 +72,25 @@ internal sealed record SecurityAlertNetwork(Func<bool, HttpMessageHandler> Creat
     /// <summary>The connection refused the address (see <see cref="FrameCheck.IsBlockedAddress"/>).</summary>
     public static bool IsBlockedAddress(Exception exception) => FrameCheck.IsBlockedAddress(exception);
 
+    /// <summary>
+    /// ntfy's publish address for <paramref name="server"/>: its path with one trailing slash (ntfy takes JSON posts at
+    /// its root), the query left exactly as it is.
+    /// </summary>
+    public static Uri PublishUri(string server)
+    {
+        var builder = new UriBuilder(server.Trim());
+        builder.Path = builder.Path.TrimEnd('/') + "/";
+        return builder.Uri;
+    }
+
     /// <summary>Only the host, for the delivery list and the audit log: a webhook's path can carry a token.</summary>
     public static string HostOf(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : "an invalid address";
 
     /// <summary>
     /// Whether two server addresses are the same server: scheme and host without regard to case (as URLs and DNS treat
-    /// them), the same port, and the rest (path and query, which servers may read with case) exactly. A trailing slash
-    /// doesn't count.
+    /// them), the same port, and the path and query (which servers may read with case) exactly. A trailing slash on the
+    /// path doesn't count; the query is compared as it is.
     /// </summary>
     public static bool SameServer(string? a, string? b)
     {
@@ -87,14 +98,17 @@ internal sealed record SecurityAlertNetwork(Func<bool, HttpMessageHandler> Creat
         b = b?.Trim() ?? string.Empty;
         if (!Uri.TryCreate(a, UriKind.Absolute, out var first) || !Uri.TryCreate(b, UriKind.Absolute, out var second))
         {
-            return string.Equals(a.TrimEnd('/'), b.TrimEnd('/'), StringComparison.Ordinal);
+            return string.Equals(a, b, StringComparison.Ordinal);
         }
 
         return string.Equals(first.Scheme, second.Scheme, StringComparison.OrdinalIgnoreCase) &&
                string.Equals(first.IdnHost, second.IdnHost, StringComparison.OrdinalIgnoreCase) &&
                first.Port == second.Port &&
-               string.Equals(Rest(first), Rest(second), StringComparison.Ordinal);
+               string.Equals(Path(first), Path(second), StringComparison.Ordinal) &&
+               string.Equals(Query(first), Query(second), StringComparison.Ordinal);
 
-        static string Rest(Uri uri) => uri.GetComponents(UriComponents.PathAndQuery, UriFormat.UriEscaped).TrimEnd('/');
+        static string Path(Uri uri) => uri.GetComponents(UriComponents.Path, UriFormat.UriEscaped).TrimEnd('/');
+
+        static string Query(Uri uri) => uri.GetComponents(UriComponents.Query, UriFormat.UriEscaped);
     }
 }

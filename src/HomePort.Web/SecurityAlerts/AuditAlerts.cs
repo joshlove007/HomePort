@@ -222,18 +222,20 @@ internal static partial class AuditAlerts
     /// </summary>
     private static void AdminChange(ScanContext scan, AuditEntry entry)
     {
-        if (entry.Detail is null || DescribedAccount().Match(entry.Detail) is not { Success: true } account ||
-            !int.TryParse(account.Groups["id"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+        if (DescribedAccount(entry.Detail) is not { } account)
         {
             return;
         }
 
+        var (id, name, rest) = account;
+
+        // Only HomePort's own text after the name is read, so a name like "bob group 4 to 0" changes nothing.
         int? group = entry.Action switch
         {
             "user.delete" => int.MaxValue,
-            "user.update" when GroupChange().Match(entry.Detail) is { Success: true } change => Level(change.Groups[2].Value),
-            "user.create" when entry.Detail.Contains("': Admin", StringComparison.Ordinal) => GroupLevels.Admin,
-            "user.create" or "invite.redeem" when CreatedIn().Match(entry.Detail) is { Success: true } created => Level(created.Groups[1].Value),
+            "user.update" when GroupChange().Match(rest) is { Success: true } change => Level(change.Groups[2].Value),
+            "user.create" when rest.StartsWith(": Admin", StringComparison.Ordinal) => GroupLevels.Admin,
+            "user.create" or "invite.redeem" when CreatedIn().Match(rest) is { Success: true } created => Level(created.Groups[1].Value),
             _ => null,
         };
         if (group is not { } to)
@@ -250,7 +252,7 @@ internal static partial class AuditAlerts
 
         if (!admins.TryGetValue(id, out var before) || before > to)
         {
-            scan.Raise(NewAdmin(id, account.Groups["name"].Value, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time));
+            scan.Raise(NewAdmin(id, name, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time));
         }
 
         if (!admins.TryGetValue(id, out var known) || known != to)
@@ -345,15 +347,33 @@ internal static partial class AuditAlerts
     [GeneratedRegex(@"^User ([0-9]+) '")]
     private static partial Regex DescribedUser();
 
-    // "User 5 'bob': group 4 to 0", "User 5 'bob'; in group 1", "User 5 'bob': Admin" (the command line), "User 5 'bob'
-    // created with invite 3 (1 of 5 used); in group 4; ip=…" (AdminAudit.Describe and InGroup, InviteRules).
-    [GeneratedRegex(@"^User (?<id>[0-9]+) '(?<name>.*?)'(?=:|;| created with invite|$)")]
-    private static partial Regex DescribedAccount();
+    /// <summary>
+    /// "User 5 'bob': group 4 to 0", "User 5 'bob': username; in group 1", "User 5 'bob': Admin" (the command line),
+    /// "User 5 'bob' created with invite 3 (1 of 5 used); in group 4; ip=…" (AdminAudit.Describe and InGroup,
+    /// InviteRules): the id, the name and HomePort's text after it. A name may hold quotes and anything else; the text
+    /// after it never holds a quote, so the name ends at the last one.
+    /// </summary>
+    internal static (int Id, string Name, string After)? DescribedAccount(string? detail)
+    {
+        if (detail is null || AccountHead().Match(detail) is not { Success: true } head ||
+            !int.TryParse(head.Groups[1].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+        {
+            return null;
+        }
 
-    [GeneratedRegex(@"\bgroup ([0-9]+) to ([0-9]+)\b")]
+        var end = detail.LastIndexOf('\'');
+        return end < head.Length ? null : (id, detail[head.Length..end], detail[(end + 1)..]);
+    }
+
+    [GeneratedRegex(@"^User ([0-9]+) '")]
+    private static partial Regex AccountHead();
+
+    // In the field list after the name: ": email, group 4 to 0, locked".
+    [GeneratedRegex(@"^: (?:.*, )?group ([0-9]+) to ([0-9]+)(?:,|$)")]
     private static partial Regex GroupChange();
 
-    [GeneratedRegex(@"\bin group ([0-9]+)\b")]
+    // At the very end of a new account's text: "; in group 4", or "; in group 4; ip=…" after an invite.
+    [GeneratedRegex(@"; in group ([0-9]+)(?:; ip=[^\s;]*)?$")]
     private static partial Regex CreatedIn();
 
     [GeneratedRegex(@"\bfor user ([0-9]+)$")]

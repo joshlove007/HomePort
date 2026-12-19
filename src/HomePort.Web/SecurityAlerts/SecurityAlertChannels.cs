@@ -16,6 +16,9 @@ internal enum AlertChannel
 /// <summary>How one try went. <see cref="Detail"/> is safe to show and audit: never a server's reply, a URL path or a secret.</summary>
 internal sealed record ChannelResult(bool Delivered, string Detail, bool Retry);
 
+/// <summary>One admin an alert is emailed to, and the address it was read with.</summary>
+internal sealed record EmailRecipient(int UserId, string Address);
+
 /// <summary>
 /// Sends one alert through one channel (for email, to one admin), once (<see cref="SecurityAlertSender"/> retries),
 /// with the settings and secrets of one <see cref="SecurityAlertConfig"/>. Scoped.
@@ -62,15 +65,27 @@ internal sealed class SecurityAlertChannels(Mailer mailer, IHttpClientFactory cl
         _ => NtfyAsync(alert, config, cancellationToken),
     };
 
-    /// <summary>The chosen admins' addresses: accounts still in the Admin group, not disabled, with a usable email.</summary>
-    public static async Task<List<string>> RecipientsAsync(HomePortDb db, IReadOnlyCollection<int> userIds, CancellationToken cancellationToken)
+    /// <summary>
+    /// The chosen admins' addresses: accounts still in the Admin group, neither disabled nor locked, with a usable email.
+    /// </summary>
+    public static async Task<List<EmailRecipient>> RecipientsAsync(HomePortDb db, IReadOnlyCollection<int> userIds, CancellationToken cancellationToken)
     {
-        var emails = await db.Users.AsNoTracking()
-            .Where(u => userIds.Contains(u.Id) && u.GroupId == GroupLevels.Admin && !u.Disabled)
-            .Select(u => u.Email)
+        var users = await db.Users.AsNoTracking()
+            .Where(u => userIds.Contains(u.Id) && u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked)
+            .Select(u => new { u.Id, u.Email })
             .ToListAsync(cancellationToken);
-        return [.. emails.Where(e => MailAddresses.IsUsable(e) && !User.IsReservedEmail(e)).Select(e => e!).Distinct(StringComparer.OrdinalIgnoreCase)];
+        return [.. users.Where(u => MailAddresses.IsUsable(u.Email) && !User.IsReservedEmail(u.Email))
+            .DistinctBy(u => u.Email!, StringComparer.OrdinalIgnoreCase)
+            .Select(u => new EmailRecipient(u.Id, u.Email!))];
     }
+
+    /// <summary>
+    /// Whether <paramref name="recipient"/> may still get alerts: still an Admin, neither disabled nor locked, and the
+    /// address unchanged. Checked before every try, retries included, since a demoted admin mustn't get the next one.
+    /// </summary>
+    public static Task<bool> IsStillRecipientAsync(HomePortDb db, EmailRecipient recipient, CancellationToken cancellationToken) =>
+        db.Users.AsNoTracking().AnyAsync(u => u.Id == recipient.UserId && u.GroupId == GroupLevels.Admin && !u.Disabled && !u.Locked &&
+                                              u.Email == recipient.Address, cancellationToken);
 
     private async Task<ChannelResult> EmailAsync(SecurityAlert alert, string? to, CancellationToken cancellationToken)
     {
@@ -131,7 +146,7 @@ internal sealed class SecurityAlertChannels(Mailer mailer, IHttpClientFactory cl
             return new(false, "No usable ntfy topic is set", Retry: false);
         }
 
-        var root = new Uri(ntfy.Server.TrimEnd('/') + "/");
+        var root = SecurityAlertNetwork.PublishUri(ntfy.Server);
         using var request = new HttpRequestMessage(HttpMethod.Post, root) { Content = Json(SecurityAlertPayload.Ntfy(alert, topic)) };
         if (config.NtfyToken is { Length: > 0 } token)
         {
