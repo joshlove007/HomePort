@@ -51,6 +51,7 @@
         finally
         {
             _busy = false;
+            RenderCards();
         }
     }
 
@@ -59,5 +60,15 @@
         await (_plex?.DiscardAsync() ?? Task.CompletedTask);
         await (_jellyfin?.DiscardAsync() ?? Task.CompletedTask);
         await (_seerr?.DiscardAsync() ?? Task.CompletedTask);
+        RenderCards();
+    }
+
+    // Calling a card's methods through @ref doesn't render it: the page's own render only reaches a card whose
+    // parameters changed. Without this a discarded card would keep showing what was typed.
+    private void RenderCards()
+    {
+        _plex?.Render();
+        _jellyfin?.Render();
+        _seerr?.Render();
     }
 }

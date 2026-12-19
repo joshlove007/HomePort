@@ -98,6 +98,9 @@
     /// <summary>The form differs from what was saved; the page's one unsaved-changes bar asks.</summary>
     public bool IsDirty => _settings is not null && _saved.IsDirty(Snapshot);
 
+    /// <summary>Renders the card again after the page saved or discarded it through its reference.</summary>
+    public void Render() => StateHasChanged();
+
     /// <summary>Tells the page when <see cref="IsDirty"/> changed, so its bar follows.</summary>
     [Parameter]
     public EventCallback DirtyChanged { get; set; }
