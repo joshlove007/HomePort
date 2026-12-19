@@ -206,6 +206,20 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
     }
 
     [Fact]
+    public async Task An_open_path_answer_to_a_rejected_organizr_cookie_is_private()
+    {
+        var compatName = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetCookieNameAsync(Cancel));
+
+        // The cookie doesn't sign anyone in (expired, revoked, or from another address under matchUserIP), so the gate
+        // answers as for a guest. The same cookie may be good from another address or later: never cache that answer.
+        using var stale = await SendAsync("paths.example.com", "/public", $"{compatName}=not-a-valid-token");
+
+        Assert.Equal(HttpStatusCode.OK, stale.StatusCode);
+        Assert.Null(EchoHeader(await EchoAsync(stale), "remote-user"));
+        Assert.True(stale.Headers.CacheControl is { Private: true, Public: false, MaxAge: null }, stale.Headers.CacheControl?.ToString());
+    }
+
+    [Fact]
     public async Task A_guests_open_path_answer_varies_on_the_cookie_and_fetch_site_besides_what_the_app_varies_on()
     {
         using var open = await SendAsync("paths.example.com", "/public");
