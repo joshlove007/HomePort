@@ -24,7 +24,7 @@ public sealed partial class OverseerrWidget
             return RequestCard.CrossSite("Seerr requests");
         }
 
-        var connection = await OverseerrSource.OpenAsync(context.Services, context.Aborted);
+        var connection = await OverseerrSource.OpenAsync(context);
         var who = await RequestCaller.FromAsync(context.Http, compat: false, context.Aborted);
         var options = OverseerrSource.Options(connection.Options);
         var (requests, _, unlinked) = await OverseerrSource.ListAsync(connection, who, "all", options.ListLimit, 0, context.Aborted);
@@ -34,10 +34,13 @@ public sealed partial class OverseerrWidget
         return RequestCard.Build("Seerr requests", rows, who, options, unlinked ? OverseerrSource.Unlinked : null, canRequest);
     }
 
-    /// <summary>Organizr's not_empty check: <c>overseerrURL</c> and <c>overseerrToken</c> (stored, or a secret file named).</summary>
+    /// <summary>
+    /// Organizr's not_empty check: <c>overseerrURL</c> and <c>overseerrToken</c> (stored, or a secret file named), on the
+    /// request's snapshot.
+    /// </summary>
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context)
     {
-        var sso = await context.Services.GetRequiredService<SettingsStore>().GetAsync<SeerrSsoSettings>(SeerrSsoSettings.Section, context.Aborted);
+        var (sso, _, _) = await OverseerrSource.ReadSavedAsync(context);
         if (sso.ApiUrl is null)
         {
             return "overseerrURL";
