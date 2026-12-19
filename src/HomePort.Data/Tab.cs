@@ -59,6 +59,12 @@ public sealed class Tab
 
     public TabType Type { get; set; } = TabType.Iframe;
 
+    /// <summary>
+    /// Experimental, only for <see cref="TabType.NewWindow"/>: open the app in the portal's own window instead of a new
+    /// one (the gate can add a HomePort button to it). Organizr-compatible routes keep reporting type 2.
+    /// </summary>
+    public bool SameWindow { get; set; }
+
     /// <summary>Least privileged group that sees the tab (callers with group id &lt;= this).</summary>
     public int GroupId { get; set; } = GroupLevels.User;
 

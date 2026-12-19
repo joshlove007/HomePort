@@ -50,6 +50,36 @@ public sealed class TabEditorTests : IClassFixture<HomePortFactory>
         Assert.DoesNotContain("Level", groups, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(TabType.Iframe, "https://app.test/", null, true, "https://app.test/")]
+    [InlineData(TabType.NewWindow, "https://app.test/", null, false, "https://app.test/")]
+    [InlineData(TabType.NewWindow, null, "http://192.0.2.4:8080/", false, "http://192.0.2.4:8080/")]
+    [InlineData(TabType.Internal, "/homepage", null, true, "/tab/Home%20page")]
+    [InlineData(TabType.Internal, "api/v2/plugins/bookmark/page", null, true, "/tab/Home%20page")]
+    [InlineData(TabType.Internal, null, "/bookmarks", true, "/tab/Home%20page")]
+    [InlineData(TabType.Internal, "/admin", null, false, null)]
+    [InlineData(TabType.Internal, "api/v2/page/settings", null, false, null)]
+    public void Internal_tabs_open_through_the_portal_and_only_portal_tabs_open_first(TabType type, string? url, string? localUrl, bool inPortal, string? href)
+    {
+        var tab = new Tab { Name = "Home page", Type = type, Url = url, LocalUrl = localUrl, Enabled = true, GroupId = GroupLevels.User };
+
+        Assert.Equal(inPortal, HomePort.Web.Components.Admin.TabsPage.OpensInPortal(tab));
+        Assert.Equal(href, HomePort.Web.Components.Admin.TabsPage.OpenHref(tab, GroupLevels.Admin));
+    }
+
+    [Fact]
+    public void An_internal_tab_the_caller_cant_open_in_the_portal_has_no_open_link()
+    {
+        var guestsOnly = new Tab { Name = "Guests", Type = TabType.Internal, Url = "/homepage", Enabled = true, GroupId = GroupLevels.Guest, GroupIdMax = GroupLevels.Guest };
+        var off = new Tab { Name = "Off", Type = TabType.Internal, Url = "/homepage", Enabled = false, GroupId = GroupLevels.Guest };
+
+        Assert.Null(HomePort.Web.Components.Admin.TabsPage.OpenHref(guestsOnly, GroupLevels.Admin));
+        Assert.Equal("/tab/Guests", HomePort.Web.Components.Admin.TabsPage.OpenHref(
+            new Tab { Name = "Guests", Type = TabType.Internal, Url = "/homepage", Enabled = true, GroupId = GroupLevels.Guest, GroupIdMax = GroupLevels.Guest, AddToAdmin = true },
+            GroupLevels.Admin));
+        Assert.Null(HomePort.Web.Components.Admin.TabsPage.OpenHref(off, GroupLevels.Admin));
+    }
+
     [Fact]
     public void Dashboard_icons_are_found_and_suggested_from_a_tab_name()
     {

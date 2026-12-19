@@ -139,6 +139,7 @@ into words; pass the `Group` rows the page read (any order):
 | `GroupLabels.Describe(id, groups)` | `Users`, `Guests`, `Family` | the people in one group |
 | `GroupLabels.AndAbove(level, groups)` | `Admins only`, `Users and above`, `Anyone signed in`, `Everyone` | a single "level N" threshold (widgets, OIDC defaults) |
 | `GroupLabels.DescribeRange(groupId, groupIdMax, groups)` | `Users and above`, `Super Users to Users`, `Guests only`, `Nobody` | a tab's two columns |
+| `GroupLabels.DescribeTab(groupId, groupIdMax, addToAdmin, groups)` | `Guests only, plus Admins and Co-Admins` | a tab, counting "always show to admins and co-admins" |
 | `GroupLabels.Choices(groups)` | `(id, label)` per group but Guest "and above", then 998 and 999 | a "Who can see it" select |
 
 Only role words are made plural (`User` → `Users`, `Co-Admin` → `Co-Admins`); a custom name like `Family` or `Staff` is
@@ -309,6 +310,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   do with `css/admin-access.css`).
 - Times on admin pages: wrap the page in `<BrowserZone>` and show each time with `<LocalTime Value="..." />` ("3 hours
   ago", the full date and time in the viewer's own time zone on hover and focus; UTC until the browser has answered).
+  "Yesterday" and "3 days ago" count calendar days in that zone, and the words move on once a minute while the page is
+  live (one timer per `BrowserZone`).
 - **Add a section to the account area the same way**: `@attribute [AccountLink("Sessions", "Where you're signed in",
   Order = 20, Icon = Icons.Material.Outlined.Devices)]` on a `Components/Portal/` page, and wrap the page in
   `<AccountShell Section="/account/sessions" Title="Sessions">`. The shell draws the section menu (left on wide screens,
@@ -528,6 +531,17 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Scrollbars.** The sidebar, launcher and quick switcher share thin overlay-style scrollbars (`app.css`): 8px with a
   kept gutter (`scrollbar-gutter: stable`, no shift when scrolling starts), a rounded thumb in the text colour at low
   opacity, no track or arrows; `scrollbar-width`/`scrollbar-color` for Firefox only.
+- **Same-window tabs (experimental).** `Tab.SameWindow` only counts for new-window tabs (`MenuTab.SameWindow`):
+  `TabLink` renders a plain link (no `target`, `rel="noopener noreferrer"`, no new-window arrow) and the quick switcher
+  opens it in place. The tab editor's "Opens" choice is `Components/Admin/TabDisplaySelect.razor`, which also says
+  whether the address's host is a gated app with the HomePort button on (`GateConfig.Routes`, `GateRoute.InjectBar`).
+  Organizr-compatible rows (`CompatRows.Tab`) never show `SameWindow`.
+- **HomePort button (experimental, docs/gate.md).** `Gate/Proxy/BarInjection.cs` holds the gate's request and
+  response transforms (registered last in `GateTransforms.Apply`, because writing the body sends the headers; any
+  transform that changes headers must run before it) and `ScriptAllowed`, the CSP check. `Gate/Proxy/BarScript.cs`
+  serves `/.homeport/bar.js` from `UseGate`; the script itself is `Gate/Proxy/bar.js`, embedded as the `GateBar.js`
+  resource, with `__HOMEPORT_BAR_CONFIG__` replaced by JSON (`{"portal": ..., "app": ...}`). Keep it to DOM calls and
+  CSSOM (no `innerHTML`, no inline `style` attributes, no requests), so strict CSP and Trusted Types pages run it.
 
 ### Iframe security
 

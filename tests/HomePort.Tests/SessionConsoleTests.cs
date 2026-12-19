@@ -344,6 +344,25 @@ public sealed partial class SessionConsoleTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task The_admin_sessions_view_names_the_single_sign_on_provider()
+    {
+        var admin = await _factory.AddUserAsync("console-sso-viewer", GroupLevels.Admin);
+        var user = await _factory.AddUserAsync("console-sso-user", GroupLevels.User);
+        await _factory.UpdateAsync(async db =>
+        {
+            var now = DateTime.UtcNow;
+            db.Sessions.Add(new Session { Id = Guid.NewGuid().ToString("N"), UserId = user.Id, Created = now, LastSeen = now, Expires = now.AddHours(1), Method = "oidc:entra" });
+            await db.SaveChangesAsync(Ct);
+        });
+        using var client = await SignInAsync(admin, "203.0.113.96", FirefoxOnWindows);
+
+        var html = await client.GetStringAsync(new Uri($"/admin/users/{user.Id}/sessions", UriKind.Relative), Ct);
+
+        Assert.Contains("With Microsoft", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("single sign-on (entra)", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_account_hub_is_in_the_user_menu_and_links_the_account_pages()
     {
         var user = await _factory.AddUserAsync("console-hub", GroupLevels.User);

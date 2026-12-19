@@ -27,6 +27,9 @@ public sealed record MenuTab(Tab Tab, string Name, TabKind Kind, string? Url, Ta
 {
     /// <summary>Shown inside the portal (as opposed to a new window or the admin area).</summary>
     public bool OpensInPortal => Kind is TabKind.Iframe or TabKind.Homepage or TabKind.Bookmarks or TabKind.Speedtest or TabKind.OtherInternal;
+
+    /// <summary>A new-window tab set to open in the portal's own window instead (experimental, <see cref="Tab.SameWindow"/>).</summary>
+    public bool SameWindow => Kind == TabKind.NewWindow && Tab.SameWindow;
 }
 
 internal sealed record MenuCategory(string Name, TabIcon Icon, IReadOnlyList<MenuTab> Tabs);

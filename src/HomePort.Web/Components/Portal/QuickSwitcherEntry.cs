@@ -32,7 +32,7 @@ internal static class QuickSwitcherEntries
 
     private static QuickSwitcherEntry ForTab(MenuTab tab, string? category) => tab.Kind switch
     {
-        TabKind.NewWindow => new(tab.Name, category, tab.Url!, null, true, tab.Icon, null),
+        TabKind.NewWindow => new(tab.Name, category, tab.Url!, null, !tab.SameWindow, tab.Icon, null),
         TabKind.AdminSettings => new(tab.Name, category, "/admin", null, false, tab.Icon, null),
         _ => new(tab.Name, category, TabLink.Href(tab.Name), tab.Name, false, tab.Icon, null),
     };
