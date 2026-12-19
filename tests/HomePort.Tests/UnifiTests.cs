@@ -93,6 +93,7 @@ public sealed class UnifiTests
         var data = JsonElement.Parse(text);
         Assert.Equal("default", data.GetProperty("site").GetString());
         Assert.Equal(JsonValueKind.Null, data.GetProperty("problem").ValueKind);
+        Assert.Equal(JsonValueKind.Null, data.GetProperty("failure").ValueKind);
         var subsystems = data.GetProperty("subsystems").EnumerateArray().ToList();
         Assert.Equal(["WiFi", "WAN", "Internet", "LAN", "VPN"], subsystems.Select(s => s.GetProperty("name").GetString()));
         Assert.Equal(["ok", "ok", "warning", "error", "unknown"], subsystems.Select(s => s.GetProperty("status").GetString()));
@@ -188,6 +189,7 @@ public sealed class UnifiTests
         (await CompatCalls.GetAsync(user, CompatUrl)).AssertError(HttpStatusCode.Conflict, "Unifi response error - Check Credentials");
         using var card = await user.GetHomepageDataAsync(new Uri(DataUrl, UriKind.Relative), Cancel);
         Assert.Equal("The controller refused the user name or password.", JsonElement.Parse(await card.Content.ReadAsStringAsync(Cancel)).GetProperty("problem").GetString());
+        Assert.Equal(HomepageCardFailure.Credentials, JsonElement.Parse(await card.Content.ReadAsStringAsync(Cancel)).GetProperty("failure").GetString());
 
         controller.Down = true;
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -261,6 +263,7 @@ public sealed class UnifiTests
         test.AssertError(HttpStatusCode.Conflict, "Unifi response error");
         Assert.Equal(HttpStatusCode.OK, card.StatusCode);
         Assert.Equal(UnifiConnect.Describe(UnifiOutcome.RequestFailed), JsonElement.Parse(await card.Content.ReadAsStringAsync(Cancel)).GetProperty("problem").GetString());
+        Assert.Equal(HomepageCardFailure.Unavailable, JsonElement.Parse(await card.Content.ReadAsStringAsync(Cancel)).GetProperty("failure").GetString());
         // The card's load reused the compat route's cached failure; only the (uncached) test called again.
         Assert.Equal(2, server.HealthCalls);
     }

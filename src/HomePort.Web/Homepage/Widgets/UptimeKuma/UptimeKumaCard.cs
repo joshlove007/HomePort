@@ -27,6 +27,7 @@ internal static class UptimeKumaCard
             title = settings.Header,
             showTitle = settings.HeaderToggle,
             compact = settings.Compact,
+            failure = refused ? HomepageCardFailure.Credentials : null,
             problem = refused ? "Uptime Kuma didn't accept the API key." : null,
             summary = refused ? null : Summary(reading.Monitors),
             empty = !refused && monitors.Count == 0,

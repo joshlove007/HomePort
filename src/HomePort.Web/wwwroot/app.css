@@ -42,6 +42,15 @@
   /* App logos sit on a light neutral tile in both themes, so dark and monochrome logos stay visible. */
   --hp-icon-tile: #f1f5f9;
   --hp-icon-tile-border: #e2e8f0;
+  /* Status colours (docs/development.md, "Status colours"): text on --hp-surface, --hp-bg or its own -bg is 4.5:1 or more. */
+  --hp-ok: #15803d;
+  --hp-ok-bg: #f0fdf4;
+  --hp-warn: #b45309;
+  --hp-warn-bg: #fffbeb;
+  --hp-error: #b91c1c;
+  --hp-error-bg: #fef2f2;
+  --hp-info: #1d4ed8;
+  --hp-info-bg: #eff6ff;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -61,6 +70,14 @@
     --hp-shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
     --hp-icon-tile: #dbe3ee;
     --hp-icon-tile-border: transparent;
+    --hp-ok: #4ade80;
+    --hp-ok-bg: #0f2a1f;
+    --hp-warn: #fbbf24;
+    --hp-warn-bg: #2e2410;
+    --hp-error: #fca5a5;
+    --hp-error-bg: #3b1a20;
+    --hp-info: #93c5fd;
+    --hp-info-bg: #13254a;
   }
 }
 
@@ -82,6 +99,14 @@
   --hp-shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .08);
   --hp-icon-tile: #f1f5f9;
   --hp-icon-tile-border: #e2e8f0;
+  --hp-ok: #15803d;
+  --hp-ok-bg: #f0fdf4;
+  --hp-warn: #b45309;
+  --hp-warn-bg: #fffbeb;
+  --hp-error: #b91c1c;
+  --hp-error-bg: #fef2f2;
+  --hp-info: #1d4ed8;
+  --hp-info-bg: #eff6ff;
 }
 
 [data-theme="dark"] {
@@ -101,6 +126,14 @@
   --hp-shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
   --hp-icon-tile: #dbe3ee;
   --hp-icon-tile-border: transparent;
+  --hp-ok: #4ade80;
+  --hp-ok-bg: #0f2a1f;
+  --hp-warn: #fbbf24;
+  --hp-warn-bg: #2e2410;
+  --hp-error: #fca5a5;
+  --hp-error-bg: #3b1a20;
+  --hp-info: #93c5fd;
+  --hp-info-bg: #13254a;
 }
 
 html, body {

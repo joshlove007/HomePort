@@ -25,11 +25,11 @@
 .hp-dl .hp-dl-category { padding: 0 .4rem; border: 1px solid var(--hp-border); border-radius: 999px; }
 .hp-dl .hp-dl-done .hp-bar > span { background: var(--hp-teal); }
 .hp-dl .hp-dl-paused-item .hp-bar > span { background: var(--hp-muted); }
-.hp-dl .hp-dl-error { border-color: #dc2626; }
-.hp-dl .hp-dl-error .hp-bar > span { background: #dc2626; }
+.hp-dl .hp-dl-error { border-color: var(--hp-error); }
+.hp-dl .hp-dl-error .hp-bar > span { background: var(--hp-error); }
 .hp-dl .hp-dl-history { margin-top: 1rem; }
 .hp-dl .hp-dl-subtitle { margin: 0 0 .4rem; font-size: .9rem; }
 .hp-dl .hp-dl-history-list { list-style: none; margin: 0; padding: 0; display: grid; gap: .25rem; }
 .hp-dl .hp-dl-history-item { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .15rem .75rem;
     min-width: 0; padding: .3rem 0; border-bottom: 1px solid var(--hp-border); }
-.hp-dl .hp-dl-history-item.hp-dl-error .hp-dl-state { color: #dc2626; }
+.hp-dl .hp-dl-history-item.hp-dl-error .hp-dl-state { color: var(--hp-error); }

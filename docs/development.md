@@ -275,6 +275,25 @@ exactly) so moving between the portal and admin feels like one app.
   account SSO creates starts without a picture rather than with the bare `picture` URL, so a later sign-in with a
   changed URL still retries; with sync off it keeps the URL.
 
+### Status colours
+
+One set of status colours for the portal and the admin pages, as `app.css` tokens. Each has a `-bg` tint for panels,
+chips and banners. Every colour is at least 4.5:1 (WCAG AA for small text) against `--hp-surface`, `--hp-bg` and its
+own `-bg` in its theme, so status *text* can use them directly; a test (`HomepageChromeTests`) checks the ratios.
+
+| Token | Means | Light | Dark |
+| --- | --- | --- | --- |
+| `--hp-ok` / `--hp-ok-bg` | up, done, available | #15803d / #f0fdf4 | #4ade80 / #0f2a1f |
+| `--hp-warn` / `--hp-warn-bg` | temporary trouble, needs a look (a widget that can't reach its app, a queue warning) | #b45309 / #fffbeb | #fbbf24 / #2e2410 |
+| `--hp-error` / `--hp-error-bg` | failed, down, blocking (someone has to act) | #b91c1c / #fef2f2 | #fca5a5 / #3b1a20 |
+| `--hp-info` / `--hp-info-bg` | neutral notes and chips ("Only admins see this") | #1d4ed8 / #eff6ff | #93c5fd / #13254a |
+
+- Use them for status text, dots, borders and bars instead of hard-coded colours (no `#dc2626`, no brand teal for
+  "available": `--hp-teal` is 3.7:1 on white). On a status-coloured fill (a dot with a symbol in it) write the symbol
+  in `--hp-surface`.
+- Red is for blocking errors and destructive actions only; something that will probably fix itself is amber.
+- Change a value in all four theme blocks of `app.css` (`:root`, the dark media query, `[data-theme="light"]`,
+  `[data-theme="dark"]`) and keep the ratios.
 ### Icon fonts
 
 Organizr data names icons as `<set>::<name>` (docs/spec/api/tabs.md "Icon references"). HomePort bundles these fonts
@@ -384,11 +403,11 @@ A widget is one folder, `src/HomePort.Web/Homepage/Widgets/<Name>/`, and nothing
 `<Name>Widget.razor` is both the card's markup (static server rendering, like the rest of the portal) and its data:
 
 ```razor
-@attribute [HomepageWidget("welcome", "Welcome", Order = 1000, RefreshSeconds = 300,
+@attribute [HomepageWidget("hello", "Hello", Order = 1000, RefreshSeconds = 300,
     Description = "Greets whoever is looking.")]
 @inherits HomepageWidgetComponent
 
-<h2 class="hp-widget-title" data-hp-text="greeting">Welcome</h2>
+<p data-hp-text="greeting">Hello</p>
 <p class="hp-muted" data-hp-hide="signedIn"><a href="/signin">Sign in</a> to see your apps.</p>
 
 @code {
@@ -397,19 +416,45 @@ A widget is one folder, `src/HomePort.Web/Homepage/Widgets/<Name>/`, and nothing
 }
 ```
 
+The component is only the card's body: the homepage draws the same chrome around every widget (below), so a widget
+doesn't render its own title, loading state or error message.
+
 The attribute is the registration; widgets are found at startup. Its `Type` is the widget's id (`HomepageItem.Type`,
 lower case, the importer's names: `plex`, `emby`, `jellyfin`, `speedtest`, `unifi`, `qbittorrent`, `tautulli`, `bookmarks`). Optional
 properties: `Order` (position until an admin orders the homepage), `RefreshSeconds` (default interval, 0 = load once),
 `SettingsSection` (default `homepage.<type>`), `RefreshSetting` (the property in that section holding the interval in
 ms, default `refreshMs`), `EnabledKey` (Organizr's key named in "module is not enabled", for example
-`homepagePlexEnabled`), `SettingsPage` (the widget's admin page) and `Script` (an extra script under wwwroot).
+`homepagePlexEnabled`), `SettingsPage` (the widget's admin page, linked from the card's "Fix in settings"), `Script`
+(an extra script under wwwroot), `Icon` (the logo in the card's header, an icon reference; by default the
+dashboard-icons logo named after the type, without a `queue` suffix) and `PageHeader` (rendered above the cards as the
+page header instead of as a card, without loading data: the Welcome greeting).
 
 How it fits together:
 
 - **Which cards show.** Each widget has one `HomepageItems` row (its first by order, then id) with `Enabled`, `Order`
   and `RequiredGroupId`, edited on *Admin > Portal > Homepage* (or at the top of the widget's settings page). A card is shown when its row is enabled, the caller's
   group id is at most `RequiredGroupId` (998 any signed-in user, 999 everyone) and `MissingSettingAsync` returns null.
-  Cards are in ascending `Order`, ties by id.
+  Cards are in ascending `Order`, ties by id. Co-Admins and up also get a dashed **ghost card** where a widget is
+  switched on but `MissingSettingAsync` says it can't show: "<Title> isn't set up yet" with *Set it up*, or, when the
+  missing setting is a plugin switch (`<NAME>-enabled`, as Bookmarks' `BOOKMARK-enabled`), "The <Title> plugin is
+  switched off" with *Turn on the plugin*; both link to `SettingsPage` (or `/admin/homepage`). Ghost cards load no data
+  and nobody else ever sees them.
+- **Card chrome** (`Components/Portal/HomepageView.razor`, `wwwroot/css/homepage.css`, `wwwroot/js/homepage.js`).
+  Every card is `article.hp-widget` with a header row: the app logo on a 24px tile, the name (a custom title the
+  widget shows in a `.hp-widget-title` element is copied in, and that element is hidden), a status dot (`loading`,
+  `ok`, `warn`, `error`, with an `aria-label`), "Updated 2m ago" (refreshed every 30 s, the absolute local time as its
+  tooltip) and a refresh button. Until the first load the body is replaced by skeleton lines (a shimmer, off under
+  `prefers-reduced-motion`). When a load fails, an amber panel says what happened in plain words picked from the
+  status code alone (never text from the response) with *Retry* and, for Co-Admins and up, *Fix in settings*: 5xx,
+  timeouts and network errors are `warn` (amber, earlier data stays visible below, retried after 5 s and then twice as long each time up to 5 minutes, even on a card that loads once); 401, 403, 409 and
+  422 need someone to act, so they're `error` (red) and wait for Retry. The page header (`PageHeader` widget) greets
+  "Good morning/afternoon/evening, <name>" with today's date from the browser's clock. The grid is columns of at least
+  320px, 16px apart, at most 1600px wide; a card body taller than 36rem scrolls. A card with its own `data-hp-src`
+  regions inside (Plex, Emby, Jellyfin) shows its body from the start instead of the skeleton, so they load on their own.
+  The card's status, "Updated" time and panel come from every region that carries data: its own answer (unless it's
+  an empty `{}` framing regions, as Emby's and Jellyfin's) and each region inside. All fine is green; all failed shows
+  the panel; some failed is amber "Part of this couldn't refresh", the failed regions saying so in their own line. A
+  200 answer whose body can't be read (or times out while it's read) is a failure too, not empty data.
 - **Data.** `homepage.js` fetches `GET /homepage/data/<type>` when the card is shown and then every refresh interval
   while it's visible. The route runs the same gate (401 guest, 403 signed in but not allowed, 409 off, 422 not set
   up) and returns `LoadAsync`'s result as JSON. It also needs the `X-HomePort-Homepage: 1` header, which homepage.js
@@ -418,7 +463,12 @@ How it fits together:
   and compat) `.WithWidgetErrors("<type>")`: whatever it throws becomes a 502 (`/api/v2` routes: Organizr's error
   envelope, 500 `"Homepage item request failed"`) with only the exception's type logged, never its text. Data is loaded on the server, so API keys never reach the browser:
   never put a secret in it. Anything LoadAsync throws (an app that can't be reached, a response it can't parse)
-  gives 502 and the card shows an error line; only the exception's type is logged, never its text.
+  gives 502 and the card shows its problem panel; only the exception's type is logged, never its text.
+  When the app answered but the card has nothing to show, return 200 with a `failure` field (`HomepageCardFailure`):
+  `credentials` (the app refused the saved key or password) and `settings` (the settings can't work as they are) are
+  red and not retried, `unavailable` (try again later) is amber and retried. homepage.js words the panel itself; keep a
+  `problem` line for the widget's own markup if you like. A card that shows some data with a note (one of two servers
+  down) has no `failure`.
 - **Markup.** Mark elements with `data-hp-*` and `homepage.js` fills them in from the JSON (text and checked attribute
   values only, never HTML): `data-hp-text="path"`, `data-hp-datetime`, `data-hp-attr="href:url; title:name"`
   (http(s) URLs only, no `on*` or `style`), `data-hp-show`/`data-hp-hide` (truthiness, an empty list is false),
@@ -427,7 +477,9 @@ How it fits together:
   the item). An element with its own `data-hp-src` and `data-hp-interval` is a separately refreshing region (Plex's
   now playing and recently added in one card). For anything richer, set `Script` and listen for the `hp:data` event
   (detail = the JSON) on the card. Style the card's content under `.hp-widget-<type>`; add a child with class
-  `hp-widget-wide` to span the whole row.
+  `hp-widget-wide` to span two columns (once the grid has two). A region inside the card shows its own failures in a
+  `[data-hp-error]` element (class `hp-widget-error`, amber), in the same plain words. Status text and indicators use
+  the status colours below, never hard-coded colours.
 - **Hooks** (override in `@code` or a `<Name>Widget.razor.cs` partial class): `MissingSettingAsync` (Organizr's
   not_empty check, return the missing key's name), `AddServices` (register its integration client), `MapEndpoints`
   (extra HomePort routes), `MapCompat` (its Organizr routes on the `/api/v2` group, such as
@@ -460,7 +512,8 @@ How it fits together:
   `ImageCacheScopeAsync` to return the server's identity (Plex: its URL and machine id); it's part of the cache file's
   hash, so after the app moves or is replaced, the old server's artwork is never served.
 
-`Homepage/Widgets/Welcome/WelcomeWidget.razor` is the working example, and the widget the homepage tests use.
+`Homepage/Widgets/UptimeKuma/` is a small complete example; the homepage tests use their own widgets
+(`tests/HomePort.Tests/HomepageTestWidgets.cs`).
 
 ### Calendar events
 

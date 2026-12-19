@@ -12,7 +12,7 @@ internal static class AdGuardCard
     {
         if (result is null)
         {
-            return View(settings, problem: "The AdGuard Home URL isn't a valid http(s) URL.");
+            return View(settings, problem: "The AdGuard Home URL isn't a valid http(s) URL.", failure: HomepageCardFailure.Settings);
         }
 
         if (result.Outcome is AdGuardOutcome.Unreachable or AdGuardOutcome.RequestFailed)
@@ -23,7 +23,8 @@ internal static class AdGuardCard
 
         if (result is not { Outcome: AdGuardOutcome.Ok, Stats: { } stats })
         {
-            return View(settings, problem: AdGuardSource.Describe(result.Outcome));
+            return View(settings, problem: AdGuardSource.Describe(result.Outcome),
+                failure: result.Outcome == AdGuardOutcome.CredentialsRejected ? HomepageCardFailure.Credentials : HomepageCardFailure.Unavailable);
         }
 
         var lines = new List<object>();
@@ -45,12 +46,13 @@ internal static class AdGuardCard
         return View(settings, stats, lines);
     }
 
-    private static object View(AdGuardSettings settings, AdGuardStats? stats = null, List<object>? lines = null, string? problem = null)
+    private static object View(AdGuardSettings settings, AdGuardStats? stats = null, List<object>? lines = null, string? problem = null, string? failure = null)
     {
         var percent = Math.Round(stats?.PercentBlocked ?? 0, 1);
         return new
         {
             showTitle = settings.HeaderToggle,
+            failure,
             problem,
             ok = stats is not null,
             showPercent = stats is not null && settings.PercentToggle,
