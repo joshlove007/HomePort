@@ -149,7 +149,7 @@
         <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Settings</MudText>
         <MudStack Spacing="3">
             <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Turn on invites" />
-            <MudSelect T="int" @bind-Value="_settings.ManageGroupId" Label="Who can make invites"
+            <MudSelect T="int" @bind-Value="_settings.ManageGroupId" Label="Who can make invites" Disabled="!_isAdmin"
                        HelperText="People below Co-Admin only see their own invites and can't invite into a group above their own.">
                 @foreach (var (id, label) in _managerChoices)
                 {
@@ -165,9 +165,13 @@
             </MudSelect>
             <MudNumericField T="int" @bind-Value="_settings.ExpiryDays" Label="New invites work for" Min="1" Max="InvitesSettings.MaxExpiryDays"
                              Adornment="Adornment.End" AdornmentText="days" />
-            <MudNumericField T="int" @bind-Value="_settings.MaximumInvites" Label="Unused invites per person" Min="0" Max="1000"
+            <MudNumericField T="int" @bind-Value="_settings.MaximumInvites" Label="Unused invites per person" Min="0" Max="1000" Disabled="!_isAdmin"
                              HelperText="For people below Co-Admin. 0 is no limit." />
-            <MudSwitch T="bool" @bind-Value="_settings.AllowDelete" Color="Color.Primary" Label="People below Co-Admin may delete their own invites" />
+            <MudSwitch T="bool" @bind-Value="_settings.AllowDelete" Color="Color.Primary" Label="People below Co-Admin may delete their own invites" Disabled="!_isAdmin" />
+            @if (!_isAdmin)
+            {
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">@InvitesAdmin.AdminOnly</MudText>
+            }
         </MudStack>
     </MudPaper>
 </MudStack>
@@ -186,6 +190,7 @@
     private List<Invite> _invites = [];
     private DateTime _now;
     private bool _canEmail;
+    private bool _isAdmin;
     private bool _busy;
     private bool _showForm;
     private InviteForm _form = new();
@@ -218,6 +223,7 @@
         _managerChoices = GroupLabels.Choices(_groups).Where(choice => choice.Id is not (GroupLevels.Guest or GroupLevels.AnySignedIn)).ToList();
         _invites = await InviteRules.Visible(db, Caller).AsNoTracking().OrderByDescending(i => i.Id).Take(500).ToListAsync();
         _canEmail = await services.GetRequiredService<Mailer>().CanSendLinksAsync(CancellationToken.None);
+        _isAdmin = InvitesAdmin.IsAdmin(Caller);
         _now = Time.GetUtcNow().UtcDateTime;
         _form.GroupId = await InviteRules.DefaultGroupAsync(db, settings, CancellationToken.None) ?? _choices.FirstOrDefault()?.Id ?? GroupLevels.User;
         _form.Days = settings.ExpiryDays;
@@ -240,29 +246,7 @@
         _busy = true;
         try
         {
-            await ChangeInScopeAsync(async (services, caller) =>
-            {
-                var db = services.GetRequiredService<HomePortDb>();
-                if (edited.ExpiryDays is < 1 or > InvitesSettings.MaxExpiryDays || edited.MaximumInvites < 0)
-                {
-                    return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Invites work for 1 to {InvitesSettings.MaxExpiryDays} days");
-                }
-
-                if (edited.ManageGroupId is GroupLevels.Guest or GroupLevels.AnySignedIn || !await db.Groups.AnyAsync(g => g.Id == edited.ManageGroupId))
-                {
-                    return new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose an existing group for who can make invites");
-                }
-
-                if (edited.DefaultGroupId is { } group && (!SelfService.SelfServiceSettings.IsAllowedGroup(group) || !await db.Groups.AnyAsync(g => g.Id == group)))
-                {
-                    return new AdminError(StatusCodes.Status422UnprocessableEntity, "Invites can't be for Admins, Co-Admins or Guests");
-                }
-
-                AdminAudit.Add(db, caller, Time, "invite.settings",
-                    "Invites: enabled, manageGroupId, defaultGroupId, expiryDays, maximumInvites, allowDelete");
-                await services.GetRequiredService<SettingsStore>().SaveAsync(InvitesSettings.Section, edited);
-                return null;
-            }, "Invite settings saved");
+            await ChangeInScopeAsync((services, caller) => InvitesAdmin.SaveAsync(services, caller, edited, CancellationToken.None), "Invite settings saved");
         }
         finally
         {

@@ -56,10 +56,14 @@
     <MudPaper Outlined="true" Class="pa-4">
         <MudStack Spacing="3">
             <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Turn on ShuckStop" />
-            <MudTextField T="string" @bind-Value="_settings.FeedUrl" Label="Deal list address" Placeholder="https://deals.example.com/shuck.json"
+            <MudTextField T="string" @bind-Value="_settings.FeedUrl" Label="Deal list address" Disabled="!_isAdmin" Placeholder="https://deals.example.com/shuck.json"
                           HelperText="A JSON list of deals (format in HomePort's docs, docs/plugins.md). HomePort doesn't come with one." />
-            <MudTextField T="string" @bind-Value="_settings.Emails" Label="Email new deals to" Placeholder="me@example.com, friend@example.com"
+            <MudTextField T="string" @bind-Value="_settings.Emails" Label="Email new deals to" Disabled="!_isAdmin" Placeholder="me@example.com, friend@example.com"
                           HelperText="Separate addresses with commas." />
+            @if (!_isAdmin)
+            {
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">@ShuckStopAdmin.AdminOnly</MudText>
+            }
         </MudStack>
     </MudPaper>
 
@@ -100,6 +104,7 @@
     private bool? _savedEnabled;
     private bool _canEmail;
     private bool _busy;
+    private bool _isAdmin;
     private bool _running;
     private ShuckStopRun? _result;
 
@@ -110,6 +115,7 @@
         var settings = await ShuckStopSettings.ReadAsync(services.GetRequiredService<SettingsStore>(), CancellationToken.None);
         _canEmail = (await services.GetRequiredService<Mailer>().GetSettingsAsync(CancellationToken.None)).IsConfigured;
         _savedEnabled = settings.Enabled;
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
         _settings = settings;
         _saved.Take(settings);
     }
@@ -119,38 +125,10 @@
     private async Task SaveAsync()
     {
         var edited = FormSnapshot.Copy(_settings!);
-        edited.FeedUrl = edited.FeedUrl.Trim();
-        edited.CronSchedule = edited.CronSchedule.Trim();
-        if (edited.FeedUrl.Length > 0 && !PluginNetwork.IsUsableUrl(edited.FeedUrl, out _))
-        {
-            Snackbar.Add("The deal list address must be http:// or https:// without a user name or password", Severity.Error);
-            return;
-        }
-
-        var bad = edited.EmailList().Where(address => !MailAddresses.IsUsable(address)).ToList();
-        if (bad.Count > 0)
-        {
-            Snackbar.Add($"Not an email address: {string.Join(", ", bad)}", Severity.Error);
-            return;
-        }
-
-        if (edited.CronEnabled && !CronPlan.IsValid(edited.CronSchedule))
-        {
-            Snackbar.Add("The schedule isn't a cron expression HomePort understands", Severity.Error);
-            return;
-        }
-
-        edited.Emails = string.Join(", ", edited.EmailList());
         _busy = true;
         try
         {
-            await ChangeInScopeAsync(async (services, caller) =>
-            {
-                AdminAudit.Add(services.GetRequiredService<HomePortDb>(), caller, Time, "shuckstop.settings",
-                    string.Create(CultureInfo.InvariantCulture, $"ShuckStop: enabled, feedUrl, models, sizes, cron; {edited.EmailList().Count} address(es)"));
-                await services.GetRequiredService<SettingsStore>().SaveAsync(ShuckStopSettings.Section, edited);
-                return null;
-            }, "ShuckStop settings saved");
+            await ChangeInScopeAsync((services, caller) => ShuckStopAdmin.SaveAsync(services, caller, edited, CancellationToken.None), "ShuckStop settings saved");
         }
         finally
         {

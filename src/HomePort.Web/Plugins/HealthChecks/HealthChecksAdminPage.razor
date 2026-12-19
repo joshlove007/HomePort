@@ -70,13 +70,16 @@
         <MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
             <MudText Typo="Typo.h6" HtmlTag="h2">Services</MudText>
             <MudSpacer />
-            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="AddItem"
-                       Disabled="_form.Items.Count >= HealthCheckItem.MaxItems">Add a service</MudButton>
+            <MudButton Variant="Variant.Outlined" StartIcon="@Icons.Material.Filled.Add" OnClick="AddItem" Disabled="@(!_isAdmin || _form.Items.Count >= HealthCheckItem.MaxItems)">Add a service</MudButton>
         </MudStack>
         <MudText Class="mud-text-secondary mb-3">
             Private network addresses are fine. HomePort never contacts loopback, link-local or cloud metadata addresses and
             doesn't follow redirects (a redirect counts as up).
         </MudText>
+        @if (!_isAdmin)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary d-block mb-3">@HealthChecksPluginAdmin.AdminOnly</MudText>
+        }
         @if (_form.Items.Count == 0)
         {
             <EmptyState Icon="@Icons.Material.Outlined.MonitorHeart" Text="No services yet. Add one with the check id from your Healthchecks project." />
@@ -87,16 +90,16 @@
             <MudPaper Outlined="true" Class="pa-3 mb-3">
                 <MudGrid Spacing="2">
                     <MudItem xs="12" sm="6">
-                        <MudTextField T="string" @bind-Value="item.Name" Label="Name" MaxLength="100" />
+                        <MudTextField T="string" @bind-Value="item.Name" Label="Name" Disabled="!_isAdmin" MaxLength="100" />
                     </MudItem>
                     <MudItem xs="12" sm="6">
-                        <MudTextField T="string" @bind-Value="item.Uuid" Label="Check id" Placeholder="UUID, or ping-key/slug" />
+                        <MudTextField T="string" @bind-Value="item.Uuid" Label="Check id" Disabled="!_isAdmin" Placeholder="UUID, or ping-key/slug" />
                     </MudItem>
                     <MudItem xs="12" sm="6">
-                        <MudTextField T="string" @bind-Value="item.InternalUrl" Label="Address" Placeholder="http://192.168.1.10:8080" />
+                        <MudTextField T="string" @bind-Value="item.InternalUrl" Label="Address" Disabled="!_isAdmin" Placeholder="http://192.168.1.10:8080" />
                     </MudItem>
                     <MudItem xs="12" sm="6">
-                        <MudTextField T="string" @bind-Value="item.ExternalUrl" Label="Second address (optional)" Placeholder="https://app.example.com"
+                        <MudTextField T="string" @bind-Value="item.ExternalUrl" Label="Second address (optional)" Disabled="!_isAdmin" Placeholder="https://app.example.com"
                                       HelperText="Also checked; both must answer." />
                     </MudItem>
                 </MudGrid>
@@ -105,9 +108,9 @@
                     <MudText Typo="Typo.body2" Class="mt-2" Style="color: var(--hp-error)">@problem</MudText>
                 }
                 <MudStack Row="true" AlignItems="AlignItems.Center" Class="mt-2">
-                    <MudSwitch T="bool" @bind-Value="item.Enabled" Color="Color.Primary" Label="Check it" />
+                    <MudSwitch T="bool" @bind-Value="item.Enabled" Color="Color.Primary" Label="Check it" Disabled="!_isAdmin" />
                     <MudSpacer />
-                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.Delete" Class="hp-row-delete" OnClick="@(() => _form.Items.Remove(item))"
+                    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Outlined.Delete" Class="hp-row-delete" OnClick="@(() => _form.Items.Remove(item))" Disabled="!_isAdmin"
                                aria-label="@($"Remove {(string.IsNullOrWhiteSpace(item.Name) ? "this service" : item.Name)}")">Remove</MudButton>
                 </MudStack>
             </MudPaper>
@@ -118,11 +121,11 @@
         <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Settings</MudText>
         <MudStack Spacing="3">
             <MudSwitch T="bool" @bind-Value="_form.Settings.Enabled" Color="Color.Primary" Label="Turn on health checks" />
-            <MudTextField T="string" @bind-Value="_form.Settings.PingUrl" Label="Ping server" Placeholder="@HealthChecksPluginSettings.DefaultPingUrl"
+            <MudTextField T="string" @bind-Value="_form.Settings.PingUrl" Label="Ping server" Disabled="!_isAdmin" Placeholder="@HealthChecksPluginSettings.DefaultPingUrl"
                           HelperText="Where the pings go: healthchecks.io's, or your own Healthchecks server's ping address." />
             <MudSwitch T="bool" @bind-Value="_form.Settings.UnauthorizedIsUp" Color="Color.Primary" Label="A service asking to sign in (401) is up" />
             <MudSwitch T="bool" @bind-Value="_form.Settings.ForbiddenIsUp" Color="Color.Primary" Label="A service refusing access (403) is up" />
-            <MudSelect T="int" @bind-Value="_form.Settings.RunGroupId" Label="Who can run the checks by hand" HelperText="Through the Organizr-compatible API.">
+            <MudSelect T="int" @bind-Value="_form.Settings.RunGroupId" Label="Who can run the checks by hand" Disabled="!_isAdmin" HelperText="Through the Organizr-compatible API.">
                 @foreach (var (id, label) in _choices)
                 {
                     <MudSelectItem T="int" Value="id">@label</MudSelectItem>
@@ -149,6 +152,7 @@
     private bool _busy;
     private bool _running;
     private bool _showProblems;
+    private bool _isAdmin;
 
     private sealed class Form
     {
@@ -176,6 +180,7 @@
         _form = new Form { Settings = settings, Items = HealthCheckItem.Parse(settings.Items) };
         _form.Settings.Items = string.Empty;
         _savedEnabled = settings.Enabled;
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
         _showProblems = false;
         _saved.Take(_form);
     }
@@ -194,45 +199,18 @@
     private async Task SaveAsync()
     {
         var edited = FormSnapshot.Copy(_form!);
-        if (edited.Items.Any(item => item.Problem() is not null))
+        if (_isAdmin && edited.Items.Any(item => item.Problem() is not null))
         {
             _showProblems = true;
             Snackbar.Add("Fix the services marked below first", Severity.Error);
             return;
         }
 
-        if (!PluginNetwork.IsUsableUrl(edited.Settings.PingUrl, out _))
-        {
-            Snackbar.Add("The ping server must be an http:// or https:// address without a user name or password", Severity.Error);
-            return;
-        }
-
-        if (edited.Settings.CronEnabled && !CronPlan.IsValid(edited.Settings.CronSchedule))
-        {
-            Snackbar.Add("The schedule isn't a cron expression HomePort understands", Severity.Error);
-            return;
-        }
-
         _busy = true;
         try
         {
-            await ChangeInScopeAsync(async (services, caller) =>
-            {
-                var db = services.GetRequiredService<HomePortDb>();
-                if (!await db.Groups.AnyAsync(g => g.Id == edited.Settings.RunGroupId) || edited.Settings.RunGroupId == GroupLevels.Guest)
-                {
-                    return new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose an existing group for who can run the checks");
-                }
-
-                var settings = edited.Settings;
-                settings.PingUrl = settings.PingUrl.Trim();
-                settings.CronSchedule = settings.CronSchedule.Trim();
-                settings.Items = HealthCheckItem.Serialize(edited.Items);
-                AdminAudit.Add(db, caller, Time, "healthchecks.settings", string.Create(CultureInfo.InvariantCulture,
-                    $"HealthChecks: enabled, pingUrl, 401/403, runGroupId, cron; {edited.Items.Count} service(s)"));
-                await services.GetRequiredService<SettingsStore>().SaveAsync(HealthChecksPluginSettings.Section, settings);
-                return null;
-            }, "Health check settings saved");
+            await ChangeInScopeAsync((services, caller) =>
+                HealthChecksPluginAdmin.SaveAsync(services, caller, edited.Settings, edited.Items, CancellationToken.None), "Health check settings saved");
         }
         finally
         {

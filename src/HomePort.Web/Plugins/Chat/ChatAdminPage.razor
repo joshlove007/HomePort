@@ -29,7 +29,8 @@
     <MudPaper Outlined="true" Class="pa-4">
         <MudStack Spacing="3">
             <MudSwitch T="bool" @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Turn on the chat" />
-            <MudSelect T="int" @bind-Value="_settings.GroupId" Label="Who can chat" HelperText="Signed-in people only, whatever you choose.">
+            <MudSelect T="int" @bind-Value="_settings.GroupId" Label="Who can chat" Disabled="!_isAdmin"
+                       HelperText="@(_isAdmin ? "Signed-in people only, whatever you choose." : ChatAdmin.AdminOnly)">
                 @foreach (var (id, label) in _choices)
                 {
                     <MudSelectItem T="int" Value="id">@label</MudSelectItem>
@@ -82,6 +83,7 @@
     private IReadOnlyList<(int Id, string Label)> _choices = [];
     private List<ChatMessage> _messages = [];
     private bool _busy;
+    private bool _isAdmin;
 
     private protected override async Task LoadAsync()
     {
@@ -90,6 +92,7 @@
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
             await db.ChatMessages.AsNoTracking().OrderByDescending(m => m.Id).Take(Shown).ToListAsync()));
         _choices = GroupLabels.Choices(groups).Where(choice => choice.Id != GroupLevels.Guest).ToList();
+        _isAdmin = Caller.GroupId == GroupLevels.Admin;
         _saved.Take(_settings);
     }
 
@@ -101,23 +104,7 @@
         _busy = true;
         try
         {
-            await ChangeInScopeAsync(async (services, caller) =>
-            {
-                var db = services.GetRequiredService<HomePortDb>();
-                if (edited.MessageLoadLimit is < 1 or > ChatSettings.MaxLoadLimit || edited.RetentionDays is < 0 or > 3650)
-                {
-                    return new AdminError(StatusCodes.Status422UnprocessableEntity, $"Show 1 to {ChatSettings.MaxLoadLimit} messages and keep them 0 to 3650 days");
-                }
-
-                if (edited.GroupId != GroupLevels.AnySignedIn && !await db.Groups.AnyAsync(g => g.Id == edited.GroupId && g.Id != GroupLevels.Guest))
-                {
-                    return new AdminError(StatusCodes.Status422UnprocessableEntity, "Choose an existing group");
-                }
-
-                AdminAudit.Add(db, caller, Time, "chat.settings", "Chat: enabled, groupId, messageLoadLimit, retentionDays");
-                await services.GetRequiredService<SettingsStore>().SaveAsync(ChatSettings.Section, edited);
-                return null;
-            }, "Chat settings saved");
+            await ChangeInScopeAsync((services, caller) => ChatAdmin.SaveAsync(services, caller, edited, CancellationToken.None), "Chat settings saved");
         }
         finally
         {

@@ -7,6 +7,11 @@ While a plugin is off, its Organizr routes do nothing and answer the default env
 Bookmarks routes do. Bookmarks and Speed test are documented with the rest of the portal; PHP Mailer is HomePort's
 email settings ([email-and-self-service.md](email-and-self-service.md)).
 
+On those pages Co-Admins change the switches, limits and schedules. Who may use a plugin (INVITES-Auth-include and the
+invite limits, CHAT-Auth-include, HEALTHCHECKS-Auth-include) and where it sends requests or email (the ping server and
+services, the deal list address, the ShuckStop recipients) are an Admin's, as in /api/v2/config, where these
+sections are Admin-only: the fields are read-only for Co-Admins and their saves keep the stored values.
+
 ## Invites
 
 *Admin > Plugins > Invites* (`/admin/plugins/invites`). An invite is a code that lets someone create their own HomePort
@@ -82,7 +87,8 @@ Healthchecks server: `<ping URL>/<check id>` when it answered, `<ping URL>/<chec
 - **Results** (up or down, what was seen, whether the ping got through) are kept, the newest 100 per check and at
   most 30 days. The run route answers each service's `name`, `up`, `detail` and `pinged`; never addresses or ids.
 - Services are Organizr's `HEALTHCHECKS-all-items`: a JSON list of `{name, uuid, internalURL, externalURL, enabled}`
-  (HomePort also reads `url` and other spellings of those names).
+  (HomePort also reads `url` and other spellings of those names). Through `PUT /api/v2/config` it may be sent as a JSON
+  array or as its JSON text; a changed list must be all services HomePort can run, else 422.
 
 ## ShuckStop
 
