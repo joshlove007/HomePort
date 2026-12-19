@@ -32,6 +32,9 @@ public sealed record FrameCheckResult(FrameVerdict Verdict, string Message)
 {
     /// <summary>The tab would be a blank pane inside HomePort, so it should open in a new window instead.</summary>
     public bool SuggestNewWindow => Verdict == FrameVerdict.Blocked;
+
+    /// <summary>The address itself can't be checked (not http(s), credentials in it, a variable without a value), so nothing was contacted.</summary>
+    public bool InvalidAddress { get; init; }
 }
 
 /// <summary>
@@ -74,7 +77,7 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
     {
         if (!IsCheckableUrl(url, out var uri))
         {
-            return new(FrameVerdict.Unknown, "Only http:// and https:// addresses without a user name or password can be checked.");
+            return NotCheckable;
         }
 
         var host = uri.IdnHost;
@@ -145,6 +148,10 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
             return CouldNotTell;
         }
     }
+
+    /// <summary>An address that isn't http(s) or carries a user name or password: never contacted.</summary>
+    internal static FrameCheckResult NotCheckable { get; } = new(FrameVerdict.Unknown,
+        "Only http:// and https:// addresses without a user name or password can be checked.") { InvalidAddress = true };
 
     /// <summary>Every check that got no usable answer gives this, whatever the reason.</summary>
     internal static FrameCheckResult CouldNotTell { get; } = new(FrameVerdict.Unknown,

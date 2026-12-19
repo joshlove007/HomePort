@@ -7,7 +7,7 @@ namespace HomePort.Web.Homepage.Widgets.Donate;
 /// <summary>
 /// The Donate compat routes (docs/spec/api/index.md). <c>GET /api/v2/homepage/donate</c> is the caller's own donation
 /// history (<c>[{id, amount, currency, created, status}]</c>, empty while history is off); <c>GET
-/// /api/v2/homepage/donate/{amount}</c> and <c>POST /api/v2/homepage/donate</c> (<c>amount</c> in the body) create a Stripe
+/// /api/v2/homepage/donate/{amount}</c> (or <c>donate/</c>, for the minimum) and <c>POST /api/v2/homepage/donate</c> (<c>amount</c> in the body) create a Stripe
 /// checkout and answer <c>{id, url}</c>, the hosted page to send the donor to. Amounts are in the smallest currency unit
 /// (cents); none means the minimum. The success, cancel and error pages are HTML (<see cref="DonatePages"/>). The spec
 /// gives none of the shapes.
@@ -33,6 +33,12 @@ internal static class DonateCompat
         if (context is null)
         {
             return failure!;
+        }
+
+        // Routing ignores a trailing slash, but Organizr's "donate/[{amount}]" without an amount is a checkout for the minimum.
+        if (http.Request.Path.Value?.EndsWith('/') == true)
+        {
+            return await CheckoutAsync(context, null);
         }
 
         var (outcome, donations) = await DonateFeed.HistoryAsync(context);

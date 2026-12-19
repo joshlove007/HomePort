@@ -163,6 +163,32 @@ public sealed class PlexAdminTests : IDisposable
     }
 
     [Fact]
+    public async Task The_compat_test_route_runs_the_pages_test_with_the_saved_server_for_co_admins()
+    {
+        using var coAdmin = await _app.ClientAsync("plex-compat-co", GroupLevels.CoAdmin);
+        using var user = await _app.ClientAsync("plex-compat-user", GroupLevels.User);
+        (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/plex", new { })).AssertError(System.Net.HttpStatusCode.UnprocessableEntity, "URL and/or Token not setup");
+
+        await _app.SetUpAsync();
+        (await CompatCalls.PostAsync(user, "/api/v2/test/plex", new { })).AssertError(System.Net.HttpStatusCode.Unauthorized, "Not Authorized");
+        Assert.Empty(_app.Fake.Requests);
+
+        // A URL in the body changes nothing: only the saved server gets the token.
+        (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/plex", new { plexURL = "http://attacker.example" })).AssertSuccess("API Connection succeeded");
+        Assert.Contains(_app.Fake.Requests, r => r.PathAndQuery == "/identity" && r.Token == FakePlex.Token);
+
+        await using (var scope = _app.Factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().ApplyAsync(PlexSettings.TokenSecret, "rotated-synthetic-token", Cancel);
+        }
+
+        (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/plex", new { })).AssertError(System.Net.HttpStatusCode.UnprocessableEntity, "URL and/or Token not setup correctly");
+
+        _app.Fake.Unreachable = true;
+        (await CompatCalls.PostAsync(coAdmin, "/api/v2/test/plex", new { })).AssertError(System.Net.HttpStatusCode.InternalServerError, "Plex connection error");
+    }
+
+    [Fact]
     public async Task The_settings_page_is_for_co_admins_in_the_homepage_menu_and_never_shows_the_token()
     {
         await _app.SetUpAsync();

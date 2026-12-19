@@ -392,8 +392,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   section `portal.user.<id>` (`UserPortalSettings`). `PortalNavigation.Resolve` decides; guests get the default.
   The launcher on wide screens is a 472px popover, four tiles to a row, `max-height: min(70vh, 640px)`; its tiles
   scroll in `.hp-launcher-body`, which shades an edge with more tiles beyond it (CSS only, `--hp-scroll-shadow`). On
-  opening, `header.js` sizes the body to whole rows (the tallest grid cell of each row counts; it ends 8px under the
-  last row that fits, or where the next row starts if that's sooner, never through a tile)
+  opening and after each change to the filter (which also scrolls back to the top), `header.js` sizes the body to whole rows (the tallest grid cell of each row counts; it ends 8px under the
+  last row that fits, or where the next row starts if that's sooner, never through a tile; on a short window where the 70vh cap leaves no room for even the first whole row, the cap rises just enough for it when the window has room below the button, never past its bottom less 8px)
   and, while more tiles wait below, sets `data-hp-more` on the panel for a 16px fade into the surface at the bottom
   edge (clear of the scrollbar gutter). Names
   wrap to two lines. With more than 12 tabs (`AppLauncher.FilterFrom`) a "Filter apps" field sits at the top: it takes
@@ -808,6 +808,15 @@ publish):
   Organizr's 404 "Endpoint Not Found or Defined" envelope. Other `/api` paths get bare status codes.
 - Answer through `OrganizrResponse` (the envelope from docs/spec/api/index.md) and guard with
   `.RequireCompatGroup(level)`, which answers Organizr's 401 "Not Authorized" envelope.
+- Connection tests (`POST /api/v2/test/<app>`) run the app's settings-page check with the **saved** settings and
+  stored secret, never a URL or key from the request, so co-admins may use them (level 1). Widgets map their own;
+  `Compat/TestCompatEndpoints.cs` has Plex, Emby, Jellyfin, the frame check (`/test/iframe`, through
+  `FrameCheckGate`) and the declined `/test/slack-logs` (501). `Compat/SetupTestCompatEndpoints.cs` has Organizr's
+  wizard and scheduler checks: `/test/cron` (validate with `CronExpression`; `GET` reads `SchedulerHeartbeat`, which
+  `PluginScheduler` and `AvatarRefreshService` beat every round and every minute of a run, through
+  `SchedulerHeartbeat.WhileAsync`) and `/test/path`, `/test/folder` and
+  `/test/database`, which only look at HomePort's own data folder and database (admins only; `path` only before the
+  first account) and never at a path or server named in the request.
 - Implement only from `docs/spec/`. If the spec doesn't say, ask for it to be extended; don't go looking.
 - Account routes (`TwoFactorCompatEndpoints`, `LockCompatEndpoints`, `RegisterCompatEndpoints`, `PlexCompatEndpoints`)
   reuse HomePort's own rules. **2FA**: `POST /2fa/google` keeps a set-up for 15 minutes in the secret
@@ -971,7 +980,7 @@ How it fits together:
   shows the whole card again (`data-hp-expanded`). A collapsed card then leaves the grid (`data-hp-chipped`), so it
   leaves no hole, for a chip in one **"Not answering (N)" strip** under the grid (`section.hp-down-strip[data-hp-down]`,
   rendered empty and `hidden`; homepage.js fills it in the cards' order and hides it when it's empty): the logo, the
-  name, "since 14:02", *Retry* (spins while the card loads) and a details toggle that brings the whole card back into
+  name, "since 14:02", *Retry* (spins while the card or any region it owns is loading, until all of them are done) and a details toggle that brings the whole card back into
   the grid; the card's own toggle folds it back into its chip, and focus follows. A card counts as visible for its
   refreshes while its chip is. It keeps retrying and opens up by itself once anything works;
   keyboard focus on a part that disappears moves to the card's refresh or Retry, or its chip's Retry. The page header (`PageHeader` widget) greets
@@ -1056,7 +1065,7 @@ How it fits together:
   `js/widgets/customhtml.js` sizes it from a height message (matched by `event.source`, only a clamped number is read).
   A block that may run scripts sends it from a small script in its own document. One that may not gets a hidden
   measuring copy beside its frame (`iframe[data-hp-sizer]`, `visibility: hidden`, `inert`, at the card's width) from
-  `/homepage/customhtml/<type>/size` (same gate as the card; its URL is the card data's `sizer`): `sandbox="allow-scripts"`
+  `/homepage/customhtml/<type>?size=1` (the frame's own address plus a query parameter, so relative addresses in the block resolve the same; same gate as the card; its URL is the card data's `sizer`): `sandbox="allow-scripts"`
   but a policy whose `script-src` is only the hash of HomePort's height script (so the block's own scripts, handlers and
   `javascript:` links still don't run), `frame-src 'none'`, nothing to fetch, no forms or popups, and every `<meta>`
   tag in the block rewritten to an empty `<hp-meta></hp-meta>` (closed at once, so nothing after it changes parent) so
@@ -1079,6 +1088,15 @@ How it fits together:
   `/admin/youtube` redirects there). Answers are cached by query for an hour, and searches that reach
   YouTube are limited per person (5 a minute with `RequestLimits`, 20 a day) and for everyone together (90 a day by default,
   set in that card; `YouTubeQuota`), so the free quota of about 100 searches a day can't be drained.
+- **Scrape.** `POST /api/v2/homepage/scrape` (fetch a URL the caller names, a Later route) is a stub: 501 "Scrape is
+  disabled" to everyone, body unread, nothing fetched. Fetching arbitrary URLs is a request-forgery risk and the spec
+  doesn't narrow it down enough to offer it safely.
+- **Coverage.** Every Organizr homepage route in docs/spec/api/index.md is mapped except `scrape` (above) and
+  `plex/search/{query}` (not built yet).
+  `HomepageCompatRouteTests` calls the media server, PVR, download client, request, indexer and Donate routes as a guest,
+  a user, an admin and the API key and checks the gate's envelopes (409 off, 401 below the item's group, 422 not set up)
+  before anything reaches the app; each widget's own tests cover its answers. Routing ignores a trailing slash, so
+  `jackett/download/` is `jackett/download`; `GET donate/` (no amount) is a checkout for the minimum, not the history.
 - **Donation history** is matched only by the tag HomePort puts on each checkout it creates (`client_reference_id` and
   `metadata[homeport_donor]` = `homeport-<install>-<donor>`, plus `metadata[homeport_product]`). Both ids are random: the
   donor id is `Users.DonorId`, made on a person's first donation and cleared by the importer when it gives the row to
@@ -1247,6 +1265,10 @@ it applies pending migrations.
   ignored), keep the stored value; an empty string clears it; anything else replaces it. `SecretStore.ApplyAsync(name, submitted)`
   does exactly that; decide "keep the stored secret" (and "type it again for a new URL") with `SecretStore.KeepsStored`,
   never with your own comparison, so the check and the save always agree.
+- A stored credential only stays with the address it was saved for (`Settings/CredentialBindings`): a change to the URL
+  (the directory's servers, an OIDC discovery URL or tenant) or weaker TLS needs it typed again or cleared. The config
+  API, the importer and the settings pages all apply it; a page compares its form with the stored settings using
+  `CredentialBindings.NeedsSecretsAgain(section, stored, form)` and says why before the save is refused.
 - Never log a secret value, never put one in an exception message, an audit entry, an export or a diagnostics page.
 - The Data Protection keys in `<DataPath>/keys` are what make the stored secrets readable. Back them up with the
   database; without them every stored secret has to be entered again.
