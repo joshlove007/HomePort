@@ -48,7 +48,7 @@ internal static class CalendarCard
         return new
         {
             title = Title,
-            problem = result.Failed.Count > 0 ? Problem(result.Failed) : null,
+            problem = Notes(result),
             common.view,
             common.firstDay,
             common.today,
@@ -69,6 +69,24 @@ internal static class CalendarCard
         2 => $"{failed[0].Label} and {failed[1].Label} couldn't be read.",
         _ => $"{failed.Count} calendars couldn't be read.",
     };
+
+    /// <summary>The failed sources, then the feeds that had more than HomePort reads; null when there's nothing to say.</summary>
+    internal static string? Notes(CalendarResult result)
+    {
+        var partial = result.Sources.Where(s => s.Partial).Select(s => s.Label).ToList();
+        string?[] notes =
+        [
+            result.Failed.Count > 0 ? Problem(result.Failed) : null,
+            partial.Count switch
+            {
+                0 => null,
+                1 => $"{partial[0]} is too big to show in full.",
+                _ => $"{partial.Count} calendars are too big to show in full.",
+            },
+        ];
+        var text = string.Join(" ", notes.OfType<string>());
+        return text.Length > 0 ? text : null;
+    }
 
     private static object Row(CalendarEvent e, CalendarSettings settings, TimeZoneInfo zone)
     {

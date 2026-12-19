@@ -4,6 +4,47 @@ using HomePort.Web.Homepage.Widgets.Arr;
 
 namespace HomePort.Web.Homepage.Widgets.Calendar;
 
+/// <summary>A feed's events for a window, and whether its work budget or event limit cut them short.</summary>
+internal sealed record IcalExpansion(IReadOnlyList<CalendarEvent> Events, bool Partial);
+
+/// <summary>
+/// How much work one feed's expansion may do: one unit per rule period, candidate day, event and exception date, so a
+/// hostile feed (ancient starts, huge COUNTs, long BY lists, thousands of EXDATEs) stops after a bounded amount of CPU.
+/// Also where the expansion notices cancellation.
+/// </summary>
+internal sealed class IcalBudget(int units, CancellationToken cancellationToken)
+{
+    public const int PerFeed = 500_000;
+
+    private const int CheckEvery = 4096;
+
+    private long _left = units;
+    private int _sinceCheck;
+
+    /// <summary>The budget ran out: whatever was being expanded was cut short.</summary>
+    public bool Spent { get; private set; }
+
+    /// <summary>Spends <paramref name="units"/>; false (from then on) once the budget is gone. Throws when cancelled.</summary>
+    public bool Take(int units = 1)
+    {
+        if (Spent)
+        {
+            return false;
+        }
+
+        _sinceCheck += units;
+        if (_sinceCheck >= CheckEvery)
+        {
+            _sinceCheck = 0;
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        _left -= units;
+        Spent = _left < 0;
+        return !Spent;
+    }
+}
+
 /// <summary>One VEVENT as written: its first start, how long it lasts and how it repeats.</summary>
 internal sealed record IcalEvent(
     string Uid, string Title, string? Location, IcalTime Start, IcalTime? End, TimeSpan? Duration, IcalRule? Rule,
@@ -50,10 +91,14 @@ internal sealed class IcalCalendar
 
     /// <summary>
     /// The events of the feed in place <paramref name="feed"/> that overlap <paramref name="window"/>'s days (in its time
-    /// zone), every repeat expanded, at most <see cref="MaxOccurrences"/>, unsorted.
+    /// zone), every repeat expanded, unsorted. The work is bounded: at most <see cref="MaxOccurrences"/> events and
+    /// <see cref="IcalBudget.PerFeed"/> steps (rule periods, candidate days, exception dates) for the whole feed; when
+    /// either runs out it stops and says the result is <see cref="IcalExpansion.Partial"/>. Throws
+    /// <see cref="OperationCanceledException"/> soon after <paramref name="cancellationToken"/> is cancelled.
     /// </summary>
-    public IReadOnlyList<CalendarEvent> Expand(int feed, CalendarWindow window)
+    public IcalExpansion Expand(int feed, CalendarWindow window, CancellationToken cancellationToken)
     {
+        var budget = new IcalBudget(IcalBudget.PerFeed, cancellationToken);
         var zones = new IcalZones(_root, window.Zone);
         var range = new Range(window, CalendarWindow.Midnight(window.First, window.Zone), CalendarWindow.Midnight(window.Last.AddDays(1), window.Zone));
         var overrides = Events.Where(e => e.RecurrenceId is not null)
@@ -62,9 +107,9 @@ internal sealed class IcalCalendar
         var results = new List<CalendarEvent>();
         foreach (var calendarEvent in Events)
         {
-            if (results.Count >= MaxOccurrences)
+            if (results.Count >= MaxOccurrences || !budget.Take())
             {
-                break;
+                return new IcalExpansion(results, Partial: true);
             }
 
             try
@@ -74,7 +119,7 @@ internal sealed class IcalCalendar
                     // A changed instance stands on its own; a cancelled one only hides the instance it replaces.
                     if (!calendarEvent.Cancelled)
                     {
-                        Add(results, feed, calendarEvent, zones, range, [], single: true);
+                        Add(results, feed, calendarEvent, zones, range, [], single: true, budget);
                     }
 
                     continue;
@@ -82,7 +127,7 @@ internal sealed class IcalCalendar
 
                 if (!calendarEvent.Cancelled)
                 {
-                    Add(results, feed, calendarEvent, zones, range, overrides.GetValueOrDefault(calendarEvent.Uid) ?? [], single: false);
+                    Add(results, feed, calendarEvent, zones, range, overrides.GetValueOrDefault(calendarEvent.Uid) ?? [], single: false, budget);
                 }
             }
             catch (ArgumentOutOfRangeException)
@@ -91,24 +136,30 @@ internal sealed class IcalCalendar
             }
         }
 
-        return results;
+        return new IcalExpansion(results, budget.Spent || results.Count >= MaxOccurrences);
     }
 
     private sealed record Range(CalendarWindow Window, DateTimeOffset From, DateTimeOffset To);
 
-    private static void Add(List<CalendarEvent> results, int feed, IcalEvent e, IcalZones zones, Range range, List<IcalEvent> overrides, bool single)
+    private static void Add(List<CalendarEvent> results, int feed, IcalEvent e, IcalZones zones, Range range, List<IcalEvent> overrides, bool single, IcalBudget budget)
     {
+        // Every exception date and replaced instance is converted once for this event: that's work too.
+        if (!budget.Take(e.ExDates.Count + overrides.Count + (single ? 0 : e.RDates.Count)))
+        {
+            return;
+        }
+
         if (e.Start.IsDate)
         {
-            AddDates(results, feed, e, range, overrides, single);
+            AddDates(results, feed, e, range, overrides, single, budget);
         }
         else
         {
-            AddTimes(results, feed, e, zones, range, overrides, single);
+            AddTimes(results, feed, e, zones, range, overrides, single, budget);
         }
     }
 
-    private static void AddDates(List<CalendarEvent> results, int feed, IcalEvent e, Range range, List<IcalEvent> overrides, bool single)
+    private static void AddDates(List<CalendarEvent> results, int feed, IcalEvent e, Range range, List<IcalEvent> overrides, bool single, IcalBudget budget)
     {
         var start = DateOnly.FromDateTime(e.Start.Value);
         var days = e.End is { } end ? DateOnly.FromDateTime(end.Value).DayNumber - start.DayNumber
@@ -128,7 +179,7 @@ internal sealed class IcalCalendar
 
         var rule = single ? null : e.Rule;
         var from = first.AddDays(-days - 1).ToDateTime(TimeOnly.MinValue);
-        var occurrences = rule?.Occurrences(e.Start.Value, from, at => PastUntil(rule.Until, at, null)) ?? [e.Start.Value];
+        var occurrences = rule?.Occurrences(e.Start.Value, from, at => PastUntil(rule.Until, at, null), budget) ?? [e.Start.Value];
         foreach (var at in occurrences)
         {
             var day = DateOnly.FromDateTime(at);
@@ -149,7 +200,7 @@ internal sealed class IcalCalendar
         }
     }
 
-    private static void AddTimes(List<CalendarEvent> results, int feed, IcalEvent e, IcalZones zones, Range range, List<IcalEvent> overrides, bool single)
+    private static void AddTimes(List<CalendarEvent> results, int feed, IcalEvent e, IcalZones zones, Range range, List<IcalEvent> overrides, bool single, IcalBudget budget)
     {
         DateTimeOffset Instant(DateTime local) => e.Start.Kind == IcalTimeKind.Utc
             ? new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), TimeSpan.Zero)
@@ -178,7 +229,7 @@ internal sealed class IcalCalendar
         // Wall-clock bounds with two days to spare either way: no zone is more than 14 hours from UTC.
         var from = range.From.UtcDateTime.AddDays(-2) - length;
         var to = range.To.UtcDateTime.AddDays(2);
-        var occurrences = rule?.Occurrences(e.Start.Value, from, local => PastUntil(rule.Until, local, Instant)) ?? [e.Start.Value];
+        var occurrences = rule?.Occurrences(e.Start.Value, from, local => PastUntil(rule.Until, local, Instant), budget) ?? [e.Start.Value];
         foreach (var local in occurrences)
         {
             if (local > to || results.Count >= MaxOccurrences)
@@ -197,7 +248,6 @@ internal sealed class IcalCalendar
             }
         }
     }
-
     /// <summary>Whether a wall-clock start is after UNTIL: a UTC UNTIL is compared as a moment, a date by day, else as written.</summary>
     private static bool PastUntil(IcalTime? until, DateTime local, Func<DateTime, DateTimeOffset>? instant) => until switch
     {

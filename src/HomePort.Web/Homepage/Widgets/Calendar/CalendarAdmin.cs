@@ -71,6 +71,9 @@ internal static class CalendarAdmin
 
     public const string OnlyAdminsTest = "Only admins can test the feeds.";
 
+    /// <summary>The longest a test of every feed may take.</summary>
+    public static readonly TimeSpan TestTimeout = TimeSpan.FromSeconds(30);
+
     public const string ReenterAddresses = "Enter the feed addresses again when you weaken the certificate check.";
 
     public static IReadOnlyList<string> Views { get; } = ["month", "week", "agenda"];
@@ -202,20 +205,24 @@ internal static class CalendarAdmin
         var clients = services.GetRequiredService<IntegrationClients>();
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(CalendarAdmin));
         var timeout = IcalSource.Timeout(services);
+        // Downloading and reading every feed together, within a bound even for a feed that's expensive to read.
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(TestTimeout);
         var readings = await Task.WhenAll(addresses.Select((address, index) =>
-            IcalSource.FetchAsync(clients, timeout, new IcalFeed(index, address, new IcalFeedSettings()), settings, window, logger, cancellationToken)));
+            IcalSource.FetchAsync(clients, timeout, new IcalFeed(index, address, new IcalFeedSettings()), settings, window, logger, limit.Token)));
         var lines = readings.Select((reading, index) =>
         {
             var name = string.IsNullOrWhiteSpace(form.Feeds[index].Name) ? $"Feed {index + 1}" : form.Feeds[index].Name.Trim();
             return reading.Outcome switch
             {
+                UpstreamOutcome.Ok when reading.Partial => $"{name}: {reading.Events.Count} events in the calendar's days, but the feed is too big to show in full.",
                 UpstreamOutcome.Ok => $"{name}: {reading.Events.Count} event{(reading.Events.Count == 1 ? string.Empty : "s")} in the calendar's days.",
                 UpstreamOutcome.Refused => $"{name}: the server didn't accept the request (it may need a user name and password in the address).",
                 UpstreamOutcome.BadAnswer => $"{name}: the server answered, but not with an iCal calendar of at most {IcalSource.MaxBytes / (1024 * 1024)} MB.",
                 _ => $"{name}: couldn't be reached. Check the address and the certificate options.",
             };
         });
-        return (readings.All(r => r.Outcome == UpstreamOutcome.Ok), string.Join(' ', lines));
+        return (readings.All(r => r.Outcome == UpstreamOutcome.Ok && !r.Partial), string.Join(' ', lines));
     }
 
     /// <summary>What anyone may change: the window, view, time format, limit, refresh, colours, names and groups.</summary>

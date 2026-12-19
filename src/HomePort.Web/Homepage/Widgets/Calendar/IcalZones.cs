@@ -9,6 +9,11 @@ namespace HomePort.Web.Homepage.Widgets.Calendar;
 /// </summary>
 internal sealed class IcalZones
 {
+    /// <summary>The most STANDARD and DAYLIGHT parts read from one VTIMEZONE, and the most RDATEs from each.</summary>
+    public const int MaxObservances = 100;
+
+    public const int MaxDatesPerObservance = 100;
+
     private readonly Dictionary<string, Func<DateTime, DateTimeOffset>> _resolved = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IcalComponent> _definitions;
     private readonly Func<DateTime, DateTimeOffset> _floating;
@@ -101,6 +106,7 @@ internal sealed class IcalZones
     {
         var observances = definition.Children
             .Where(c => c.Name is "STANDARD" or "DAYLIGHT")
+            .Take(MaxObservances)
             .Select(Observance)
             .OfType<ZoneObservance>()
             .ToList();
@@ -109,18 +115,41 @@ internal sealed class IcalZones
             return local => new DateTimeOffset(local, TimeSpan.Zero);
         }
 
+        // The changes that matter in a year are worked out once per year and then looked up, so a zone costs the same
+        // for every time converted in it, however many observances and dates it lists.
         var earliest = observances.MinBy(o => o.Start)!;
+        var years = new Dictionary<int, (DateTime Onset, TimeSpan Offset)[]>();
         return local =>
         {
-            var current = observances
-                .Select(o => (Observance: o, Onset: o.LastOnset(local)))
-                .Where(o => o.Onset is not null)
-                .MaxBy(o => o.Onset);
-            var offset = current.Observance?.OffsetTo ?? earliest.OffsetFrom;
-            return new DateTimeOffset(local, offset);
+            if (!years.TryGetValue(local.Year, out var changes))
+            {
+                changes = [.. observances.SelectMany(o => o.Onsets(local.Year).Select(onset => (Onset: onset, Offset: o.OffsetTo))).OrderBy(t => t.Onset)];
+                if (years.Count >= 64)
+                {
+                    years.Clear();
+                }
+
+                years[local.Year] = changes;
+            }
+
+            var (low, high, found) = (0, changes.Length - 1, -1);
+            while (low <= high)
+            {
+                var middle = (low + high) / 2;
+                if (changes[middle].Onset <= local)
+                {
+                    found = middle;
+                    low = middle + 1;
+                }
+                else
+                {
+                    high = middle - 1;
+                }
+            }
+
+            return new DateTimeOffset(local, found >= 0 ? changes[found].Offset : earliest.OffsetFrom);
         };
     }
-
     private static ZoneObservance? Observance(IcalComponent component)
     {
         if (IcalReader.Time(component.First("DTSTART")) is not { } start ||
@@ -131,7 +160,7 @@ internal sealed class IcalZones
 
         var from = Offset(component.First("TZOFFSETFROM")?.Value) ?? to;
         var rule = component.First("RRULE") is { } rrule ? IcalRule.Parse(rrule.Value) : null;
-        var dates = IcalReader.Times(component.All("RDATE")).Select(d => d.Value).ToList();
+        var dates = IcalReader.Times(component.All("RDATE")).Take(MaxDatesPerObservance).Select(d => d.Value).ToList();
         return new ZoneObservance(start.Value, from, to, rule is { Supported: true, Frequency: IcalFrequency.Yearly } ? rule : null, dates);
     }
 
@@ -152,33 +181,36 @@ internal sealed class IcalZones
 
     private sealed record ZoneObservance(DateTime Start, TimeSpan OffsetFrom, TimeSpan OffsetTo, IcalRule? Rule, IReadOnlyList<DateTime> Dates)
     {
-        /// <summary>When this observance last began at or before <paramref name="local"/> (wall-clock, before the change), or null.</summary>
-        public DateTime? LastOnset(DateTime local)
+        /// <summary>
+        /// Every start of this observance that can be the latest one at some moment of <paramref name="year"/>: its own
+        /// start, its dates up to that year, and its rule's changes in that year and the one before (or the rule's last
+        /// change, once UNTIL has passed).
+        /// </summary>
+        public IEnumerable<DateTime> Onsets(int year)
         {
-            if (local < Start)
+            if (Start.Year > year)
             {
-                return null;
+                yield break;
             }
 
-            DateTime? last = Dates.Where(d => d <= local).Select(d => (DateTime?)d).Max();
+            yield return Start;
+            foreach (var date in Dates.Where(d => d.Year <= year))
+            {
+                yield return date;
+            }
+
             if (Rule is null)
             {
-                return Max(last, Start);
+                yield break;
             }
 
-            for (var year = local.Year; year >= Math.Max(Start.Year, local.Year - 1); year--)
+            var lastYear = Rule.Until is { } until ? Math.Min(year, until.Value.Year) : year;
+            for (var y = Math.Max(Start.Year, lastYear - 1); y <= lastYear; y++)
             {
-                if (Rule.YearlyOnset(Start, year) is { } onset && onset <= local && onset >= Start &&
-                    (Rule.Until is null || onset <= Rule.Until.Value.AddDays(1)))
+                if (Rule.YearlyOnset(Start, y) is { } onset && onset >= Start && (Rule.Until is null || onset <= Rule.Until.Value.AddDays(1)))
                 {
-                    return Max(last, onset);
+                    yield return onset;
                 }
             }
-
-            // No onset in the last two years: the rule ended (UNTIL), so its last one counts if it was before local.
-            return Max(last, Start);
         }
-
-        private static DateTime? Max(DateTime? a, DateTime b) => a is { } value && value > b ? value : b;
-    }
-}
+    }}

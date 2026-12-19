@@ -25,6 +25,12 @@ internal sealed record IcalRule(
     /// <summary>The most periods (days, weeks, months, years) one rule is stepped through.</summary>
     public const int MaxPeriods = 10_000;
 
+    /// <summary>
+    /// With COUNT the rule has to be walked from its first instance; when getting from there to the window would take
+    /// more than this many periods and candidate days, the rule counts as not supported (first instance only).
+    /// </summary>
+    public const int MaxCountWalk = 20_000;
+
     private static readonly IcalRule Unsupported = new(IcalFrequency.Daily, 1, null, null, [], [], [], DayOfWeek.Monday, false);
 
     public static IcalRule Parse(string value)
@@ -51,9 +57,11 @@ internal sealed record IcalRule(
         var interval = Number(parts.GetValueOrDefault("INTERVAL")) ?? 1;
         var count = Number(parts.GetValueOrDefault("COUNT"));
         var until = parts.TryGetValue("UNTIL", out var untilText) ? IcalReader.Time(untilText, null, false) : null;
-        var byDay = ReadList(parts.GetValueOrDefault("BYDAY"), Weekday);
-        var byMonthDay = ReadList(parts.GetValueOrDefault("BYMONTHDAY"), text => Number(text, allowNegative: true) is { } day and >= -31 and <= 31 and not 0 ? day : (int?)null);
-        var byMonth = ReadList(parts.GetValueOrDefault("BYMONTH"), text => Number(text) is { } month and >= 1 and <= 12 ? month : (int?)null);
+        // Repeats are dropped; a list longer than any real one could be (53 weekdays with ordinals, 31 month days, 12
+        // months) makes the rule unsupported rather than expensive.
+        var byDay = ReadList(parts.GetValueOrDefault("BYDAY"), Weekday, 53);
+        var byMonthDay = ReadList(parts.GetValueOrDefault("BYMONTHDAY"), text => Number(text, allowNegative: true) is { } day and >= -31 and <= 31 and not 0 ? day : (int?)null, 31);
+        var byMonth = ReadList(parts.GetValueOrDefault("BYMONTH"), text => Number(text) is { } month and >= 1 and <= 12 ? month : (int?)null, 12);
         var weekStart = parts.TryGetValue("WKST", out var wkst) && Weekday(wkst) is { Ordinal: 0 } start ? start.Day : DayOfWeek.Monday;
 
         supported &= interval is > 0 and <= 1000 && count is null or > 0 && (!parts.ContainsKey("UNTIL") || until is not null) &&
@@ -67,14 +75,16 @@ internal sealed record IcalRule(
     /// <summary>
     /// The wall-clock starts this rule gives for an event starting at <paramref name="start"/>, in order, beginning with
     /// <paramref name="start"/> itself (always the first instance). Without COUNT it skips ahead to just before
-    /// <paramref name="from"/>; it stops at <c>COUNT</c>, when <paramref name="pastUntil"/> says so, or after
-    /// <see cref="MaxPeriods"/>. The caller stops reading once it's past what it needs.
+    /// <paramref name="from"/>; it stops at <c>COUNT</c>, when <paramref name="pastUntil"/> says so, after
+    /// <see cref="MaxPeriods"/>, or when <paramref name="budget"/> runs out (each period and candidate day costs one).
+    /// A COUNT rule that would need more than <see cref="MaxCountWalk"/> to reach <paramref name="from"/> gives its first
+    /// instance only. The caller stops reading once it's past what it needs.
     /// </summary>
-    public IEnumerable<DateTime> Occurrences(DateTime start, DateTime from, Func<DateTime, bool> pastUntil)
+    public IEnumerable<DateTime> Occurrences(DateTime start, DateTime from, Func<DateTime, bool> pastUntil, IcalBudget budget)
     {
         yield return start;
         var emitted = 1;
-        if (!Supported || emitted >= Count)
+        if (!Supported || emitted >= Count || (Count is not null && FirstUsefulPeriod(start, from) * DaysPerPeriod > MaxCountWalk))
         {
             yield break;
         }
@@ -82,9 +92,19 @@ internal sealed record IcalRule(
         var first = Count is null ? FirstUsefulPeriod(start, from) : 0;
         for (var k = first; k < first + MaxPeriods; k++)
         {
+            if (!budget.Take())
+            {
+                yield break;
+            }
+
             var any = false;
             foreach (var day in PeriodDays(start, k))
             {
+                if (!budget.Take())
+                {
+                    yield break;
+                }
+
                 any = true;
                 var at = day + start.TimeOfDay;
                 if (at <= start)
@@ -126,6 +146,15 @@ internal sealed record IcalRule(
             : MonthDay(first, start.Day);
         return day + start.TimeOfDay;
     }
+
+    /// <summary>At most how many candidate days one period has.</summary>
+    private long DaysPerPeriod => Frequency switch
+    {
+        IcalFrequency.Daily => 1,
+        IcalFrequency.Weekly => Math.Max(1, ByDay.Select(d => d.Day).Distinct().Count()),
+        IcalFrequency.Monthly => ByMonthDay.Count > 0 || ByDay.Count > 0 ? 31 : 1,
+        _ => (ByMonth.Count > 0 ? ByMonth.Count : ByMonthDay.Count > 0 || ByDay.Count > 0 ? 12 : 1) * (ByMonthDay.Count > 0 || ByDay.Count > 0 ? 31 : 1),
+    };
 
     private long FirstUsefulPeriod(DateTime start, DateTime from)
     {
@@ -240,8 +269,8 @@ internal sealed record IcalRule(
             return NthWeekday(first, ordinal, day) is { } nth ? [nth] : [];
         }
 
-        var length = DateTime.DaysInMonth(first.Year, first.Month);
-        return Enumerable.Range(0, length).Select(i => first.AddDays(i)).Where(date => date.DayOfWeek == day);
+        var firstMatch = first.AddDays(((int)day - (int)first.DayOfWeek + 7) % 7);
+        return Enumerable.Range(0, 5).Select(i => firstMatch.AddDays(7 * i)).Where(date => date.Month == first.Month);
     }
 
     /// <summary>Day <paramref name="day"/> of the month starting <paramref name="first"/> (negative from the end), or null when the month is too short.</summary>
@@ -272,8 +301,8 @@ internal sealed record IcalRule(
     private static int? Number(string? text, bool allowNegative = false) =>
         int.TryParse(text, allowNegative ? NumberStyles.AllowLeadingSign : NumberStyles.None, CultureInfo.InvariantCulture, out var value) ? value : null;
 
-    /// <summary>A comma list where every entry must read; null when one doesn't.</summary>
-    private static List<T>? ReadList<T>(string? text, Func<string, T?> read)
+    /// <summary>A comma list where every entry must read and at most <paramref name="max"/> differ, repeats dropped; null otherwise.</summary>
+    private static List<T>? ReadList<T>(string? text, Func<string, T?> read, int max)
         where T : struct
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -289,7 +318,15 @@ internal sealed record IcalRule(
                 return null;
             }
 
-            values.Add(value);
+            if (!values.Contains(value))
+            {
+                if (values.Count >= max)
+                {
+                    return null;
+                }
+
+                values.Add(value);
+            }
         }
 
         return values;

@@ -24,7 +24,7 @@ public sealed class IcalTests
         new(Day(first), Day(first), Day(last), zone ?? TimeZoneInfo.Utc);
 
     private static List<CalendarEvent> Expand(string ics, CalendarWindow window) =>
-        [.. IcalCalendar.Read(ics)!.Expand(0, window).OrderBy(e => e.StartsAt(window.Zone)).ThenBy(e => e.Title, StringComparer.Ordinal)];
+        [.. IcalCalendar.Read(ics)!.Expand(0, window, CancellationToken.None).Events.OrderBy(e => e.StartsAt(window.Zone)).ThenBy(e => e.Title, StringComparer.Ordinal)];
 
     private static List<string> Starts(string ics, CalendarWindow window) => [.. Expand(ics, window).Select(e => e.Start)];
 
@@ -264,6 +264,105 @@ public sealed class IcalTests
         Assert.Equal("cal.test", IcalAddress.Host("https://cal.test/private/token123/basic.ics"));
     }
 
+    private static string Many(int count, Func<int, IEnumerable<string>> lines, params string[] head) =>
+        Ics([.. head, .. Enumerable.Range(0, count).SelectMany(lines)]);
+
+    private static (IcalExpansion Result, TimeSpan Took) Timed(string ics, CalendarWindow window)
+    {
+        var calendar = IcalCalendar.Read(ics)!;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var result = calendar.Expand(0, window, TestContext.Current.CancellationToken);
+        return (result, watch.Elapsed);
+    }
+
+    [Fact]
+    public void Count_rules_from_long_ago_and_long_by_lists_cost_little()
+    {
+        const string allDays = "MO,TU,WE,TH,FR,SA,SU";
+        var ics = Many(10_000, i => Event($"e{i}", "DTSTART:00010102T000000Z", null, "Ancient",
+            (i % 3) switch
+            {
+                0 => $"RRULE:FREQ=WEEKLY;BYDAY={allDays};COUNT=2000000000",
+                1 => $"RRULE:FREQ=YEARLY;BYDAY={allDays};COUNT=2000000000",
+                _ => "RRULE:FREQ=WEEKLY;COUNT=2000000000;BYDAY=" + string.Join(",", Enumerable.Repeat("MO", 500)),
+            }));
+
+        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.Empty(result.Events);
+
+        // Repeats are dropped; more different entries than a rule can have make it unsupported.
+        Assert.Single(IcalRule.Parse("FREQ=WEEKLY;BYDAY=" + string.Join(",", Enumerable.Repeat("MO", 1000))).ByDay);
+        Assert.False(IcalRule.Parse("FREQ=MONTHLY;BYMONTHDAY=" + string.Join(",", Enumerable.Range(1, 31).Concat(Enumerable.Range(1, 31).Select(d => -d)))).Supported);
+
+        // A COUNT rule that reaches the window cheaply is still expanded.
+        var near = Ics([.. Event("n", "DTSTART:20200106T090000Z", null, "Near", "RRULE:FREQ=WEEKLY;COUNT=400")]);
+        Assert.Equal(["2026-12-07T09:00:00Z", "2026-12-14T09:00:00Z", "2026-12-21T09:00:00Z", "2026-12-28T09:00:00Z"], Starts(near, Window("2026-12-01", "2026-12-31")));
+    }
+
+    [Fact]
+    public void A_feed_that_needs_too_much_work_stops_at_its_budget_and_says_so()
+    {
+        var ics = Many(20_000, i => Event($"d{i}", "DTSTART:20260101T090000Z", null, $"Daily {i}", "RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR,SA,SU"));
+
+        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.True(result.Partial);
+        Assert.InRange(result.Events.Count, 1, IcalCalendar.MaxOccurrences);
+
+        // A normal feed isn't partial.
+        Assert.False(Timed(Ics([.. Event("x", "DTSTART:20261201T090000Z", null, "One", "RRULE:FREQ=DAILY")]), Window("2026-12-01", "2026-12-31")).Result.Partial);
+    }
+
+    [Fact]
+    public void A_feed_defined_zone_with_huge_lists_converts_cheaply()
+    {
+        var rdates = "RDATE:" + string.Join(",", Enumerable.Range(0, 65_000).Select(i => new DateTime(1900, 1, 1).AddHours(i * 7).ToString("yyyyMMdd'T'HHmmss", CultureInfo.InvariantCulture)));
+        string[] observances =
+        [
+            .. Enumerable.Range(0, 150).SelectMany(i => new[]
+            {
+                "BEGIN:STANDARD", $"DTSTART:{1900 + i}1101T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500", rdates, "END:STANDARD",
+            }),
+            "BEGIN:DAYLIGHT", "DTSTART:19700308T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0400", "END:DAYLIGHT",
+        ];
+        var exdates = "EXDATE;TZID=Evil:" + string.Join(",", Enumerable.Range(0, 1000).Select(i => new DateTime(2020, 1, 1).AddDays(i).ToString("yyyyMMdd'T'090000", CultureInfo.InvariantCulture)));
+        var ics = Ics(["BEGIN:VTIMEZONE", "TZID:Evil", .. observances, "END:VTIMEZONE",
+            .. Enumerable.Range(0, 100).SelectMany(i => Event($"z{i}", "DTSTART;TZID=Evil:20261201T090000", null, $"Zoned {i}", "RRULE:FREQ=DAILY", exdates))]);
+
+        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.Contains(result.Events, e => e.Start == "2026-12-01T14:00:00Z");
+    }
+
+    [Fact]
+    public void Cancelling_stops_an_expansion_promptly()
+    {
+        var calendar = IcalCalendar.Read(Many(20_000, i => Event($"d{i}", "DTSTART:20260101T090000Z", null, "Daily", "RRULE:FREQ=DAILY")))!;
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        Assert.ThrowsAny<OperationCanceledException>(() => calendar.Expand(0, Window("2026-12-01", "2026-12-31"), cancelled.Token));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), watch.Elapsed.ToString());
+    }
+
+    [Fact]
+    public void The_card_says_which_feeds_were_cut_short()
+    {
+        CalendarSourceResult Source(string label, CalendarOutcome outcome, bool partial = false) => new(label, label, CalendarColors.Blue, outcome, [], partial);
+        var window = Window("2026-12-01", "2026-12-31");
+
+        Assert.Equal("Family is too big to show in full.",
+            CalendarCard.Notes(new CalendarResult(window, new CalendarSettings(), [Source("Family", CalendarOutcome.Ok, partial: true)], [], 0)));
+        Assert.Equal("Sonarr couldn't be read. 2 calendars are too big to show in full.",
+            CalendarCard.Notes(new CalendarResult(window, new CalendarSettings(),
+                [Source("Sonarr", CalendarOutcome.Unreachable), Source("A", CalendarOutcome.Ok, true), Source("B", CalendarOutcome.Ok, true)], [], 0)));
+        Assert.Null(CalendarCard.Notes(new CalendarResult(window, new CalendarSettings(), [Source("Family", CalendarOutcome.Ok)], [], 0)));
+    }
     private static double Contrast(string a, string b)
     {
         static double Luminance(string hex)

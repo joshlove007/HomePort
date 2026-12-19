@@ -27,8 +27,8 @@ internal enum CalendarOutcome
     Unreachable,
 }
 
-/// <summary>One source of the calendar (an *arr app or an iCal feed) and what it gave.</summary>
-internal sealed record CalendarSourceResult(string Key, string Label, string Color, CalendarOutcome Outcome, IReadOnlyList<CalendarEvent> Events);
+/// <summary>One source of the calendar (an *arr app or an iCal feed) and what it gave; <see cref="Partial"/>: only part of it.</summary>
+internal sealed record CalendarSourceResult(string Key, string Label, string Color, CalendarOutcome Outcome, IReadOnlyList<CalendarEvent> Events, bool Partial = false);
 
 /// <summary>The merged calendar: every source the caller may see, and their events sorted by start, at most the limit.</summary>
 internal sealed record CalendarResult(CalendarWindow Window, CalendarSettings Settings, IReadOnlyList<CalendarSourceResult> Sources, IReadOnlyList<CalendarEvent> Events, int Total)
@@ -143,5 +143,5 @@ internal static class CalendarSource
             UpstreamOutcome.Refused => CalendarOutcome.Credentials,
             UpstreamOutcome.BadAnswer => CalendarOutcome.BadAnswer,
             _ => CalendarOutcome.Unreachable,
-        }, reading.Events);
+        }, reading.Events, reading.Partial);
 }

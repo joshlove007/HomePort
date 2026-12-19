@@ -294,9 +294,21 @@ internal static class IcalReader
 
     /// <summary>All values of list properties such as EXDATE and RDATE (comma separated, possibly repeated).</summary>
     public static IEnumerable<IcalTime> Times(IEnumerable<IcalProperty> properties) =>
-        properties.SelectMany(property => property.Value.Split(',')
+        properties.SelectMany(property => Values(property.Value)
             .Select(value => Time(value, property.Parameter("TZID"), IsDateValue(property)))
             .OfType<IcalTime>());
+
+    /// <summary>A comma list's entries one at a time, so a caller taking the first few never splits a huge list.</summary>
+    private static IEnumerable<string> Values(string list)
+    {
+        for (var start = 0; start <= list.Length;)
+        {
+            var comma = list.IndexOf(',', start);
+            var end = comma < 0 ? list.Length : comma;
+            yield return list[start..end];
+            start = end + 1;
+        }
+    }
 
     private static bool IsDateValue(IcalProperty property) =>
         string.Equals(property.Parameter("VALUE"), "DATE", StringComparison.OrdinalIgnoreCase);

@@ -6,8 +6,8 @@ using Microsoft.Extensions.Options;
 
 namespace HomePort.Web.Homepage.Widgets.Calendar;
 
-/// <summary>What one feed gave for a window: its events, or why there are none.</summary>
-internal sealed record IcalReading(UpstreamOutcome Outcome, IReadOnlyList<CalendarEvent> Events);
+/// <summary>What one feed gave for a window: its events, or why there are none. <see cref="Partial"/>: the feed had more than HomePort reads.</summary>
+internal sealed record IcalReading(UpstreamOutcome Outcome, IReadOnlyList<CalendarEvent> Events, bool Partial = false);
 
 /// <summary>
 /// Downloads and reads iCal feeds: one GET of the address through the <c>ical</c> integration client (timeout, size limit,
@@ -88,7 +88,13 @@ internal static partial class IcalSource
                     return new IcalReading(UpstreamOutcome.BadAnswer, []);
                 }
 
-                return new IcalReading(UpstreamOutcome.Ok, calendar.Expand(feed.Index, window));
+                var expansion = calendar.Expand(feed.Index, window, cancellationToken);
+                if (expansion.Partial)
+                {
+                    LogPartial(logger, number);
+                }
+
+                return new IcalReading(UpstreamOutcome.Ok, expansion.Events, expansion.Partial);
             }
 
             LogRefused(logger, number, "too many redirects");
@@ -111,6 +117,9 @@ internal static partial class IcalSource
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "iCal feed {Feed} not read: it gave {Reason}.")]
     private static partial void LogRefused(ILogger logger, int feed, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "iCal feed {Feed} has more than HomePort reads; only part of it is shown.")]
+    private static partial void LogPartial(ILogger logger, int feed);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "iCal feed {Feed} couldn't be read ({Error}).")]
     private static partial void LogFailed(ILogger logger, int feed, string error);

@@ -646,8 +646,14 @@ logged. Only admins add, remove or re-address feeds or change their certificate 
   incl. ordinals within a month, `BYMONTHDAY`, `BYMONTH`, `WKST`), `RDATE`, `EXDATE` and `RECURRENCE-ID` (changed or
   cancelled instances). All-day dates, UTC, `TZID` (a system zone by IANA or Windows name, else the feed's own
   `VTIMEZONE` with yearly rules) and floating times (`X-WR-TIMEZONE`, else HomePort's zone). A rule using anything
-  else (`BYSETPOS`, `BYWEEKNO`, `BYYEARDAY`, `BYHOUR`..., HOURLY and finer) shows only its first occurrence. Bounded:
-  10,000 VEVENTs and 5,000 events per feed, 10,000 periods per rule. Lines it can't read are skipped.
+  else (`BYSETPOS`, `BYWEEKNO`, `BYYEARDAY`, `BYHOUR`..., HOURLY and finer, or a `BY` list longer than a rule can need:
+  53 days, 31 month days, 12 months; repeats are dropped) shows only its first occurrence, and so does a rule with
+  `COUNT` that would take more than 20,000 steps to walk from its start to the window. Bounded so a hostile feed
+  can't tie up the server: 10,000 VEVENTs per feed, 10,000 periods per rule, and one budget of 500,000 steps (rule
+  periods, candidate days, events, exception dates) and 5,000 events per feed, after which it stops and the card says
+  the feed is too big to show in full; a `VTIMEZONE` is read up to 100 parts with 100 `RDATE`s each and its changes are
+  worked out once per year. The expansion checks the fetch's cancellation as it goes, and the settings page's test
+  stops after 30 seconds. Lines it can't read are skipped.
 - **Card.** `js/widgets/calendar.js` draws month (a keyboard grid: arrows, Home/End, Page Up/Down; the chosen day's
   events listed below it; titles in the cells once the card is 600px wide), week and agenda views from the card's
   JSON (days and times worked out on the server, in HomePort's zone). Phones start in the agenda; each browser
