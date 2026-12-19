@@ -18,6 +18,7 @@ internal sealed record BackupFile(string Name, long Size, DateTime Created);
 /// </summary>
 internal static partial class DatabaseBackups
 {
+    private static readonly SemaphoreSlim Naming = new(1, 1);
     public static string DatabasePath(HomePortDb db) =>
         Path.GetFullPath(new SqliteConnectionStringBuilder(db.Database.GetConnectionString()).DataSource);
 
@@ -51,6 +52,13 @@ internal static partial class DatabaseBackups
     /// match, then moved to its final name without overwriting anything (the next free one when backups start in the
     /// same second), so a backup that is unfinished or failed is never listed or served. Returns the new file.
     /// </summary>
+    /// <remarks>
+    /// <see cref="File.Move(string, string, bool)"/> without overwrite is only atomic on Windows: on Linux .NET checks
+    /// that the target is free and then renames, which replaces a file another backup moved there in between. Two
+    /// backups finishing together would both report the same name and one copy would be gone. So the name is picked and
+    /// the file moved by one backup at a time (<see cref="Naming"/>); only this process makes backups through here, and
+    /// the pre-migration copy is taken before it serves anything.
+    /// </remarks>
     public static async Task<BackupFile> CreateAsync(HomePortDb db, TimeProvider time, CancellationToken cancellationToken)
     {
         var folder = Directory.CreateDirectory(Folder(db)).FullName;
@@ -68,21 +76,34 @@ internal static partial class DatabaseBackups
 
             await new FileStream(temporary, create).DisposeAsync();
             await Task.Run(() => DatabaseSetup.BackUp(source, temporary), cancellationToken);
-            for (var n = 1; n <= 99; n++)
+            await Naming.WaitAsync(cancellationToken);
+            try
             {
-                var name = n == 1 ? $"homeport-{stamp}.db" : $"homeport-{stamp}-{n.ToString(CultureInfo.InvariantCulture)}.db";
-                var path = Path.Combine(folder, name);
-                try
+                for (var n = 1; n <= 99; n++)
                 {
-                    File.Move(temporary, path, overwrite: false);
-                }
-                catch (IOException) when (File.Exists(path))
-                {
-                    continue;
-                }
+                    var name = n == 1 ? $"homeport-{stamp}.db" : $"homeport-{stamp}-{n.ToString(CultureInfo.InvariantCulture)}.db";
+                    var path = Path.Combine(folder, name);
+                    if (File.Exists(path))
+                    {
+                        continue;
+                    }
 
-                var file = new FileInfo(path);
-                return new BackupFile(file.Name, file.Length, file.LastWriteTimeUtc);
+                    try
+                    {
+                        File.Move(temporary, path, overwrite: false);
+                    }
+                    catch (IOException) when (File.Exists(path))
+                    {
+                        continue;
+                    }
+
+                    var file = new FileInfo(path);
+                    return new BackupFile(file.Name, file.Length, file.LastWriteTimeUtc);
+                }
+            }
+            finally
+            {
+                Naming.Release();
             }
 
             throw new IOException("Too many backups in one second.");
