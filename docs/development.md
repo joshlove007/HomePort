@@ -305,6 +305,11 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   runs in a write transaction taken before the read, so none is lost). The portal reads it with `var hints = await TabFrameHints.LoadAsync(settings, ct)` once per page and
   `hints.IsBlocked(tab)` per tab, which is false as soon as the tab's `Url` changes; it sets
   `data-frame-hint="blocked"` on that tab's pane.
+- Gated apps add a second, live source: the built-in gate notes hosts whose full HTML answer (`200`) to a
+  signed-in, allowed person's frame load (`Sec-Fetch-Dest: iframe`) leaves out HomePort's origin (`Gate/Proxy/GateFrameHints.cs`, a singleton, in memory for
+  an hour, forgotten on any gate reload or a later passing load). Inject `GateFrameHints` and call
+  `IsBlockedUrl(tab.Url)` (or `IsBlocked(host)`); it's false for hosts that aren't gated right now. Treat either source
+  as "blocked".
 - The icon picker (`Components/Admin/IconPicker.razor`) is one control: a preview tile, one search over app logos and
   icon fonts, Upload and an "Image address" field. Logo names come from `Icons/DashboardIcons/dashboard-icons.txt`
   (homarr-labs/dashboard-icons, names only; `update-dashboard-icons.py` next to it refreshes them); leaving a tab's
@@ -392,6 +397,22 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Scrollbars.** The sidebar, launcher and quick switcher share thin overlay-style scrollbars (`app.css`): 8px with a
   kept gutter (`scrollbar-gutter: stable`, no shift when scrolling starts), a rounded thumb in the text colour at low
   opacity, no track or arrows; `scrollbar-width`/`scrollbar-color` for Firefox only.
+
+### Built-in gate responses
+
+`Gate/Proxy/GateTransforms.cs` is the one place that changes what a gated app sends back. Besides caching, it always
+drops `Set-Cookie` fields for HomePort's credential cookies (`DropCredentialSetCookies`, the same names `KeptCookies`
+never forwards, plus `organizr_token_*`), and, except on `101`, applies the app's "Showing inside HomePort" settings
+(`GateFramingRewrite`: `Apply` for `frame-ancestors`, `FixHttpRedirect` for `Location`, `Allows` for the frame hint).
+The rewrite reads only the response and the route (`GateRoute.Framing`, `PortalOrigin` from `HomePort__PublicUrl`,
+`ExtraFrameOrigins` with `HomePort__FrameAncestors` folded in), never request headers, so caches can't mix variants;
+the http redirect fix also needs an https request. On `304`/`206`/`HEAD` (which browsers may merge over the stored
+page) it only rewrites policies already present and never adds one. `GateFramingRewrite.Origin(Uri)` builds origins
+(punycode, IPv6 brackets, non-default port); a missing HomePort origin turns framing off, never the routes. All of this is header work in the response-header phase, before any
+body transform. Anything it drops or can't read is counted in `GateResponseIssues`
+(per app per hour, shown on Admin > Gate) and logged at most once an hour per app, never with a cookie value. A new
+response change belongs there too, with a test in `tests/HomePort.Tests/Gate/GateFramingTests.cs` (the fake backend
+`GateBackend` sends any header with `h=Name:Value` and any status with `status=`).
 
 ### Header
 
