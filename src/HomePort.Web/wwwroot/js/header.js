@@ -125,6 +125,7 @@
     if (!panel || !body || panel.hidden) {
       return;
     }
+    panel.style.maxHeight = '';
     body.style.maxHeight = '';
     const style = getComputedStyle(panel);
     const offset = element => {
@@ -135,7 +136,8 @@
       return y;
     };
     const bodyTop = offset(body);
-    const room = parseFloat(style.maxHeight) - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth) - bodyTop;
+    const borders = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+    const room = parseFloat(style.maxHeight) - borders - bodyTop;
     if (Number.isFinite(room) && body.scrollHeight > room) {
       // Whole rows: each grid cell's bottom (a one-line name's cell and a two-line one's end together), the tallest
       // per row, so a row only fits when every cell in it does. The body ends 8px under it, or where the next row
@@ -150,6 +152,17 @@
       const ends = tops.map((top, i) => Math.min(rows.get(top) + 8, tops[i + 1] ?? Infinity)).filter(end => end <= room);
       if (ends.length > 0) {
         body.style.maxHeight = `${Math.max(...ends)}px`;
+      } else if (tops.length > 0) {
+        // A short window: the cap (70vh) leaves no room for even the first whole row (say, filtered down to a category
+        // under its heading). When the window has room below the button, the cap rises just enough for that row,
+        // never past the window's bottom less 8px.
+        const first = Math.min(rows.get(tops[0]) + 8, tops[1] ?? Infinity);
+        const anchor = panel.offsetParent;
+        const panelTop = anchor ? anchor.getBoundingClientRect().top + panel.offsetTop : panel.offsetTop;
+        if (panelTop + borders + bodyTop + first <= window.innerHeight - 8) {
+          panel.style.maxHeight = `${borders + bodyTop + first}px`;
+          body.style.maxHeight = `${first}px`;
+        }
       }
     }
     updateMore();
@@ -302,7 +315,12 @@
   document.addEventListener('input', event => {
     if (event.target instanceof Element && event.target.matches('[data-hp-launcher-filter]')) {
       filterLauncher();
-      updateMore();
+      // Filtering changes the rows: the matches start at the top, and the height fits whole rows of them again.
+      const body = launcherBody();
+      if (body) {
+        body.scrollTop = 0;
+      }
+      fitRows();
     }
   });
 
