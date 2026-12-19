@@ -62,24 +62,26 @@ internal static partial class YouTubeCompat
             return Success(cached);
         }
 
-        // Only searches that reach YouTube count; the per-person limit goes first, so one person can't use up everyone's.
-        var caller = CurrentUser.From(http).Id?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "api";
-        var daily = (await settings.GetAsync<YouTubeSettings>(YouTubeSettings.Section, http.RequestAborted)).EffectiveDailySearches;
-        if (!limits.TryHit("youtube-user:" + caller, PerPersonPerMinute, TimeSpan.FromMinutes(1)) || !quota.TryHit(caller, PerPersonPerDay, daily))
+        // The same search already on its way to YouTube is shared: a burst of identical searches costs one call and one slot.
+        if (cache.Running(text) is not { } search)
         {
-            return OrganizrResponse.Error(TooMany, StatusCodes.Status429TooManyRequests);
+            // Only searches that reach YouTube count; the per-person limit goes first, so one person can't use up everyone's.
+            var caller = CurrentUser.From(http).Id?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "api";
+            var daily = (await settings.GetAsync<YouTubeSettings>(YouTubeSettings.Section, http.RequestAborted)).EffectiveDailySearches;
+            if (!limits.TryHit("youtube-user:" + caller, PerPersonPerMinute, TimeSpan.FromMinutes(1)) || !quota.TryHit(caller, PerPersonPerDay, daily))
+            {
+                return OrganizrResponse.Error(TooMany, StatusCodes.Status429TooManyRequests);
+            }
+
+            // The call belongs to no one caller, so whoever started it leaving doesn't cancel it for the others; the
+            // client's own timeout ends it.
+            search = cache.Start(text, () => clients.Create<YouTubeClient>(ClientName, YouTubeClient.Server).SearchAsync(key, text, CancellationToken.None));
         }
 
         try
         {
-            var answer = await clients.Create<YouTubeClient>(ClientName, YouTubeClient.Server).SearchAsync(key, text, http.RequestAborted);
-            if (answer.Videos is not { } videos)
-            {
-                return OrganizrResponse.Error(ConnectionError, StatusCodes.Status409Conflict);
-            }
-
-            cache.Keep(text, videos);
-            return Success(videos);
+            var answer = await search.WaitAsync(http.RequestAborted);
+            return answer.Videos is { } videos ? Success(videos) : OrganizrResponse.Error(ConnectionError, StatusCodes.Status409Conflict);
         }
         catch (Exception exception) when (HomepageEndpoints.IsWidgetFailure(exception, http))
         {

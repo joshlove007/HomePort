@@ -33,10 +33,11 @@ internal static partial class DonateFeed
 
     public const string CancelPath = "api/v2/homepage/donate/cancel";
 
-    // Currencies Stripe counts in whole units (no cents), from its documentation.
+    // Currencies Stripe counts in whole units (no cents), from its documentation. Not UGX: Stripe still takes its amounts
+    // with two decimals (500 is 5 UGX), so it's counted like any two-decimal currency.
     private static readonly HashSet<string> ZeroDecimal = new(StringComparer.OrdinalIgnoreCase)
     {
-        "bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "ugx", "vnd", "vuv", "xaf", "xof", "xpf",
+        "bif", "clp", "djf", "gnf", "jpy", "kmf", "krw", "mga", "pyg", "rwf", "vnd", "vuv", "xaf", "xof", "xpf",
     };
 
     public static Task<(DonateSettings Settings, string? SecretKey)> ReadSavedAsync(IServiceProvider services, CancellationToken cancellationToken) =>
@@ -108,9 +109,15 @@ internal static partial class DonateFeed
 
         var answer = await Client(context.Services).ListRecentAsync(secretKey, context.Aborted);
         return answer.Value is { } recent
-            ? (UpstreamOutcome.Ok, [.. recent.Where(d => d.Donor == donor && d.Product == settings.ProductId.Trim()).Take(HistoryLimit)])
+            ? (UpstreamOutcome.Ok, [.. recent.Where(d => d.Donor == donor && d.Product == settings.ProductId.Trim() && IsPaid(d)).Take(HistoryLimit)])
             : (Upstream.Failure(answer.Status), []);
     }
+
+    /// <summary>
+    /// A complete checkout isn't always a paid one: with a delayed payment method (bank debits) it stays <c>unpaid</c> until
+    /// the money arrives, or for good if it fails. Only paid ones are donations.
+    /// </summary>
+    internal static bool IsPaid(StripeDonation donation) => donation.PaymentStatus is "paid" or "no_payment_required";
 
     private static StripeClient Client(IServiceProvider services) =>
         services.GetRequiredService<IntegrationClients>().Create<StripeClient>(ClientName, StripeClient.Server);

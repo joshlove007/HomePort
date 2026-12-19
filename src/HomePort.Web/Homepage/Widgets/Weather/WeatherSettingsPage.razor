@@ -34,7 +34,7 @@ else
         <MudText Typo="Typo.h6" HtmlTag="h2">Place</MudText>
         <MudStack Spacing="3" Class="mt-2">
             <div class="d-flex gap-2 align-start flex-wrap">
-                <MudTextField @bind-Value="_search" Label="Find a place" Placeholder="Austin, Texas" Class="flex-grow-1" MaxLength="WeatherFeed.MaxPlaceNameLength"
+                <MudTextField @bind-Value="_search" Immediate="true" Label="Find a place" Placeholder="Austin, Texas" Class="flex-grow-1" MaxLength="WeatherFeed.MaxPlaceNameLength"
                               HelperText="Looks the name up with Open-Meteo and fills in the coordinates." OnKeyDown="SearchKeyAsync" />
                 <MudButton Variant="Variant.Outlined" OnClick="FindAsync" Disabled="_busy" Class="mt-1">Find</MudButton>
             </div>

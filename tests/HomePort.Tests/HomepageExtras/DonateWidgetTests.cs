@@ -67,7 +67,8 @@ public sealed partial class DonateWidgetTests : IDisposable
               {{Session("cs_other_product", 777, tag, tag, "prod_Elsewhere")}},
               {{Session("cs_forged", 333, tag, null, "prod_Synthetic1")}},
               {{Session("cs_other_install", 555, otherInstall, otherInstall, "prod_Synthetic1")}},
-              {{Session("cs_email_only", 4242, null, null, null)}}
+              {{Session("cs_email_only", 4242, null, null, null)}},
+              {{Session("cs_unpaid", 6000, tag, tag, "prod_Synthetic1", "unpaid")}}
             ]}
             """;
     }
@@ -75,7 +76,7 @@ public sealed partial class DonateWidgetTests : IDisposable
     [System.Text.RegularExpressions.GeneratedRegex("client_reference_id=([^&]+)")]
     private static partial System.Text.RegularExpressions.Regex Reference();
 
-    private static string Session(string id, long amount, string? reference, string? donor, string? product)
+    private static string Session(string id, long amount, string? reference, string? donor, string? product, string paymentStatus = "paid")
     {
         var metadata = new Dictionary<string, string>();
         if (donor is not null)
@@ -90,7 +91,7 @@ public sealed partial class DonateWidgetTests : IDisposable
 
         return JsonSerializer.Serialize(new Dictionary<string, object?>
         {
-            ["id"] = id, ["object"] = "checkout.session", ["amount_total"] = amount, ["currency"] = "usd", ["created"] = 1765000000, ["payment_status"] = "paid",
+            ["id"] = id, ["object"] = "checkout.session", ["amount_total"] = amount, ["currency"] = "usd", ["created"] = 1765000000, ["payment_status"] = paymentStatus,
             ["status"] = "complete", ["client_reference_id"] = reference, ["metadata"] = metadata,
             ["customer_details"] = new Dictionary<string, string> { ["email"] = "donor@example.test" },
         });
@@ -236,7 +237,7 @@ public sealed partial class DonateWidgetTests : IDisposable
         Assert.True(JsonElement.Parse(body).GetProperty("historyEmpty").GetBoolean());
         Assert.Empty(compat.Data.EnumerateArray());
         // The donor still sees exactly their own, for this product: never someone else's, another product's, an untagged
-        // session, one whose reference wasn't set by HomePort or one from another install.
+        // session, one whose reference wasn't set by HomePort, one from another install, or one complete but never paid.
         var own = await CompatCalls.GetAsync(donor, "/api/v2/homepage/donate");
         Assert.Equal(["cs_own_1", "cs_own_2"], own.Data.EnumerateArray().Select(d => d.GetProperty("id").GetString()));
     }
@@ -264,6 +265,16 @@ public sealed partial class DonateWidgetTests : IDisposable
         Assert.Matches("client_reference_id=homeport-[0-9a-f]{32}-[0-9a-f]{32}&", _forms[^1]);
         Assert.DoesNotContain(_donorTag!, _forms[^1], StringComparison.Ordinal);
         Assert.Empty((await CompatCalls.GetAsync(client, "/api/v2/homepage/donate")).Data.EnumerateArray());
+    }
+
+    [Fact]
+    public void Amounts_follow_stripes_decimals_and_ugx_has_two()
+    {
+        Assert.Equal("5.00 UGX", DonateFeed.Format(500, "ugx"));
+        Assert.Equal("500 JPY", DonateFeed.Format(500, "jpy"));
+        Assert.Equal(2, DonateFeed.Decimals("UGX"));
+        Assert.False(DonateFeed.IsPaid(new StripeDonation("cs", 1, "usd", DateTimeOffset.UnixEpoch, "unpaid", null, null)));
+        Assert.True(DonateFeed.IsPaid(new StripeDonation("cs", 1, "usd", DateTimeOffset.UnixEpoch, "no_payment_required", null, null)));
     }
 
     [Fact]
