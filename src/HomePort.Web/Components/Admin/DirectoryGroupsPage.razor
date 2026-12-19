@@ -1,0 +1,337 @@
+@page "/admin/directory-groups"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Directory groups", Icon = Icons.Material.Filled.AccountTree, Group = "Sign-in & SSO", Order = 33)]
+@inherits AdminPage
+@using HomePort.Web.Auth.DirectoryGroups
+@using HomePort.Web.Components.Admin.Oidc
+@using HomePort.Web.Users.Identity
+@using Microsoft.EntityFrameworkCore
+@inject DirectoryAttributeRefresh AttributeRefresh
+
+<PageTitle>Directory groups · Admin · HomePort</PageTitle>
+@* In the body: a page's HeadContent would replace the layout's (only one shows). *@
+<link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
+
+<AdminPageShell Title="Directory groups" Description="Give directory accounts a HomePort group from the groups they're in, like the group mappings of single sign-on." Docs="import.md#directory-group-mapping-groups">
+    <Help>
+        <p>
+            The mapping is read at every directory sign-in (also when sign-in tries the directory first, then HomePort
+            accounts) and in the scheduled directory refresh on <MudLink Href="/admin/avatars">Profile pictures</MudLink>.
+            It only changes accounts the directory created or an import made directory accounts; local accounts that share
+            a name with someone in the directory keep their group.
+        </p>
+        <p>
+            When the directory can't be reached or someone's groups can't all be read, they keep the group they have. The
+            last active Admin is never demoted by the mapping. Every change is in the audit log, and a new Admin raises a
+            security alert.
+        </p>
+    </Help>
+    <ChildContent>
+        @if (_form is null)
+        {
+            <div aria-busy="true">
+                <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="320px" Class="hp-access-skeleton" />
+            </div>
+        }
+        else
+        {
+            @if (!_directoryReady)
+            {
+                <MudAlert Severity="Severity.Info" Class="mb-4">
+                    Set up the directory (servers, base DN and the lookup account) on <MudLink Href="/admin/signin">Sign-in</MudLink> first.
+                    You can prepare the mapping meanwhile.
+                </MudAlert>
+            }
+
+            <MudStack Spacing="4">
+                <MudCard Outlined="true">
+                    <MudCardContent>
+                        <MudText Typo="Typo.h6" HtmlTag="h2">Group mapping</MudText>
+                        <MudSwitch T="bool" @bind-Value="_form.Enabled" Color="Color.Primary" Label="Set directory accounts' group from their directory groups" />
+
+                        <MudText Typo="Typo.h6" HtmlTag="h3" Class="mt-6">Mappings</MudText>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                            Name a directory group by its name (cn or sAMAccountName) or its distinguished name. When someone is in
+                            several mapped groups, the most privileged HomePort group wins.
+                        </MudText>
+                        <GroupMappingEditor Rows="_rows" RowsChanged="StateHasChanged" Groups="_groups" Mode="@HomePort.Web.Auth.Oidc.OidcSettings.ModeHighest"
+                                            DefaultGroupId="_form.DefaultGroupId" UpdateGroups="true" ShowTry="false"
+                                            SourceLabel="Directory group" SourcePlaceholder="Name or DN, for example HomePort Admins"
+                                            FallbackText="@Fallback" EmptyText="No mappings yet: directory accounts keep their group." />
+
+                        <MudText Typo="Typo.h6" HtmlTag="h3" Class="mt-6">Membership</MudText>
+                        <MudSwitch T="bool" @bind-Value="_form.NestedGroups" Color="Color.Primary" Disabled="!_isActiveDirectory"
+                                   Label="Count groups people are in through other groups (nested groups)" />
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                            @(_isActiveDirectory
+                                ? "Active Directory follows the whole chain for you (the in-chain matching rule). Off: only groups that list the person directly."
+                                : "Only Active Directory can follow nested groups; other directories count the groups that list the person directly.")
+                        </MudText>
+
+                        <MudText Typo="Typo.h6" HtmlTag="h3" Class="mt-6">Everyone else</MudText>
+                        <MudSwitch T="bool" @bind-Value="_form.DenyWhenNoMatch" Color="Color.Primary" Label="Refuse sign-in when no mapping matches" />
+                        <MudSelect T="int?" @bind-Value="_form.DefaultGroupId" Label="Group when no mapping matches" Class="mt-2" Disabled="_form.DenyWhenNoMatch"
+                                   HelperText="@(_form.DenyWhenNoMatch ? "Not used while sign-in is refused for them." : "Applies to directory accounts at their next sign-in.")">
+                            <MudSelectItem Value="@((int?)null)">Keep their group (new accounts: @DefaultGroupName)</MudSelectItem>
+                            @foreach (var group in _groups)
+                            {
+                                <MudSelectItem Value="@((int?)group.Id)">@group.Name</MudSelectItem>
+                            }
+                        </MudSelect>
+                    </MudCardContent>
+                    <MudCardActions>
+                        <MudButton Variant="Variant.Outlined" OnClick="RefreshAsync" Disabled="@(_busy || !_directoryReady)">Refresh linked accounts now</MudButton>
+                    </MudCardActions>
+                </MudCard>
+
+                <MudCard Outlined="true">
+                    <MudCardContent>
+                        <MudText Typo="Typo.h6" HtmlTag="h2">Test as user</MudText>
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                            Looks one person up with the lookup account (no password needed), lists their directory groups and shows
+                            which HomePort group the mapping above, saved or not, gives them and why. Nothing changes, and every lookup
+                            is in the audit log.
+                        </MudText>
+                        <div class="d-flex align-center gap-2 flex-wrap">
+                            <MudTextField T="string" Immediate="true" @bind-Value="_testName" Label="User name" Style="max-width:20rem"
+                                          OnKeyUp="TestOnEnterAsync" />
+                            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="@(_testing || string.IsNullOrWhiteSpace(_testName))">Test</MudButton>
+                        </div>
+                        @if (_testing)
+                        {
+                            <MudProgressLinear Indeterminate="true" Class="mt-3" />
+                        }
+                        <div aria-live="polite">
+                            @if (_testError is { } error)
+                            {
+                                <MudAlert Severity="Severity.Warning" Class="mt-3">@error</MudAlert>
+                            }
+                            @if (_result is { } result)
+                            {
+                                <MudAlert Severity="@SeverityOf(result)" Class="mt-3">@result.Message</MudAlert>
+                                @if (result.Account is { } account)
+                                {
+                                    <MudText Typo="Typo.body2" Class="mt-2">@account</MudText>
+                                }
+                                @if (result.GroupCount > 0)
+                                {
+                                    <MudSimpleTable Dense="true" Class="mt-3">
+                                        <thead><tr><th>Directory group</th><th>Mapping</th><th>HomePort group</th></tr></thead>
+                                        <tbody>
+                                            @foreach (var group in result.Groups)
+                                            {
+                                                <tr>
+                                                    <td title="@group.Dn">@group.Name</td>
+                                                    <td>@(group.MappedBy ?? "–")</td>
+                                                    <td>
+                                                        @if (group.MappedTo is { } to)
+                                                        {
+                                                            <span class="hp-access-pill hp-access-pill-group">@GroupLabels.Name(to, _groups)</span>
+                                                        }
+                                                    </td>
+                                                </tr>
+                                            }
+                                        </tbody>
+                                    </MudSimpleTable>
+                                    <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                                        @(result.GroupCount > result.Groups.Count ? $"The first {result.Groups.Count} of {result.GroupCount} groups, by name." : $"{result.GroupCount} {(result.GroupCount == 1 ? "group" : "groups")}.")
+                                        @(result.Truncated ? $" They're in more than {LdapGroupQuery.DefaultLimit}." : null)
+                                    </MudText>
+                                }
+                                else if (result.Status == "ok")
+                                {
+                                    <MudText Typo="Typo.body2" Class="mud-text-secondary mt-2">They aren't in any directory group HomePort can see.</MudText>
+                                }
+                            }
+                        </div>
+                    </MudCardContent>
+                </MudCard>
+            </MudStack>
+
+            <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
+        }
+    </ChildContent>
+</AdminPageShell>
+
+@code {
+    private Form? _form;
+    private List<GroupMappingRow> _rows = [];
+    private List<Group> _groups = [];
+    private DirectoryGroupSettings _stored = new();
+    private readonly FormSnapshot _saved = new();
+    private bool _directoryReady;
+    private bool _isActiveDirectory = true;
+    private bool _busy;
+
+    private string? _testName;
+    private bool _testing;
+    private string? _testError;
+    private DirectoryGroupPreviewResult? _result;
+
+    /// <summary>The page's switches and choices; the mappings are the editor's rows.</summary>
+    private sealed class Form
+    {
+        public bool Enabled { get; set; }
+
+        public bool NestedGroups { get; set; }
+
+        public int? DefaultGroupId { get; set; }
+
+        public bool DenyWhenNoMatch { get; set; }
+    }
+
+    private object Snapshot => new { _form, _rows };
+
+    private string DefaultGroupName => GroupLabels.Name(_groups.FirstOrDefault(g => g.IsDefault)?.Id ?? GroupLevels.User, _groups);
+
+    private string Fallback => _form switch
+    {
+        { DenyWhenNoMatch: true } => "their sign-in is refused (local accounts aren't affected).",
+        { DefaultGroupId: { } id } when _groups.Any(g => g.Id == id) => $"directory accounts move to {GroupLabels.Name(id, _groups)} at their next sign-in.",
+        _ => $"new accounts join {DefaultGroupName}, and directory accounts that already exist keep their group.",
+    };
+
+    private protected override async Task LoadAsync()
+    {
+        var (ldap, groups) = await ReadAsync(async db =>
+        {
+            var store = new SettingsStore(db, Time);
+            return (await store.GetAsync<LdapSettings>(LdapSettings.Section), await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync());
+        });
+        _groups = groups;
+        _stored = ldap.Groups;
+        _directoryReady = ldap.Enabled && ldap.IsConfigured && !string.IsNullOrWhiteSpace(ldap.BaseDn);
+        _isActiveDirectory = ldap.DirectoryType is not ("openLdap" or "freeIpa");
+        _form = new Form
+        {
+            Enabled = ldap.Groups.Enabled,
+            NestedGroups = ldap.Groups.NestedGroups,
+            DefaultGroupId = ldap.Groups.DefaultGroupId,
+            DenyWhenNoMatch = ldap.Groups.DenyWhenNoMatch,
+        };
+        _rows = GroupMappingRows.From(ldap.Groups.Mappings);
+        _saved.Take(Snapshot);
+    }
+
+    /// <summary>The form as settings, or the first problem with its rows.</summary>
+    private DirectoryGroupSettings? Build(out string? error)
+    {
+        if (!GroupMappingRows.TryBuild(_rows, out var mappings, out error))
+        {
+            return null;
+        }
+
+        return new DirectoryGroupSettings
+        {
+            Enabled = _form!.Enabled,
+            Mappings = mappings,
+            NestedGroups = _form.NestedGroups,
+            DefaultGroupId = _form.DefaultGroupId,
+            DenyWhenNoMatch = _form.DenyWhenNoMatch,
+        };
+    }
+
+    private async Task SaveAsync()
+    {
+        if (Build(out var error) is not { } settings)
+        {
+            Snackbar.Add(error!, Severity.Error);
+            return;
+        }
+
+        // Making people Admins is the one change here that hands out full control: say so and ask first.
+        var confirmed = false;
+        if (DirectoryGroupsAdmin.NewAdminTargets(_stored, settings) is { Count: > 0 } targets)
+        {
+            var who = targets.Contains("*") && targets.Count == 1
+                ? "every directory account no mapping matches"
+                : "everyone in " + string.Join(", ", targets.Where(t => t != "*").Select(t => $"\"{t}\""));
+            confirmed = await UserConfirmDialog.AskAsync(Dialogs, new("Map to Admin?",
+                $"With this mapping, {who} becomes a HomePort Admin at their next sign-in, with full control of HomePort. Only map a group whose members you trust with that.",
+                "Map to Admin"));
+            if (!confirmed)
+            {
+                return;
+            }
+        }
+
+        _busy = true;
+        try
+        {
+            await ChangeInScopeAsync((services, caller) => DirectoryGroupsAdmin.SaveAsync(services, caller, Time, settings, confirmed, CancellationToken.None), "Directory group mapping saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestOnEnterAsync(KeyboardEventArgs args)
+    {
+        if (args.Key == "Enter" && !_testing && !string.IsNullOrWhiteSpace(_testName))
+        {
+            await TestAsync();
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _testError = null;
+        _result = null;
+        if (Build(out var error) is not { } draft)
+        {
+            _testError = error;
+            return;
+        }
+
+        _testing = true;
+        try
+        {
+            var now = Time.GetUtcNow().UtcDateTime;
+            if (await ReadAsync(db => ResolveCallerAsync(db, Caller, now, CancellationToken.None)) is not { } caller)
+            {
+                _testError = DirectoryGroupPreview.OnlyAdmins.Message;
+                return;
+            }
+
+            await using var scope = Scopes.CreateAsyncScope();
+            var (result, refused) = await DirectoryGroupPreview.RunAsync(scope.ServiceProvider, caller, _testName, draft, CancellationToken.None);
+            _testError = refused?.Message;
+            _result = result;
+        }
+        finally
+        {
+            _testing = false;
+        }
+    }
+
+    private async Task RefreshAsync()
+    {
+        _busy = true;
+        try
+        {
+            var now = Time.GetUtcNow().UtcDateTime;
+            if (await ReadAsync(db => ResolveCallerAsync(db, Caller, now, CancellationToken.None)) is not { GroupId: GroupLevels.Admin })
+            {
+                Snackbar.Add(DirectoryGroupsAdmin.OnlyAdmins.Message, Severity.Error);
+                return;
+            }
+
+            var updated = await AttributeRefresh.RefreshAsync(CancellationToken.None);
+            Snackbar.Add($"Linked accounts checked; {updated} updated", Severity.Success);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static Severity SeverityOf(DirectoryGroupPreviewResult result) => result.Status switch
+    {
+        "ok" when result.Denied => Severity.Warning,
+        "ok" => Severity.Info,
+        "not-found" or "setup" => Severity.Info,
+        _ => Severity.Warning,
+    };
+}
