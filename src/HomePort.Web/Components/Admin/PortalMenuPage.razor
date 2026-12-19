@@ -23,22 +23,22 @@ else
 {
     <MudPaper Outlined="true" Class="pa-4">
         <MudStack Spacing="3">
-            <MudSelect T="string" @bind-Value="_settings.NavigationStyle" Label="Navigation style" Variant="Variant.Outlined"
+            <MudSelect T="string" @bind-Value="_settings.NavigationStyle" Disabled="_busy" Label="Navigation style" Variant="Variant.Outlined"
                        HelperText="One or the other: the sidebar (hidden and shown with the menu button), or the app launcher (9-dot button) with tabs at full width. Ctrl+K search works with both.">
                 <MudSelectItem T="string" Value="@PortalNavigation.Sidebar">Sidebar</MudSelectItem>
                 <MudSelectItem T="string" Value="@PortalNavigation.Launcher">App launcher</MudSelectItem>
             </MudSelect>
-            <MudSelect T="string" @bind-Value="_settings.UnsortedTabs" Label="Tabs without a category" HelperText="Where the sidebar lists tabs that aren't in a category.">
+            <MudSelect T="string" @bind-Value="_settings.UnsortedTabs" Disabled="_busy" Label="Tabs without a category" HelperText="Where the sidebar lists tabs that aren't in a category.">
                 <MudSelectItem T="string" Value="@("top")">Above the categories</MudSelectItem>
                 <MudSelectItem T="string" Value="@("bottom")">Below the categories</MudSelectItem>
             </MudSelect>
-            <MudSelect T="string" @bind-Value="_settings.IconBackgrounds" Label="Icon backgrounds" Variant="Variant.Outlined"
+            <MudSelect T="string" @bind-Value="_settings.IconBackgrounds" Disabled="_busy" Label="Icon backgrounds" Variant="Variant.Outlined"
                        HelperText="Behind the app icons in the sidebar, the launcher and search. Subtle helps dark or one-colour logos stand out.">
                 <MudSelectItem T="string" Value="@("none")">None</MudSelectItem>
                 <MudSelectItem T="string" Value="@("subtle")">Subtle</MudSelectItem>
             </MudSelect>
-            <MudSwitch T="bool" @bind-Value="_settings.ExpandCategoriesByDefault" Color="Color.Primary" Label="Open every sidebar category when the portal loads" />
-            <MudSwitch T="bool" @bind-Value="_settings.AutoCollapseCategories" Color="Color.Primary" Label="Opening a sidebar category closes the others" />
+            <MudSwitch T="bool" @bind-Value="_settings.ExpandCategoriesByDefault" Disabled="_busy" Color="Color.Primary" Label="Open every sidebar category when the portal loads" />
+            <MudSwitch T="bool" @bind-Value="_settings.AutoCollapseCategories" Disabled="_busy" Color="Color.Primary" Label="Opening a sidebar category closes the others" />
         </MudStack>
     </MudPaper>
     <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
@@ -61,7 +61,8 @@ else
 
     private void Discard() => _settings = _saved.Restore<PortalSettings>();
 
-    // Only these change; the rest of the section (sandbox, iframe permissions, Organizr's other keys) is kept.
+    // Only these change; the rest of the section (sandbox, iframe permissions, Organizr's other keys) is kept. The
+    // controls are off while it saves: the reload after saving replaces the form, so nothing edited meanwhile is lost.
     private async Task SaveAsync()
     {
         var edited = FormSnapshot.Copy(_settings!);
