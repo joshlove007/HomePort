@@ -80,12 +80,13 @@ internal static class HomePortTheme
     {
         (string Name, object Value)[] colors =
         [
-            ("primary", dark.Primary), ("secondary", dark.Secondary),
-            ("background", dark.Background), ("surface", dark.Surface),
+            ("primary", dark.Primary), ("primary-rgb", dark.Primary.ToString(MudBlazor.Utilities.MudColorOutputFormats.ColorElements)), ("secondary", dark.Secondary),
+            ("background", dark.Background), ("background-gray", dark.BackgroundGray), ("surface", dark.Surface),
             ("appbar-background", dark.AppbarBackground), ("appbar-text", dark.AppbarText),
             ("drawer-background", dark.DrawerBackground), ("drawer-text", dark.DrawerText), ("drawer-icon", dark.DrawerIcon),
             ("text-primary", dark.TextPrimary), ("text-secondary", dark.TextSecondary), ("text-disabled", dark.TextDisabled),
-            ("action-default", dark.ActionDefault), ("action-disabled", dark.ActionDisabled),
+            ("action-default", dark.ActionDefault), ("action-default-hover", dark.ActionDefault.SetAlpha(dark.HoverOpacity).ToString(MudBlazor.Utilities.MudColorOutputFormats.RGBA)),
+            ("action-disabled", dark.ActionDisabled),
             ("lines-default", dark.LinesDefault), ("lines-inputs", dark.LinesInputs), ("divider", dark.Divider),
             ("table-lines", dark.TableLines),
         ];

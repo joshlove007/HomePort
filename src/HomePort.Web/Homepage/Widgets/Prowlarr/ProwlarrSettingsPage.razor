@@ -1,0 +1,10 @@
+@page "/admin/homepage/prowlarr"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Prowlarr", Icon = Icons.Material.Filled.ManageSearch, Group = "Homepage", Order = 43)]
+@using HomePort.Web.Homepage.Widgets.Indexers
+
+<PageTitle>Prowlarr · Homepage · Admin · HomePort</PageTitle>
+
+<IndexerSettingsForm App="IndexerApp.Prowlarr" />

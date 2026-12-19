@@ -493,6 +493,58 @@ The calendar window, shared by every app that feeds a calendar.
 | `useCustomCertificate` | bool | `delugeUseCustomCertificate` | `false` |
 | `refreshMs` | int | `delugeRefresh` | `60000` |
 
+#### `homepage.rtorrent`
+
+`urlOverride`, when set, is the full XML-RPC address the widget calls (and sends the password to), path, trailing
+slash and query kept as typed, instead of `<url>/RPC2`. Changing it to any other request URI, even on the same host,
+needs the password again. `ignoreLabel` may list several labels, comma separated. A `limit` of 0 lists up to 1,000
+torrents, as in Organizr.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `rTorrentURL` | empty |
+| `urlOverride` | string | `rTorrentURLOverride` | empty |
+| `username` | string | `rTorrentUsername` | empty |
+| `hideSeeding` | bool | `rTorrentHideSeeding` | `false` |
+| `hideCompleted` | bool | `rTorrentHideCompleted` | `false` |
+| `sortOrder` | string | `rTorrentSortOrder` | `datea` |
+| `reverseSorting` | bool | `rTorrentReverseSorting` | `false` |
+| `combine` | bool | `rTorrentCombine` | `false` |
+| `ignoreLabel` | string | `rTorrentIgnoreLabel` | empty |
+| `disableCertCheck` | bool | `rTorrentDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `rTorrentUseCustomCertificate` | `false` |
+| `limit` | int | `rTorrentLimit` | `200` |
+| `refreshMs` | int | `rTorrentRefresh` | `60000` |
+
+#### `homepage.utorrent`
+
+`uTorrentToken` and `uTorrentCookie` are Organizr's cached WebUI session; HomePort keeps its own in memory, so they
+stay in the unmapped bag (as `unmapped.<key>` secrets).
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `uTorrentURL` | empty |
+| `username` | string | `uTorrentUsername` | empty |
+| `hideSeeding` | bool | `uTorrentHideSeeding` | `false` |
+| `hideCompleted` | bool | `uTorrentHideCompleted` | `false` |
+| `combine` | bool | `uTorrentCombine` | `false` |
+| `disableCertCheck` | bool | `uTorrentDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `uTorrentUseCustomCertificate` | `false` |
+| `refreshMs` | int | `uTorrentRefresh` | `60000` |
+
+#### `homepage.jdownloader`
+
+`url` is the address of a MyJD-API bridge, not of JDownloader; `username` and the password are the bridge's login.
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `jdownloaderURL` | empty |
+| `username` | string | `jdownloaderUsername` | empty |
+| `combine` | bool | `jdownloaderCombine` | `false` |
+| `disableCertCheck` | bool | `jdownloaderDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `jdownloaderUseCustomCertificate` | `false` |
+| `refreshMs` | int | `jdownloaderRefresh` | `60000` |
+
 #### `homepage.tautulli`
 
 | Property | Type | From | Organizr default |
@@ -613,6 +665,32 @@ HomePort-only properties (no Organizr key, edited on the admin page): `showTopBl
 HomePort-only properties (no Organizr key, edited on the admin page): `disableCertCheck` (`false`),
 `useCustomCertificate` (`false`).
 
+#### `homepage.jackett`, `homepage.prowlarr`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `jackettURL`, `prowlarrURL` | empty |
+| `disableCertCheck` | bool | `jackettDisableCertCheck`, `prowlarrDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `jackettUseCustomCertificate`, `prowlarrUseCustomCertificate` | `false` |
+| `blackholeDownload` | bool | `homepageJackettBackholeDownload`, `homepageProwlarrBackholeDownload` | `false` |
+
+For Prowlarr the lower-case keys are the ones Organizr reads; its defaults file also has `ProwlarrURL`, `ProwlarrToken`,
+`ProwlarrDisableCertCheck` and `ProwlarrUseCustomCertificate`, which stay in the unmapped bag (the token as the secret
+`unmapped.ProwlarrToken`). `blackholeDownload` lets Admins and Co-Admins send a search result on: Jackett saves it in
+its blackhole folder, Prowlarr hands it to its download client. `refreshMs` (how often the card reloads; unset uses the
+widget's default) is HomePort's own and has no Organizr key.
+
+#### `homepage.octoprint`
+
+| Property | Type | From | Organizr default |
+| --- | --- | --- | --- |
+| `url` | string | `octoprintURL` | empty |
+| `header` | string | `octoprintHeader` | `Octoprint` |
+| `headerToggle` | bool | `octoprintHeaderToggle` | `true` |
+| `disableCertCheck` | bool | `octoprintDisableCertCheck` | `false` |
+| `useCustomCertificate` | bool | `octoprintUseCustomCertificate` | `false` |
+| `refreshMs` | int | `homepageOctoprintRefresh` | `10000` |
+
 #### `bookmarks`
 
 | Property | Type | From | Organizr default |
@@ -682,6 +760,9 @@ again after a widget was turned off in Organizr turns it off here too. Its setti
 | `nzbget` | `homepageNzbgetEnabled` | `homepageNzbgetAuth` | `homepageOrdernzbget` (6) |
 | `transmission` | `homepageTransmissionEnabled` | `homepageTransmissionAuth` | `homepageOrdertransmission` (3) |
 | `deluge` | `homepageDelugeEnabled` | `homepageDelugeAuth` | `homepageOrderdeluge` (5) |
+| `rtorrent` | `homepagerTorrentEnabled` | `homepagerTorrentAuth` | `homepageOrderrTorrent` (15) |
+| `jdownloader` | `homepageJdownloaderEnabled` | `homepageJdownloaderAuth` | `homepageOrderjdownloader` (18) |
+| `utorrent` | `homepageuTorrentEnabled` | `homepageuTorrentAuth` | `homepageOrderuTorrent` (38) |
 | `tautulli` | `homepageTautulliEnabled` | `homepageTautulliAuth` | `homepageOrdertautulli` (21) |
 | `pihole` | `homepagePiholeEnabled` | `homepagePiholeAuth` | `homepageOrderPihole` (20) |
 | `adguard` | `homepageAdGuardEnabled` | `homepageAdGuardAuth` | `homepageOrderAdguard` (42) |
@@ -701,6 +782,9 @@ importer never creates it.
 | `healthchecks` | `homepageHealthChecksEnabled` | `homepageHealthChecksAuth` | `homepageOrderhealthchecks` (17) |
 | `netdata` | `homepageNetdataEnabled` | `homepageNetdataAuth` | `homepageOrderNetdata` (25) |
 | `uptimekuma` | `homepageUptimeKumaEnabled` | `homepageUptimeKumaAuth` | `homepageOrderUptimeKuma` (44) |
+| `octoprint` | `homepageOctoprintEnabled` | `homepageOctoprintAuth` | `homepageOrderOctoprint` (28) |
+| `jackett` | `homepageJackettEnabled` | `homepageJackettAuth` | `homepageOrderJackett` (31) |
+| `prowlarr` | `homepageProwlarrEnabled` | `homepageProwlarrAuth` | `homepageOrderProwlarr` (43) |
 
 ## Secrets
 
@@ -730,11 +814,17 @@ secrets are skipped).
 | `homepage.nzbget.password` | `nzbgetPassword` |
 | `homepage.transmission.password` | `transmissionPassword` |
 | `homepage.deluge.password` | `delugePassword` |
+| `homepage.rtorrent.password` | `rTorrentPassword` |
+| `homepage.utorrent.password` | `uTorrentPassword` |
+| `homepage.jdownloader.password` | `jdownloaderPassword` |
 | `homepage.tautulli.apiKey` | `tautulliApikey` |
 | `homepage.uptimekuma.apiKey` | `uptimeKumaToken` |
 | `homepage.healthchecks.apiKey` | `healthChecksToken` (comma-separated, one key per URL) |
 | `homepage.pihole.token` | `piholeToken` (the Pi-hole password or app password; with several Pi-holes, one per URL separated by commas, as Organizr keeps it) |
 | `homepage.adguard.password` | `adGuardPassword` |
+| `homepage.jackett.apiKey` | `jackettToken` |
+| `homepage.prowlarr.apiKey` | `prowlarrToken` |
+| `homepage.octoprint.apiKey` | `octoprintToken` |
 | `compat.organizrHash` | `organizrHash` (signs and verifies Organizr-compatible session tokens) |
 | `compat.apiKey` | `organizrAPI` (the global API key scripts and the gate may send) |
 | `users.<id>.totpSecret`, `users.<id>.plexToken` | `users.auth_service`, `users.plex_token` |
@@ -782,14 +872,16 @@ write through the same mapping as the importer (`SettingsMap`), in reverse. See 
   auto-redirect, and never a certificate option (`<app>DisableCertCheck`, `<app>UseCustomCertificate`, for any app).
   Like the settings pages, a stored credential only follows its app's URL while the URL stays the same and the
   certificate check isn't loosened: changing `qBittorrentURL`, `unifiURL`, `plexURL`, `tautulliURL`, `piholeURL`,
-  `adguardURL`, `ombiURL`, `embyURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL` or `healthChecksURL` (any URL in
-  its list) (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA) needs
+  `adguardURL`, `ombiURL`, `embyURL`, `jellyfinURL`, `overseerrURL`, `uptimeKumaURL`, `jackettURL`, `prowlarrURL`,
+  `octoprintURL` or `healthChecksURL` (any URL in its list) (or loosening a check: turning it off, or moving from the system's roots to the uploaded CA) needs
   `qBittorrentPassword`, `unifiPassword`, `plexToken`, `tautulliApikey`, `piholeToken`, `adGuardPassword`,
-  `ombiToken`, `embyToken`, `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken` and
-  `healthChecksToken` (whichever are stored) sent again or cleared in the same request,
+  `ombiToken`, `embyToken`, `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`, `uptimeKumaToken`,
+  `jackettToken`, `prowlarrToken`, `octoprintToken` and `healthChecksToken` (whichever are stored) sent again or cleared in the same request,
   else it's refused with 422, for Admins and the API key too. The download clients follow the same rule: `sabnzbdURL`
-  with `sabnzbdToken`, `nzbgetURL` with `nzbgetPassword`, `transmissionURL` with `transmissionPassword` and
-  `delugeURL` with `delugePassword`. A URL counts as unchanged only when the app's client
+  with `sabnzbdToken`, `nzbgetURL` with `nzbgetPassword`, `transmissionURL` with `transmissionPassword`,
+  `delugeURL` with `delugePassword`, `rTorrentURL` (or `rTorrentURLOverride` when it's set, since that's where the
+  password then goes) with `rTorrentPassword`, `uTorrentURL` with `uTorrentPassword` and `jdownloaderURL` with
+  `jdownloaderPassword`. A URL counts as unchanged only when the app's client
   reaches the same address with it: the homepage widgets ignore spaces and trailing slashes (a `piholeURL` list with
   several Pi-holes must stay exactly the same text), Jellyfin and Seerr don't
   (`/media server/` and `/mediaserver/`, or `/seerr/` and `/seerr//`, are different). Turning a check back on, even

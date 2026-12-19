@@ -1,4 +1,5 @@
-// The quick switcher (Components/Portal/QuickSwitcher.razor): Ctrl+K or Cmd+K anywhere, or the header's Search pill.
+// The quick switcher (Components/Portal/QuickSwitcher.razor): Ctrl+K or Cmd+K anywhere, or the header's Search pill
+// (a round button on narrow screens; on phones the switcher fills the screen).
 // There's no single-key shortcut (WCAG 2.1.4). Focus starts in the search box (a combobox); the arrow keys move the
 // selection, Enter opens it by clicking its link (so portal.js switches panes exactly as the sidebar does), and Tab
 // moves between the search box and the Close button. Escape, Close or a click outside closes it and puts focus back
@@ -12,7 +13,8 @@
   }
 
   const input = palette.querySelector('input');
-  const closeButton = palette.querySelector('button[data-hp-palette-close]');
+  // The round close button, or Cancel on phones (app.css shows one of them).
+  const closeButtons = [...palette.querySelectorAll('button[data-hp-palette-close]')];
   const empty = palette.querySelector('.hp-palette-empty');
   const options = [...palette.querySelectorAll('[role="option"]')];
   let active = null;
@@ -201,7 +203,7 @@
         break;
       case 'Tab': {
         // Focus stays in the dialog: the search box and the Close button.
-        const stops = [input, closeButton].filter(Boolean);
+        const stops = [input, ...closeButtons.filter(button => button.getClientRects().length > 0)];
         const index = stops.indexOf(document.activeElement);
         stops[(index + (event.shiftKey ? -1 : 1) + stops.length) % stops.length].focus();
         break;

@@ -15,7 +15,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219040856_AddIframeSecurity";
+    public override string LastMigrationId => "20261219042023_AddInjectBarAndSameWindow";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -342,6 +342,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<bool>("HostOnlyCookie")
                     .HasColumnType("INTEGER");
 
+                b.Property<bool>("InjectBar")
+                    .HasColumnType("INTEGER");
+
                 b.PrimitiveCollection<string>("LanCidrs")
                     .IsRequired()
                     .HasColumnType("TEXT");
@@ -651,6 +654,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("Preload")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("SameWindow")
                     .HasColumnType("INTEGER");
 
                 b.Property<bool>("Splash")

@@ -1,8 +1,10 @@
 @* What an iframe tab's pane shows instead of the app while it loads, and when it doesn't. portal.js sets data-state on
    the pane ("pending" for the first 300ms, then "loading", "loaded" or "failed") and data-reason on a failure; app.css
-   shows the matching block. Without JavaScript neither shows. A browser can't tell HomePort why a cross-origin app
-   didn't show (one that refuses to be framed looks like any other page), so the reasons are the ones it can detect: no
-   answer in time, an http:// app inside an https:// portal, or a server hint (data-frame-hint="blocked" on the pane). *@
+   shows the matching block, and portal.js hides every [data-hp-reason] element whose list doesn't name the reason.
+   Without JavaScript neither shows. A browser can't tell HomePort why a cross-origin app didn't show (one that refuses
+   to be framed, or the browser's own error page, looks like any other page), so the reasons are the ones it can
+   detect: no answer in time, the server saying the app isn't answering (Tabs/TabReachability.cs), an http:// app inside
+   an https:// portal, or a server hint (data-frame-hint="blocked" on the pane). *@
 <div class="hp-pane-loading" role="status">
     <div class="hp-pane-progress" aria-hidden="true"></div>
     <div class="hp-pane-loading-body">
@@ -13,8 +15,10 @@
 <div class="hp-pane-failed" role="alert">
     <div class="hp-pane-card hp-stack">
         <span class="hp-icon-tile hp-pane-logo"><TabIconView Icon="Tab.Icon" /></span>
-        <h2>@Tab.Name didn't load here</h2>
+        <h2 data-hp-reason="timeout insecure blocked">@Tab.Name didn't load here</h2>
+        <h2 data-hp-reason="down" hidden>@Tab.Name isn't answering</h2>
         <p class="hp-muted" data-hp-reason="timeout">It hasn't finished loading. It may be down or slow, or it may not allow being shown inside another site.</p>
+        <p class="hp-muted" data-hp-reason="down" hidden>HomePort couldn't reach it just now. It may be stopped or restarting.</p>
         <p class="hp-muted" data-hp-reason="insecure" hidden>Its address starts with http://, and browsers don't show an insecure page inside a secure one.</p>
         <p class="hp-muted" data-hp-reason="blocked" hidden>It doesn't allow being shown inside another site.</p>
         <div class="hp-pane-actions">
@@ -28,7 +32,7 @@
                 <a class="hp-button-text" href="@EditHref(Tab)">Edit tab</a>
             }
         </div>
-        <button type="button" class="hp-link-button" data-hp-show-anyway data-hp-reason="timeout">Show the page anyway</button>
+        <button type="button" class="hp-link-button" data-hp-show-anyway data-hp-reason="timeout down">Show the page anyway</button>
     </div>
 </div>
 

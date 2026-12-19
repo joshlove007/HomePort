@@ -4,6 +4,12 @@
 <li>
     @switch (Tab.Kind)
     {
+        case TabKind.NewWindow when Tab.SameWindow:
+            <a class="@LinkClass" href="@Tab.Url" rel="noopener noreferrer" title="@Title">
+                @Icon
+                <span class="@NameClass">@Tab.Name</span>
+            </a>
+            break;
         case TabKind.NewWindow:
             <a class="@LinkClass" href="@Tab.Url" target="_blank" rel="noopener" title="@Title">
                 @Icon

@@ -59,6 +59,12 @@ public sealed class Tab
 
     public TabType Type { get; set; } = TabType.Iframe;
 
+    /// <summary>
+    /// Experimental, only for <see cref="TabType.NewWindow"/>: open the app in the portal's own window instead of a new
+    /// one (the gate can add a HomePort button to it). Organizr-compatible routes keep reporting type 2.
+    /// </summary>
+    public bool SameWindow { get; set; }
+
     /// <summary>Least privileged group that sees the tab (callers with group id &lt;= this).</summary>
     public int GroupId { get; set; } = GroupLevels.User;
 
@@ -78,7 +84,10 @@ public sealed class Tab
     [MaxLength(1000)]
     public string? Image { get; set; }
 
-    /// <summary>Show on the splash/launcher grid.</summary>
+    /// <summary>
+    /// Organizr's "show on the splash page" flag. Kept for the compat routes and the importer; HomePort's app launcher
+    /// shows every tab, so nothing in the portal reads it and the tab editor doesn't offer it.
+    /// </summary>
     public bool Splash { get; set; }
 
     /// <summary>Show up/down status using <see cref="PingUrl"/>.</summary>
