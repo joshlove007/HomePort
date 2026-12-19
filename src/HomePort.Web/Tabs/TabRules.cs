@@ -76,9 +76,24 @@ internal static class TabRules
             ? new AdminError(StatusCodes.Status409Conflict, "Tab group_id must be greater than or equal to group_id_max")
             : null;
 
-    /// <summary>Only one tab is the default: clears it on every other tab when <paramref name="tab"/> has it.</summary>
+    /// <summary>
+    /// Shown inside the portal (not in a new window, not the settings link to the admin area), so it can open first:
+    /// <c>PortalMenu.DefaultTab</c> only looks at these.
+    /// </summary>
+    public static bool OpensInPortal(Tab tab) =>
+        PortalMenu.KindOf(tab.Type, string.IsNullOrWhiteSpace(tab.Url) ? tab.LocalUrl : tab.Url) is not (TabKind.NewWindow or TabKind.AdminSettings);
+
+    /// <summary>
+    /// Only one tab is the default, and only one that opens in the portal: a tab that doesn't loses the flag (the portal
+    /// would ignore it) and leaves the others alone; one that does clears it on every other tab.
+    /// </summary>
     public static async Task ClearOtherDefaultsAsync(HomePortDb db, Tab tab, CancellationToken cancellationToken)
     {
+        if (tab.IsDefault && !OpensInPortal(tab))
+        {
+            tab.IsDefault = false;
+        }
+
         if (tab.IsDefault)
         {
             await db.Tabs.Where(t => t.Id != tab.Id && t.IsDefault).ExecuteUpdateAsync(s => s.SetProperty(t => t.IsDefault, false), cancellationToken);

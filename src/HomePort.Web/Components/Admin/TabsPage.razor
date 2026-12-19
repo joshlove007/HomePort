@@ -221,8 +221,8 @@ else
     /// <summary>What the portal does with the tab, from the address it uses (the local one only when there's no other).</summary>
     private static TabKind Kind(Tab tab) => PortalMenu.KindOf(tab.Type, string.IsNullOrWhiteSpace(tab.Url) ? tab.LocalUrl : tab.Url);
 
-    /// <summary>Shown inside the portal, so it can open first (<c>PortalMenu.DefaultTab</c> only looks at these).</summary>
-    internal static bool OpensInPortal(Tab tab) => Kind(tab) is not (TabKind.NewWindow or TabKind.AdminSettings);
+    /// <summary>Shown inside the portal, so it can open first (<see cref="TabRules.OpensInPortal"/>).</summary>
+    internal static bool OpensInPortal(Tab tab) => TabRules.OpensInPortal(tab);
 
     /// <summary>
     /// Where "Open in a new window" goes: an iframe or new-window tab's http(s) address or site path; an internal page

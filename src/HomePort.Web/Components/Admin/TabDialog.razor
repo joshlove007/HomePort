@@ -111,7 +111,12 @@
                                           HelperText="Used instead of the address above at home (optional)" />
                         </MudItem>
                         <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
-                            <MudSwitch T="bool" @bind-Value="Tab.IsDefault" Label="Open first when the portal opens" Color="Color.Primary" />
+                            <MudSwitch T="bool" Value="Tab.IsDefault && OpensInPortal" ValueChanged="on => Tab.IsDefault = on" Disabled="!OpensInPortal"
+                                       Label="Open first when the portal opens" Color="Color.Primary" />
+                            @if (!OpensInPortal)
+                            {
+                                <MudText Typo="Typo.caption" Class="mud-text-secondary">Only a tab shown inside the portal can open first.</MudText>
+                            }
                             <MudSwitch T="bool" @bind-Value="Tab.Preload" Label="Load in the background at start-up" Color="Color.Primary" />
                         </MudItem>
                         <MudItem xs="12" sm="6">
@@ -180,6 +185,9 @@
     private bool _saving;
     private bool _checking;
     private bool _advancedOpen;
+
+    // Only these can open first (PortalMenu.DefaultTab ignores the rest); saving clears the flag on any other.
+    private bool OpensInPortal => TabRules.OpensInPortal(Tab);
     private FrameCheckResult? _frame;
     private string? _checkedUrl;
     private string? _savedUrl;
