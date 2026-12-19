@@ -214,7 +214,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   apps are down, so it never calls an app or identity provider: only the database, settings, local files and memory
   (homepage loads are counted in memory by `Homepage/WidgetHealth.cs`: a card's data load, or a `GET` route with
   `.WithWidgetErrors` whose own path words aren't `test`, `search`, `metadata` or `names`, counts when it fails or
-  when it got an answer from the app; one that read nothing counts as neither). Facts only admins may see (database, backups,
+  when it got an answer from the app; one that read nothing counts as neither, and a 200 answer with a `failure`
+  field (`HomepageCardFailure`) counts as failed, since the card shows a problem). Facts only admins may see (database, backups,
   two-factor sign-in of admins, the importer) are left out for co-admins.
 - Admin pages don't use `<HeadContent>`: only the last one rendered shows, and AdminLayout's carries `admin.css` and
   `header.js`. A page that needs its own stylesheet links it in its body (as the users, single sign-on and audit pages
@@ -591,10 +592,12 @@ How it fits together:
   timeouts and network errors are `warn` (amber, earlier data stays visible below, retried after 5 s and then twice as long each time up to 5 minutes, even on a card that loads once); 401, 403, 409 and
   422 need someone to act, so they're `error` (red) and wait for Retry. The page header (`PageHeader` widget) greets
   "Good morning/afternoon/evening, <name>" with today's date from the browser's clock. The grid is columns of at least
-  320px, 16px apart, at most 1600px wide; a card body taller than 36rem scrolls. A card with its own `data-hp-src`
+  320px, 16px apart, at most 1600px wide, filled in the configured order (no dense backfilling, so a narrow card never
+  jumps ahead of a wide one and Tab order matches what you see); a card body taller than 36rem scrolls. A card with its own `data-hp-src`
   regions inside (Plex, Emby, Jellyfin) shows its body from the start instead of the skeleton, so they load on their own.
   The card's status, "Updated" time and panel come from every region that carries data: its own answer (unless it's
-  an empty `{}` framing regions, as Emby's and Jellyfin's) and each region inside. All fine is green; all failed shows
+  an empty `{}` framing regions, as Emby's and Jellyfin's, and Plex's when now playing is off or hidden) and each region
+  inside. "Updated" is the latest success of any of them, so it never goes back when one region then fails. All fine is green; all failed shows
   the panel; some failed is amber "Part of this couldn't refresh", the failed regions saying so in their own line. A
   200 answer whose body can't be read (or times out while it's read) is a failure too, not empty data.
 - **Data.** `homepage.js` fetches `GET /homepage/data/<type>` when the card is shown and then every refresh interval

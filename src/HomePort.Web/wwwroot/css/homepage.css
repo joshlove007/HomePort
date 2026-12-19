@@ -34,12 +34,13 @@
 }
 
 /* The grid: equal columns of at least 320px, 16px apart. A widget with a .hp-widget-wide child spans two columns
-   once there's room for two, never the whole row of a wide screen. */
+   once there's room for two, never the whole row of a wide screen. Cards stay in the configured order (no dense
+   backfilling), so what you see and the keyboard's Tab order agree. */
 .hp-homepage {
   container-type: inline-size;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
-  grid-auto-flow: row dense;
+  grid-auto-flow: row;
   gap: 16px;
   align-items: start;
 }

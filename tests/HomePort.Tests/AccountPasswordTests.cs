@@ -51,6 +51,23 @@ public sealed class AccountPasswordTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task A_failed_attempt_posted_from_the_changed_page_only_shows_its_error()
+    {
+        await UseAsync(new LdapSettings(), new SigninSettings());
+        var user = await _fixture.AddUserAsync("pw-twice", OldPassword);
+        using var client = await _fixture.Factory.SignedInClientAsync(user);
+        var changedPage = new Uri("/account/security?password=changed&ended=0", UriKind.Relative);
+
+        using var response = await SigninFixture.PostFormAsync(client, SigninFixture.NewIp(), changedPage,
+            await client.GetStringAsync(changedPage, Cancel), "password-change",
+            ("CurrentPassword", "Wrong-guess-1"), ("NewPassword", NewPassword), ("ConfirmPassword", NewPassword));
+        var html = await TextAsync(response);
+
+        Assert.Contains("Your current password isn't right. Nothing was changed.", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Your password is changed", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_wrong_current_password_is_refused_and_counts_towards_the_sign_in_lockout()
     {
         await UseAsync(new LdapSettings(), new SigninSettings { MaxLoginAttempts = 3, LockoutMs = 60_000 });

@@ -37,6 +37,11 @@ internal sealed class FakeArr : HttpMessageHandler
     /// <summary>Send the headers, then never finish the body.</summary>
     public bool Stall { get; set; }
 
+    private int _stalledReadsCancelled;
+
+    /// <summary>Reads of a stalled body (<see cref="Stall"/>) that the reader gave up on.</summary>
+    public int StalledReadsCancelled => Volatile.Read(ref _stalledReadsCancelled);
+
     /// <summary>Claim a body bigger than the client reads.</summary>
     public bool Huge { get; set; }
 
@@ -86,7 +91,7 @@ internal sealed class FakeArr : HttpMessageHandler
 
         if (Stall)
         {
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream(() => Interlocked.Increment(ref _stalledReadsCancelled))) });
         }
 
         var response = Json(RawBody ?? body);
@@ -160,7 +165,7 @@ internal sealed class FakeArr : HttpMessageHandler
     private static string? Date(DateOnly? date) => date is { } day ? day.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture) + "T00:00:00Z" : null;
 
     /// <summary>A body that never ends: each read waits until it's cancelled.</summary>
-    private sealed class StallingStream : Stream
+    private sealed class StallingStream(Action cancelled) : Stream
     {
         public override bool CanRead => true;
 
@@ -174,7 +179,16 @@ internal sealed class FakeArr : HttpMessageHandler
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            await Task.Delay(Timeout.Infinite, cancellationToken);
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled();
+                throw;
+            }
+
             return 0;
         }
 
