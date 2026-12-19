@@ -89,6 +89,25 @@ Plex under HomePort's origin and trust the apps on the shared domain.
 | `mpt` always on the parent domain and the host. | Host-only unless `HomePort__CookieDomain` is set. | Same rule as every cookie HomePort shares (spec §9 item 10). |
 | `users.plex_token` updated at each Plex sign-in. | Changed only by linking, unlinking or an import. | There is no Plex sign-in to read it from. |
 
+## Jellyfin's cookie
+
+Jellyfin single sign-on (**Admin → Single sign-on → Jellyfin**) signs people in to Jellyfin at HomePort sign-in and
+hands the session to Jellyfin's web client through the `jellyfin_credentials` cookie, which the Organizr SSO plugin
+reads on Jellyfin's own host with `document.cookie` (Jellyfin keeps its session in its own `localStorage`, so the
+plugin needs a script-readable value; the cookie can't be HttpOnly). Like every cookie HomePort shares, it needs
+`HomePort__CookieDomain`.
+
+- **Jellyfin behind the built-in gate** (its public address is a gated app on the default port): HomePort never puts
+  the token on the parent domain. Sign-in writes `homeport_sso_jellyfin`, HttpOnly and encrypted, bound to the HomePort
+  session and naming Jellyfin's host; the gate turns it into a host-only `jellyfin_credentials` on Jellyfin's host
+  only, and takes that cookie away again once the session ends, someone else signs in, or SSO is turned off
+  ([gate.md](gate.md#headers-and-cookies)). Saving the Jellyfin settings reloads the gate, which needs to know
+  Jellyfin's host. People signed in before Jellyfin was gated (or before this change) sign in once more to get the
+  hand-off: the gate removes their old parent-domain cookie on Jellyfin's host.
+- **Jellyfin elsewhere**: `jellyfin_credentials` is written on the cookie domain and HomePort's host, as Organizr
+  does. **The risk you accept:** any page on any sibling subdomain, and so any XSS in any app under that domain, can
+  read the Jellyfin token. Put Jellyfin behind the gate if the other apps aren't all trusted.
+
 ## Seerr with a linked Plex account
 
 When Seerr SSO is on, Seerr uses Plex (its public settings say `mediaServerType` 1 and `initialized` true) and the

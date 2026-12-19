@@ -19,7 +19,8 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
   `X-Forwarded-Host`). In DSM, point each gated host at HomePort's port and keep the default headers.
 - **Share the session** with `HomePort__CookieDomain=.example.com`, so the browser sends HomePort's cookie to
   `sonarr.example.com`. Apps on another parent domain, or apps you want isolated, use the
-  [host-only cookie](#host-only-cookie) instead.
+  [host-only cookie](#host-only-cookie) instead. A shared domain also sends every app's parent-domain cookies to every
+  gated app; see [which cookies an app sees](#headers-and-cookies).
 
 ## Apps
 
@@ -36,6 +37,7 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 | Send the public host name | On by default (`Host: sonarr.example.com`); off sends the backend's own. |
 | Host-only cookie | See [below](#host-only-cookie). |
 | Pass the Organizr cookie | Off by default; see [Headers and cookies](#headers-and-cookies). |
+| Cookies the app gets | All the browser sends (default), or only the cookies you name; see [Headers and cookies](#headers-and-cookies). |
 | Showing inside HomePort | Let the app decide (default), Allow HomePort to show it, or Only HomePort may show it; see [below](#showing-inside-homeport). |
 | Other sites allowed to embed it | Extra origins for the two framing choices, such as `https://dash.example.com`. |
 | Fix http:// redirects to https | Off by default (ticked for you when you pick a framing choice); see [below](#fix-http-redirects). |
@@ -81,15 +83,39 @@ On the way to the app HomePort:
   in [forward auth](forward-auth.md); guests let in by `lan` or `paths` get none;
 - sets `X-Forwarded-For` (the client), `-Proto`, `-Host` and `X-Real-IP`, replacing whatever came in;
 - drops HomePort's own credentials: the HomePort session cookie (`homeport_session`), the gate's handshake and
-  host cookies (`__Host-homeport_gate_state`, `__Host-homeport_gate`, or the names without `__Host-`) and HomePort's antiforgery cookie, always; and the
+  host cookies (`__Host-homeport_gate_state`, `__Host-homeport_gate`, or the names without `__Host-`), Jellyfin's
+  hand-off (`homeport_sso_jellyfin`, below) and HomePort's antiforgery cookie, always; and the
   Organizr-compatible `organizr_token_<uuid>` unless the app has **Pass the Organizr cookie** on (for Organizr-era apps
   that read it). These names, and the `C1`, `C2`, ... chunks ASP.NET splits a large session cookie into, are matched ignoring case, as
-  HomePort reads them when it signs someone in. Every other
-  cookie passes, including the SSO cookies HomePort sets so the apps can sign people in
-  (`connect.sid` for Seerr, `jellyfin_credentials` for Jellyfin, `mpt` for Plex) and the apps' own cookies.
+  HomePort reads them when it signs someone in;
+- passes the browser's other cookies as **Cookies the app gets** says. **All the browser sends** (the default, and
+  how the gate always worked) passes every other cookie, including the SSO cookies HomePort sets so the apps can sign
+  people in (`connect.sid` for Seerr, `jellyfin_credentials` for Jellyfin, `mpt` for Plex), the apps' own cookies and,
+  with a shared cookie domain, every other app's parent-domain cookies. **Only the cookies named below** passes just
+  the names you list (`SonarrAuth`, `connect.sid`; a name ending in `*` covers every cookie starting with it; names are
+  compared exactly, as browsers do), plus the Organizr cookie when **Pass the Organizr cookie** is on. List every
+  cookie the app itself uses, or it signs people out: the edit form shows the cookies the app set since HomePort
+  started. HomePort's own cookies can't be listed.
+
+**Which cookies an app sees.** With `HomePort__CookieDomain` set, the browser sends every parent-domain cookie to every
+gated host: Seerr's `connect.sid`, `mpt`, and whatever a sibling app put there reach every backend, so one compromised
+app's server collects the others' sessions. Name the cookies for apps you don't fully trust. Safest is no shared cookie
+domain at all, with **Host-only cookie** on for each app: then no HomePort cookie sits on the parent domain (the SSO
+cookies need the shared domain, so single sign-on into Jellyfin and Seerr is off then).
+
+**Jellyfin's token stays on Jellyfin's host.** The Jellyfin plugin reads `jellyfin_credentials` with
+`document.cookie`, so that cookie can't be HttpOnly; on the parent domain every sibling app's scripts (or an XSS in any
+of them) could read the Jellyfin token. When Jellyfin's public address (Admin > Single sign-on > Jellyfin) is a gated
+app on the default port, sign-in writes `homeport_sso_jellyfin` instead: HttpOnly, encrypted, bound to that HomePort
+session and naming Jellyfin's host. On that host only, the gate turns it into a host-only, script-readable
+`jellyfin_credentials` (`SameSite=Lax`, `Secure` on https, expiring with the session) and deletes a parent-domain
+copy that would shadow it. When the hand-off doesn't belong to the session the gate sees there (signed out, someone
+else, expired, SSO turned off), the gate deletes `jellyfin_credentials` on that host and the parent domain, and the
+plugin drops the session it handed over. Scripts on Jellyfin's own host can still read the token, as they can read
+the one Jellyfin keeps in its own storage. A Jellyfin the gate doesn't serve gets the parent-domain cookie as before.
 
 On the way back, HomePort drops every `Set-Cookie` the app sends for one of HomePort's own credentials: the session
-cookie and its `C1`, `C2`, ... chunks, the gate's handshake and host cookies, the antiforgery cookie and
+cookie and its `C1`, `C2`, ... chunks, the gate's handshake and host cookies, Jellyfin's hand-off, the antiforgery cookie and
 `organizr_token_*` (even for apps with **Pass the Organizr cookie** on), matched ignoring case, and also when the
 name is hidden in a nameless cookie (`=homeport_session=...`). This is always on: with a shared cookie domain an app's
 server could otherwise replace or plant HomePort's session for the whole domain (a browser accepts a
@@ -143,8 +169,18 @@ the request, so no cache can hand one variant to another):
   enforce every policy, so that can only narrow who may frame the app.
 - If HomePort's origin can't be worked out from `HomePort__PublicUrl`, nothing is rewritten; the apps keep working.
 
+**Stored copies follow the settings.** A `304` carries no policy of its own, so a browser revalidating a stored page
+would keep that page's old `frame-ancestors` after you change these settings. So for apps with one of the two framing
+choices the gate adds a tag of the settings to every `ETag` (`"abc"` becomes `"abc-hpf1a2b3c4d"`) and drops
+`Last-Modified`. On the way in, `If-None-Match` and `If-Range` keep only tags issued under the current settings (with
+the tag removed again, so the app sees its own); `If-Modified-Since` and date `If-Range`s are dropped. A copy from other
+settings, or from before the choice (and, after switching back to **Let the app decide**, any tagged copy), never
+reaches the app as a validator, so the app sends the whole page with the current headers. `If-Match` only loses the
+tag: it compares the app's content, which these settings don't change.
+
 Admin > Gate shows what the app's start page sends (from the last health check, for example "Sends X-Frame-Options:
-SAMEORIGIN") and the `frame-ancestors` the gate would send with the settings in the form.
+SAMEORIGIN") and the `frame-ancestors` the gate would send with the settings in the form; for a policy the gate can't
+read with **Only HomePort**, the second policy it adds. Up to 20 extra origins; the same origin typed twice counts once.
 
 **The risk you accept.** Anyone who can run script on HomePort's own address could then show the app in a frame and
 trick clicks on it (clickjacking), including its sign-in and admin pages. HomePort's own policy (`script-src 'self'`)
@@ -164,7 +200,9 @@ is still better.
 
 When someone signed in and allowed opens a gated app inside a frame (`Sec-Fetch-Dest: iframe`) and the full HTML
 page (`200`) that comes back doesn't let HomePort's origin frame it (the app decides and refuses, or its policy couldn't be read), the gate remembers that host for an
-hour (in memory; any gate change, or a later framed page that passes, clears it). Guests, redirects, errors and
+hour (in memory; any gate change, or a later framed page that passes, clears it). The check reads sources as browsers
+do, close enough for a hint: `*`, `https:`, `https://*`, `*.example.com`, ports, and a source without a scheme takes
+the gated page's (an http page's also allows https). Guests, redirects, errors and
 `304`s never set or clear it, so nobody can change the hint for everyone without signing in. The portal uses it to show its
 "can't be shown here" panel straight away, since a refused frame still looks loaded to the page around it.
 
@@ -220,7 +258,8 @@ the app's responses changes.
 
 A tab can open such an app in the portal's own window: in the tab editor choose **Opens: This window, with a HomePort
 button (experimental)** (stored as a new-window tab, type 2, with `SameWindow`; Organizr-compatible routes keep
-reporting type 2). The editor says when the address's host isn't a gated app with the button on.
+reporting type 2). The editor says when the address's host isn't a gated app with the button on, and that an
+`http://` address never gets it (browsers send `Sec-Fetch-Dest` to https sites only).
 
 How it works:
 
@@ -229,13 +268,16 @@ How it works:
   API calls, `HEAD`, WebSockets and HomePort's own host are never touched.
 - For candidates the gate asks the app for the whole page, uncompressed (`Accept-Encoding: identity`, without the
   browser's `If-None-Match` and `If-Modified-Since`, so a copy cached before the button was on isn't kept). Only a
-  `200` with `Content-Type: text/html` in an ASCII-compatible encoding (no UTF-16 or UTF-32 charset or byte order
+  `200` with `Content-Type: text/html` in an ASCII-compatible encoding (no UTF-16 or UTF-32 charset, including the
+  other names browsers know UTF-16 by: `unicode`, `unicodefeff`, `unicodefffe`, `csunicode`, `ucs-2`,
+  `iso-10646-ucs-2`, and no UTF-16 or UTF-32 byte order
   mark) that isn't a download (`Content-Disposition: attachment`) or marked `Cache-Control: no-transform` is changed:
   decoded if the app compressed it anyway (gzip, br, deflate), passed on as it arrives (never held back whole) and
   followed by `<script src="https://<app host>/.homeport/bar.js" async></script>` after its last byte (absolute, so a
   `<base href>` on the page can't send it elsewhere). `ETag`, `Content-Length`, `Accept-Ranges` and digests are
   dropped (the bytes differ from the app's); compression is up to your reverse proxy. HTML answers and `304`s of such
-  apps get `Vary: Sec-Fetch-Dest`.
+  apps get `Vary: Sec-Fetch-Dest, Cache-Control` (a frame, and a request asking for `no-transform`, get the page
+  unchanged).
 - **The app's Content-Security-Policy is never changed.** If it has a nonce, the tag carries the same nonce. If its
   policy wouldn't run a script from the app's own origin (`'strict-dynamic'` without a nonce, hash-only lists, no
   `'self'`, two policies with different nonces), the page is left alone and the answer says
@@ -266,7 +308,8 @@ Known limits:
   sending the same `Host` live requests do (the public host name when **Send the public host name** is on).
 - Decisions are logged at Debug; denied requests, dropped HomePort cookies and unreadable framing policies are counted
   per app per hour on the admin page. Every admin change is in the audit log: `gate.app.update` names the changed
-  fields, with `Framing (AppDecides -> OnlyHomePort)`, `ExtraFrameAncestors` and `FixHttpRedirects` among them.
+  fields, with `Framing (AppDecides -> OnlyHomePort)`, `ExtraFrameAncestors`, `FixHttpRedirects`,
+  `ForwardCookies (All -> OnlyNamed)` and `CookieAllowList` among them (never the origins or cookie names themselves).
 
 ## Who can change it
 

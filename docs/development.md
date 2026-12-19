@@ -591,7 +591,12 @@ microphone and screen capture are off by default; a tab that needs them (a video
 `Gate/Proxy/GateTransforms.cs` is the one place that changes what a gated app sends back. Besides caching, it always
 drops `Set-Cookie` fields for HomePort's credential cookies (`DropCredentialSetCookies`, the same names `KeptCookies`
 never forwards, plus `organizr_token_*`), and, except on `101`, applies the app's "Showing inside HomePort" settings
-(`GateFramingRewrite`: `Apply` for `frame-ancestors`, `FixHttpRedirect` for `Location`, `Allows` for the frame hint).
+(`GateFramingRewrite`: `Apply` for `frame-ancestors`, `FixHttpRedirect` for `Location`, `Allows` for the frame hint),
+tags validators with those settings (`GateValidators`: `ETag` gets `-hpf<tag>`, `Last-Modified` is dropped, and
+`CleanRequest` lets only current-settings validators reach the app, so a `304` never keeps a stored page's old policy),
+and hands Jellyfin's session to Jellyfin's host only (`Sso/Jellyfin/JellyfinHandoff.Apply`). On the way in,
+`KeptCookies` applies the app's cookie policy (`GateCookiePolicy`, `GatedApp.ForwardCookies`/`CookieAllowList`);
+`GateAppCookies` remembers the names apps set, for the admin page.
 The rewrite reads only the response and the route (`GateRoute.Framing`, `PortalOrigin` from `HomePort__PublicUrl`,
 `ExtraFrameOrigins` with `HomePort__FrameAncestors` folded in), never request headers, so caches can't mix variants;
 the http redirect fix also needs an https request. On `304`/`206`/`HEAD` (which browsers may merge over the stored
