@@ -15,7 +15,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219085432_AddPlugins";
+    public override string LastMigrationId => "20261219132958_AddSessionScreenLock";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -658,6 +658,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("Revoked")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool>("ScreenLocked")
                     .HasColumnType("INTEGER");
 
                 b.Property<string>("UserAgent")
