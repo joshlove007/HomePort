@@ -8,14 +8,14 @@ internal sealed record ChatEvent(string Type, object? Data);
 /// <summary>
 /// Hands chat events to every open chat (one server-sent event stream each). In memory only, so with several HomePort
 /// instances each tells its own listeners; people on another instance see new messages when they reload. Bounded: at
-/// most <see cref="MaxListeners"/> streams, <see cref="MaxPerUser"/> per person, and a slow reader loses its oldest
-/// pending events rather than holding memory.
+/// most <see cref="MaxListeners"/> streams, <see cref="MaxPerUser"/> per person, and a reader more than
+/// <see cref="Pending"/> events behind is cut off (its page reconnects and reloads) rather than holding memory.
 /// </summary>
 internal sealed class ChatHub
 {
     public const int MaxListeners = 200;
     public const int MaxPerUser = 5;
-    private const int Pending = 64;
+    internal const int Pending = 64;
 
     private readonly List<Listener> _listeners = [];
     private readonly Lock _lock = new();
@@ -53,7 +53,13 @@ internal sealed class ChatHub
         {
             foreach (var listener in _listeners)
             {
-                listener.Channel.Writer.TryWrite(chatEvent);
+                // Too far behind: dropping events (a delete, a clear) would leave the page wrong, so its stream ends
+                // instead, and the page reconnects and reloads the history.
+                if (!listener.Channel.Writer.TryWrite(chatEvent))
+                {
+                    listener.Lost = true;
+                    listener.Channel.Writer.TryComplete();
+                }
             }
         }
     }
@@ -71,9 +77,12 @@ internal sealed class ChatHub
         public int UserId { get; } = userId;
 
         internal Channel<ChatEvent> Channel { get; } = System.Threading.Channels.Channel.CreateBounded<ChatEvent>(
-            new BoundedChannelOptions(Pending) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true });
+            new BoundedChannelOptions(Pending) { FullMode = BoundedChannelFullMode.Wait, SingleReader = true });
 
         public ChannelReader<ChatEvent> Reader => Channel.Reader;
+
+        /// <summary>It fell more than <see cref="Pending"/> events behind; its stream must end.</summary>
+        public bool Lost { get; set; }
 
         public void Dispose()
         {

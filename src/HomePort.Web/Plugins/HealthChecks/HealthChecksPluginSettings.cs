@@ -200,8 +200,17 @@ internal sealed partial class HealthCheckItem
         clean = root is JsonArray or JsonObject && entries.Count <= MaxItems && entries.All(entry => entry is JsonObject);
         foreach (var entry in entries.OfType<JsonObject>().Take(MaxItems))
         {
-            var fields = entry.ToDictionary(pair => pair.Key.Replace("_", string.Empty, StringComparison.Ordinal).Replace("-", string.Empty, StringComparison.Ordinal),
-                pair => pair.Value, StringComparer.OrdinalIgnoreCase);
+            // Two spellings of one field (uuid and UUID, internalURL and internal_url): the first wins, and a list
+            // someone sends that way is refused.
+            var fields = new Dictionary<string, JsonNode?>(StringComparer.OrdinalIgnoreCase);
+            foreach (var (key, value) in entry)
+            {
+                if (!fields.TryAdd(FieldName(key), value))
+                {
+                    clean = false;
+                }
+            }
+
             string? Text(params string[] names) =>
                 names.Select(name => fields.GetValueOrDefault(name)).FirstOrDefault(value => value is JsonValue) is JsonValue value
                     ? value.ToString().Trim()

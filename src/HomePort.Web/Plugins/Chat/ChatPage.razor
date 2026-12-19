@@ -13,7 +13,7 @@
     <h2 id="hp-chat-title">Chat</h2>
     @if (_access == ChatAccessResult.Allowed)
     {
-        <div class="hp-chat-body" data-chat data-api="@ChatEndpoints.BasePath" data-me="@_me" data-can-delete="@(_canDelete ? "true" : null)">
+        <div class="hp-chat-body" data-chat data-api="@ChatEndpoints.BasePath" data-me="@_me" data-can-delete="@(_canDelete ? "true" : null)" data-limit="@_limit">
             <ol class="hp-chat-log" role="log" aria-live="polite" aria-relevant="additions" aria-label="Messages" tabindex="0" data-chat-log>
                 @foreach (var message in _messages)
                 {
@@ -55,6 +55,7 @@
     private List<ChatMessageView> _messages = [];
     private int? _me;
     private bool _canDelete;
+    private int _limit;
 
     protected override async Task OnInitializedAsync()
     {
@@ -77,6 +78,7 @@
 
         _me = caller.Id;
         _canDelete = caller.Meets(GroupLevels.CoAdmin);
+        _limit = settings.LoadLimit;
         _messages = (await ChatRules.RecentAsync(Db, settings, HttpContext.RequestAborted)).Select(ChatRules.View).ToList();
     }
 }

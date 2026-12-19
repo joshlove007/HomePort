@@ -91,6 +91,12 @@ internal static class ChatEndpoints
         var lastCheck = time.GetTimestamp();
         while (!cancellationToken.IsCancellationRequested)
         {
+            // Cut off for falling behind (ChatHub): ending the response makes the page reconnect and reload.
+            if (listener.Lost)
+            {
+                yield break;
+            }
+
             ChatEvent? next = null;
             var closed = false;
             var untilCheck = RecheckInterval - time.GetElapsedTime(lastCheck);
