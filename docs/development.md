@@ -911,6 +911,37 @@ days in the viewer's time zone, from `BrowserZone`; `AuditFilter` carries the zo
 Area (a multi-select of `AuditText.Areas`, sent as repeated `area=` prefixes; an entry in any of them matches), user
 name, action prefix and result.
 
+### Security alerts
+
+`SecurityAlerts/` tells admins about security events at once, built on the audit log so nothing on the request path
+waits for it. *Admin > System > Security alerts* (`/admin/security-alerts`, Admins only) switches each event and
+channel; settings section `securityAlerts`, secrets `securityAlerts.webhookSecret` and `securityAlerts.ntfyToken`.
+
+- **Watcher** (`SecurityAlertWatcher`, a hosted service): every 5 seconds it reads the audit entries after its cursor
+  (`AuditAlerts` turns them into alerts), the set of Admin and Co-Admin accounts (so a promotion by any path counts:
+  users page, API, command line, group mapping at sign-in, import) and the stored `ldap`, `sso.jellyfin` and
+  `sso.seerr` sections (a save that `CredentialBindings.WeakensTls` calls weaker is "protection turned off"). Its cursor
+  and the admin set live in `securityAlerts.state`, so a restart (an import run while HomePort was stopped, say)
+  neither repeats nor skips events; entries more than a day old when it catches up don't alert.
+- **Events**: a new Admin or Co-Admin; N failed sign-ins (`signin.failed`) for one account or from one address within
+  a window, and every lockout (`signin.blocked`, written by the sign-in when failures lock it); an Admin's sign-in
+  (`signin.ok`, `signin.oidc`) with a browser family and network (IPv4 /24, IPv6 /64) not in `KnownDevices` for them
+  (the first check seeds it from their earlier sessions, and an admin with nothing to go on learns the first one
+  quietly); two-factor sign-in removed from an Admin (`user.2fa.off`, `user.2fa.reset`), the built-in gate switched
+  from on to off (`gate.proxy`), a new API key (`config.apikey`, or `organizrAPI` through the config API); an Organizr
+  import (`import.organizr`). A feature whose change should alert writes an audit entry with one of these keys.
+- **Throttle**: one alert per event and account (or address) per 10 minutes; what's held back follows as one summary
+  with a count. In memory.
+- **Delivery** (`SecurityAlertSender`): a bounded queue (full: dropped and logged), a few at a time, two retries with
+  backoff, through email (`Mailer`, to the chosen accounts still in the Admin group), a webhook (JSON `POST`, header
+  `X-HomePort-Signature-256: sha256=<hex HMAC-SHA256 of the body>`) and ntfy (JSON publish, optional bearer token).
+  Webhook and ntfy are https only and go through `SecurityAlertNetwork`: the frame check's connection rules, plus
+  private LAN addresses only with the channel's "Allow LAN addresses". Each delivery is listed on the page
+  (`SecurityAlertDeliveries`, 30 days); a failure is audited as `alerts.delivery-failed` with the channel and reason,
+  never the payload. "Send test" sends one right away with the saved settings (10 per admin per 10 minutes).
+- Alert text is built from account names (through `AuditRedaction`), addresses, counts and HomePort's own words; never
+  an audit detail, password, token or key.
+
 ### Integrations
 
 One folder per app in `HomePort.Integrations`, written from that app's public API docs. Register the client from the
