@@ -1,0 +1,233 @@
+@page "/admin/homepage/calendar"
+@layout AdminLayout
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.CoAdmin)]
+@attribute [AdminNav("Calendar", Icon = Icons.Material.Filled.CalendarMonth, Group = "Homepage", EditsRefresh = true, Order = 49)]
+@inherits AdminPage
+@using HomePort.Web.Admin
+@using HomePort.Integrations.Arr
+@using Microsoft.EntityFrameworkCore
+@inject IServiceScopeFactory ScopeFactory
+
+<PageTitle>Calendar · Homepage · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Calendar</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    One card with what Sonarr, Radarr and Lidarr have coming up and the events of any iCal feeds you add, as a month, a
+    week or an agenda. HomePort reads everything from the server, so feed addresses and API keys never reach anyone's
+    browser. Switch the card on and choose who sees it under <MudLink Href="/admin/homepage">Widgets</MudLink>.
+</MudText>
+
+@if (_form is null)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+}
+else
+{
+    <MudCard Outlined="true" Class="mb-4">
+        <MudCardContent>
+            <MudText Typo="Typo.h6" HtmlTag="h2">Calendar</MudText>
+            <MudGrid Class="mt-1">
+                <MudItem xs="12" sm="6">
+                    <MudNumericField T="int" @bind-Value="_form.PastDays" Label="Days back" Min="0" Max="CalendarWindowSettings.MaxDays" HideSpinButtons="true"
+                                     HelperText="Also the Sonarr, Radarr and Lidarr cards' window" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudNumericField T="int" @bind-Value="_form.FutureDays" Label="Days ahead" Min="0" Max="CalendarWindowSettings.MaxDays" HideSpinButtons="true" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="string" @bind-Value="_form.DefaultView" Label="Opens in" HelperText="Phones start in the agenda; everyone's own choice is remembered">
+                        <MudSelectItem T="string" Value="@("month")">Month</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("week")">Week</MudSelectItem>
+                        <MudSelectItem T="string" Value="@("agenda")">Agenda</MudSelectItem>
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="int" @bind-Value="_form.FirstDay" Label="Weeks start on">
+                        @foreach (var day in Enum.GetValues<DayOfWeek>())
+                        {
+                            <MudSelectItem T="int" Value="(int)day">@day</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudSelect T="string" @bind-Value="_form.TimeFormat" Label="Times">
+                        @foreach (var (format, example) in CalendarTimeFormat.Presets)
+                        {
+                            <MudSelectItem T="string" Value="@format">@example</MudSelectItem>
+                        }
+                        @if (!CalendarTimeFormat.Presets.Any(p => p.Format == _form.TimeFormat))
+                        {
+                            <MudSelectItem T="string" Value="@_form.TimeFormat">Imported: @_form.TimeFormat</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudNumericField T="int" @bind-Value="_form.Limit" Label="Most events" Min="1" Max="CalendarSettings.MaxLimit" HideSpinButtons="true"
+                                     HelperText="The ones nearest today are kept" />
+                </MudItem>
+                <MudItem xs="12" sm="6">
+                    <MudNumericField T="int" @bind-Value="_form.RefreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds"
+                                     HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once. Feeds are read at most every 5 minutes.")" />
+                </MudItem>
+            </MudGrid>
+
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Sonarr, Radarr and Lidarr</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
+                Each app is in the calendar for the people who can see its own card, as set under
+                <MudLink Href="/admin/homepage">Widgets</MudLink>; connect them on their pages
+                (<MudLink Href="/admin/homepage/sonarr">Sonarr</MudLink>, <MudLink Href="/admin/homepage/radarr">Radarr</MudLink>,
+                <MudLink Href="/admin/homepage/lidarr">Lidarr</MudLink>).
+            </MudText>
+            <MudGrid Class="mt-1">
+                <MudItem xs="12" sm="4"><ColorSelect Label="Sonarr colour" @bind-Value="_form.SonarrColor" /></MudItem>
+                <MudItem xs="12" sm="4"><ColorSelect Label="Radarr colour" @bind-Value="_form.RadarrColor" /></MudItem>
+                <MudItem xs="12" sm="4"><ColorSelect Label="Lidarr colour" @bind-Value="_form.LidarrColor" /></MudItem>
+            </MudGrid>
+        </MudCardContent>
+    </MudCard>
+
+    <MudCard Outlined="true" Class="mb-4">
+        <MudCardContent>
+            <MudText Typo="Typo.h6" HtmlTag="h2">iCal feeds</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">
+                The "secret address in iCal format" of a Google calendar, an Outlook or Nextcloud calendar link, a holiday
+                calendar... Addresses are write-only: they can hold a private key, so HomePort only shows their host.
+                @if (!_isAdmin)
+                {
+                    <span> Only admins can add, remove or change feeds.</span>
+                }
+            </MudText>
+            @if (_form.Feeds.Count == 0)
+            {
+                <EmptyState Icon="@Icons.Material.Outlined.EventNote" Text="No iCal feeds yet." />
+            }
+            @for (var i = 0; i < _form.Feeds.Count; i++)
+            {
+                var feed = _form.Feeds[i];
+                var number = i + 1;
+                <MudPaper Outlined="true" Class="pa-3 mt-3">
+                    <MudGrid Spacing="2">
+                        <MudItem xs="12" sm="6">
+                            <MudTextField @bind-Value="feed.Name" Label="@($"Feed {number} name")" MaxLength="CalendarAdmin.MaxNameLength" Placeholder="@($"Calendar {number}")" />
+                        </MudItem>
+                        <MudItem xs="12" sm="6">
+                            <MudTextField @bind-Value="feed.Address" Label="Address" InputType="InputType.Password" MaxLength="IcalAddress.MaxLength" Disabled="!_isAdmin"
+                                          autocomplete="off" HelperText="@AddressHelp(feed)" />
+                        </MudItem>
+                        <MudItem xs="12" sm="5"><ColorSelect Label="Colour" @bind-Value="feed.Color" /></MudItem>
+                        <MudItem xs="12" sm="5">
+                            <MudSelect T="int" @bind-Value="feed.GroupId" Label="Who sees its events">
+                                @foreach (var (id, label) in GroupChoices)
+                                {
+                                    <MudSelectItem T="int" Value="id">@label</MudSelectItem>
+                                }
+                            </MudSelect>
+                        </MudItem>
+                        <MudItem xs="12" sm="2" Class="d-flex align-center justify-end">
+                            <MudIconButton Icon="@Icons.Material.Outlined.Delete" aria-label="@($"Remove feed {number}")" title="Remove feed"
+                                           Disabled="!_isAdmin" OnClick="() => _form.Feeds.Remove(feed)" />
+                        </MudItem>
+                    </MudGrid>
+                </MudPaper>
+            }
+            <MudButton Variant="Variant.Text" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" Class="mt-3"
+                       Disabled="!_isAdmin || _form.Feeds.Count >= CalendarSettings.MaxFeeds" OnClick="AddFeed">Add a feed</MudButton>
+
+            <MudSwitch @bind-Value="_form.IcalDisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the feeds' HTTPS certificates" />
+            <MudSwitch @bind-Value="_form.IcalUseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
+                       Label="Check the feeds' HTTPS certificates against the custom CA uploaded under Widgets" />
+        </MudCardContent>
+        <MudCardActions Class="gap-2 px-4 pb-4">
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin || _form.Feeds.Count == 0">Test feeds</MudButton>
+        </MudCardActions>
+    </MudCard>
+
+    @if (_test is { } test)
+    {
+        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
+    }
+}
+
+@code {
+    private CalendarForm? _form;
+    private IReadOnlyList<Group> _groups = [];
+    private bool _isAdmin;
+    private bool _busy;
+    private (bool Ok, string Message)? _test;
+
+    private IEnumerable<(int Id, string Label)> GroupChoices =>
+        GroupLabels.Choices(_groups).Select(choice => choice.Id == GroupLevels.Guest ? (choice.Id, "Everyone who sees the calendar") : choice);
+
+    private protected override async Task LoadAsync()
+    {
+        await using var scope = ScopeFactory.CreateAsyncScope();
+        var saved = await CalendarSource.ReadSavedAsync(scope.ServiceProvider, CancellationToken.None);
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
+        _isAdmin = await AdminPage.ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is { GroupId: GroupLevels.Admin };
+        _form = CalendarAdmin.FormOf(saved.Settings, saved.IcalAddresses);
+    }
+
+    private static string AddressHelp(CalendarFeedForm feed) =>
+        feed.Host is { } host && SecretStore.IsMasked(feed.Address)
+            ? $"Stored, on {host}. Leave as is to keep it."
+            : "http://, https:// or webcal://";
+
+    private void AddFeed() =>
+        _form!.Feeds.Add(new CalendarFeedForm { Color = CalendarColors.ForFeed(_form.Feeds.Count), GroupId = GroupLevels.Guest });
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            AdminError? error;
+            await using (var scope = ScopeFactory.CreateAsyncScope())
+            {
+                error = await CalendarAdmin.SaveAsync(scope.ServiceProvider, Caller, _form!, CancellationToken.None);
+            }
+
+            if (error is null)
+            {
+                Snackbar.Add("Calendar settings saved", Severity.Success);
+                Changes.Raise(this);
+                await LoadAsync();
+            }
+            else
+            {
+                Snackbar.Add(error.Message, Severity.Error);
+            }
+        }
+        catch (Exception)
+        {
+            // An exception here would end the page's connection; nothing about it is shown.
+            Snackbar.Add("The settings couldn't be saved. Try again.", Severity.Error);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TestAsync()
+    {
+        _busy = true;
+        _test = null;
+        try
+        {
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            _test = await CalendarAdmin.TestAsync(scope.ServiceProvider, Caller, _form!, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // Never the exception's text: it can hold an address.
+            _test = (false, "Something went wrong while reading the feeds. Check the addresses and try again.");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}
