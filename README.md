@@ -19,7 +19,10 @@ homepage settings) and answers the Organizr endpoints that reverse proxies and p
 without reconfiguring everything else ([how the import works](docs/import.md)). It's written from scratch in C# with a new UI, and it's a sibling of
 [SHIP](https://github.com/joshlove007/SHIP) (Self-Hosted Identity Portal), which it can use as its identity provider.
 
-> **Status:** early development. Nothing works yet beyond a placeholder page. Don't point it at production.
+> **Status:** pre-release. The portal, admin, Organizr import, sign-in (local, AD/LDAP, OIDC including Entra and
+> Synology), forward auth, the built-in gate, homepage widgets, plugins and the Organizr-compatible API work and are
+> tested, but nothing has been released yet. Try it next to Organizr first; [moving from Organizr](docs/cutover.md)
+> walks through a careful switch with a rollback.
 
 ## Building
 
