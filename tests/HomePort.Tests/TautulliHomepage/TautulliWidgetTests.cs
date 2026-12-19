@@ -9,6 +9,7 @@ using HomePort.Web.Auth;
 using HomePort.Web.Homepage.Widgets.Tautulli;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace HomePort.Tests.TautulliHomepage;
 
@@ -19,6 +20,7 @@ public sealed class TautulliWidgetTests : IDisposable
 
     private readonly FakeTautulli _tautulli = new();
     private readonly FakePlex _plex = new();
+    private readonly ManualTimers _fetchTimers = new();
     private readonly HomePortFactory _factory;
 
     public TautulliWidgetTests()
@@ -35,6 +37,10 @@ public sealed class TautulliWidgetTests : IDisposable
 
                 // Far beyond a fake's instant answer, so a busy machine can't turn one into a timeout; the stalled tests set their own.
                 services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = _requestTimeout);
+
+                // The shared fetches' own timeout runs on timers no test fires, so a stalled body can only be ended by the
+                // client's request timeout.
+                services.AddSingleton(provider => new TautulliFeed(_fetchTimers, provider.GetRequiredService<ILogger<TautulliFeed>>()));
             },
         };
     }
@@ -269,11 +275,15 @@ public sealed class TautulliWidgetTests : IDisposable
         await SetUpAsync();
         using var user = await UserAsync();
 
-        // The bodies never end, so answering at all means HomePort's timeout gave up on them.
-        var compat = await CompatCalls.GetAsync(user, CompatPath);
+        // The bodies never end, and the shared fetch's own timeout never fires here (its timers are the test's, and the
+        // test fires none), so answering at all means the client's request timeout gave up on them. The guard only
+        // turns a client that stopped timing out body reads into a failure instead of a hang.
+        var compat = await CompatCalls.GetAsync(user, CompatPath).WaitAsync(TimeSpan.FromMinutes(2), Cancel);
 
         compat.AssertError(HttpStatusCode.InternalServerError, TautulliCompat.ConnectionError);
         Assert.True(_tautulli.StallsGivenUp > 0);
+        // The fetch's timeout was on those timers, not the system clock.
+        Assert.True(_fetchTimers.Count > 0);
     }
 
     [Fact]

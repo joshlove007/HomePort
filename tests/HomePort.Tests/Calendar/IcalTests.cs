@@ -320,6 +320,7 @@ public sealed class IcalTests
 
         // Cut short by one of its limits (the budget or the event cap), not left to run.
         Assert.True(work.Spent || result.Events.Count == IcalCalendar.MaxOccurrences, $"{work.Used} units, {result.Events.Count} events");
+        Assert.InRange(result.Events.Count, 1, IcalCalendar.MaxOccurrences);
         Assert.True(result.Partial);
 
         // A normal feed isn't partial.
