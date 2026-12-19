@@ -73,3 +73,5 @@
     .hp-cal-view, .hp-cal-day { transition: background-color var(--hp-motion-fast, 120ms) var(--hp-ease, ease); }
 }
 .hp-cal-more-button { justify-self: start; }
+.hp-cal-span .hp-cal-time { width: 7.5rem; white-space: normal; }
+.hp-cal-event[data-cal-focus]:focus { outline: 2px solid var(--hp-focus); outline-offset: 2px; }
