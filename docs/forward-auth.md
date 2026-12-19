@@ -202,6 +202,9 @@ to its config:
   (it only matters for allow/deny lists and the optional "same address" session rule; the gate uses neither).
 - On `401` the gate sends people to the portal's root, as before. The LAN bypass (`satisfy any`) stays in nginx.
 - To return people to the page they asked for, switch a location to `/auth/check` as in the nginx example above.
+- To retire the gate, the [built-in gate](gate.md#importing-gate-rules) takes its hosts, LAN bypass, LAN-only hosts and
+  per-path rules from a small import file. These endpoints decide by group only; LAN-only and path rules exist only in
+  the built-in gate.
 
 ## Speed and caching
 

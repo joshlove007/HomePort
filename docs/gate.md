@@ -29,11 +29,12 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 | Host | The public host name people open, `sonarr.example.com`. One app per host. |
 | Backend URL | Where the app really runs, `http://192.168.1.10:8989`. Loopback, link-local and `localhost` backends need **Allow a local backend**. |
 | Accept any certificate | For an https backend with a self-signed certificate (a NAS). |
-| Mode | `gate`, `lan` or `paths`, below. |
+| Mode | `gate`, `lan`, `lan-only` or `paths`, below. |
 | Highest group allowed | 0 Admin, 1 Co-Admin, 2 Super User, 3 Power User, 4 User, custom groups, 998 anyone signed in. |
 | Also allow users / groups | People or groups let in even though their group is above the threshold, picked from the existing users and groups (stored by id, so a rename changes nothing). |
-| LAN networks | For `lan` mode; empty uses the gate's own LAN list (Admin > Gate). |
+| LAN networks | For `lan` and `lan-only` modes and LAN-only path rules; empty uses the gate's own LAN list (Admin > Gate). |
 | Paths that need sign-in | For `paths` mode, such as `/admin`. |
+| Path rules | Optional, in any mode: path prefixes with their own rule, see [Path rules](#path-rules). |
 | Send the public host name | On by default (`Host: sonarr.example.com`); off sends the backend's own. |
 | Host-only cookie | See [below](#host-only-cookie). |
 | Pass the Organizr cookie | Off by default; see [Headers and cookies](#headers-and-cookies). |
@@ -53,10 +54,51 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
   client is unknown and has to sign in. IPv4 networks and addresses may also be written in IPv6 form
   (`::ffff:192.168.0.0/120`); they match IPv4 clients either way. `0.0.0.0/0` (or `::ffff:0.0.0.0/96`) isn't
   accepted as a LAN.
+- **lan-only**: only clients on a LAN network reach the app, without signing in; everyone else gets a plain `403`
+  "Only on the local network" page (a bare `403` for anything but a browser asking for a page), never a sign-in
+  redirect, signed in or not. For tools that should never be reachable from the internet, like FlareSolverr. The
+  client address is worked out exactly as for `lan`: a forwarded header from an untrusted address is ignored, and a
+  trusted proxy that names no client is refused. Off the LAN nothing of the app answers, not even the gate's own
+  `/.homeport/` paths or the maintenance page. The app or the gate needs at least one LAN network.
 - **paths**: only the listed path prefixes need sign-in, by whole segments and ignoring case (`/admin` covers
   `/admin/users` and `/ADMIN`, not `/administrator`). Anything a backend might read differently than HomePort (an
   encoded slash, a backslash, `//`, a `;` parameter, `.` or `..` segments, trailing dots or spaces) counts as
   protected.
+
+### Path rules
+
+Any app can give parts of itself their own rule: Vaultwarden's `/admin` or PWM's protected pages lose the LAN bypass, an
+app's `/api` is public. Each rule is a path prefix and what it needs:
+
+| Rule | Who passes |
+| --- | --- |
+| **Sign-in needed, even on the LAN** | Someone signed in and allowed: by the app's group and allow lists, or by the group the rule names (then the allow lists don't count, so `/admin` can be Admins only). LAN clients sign in too. |
+| **Public** | Everyone, signed in or not (an anonymous answer keeps the app's own caching, as open `paths` pages do). |
+| **LAN only** | Only LAN clients, without signing in; everyone else gets the `403` of `lan-only` mode, also for the gate's own paths under the prefix (a rule for `/.homeport` covers the HomePort button's script and the host-cookie handshake). |
+| **Same as the app** | Whatever the mode says, to carve a longer path out of a shorter rule (`/admin` signed in, `/admin/assets` as the app). |
+
+How a request finds its rule:
+
+- **Longest prefix first**, by whole segments: `/admin` covers `/admin`, `/admin/` and `/admin/users`, not
+  `/administrator`. A path no rule covers follows the mode. Up to 50 rules per app.
+- **Case-sensitive, never loosened by case.** `/admin` is matched exactly. A request that only matches a rule when case
+  is ignored (`/Admin`) gets that rule *and* the exact answer at once, the stricter of each part: an app that ignores
+  case can't be opened at `/ADMIN`, and a public `/api` doesn't open `/API`.
+- **After normalising.** The path is the decoded one HomePort (Kestrel) hands the app, with `.` and `..` segments
+  resolved as browsers and servers do (`/x/../admin` and `/./admin` are `/admin`; `%2e%2e` is decoded to `..` first).
+- **Anything ambiguous gets every rule at once.** A path that backends could read in different ways (a `%` left
+  after decoding, such as an encoded slash `%2f`, backslash `%5c` or a double encoding `%252e`; a backslash; a `;`
+  parameter; an empty segment `//`; a segment ending in a dot or a space; a control character) gets all the rules and
+  the mode combined: sign-in by the most privileged group any rule names, and LAN only if any rule or the mode is. So
+  `//admin` or `/api%2F..%2Fadmin` never reach `/admin` without what `/admin` needs. Apps without path rules are not
+  affected.
+- **Prefixes are typed decoded**, as people see them: they start with `/`, and can't contain `%` escapes,
+  backslashes, `;`, `?`, `#`, empty, `.` or `..` segments, or segments ending in a dot or space. `/` alone isn't a rule
+  (that's the mode); the same prefix twice (ignoring case) isn't allowed. A trailing `/` is dropped.
+- On a `lan-only` app the rules only narrow it for LAN clients (a sign-in rule makes them sign in); nobody else gets in.
+
+The [forward-auth endpoints](forward-auth.md) decide by group, not by app, so these rules (and `lan-only`) belong to
+the built-in gate; a proxy using forward auth keeps its own `location` and `allow` rules.
 
 ### Who gets what
 
@@ -65,6 +107,7 @@ It is **off by default**. Nothing changes for any host until an Admin turns it o
 | Allowed | The app | The app |
 | Not signed in | `302` to `<PublicUrl>/signin?rd=<the page>`, back to the page afterwards | `401` |
 | Signed in, not allowed | `403` page | `403` |
+| Off the LAN, for a `lan-only` app or path | `403` "Only on the local network" page | `403` |
 
 The caller is the HomePort session cookie, else the Organizr-compatible cookie, exactly as forward auth reads them
 (cached a few seconds, dropped at once on sign-out, revocation, a lock or a group change). The Organizr cookie is
@@ -317,22 +360,163 @@ Known limits:
   sending the same `Host` live requests do (the public host name when **Send the public host name** is on).
 - Decisions are logged at Debug; denied requests, dropped HomePort cookies and unreadable framing policies are counted
   per app per hour on the admin page. Every admin change is in the audit log: `gate.app.update` names the changed
-  fields, with `Framing (AppDecides -> OnlyHomePort)`, `ExtraFrameAncestors`, `FixHttpRedirects`,
+  fields, with `Mode (Lan -> LanOnly)`, `PathRules`, `Framing (AppDecides -> OnlyHomePort)`, `ExtraFrameAncestors`, `FixHttpRedirects`,
   `ForwardCookies (All -> OnlyNamed)` and `CookieAllowList` among them (never the origins or cookie names themselves).
+  An import adds one `gate.app.create` or `gate.app.update` per changed app and a `gate.import` summary.
 
 ## Who can change it
 
 Only Admins change the gate (it decides who reaches other apps); Co-Admins can see the page. The settings are
-`gate.proxyEnabled` and `gate.lanNetworks` in the `gate` section; apps are rows in `GatedApps`.
+`gate.proxyEnabled` and `gate.lanNetworks` in the `gate` section; apps are rows in `GatedApps`, each with its path rules
+as JSON in `PathRules`.
 
 ## Compared with organizr-gate
 
 | | organizr-gate (nginx) | Built-in gate |
 | --- | --- | --- |
 | LAN bypass | nginx `satisfy any` | `lan` mode, only from addresses a trusted proxy vouched for |
+| LAN only | nginx `allow` / `deny all` without `auth_request` | `lan-only` mode or a LAN-only path rule |
+| Per-path rules | Extra `location` blocks | [Path rules](#path-rules) |
 | Denied, not signed in | Redirect to the portal's root | Sign-in page, then back to the page asked for |
 | Denied, signed in | Same redirect | A 403 page |
-| Rules | A generated config and a reload | Admin > Gate, applied at once |
+| Rules | A generated config and a reload | Admin > Gate, applied at once, or an [import](#importing-gate-rules) |
 
-The organizr-gate's `gate_conf.py` format isn't described in the spec, so there is no importer for it yet; enter the
-hosts on the admin page.
+## Importing gate rules
+
+**Admin > Gate > Import gate rules** takes a small JSON file describing apps and their rules, previews what it would
+change and applies it in one go (Admins only). HomePort doesn't read nginx configuration: an nginx file can do far more
+than a gate needs, and guessing at it would be the wrong kind of clever for something that decides who reaches what.
+Instead you (or a script you trust) write the few facts the gate needs in this format.
+
+```jsonc
+{
+  // Comments and trailing commas are fine.
+  "format": "homeport-gate/1",            // required, exactly this
+  "lanNetworks": ["192.168.0.0/24"],      // optional: replaces the gate's LAN networks
+  "apps": [
+    {
+      "host": "vault.example.com",        // required: the public host name
+      "upstream": "http://192.168.0.21:80", // required for a new app: the backend URL
+      "mode": "lan",                      // gate | lan | lan-only | paths
+      "group": "User",                    // a number (0-998), a group's name, or "anyone signed in"
+      "allowUsers": ["alice"],            // user names let in above the group
+      "allowGroups": ["Family"],          // group names or numbers let in above the group
+      "lanNetworks": [],                  // this app's own LAN networks (empty: the gate's)
+      "signInPaths": [],                  // for "paths" mode
+      "paths": [                          // path rules, see above
+        { "prefix": "/admin", "access": "sign-in", "group": 0 },   // public | sign-in | lan-only | app
+        { "prefix": "/api", "access": "public" }
+      ],
+      "acceptAnyCertificate": false,
+      "allowLocalBackend": false,
+      "preserveHost": true,
+      "enabled": true
+    }
+  ]
+}
+```
+
+- Apps are matched by host. An app already on the gate is updated with the fields the file gives; **a field left out
+  keeps its current value** (framing, cookies, maintenance and the other settings are never touched by an import). A
+  new app starts from the defaults, with `group` 0 (Admins only) unless the file says otherwise. Apps the file
+  doesn't name are left alone; nothing is deleted.
+- Every app goes through the same checks as the form; the file is checked as a whole. Unknown fields (a typo like
+  `upsteam`), a `null` list entry, unknown users or groups, a bad prefix or network, a host listed twice, a `group` on a rule that isn't
+  `sign-in`: any problem and **nothing** is imported. The preview lists every problem at once.
+- **Preview** runs the real import in a transaction and throws it away, so it shows exactly what **Apply import** will
+  do: per host `Add` (with the mode, group, rules and upstream), `Update` (with the changed fields) or `No change`,
+  and whether the LAN networks change. Apply is only offered for the text you previewed.
+- Paste up to 64,000 characters; upload a bigger file (at most 1 MB) instead, which stays on the server. At most 200
+  apps. Apply reloads the gate at once and only says it worked when the import was saved **and** the gate loaded it;
+  otherwise it shows what went wrong.
+
+### From an nginx gate
+
+Go through the gate's `server` blocks one by one. For each gated host:
+
+| In nginx | In the file |
+| --- | --- |
+| `server_name sonarr.example.com;` | `"host": "sonarr.example.com"` |
+| `proxy_pass http://192.168.0.20:8989;` in the main `location /` | `"upstream": "http://192.168.0.20:8989"` |
+| `auth_request` to `/api/v2/auth/4` (or `auth-4`, `?group=4`) | `"group": 4`, `"mode": "gate"` |
+| `satisfy any;` with `allow 192.168.0.0/24; deny all;` and the `auth_request` | `"mode": "lan"`; the `allow` networks go in `lanNetworks` (the top-level one if every host uses the same) |
+| `allow 192.168.0.0/24; deny all;` and no `auth_request` | `"mode": "lan-only"` |
+| A `location /admin` that drops `satisfy any` (only `auth_request`, maybe to a lower group) | `{ "prefix": "/admin", "access": "sign-in", "group": 0 }` |
+| A `location /api` with `auth_request off;` | `{ "prefix": "/api", "access": "public" }` |
+| A `location /internal` with only `allow` / `deny all` | `{ "prefix": "/internal", "access": "lan-only" }` |
+| `proxy_ssl_verify off;` to an https backend | `"acceptAnyCertificate": true` |
+| `proxy_set_header Host $proxy_host;` (the backend's own name) | `"preserveHost": false` |
+
+Things to check while translating:
+
+- nginx `location` prefixes are plain string prefixes (`location /admin` also matches `/administrator`); HomePort's
+  match whole segments. Write the prefix without the trailing slash; `/admin` covers `/admin/...`.
+- Regex locations (`location ~ ...`) don't translate one to one: list the plain prefixes they are meant to cover.
+- Anything else the gate does (headers, rewrites, `client_max_body_size`, `return` redirects) has no place in the file;
+  the built-in gate handles headers itself (see [Headers and cookies](#headers-and-cookies)).
+- On `401` an nginx gate sends people to the portal's root; the built-in gate sends them to the sign-in page and back.
+
+Example: this nginx gate (Sonarr for Users with the LAN bypass, FlareSolverr only on the LAN, Vaultwarden with the LAN
+bypass except for `/admin`, which needs an Admin from anywhere)
+
+```nginx
+server {
+    server_name sonarr.example.com;
+    location / {
+        satisfy any;
+        allow 192.168.0.0/24;
+        deny all;
+        auth_request /auth-4;
+        proxy_pass http://192.168.0.20:8989;
+    }
+}
+server {
+    server_name flaresolverr.example.com;
+    location / {
+        allow 192.168.0.0/24;
+        deny all;
+        proxy_pass http://192.168.0.20:8191;
+    }
+}
+server {
+    server_name vault.example.com;
+    location / {
+        satisfy any;
+        allow 192.168.0.0/24;
+        deny all;
+        auth_request /auth-4;
+        proxy_pass http://192.168.0.21:80;
+    }
+    location /admin {
+        auth_request /auth-0;
+        proxy_pass http://192.168.0.21:80;
+    }
+    location /api {
+        auth_request off;
+        proxy_pass http://192.168.0.21:80;
+    }
+}
+```
+
+becomes
+
+```json
+{
+  "format": "homeport-gate/1",
+  "lanNetworks": ["192.168.0.0/24"],
+  "apps": [
+    { "host": "sonarr.example.com", "upstream": "http://192.168.0.20:8989", "group": 4, "mode": "lan" },
+    { "host": "flaresolverr.example.com", "upstream": "http://192.168.0.20:8191", "mode": "lan-only" },
+    {
+      "host": "vault.example.com", "upstream": "http://192.168.0.21:80", "group": 4, "mode": "lan",
+      "paths": [
+        { "prefix": "/admin", "access": "sign-in", "group": 0 },
+        { "prefix": "/api", "access": "public" }
+      ]
+    }
+  ]
+}
+```
+
+Paste it, **Preview**, check the table, **Apply import**. Then point the hosts at HomePort in your reverse proxy and turn
+**Proxy the hosts below** on, as in [Before you turn it on](#before-you-turn-it-on).

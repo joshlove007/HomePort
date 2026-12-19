@@ -138,6 +138,11 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         {
             app.HasIndex(a => a.Host).IsUnique();
             app.Property(a => a.Mode).HasConversion<string>().HasMaxLength(10);
+            app.ComplexCollection(a => a.PathRules, rules =>
+            {
+                rules.ToJson();
+                rules.Property(r => r.Access).HasConversion<string>();
+            });
         });
 
         modelBuilder.Entity<GateHandshakeCode>().HasIndex(c => c.Expires);

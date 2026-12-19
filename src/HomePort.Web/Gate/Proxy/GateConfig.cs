@@ -56,6 +56,9 @@ internal sealed record GateRoute(
 
     /// <summary>Jellyfin single sign-on is on (only read for the <see cref="JellyfinHost"/>).</summary>
     public bool JellyfinSsoEnabled { get; init; }
+
+    /// <summary>The app's path rules, longest prefix first (<see cref="GatePathRules"/>).</summary>
+    public IReadOnlyList<GateRouteRule> PathRules { get; init; } = [];
 }
 
 /// <summary>
@@ -223,6 +226,7 @@ internal sealed partial class GateConfig(IServiceScopeFactory scopes, InMemoryCo
             ForwardCookies = Enum.IsDefined(app.ForwardCookies) ? app.ForwardCookies : GateCookieForwarding.OnlyNamed,
             CookieAllowList = [.. app.CookieAllowList],
             ValidatorTag = GateValidators.Tag(app.Framing, portalOrigin, extraOrigins),
+            PathRules = GatePathRules.Compile(app.PathRules),
         };
     }
 
