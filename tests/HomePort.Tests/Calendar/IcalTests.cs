@@ -380,6 +380,18 @@ public sealed class IcalTests
         // Alone, such a rule stops after its run of empty periods instead of walking all of them.
         Assert.Empty(Expand(Ics([.. Event("one", "DTSTART:20200101T090000Z", null, "Never", rule)]), Window("2026-12-01", "2026-12-31")));
     }
+    [Theory]
+    [InlineData("FREQ=DAILY;BYMONTH=2;BYMONTHDAY=29;COUNT=3")]
+    [InlineData("FREQ=WEEKLY;BYMONTH=2;BYMONTHDAY=29;COUNT=3")]
+    public void Leap_day_rules_find_days_years_apart(string rule)
+    {
+        var ics = Ics([.. Event("leap", "DTSTART:20010101T090000Z", null, "Leap day", "RRULE:" + rule)]);
+
+        Assert.Equal(["2001-01-01T09:00:00Z", "2004-02-29T09:00:00Z", "2008-02-29T09:00:00Z"], Starts(ics, Window("2001-01-01", "2013-12-31")));
+        Assert.Equal(
+            ["2004-02-29T09:00:00Z", "2008-02-29T09:00:00Z", "2012-02-29T09:00:00Z"],
+            Starts(Ics([.. Event("leap", "DTSTART:20040229T090000Z", null, "Leap day", "RRULE:" + rule)]), Window("2001-01-01", "2013-12-31")));
+    }
     [Fact]
     public void Cancelling_stops_an_expansion_promptly()
     {

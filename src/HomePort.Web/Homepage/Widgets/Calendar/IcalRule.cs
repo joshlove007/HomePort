@@ -31,8 +31,13 @@ internal sealed record IcalRule(
     /// </summary>
     public const int MaxCountWalk = 20_000;
 
-    /// <summary>A rule whose periods keep giving no day (filters that never meet) stops after this many in a row.</summary>
+    /// <summary>
+    /// A rule whose periods keep giving no day (filters that never meet) stops after this many in a row, once
+    /// <see cref="MaxEmptyYears"/> have also gone by without a day: a leap day is up to eight years apart.
+    /// </summary>
     public const int MaxEmptyPeriods = 1_000;
+
+    public const int MaxEmptyYears = 8;
 
     private static readonly IcalRule Unsupported = new(IcalFrequency.Daily, 1, null, null, [], [], [], DayOfWeek.Monday, false);
 
@@ -95,6 +100,7 @@ internal sealed record IcalRule(
         var first = Count is null ? FirstUsefulPeriod(start, from) : 0;
         var cost = PeriodCost;
         var empty = 0;
+        var lastDay = PeriodStart(start, first) is { } firstPeriod && firstPeriod > start.Date ? firstPeriod : start.Date;
         for (var k = first; k < first + MaxPeriods; k++)
         {
             // A period costs what building its candidate days does, whether or not any come out.
@@ -112,6 +118,7 @@ internal sealed record IcalRule(
                 }
 
                 any = true;
+                lastDay = day;
                 var at = day + start.TimeOfDay;
                 if (at <= start)
                 {
@@ -131,7 +138,12 @@ internal sealed record IcalRule(
             }
 
             empty = any ? 0 : empty + 1;
-            if (empty >= MaxEmptyPeriods || (!any && PeriodStart(start, k) is null))
+            if (!any && PeriodStart(start, k) is null)
+            {
+                yield break;
+            }
+
+            if (empty >= MaxEmptyPeriods && PeriodStart(start, k) is { } quiet && lastDay.Year <= 9998 - MaxEmptyYears && quiet > lastDay.AddYears(MaxEmptyYears))
             {
                 yield break;
             }
@@ -158,7 +170,7 @@ internal sealed record IcalRule(
     private long DaysPerPeriod => Frequency switch
     {
         IcalFrequency.Daily => 1,
-        IcalFrequency.Weekly => Math.Max(1, ByDay.Select(d => d.Day).Distinct().Count()),
+        IcalFrequency.Weekly => ByDay.Count > 0 ? ByDay.Select(d => d.Day).Distinct().Count() : ByMonthDay.Count > 0 ? 7 : 1,
         IcalFrequency.Monthly => ByMonthDay.Count > 0 || ByDay.Count > 0 ? 31 : 1,
         _ => (ByMonth.Count > 0 ? ByMonth.Count : ByMonthDay.Count > 0 || ByDay.Count > 0 ? 12 : 1) * (ByMonthDay.Count > 0 || ByDay.Count > 0 ? 31 : 1),
     };
@@ -175,7 +187,7 @@ internal sealed record IcalRule(
             return Frequency switch
             {
                 IcalFrequency.Daily => 1,
-                IcalFrequency.Weekly => 1 + ByDay.Count,
+                IcalFrequency.Weekly => 1 + ByDay.Count + ByMonthDay.Count,
                 IcalFrequency.Monthly => perMonth,
                 _ => perMonth * (ByMonth.Count > 0 ? ByMonth.Count : ByMonthDay.Count > 0 || ByDay.Count > 0 ? 12 : 1),
             };
@@ -236,11 +248,13 @@ internal sealed record IcalRule(
 
                 break;
             case IcalFrequency.Weekly:
-                var weekdays = ByDay.Count > 0 ? ByDay.Select(d => d.Day).Distinct() : [start.DayOfWeek];
+                // With BYMONTHDAY and no BYDAY every day of the week is a candidate (as python-dateutil reads it).
+                var weekdays = ByDay.Count > 0 ? ByDay.Select(d => d.Day).Distinct() : ByMonthDay.Count > 0 ? Enum.GetValues<DayOfWeek>() : [start.DayOfWeek];
                 foreach (var offset in weekdays.Select(day => ((int)day - (int)WeekStart + 7) % 7).Order())
                 {
                     var day = period.AddDays(offset);
-                    if (ByMonth.Count == 0 || ByMonth.Contains(day.Month))
+                    if ((ByMonth.Count == 0 || ByMonth.Contains(day.Month)) &&
+                        (ByMonthDay.Count == 0 || ByMonthDay.Any(d => MonthDay(new DateTime(day.Year, day.Month, 1), d) == day)))
                     {
                         yield return day;
                     }
