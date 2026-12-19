@@ -9,6 +9,7 @@
   const api = root.dataset.api;
   const me = root.dataset.me ? Number(root.dataset.me) : null;
   const canDelete = root.dataset.canDelete === 'true';
+  const limit = Number(root.dataset.limit) > 0 ? Number(root.dataset.limit) : 200;
   const log = root.querySelector('[data-chat-log]');
   const empty = root.querySelector('[data-chat-empty]');
   const form = root.querySelector('[data-chat-form]');
@@ -82,6 +83,11 @@
 
     const follow = atBottom() || message.userId === me;
     log.appendChild(render(message));
+    // Like the history: only the newest messages the settings allow.
+    while (log.children.length > limit) {
+      log.firstElementChild.remove();
+    }
+
     updateEmpty();
     if (follow) {
       scrollToEnd(true);
@@ -185,12 +191,17 @@
     }
   }
 
+  // One send at a time: Enter while one is on its way would post the same text twice.
+  let sending = false;
+
   async function send() {
-    const text = input.value.trim();
-    if (!text) {
+    const typed = input.value;
+    const text = typed.trim();
+    if (!text || sending) {
       return;
     }
 
+    sending = true;
     form.querySelector('button').disabled = true;
     try {
       const response = await fetch(`${api}/messages`, {
@@ -200,7 +211,11 @@
         body: JSON.stringify({ text }),
       });
       if (response.ok) {
-        input.value = '';
+        // Whatever was typed while it was sent stays.
+        if (input.value === typed) {
+          input.value = '';
+        }
+
         setStatus('');
         apply('message', await response.json());
       } else {
@@ -219,6 +234,7 @@
     } catch {
       setStatus('The message wasn\'t sent. Check your connection and try again.');
     } finally {
+      sending = false;
       form.querySelector('button').disabled = false;
       input.focus();
     }
