@@ -4,67 +4,125 @@
 @attribute [AdminNav("Groups", Icon = Icons.Material.Filled.Groups, Group = "People", Order = 11)]
 @inherits AdminPage
 @using HomePort.Web.Admin
+@using HomePort.Web.Components.Portal
 @using HomePort.Web.Tabs
 @using HomePort.Web.Users
 @using Microsoft.EntityFrameworkCore
 
 <PageTitle>Groups · Admin · HomePort</PageTitle>
 
-<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+<div class="hp-page-head">
     <MudText Typo="Typo.h5" HtmlTag="h1">Groups</MudText>
-    <MudSpacer />
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add group</MudButton>
-</MudStack>
-<MudText Class="mud-text-secondary mb-4">
-    A lower level is more privileged. The built-in groups can be renamed but not deleted; custom groups sit between User and Guest.
-</MudText>
+</div>
+<p class="hp-page-intro">
+    From most to least privileged. A tab for "Users and above" is seen by Users and by every group listed above them.
+    The built-in groups can be renamed but not deleted; new groups go between User and Guest.
+</p>
 
-<MudTable T="Group" Items="_groups" Loading="_groups is null" Hover="true" Outlined="true" Elevation="0" Dense="true">
-    <HeaderContent>
-        <MudTh>Level</MudTh>
-        <MudTh>Name</MudTh>
-        <MudTh>Users</MudTh>
-        <MudTh></MudTh>
-    </HeaderContent>
-    <RowTemplate>
-        <MudTd DataLabel="Level">@context.Id</MudTd>
-        <MudTd DataLabel="Name">
-            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                <HomePort.Web.Components.Portal.TabIconView Icon="TabIcons.Resolve(context.Image)" />
-                <span>@context.Name</span>
-                @if (context.IsDefault)
+@if (_groups is null)
+{
+    <div class="hp-list" aria-busy="true" aria-label="Loading groups">
+        @for (var i = 0; i < 6; i++)
+        {
+            <div class="hp-list-skeleton">
+                <MudSkeleton SkeletonType="SkeletonType.Rectangle" Width="32px" Height="32px" />
+                <MudSkeleton Width="@($"{20 + i * 6}%")" />
+            </div>
+        }
+    </div>
+}
+else
+{
+    <div class="hp-list hp-group-list">
+        <div class="hp-list-columns" aria-hidden="true">
+            <span></span><span>Name</span><span class="hp-list-col">Members</span><span class="hp-list-col">Sees</span><span></span>
+        </div>
+        @foreach (var group in _groups)
+        {
+            <div class="hp-list-row" @onclick="() => EditAsync(group)">
+                @if (!string.IsNullOrWhiteSpace(group.Image))
                 {
-                    <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">Default</MudChip>
+                    <span class="hp-list-tile"><TabIconView Icon="TabIcons.Resolve(group.Image)" /></span>
                 }
-                @if (GroupRules.IsBuiltIn(context.Id))
+                else if (group.Id <= GroupLevels.CoAdmin)
                 {
-                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">Built-in</MudChip>
+                    <span class="hp-list-tile hp-list-tile-plain" title="Can open the admin pages">
+                        <MudIcon Icon="@Icons.Material.Outlined.AdminPanelSettings" Size="Size.Small" />
+                    </span>
                 }
-            </MudStack>
-        </MudTd>
-        <MudTd DataLabel="Users">@_userCounts.GetValueOrDefault(context.Id)</MudTd>
-        <MudTd Style="text-align: right; white-space: nowrap">
-            @if (!context.IsDefault && GroupRules.CanBeDefault(context.Id))
-            {
-                <MudTooltip Text="Make default for new users">
-                    <MudIconButton Icon="@Icons.Material.Outlined.StarOutline" aria-label="@($"Make {context.Name} the default")" OnClick="() => MakeDefaultAsync(context)" />
-                </MudTooltip>
-            }
-            <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Name}")" OnClick="() => EditAsync(context)" />
-            <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Name}")"
-                           Disabled="GroupRules.IsBuiltIn(context.Id) || context.IsDefault" OnClick="() => DeleteAsync(context)" />
-        </MudTd>
-    </RowTemplate>
-</MudTable>
+                else
+                {
+                    <span></span>
+                }
+                <div class="hp-list-main">
+                    <button type="button" class="hp-list-title" aria-label="@($"Edit {group.Name}")">
+                        <span class="hp-list-title-text">@group.Name</span>
+                        @if (group.IsDefault)
+                        {
+                            <span class="hp-chip hp-chip-primary">Default for new users</span>
+                        }
+                        @if (GroupRules.IsBuiltIn(group.Id))
+                        {
+                            <span class="hp-chip">Built-in</span>
+                        }
+                    </button>
+                    <div class="hp-list-sub hp-list-sub-mobile">@Members(group) · sees @TabsSeen(group)</div>
+                </div>
+                <span class="hp-list-col">@Members(group)</span>
+                <span class="hp-list-col" title="Enabled tabs this group sees in the menu">@TabsSeen(group)</span>
+                <span class="hp-list-actions" @onclick:stopPropagation="true">
+                    <MudMenu Icon="@Icons.Material.Filled.MoreVert" AriaLabel="@($"More for {group.Name}")" Dense="true"
+                             AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
+                        <MudMenuItem Icon="@Icons.Material.Filled.Edit" OnClick="() => EditAsync(group)">Edit</MudMenuItem>
+                        @if (!group.IsDefault && GroupRules.CanBeDefault(group.Id))
+                        {
+                            <MudMenuItem Icon="@Icons.Material.Outlined.Star" OnClick="() => MakeDefaultAsync(group)">Make it the default for new users</MudMenuItem>
+                        }
+                        <MudDivider />
+                        @if (GroupRules.IsBuiltIn(group.Id) || group.IsDefault)
+                        {
+                            <MudMenuItem Icon="@Icons.Material.Outlined.Delete" Disabled="true">
+                                @(GroupRules.IsBuiltIn(group.Id) ? "Built-in groups can't be deleted" : "Make another group the default first")
+                            </MudMenuItem>
+                        }
+                        else
+                        {
+                            <MudMenuItem Icon="@Icons.Material.Outlined.Delete" Class="hp-menu-danger" OnClick="() => DeleteAsync(group)">Delete…</MudMenuItem>
+                        }
+                    </MudMenu>
+                </span>
+            </div>
+        }
+    </div>
+}
 
 @code {
     private List<Group>? _groups;
     private Dictionary<int, int> _userCounts = [];
+    private List<Tab> _tabs = [];
 
     private protected override async Task LoadAsync() =>
-        (_groups, _userCounts) = await ReadAsync(async db => (
+        (_groups, _userCounts, _tabs) = await ReadAsync(async db => (
             await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync(),
-            await db.Users.GroupBy(u => u.GroupId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count)));
+            await db.Users.GroupBy(u => u.GroupId).Select(g => new { g.Key, Count = g.Count() }).ToDictionaryAsync(g => g.Key, g => g.Count),
+            await db.Tabs.AsNoTracking().Where(t => t.Enabled).ToListAsync()));
+
+    private string Members(Group group) => group.Id == GroupLevels.Guest
+        ? "Not signed in"
+        : _userCounts.GetValueOrDefault(group.Id) switch
+        {
+            0 => "No one",
+            1 => "1 person",
+            var n => $"{n} people",
+        };
+
+    private string TabsSeen(Group group) => _tabs.Count(t => TabVisibility.IsVisible(t, group.Id)) switch
+    {
+        0 => "No tabs",
+        1 => "1 tab",
+        var n => $"{n} tabs",
+    };
 
     private Task AddAsync() => OpenDialogAsync(null);
 
@@ -83,7 +141,8 @@
             { d => d.DefaultLabel, "Default for new users" },
             { d => d.Save, async (name, image, isDefault) => await SaveAsync(group?.Id, name, image, isDefault) is null },
         };
-        await Dialogs.ShowAsync<NameIconDialog>(group is null ? "Add group" : $"Edit group (level {group.Id})", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        await Dialogs.ShowAsync<NameIconDialog>(group is null ? "Add group" : $"Edit {group.Name}", parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
     }
 
     private Task<AdminError?> SaveAsync(int? id, string name, string? image, bool isDefault) => ChangeAsync(async (db, caller) =>
@@ -94,7 +153,7 @@
             group = await db.Groups.FindAsync(level);
             if (group is null)
             {
-                return new AdminError(StatusCodes.Status404NotFound, "No category info found");
+                return new AdminError(StatusCodes.Status404NotFound, "No group info found");
             }
         }
         else if (await GroupRules.NextIdAsync(db, CancellationToken.None) is { } next)
@@ -133,7 +192,8 @@
 
     private async Task DeleteAsync(Group group)
     {
-        if (!await ConfirmAsync("Delete group", $"Delete {group.Name}? Tabs that use level {group.Id} keep it."))
+        var message = $"Delete {group.Name}? Tabs and widgets shared with {GroupLabels.Plural(group.Name)} and above are then shared with the next group above it.";
+        if (!await ConfirmAsync("Delete group", message))
         {
             return;
         }

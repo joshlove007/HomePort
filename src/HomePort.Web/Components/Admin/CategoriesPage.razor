@@ -4,65 +4,123 @@
 @attribute [AdminNav("Categories", Icon = Icons.Material.Filled.Folder, Group = "Portal", Order = 21)]
 @inherits AdminPage
 @using HomePort.Web.Admin
+@using HomePort.Web.Components.Portal
 @using HomePort.Web.Tabs
 @using Microsoft.EntityFrameworkCore
 
 <PageTitle>Categories · Admin · HomePort</PageTitle>
 
-<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-2">
+<div class="hp-page-head">
     <MudText Typo="Typo.h5" HtmlTag="h1">Categories</MudText>
-    <MudSpacer />
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add category</MudButton>
-</MudStack>
-<MudText Class="mud-text-secondary mb-4">
-    Groups of tabs in the menu. Drag a row by its handle to change the order. Tabs without a category are shown as @CategoryRules.UnsortedName.
-</MudText>
+</div>
+<p class="hp-page-intro">
+    The headings that group tabs in the menu. Click one to edit it; drag it by its handle to move it. New tabs go into the
+    default category, and tabs without one show as @CategoryRules.UnsortedName.
+</p>
 
 @if (_categories is null)
 {
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    <div class="hp-list" aria-busy="true" aria-label="Loading categories">
+        @for (var i = 0; i < 4; i++)
+        {
+            <div class="hp-list-skeleton">
+                <MudSkeleton SkeletonType="SkeletonType.Rectangle" Width="32px" Height="32px" />
+                <MudSkeleton Width="@($"{25 + i * 9}%")" />
+            </div>
+        }
+    </div>
 }
 else if (_categories.Count == 0)
 {
-    <MudAlert Severity="Severity.Info">No categories yet. Every tab is @CategoryRules.UnsortedName.</MudAlert>
+    <div class="hp-list">
+        <div class="hp-list-empty">
+            <MudIcon Icon="@Icons.Material.Outlined.Folder" />
+            <span>No categories yet, so every tab is in @CategoryRules.UnsortedName.</span>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync">Add category</MudButton>
+        </div>
+    </div>
 }
 else
 {
-    <MudDropContainer T="Category" @ref="_container" Items="_categories" ItemsSelector="@((_, _) => true)" ItemDropped="OnDroppedAsync" Class="d-flex flex-column">
-        <ChildContent>
-            <MudDropZone T="Category" Identifier="categories" AllowReorder="true" Class="d-flex flex-column gap-2" />
-        </ChildContent>
-        <ItemRenderer>
-            <MudPaper Outlined="true" Class="d-flex align-center gap-3 pa-2" aria-label="@context.Name">
-                <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Class="mud-text-secondary" Style="cursor: grab" />
-                <MudAvatar Rounded="true" Size="Size.Small" Variant="Variant.Outlined">
-                    <HomePort.Web.Components.Portal.TabIconView Icon="TabIcons.Resolve(context.Image)" />
-                </MudAvatar>
-                <MudText Typo="Typo.subtitle2" Class="flex-grow-1">
-                    @context.Name
-                    @if (context.IsDefault)
-                    {
-                        <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined" Class="ml-2">Default</MudChip>
-                    }
-                </MudText>
-                <MudText Typo="Typo.body2" Class="mud-text-secondary">@TabCount(context) tab(s)</MudText>
-                @if (!context.IsDefault)
-                {
-                    <MudTooltip Text="Make default for new tabs">
-                        <MudIconButton Icon="@Icons.Material.Outlined.StarOutline" aria-label="@($"Make {context.Name} the default")" OnClick="() => MakeDefaultAsync(context)" />
-                    </MudTooltip>
-                }
-                <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Name}")" OnClick="() => EditAsync(context)" />
-                <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Name}")" OnClick="() => DeleteAsync(context)" />
-            </MudPaper>
-        </ItemRenderer>
-    </MudDropContainer>
+    <div class="hp-list-toolbar">
+        <MudTextField T="string" Value="_query" ValueChanged="q => _query = q" Immediate="true" DebounceInterval="150" Clearable="true"
+                      Placeholder="Search categories" Variant="Variant.Outlined" Margin="Margin.Dense" Adornment="Adornment.Start"
+                      AdornmentIcon="@Icons.Material.Filled.Search" Class="hp-list-search" aria-label="Search categories" />
+        <span class="hp-list-count" role="status">@CountText</span>
+    </div>
+    @if (Searching && !_categories.Any(Matches))
+    {
+        <div class="hp-list">
+            <div class="hp-list-empty">
+                <MudIcon Icon="@Icons.Material.Outlined.SearchOff" />
+                <span>No category matches "@_query".</span>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="@($"hp-list hp-category-list{(Searching ? " hp-list-searching" : null)}")">
+            <div class="hp-list-columns" aria-hidden="true">
+                <span></span><span></span><span>Name</span><span class="hp-list-col">Tabs</span><span></span>
+            </div>
+            <MudDropContainer T="Category" @ref="_container" Items="_categories" ItemsSelector="@((category, _) => Matches(category))"
+                              ItemDisabled="_ => Searching" ItemDropped="OnDroppedAsync">
+                <ChildContent>
+                    <MudDropZone T="Category" Identifier="categories" AllowReorder="true" Class="hp-list-zone" />
+                </ChildContent>
+                <ItemRenderer>
+                    <div class="hp-list-row" @onclick="() => EditAsync(context)">
+                        <span class="hp-list-handle" title="Drag to move">
+                            <MudIcon Icon="@Icons.Material.Filled.DragIndicator" Size="Size.Small" />
+                        </span>
+                        <span class="hp-list-tile"><TabIconView Icon="TabIcons.Resolve(context.Image)" /></span>
+                        <div class="hp-list-main">
+                            <button type="button" class="hp-list-title" aria-label="@($"Edit {context.Name}")">
+                                <span class="hp-list-title-text">@context.Name</span>
+                                @if (context.IsDefault)
+                                {
+                                    <span class="hp-chip hp-chip-primary">Default for new tabs</span>
+                                }
+                            </button>
+                            <div class="hp-list-sub hp-list-sub-mobile">@TabCount(context)</div>
+                        </div>
+                        <span class="hp-list-col">@TabCount(context)</span>
+                        <span class="hp-list-actions" @onclick:stopPropagation="true">
+                            <MudMenu Icon="@Icons.Material.Filled.MoreVert" AriaLabel="@($"More for {context.Name}")" Dense="true"
+                                     AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
+                                <MudMenuItem Icon="@Icons.Material.Filled.Edit" OnClick="() => EditAsync(context)">Edit</MudMenuItem>
+                                @if (!context.IsDefault)
+                                {
+                                    <MudMenuItem Icon="@Icons.Material.Outlined.Star" OnClick="() => MakeDefaultAsync(context)">Make it the default for new tabs</MudMenuItem>
+                                }
+                                @if (!Searching)
+                                {
+                                    <MudMenuItem Icon="@Icons.Material.Filled.ArrowUpward" OnClick="() => MoveAsync(context, -1)">Move up</MudMenuItem>
+                                    <MudMenuItem Icon="@Icons.Material.Filled.ArrowDownward" OnClick="() => MoveAsync(context, 1)">Move down</MudMenuItem>
+                                }
+                                <MudDivider />
+                                <MudMenuItem Icon="@Icons.Material.Outlined.Delete" Class="hp-menu-danger" OnClick="() => DeleteAsync(context)">Delete…</MudMenuItem>
+                            </MudMenu>
+                        </span>
+                    </div>
+                </ItemRenderer>
+            </MudDropContainer>
+        </div>
+    }
 }
 
 @code {
     private MudDropContainer<Category>? _container;
     private List<Category>? _categories;
     private Dictionary<int, int> _tabCounts = [];
+    private string? _query;
+
+    private bool Searching => !string.IsNullOrWhiteSpace(_query);
+
+    private string CountText => Searching
+        ? $"{_categories!.Count(Matches)} of {_categories!.Count}"
+        : _categories!.Count == 1 ? "1 category" : $"{_categories!.Count} categories";
 
     private protected override async Task LoadAsync()
     {
@@ -72,7 +130,16 @@ else
         _container?.Refresh();
     }
 
-    private int TabCount(Category category) => _tabCounts.GetValueOrDefault(category.CategoryId);
+    private bool Matches(Category category) => !Searching || category.Name.Contains(_query!.Trim(), StringComparison.OrdinalIgnoreCase);
+
+    private int TabCountOf(Category category) => _tabCounts.GetValueOrDefault(category.CategoryId);
+
+    private string TabCount(Category category) => TabCountOf(category) switch
+    {
+        0 => "No tabs",
+        1 => "1 tab",
+        var n => $"{n} tabs",
+    };
 
     private Task AddAsync() => OpenDialogAsync(null);
 
@@ -90,7 +157,8 @@ else
             { d => d.DefaultLabel, "Default for new tabs" },
             { d => d.Save, async (name, image, isDefault) => await SaveAsync(category?.Id, name, image, isDefault) is null },
         };
-        await Dialogs.ShowAsync<NameIconDialog>(category is null ? "Add category" : "Edit category", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
+        await Dialogs.ShowAsync<NameIconDialog>(category is null ? "Add category" : $"Edit {category.Name}", parameters,
+            new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true, CloseButton = true });
     }
 
     private Task<AdminError?> SaveAsync(int? id, string name, string? image, bool isDefault) => ChangeAsync(async (db, caller) =>
@@ -125,10 +193,10 @@ else
 
     private async Task DeleteAsync(Category category)
     {
-        var count = TabCount(category);
+        var count = TabCountOf(category);
         var message = count == 0
             ? $"Delete {category.Name}?"
-            : $"Delete {category.Name}? Its {count} tab(s) stay and show as {CategoryRules.UnsortedName}.";
+            : $"Delete {category.Name}? Its {(count == 1 ? "tab stays and shows" : $"{count} tabs stay and show")} as {CategoryRules.UnsortedName}.";
         if (!await ConfirmAsync("Delete category", message))
         {
             return;
@@ -148,16 +216,35 @@ else
         }, $"Deleted {category.Name}");
     }
 
-    private async Task OnDroppedAsync(MudItemDropInfo<Category> drop)
+    private Task MoveAsync(Category category, int step)
+    {
+        var index = _categories!.FindIndex(c => c.Id == category.Id);
+        var target = index + step;
+        if (index < 0 || target < 0 || target >= _categories.Count)
+        {
+            return Task.CompletedTask;
+        }
+
+        (_categories[index], _categories[target]) = (_categories[target], _categories[index]);
+        return SaveOrderAsync();
+    }
+
+    private Task OnDroppedAsync(MudItemDropInfo<Category> drop)
     {
         if (_categories is null || drop.Item is null)
         {
-            return;
+            return Task.CompletedTask;
         }
 
         _categories.Remove(drop.Item);
         _categories.Insert(Math.Clamp(drop.IndexInZone, 0, _categories.Count), drop.Item);
-        var order = _categories.Select(c => c.Id).ToList();
+        return SaveOrderAsync();
+    }
+
+    private async Task SaveOrderAsync()
+    {
+        _container?.Refresh();
+        var order = _categories!.Select(c => c.Id).ToList();
         await ChangeAsync(async (db, caller) =>
         {
             await CategoryRules.ReorderAsync(db, order, CancellationToken.None);

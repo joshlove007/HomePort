@@ -167,7 +167,7 @@ internal static class TabsCompatEndpoints
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }, cancellationToken);
-    private static async Task<IResult> DeleteAsync(int id, HttpContext http, HomePortDb db, TimeProvider time)
+    private static async Task<IResult> DeleteAsync(int id, HttpContext http, HomePortDb db, SettingsStore settings, TimeProvider time)
     {
         var cancellationToken = http.RequestAborted;
         var tab = await db.Tabs.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
@@ -179,6 +179,7 @@ internal static class TabsCompatEndpoints
         db.Tabs.Remove(tab);
         AdminAudit.Add(db, CompatCaller.From(http), time, "tab.delete", AdminAudit.Describe("Tab", tab.Id, tab.Name));
         await db.SaveChangesAsync(cancellationToken);
+        await TabFrameHints.ForgetAsync(db, settings, id, cancellationToken);
         return OrganizrResponse.Success(message: "Tab deleted", statusCode: StatusCodes.Status204NoContent);
     }
 
