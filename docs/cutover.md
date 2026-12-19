@@ -137,12 +137,18 @@ two-factor sign-in (their authenticator apps keep working), how many were linked
 images will be copied, and that admins are never linked to single sign-on automatically.
 
 **Secrets stored** lists names only. Anything named `unmapped.<key>` belongs to a feature HomePort doesn't use (an
-identity provider you never turned on, an old weather API token). It stays encrypted, but you can clear it with the
-config API (`PUT /api/v2/config` with that Organizr key set to `""`, [import.md](import.md#the-config-api)) or
-remove it from Organizr before the final import.
+identity provider you never turned on, an old weather API token), and the report also lists these under "kept but
+unused". They stay encrypted; after the import an Admin can delete them by name on *Admin > Import > Unused secrets*,
+or you can remove them from Organizr before the final import.
 
-**Kept in the unmapped settings bag** lists Organizr keys HomePort keeps but doesn't act on. The report doesn't say
-whether they were on, so check Organizr's settings for these before relying on them: `blacklisted` (IP block list),
+**Before you switch** (warnings, see [import.md](import.md#before-you-switch)) flags what behaves differently in
+HomePort: a directory on LDAPS or StartTLS (HomePort checks its certificate, so upload or provision its CA, and a
+server given as an IP address fails the name check), app addresses on `localhost` or `127.x` (inside a container they
+point at HomePort itself), and Organizr features that were switched on but that HomePort doesn't act on. Homepage
+widgets are counted as on and off.
+
+**Kept in the unmapped settings bag** lists the other Organizr keys HomePort keeps but doesn't act on; the ones that
+matter if they were on are flagged in the warnings above: `blacklisted` (IP block list),
 `localIPList` and `bypassLoginForLocal` (local network rules), `authProxyEnabled` (header sign-in), `lockoutSystem`
 (idle lock screen), `customCss`/`customJava`/theme colours, `ssoTautulli`, `ssoOmbi`, `ssoKomga`, `ssoPetio`, and the
 `PHPMAILER-*` keys while the PHP Mailer plugin is off (HomePort's email stays unset; password reset by email doesn't
