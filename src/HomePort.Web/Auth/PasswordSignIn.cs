@@ -1,4 +1,5 @@
 using HomePort.Data;
+using HomePort.Web.Users.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 
@@ -35,6 +36,7 @@ internal sealed partial class PasswordSignIn(
     SignInThrottle throttle,
     SignInHooks hooks,
     TimeProvider time,
+    IServiceScopeFactory scopes,
     ILogger<PasswordSignIn> logger)
 {
     public const string LocalMethod = "local";
@@ -73,8 +75,10 @@ internal sealed partial class PasswordSignIn(
     public static string NormalizeUsername(string? username) => DirectoryIdentity.NormalizeName(username);
 
     /// <summary>
-    /// Checks a user name (or email) and password. Doesn't sign in: call <see cref="CompleteAsync"/> after any
-    /// two-factor check. Every failure counts towards the lockout of the account, however it was named.
+    /// Checks a user name (or principal name, or any of the account's email addresses) and password. Doesn't sign in:
+    /// call <see cref="CompleteAsync"/> after any two-factor check. Every failure counts towards the lockout of the
+    /// account, however it was named. The directory is asked with the account's own user name once the typed name found
+    /// it, so the bind, the directory link and the lockout are the same whichever name was typed.
     /// </summary>
     public async Task<PasswordCheck> CheckPasswordAsync(HttpContext http, SigninSettings settings, string? username, string? password, CancellationToken cancellationToken)
     {
@@ -100,6 +104,10 @@ internal sealed partial class PasswordSignIn(
             return await FailAsync(ip, account, local, settings, cancellationToken);
         }
 
+        // The directory checks the account's own user name when the typed name found one (a principal name or address the
+        // directory wouldn't take after the configured prefix), else what was typed (someone signing in for the first time).
+        var loginName = local is null ? name : NormalizeUsername(local.Username);
+
         // What the account looked like before the (slow) directory bind: a password reset or sign-out-everywhere that
         // commits meanwhile makes this sign-in stale.
         var (loadedId, loadedHash, loadedStamp) = (local?.Id, local?.PasswordHash, local?.SecurityStamp);
@@ -107,11 +115,11 @@ internal sealed partial class PasswordSignIn(
         // One snapshot of the directory settings for the whole sign-in: the bind, the issuer of any link and the account
         // checks all refer to the same directory, even if an admin changes the settings meanwhile.
         var directory = await settingsStore.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken);
-        if (directory.UsedForSignIn && await ldap.SignInAsync(directory, name, password, cancellationToken) is { } person)
+        if (directory.UsedForSignIn && await ldap.SignInAsync(directory, loginName, password, cancellationToken) is { } person)
         {
             DirectoryPhoto.Remember(http, person);
             var issuer = DirectoryIssuer(directory);
-            var subject = DirectorySubject(name);
+            var subject = DirectorySubject(loginName);
             // Two first sign-ins can race to create the account or the link; the loser reloads and checks the winner's.
             for (var attempt = 0; attempt < 2; attempt++)
             {
@@ -128,9 +136,11 @@ internal sealed partial class PasswordSignIn(
                 {
                     if (local is null && linkedTo is null)
                     {
-                        var (created, outcome) = await CreateDirectoryUserAsync(name, password, issuer, subject, person, cancellationToken);
+                        var values = IdentityValues.FromDirectory(person, directory.Attributes, directory.AttributeDefaults);
+                        var (created, outcome) = await CreateDirectoryUserAsync(name, password, issuer, subject, values?.Email is { } mapped ? mapped.Value : person.Email, cancellationToken);
                         if (created is not null)
                         {
+                            await SyncDirectoryAttributesAsync(created, issuer, subject, values, cancellationToken);
                             return await AcceptAsync(new PasswordCheck(SignInStatus.Success, created, LdapMethod, Created: true), cancellationToken);
                         }
 
@@ -159,6 +169,8 @@ internal sealed partial class PasswordSignIn(
                     switch (result)
                     {
                         case DirectoryOutcome.Accepted:
+                            await SyncDirectoryAttributesAsync(
+                                local, issuer, subject, IdentityValues.FromDirectory(person, directory.Attributes, directory.AttributeDefaults), cancellationToken);
                             return await AcceptAsync(new PasswordCheck(SignInStatus.Success, local, LdapMethod), cancellationToken);
                         case DirectoryOutcome.Blocked:
                             return await FailAsync(ip, account, local, settings, cancellationToken);
@@ -345,9 +357,25 @@ internal sealed partial class PasswordSignIn(
         entry.IsModified = false;
     }
 
-    private async Task<User?> FindUserAsync(string name, CancellationToken cancellationToken) =>
-        await db.Users.FirstOrDefaultAsync(u => u.Username == name, cancellationToken)
-        ?? await db.Users.Where(u => u.Email == name).OrderBy(u => u.Id).FirstOrDefaultAsync(cancellationToken);
+    private Task<User?> FindUserAsync(string name, CancellationToken cancellationToken) =>
+        UserIdentity.FindForSignInAsync(db, name, cancellationToken);
+
+    /// <summary>
+    /// Copies what the directory says about the person who just signed in to their account (see <see cref="IdentitySync"/>),
+    /// only through the link this sign-in used. A failure is logged and never affects the sign-in.
+    /// </summary>
+    private async Task SyncDirectoryAttributesAsync(User user, string issuer, string subject, IdentityValues? values, CancellationToken cancellationToken)
+    {
+        if (values is null)
+        {
+            return;
+        }
+
+        if (await IdentitySync.ApplyAsync(scopes, user.Id, LdapMethod, new IdentityLink(LdapMethod, issuer, subject), values, logger, cancellationToken) is { } snapshot)
+        {
+            IdentitySync.Refresh(db, user, snapshot);
+        }
+    }
 
     /// <summary>
     /// Identifies the configured directory (its servers and base DN), so a directory link only counts for the directory
@@ -518,16 +546,18 @@ internal sealed partial class PasswordSignIn(
     /// <see cref="CreateOutcome.Collision"/> when the name or the directory's email already belongs to another account
     /// as its user name or email, which is refused rather than creating a look-alike.
     /// </summary>
-    private async Task<(User? User, CreateOutcome Outcome)> CreateDirectoryUserAsync(string name, string password, string issuer, string subject, LdapPerson person, CancellationToken cancellationToken)
+    private async Task<(User? User, CreateOutcome Outcome)> CreateDirectoryUserAsync(string name, string password, string issuer, string subject, string? directoryEmail, CancellationToken cancellationToken)
     {
-        var email = string.IsNullOrWhiteSpace(person.Email) || User.IsReservedEmail(person.Email) ? null : person.Email.Trim();
+        var email = string.IsNullOrWhiteSpace(directoryEmail) || User.IsReservedEmail(directoryEmail) ? null : directoryEmail.Trim();
         await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
         if (await db.Users.AnyAsync(u => u.Username == name, cancellationToken) || await LinkedUserAsync(issuer, subject, cancellationToken) is not null)
         {
             return (null, CreateOutcome.Raced);
         }
 
-        if (await db.Users.AnyAsync(u => u.Email == name || (email != null && (u.Username == email || u.Email == email)), cancellationToken))
+        // The name or the address is another account's user name, principal name or address.
+        if (await UserIdentity.TakenByAsync(db, name, 0, cancellationToken) is not null ||
+            (email is not null && await UserIdentity.TakenByAsync(db, email, 0, cancellationToken) is not null))
         {
             LogDirectoryCollision(logger);
             Audit(null, "signin.directory-collision", "the directory accepted a new name whose name or email already belongs to another account; not created");

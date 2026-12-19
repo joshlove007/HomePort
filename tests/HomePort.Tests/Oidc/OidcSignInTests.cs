@@ -39,6 +39,8 @@ public sealed class OidcSignInTests : IDisposable
     {
         await _test.ConfigureAsync();
         _test.Idp.Claims["picture"] = "https://idp.test/alice.png";
+        // A new account only takes an address the provider vouches for.
+        _test.Idp.Claims["email_verified"] = true;
         using var client = _test.Client();
 
         using var response = await _test.SignInAsync(client);
@@ -333,7 +335,8 @@ public sealed class OidcSignInTests : IDisposable
         });
         var user = await _test.WithDbAsync(db => db.Users.SingleAsync(u => u.Username == "dana@example.test", Ct));
         Assert.Equal(GroupLevels.PowerUser, user.GroupId);
-        Assert.Equal("dana@example.test", user.Email);
+        // No tenant id in the token, so Entra doesn't vouch for the address and the new account doesn't take it.
+        Assert.Null(user.Email);
         Assert.Equal("00000000-0000-0000-0000-0000000000a1", (await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(Ct))).Subject);
         Assert.Equal(FakeIdp.AccessToken, Assert.Single(_test.SignIns).ProviderTokens["graph"]);
     }

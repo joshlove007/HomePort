@@ -236,6 +236,35 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
 
         return groups;
     }
+
+    /// <summary>
+    /// The signed-in Entra user's <c>otherMails</c> from Graph's <c>/me</c> (needs only <c>User.Read</c>), or null when
+    /// Graph refuses or answers something unreadable.
+    /// </summary>
+    public async Task<IReadOnlyList<string>?> GetEntraOtherMailsAsync(string accessToken, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, GraphBase + "v1.0/me?$select=otherMails");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            using var response = await http.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                LogGraphProfileFailed(logger, (int)response.StatusCode);
+                return null;
+            }
+
+            return await ReadJsonAsync(response, cancellationToken) is { ValueKind: JsonValueKind.Object } json &&
+                   json.TryGetProperty("otherMails", out var mails) && mails.ValueKind == JsonValueKind.Array
+                ? [.. mails.EnumerateArray().Where(m => m.ValueKind == JsonValueKind.String).Select(m => m.GetString()!)]
+                : null;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            LogUnreachable(logger, exception, "Microsoft Graph");
+            return null;
+        }
+    }
     // Discovery already refuses these; this keeps a token from ever going to a plain http address.
     private static void RequireSecure(string url, string field)
     {
@@ -285,4 +314,7 @@ internal sealed partial class OidcHttp(HttpClient http, IMemoryCache cache, ILog
 
     [LoggerMessage(EventId = 402, Level = LogLevel.Warning, Message = "OIDC: Microsoft Graph answered {Status} when reading group membership (does the app have GroupMember.Read.All?)")]
     private static partial void LogGraphFailed(ILogger logger, int status);
+
+    [LoggerMessage(EventId = 404, Level = LogLevel.Warning, Message = "OIDC: Microsoft Graph answered {Status} when reading otherMails (does the sign-in still ask for User.Read?); other email addresses stay as they were")]
+    private static partial void LogGraphProfileFailed(ILogger logger, int status);
 }

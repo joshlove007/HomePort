@@ -26,4 +26,10 @@ public sealed class ExternalLogin
     public User? User { get; set; }
 
     public DateTime Linked { get; set; }
+
+    /// <summary>
+    /// Whether the provider vouched for the names it sent at this link's latest sign-in (for Entra: a member of the
+    /// configured tenant, not a guest). Only then may it manage the account's user name, principal name and addresses.
+    /// </summary>
+    public bool IdentifiersVouched { get; set; }
 }
