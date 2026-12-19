@@ -281,7 +281,8 @@ public sealed class TautulliWidgetTests : IDisposable
         var compat = await CompatCalls.GetAsync(user, CompatPath).WaitAsync(TimeSpan.FromMinutes(2), Cancel);
 
         compat.AssertError(HttpStatusCode.InternalServerError, TautulliCompat.ConnectionError);
-        Assert.True(_tautulli.StallsGivenUp > 0);
+        // A body read started and the timeout cancelled it; a body only dropped unread wouldn't prove reads are timed out.
+        Assert.True(_tautulli.StalledReadsCancelled > 0, $"No stalled read was cancelled; {_tautulli.StallsDroppedUnread} bodies were dropped unread.");
         // The fetch's timeout was on those timers, not the system clock.
         Assert.True(_fetchTimers.Count > 0);
     }
@@ -524,6 +525,30 @@ public sealed class TautulliWidgetTests : IDisposable
 
         await SetUpAsync(Settings());
         Assert.DoesNotContain("more server", (await GetAsync(admin, TautulliWidget.SettingsPagePath)).Body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(",http://t2:8181", 1)]
+    [InlineData(" , http://t2:8181,,http://t3:8181", 2)]
+    [InlineData("http://t1:8181,", 0)]
+    [InlineData("http://t1:8181", 0)]
+    [InlineData("", 0)]
+    public void The_other_urls_note_counts_every_address_after_the_first_position(string stored, int others)
+    {
+        var note = TautulliAdmin.OtherUrlsNote(stored);
+
+        switch (others)
+        {
+            case 0:
+                Assert.Null(note);
+                break;
+            case 1:
+                Assert.Contains("listed one more server", note, StringComparison.Ordinal);
+                break;
+            default:
+                Assert.Contains($"listed {others} more servers", note, StringComparison.Ordinal);
+                break;
+        }
     }
 
     [Fact]

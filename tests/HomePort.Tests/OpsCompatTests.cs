@@ -323,13 +323,59 @@ public sealed class OpsCompatTests(OpsCompatFixture fixture) : IClassFixture<Ops
 
         debug.AssertSuccess("Settings of plex");
         var keys = debug.Data.EnumerateObject().Select(p => p.Name).ToList();
-        Assert.NotEmpty(keys);
-        Assert.All(keys, key => Assert.True(
-            key.StartsWith("plex", StringComparison.OrdinalIgnoreCase) || key.StartsWith("homepageplex", StringComparison.OrdinalIgnoreCase) ||
-            key.StartsWith("homepageOrderplex", StringComparison.OrdinalIgnoreCase), key));
+        Assert.Contains("plexToken", keys);
+        Assert.Contains("homepagePlexEnabled", keys);
+        Assert.Contains("homepageOrderplexrecent", keys);
+        // In the plex section without the item's name in front.
+        Assert.Contains("cacheImageSize", keys);
+        Assert.DoesNotContain("jellyfinURL", keys);
         Assert.DoesNotContain("synthetic-plex-token-123", debug.Data.GetRawText(), StringComparison.Ordinal);
         (await CompatCalls.GetAsync(coAdmin, "/api/v2/settings/homepage/nosuchitem/debug")).AssertError(HttpStatusCode.NotFound, "Homepage item not found");
         (await CompatCalls.GetAsync(user, "/api/v2/settings/homepage/plex/debug")).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+    }
+
+    [Fact]
+    public async Task Homepage_item_debug_is_only_for_homepage_items_and_shows_their_whole_section()
+    {
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync("homepage.trakt.clientSecret", "synthetic-trakt-secret-456", Cancel);
+        }
+
+        var trakt = await CompatCalls.GetAsync(coAdmin, "/api/v2/settings/homepage/Trakt/debug");
+
+        trakt.AssertSuccess("Settings of Trakt");
+        var keys = trakt.Data.EnumerateObject().Select(p => p.Name).ToList();
+        Assert.Contains("calendarStartTrakt", keys);
+        Assert.Contains("calendarEndTrakt", keys);
+        Assert.Contains("traktClientSecret", keys);
+        Assert.Contains("homepageTraktEnabled", keys);
+        Assert.DoesNotContain("synthetic-trakt-secret-456", trakt.Data.GetRawText(), StringComparison.Ordinal);
+        // Config keys start with these names, but they aren't homepage items.
+        (await CompatCalls.GetAsync(coAdmin, "/api/v2/settings/homepage/sso/debug")).AssertError(HttpStatusCode.NotFound, "Homepage item not found");
+        (await CompatCalls.GetAsync(coAdmin, "/api/v2/settings/homepage/ldap/debug")).AssertError(HttpStatusCode.NotFound, "Homepage item not found");
+    }
+
+    [Theory]
+    [InlineData("sonarrqueue", "sonarr")]
+    [InlineData("radarrqueue", "radarr")]
+    public async Task Queue_widget_debug_shows_the_settings_they_share_with_their_app(string item, string app)
+    {
+        using var coAdmin = await ClientAsync(GroupLevels.CoAdmin);
+        var secret = $"synthetic-{app}-key-789";
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync($"homepage.{app}.token", secret, Cancel);
+        }
+
+        var debug = await CompatCalls.GetAsync(coAdmin, $"/api/v2/settings/homepage/{item}/debug");
+
+        debug.AssertSuccess($"Settings of {item}");
+        var keys = debug.Data.EnumerateObject().Select(p => p.Name).ToList();
+        Assert.Contains(app + "URL", keys);
+        Assert.Contains(app + "Token", keys);
+        Assert.DoesNotContain(secret, debug.Data.GetRawText(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -489,15 +535,37 @@ public sealed class OpsCompatTests(OpsCompatFixture fixture) : IClassFixture<Ops
     }
 
     /// <summary>A 2×2, 32-bit icon bitmap: header (height doubled for the mask), pixel rows, then the mask rows.</summary>
-    private static byte[] Dib()
+    private static byte[] Dib() => Dib(bits: 32, compression: 0, extra: 16 + 8);
+
+    /// <summary>A 2×2 icon bitmap header with room for <paramref name="extra"/> bytes past it (zeros).</summary>
+    private static byte[] Dib(ushort bits, uint compression, int extra)
     {
-        var dib = new byte[40 + 16 + 8];
+        var dib = new byte[40 + extra];
         BinaryPrimitives.WriteUInt32LittleEndian(dib, 40);
         BinaryPrimitives.WriteInt32LittleEndian(dib.AsSpan(4), 2);
         BinaryPrimitives.WriteInt32LittleEndian(dib.AsSpan(8), 4);
         BinaryPrimitives.WriteUInt16LittleEndian(dib.AsSpan(12), 1);
-        BinaryPrimitives.WriteUInt16LittleEndian(dib.AsSpan(14), 32);
+        BinaryPrimitives.WriteUInt16LittleEndian(dib.AsSpan(14), bits);
+        BinaryPrimitives.WriteUInt32LittleEndian(dib.AsSpan(16), compression);
         return dib;
+    }
+
+    [Fact]
+    public void Icon_bitmaps_need_their_mask_rows_below_32_bits_and_their_color_masks_with_bitfields()
+    {
+        // 24 bits, 2×2: two 8-byte pixel rows, then two 4-byte mask rows.
+        Assert.True(ImageCheck.IsWellFormed(Ico(Dib(bits: 24, compression: 0, extra: 16 + 8)), ".ico"));
+        Assert.False(ImageCheck.IsWellFormed(Ico(Dib(bits: 24, compression: 0, extra: 16)), ".ico"));
+        // 8 bits: a 256-color palette, two 4-byte pixel rows, then the mask.
+        Assert.True(ImageCheck.IsWellFormed(Ico(Dib(bits: 8, compression: 0, extra: 1024 + 8 + 8)), ".ico"));
+        Assert.False(ImageCheck.IsWellFormed(Ico(Dib(bits: 8, compression: 0, extra: 1024 + 8)), ".ico"));
+        // 32 bits: the mask may be left out.
+        Assert.True(ImageCheck.IsWellFormed(Ico(Dib(bits: 32, compression: 0, extra: 16)), ".ico"));
+        // BI_BITFIELDS after a 40-byte header: 12 bytes of red, green and blue masks before the pixels.
+        Assert.True(ImageCheck.IsWellFormed(Ico(Dib(bits: 32, compression: 3, extra: 12 + 16)), ".ico"));
+        Assert.False(ImageCheck.IsWellFormed(Ico(Dib(bits: 32, compression: 3, extra: 16)), ".ico"));
+        Assert.True(ImageCheck.IsWellFormed(Ico(Dib(bits: 16, compression: 3, extra: 12 + 8 + 8)), ".ico"));
+        Assert.False(ImageCheck.IsWellFormed(Ico(Dib(bits: 16, compression: 3, extra: 8 + 8)), ".ico"));
     }
 
     [Fact]

@@ -273,7 +273,8 @@ internal sealed class IcalCalendar
         var to = range.To.UtcDateTime.AddDays(2);
         var skipMoments = exceptions
             .Where(t => IcalZones.Representable(t.Value) && t.Value >= from && t.Value <= to)
-            .Select(t => zones.ToInstant(t, exact: true))
+            .Select(t => MomentOf(zones, t))
+            .OfType<DateTimeOffset>()
             .ToHashSet();
         var skipDays = e.ExDates.Where(t => t.IsDate).Select(t => DateOnly.FromDateTime(t.Value)).ToHashSet();
         // An RDATE that repeats DTSTART or a rule's instance is the same instance, shown once.
@@ -319,6 +320,24 @@ internal sealed class IcalCalendar
             }
         }
     }
+
+    /// <summary>
+    /// An exception's exact moment, or null when it has none: a feed's own zone can still overflow the calendar near its
+    /// end (a change from -14:00 to +14:00 skips 28 hours, more than <see cref="IcalZones.Representable"/> allows for).
+    /// Only that exception's moment is lost; its wall-clock entry still applies, and the series stays.
+    /// </summary>
+    private static DateTimeOffset? MomentOf(IcalZones zones, IcalTime time)
+    {
+        try
+        {
+            return zones.ToInstant(time, exact: true);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Whether a wall-clock start is after UNTIL: a UTC UNTIL is compared as a moment, a date by day, else as written.</summary>
     private static bool PastUntil(IcalTime? until, DateTime local, Func<DateTime, DateTimeOffset>? instant) => until switch
     {

@@ -31,10 +31,14 @@ internal sealed class FakeTautulli : HttpMessageHandler
     /// <summary>Every answer sends its headers and then never sends the body.</summary>
     public bool Stall { get; set; }
 
-    private int _stallsGivenUp;
+    private int _stalledReadsCancelled;
+    private int _stallsDroppedUnread;
 
-    /// <summary>Stalled bodies (<see cref="Stall"/>) the reader gave up on: a read it cancelled, or the body dropped unread.</summary>
-    public int StallsGivenUp => Volatile.Read(ref _stallsGivenUp);
+    /// <summary>Reads of a stalled body (<see cref="Stall"/>) that started and were then cancelled.</summary>
+    public int StalledReadsCancelled => Volatile.Read(ref _stalledReadsCancelled);
+
+    /// <summary>Stalled bodies disposed without a read of them being cancelled (a timeout that struck before the first read).</summary>
+    public int StallsDroppedUnread => Volatile.Read(ref _stallsDroppedUnread);
 
     /// <summary>When set, the JSON commands answer with this body instead.</summary>
     public string? RawBody { get; set; }
@@ -63,7 +67,7 @@ internal sealed class FakeTautulli : HttpMessageHandler
 
         if (Stall)
         {
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream(() => Interlocked.Increment(ref _stallsGivenUp))) });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream(() => Interlocked.Increment(ref _stalledReadsCancelled), () => Interlocked.Increment(ref _stallsDroppedUnread))) });
         }
 
         var query = HttpUtility.ParseQueryString(uri.Query);
@@ -169,8 +173,11 @@ internal sealed class FakeTautulli : HttpMessageHandler
             Task.FromException<int>(new InvalidDataException("corrupt gzip"));
     }
 
-    /// <summary>A body that never arrives: reads wait until they're cancelled. Reports once that the reader gave up on it.</summary>
-    private sealed class StallingStream(Action gaveUp) : MemoryStream
+    /// <summary>
+    /// A body that never arrives: reads wait until they're cancelled. Reports once how the reader gave up on it: a read in
+    /// progress it cancelled, or the body disposed unread.
+    /// </summary>
+    private sealed class StallingStream(Action readCancelled, Action droppedUnread) : MemoryStream
     {
         private int _reported;
 
@@ -184,7 +191,7 @@ internal sealed class FakeTautulli : HttpMessageHandler
             }
             catch (OperationCanceledException)
             {
-                Report();
+                Report(readCancelled);
                 throw;
             }
 
@@ -194,18 +201,19 @@ internal sealed class FakeTautulli : HttpMessageHandler
         public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
             ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
-        // A timeout that struck before the first read leaves the body unread and disposed: given up all the same.
+        // A timeout that struck before the first read leaves the body unread and disposed. Disposal after a cancelled read
+        // reports nothing more: only the first outcome counts.
         protected override void Dispose(bool disposing)
         {
-            Report();
+            Report(droppedUnread);
             base.Dispose(disposing);
         }
 
-        private void Report()
+        private void Report(Action outcome)
         {
             if (Interlocked.Exchange(ref _reported, 1) == 0)
             {
-                gaveUp();
+                outcome();
             }
         }
     }

@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -9,6 +10,7 @@ using HomePort.Web.Compat;
 using HomePort.Web.SelfService;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests;
@@ -27,6 +29,8 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
 
         internal ShiftedClock Clock { get; } = new();
 
+        internal SessionReadHook SessionReads { get; } = new();
+
         public HomePortFactory Factory { get; }
 
         public Fixture() => Factory = new HomePortFactory
@@ -36,10 +40,44 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
                 services.AddHttpClient<PlexTvClient>().ConfigurePrimaryHttpMessageHandler(() => PlexTv);
                 services.AddSingleton<LdapGateway>(Ldap);
                 services.AddSingleton<TimeProvider>(Clock);
+                services.ConfigureDbContext<HomePortDb>(options => options.AddInterceptors(SessionReads));
             },
         };
 
         public void Dispose() => Factory.Dispose();
+    }
+
+    /// <summary>
+    /// Runs a test's action once, right after the first query reading the lock flag of the armed session has its row
+    /// (and before anything else in that request reads the session again).
+    /// </summary>
+    internal sealed class SessionReadHook : DbCommandInterceptor
+    {
+        private Armed? _armed;
+
+        /// <summary>Arms the hook; the task completes once <paramref name="action"/> ran.</summary>
+        public Task Arm(string sessionId, Func<Task> action)
+        {
+            var armed = new Armed(sessionId, action, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+            Volatile.Write(ref _armed, armed);
+            return armed.Done.Task;
+        }
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
+            DbCommand command, CommandExecutedEventData eventData, DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            if (Volatile.Read(ref _armed) is { } armed && command.CommandText.Contains("ScreenLocked", StringComparison.Ordinal) &&
+                command.Parameters.Cast<DbParameter>().Any(p => Equals(p.Value, armed.SessionId)) &&
+                Interlocked.CompareExchange(ref _armed, null, armed) == armed)
+            {
+                await armed.Action();
+                armed.Done.SetResult();
+            }
+
+            return result;
+        }
+
+        private sealed record Armed(string SessionId, Func<Task> Action, TaskCompletionSource Done);
     }
 
     /// <summary>The real time, moved by <see cref="Offset"/> (tests that move it put it back).</summary>
@@ -602,6 +640,78 @@ public sealed class AccountCompatTests(AccountCompatTests.Fixture fixture) : ICl
         await Factory.UpdateAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.PowerUser), Ct));
         (await UnlockAsync()).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
         Assert.True(await Factory.QueryAsync(db => db.Sessions.Where(s => s.Id == sessionId).Select(s => s.Revoked).SingleAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task An_imported_token_whose_group_changes_during_the_unlock_check_stays_locked_and_is_revoked()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("imported-slow"));
+        var name = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetCookieNameAsync(Ct));
+        var key = await WithScopeAsync(s => s.GetRequiredService<CompatKeys>().GetSigningKeyAsync(Ct));
+        var now = DateTimeOffset.UtcNow;
+        var token = CompatToken.Create(new CompatTokenClaims(user.Id, user.Username, null, null, "User", GroupLevels.User, null, now, now.AddDays(3)), key);
+        var sessionId = HomePort.Import.OrganizrImport.ImportedSessionId(token);
+        await Factory.UpdateAsync(async db =>
+        {
+            db.Sessions.Add(new Session { Id = sessionId, UserId = user.Id, Created = now.UtcDateTime, Expires = now.AddDays(3).UtcDateTime, LastSeen = now.UtcDateTime, ScreenLocked = true });
+            await db.SaveChangesAsync(Ct);
+        });
+
+        // An admin moves the account to another group while the directory is still "answering" the unlock's password check.
+        await UseDirectoryAsync(async () => await Factory.UpdateAsync(db =>
+            db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.PowerUser), Ct)));
+        try
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/users/unlock", UriKind.Relative)) { Content = JsonContent.Create(new { password = Password }) };
+            request.Headers.Add("Cookie", $"{name}={token}");
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, SigninFixture.NewIp());
+            using var other = Factory.AnonymousClient();
+            (await CompatCalls.SendAsync(other, request)).AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+
+            var session = await Factory.QueryAsync(db => db.Sessions.SingleAsync(s => s.Id == sessionId, Ct));
+            Assert.True(session.ScreenLocked);
+            Assert.True(session.Revoked);
+            Assert.DoesNotContain(await Factory.AuditAsync(LockCompatEndpoints.UnlockAction), a => a.UserId == user.Id);
+        }
+        finally
+        {
+            await StopDirectoryAsync();
+        }
+    }
+
+    [Fact]
+    public async Task A_request_that_straddles_an_unlock_keeps_the_session_cookies()
+    {
+        var user = await AddUserAsync(CompatCalls.Unique("straddle"));
+        using var client = Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        (string Name, string Value) homePort, compat;
+        using (var login = await SigninFixture.CompatLoginAsync(client, ip, ("username", user.Username), ("password", Password)))
+        {
+            homePort = SigninFixture.FindCookie(login, AuthSetup.CookieName)!.Value;
+            compat = SigninFixture.FindCookie(login, CompatKeys.CookiePrefix)!.Value;
+        }
+
+        var sessionId = await Factory.QueryAsync(db => db.Sessions.Where(s => s.UserId == user.Id).Select(s => s.Id).SingleAsync(Ct));
+        foreach (var cookie in new[] { homePort, compat })
+        {
+            await Factory.UpdateAsync(db => db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.ScreenLocked, true), Ct));
+            // The unlock commits right after this request's first read of the session found it locked.
+            var unlocked = fixture.SessionReads.Arm(sessionId, () => Factory.UpdateAsync(db =>
+                db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.ScreenLocked, false), Ct)));
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/api/v2/token/me", UriKind.Relative));
+            request.Headers.Add("Cookie", $"{cookie.Name}={cookie.Value}");
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+            using var other = Factory.AnonymousClient();
+            using var response = await other.SendAsync(request, Ct);
+
+            Assert.True(unlocked.IsCompleted, cookie.Name);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.DoesNotContain(SigninFixture.SetCookies(response), c => c.StartsWith(cookie.Name + "=", StringComparison.Ordinal));
+        }
+
+        Assert.False(await Factory.QueryAsync(db => db.Sessions.Where(s => s.Id == sessionId).Select(s => s.Revoked).SingleAsync(Ct)));
     }
 
     // ---- Registration ----

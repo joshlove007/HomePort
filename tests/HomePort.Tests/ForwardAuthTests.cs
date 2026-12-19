@@ -3,6 +3,7 @@ using System.Text.Json;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Compat;
 using HomePort.Web.Components.Admin;
 using HomePort.Web.Gate;
 using Microsoft.AspNetCore.Http;
@@ -1160,6 +1161,59 @@ public sealed class ForwardAuthSharedStampTests
     }
 
     [Fact]
+    public async Task A_revocation_published_before_the_journal_mode_switch_applies_to_the_next_decision()
+    {
+        using var fixture = new ForwardAuthFixture();
+        var factory = fixture.Factory;
+        User user = null!;
+        await factory.UpdateAsync(async db =>
+        {
+            user = new User { Username = "journal-revoked", GroupId = GroupLevels.User, Created = DateTime.UtcNow };
+            db.Users.Add(user);
+            await db.SaveChangesAsync(Cancel);
+        });
+        string cookie;
+        using (var signIn = await fixture.Client.GetAsync(new Uri($"/test/signin?user={user.Id}", UriKind.Relative), Cancel))
+        {
+            var (name, value) = SigninFixture.FindCookie(signIn, AuthSetup.CookieName) ?? throw new InvalidOperationException("No session cookie");
+            cookie = $"{name}={value}";
+        }
+
+        async Task<HttpStatusCode> CheckAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/auth/check?group=4", UriKind.Relative));
+            request.Headers.Add("Cookie", cookie);
+            request.Headers.Add(HomePortFactory.RemoteAddressHeader, "127.0.0.1");
+            using var response = await fixture.Client.SendAsync(request, Cancel);
+            return response.StatusCode;
+        }
+
+        var warm = await CheckAsync();
+        // A fresh version connection, as after an earlier switch: the next check reads its first data_version (the first
+        // check has already done whatever it writes).
+        factory.Services.GetRequiredService<DatabaseVersion>().Dispose();
+        var again = await CheckAsync();
+        // Another process revokes and publishes a new stamp; before forward auth looks again, an admin switches the
+        // journal mode and back, which reopens the version connection: its data_version starts counting again, from where
+        // the one before started.
+        await factory.UpdateAsync(db => db.Sessions.Where(s => s.UserId == user.Id).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), Cancel));
+        await factory.UpdateAsync(db => AccessGeneration.WriteSharedAsync(db, DateTime.UtcNow, Cancel));
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            var mode = await DatabaseJournal.ReadAsync(db, Cancel);
+            Assert.NotEqual(mode, await DatabaseJournal.SetAsync(scope.ServiceProvider, db, mode == "WAL" ? "DELETE" : "WAL", Cancel));
+            Assert.Equal(mode, await DatabaseJournal.SetAsync(scope.ServiceProvider, db, mode, Cancel));
+        }
+
+        var next = await CheckAsync();
+
+        Assert.Equal(HttpStatusCode.OK, warm);
+        Assert.Equal(HttpStatusCode.OK, again);
+        Assert.Equal(HttpStatusCode.Unauthorized, next);
+    }
+
+    [Fact]
     public async Task The_database_version_moves_only_when_another_connection_commits()
     {
         using var fixture = new ForwardAuthFixture();
@@ -1272,11 +1326,12 @@ public sealed class ForwardAuthUnitTests
             Assert.Equal(names.Order(StringComparer.Ordinal), lookups.Calls.Order(StringComparer.Ordinal));
             Assert.False(deny.IsCompleted || allow.IsCompleted);
 
-            // Ending the budgets that exist now ends both lists; a list that started another budget would wait on it.
-            var budgets = timers.Count;
+            // One budget per list, not one per name: exactly two timers. Ending them ends both lists; a list that started
+            // another budget would wait on it. The time limit only turns lists that never end into a failure, not a hang.
+            Assert.Equal(2, timers.Count);
             timers.FireAll();
             var lists = Task.WhenAll(deny, allow);
-            Assert.Same(lists, await Task.WhenAny(lists, timers.WaitForTimersAsync(budgets + 1, cancel)));
+            Assert.Same(lists, await Task.WhenAny(lists, timers.WaitForTimersAsync(3, cancel)).WaitAsync(TimeSpan.FromMinutes(2), cancel));
             var (denied, allowed) = (await deny, await allow);
             Assert.True(denied);
             Assert.False(allowed);
