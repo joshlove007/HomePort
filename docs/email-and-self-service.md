@@ -1,0 +1,103 @@
+# Email, password reset and self-registration
+
+HomePort can send email through your mail server (SMTP) so people can reset a forgotten password themselves, and,
+if you want, create their own accounts. All of it is set up by an **Admin** (Co-Admins don't see these pages).
+
+| Page | What it holds |
+| --- | --- |
+| *Admin > System > Email* (`/admin/email`) | The mail server, the sender, the address links point at, and a test email. |
+| *Admin > Sign-in & SSO > Recovery & sign-up* (`/admin/recovery`) | Password reset by email, and self-registration. |
+
+## Set up email
+
+1. Open *Admin > System > Email*.
+2. **Server** and **Security**:
+   - *STARTTLS* on port 587 (most providers: Microsoft 365, Gmail, Fastmail, your ISP),
+   - *TLS* on port 465 (the connection is encrypted from the start),
+   - *None* on port 25, only for a relay on your own network that doesn't ask for a password.
+
+   HomePort always checks the server's certificate and that it is valid for the host name you typed, like a browser
+   does. A server whose certificate comes from your own certificate authority: upload that CA on *Admin > Portal >
+   Homepage* (custom certificate) and switch on *Check the server's certificate against the CA uploaded…*. There is
+   no way to switch the check off.
+3. **User name and password**, if the server asks for them. For Gmail and Microsoft 365 use an *app password*. The
+   password is write-only: the page shows `***Secure***` when one is stored; leave it as it is to keep it, clear it
+   to remove it. With Docker secrets, put `file:/run/secrets/<name>` in *Or read the password from a file* instead
+   (the file is read each time and nothing is stored). HomePort never sends a password over an unencrypted
+   connection, so *None* only works without one. Like every stored credential, the password only goes to the server
+   it was saved for: changing the server, port or security, or trusting the uploaded CA, needs it typed again (or
+   cleared). A password file has to be cleared and saved, then set again.
+4. **From address** (many servers only accept the address you sign in with, or one of its aliases) and **From name**.
+5. **Address for links in emails**: the address people use to reach HomePort, for example
+   `https://homepage.example.com`. Empty uses the `HomePort__PublicUrl` setting. It is never taken from the request,
+   so a forged `Host` header can't make a reset link point somewhere else. Without either, reset and confirmation
+   emails can't be sent.
+6. **Save**, then **Send test email** (it uses the saved settings; five tests every ten minutes). If it fails, the page
+   says why in plain words (couldn't connect, certificate not accepted, user name or password refused with the
+   server's reply code, …). Each test is in the audit log as `mail.test` or `mail.test.failed`.
+
+## Password reset by email
+
+On by default once email is set up (switch it off on *Recovery & sign-up*). The sign-in page's **Forgot password?**
+then opens HomePort's reset page (`/signin/recover`).
+
+- People type their user name or email address. The page **always answers the same way**, whether or not an account
+  matches, and the work (the lookup included) happens in the background, so neither the answer nor how long it takes
+  tells anyone which accounts exist.
+- **Accounts with a HomePort password** get a link that works **once**, for **30 minutes**. Only the newest link
+  works, and a link stops working when the account's email or password changes. Opening it changes nothing (mail
+  scanners open links too); the person then chooses a new password under the usual rules (at least 8 characters).
+  That signs the account out on every device and emails a "your password was changed" notice. **Two-factor sign-in
+  stays on**: the next sign-in still asks for the code.
+- **Directory (LDAP / Active Directory) and single sign-on accounts** can't be reset by HomePort. They get an email
+  saying so, with the sign-in page's external reset link (*Admin > Sign-in*, "Forgot password link") when one is set.
+  That link is also shown on the reset page for directory accounts. While email reset is off, the sign-in page links
+  straight to the external link, as before.
+- **Admins and Co-Admins** are told by email to ask another admin (or run `admin set-password` on the server), unless
+  you switch on *Admins and Co-Admins too*. Off by default: whoever can read an admin's mailbox would otherwise own
+  HomePort.
+- Disabled and locked accounts, and accounts without a usable email (imported `@placeholder.eml` ones), get nothing.
+- **Limits**: 5 requests per 15 minutes from one address, 3 emails per hour per account, 10 bad or used links per 15
+  minutes from one address. A reset also clears the account's sign-in lockout.
+- **Audit log**: `user.recovery_request` (a link was emailed), `user.recovery_request.refused` (nothing sent, or
+  only a notice, and why; a request that matched no account is recorded without what was typed),
+  `user.recovery_request.error` (the email couldn't be sent), `user.password_reset`, `user.password_reset.rejected`.
+- Organizr's `POST /api/v2/users/recover` (body `email`) does the same and answers 200 with one message for every
+  address. Unlike Organizr, it never replaces the password itself.
+
+The optional *Text on the reset page* replaces the page's short explanation.
+
+## Self-registration
+
+**Off by default.** On *Recovery & sign-up*, choose who can create an account:
+
+- **People who know the registration password**: they type it on the form. Share it the way you'd share a Wi-Fi
+  password; change it here whenever you like.
+- **Anyone who can open the sign-in page**.
+
+New accounts:
+
+- join **the default group** (normally *User*) or the group you choose. Admin, Co-Admin and Guest can't be chosen, and
+  if the default group is ever an admin group, registration stays closed until you pick one;
+- are ordinary HomePort accounts (shown as `register` under *Sign-in* on the users page) with the password they chose;
+- need a user name of 2 to 50 letters, digits, dots, dashes and underscores (no `@`, not `guest`) that isn't anyone's
+  user name, email address or linked directory name, and an email address nobody else uses;
+- with **Confirm the email address** (on by default, needs email) only exist once their owner opened the link emailed
+  to them (valid 24 hours, works once). Until then nobody can hold the name. The form then always says "Check your
+  email"; if the address already has an account, its owner gets an email saying so instead of a link.
+
+After creating the account people sign in as usual. The sign-in page shows **Create account** while registration is
+open, linking to HomePort's form (`/signin/register`). If the *Create account link* on *Admin > Sign-in* is set, the
+sign-in page keeps pointing there instead (clear it to use HomePort's form).
+
+Safety notes:
+
+- Self-registered accounts are never trusted for single sign-on matching: signing in with Microsoft, an OIDC provider
+  or Jellyfin's Quick Connect never picks one by its name or email.
+- **Directory sign-in.** A directory sign-in never takes over a self-registered account, even with the same name. If
+  someone registers a colleague's directory name first, that colleague can't sign in until an admin deletes (or links)
+  that account: the audit log shows `signin.directory-refused`. With directory sign-in on, prefer the registration
+  password and keep email confirmation on. Registration is closed while sign-in is set to the directory only.
+- **Limits**: 10 attempts per hour from one address. CAPTCHA isn't offered.
+- **Audit log**: `user.register`, `user.register.pending` (waiting for its email), `user.register.rejected` (wrong
+  registration password, bad confirmation link), `user.register.collision`, `user.register.error`.

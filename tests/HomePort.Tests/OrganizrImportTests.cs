@@ -1,6 +1,8 @@
+using System.Net;
 using System.Text.Json.Nodes;
 using HomePort.Data;
 using HomePort.Import;
+using HomePort.Web.Auth;
 using HomePort.Web.Users;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -88,6 +90,7 @@ public sealed class OrganizrImportTests
             Assert.Equal(TabType.NewWindow, tabs["My App"].Type);
             Assert.Equal("images/tabs/myapp.png", tabs["My App"].Image);
             Assert.False(tabs["Legacy"].Enabled);
+            Assert.All(tabs.Values, t => Assert.Equal(IframeSecurity.Recommended, t.IframeSecurity));
 
             Assert.Equal("Docs", Assert.Single(await db.Bookmarks.ToListAsync(Cancel)).Name);
             Assert.Equal("Links", Assert.Single(await db.BookmarkCategories.ToListAsync(Cancel)).Name);
@@ -292,7 +295,7 @@ public sealed class OrganizrImportTests
         using var organizr = new OrganizrFixture();
         await factory.UpdateAsync(async db =>
         {
-            db.Users.Add(new User { Id = 1, Username = "local-admin", GroupId = GroupLevels.User, Created = DateTime.UtcNow, Disabled = true, LastLogin = DateTime.UtcNow });
+            db.Users.Add(new User { Id = 1, Username = "local-admin", GroupId = GroupLevels.User, Created = DateTime.UtcNow, Disabled = true, LastLogin = DateTime.UtcNow, DisplayName = "Old Owner", PrincipalName = "old.owner@example.test", OtherEmails = "old.alias@example.test" });
             db.Sessions.Add(new Session { Id = "old-session", UserId = 1, Created = DateTime.UtcNow, LastSeen = DateTime.UtcNow, Expires = DateTime.UtcNow.AddDays(1) });
             db.ExternalLogins.Add(new ExternalLogin { Provider = "entra", Issuer = "https://issuer.example.test", Subject = "old-person", UserId = 1, Linked = DateTime.UtcNow });
             db.SpeedtestResults.Add(new SpeedtestResult { UserId = 1, Username = "local-admin", Time = DateTime.UtcNow, DownloadMbps = 1 });
@@ -312,6 +315,12 @@ public sealed class OrganizrImportTests
             Assert.Equal(GroupLevels.Admin, admin.GroupId);
             Assert.False(admin.Disabled);
             Assert.Null(admin.LastLogin);
+            // The old owner's name and sign-in aliases don't carry over either.
+            Assert.Null(admin.DisplayName);
+            Assert.Null(admin.PrincipalName);
+            Assert.Null(admin.OtherEmails);
+            admin.DisplayName = "Kept By The Same Person";
+            admin.OtherEmails = "same.person@example.test";
             Assert.Equal(DirectoryIdentity.Provider, admin.AuthSource);
             (await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled = true;
             await db.SaveChangesAsync(Cancel);
@@ -332,6 +341,9 @@ public sealed class OrganizrImportTests
         {
             Assert.True((await db.Users.SingleAsync(u => u.Id == 3, Cancel)).Disabled);
             Assert.Equal(1, (await db.SpeedtestResults.SingleAsync(r => r.Username == "admin", Cancel)).UserId);
+            var same = await db.Users.SingleAsync(u => u.Id == 1, Cancel);
+            Assert.Equal("Kept By The Same Person", same.DisplayName);
+            Assert.Equal("same.person@example.test", same.OtherEmails);
         });
     }
 
@@ -1005,6 +1017,15 @@ public sealed class OrganizrImportTests
         await RunAsync(factory, organizr, apply: true);
         var carol = await factory.QueryAsync(db => db.Users.SingleAsync(u => u.Id == 3, Cancel));
         using var client = await factory.SignedInClientAsync(carol);
+        // While the directory manages user names they can't be changed in HomePort; with that off,
+        (await CompatCalls.PutAsync(client, "/api/v2/users/3", new { username = "caroline" })).AssertError(HttpStatusCode.Conflict, "User name comes from Active Directory and can't be changed in HomePort. Change it in Active Directory.");
+        await factory.UpdateAsync(async db =>
+        {
+            var store = new SettingsStore(db, TimeProvider.System);
+            var ldap = await store.GetAsync<LdapSettings>(LdapSettings.Section, Cancel);
+            ldap.Attributes.NotSynced = ["Username"];
+            await store.SaveAsync(LdapSettings.Section, ldap, Cancel);
+        });
         // Carol renames herself the way HomePort does it, which stops trusting her name for single sign-on.
         (await CompatCalls.PutAsync(client, "/api/v2/users/3", new { username = "caroline" })).AssertSuccess("User info updated");
         var links = await factory.QueryAsync(db => db.ExternalLogins.Where(l => l.UserId == 3).Select(l => l.Provider).OrderBy(p => p).ToListAsync(Cancel));

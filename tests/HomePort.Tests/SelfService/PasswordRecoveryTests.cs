@@ -1,0 +1,291 @@
+using System.Net;
+using System.Net.Http.Json;
+using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.SelfService;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests.SelfService;
+
+/// <summary>"Forgot password?": the request page, the emailed link and the Organizr-compatible route.</summary>
+public sealed class PasswordRecoveryTests : IClassFixture<SelfServiceFixture>
+{
+    private const string Password = "Old-horse-battery-1";
+    private const string NewPassword = "New-staple-correct-2";
+    private const string RecoverPage = "/signin/recover";
+
+    private readonly SelfServiceFixture _fixture;
+
+    public PasswordRecoveryTests(SelfServiceFixture fixture) => _fixture = fixture;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Unknown_local_directory_and_single_sign_on_accounts_all_get_the_same_answer()
+    {
+        await UseDefaultsAsync(directory: true);
+        await _fixture.AddUserAsync("same-local", Password, email: "same-local@example.test");
+        await _fixture.AddUserAsync("same-dir", Password, email: "same-dir@example.test", change: u => u.AuthSource = DirectoryIdentity.Provider);
+        await _fixture.AddUserAsync("same-sso", null, email: "same-sso@example.test", change: u => u.AuthSource = "oidc");
+
+        var cards = new List<string>();
+        foreach (var typed in new[] { "nobody-by-this-name", "same-local", "same-dir@example.test", "same-sso" })
+        {
+            cards.Add(SelfServiceFixture.Card(await RequestAsync(typed, SigninFixture.NewIp())));
+        }
+
+        Assert.Contains("If an account matches", cards[0], StringComparison.Ordinal);
+        Assert.All(cards, card => Assert.Equal(cards[0], card));
+
+        var local = await _fixture.Smtp.WaitForAsync(m => m.To == "same-local@example.test");
+        Assert.Equal("Reset your HomePort password", local.Subject);
+        Assert.Contains($"{SelfServiceFixture.PortalUrl}/signin/reset?token=", local.Body, StringComparison.Ordinal);
+        var directory = await _fixture.Smtp.WaitForAsync(m => m.To == "same-dir@example.test");
+        Assert.Contains("https://reset.example.test/forgot", directory.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("token=", directory.Body, StringComparison.Ordinal);
+        var sso = await _fixture.Smtp.WaitForAsync(m => m.To == "same-sso@example.test");
+        Assert.Contains("single sign-on", sso.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("token=", sso.Body, StringComparison.Ordinal);
+        var unknown = await _fixture.WaitForAuditAsync(PasswordRecovery.RequestAction + ".refused", a => a.Detail!.StartsWith("no account matched", StringComparison.Ordinal));
+        Assert.Null(unknown.UserId);
+        Assert.DoesNotContain("nobody-by-this-name", unknown.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_reset_link_is_hashed_at_rest_works_once_signs_out_everywhere_and_keeps_two_factor()
+    {
+        await UseDefaultsAsync();
+        var user = await _fixture.AddUserAsync("reset-once", Password, email: "reset-once@example.test");
+        await _fixture.Signin.WithScopeAsync(async services =>
+        {
+            await services.GetRequiredService<SecretStore>().SetAsync(PasswordSignIn.TotpSecretName(user.Id), "JBSWY3DPEHPK3PXP", Cancel);
+            return 0;
+        });
+        using var signedIn = await _fixture.Factory.SignedInClientAsync(user);
+        Assert.Equal(HttpStatusCode.OK, (await signedIn.GetAsync(new Uri("/account/security", UriKind.Relative), Cancel)).StatusCode);
+
+        await RequestAsync("reset-once@example.test", SigninFixture.NewIp());
+        var token = SelfServiceFixture.TokenIn((await _fixture.Smtp.WaitForAsync(m => m.To == "reset-once@example.test")).Body);
+
+        var stored = Assert.Single(await TokensAsync(user.Id));
+        Assert.Equal(AccountTokens.Hash(token), stored.TokenHash);
+        Assert.NotEqual(token, stored.TokenHash);
+        Assert.True(stored.Expires - stored.Created <= TimeSpan.FromMinutes(30));
+
+        using var client = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        var path = $"{PasswordRecovery.ResetPath}?token={token}";
+        using (var get = await client.GetAsync(new Uri(path, UriKind.Relative), Cancel))
+        {
+            Assert.Equal("same-origin", get.Headers.GetValues("Referrer-Policy").Single());
+            Assert.Contains("reset-once", SelfServiceFixture.Card(WebUtility.HtmlDecode(await get.Content.ReadAsStringAsync(Cancel))), StringComparison.Ordinal);
+        }
+
+        var mismatch = await SelfServiceFixture.TextAsync(await ResetAsync(client, ip, path, token, NewPassword, "Something-else-3"));
+        Assert.Contains("The two passwords don't match.", mismatch, StringComparison.Ordinal);
+        var changed = await SelfServiceFixture.TextAsync(await ResetAsync(client, ip, path, token, NewPassword, NewPassword));
+        Assert.Contains("Password changed", changed, StringComparison.Ordinal);
+        var again = await SelfServiceFixture.TextAsync(await ResetAsync(client, ip, path, token, "Third-password-4", "Third-password-4"));
+        Assert.Contains("This link doesn't work", again, StringComparison.Ordinal);
+
+        var saved = await _fixture.Signin.ReloadAsync(user.Id);
+        Assert.True(LocalPasswords.Verify(saved, NewPassword, out _));
+        Assert.NotEqual(user.SecurityStamp, saved.SecurityStamp);
+        Assert.Equal(HttpStatusCode.Redirect, (await signedIn.GetAsync(new Uri("/account/security", UriKind.Relative), Cancel)).StatusCode);
+        Assert.True(await _fixture.Signin.WithScopeAsync(services => services.GetRequiredService<HomePortDb>().Sessions.Where(s => s.UserId == user.Id).AllAsync(s => s.Revoked, Cancel)));
+        Assert.True(await _fixture.Signin.WithScopeAsync(services => services.GetRequiredService<SecretStore>().ExistsAsync(PasswordSignIn.TotpSecretName(user.Id), Cancel)));
+        Assert.Empty(await TokensAsync(user.Id));
+        var audit = Assert.Single(await _fixture.AuditAsync(PasswordRecovery.ResetAction), a => a.UserId == user.Id);
+        Assert.Contains("1 session(s) signed out", audit.Detail, StringComparison.Ordinal);
+        await _fixture.Smtp.WaitForAsync(m => m.To == "reset-once@example.test" && m.Subject == "Your HomePort password was changed");
+
+        // Two-factor sign-in still applies with the new password.
+        using var login = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "reset-once"), ("password", NewPassword));
+        Assert.Contains("2FA Code Needed", await login.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        Assert.DoesNotContain(_fixture.Factory.Logs.Entries, entry => entry.Message.Contains(token, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Expired_and_superseded_links_and_changed_accounts_do_not_work()
+    {
+        await UseDefaultsAsync();
+        var user = await _fixture.AddUserAsync("reset-expired", Password, email: "reset-expired@example.test");
+        await RequestAsync("reset-expired", SigninFixture.NewIp());
+        var first = SelfServiceFixture.TokenIn((await _fixture.Smtp.WaitForAsync(m => m.To == "reset-expired@example.test")).Body);
+        await RequestAsync("reset-expired", SigninFixture.NewIp());
+        var second = SelfServiceFixture.TokenIn((await _fixture.Smtp.WaitForAsync(m => m.To == "reset-expired@example.test" && !m.Body.Contains(first, StringComparison.Ordinal))).Body);
+
+        using var client = _fixture.Factory.AnonymousClient();
+        Assert.Contains("This link doesn't work", await SelfServiceFixture.GetPageAsync(client, SigninFixture.NewIp(), $"{PasswordRecovery.ResetPath}?token={first}"), StringComparison.Ordinal);
+        Assert.Contains("Choose a new password", await SelfServiceFixture.GetPageAsync(client, SigninFixture.NewIp(), $"{PasswordRecovery.ResetPath}?token={second}"), StringComparison.Ordinal);
+
+        await _fixture.Factory.UpdateAsync(db => db.AccountTokens.Where(t => t.UserId == user.Id).ExecuteUpdateAsync(t => t.SetProperty(x => x.Expires, DateTime.UtcNow.AddMinutes(-1)), Cancel));
+        Assert.Contains("This link doesn't work", await SelfServiceFixture.GetPageAsync(client, SigninFixture.NewIp(), $"{PasswordRecovery.ResetPath}?token={second}"), StringComparison.Ordinal);
+
+        // A link sent before the account's email changed stops working.
+        await RequestAsync("reset-expired", SigninFixture.NewIp());
+        var third = SelfServiceFixture.TokenIn((await _fixture.Smtp.WaitForAsync(m => m.To == "reset-expired@example.test" && !m.Body.Contains(first, StringComparison.Ordinal) && !m.Body.Contains(second, StringComparison.Ordinal))).Body);
+        await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Id == user.Id).ExecuteUpdateAsync(u => u.SetProperty(x => x.Email, "moved@example.test"), Cancel));
+        var ip = SigninFixture.NewIp();
+        var refused = await SelfServiceFixture.TextAsync(await ResetAsync(client, ip, $"{PasswordRecovery.ResetPath}?token={third}", third, NewPassword, NewPassword));
+        Assert.Contains("This link doesn't work", refused, StringComparison.Ordinal);
+        Assert.True(LocalPasswords.Verify(await _fixture.Signin.ReloadAsync(user.Id), Password, out _));
+    }
+
+    [Fact]
+    public async Task Requests_are_limited_per_address_and_emails_per_account()
+    {
+        await UseDefaultsAsync();
+        var user = await _fixture.AddUserAsync("reset-limits", Password, email: "reset-limits@example.test");
+        var ip = SigninFixture.NewIp();
+        for (var i = 0; i < PasswordRecovery.RequestsPerAddress; i++)
+        {
+            Assert.Contains("If an account matches", await RequestAsync($"someone-{i}", ip), StringComparison.Ordinal);
+        }
+
+        Assert.Contains("That's a lot of requests", await RequestAsync("someone-else", ip), StringComparison.Ordinal);
+
+        for (var i = 0; i <= PasswordRecovery.EmailsPerAccount; i++)
+        {
+            await RequestAsync("reset-limits", SigninFixture.NewIp());
+        }
+
+        await _fixture.WaitForAuditAsync(PasswordRecovery.RequestAction + ".refused", a => a.UserId == user.Id && a.Detail!.Contains("too many", StringComparison.Ordinal));
+        Assert.Equal(PasswordRecovery.EmailsPerAccount, _fixture.Smtp.Messages.Count(m => m.To == "reset-limits@example.test"));
+    }
+
+    [Fact]
+    public async Task Bad_links_are_limited_per_address_and_audited()
+    {
+        await UseDefaultsAsync();
+        using var client = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        for (var i = 0; i < PasswordRecovery.BadLinksPerAddress; i++)
+        {
+            Assert.Contains("This link doesn't work", await SelfServiceFixture.TextAsync(await ResetAsync(client, ip, PasswordRecovery.ResetPath, $"made-up-{i}", NewPassword, NewPassword)), StringComparison.Ordinal);
+        }
+
+        Assert.Contains("That's a lot of attempts", await SelfServiceFixture.TextAsync(await ResetAsync(client, ip, PasswordRecovery.ResetPath, "made-up", NewPassword, NewPassword)), StringComparison.Ordinal);
+        Assert.True((await _fixture.AuditAsync(PasswordRecovery.ResetAction + ".rejected")).Count >= PasswordRecovery.BadLinksPerAddress);
+    }
+
+    [Fact]
+    public async Task Changing_the_email_away_and_back_does_not_revive_a_link()
+    {
+        await UseDefaultsAsync();
+        var user = await _fixture.AddUserAsync("reset-aba", Password, email: "reset-aba@example.test");
+        var admin = await _fixture.AddUserAsync("reset-aba-admin", Password, GroupLevels.Admin);
+        using var adminClient = await _fixture.Factory.SignedInClientAsync(admin);
+        await RequestAsync("reset-aba", SigninFixture.NewIp());
+        var token = SelfServiceFixture.TokenIn((await _fixture.Smtp.WaitForAsync(m => m.To == "reset-aba@example.test")).Body);
+
+        foreach (var email in new[] { "elsewhere@example.test", "reset-aba@example.test" })
+        {
+            using var put = await adminClient.PutAsJsonAsync(new Uri($"/api/v2/users/{user.Id}", UriKind.Relative), new { email }, Cancel);
+            Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+        }
+
+        Assert.Empty(await TokensAsync(user.Id));
+        using var client = _fixture.Factory.AnonymousClient();
+        Assert.Contains("This link doesn't work", await SelfServiceFixture.GetPageAsync(client, SigninFixture.NewIp(), $"{PasswordRecovery.ResetPath}?token={token}"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Admins_are_told_to_ask_another_admin_unless_allowed()
+    {
+        await UseDefaultsAsync();
+        await _fixture.AddUserAsync("reset-admin", Password, GroupLevels.Admin, email: "reset-admin@example.test");
+
+        await RequestAsync("reset-admin", SigninFixture.NewIp());
+
+        var mail = await _fixture.Smtp.WaitForAsync(m => m.To == "reset-admin@example.test");
+        Assert.Contains("can't be reset by email", mail.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("token=", mail.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_compat_route_answers_the_same_for_every_address_and_says_when_email_is_off()
+    {
+        await UseDefaultsAsync();
+        await _fixture.AddUserAsync("reset-compat", Password, email: "reset-compat@example.test");
+        using var client = _fixture.Factory.AnonymousClient();
+
+        var known = await CompatAsync(client, "reset-compat@example.test");
+        var unknown = await CompatAsync(client, "nobody@example.test");
+        var missing = await CompatAsync(client, null);
+        await _fixture.UseSelfServiceAsync(new SelfServiceSettings { RecoveryEnabled = false });
+        var off = await CompatAsync(client, "reset-compat@example.test");
+
+        Assert.Equal((HttpStatusCode.OK, unknown.Body), known);
+        Assert.Contains(RecoveryCompatMessage, known.Body, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, missing.Status);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, off.Status);
+        Assert.Contains("Email functionality is not enabled", off.Body, StringComparison.Ordinal);
+        await _fixture.Smtp.WaitForAsync(m => m.To == "reset-compat@example.test");
+    }
+
+    [Fact]
+    public async Task The_sign_in_page_links_to_the_reset_page_only_while_reset_by_email_works()
+    {
+        using var client = _fixture.Factory.AnonymousClient();
+        await UseDefaultsAsync();
+        Assert.Contains("href=\"/signin/recover\"", await SelfServiceFixture.GetPageAsync(client, SigninFixture.NewIp(), AuthSetup.SignInPath), StringComparison.Ordinal);
+        Assert.Contains("https://reset.example.test/forgot", await SelfServiceFixture.GetPageAsync(client, SigninFixture.NewIp(), RecoverPage), StringComparison.Ordinal);
+
+        await _fixture.UseSelfServiceAsync(new SelfServiceSettings { RecoveryEnabled = false });
+        var page = await SelfServiceFixture.GetPageAsync(client, SigninFixture.NewIp(), AuthSetup.SignInPath);
+        Assert.DoesNotContain("href=\"/signin/recover\"", page, StringComparison.Ordinal);
+        Assert.Contains("href=\"https://reset.example.test/forgot\"", page, StringComparison.Ordinal);
+        Assert.Contains("isn't available here", await SelfServiceFixture.GetPageAsync(client, SigninFixture.NewIp(), RecoverPage), StringComparison.Ordinal);
+    }
+
+    private const string RecoveryCompatMessage = HomePort.Web.Compat.RecoveryCompatEndpoints.Sent;
+
+    [Fact]
+    public async Task Another_site_cannot_send_recovery_mail_through_a_visitors_browser()
+    {
+        await UseDefaultsAsync();
+        using var client = _fixture.Factory.AnonymousClient();
+
+        var (status, _) = await CompatAsync(client, "nobody@example.test", fetchSite: "cross-site");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, status);
+    }
+
+    private async Task UseDefaultsAsync(bool directory = false)
+    {
+        await _fixture.UseMailAsync();
+        await _fixture.UseSelfServiceAsync(new SelfServiceSettings());
+        await _fixture.Signin.SaveAsync(SigninSettings.Section, new SigninSettings { ResetUrl = "https://reset.example.test/forgot" });
+        await _fixture.Signin.SaveAsync(LdapSettings.Section, directory
+            ? new LdapSettings { Enabled = true, Mode = LdapSettings.Both, Hosts = ["ldap://directory.example.test"], BaseDn = "dc=example,dc=test" }
+            : new LdapSettings());
+    }
+
+    private async Task<string> RequestAsync(string typed, string ip)
+    {
+        using var client = _fixture.Factory.AnonymousClient();
+        return await SelfServiceFixture.TextAsync(await SelfServiceFixture.PostPageAsync(client, ip, RecoverPage, "recover", [("Identifier", typed)]));
+    }
+
+    private static Task<HttpResponseMessage> ResetAsync(HttpClient client, string ip, string path, string token, string next, string confirm) =>
+        SelfServiceFixture.PostPageAsync(client, ip, path, "reset", [("Token", token), ("NewPassword", next), ("ConfirmPassword", confirm)], formPage: RecoverPage);
+
+    private static async Task<(HttpStatusCode Status, string Body)> CompatAsync(HttpClient client, string? email, string? fetchSite = null)
+    {
+        using var content = JsonContent.Create(email is null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["email"] = email });
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/users/recover", UriKind.Relative)) { Content = content };
+        request.Headers.Add(HomePortFactory.RemoteAddressHeader, SigninFixture.NewIp());
+        if (fetchSite is not null)
+        {
+            request.Headers.Add("Sec-Fetch-Site", fetchSite);
+        }
+
+        using var response = await client.SendAsync(request, Cancel);
+        return (response.StatusCode, await response.Content.ReadAsStringAsync(Cancel));
+    }
+
+    private Task<List<AccountToken>> TokensAsync(int userId) =>
+        _fixture.Signin.WithScopeAsync(services => services.GetRequiredService<HomePortDb>().AccountTokens.AsNoTracking().Where(t => t.UserId == userId).ToListAsync(Cancel));
+}

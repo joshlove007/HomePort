@@ -30,6 +30,12 @@
                         <MudTextField T="string" Value="Tab.Url" ValueChanged="SetUrl" Immediate="true" Label="Address" Variant="Variant.Outlined" Margin="Margin.Dense"
                                       Placeholder="https://" OnBlur="() => Left(nameof(Tab.Url))" Error="UrlError is not null" ErrorText="@UrlError"
                                       HelperText="@(Tab.Type == TabType.Internal ? "The HomePort page, for example /bookmarks" : "Can use {username}, {email}, {group} and {domain}")" />
+                        @if (MixedContent)
+                        {
+                            <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="mt-1">
+                                HomePort is on https, so browsers will block this http:// address inside it as mixed content. Use the app's https address, or open it in a new window.
+                            </MudAlert>
+                        }
                         @if (CanCheckFrame)
                         {
                             <div class="hp-frame-check">
@@ -143,6 +149,64 @@
                                               HelperText="host, host:port or a URL" />
                             </MudItem>
                         }
+                        @if (Tab.Type == TabType.Iframe)
+                        {
+                            <MudItem xs="12">
+                                <MudSelect T="IframeSecurity" Value="Tab.IframeSecurity" ValueChanged="SetSecurityAsync" Label="Security inside HomePort"
+                                           Variant="Variant.Outlined" Margin="Margin.Dense" ToStringFunc="FramePolicy.Label"
+                                           HelperText="@FramePolicy.Describe(Tab.IframeSecurity)">
+                                    @foreach (var preset in SecurityOrder)
+                                    {
+                                        <MudSelectItem Value="preset">
+                                            <span class="hp-choice-name">@FramePolicy.Label(preset)</span>
+                                            <span class="hp-choice-hint">@FramePolicy.Describe(preset)</span>
+                                        </MudSelectItem>
+                                    }
+                                </MudSelect>
+                            </MudItem>
+                            @if (Tab.IframeSecurity == IframeSecurity.Custom)
+                            {
+                                <MudItem xs="12" md="6">
+                                    <fieldset class="hp-frame-choices">
+                                        <legend>What the app may do</legend>
+                                        @foreach (var choice in FramePolicy.SandboxChoices)
+                                        {
+                                            <MudCheckBox T="bool" Value="FramePolicy.HasToken(Tab.IframeSandbox, choice.Value)" Dense="true" Color="Color.Primary"
+                                                         ValueChanged="on => Tab.IframeSandbox = FramePolicy.WithToken(Tab.IframeSandbox, choice.Value, on, FramePolicy.SandboxChoices)">
+                                                <span class="hp-choice-name">@choice.Value</span>
+                                                <span class="hp-choice-hint">@choice.Hint</span>
+                                            </MudCheckBox>
+                                            @if (SandboxWarning(choice.Value) is { } warning)
+                                            {
+                                                <MudAlert Severity="Severity.Warning" Variant="Variant.Text" Dense="true" Class="hp-choice-warning">@warning</MudAlert>
+                                            }
+                                        }
+                                    </fieldset>
+                                </MudItem>
+                                <MudItem xs="12" md="6">
+                                    <fieldset class="hp-frame-choices">
+                                        <legend>Browser features it may use</legend>
+                                        @foreach (var choice in FramePolicy.FeatureChoices)
+                                        {
+                                            <MudCheckBox T="bool" Value="FramePolicy.HasToken(Tab.IframeAllow, choice.Value)" Dense="true" Color="Color.Primary"
+                                                         ValueChanged="on => Tab.IframeAllow = FramePolicy.WithToken(Tab.IframeAllow, choice.Value, on, FramePolicy.FeatureChoices)">
+                                                <span class="hp-choice-name">@choice.Value</span>
+                                                <span class="hp-choice-hint">@choice.Hint</span>
+                                            </MudCheckBox>
+                                        }
+                                    </fieldset>
+                                    <MudSelect T="string" Value="@(FramePolicy.CleanReferrerPolicy(Tab.IframeReferrerPolicy) ?? DefaultReferrer)" ValueChanged="SetReferrer"
+                                               Label="What the app is told about HomePort's address" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-3"
+                                               ToStringFunc="ReferrerLabel">
+                                        <MudSelectItem Value="DefaultReferrer">@ReferrerLabel(DefaultReferrer)</MudSelectItem>
+                                        @foreach (var choice in FramePolicy.ReferrerChoices)
+                                        {
+                                            <MudSelectItem Value="choice.Value">@ReferrerLabel(choice.Value)</MudSelectItem>
+                                        }
+                                    </MudSelect>
+                                </MudItem>
+                            }
+                        }
                     </MudGrid>
                 </MudExpansionPanel>
             </MudExpansionPanels>
@@ -179,6 +243,10 @@
 
     private static readonly TabType[] TypeOrder = [TabType.Iframe, TabType.NewWindow, TabType.Internal];
 
+    private static readonly IframeSecurity[] SecurityOrder = [IframeSecurity.Recommended, IframeSecurity.Strict, IframeSecurity.Compatible, IframeSecurity.Custom];
+
+    private const string DefaultReferrer = "default";
+
     private readonly HashSet<string> _touched = [];
     private readonly HashSet<string> _edited = [];
     private bool _submitted;
@@ -204,6 +272,45 @@
 
     private bool CanCheckFrame => Tab.Type == TabType.Iframe && FrameCheck.IsCheckableUrl(Tab.Url, out _);
 
+    /// <summary>An http:// app inside an https:// HomePort: browsers refuse it (this computer's own addresses excepted, as in portal.js).</summary>
+    private bool MixedContent =>
+        Tab.Type == TabType.Iframe && Navigation.BaseUri.StartsWith("https:", StringComparison.OrdinalIgnoreCase) &&
+        Uri.TryCreate(Tab.Url?.Trim(), UriKind.Absolute, out var url) && url.Scheme == Uri.UriSchemeHttp && !url.IsLoopback;
+
+    private string? SandboxWarning(string token) => token switch
+    {
+        "allow-same-origin" when !FramePolicy.HasToken(Tab.IframeSandbox, token) =>
+            "This app won't load if it's behind the gate: its files are requested without your HomePort sign-in.",
+        "allow-top-navigation" when FramePolicy.HasToken(Tab.IframeSandbox, token) =>
+            "The app can replace HomePort with any page, without a click. Only for apps you fully trust.",
+        _ => null,
+    };
+
+    private static string ReferrerLabel(string? value) =>
+        value == DefaultReferrer ? "HomePort's default: its address without the page"
+        : FramePolicy.ReferrerChoices.FirstOrDefault(choice => choice.Value == value)?.Hint ?? string.Empty;
+
+    private void SetReferrer(string? value) => Tab.IframeReferrerPolicy = value == DefaultReferrer ? null : FramePolicy.CleanReferrerPolicy(value);
+
+    /// <summary>
+    /// Choosing Custom for the first time starts from what the tab had, so ticking one more box (the camera, say) doesn't
+    /// mean rebuilding the rest by hand.
+    /// </summary>
+    private async Task SetSecurityAsync(IframeSecurity security)
+    {
+        if (security == IframeSecurity.Custom && Tab.IframeSandbox is null && Tab.IframeAllow is null && Tab.IframeReferrerPolicy is null)
+        {
+            await using var scope = Scopes.CreateAsyncScope();
+            var portal = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<PortalSettings>(PortalSettings.Section);
+            var current = FramePolicy.For(Tab, portal);
+            Tab.IframeSandbox = current.Sandbox ?? string.Empty;
+            Tab.IframeAllow = string.Join(' ', current.Features);
+            Tab.IframeReferrerPolicy = current.ReferrerPolicy;
+        }
+
+        Tab.IframeSecurity = security;
+    }
+
     private double IdleMinutes
     {
         get => Math.Round(Tab.TimeoutMs / 60000.0, 2);
@@ -215,7 +322,7 @@
         _savedUrl = IsNew ? null : Tab.Url;
         // Open Advanced straight away when something in it is already set, so nothing is hidden by surprise.
         _advancedOpen = Tab.GroupIdMax != GroupLevels.Admin || Tab.AddToAdmin || !string.IsNullOrWhiteSpace(Tab.LocalUrl) ||
-                        Tab.IsDefault || Tab.Preload || Tab.Timeout != TabTimeout.None || Tab.Ping;
+                        Tab.IsDefault || Tab.Preload || Tab.Timeout != TabTimeout.None || Tab.Ping || Tab.IframeSecurity != IframeSecurity.Recommended;
     }
 
     private void SetName(string? name)
@@ -304,7 +411,7 @@
             if (!IsNew && address == _savedUrl)
             {
                 await TabFrameHints.RecordAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<SettingsStore>(),
-                    Tab.Id, address, _frame.Verdict, CancellationToken.None);
+                    Tab.Id, address, portal, _frame.Verdict, CancellationToken.None);
             }
         }
         finally
@@ -323,7 +430,7 @@
 
         await using var scope = Scopes.CreateAsyncScope();
         await TabFrameHints.RecordAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<SettingsStore>(),
-            Tab.Id, Tab.Url, _frame.Verdict, CancellationToken.None);
+            Tab.Id, Tab.Url, new Uri(Navigation.BaseUri), _frame.Verdict, CancellationToken.None);
     }
 
     private async Task SaveAsync()

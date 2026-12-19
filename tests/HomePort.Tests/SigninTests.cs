@@ -313,7 +313,7 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
-    public async Task An_email_match_made_while_ordinary_does_not_reach_the_account_after_promotion()
+    public async Task Another_directory_name_that_is_an_accounts_email_never_reaches_that_account()
     {
         await UseLdapAsync(LdapSettings.Both);
         _fixture.Ldap.Accounts["jane@corp.test"] = "Jane-pass-1";
@@ -321,15 +321,18 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         _fixture.Ldap.Accounts["jane.doe@corp.com@corp.test"] = "Other-pass-1";
         using var created = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "jane"), ("password", "Jane-pass-1"));
 
-        // While jane is an ordinary user, a directory sign-in with her email reaches her account, as in Organizr...
+        // Typing jane's email finds her account, so the directory checks jane's own name and password: another directory
+        // person whose sign-in name happens to be her address doesn't get in (Organizr let them in), ordinary or not.
         using var whileOrdinary = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "jane.doe@corp.com"), ("password", "Other-pass-1"));
+        using var janeByEmail = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "jane.doe@corp.com"), ("password", "Jane-pass-1"));
         await _fixture.Factory.UpdateAsync(db => db.Users.Where(u => u.Username == "jane").ExecuteUpdateAsync(u => u.SetProperty(x => x.GroupId, GroupLevels.Admin), Cancel));
-        // ...but it left no link behind, so after her promotion it no longer does.
         using var afterPromotion = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "jane.doe@corp.com"), ("password", "Other-pass-1"));
         using var jane = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", "jane"), ("password", "Jane-pass-1"));
 
         Assert.Equal(HttpStatusCode.OK, created.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, whileOrdinary.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, whileOrdinary.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, janeByEmail.StatusCode);
+        Assert.DoesNotContain(_fixture.Ldap.Binds, b => b.Name == "jane.doe@corp.com@corp.test");
         Assert.Equal(HttpStatusCode.Unauthorized, afterPromotion.StatusCode);
         Assert.Null(SigninFixture.FindCookie(afterPromotion, AuthSetup.CookieName));
         Assert.Null(SigninFixture.FindCookie(afterPromotion, CompatKeys.CookiePrefix));
@@ -891,7 +894,8 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     [Fact]
     public async Task Editing_your_own_email_keeps_a_directory_admin_signing_in_through_the_directory()
     {
-        await UseLdapAsync(LdapSettings.External);
+        // The directory doesn't manage the address here, so its owner may change it.
+        await UseLdapAsync(LdapSettings.External, ldap => ldap.Attributes.NotSynced = ["Email"]);
         var name = "self-editor-" + Guid.NewGuid().ToString("N")[..6];
         _fixture.Ldap.Accounts[name + "@corp.test"] = "Dir-pass-1";
         using (var created = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), SigninFixture.NewIp(), ("username", name), ("password", "Dir-pass-1")))
@@ -1192,10 +1196,12 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
         _fixture.Ldap.DuringBind = null;
     }
 
-    private async Task UseLdapAsync(string mode)
+    private async Task UseLdapAsync(string mode, Action<LdapSettings>? change = null)
     {
         await UseSettingsAsync();
-        await _fixture.SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Mode = mode, Hosts = ["ldaps://dc.corp.test"], BaseDn = "DC=corp,DC=test", UserSuffix = "@corp.test" });
+        var ldap = new LdapSettings { Enabled = true, Mode = mode, Hosts = ["ldaps://dc.corp.test"], BaseDn = "DC=corp,DC=test", UserSuffix = "@corp.test" };
+        change?.Invoke(ldap);
+        await _fixture.SaveAsync(LdapSettings.Section, ldap);
     }
 
     private async Task<User> AddTwoFactorUserAsync(string name, string secret, IEnumerable<string>? recoveryCodes = null)

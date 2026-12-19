@@ -84,6 +84,34 @@ internal static class TabRules
         PortalMenu.KindOf(tab.Type, string.IsNullOrWhiteSpace(tab.Url) ? tab.LocalUrl : tab.Url) is not (TabKind.NewWindow or TabKind.AdminSettings);
 
     /// <summary>
+    /// Cleans up a tab's iframe security before it's saved: a preset HomePort doesn't know is Recommended, and Custom's
+    /// lists go through the same token filter as the portal settings.
+    /// </summary>
+    public static void NormalizeFrameSecurity(Tab tab)
+    {
+        if (!Enum.IsDefined(tab.IframeSecurity))
+        {
+            tab.IframeSecurity = IframeSecurity.Recommended;
+        }
+
+        tab.IframeSandbox = tab.IframeSandbox is null ? null : string.Join(' ', PortalSettings.Tokens(tab.IframeSandbox));
+        tab.IframeAllow = tab.IframeAllow is null ? null : string.Join(' ', PortalSettings.Tokens(tab.IframeAllow));
+        tab.IframeReferrerPolicy = FramePolicy.CleanReferrerPolicy(tab.IframeReferrerPolicy);
+    }
+
+    /// <summary>
+    /// Copies the editor's <paramref name="edited"/> tab onto the tracked <paramref name="existing"/> one and names the
+    /// fields that changed, for the audit entry (iframe security and its Custom values included).
+    /// </summary>
+    public static List<string> ApplyEdit(HomePortDb db, Tab existing, Tab edited)
+    {
+        NormalizeFrameSecurity(edited);
+        var entry = db.Entry(existing);
+        entry.CurrentValues.SetValues(edited);
+        return [.. entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name)];
+    }
+
+    /// <summary>
     /// Only one tab is the default, and only one that opens in the portal: a tab that doesn't loses the flag (the portal
     /// would ignore it) and leaves the others alone; one that does clears it on every other tab.
     /// </summary>

@@ -192,6 +192,10 @@ public sealed partial class OrganizrImport
                     // The old owner's 2FA state goes too (the stamp was rotated above).
                     user.TotpRecoveryCodes = null;
                     user.TotpLastStep = null;
+                    // So do their name and addresses: other addresses and the principal name are sign-in aliases.
+                    user.DisplayName = null;
+                    user.PrincipalName = null;
+                    user.OtherEmails = null;
                 }
 
                 idsByName.Remove(FoldAscii(user.Username));

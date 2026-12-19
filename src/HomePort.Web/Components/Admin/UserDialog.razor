@@ -1,20 +1,37 @@
 @using HomePort.Web.Users
+@using HomePort.Web.Users.Identity
 
 <MudDialog>
     <DialogContent>
         <MudStack Spacing="3">
-            @if (IsNew)
+            @if (_managedLabels.Count > 0)
             {
-                <MudTextField @bind-Value="_form.Username" Label="Username" Required="true" MaxLength="UserRules.UsernameLimit" Variant="Variant.Outlined" AutoFocus="true" />
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                    Fields with a lock come from @string.Join(" and ", _managedLabels) and can only be changed there.
+                </MudText>
             }
-            <MudTextField @bind-Value="_form.Email" Label="Email" InputType="InputType.Email" MaxLength="UserRules.EmailLimit" Variant="Variant.Outlined"
-                          HelperText="New accounts get their Gravatar picture from it" />
+            <MudTextField @bind-Value="_form.DisplayName" Label="Display name" MaxLength="IdentityValues.DisplayNameLimit" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          ReadOnly="@IsManaged(IdentityField.DisplayName)" HelperText="@Help(IdentityField.DisplayName, "Shown in the header and greetings; empty shows the user name")"
+                          Adornment="@LockAdornment(IdentityField.DisplayName)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.DisplayName)"
+                          AutoFocus="IsNew" />
+            <MudTextField @bind-Value="_form.Username" Label="User name" Required="@(!IsManaged(IdentityField.Username))" MaxLength="UserRules.UsernameLimit" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          ReadOnly="@IsManaged(IdentityField.Username)" HelperText="@Help(IdentityField.Username, "What people sign in with, and what other apps see")"
+                          Adornment="@LockAdornment(IdentityField.Username)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.Username)" />
+            <MudTextField @bind-Value="_form.PrincipalName" Label="Principal name" MaxLength="IdentityValues.PrincipalNameLimit" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          ReadOnly="@IsManaged(IdentityField.PrincipalName)" HelperText="@Help(IdentityField.PrincipalName, "Optional long sign-in name, for example name@example.com")"
+                          Adornment="@LockAdornment(IdentityField.PrincipalName)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.PrincipalName)" />
+            <MudTextField @bind-Value="_form.Email" Label="Email" InputType="InputType.Email" MaxLength="UserRules.EmailLimit" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          ReadOnly="@IsManaged(IdentityField.Email)" HelperText="@Help(IdentityField.Email, IsNew ? "New accounts get their Gravatar picture from it" : "The primary address")"
+                          Adornment="@LockAdornment(IdentityField.Email)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.Email)" />
+            <MudTextField @bind-Value="_form.OtherEmails" Label="Other email addresses" Lines="2" Sizing="InputSizing.Auto" MaxLines="6" Variant="Variant.Outlined" Margin="Margin.Dense"
+                          ReadOnly="@IsManaged(IdentityField.OtherEmails)" HelperText="@Help(IdentityField.OtherEmails, "One per line; people can sign in with any of them")"
+                          Adornment="@LockAdornment(IdentityField.OtherEmails)" AdornmentIcon="@Icons.Material.Outlined.Lock" AdornmentAriaLabel="@LockLabel(IdentityField.OtherEmails)" />
             @if (IsNew)
             {
-                <MudTextField @bind-Value="_form.Password" Label="Password" InputType="InputType.Password" Required="true" Variant="Variant.Outlined"
+                <MudTextField @bind-Value="_form.Password" Label="Password" InputType="InputType.Password" Required="true" Variant="Variant.Outlined" Margin="Margin.Dense"
                               HelperText="@($"At least {PasswordDialog.MinimumLength} characters")" />
             }
-            <MudSelect T="int" @bind-Value="_form.GroupId" Label="Group" Variant="Variant.Outlined" Disabled="IsSelf"
+            <MudSelect T="int" @bind-Value="_form.GroupId" Label="Group" Variant="Variant.Outlined" Margin="Margin.Dense" Disabled="IsSelf"
                        HelperText="@(IsSelf ? "You can't change your own group" : null)">
                 @foreach (var group in Groups.Where(g => CallerIsAdmin || g.Id != GroupLevels.Admin || g.Id == Form.GroupId))
                 {
@@ -35,22 +52,6 @@
 </MudDialog>
 
 @code {
-    /// <summary>What the dialog edits. Username and password are only used when adding.</summary>
-    public sealed class UserForm
-    {
-        public string Username { get; set; } = string.Empty;
-
-        public string? Email { get; set; }
-
-        public string Password { get; set; } = string.Empty;
-
-        public int GroupId { get; set; }
-
-        public bool Locked { get; set; }
-
-        public bool Disabled { get; set; }
-    }
-
     [CascadingParameter]
     private IMudDialogInstance Dialog { get; set; } = default!;
 
@@ -71,21 +72,44 @@
     [Parameter]
     public IReadOnlyList<Group> Groups { get; set; } = [];
 
+    /// <summary>
+    /// The fields a directory or single sign-on provider manages for this account (read-only here): the field's name
+    /// (<c>IdentityField</c>) to its source's label, as <c>UserIdentity.ManagedFieldsAsync</c> gives them.
+    /// </summary>
+    [Parameter]
+    public IReadOnlyDictionary<string, string> Managed { get; set; } = new Dictionary<string, string>();
+
     /// <summary>Stores the form; true when it worked. The dialog stays open otherwise.</summary>
     [Parameter, EditorRequired]
     public Func<UserForm, Task<bool>> Save { get; set; } = default!;
 
     private UserForm _form = new();
     private bool _saving;
+    private List<string> _managedLabels = [];
 
-    protected override void OnInitialized() => _form = new UserForm
+    protected override void OnInitialized()
     {
-        Username = Form.Username,
-        Email = Form.Email,
-        GroupId = Form.GroupId,
-        Locked = Form.Locked,
-        Disabled = Form.Disabled,
-    };
+        _form = new UserForm
+        {
+            Username = Form.Username,
+            Email = Form.Email,
+            DisplayName = Form.DisplayName,
+            PrincipalName = Form.PrincipalName,
+            OtherEmails = Form.OtherEmails,
+            GroupId = Form.GroupId,
+            Locked = Form.Locked,
+            Disabled = Form.Disabled,
+        };
+        _managedLabels = [.. Managed.Values.Distinct()];
+    }
+
+    private bool IsManaged(IdentityField field) => Managed.ContainsKey(field.ToString());
+
+    private string Help(IdentityField field, string otherwise) => Managed.TryGetValue(field.ToString(), out var source) ? $"From {source}" : otherwise;
+
+    private Adornment LockAdornment(IdentityField field) => IsManaged(field) ? Adornment.End : Adornment.None;
+
+    private string? LockLabel(IdentityField field) => Managed.TryGetValue(field.ToString(), out var source) ? $"Managed by {source}" : null;
 
     private async Task SaveAsync()
     {

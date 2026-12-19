@@ -87,6 +87,7 @@ public sealed class TabsCompatTests : IClassFixture<HomePortFactory>
         Assert.True(tab.Splash);
         Assert.True(tab.Ping);
         Assert.False(tab.Preload);
+        Assert.Equal(IframeSecurity.Recommended, tab.IframeSecurity);
         Assert.Contains(await _factory.AuditAsync("tab.create"), a => a.Detail!.Contains(name, StringComparison.Ordinal));
     }
 
