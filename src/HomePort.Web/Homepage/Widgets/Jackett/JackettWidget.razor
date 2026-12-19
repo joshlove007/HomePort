@@ -1,0 +1,16 @@
+@attribute [HomepageWidget(TypeId, "Jackett", Order = 31, RefreshSeconds = 600, EnabledKey = "homepageJackettEnabled",
+    SettingsPage = "/admin/homepage/jackett", Script = "js/widgets/indexers.js",
+    Description = "Searches every indexer set up in Jackett; Admins and Co-Admins can send a result to Jackett's blackhole folder.")]
+@inherits HomepageWidgetComponent
+@using HomePort.Web.Homepage.Widgets.Indexers
+
+<IndexerSearchCard Title="Jackett">
+    <p class="hp-widget-error" role="status" data-hp-text="problem" data-hp-show="problem" hidden></p>
+    <p class="hp-idx-summary" data-hp-text="summary" data-hp-show="summary" hidden></p>
+    <ul class="hp-idx-chips" data-hp-list="indexers" aria-label="Indexers">
+        <template>
+            <li data-hp-text="name" data-hp-attr="title:label"></li>
+        </template>
+    </ul>
+    <p class="hp-muted hp-idx-message" data-hp-text="more" data-hp-show="more" hidden></p>
+</IndexerSearchCard>
