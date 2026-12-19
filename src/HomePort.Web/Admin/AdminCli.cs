@@ -81,8 +81,9 @@ internal static class AdminCli
             // link-oidc reads the provider's discovery document, and the last-way check the Entra certificate, as sign-in does.
             builder.Services.AddOidcHttp();
             builder.Services.AddSingleton<EntraCertificate>();
-            // set-ldap-ca stores the directory's CA where the web app reads it.
-            builder.Services.AddSingleton(_ => LdapCertificateAuthority.ForDataPath(options.ResolvedDataPath));
+            // set-ldap-ca stores the directory's CA where the web app reads it, and leaves the trust folders a running web
+            // app may be binding with alone.
+            builder.Services.AddSingleton(_ => LdapCertificateAuthority.ForDataPath(options.ResolvedDataPath, removeEarlierFolders: false));
             await using var app = builder.Build();
             await app.MigrateHomePortDataAsync();
             var since = AccessGeneration.Current;

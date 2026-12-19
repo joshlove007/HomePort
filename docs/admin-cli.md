@@ -70,7 +70,7 @@ docker exec -i homeport dotnet HomePort.Web.dll admin set-ldap-ca - < /path/to/d
 
 or name a file the container can read (`admin set-ldap-ca /config/directory-root-ca.pem`; DER works too). Run it as
 the container's own user (no `-u root`): HomePort builds `certs/ldap-ca.d/` next to the file and must be able to write
-there. The web app picks the CA up at its next directory connection, without a restart. Then press *Test LDAP* on
+there. The web app picks the CA up at its next directory connection, without a restart. The command never removes the trust folders of earlier CAs (a running web app may be binding with one); the web app clears them at its next start. Then press *Test LDAP* on
 `/admin/signin` or sign in with a directory account; `certificate verify failed` means the CA or the server name is
 wrong. Remove or replace it later on `/admin/signin`.
 

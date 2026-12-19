@@ -24,12 +24,15 @@ public sealed partial class OrganizrImport
         ? Loose.Bool(value) == true
         : value is OrderedDictionary<string, object?> nested ? nested.Count > 0 : !string.IsNullOrWhiteSpace(Loose.Text(value));
 
+    /// <summary>Whether <c>verifyCertificate = false</c> really skips the directory's certificate check on this platform.</summary>
+    internal static bool CertificateCheckCanBeSkipped => OperatingSystem.IsWindows();
+
     /// <summary>
     /// The directory's TLS as it will run: <paramref name="ldap"/> is the section after the merge, with any TLS options or
     /// servers the import kept for a stored bind password (<see cref="KeepCredentialAddresses"/>), not Organizr's alone.
     /// A plain bind gets the "without TLS" warning. LDAPS and StartTLS: Organizr never checked the directory's
-    /// certificate, HomePort does (unless its own <c>verifyCertificate</c> is saved as off), so a private CA has to be
-    /// uploaded and an IP address as server name fails the name check.
+    /// certificate, HomePort does (unless its own <c>verifyCertificate</c> is saved as off where that's possible), so a
+    /// private CA has to be uploaded and an IP address as server name fails the name check.
     /// </summary>
     private static void WarnAboutLdapTls(Run run, JsonObject ldap)
     {
@@ -51,7 +54,9 @@ public sealed partial class OrganizrImport
             return;
         }
 
-        if (SettingsMap.Scalar(ldap["verifyCertificate"]) is false)
+        // Only Windows can turn the certificate check off (the directory client's CanSkipCertificateCheck); OpenLDAP on
+        // Linux, the container, checks it whatever verifyCertificate says. The dry run normally runs where HomePort will.
+        if (SettingsMap.Scalar(ldap["verifyCertificate"]) is false && CertificateCheckCanBeSkipped)
         {
             return;
         }

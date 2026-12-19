@@ -673,8 +673,13 @@ public sealed class AdminCliHostTests
     {
         using var data = new TempDirectory();
         using var ca = TestCertificates.CreateCa("CN=Synthetic Headless Root");
+        using var earlier = TestCertificates.CreateCa("CN=Synthetic Earlier Root");
         var file = Path.Combine(data.Path, "root.pem");
         await File.WriteAllTextAsync(file, ca.ExportCertificatePem(), TestContext.Current.CancellationToken);
+        // A running web app that already binds with an earlier CA's trust folder.
+        var web = LdapCertificateAuthority.ForDataPath(data.Path);
+        Assert.Equal((true, null), await web.SaveAsync(earlier.RawData, TestContext.Current.CancellationToken));
+        var webFolder = web.GetTrust(withDirectory: true).Directory!;
         using var output = new StringWriter();
         var previousDataPath = Environment.GetEnvironmentVariable("HomePort__DataPath");
         try
@@ -689,6 +694,11 @@ public sealed class AdminCliHostTests
 
         Assert.StartsWith("-----BEGIN CERTIFICATE-----", await File.ReadAllTextAsync(Path.Combine(data.Path, "certs", LdapCertificateAuthority.FileName), TestContext.Current.CancellationToken), StringComparison.Ordinal);
         Assert.Contains("Installed the directory's CA certificate", output.ToString(), StringComparison.Ordinal);
+        // The command's own folder is there, and the web app's earlier one wasn't removed under a bind that may use it.
+        Assert.True(Directory.Exists(webFolder));
+        Assert.Equal(2, Directory.GetDirectories(Path.GetDirectoryName(webFolder)!).Length);
+        // The web app moves to the new CA on its next connection; earlier folders go at its next start.
+        Assert.Equal(ca.RawData, Assert.Single(web.GetTrust(withDirectory: true).Certificates).RawData);
     }
 
     [Fact]

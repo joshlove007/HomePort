@@ -1654,7 +1654,8 @@ public sealed class OrganizrImportTests
         Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: the directory is reached over LDAPS or StartTLS", StringComparison.Ordinal));
         Assert.DoesNotContain(report.Warnings, w => w.Message.StartsWith("ldap: passwords go to the directory without TLS", StringComparison.Ordinal));
 
-        // HomePort's own certificate check switched off: nothing to upload, so no CA warning.
+        // HomePort's own certificate check saved as off: only Windows can skip it, so only there is nothing left to upload.
+        // On Linux (the container) OpenLDAP checks the certificate anyway, so the CA warning stays.
         await factory.UpdateAsync(async db =>
         {
             var row = await db.Settings.SingleAsync(s => s.Name == "ldap", Cancel);
@@ -1664,7 +1665,11 @@ public sealed class OrganizrImportTests
             await db.SaveChangesAsync(Cancel);
         });
         report = await RunAsync(factory, organizr, apply: false, new ImportOptions { SkipSecrets = true });
-        Assert.DoesNotContain(report.Warnings, w => w.Message.StartsWith("ldap: the directory is reached over LDAPS or StartTLS", StringComparison.Ordinal));
+        Assert.Equal(
+            !OperatingSystem.IsWindows(),
+            report.Warnings.Any(w => w.Message.StartsWith("ldap: the directory is reached over LDAPS or StartTLS", StringComparison.Ordinal)));
+        // The import's rule is the directory client's.
+        Assert.Equal(HomePort.Web.Auth.LdapGateway.CanSkipCertificateCheck, OrganizrImport.CertificateCheckCanBeSkipped);
     }
 
     [Fact]

@@ -83,7 +83,9 @@ The report flags what would surprise an admin moving from Organizr:
   address gets its own warning: the certificate's names are checked, so it fails unless the certificate lists that
   address. These warnings, and the one about a bind without TLS, look at the `ldap` section as the import leaves it:
   when a stored bind password makes the import keep HomePort's saved servers or TLS options ([Secrets](#secrets)),
-  those are what count, and a saved `verifyCertificate` of `false` means no CA warning.
+  those are what count. A saved `verifyCertificate` of `false` drops the CA warnings only when the import runs on
+  Windows, the one platform where the directory client can skip the check; on Linux (the container) OpenLDAP checks
+  the certificate whatever that setting says, so the warnings stay. Run the dry run where HomePort will run.
 - **Addresses on the loopback.** Each imported address HomePort's server actually calls that is `localhost`, in
   127.0.0.0/8 or `::1` is listed: inside a container that is HomePort itself. Which address that is comes from the
   same targets the credential rule compares (`CredentialBindings.ServerAddressesForImport`): an app's, widget's or
