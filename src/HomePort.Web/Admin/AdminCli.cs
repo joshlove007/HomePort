@@ -1,3 +1,4 @@
+using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Hosting;
 using HomePort.Data;
@@ -26,6 +27,9 @@ internal static class AdminCli
           link-oidc <user> <provider> <subject> [--issuer <issuer>]
                                              Link a single sign-on identity (Entra ID: the user's object id)
           unlink <user> <provider> [--force] Remove the account's link for a provider (or ldap)
+          set-ldap-ca <file>                 Install the directory's CA certificate (PEM or DER, root and
+                                             intermediates, no private key), as Upload CA certificate on
+                                             /admin/signin does; <file> - reads PEM from standard input
 
         <user> is the HomePort user name. Every command is recorded in the audit log as "command line".
         HomePort's data folder comes from HomePort__DataPath, as for the web app. See docs/admin-cli.md.
@@ -77,6 +81,8 @@ internal static class AdminCli
             // link-oidc reads the provider's discovery document, and the last-way check the Entra certificate, as sign-in does.
             builder.Services.AddOidcHttp();
             builder.Services.AddSingleton<EntraCertificate>();
+            // set-ldap-ca stores the directory's CA where the web app reads it.
+            builder.Services.AddSingleton(_ => LdapCertificateAuthority.ForDataPath(options.ResolvedDataPath));
             await using var app = builder.Build();
             await app.MigrateHomePortDataAsync();
             var since = AccessGeneration.Current;
@@ -133,6 +139,9 @@ internal static class AdminCli
         public override Task<string?> ReadLineAsync() => Task.FromResult(ReadLine());
 
         public override ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken) => ValueTask.FromResult(ReadLine());
+
+        // set-ldap-ca - reads a whole PEM file, only ever from redirected input (nothing is typed at a terminal).
+        public override int Read() => Console.IsInputRedirected ? Console.In.Read() : -1;
 
         private string ReadHidden(string prompt)
         {

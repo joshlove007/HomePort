@@ -519,6 +519,58 @@ public sealed class AdminCliTests : IDisposable
         public override ValueTask<string?> ReadLineAsync(CancellationToken cancellationToken) => throw new InvalidOperationException("The password was asked for.");
     }
 
+    [Fact]
+    public async Task Set_ldap_ca_installs_the_directory_ca_where_the_sign_in_page_keeps_it()
+    {
+        using var data = new TempDirectory();
+        using var ca = TestCertificates.CreateCa("CN=Synthetic Directory Root");
+        var file = Path.Combine(data.Path, "directory-root.der");
+        await File.WriteAllBytesAsync(file, ca.RawData, Ct);
+
+        var (code, output) = await RunAsync(string.Empty, "set-ldap-ca", file);
+
+        Assert.Equal(0, code);
+        Assert.Contains("CN=Synthetic Directory Root, valid until", output, StringComparison.Ordinal);
+        // The directory here is plain LDAP, so the CA only counts once TLS is on; the command says so.
+        Assert.Contains("isn't set to LDAPS or StartTLS", output, StringComparison.Ordinal);
+        var authority = _factory.Services.GetRequiredService<LdapCertificateAuthority>();
+        Assert.Equal(Path.Combine(_factory.DataPath, "certs", LdapCertificateAuthority.FileName), authority.FilePath);
+        Assert.Equal(ca.RawData, Assert.Single(authority.GetTrust().Certificates).RawData);
+        var audit = await LastAuditAsync();
+        Assert.Equal(("ldap.ca", "LDAP CA certificate uploaded", "command line"), (audit.Action, audit.Detail, audit.Username));
+
+        // Piped in as PEM ("-"), it replaces the previous one, as an upload on the page does.
+        using var next = TestCertificates.CreateCa("CN=Synthetic Next Root");
+        Assert.Equal(0, (await RunAsync(next.ExportCertificatePem(), "set-ldap-ca", "-")).Code);
+        Assert.Equal(next.RawData, Assert.Single(authority.GetTrust().Certificates).RawData);
+    }
+
+    [Fact]
+    public async Task Set_ldap_ca_refuses_what_the_upload_refuses_and_keeps_the_installed_ca()
+    {
+        using var data = new TempDirectory();
+        using var ca = TestCertificates.CreateCa("CN=Synthetic Kept Root");
+        using var key = System.Security.Cryptography.ECDsa.Create();
+        Assert.Equal(0, (await RunAsync(ca.ExportCertificatePem(), "set-ldap-ca", "-")).Code);
+        var big = Path.Combine(data.Path, "big.pem");
+        await File.WriteAllTextAsync(big, new string('A', 70 * 1024), Ct);
+
+        var withKey = await RunAsync(ca.ExportCertificatePem() + "\n" + new string(key.ExportPkcs8PrivateKeyPem()), "set-ldap-ca", "-");
+        var notACertificate = await RunAsync("not a certificate", "set-ldap-ca", "-");
+        var tooBig = await RunAsync(string.Empty, "set-ldap-ca", big);
+        var missing = await RunAsync(string.Empty, "set-ldap-ca", Path.Combine(data.Path, "missing.pem"));
+        var nothingPiped = await RunAsync(string.Empty, "set-ldap-ca", "-");
+
+        Assert.All([withKey, notACertificate, tooBig, missing, nothingPiped], result => Assert.Equal(1, result.Code));
+        Assert.Contains("without a private key", withKey.Output, StringComparison.Ordinal);
+        Assert.Contains("at most 64 KB", tooBig.Output, StringComparison.Ordinal);
+        Assert.Contains("There's no file at", missing.Output, StringComparison.Ordinal);
+        Assert.Contains("Pipe the PEM file in", nothingPiped.Output, StringComparison.Ordinal);
+        Assert.Equal(ca.RawData, Assert.Single(_factory.Services.GetRequiredService<LdapCertificateAuthority>().GetTrust().Certificates).RawData);
+        Assert.Equal("admin-cli.refused", (await LastAuditAsync()).Action);
+        Assert.Null(AdminCommands.Parse(["set-ldap-ca"]));
+    }
+
     private async Task<(int Code, string Output)> RunAsync(string input, params string[] args)
     {
         using var reader = new StringReader(input);
@@ -614,6 +666,29 @@ public sealed class AdminCliHostTests
         Assert.Equal(0, exitCode);
         Assert.Contains("No Admin can sign in right now", output.ToString(), StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(data.Path, DatabaseSetup.DatabaseFileName)));
+    }
+
+    [Fact]
+    public async Task Set_ldap_ca_writes_into_the_data_folder_of_a_headless_install()
+    {
+        using var data = new TempDirectory();
+        using var ca = TestCertificates.CreateCa("CN=Synthetic Headless Root");
+        var file = Path.Combine(data.Path, "root.pem");
+        await File.WriteAllTextAsync(file, ca.ExportCertificatePem(), TestContext.Current.CancellationToken);
+        using var output = new StringWriter();
+        var previousDataPath = Environment.GetEnvironmentVariable("HomePort__DataPath");
+        try
+        {
+            Environment.SetEnvironmentVariable("HomePort__DataPath", data.Path);
+            Assert.Equal(0, await AdminCli.TryRunAsync(["admin", "set-ldap-ca", file], TextReader.Null, output));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("HomePort__DataPath", previousDataPath);
+        }
+
+        Assert.StartsWith("-----BEGIN CERTIFICATE-----", await File.ReadAllTextAsync(Path.Combine(data.Path, "certs", LdapCertificateAuthority.FileName), TestContext.Current.CancellationToken), StringComparison.Ordinal);
+        Assert.Contains("Installed the directory's CA certificate", output.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

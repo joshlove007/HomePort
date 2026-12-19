@@ -215,7 +215,8 @@ chain to a trusted CA and name the server in `hosts`), and the import report war
 given as an IP address ([Before you switch](#before-you-switch)). An Active Directory whose certificate comes from its own
 (enterprise) CA therefore stops working over LDAPS or StartTLS after the import until an Admin uploads that CA:
 *Admin > Settings > Sign-in*, LDAP card, *Upload CA certificate* (PEM or DER, the root and any intermediates, at most
-64 KB, no private key). It is stored as `<DataPath>/certs/ldap-ca.pem` (written to a temporary file and then moved
+64 KB, no private key), or, before anyone can sign in, installs it with `admin set-ldap-ca` ([admin-cli.md](admin-cli.md#installing-the-directorys-ca)),
+which runs the same checks. It is stored as `<DataPath>/certs/ldap-ca.pem` (written to a temporary file and then moved
 into place) and, while it's there, the directory's certificate must chain to it and only to it; the host name is still
 checked, so use the name in the certificate (for example `ldaps://dc1.corp.example.com`, not an IP address). With several servers, HomePort tries them one at a time in the configured order, checks each certificate against the name of the server it came from, and moves to the next only when one can't be reached or its certificate is refused. *Test
 LDAP* shows the library's reason when the check fails (for example `certificate verify failed (unable to get local

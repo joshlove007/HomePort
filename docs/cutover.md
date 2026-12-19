@@ -181,8 +181,19 @@ Set this up **before anyone signs in**. In `external` mode it's the only way in 
 sign-on: that mode checks the directory and nothing else, so neither `admin set-password` nor the password form at
 `/signin?local=1` gets past a directory HomePort refuses, and the CA upload page needs a signed-in Admin.
 
-1. Put the directory's CA (root and any intermediates, PEM, certificates only, no private key, at most 64 KB) where
-   HomePort looks for an uploaded one, readable by the container's user:
+1. Install the directory's CA (root and any intermediates, PEM or DER, certificates only, no private key, at most
+   64 KB) with the admin command, piping it in from the host:
+
+   ```bash
+   sudo docker exec -i homeport dotnet HomePort.Web.dll admin set-ldap-ca - < /path/to/directory-root-ca.pem
+   ```
+
+   It runs the same checks as *Upload CA certificate* on `/admin/signin` and stores the file where that does,
+   `config/certs/ldap-ca.pem`, owned by the container's user (so leave out `-u root`). It prints the certificates it
+   installed. HomePort reads it at the next directory connection (no restart) and builds `certs/ldap-ca.d/` next to
+   it. While the file is there, only it is trusted for the directory; replace or remove it on `/admin/signin` later.
+
+   Placing the file by hand works too, as long as uid 1654 can read the file and write the folder:
 
    ```bash
    sudo mkdir -p /volume1/docker/homeport/config/certs
@@ -191,10 +202,6 @@ sign-on: that mode checks the directory and nothing else, so neither `admin set-
    sudo chmod 700 /volume1/docker/homeport/config/certs
    sudo chmod 600 /volume1/docker/homeport/config/certs/ldap-ca.pem
    ```
-
-   HomePort reads it at the next directory connection (no restart) and builds `certs/ldap-ca.d/` next to it itself,
-   so the folder must stay writable by uid 1654. While the file is there, only it is trusted for the directory. It's the
-   same file *Upload CA certificate* on `/admin/signin` writes, so you can replace it there later.
 2. The server name has to be one the certificate names. If Organizr's host field holds an IP address, in `external`
    mode change `authBackendHost` in **your copy** of `config.php` to the directory server's name before importing
    (Organizr's own file stays as it is), and again before the final re-import. In `both` mode you can instead change it
@@ -384,7 +391,7 @@ Before the switch:
 - [ ] HomePort is healthy on the test host, no "Ignored X-Forwarded" warning, admin pages respond.
 - [ ] Dry-run report read: no skipped users, every warning handled or accepted, unmapped features checked.
 - [ ] `admin list-admins` shows the Admin you'll use with `can sign in yes`, and you signed in with it.
-- [ ] LDAPS/StartTLS: CA in `config/certs/ldap-ca.pem` before the first sign-in, server name matches the certificate,
+- [ ] LDAPS/StartTLS: CA installed (`admin set-ldap-ca`, or `config/certs/ldap-ca.pem`) before the first sign-in, server name matches the certificate,
       *Test LDAP* passes, a directory user can sign in.
 - [ ] Each SSO provider works on the test host (extra redirect URI registered).
 - [ ] Tabs, categories, groups, users and homepage widgets match Organizr.

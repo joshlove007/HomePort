@@ -30,6 +30,13 @@ Windows, OpenLDAP's check on Linux.
 HOMEPORT_LDAP_TLS=1 dotnet test --project tests/HomePort.Tests -c Release
 ```
 
+To try a directory CA against a local install without signing in, install it as a headless install would, with the
+admin command (`LdapCertificateAuthority.SaveAsync`, the same checks and file as the upload on `/admin/signin`):
+
+```bash
+dotnet run --project src/HomePort.Web -- admin set-ldap-ca path/to/ca.pem      # or "-" to read PEM from standard input
+```
+
 When the tests themselves run in a container (Docker socket mounted), the server's published ports aren't reachable
 on `localhost`; put both containers on one network and set `HOMEPORT_LDAP_TLS_NETWORK=<network>`, and the server is
 reached by its container name instead.

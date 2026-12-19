@@ -33,6 +33,9 @@ internal sealed class LdapCertificateAuthority(string certsDirectory)
     /// <summary>Where the uploaded CA lives.</summary>
     public string FilePath => Path.Combine(certsDirectory, FileName);
 
+    /// <summary>The CA of the install whose data folder is <paramref name="dataPath"/>, as the web app and the admin command use it.</summary>
+    public static LdapCertificateAuthority ForDataPath(string dataPath) => new(Path.Combine(dataPath, "certs"));
+
     /// <summary>Generated per CA content; never edit it, it's rebuilt from <see cref="FilePath"/>.</summary>
     private string TrustRoot => Path.Combine(certsDirectory, "ldap-ca.d");
 

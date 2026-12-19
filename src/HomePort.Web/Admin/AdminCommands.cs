@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Integrations;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Components.Admin;
@@ -18,7 +19,9 @@ internal static class AdminCommands
 {
     public static readonly CurrentUser Caller = new(null, "command line", GroupLevels.Admin, null);
 
-    internal sealed record Command(string Name, string? User = null, string? Provider = null, string? Subject = null, string? Issuer = null, bool Force = false, string? Email = null);
+    internal sealed record Command(
+        string Name, string? User = null, string? Provider = null, string? Subject = null, string? Issuer = null, bool Force = false, string? Email = null,
+        string? CertificatePath = null);
 
     /// <summary>A command's outcome: what to print, and whether it worked.</summary>
     private sealed record Outcome(string Message, AdminError? Error = null)
@@ -41,6 +44,7 @@ internal static class AdminCommands
         ["link-oidc", var user, var provider, var subject, "--issuer", var issuer] => new("link-oidc", user, provider.ToLowerInvariant(), subject, issuer),
         ["unlink", var user, var provider] => new("unlink", user, provider.ToLowerInvariant()),
         ["unlink", var user, var provider, "--force"] => new("unlink", user, provider.ToLowerInvariant(), Force: true),
+        ["set-ldap-ca", var path] when path.Length > 0 => new("set-ldap-ca", CertificatePath: path),
         _ => null,
     };
 
@@ -63,6 +67,11 @@ internal static class AdminCommands
         if (command.Name == "create-admin")
         {
             return await CreateAdminAsync(services, command, input, output);
+        }
+
+        if (command.Name == "set-ldap-ca")
+        {
+            return await SetLdapCaAsync(services, command, input, output);
         }
 
         // Asked before the write transaction starts (typing takes a while, and so may the identity provider), and only
@@ -262,6 +271,89 @@ internal static class AdminCommands
         lines.Add($"Moving from Organizr? Its import keeps Organizr's user ids, so it replaces any account with the same id (this one is id {user.Id.ToString(CultureInfo.InvariantCulture)}), " +
                   "password, two-factor sign-in and sessions included. Follow the cutover steps in docs/import.md and docs/admin-cli.md rather than creating Admins first.");
         return new Outcome(string.Join(Environment.NewLine, lines));
+    }
+
+    /// <summary>
+    /// <c>set-ldap-ca</c>: installs the directory's CA with the same checks and storage as Upload CA certificate on
+    /// /admin/signin (<see cref="LdapCertificateAuthority.SaveAsync"/>, audited as <c>ldap.ca</c>), for an install where
+    /// nobody can sign in yet: directory-only sign-in over LDAPS or StartTLS needs the CA before the first sign-in.
+    /// <c>-</c> reads PEM from standard input, so the file needn't be copied into the container first.
+    /// </summary>
+    private static async Task<int> SetLdapCaAsync(IServiceProvider services, Command command, TextReader input, TextWriter output)
+    {
+        var (upload, problem) = command.CertificatePath == "-" ? await ReadPemAsync(input) : ReadCertificateFile(command.CertificatePath!);
+        if (problem is not null)
+        {
+            return await RefuseAsync(services, command, output, problem);
+        }
+
+        var authority = services.GetRequiredService<LdapCertificateAuthority>();
+        var (saved, error) = await authority.SaveAsync(upload!, CancellationToken.None);
+        if (!saved)
+        {
+            return await RefuseAsync(services, command, output, error!);
+        }
+
+        var ldap = await InScopeAsync(services, async (scope, db) =>
+        {
+            AdminAudit.Add(db, Caller, scope.GetRequiredService<TimeProvider>(), "ldap.ca", "LDAP CA certificate uploaded");
+            await db.SaveChangesAsync();
+            return await scope.GetRequiredService<SettingsStore>().GetAsync<LdapSettings>(LdapSettings.Section);
+        });
+        if (error is not null)
+        {
+            // Stored, but the trust folder can't be written yet: LDAP over TLS is refused until it can.
+            await output.WriteLineAsync(error);
+            return 1;
+        }
+
+        var certificates = authority.GetTrust().Certificates;
+        await output.WriteLineAsync($"Installed the directory's CA certificate ({certificates.Count.ToString(CultureInfo.InvariantCulture)} certificate(s)) as {authority.FilePath}:");
+        foreach (var certificate in certificates)
+        {
+            await output.WriteLineAsync($"  {Printable(certificate.Subject)}, valid until {certificate.NotAfter.ToUniversalTime():yyyy-MM-dd}");
+        }
+
+        await output.WriteLineAsync("HomePort uses it from the next directory connection, without a restart. The directory's certificate must chain to it " +
+                                    "and name the server as the LDAP settings write it (an IP address only works when the certificate lists it).");
+        if (!ldap.Endpoints().UseSsl && !ldap.UseStartTls)
+        {
+            await output.WriteLineAsync("Note: the directory isn't set to LDAPS or StartTLS, so the CA only counts once it is.");
+        }
+
+        await output.WriteLineAsync("Check it with Test LDAP at /admin/signin, or by signing in with a directory account.");
+        return 0;
+    }
+
+    private const string CertificateTooBig = "Use a CA certificate (PEM or DER) of at most 64 KB, without a private key.";
+
+    /// <summary>PEM text from standard input, at most <see cref="CustomCertificateAuthority.MaxFileBytes"/> characters.</summary>
+    private static async Task<(byte[]? Upload, string? Problem)> ReadPemAsync(TextReader input)
+    {
+        var buffer = new char[CustomCertificateAuthority.MaxFileBytes + 1];
+        var read = await input.ReadBlockAsync(buffer.AsMemory(), CancellationToken.None);
+        return read == 0 ? (null, "No certificate given. Pipe the PEM file in, for example: docker exec -i homeport dotnet HomePort.Web.dll admin set-ldap-ca - < ca.pem")
+            : read > CustomCertificateAuthority.MaxFileBytes ? (null, CertificateTooBig)
+            : (System.Text.Encoding.UTF8.GetBytes(buffer, 0, read), null);
+    }
+
+    /// <summary>The file's bytes, refused before reading when it's bigger than <see cref="CustomCertificateAuthority.MaxFileBytes"/>.</summary>
+    private static (byte[]? Upload, string? Problem) ReadCertificateFile(string path)
+    {
+        try
+        {
+            var file = new FileInfo(Path.GetFullPath(path));
+            if (!file.Exists)
+            {
+                return (null, $"There's no file at {Printable(path)}. Inside the container, use a path the container sees, or - to pipe the file in.");
+            }
+
+            return file.Length > CustomCertificateAuthority.MaxFileBytes ? (null, CertificateTooBig) : (File.ReadAllBytes(file.FullName), null);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return (null, "The file couldn't be read. Check the path and that HomePort's user may read it.");
+        }
     }
 
     /// <summary>
