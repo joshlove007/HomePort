@@ -214,6 +214,40 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         Assert.True(html.IndexOf("id=\"hp-palette\"", StringComparison.Ordinal) > html.IndexOf("class=\"hp-admin\"", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task The_gate_shows_an_empty_state_without_column_headings_until_an_app_is_added()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-gate-empty", GroupLevels.Admin));
+        await _factory.UpdateAsync(async db => await db.GatedApps.ExecuteDeleteAsync(Ct));
+
+        var empty = await GetHtmlAsync(client, "/admin/gate");
+        await _factory.UpdateAsync(async db =>
+        {
+            db.GatedApps.Add(new GatedApp { Host = "app.example.test", BackendUrl = "http://192.0.2.10:8080" });
+            await db.SaveChangesAsync(Ct);
+        });
+        var one = await GetHtmlAsync(client, "/admin/gate");
+        await _factory.UpdateAsync(async db => await db.GatedApps.ExecuteDeleteAsync(Ct));
+
+        Assert.Contains("<div class=\"hp-gate-empty\">", empty, StringComparison.Ordinal);
+        Assert.DoesNotContain("<thead", empty, StringComparison.Ordinal);
+        Assert.DoesNotContain("<div class=\"hp-gate-empty\">", one, StringComparison.Ordinal);
+        Assert.Contains("<thead", one, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Page_help_folds_under_the_description_as_learn_more()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-help", GroupLevels.Admin));
+
+        var html = await GetHtmlAsync(client, "/admin/user-attributes");
+
+        var header = Regex.Match(html, "(?s)<div class=\"hp-page-header\">.*?<div class=\"hp-page-body\">").Value;
+        Assert.Matches("(?s)hp-page-description.*?<details class=\"hp-page-more\">\\s*<summary>Learn more</summary>", header);
+        Assert.Contains("HomePort never renames an account", header, StringComparison.Ordinal);
+        Assert.DoesNotContain("hp-page-help", html, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("/admin/gate")]
     [InlineData("/admin/oidc")]
