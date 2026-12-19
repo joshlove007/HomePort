@@ -494,6 +494,24 @@ public sealed class OidcAdminActionsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_stored_client_secret_follows_a_new_discovery_url_only_when_typed_again()
+    {
+        await _test.ConfigureAsync();
+        var admin = await CallerAsync(await _test.AddUserAsync("root", GroupLevels.Admin));
+        OidcProviderSettings At(string discoveryUrl) => new() { Enabled = true, ClientId = FakeIdp.ClientId, DiscoveryUrl = discoveryUrl };
+        const string Elsewhere = "https://evil.example.test/.well-known/openid-configuration";
+
+        Assert.Equal(OidcAdminActions.ReenterClientSecret, await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", At(Elsewhere), SecretStore.Masked, Ct));
+        Assert.Equal(FakeIdp.DiscoveryUrl, (await StoredProviderAsync()).DiscoveryUrl);
+        Assert.Equal((FakeIdp.ClientId, FakeIdp.ClientSecret), await ProviderAsync());
+
+        // The same provider keeps it; typed again (or cleared) it may go to the new one.
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", At(FakeIdp.DiscoveryUrl), SecretStore.Masked, Ct));
+        Assert.Null(await OidcAdminActions.SaveProviderAsync(_test.Scopes, admin, "keycloak", At(Elsewhere), "synthetic-new", Ct));
+        Assert.Equal((FakeIdp.ClientId, "synthetic-new"), await ProviderAsync());
+    }
+
+    [Fact]
     public async Task Only_admins_switch_a_provider_to_public_client_mode_and_only_to_known_modes()
     {
         await _test.ConfigureAsync();

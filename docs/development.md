@@ -1219,6 +1219,10 @@ it applies pending migrations.
   ignored), keep the stored value; an empty string clears it; anything else replaces it. `SecretStore.ApplyAsync(name, submitted)`
   does exactly that; decide "keep the stored secret" (and "type it again for a new URL") with `SecretStore.KeepsStored`,
   never with your own comparison, so the check and the save always agree.
+- A stored credential only stays with the address it was saved for (`Settings/CredentialBindings`): a change to the URL
+  (the directory's servers, an OIDC discovery URL or tenant) or weaker TLS needs it typed again or cleared. The config
+  API, the importer and the settings pages all apply it; a page compares its form with the stored settings using
+  `CredentialBindings.NeedsSecretsAgain(section, stored, form)` and says why before the save is refused.
 - Never log a secret value, never put one in an exception message, an audit entry, an export or a diagnostics page.
 - The Data Protection keys in `<DataPath>/keys` are what make the stored secrets readable. Back them up with the
   database; without them every stored secret has to be entered again.

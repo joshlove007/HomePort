@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using HomePort.Data;
+using HomePort.Web.Auth;
+using HomePort.Web.Components.Admin;
 using HomePort.Web.Settings;
 using Microsoft.Extensions.DependencyInjection;
 using static HomePort.Tests.CompatCalls;
@@ -321,6 +323,32 @@ public sealed class ConfigTrustTests : IDisposable
         (await PutAsync(admin, "authBackendHost", "ldaps://dc1.example.test, ldap://dc2.example.test")).AssertError(HttpStatusCode.UnprocessableEntity, again);
         (await PutAsync(admin, "authBackendHost", "ldaps://dc1.example.test:389, ldap://dc2.example.test")).AssertSuccess("Config items updated");
         Assert.Equal("synthetic-bind", await SecretAsync("ldap.bindPassword"));
+    }
+
+    [Fact]
+    public async Task The_sign_in_page_keeps_the_stored_bind_password_only_for_the_same_directory()
+    {
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var settings = scope.ServiceProvider.GetRequiredService<SettingsStore>();
+        var secrets = scope.ServiceProvider.GetRequiredService<SecretStore>();
+        await settings.SaveAsync(LdapSettings.Section, new LdapSettings { Enabled = true, Hosts = ["ldap://dc1.example.test"], UseStartTls = true }, Cancel);
+        LdapSettings Form(string hosts, bool startTls = true, bool verify = true) =>
+            new() { Enabled = true, Hosts = [hosts], UseStartTls = startTls, VerifyCertificate = verify, BaseDn = "dc=changed,dc=test" };
+        Task<bool> MayKeepAsync(LdapSettings form, string? password = SecretStore.Masked) =>
+            SigninSettingsPage.MayKeepBindPasswordAsync(settings, secrets, form, password, Cancel);
+
+        // Nothing stored yet: nothing to protect.
+        Assert.True(await MayKeepAsync(Form("ldap://evil.example.test")));
+
+        await secrets.SetAsync(LdapSettings.BindPasswordSecret, "synthetic-bind", Cancel);
+        Assert.True(await MayKeepAsync(Form("ldap://DC1.example.test:389")));
+        Assert.False(await MayKeepAsync(Form("ldap://evil.example.test")));
+        Assert.False(await MayKeepAsync(Form("ldap://dc1.example.test", startTls: false)));
+        Assert.False(await MayKeepAsync(Form("ldap://dc1.example.test", verify: false)));
+        Assert.False(await MayKeepAsync(Form("ldap://evil.example.test"), password: null));
+        // Typed again or cleared, the change is fine.
+        Assert.True(await MayKeepAsync(Form("ldap://evil.example.test"), password: "synthetic-other"));
+        Assert.True(await MayKeepAsync(Form("ldap://evil.example.test"), password: string.Empty));
     }
 
     [Theory]

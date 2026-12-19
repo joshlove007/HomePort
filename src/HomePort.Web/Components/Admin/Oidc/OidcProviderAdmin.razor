@@ -64,13 +64,26 @@ else if (_provider is not null)
                 }
             </MudSelect>
 
-            @if (!(_preset.IsEntra && _provider.UsesCertificate) && !_provider.IsPublicClient)
+            @if (UsesSecret || ProviderMoved)
             {
+                @if (ProviderMoved && SecretStore.IsMasked(_secret))
+                {
+                    <MudAlert Severity="Severity.Warning" Class="mt-4">
+                        @OidcAdminActions.ReenterClientSecret
+                        @if (!UsesSecret)
+                        {
+                            <text> With what you chose above HomePort doesn't use one, so clearing it is fine.</text>
+                        }
+                    </MudAlert>
+                }
                 <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_secret" Label="Client secret" InputType="InputType.Password" Class="mt-4"
-                              HelperText="Write-only. Leave as is to keep the stored secret, clear it to remove it." />
-                <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.ClientSecretFile" Label="Or read the secret from a file" Placeholder="file:/run/secrets/oidc_client_secret" Class="mt-4" />
-                <MudDatePicker Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Date="_secretExpires" Label="Client secret expires" Editable="true" Clearable="true" Class="mt-4"
-                               HelperText="Admins are warned 30 days before." />
+                              HelperText="Write-only. Leave as is to keep the stored secret, clear it to remove it. Type it again when you change the discovery URL or tenant." />
+                @if (UsesSecret)
+                {
+                    <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_provider.ClientSecretFile" Label="Or read the secret from a file" Placeholder="file:/run/secrets/oidc_client_secret" Class="mt-4" />
+                    <MudDatePicker Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Date="_secretExpires" Label="Client secret expires" Editable="true" Clearable="true" Class="mt-4"
+                                   HelperText="Admins are warned 30 days before." />
+                }
             }
 
             <MudTextField Immediate="true" Variant="Variant.Outlined" Margin="Margin.Dense" @bind-Value="_scopes" Label="Scopes" Placeholder="@_preset.DefaultScopes" HelperText="Comma-separated." Class="mt-4" />
@@ -201,6 +214,18 @@ else if (_provider is not null)
     private bool _isAdmin;
     private (int Status, string Message)? _testResult;
     private bool _busy;
+    private OidcProviderSettings? _stored;
+    private bool _hasStoredSecret;
+
+    private bool UsesSecret => _provider is not null && !(_preset!.IsEntra && _provider.UsesCertificate) && !_provider.IsPublicClient;
+
+    /// <summary>
+    /// The form points at another provider than the stored client secret was saved for (<see cref="HomePort.Web.Settings.CredentialBindings"/>),
+    /// so saving needs the secret typed again or cleared. Shown until saved, whatever the secret field holds.
+    /// </summary>
+    private bool ProviderMoved =>
+        _hasStoredSecret && _stored is not null && _provider is not null &&
+        HomePort.Web.Settings.CredentialBindings.NeedsSecretsAgain(OidcProviderSettings.SectionFor(_preset!.Id), _stored, _provider);
 
     [CascadingParameter]
     private Task<AuthenticationState> AuthenticationState { get; set; } = default!;
@@ -237,6 +262,7 @@ else if (_provider is not null)
         _isAdmin = await OidcAdminActions.IsAdminAsync(Scopes, _caller, CancellationToken.None);
         await using var scope = Scopes.CreateAsyncScope();
         _provider = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(_preset!.Id));
+        _stored = FormSnapshot.Copy(_provider);
         if (!_preset.IsEntra && _provider.UsesCertificate)
         {
             // Only Entra signs with HomePort's certificate; sign-in treats anything else as a client secret.
@@ -250,6 +276,7 @@ else if (_provider is not null)
         _global = global;
         _scopes = string.Join(",", _provider.Scopes);
         _secretExpires = _provider.ClientSecretExpiryDate?.ToDateTime(TimeOnly.MinValue);
+        _hasStoredSecret = await scope.ServiceProvider.GetRequiredService<SecretStore>().ExistsAsync(OidcProviderSettings.SecretName(_preset.Id));
         _secret = await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(OidcProviderSettings.SecretName(_preset.Id)) is null ? string.Empty : SecretStore.Masked;
         _certificate = _preset.IsEntra ? Certificates.Current : null;
         await LoadLinksAsync();
@@ -296,8 +323,14 @@ else if (_provider is not null)
 
             if (await OidcAdminActions.SaveProviderAsync(Scopes, _caller, _preset!.Id, _provider, _secret, CancellationToken.None) is { } refused)
             {
-                _isAdmin = false;
                 Snackbar.Add(refused, Severity.Error);
+                if (refused == OidcAdminActions.ReenterClientSecret)
+                {
+                    // Nothing was saved; keep the form so the secret can be typed (or cleared) and saved again.
+                    return;
+                }
+
+                _isAdmin = false;
             }
             else
             {

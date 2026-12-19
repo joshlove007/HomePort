@@ -1,5 +1,6 @@
 using System.Data;
 using HomePort.Data;
+using HomePort.Web.Settings;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Auth.Oidc;
@@ -20,6 +21,9 @@ internal static class OidcAdminActions
     public const string GlobalAdminOnly = "Only Admins can change who can sign in, which group people get and how groups are mapped.";
     public const string AdminGroupsAdminOnly = "Only Admins can map people to the Admin or Co-Admin group.";
     public const string UnknownClientAuth = "Choose how HomePort proves itself to the provider: a client secret, nothing (a public client) or, for Entra ID, a certificate.";
+    public const string ReenterClientSecret =
+        "Enter the client secret again, or clear it. You changed where HomePort finds this provider (the discovery URL or tenant), " +
+        "and HomePort only sends a stored secret to the provider it was saved for.";
 
     /// <summary>The caller's group as it is now, or null when their session is no longer active.</summary>
     internal static async Task<int?> CurrentGroupAsync(HomePortDb db, CurrentUser caller, DateTime now, CancellationToken cancellationToken) =>
@@ -92,10 +96,19 @@ internal static class OidcAdminActions
             }
 
             var store = services.GetRequiredService<SettingsStore>();
+            var secrets = services.GetRequiredService<SecretStore>();
+            var section = OidcProviderSettings.SectionFor(providerId);
+            var stored = await store.GetAsync<OidcProviderSettings>(section, cancellationToken);
+            if (SecretStore.IsMasked(secret) && await secrets.ExistsAsync(OidcProviderSettings.SecretName(providerId), cancellationToken) &&
+                CredentialBindings.NeedsSecretsAgain(section, stored, submitted))
+            {
+                return ReenterClientSecret;
+            }
+
             // The attribute mapping has its own page (User attributes); keep what that saved.
-            submitted.Attributes = (await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(providerId), cancellationToken)).Attributes;
-            await store.SaveAsync(OidcProviderSettings.SectionFor(providerId), submitted, cancellationToken);
-            await services.GetRequiredService<SecretStore>().ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
+            submitted.Attributes = stored.Attributes;
+            await store.SaveAsync(section, submitted, cancellationToken);
+            await secrets.ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
             return null;
         }, cancellationToken));
 

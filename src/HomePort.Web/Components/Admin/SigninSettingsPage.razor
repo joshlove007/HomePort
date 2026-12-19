@@ -180,8 +180,15 @@
                             <MudTextField T="string" Immediate="true" Label="Lookup account (optional)" @bind-Value="_ldap.BindUsername" HelperText="Only for reading photos and the connection test; sign-in binds as the person." />
                         </MudItem>
                         <MudItem xs="12" md="6">
-                            <MudTextField T="string" Immediate="true" Label="Lookup account password" @bind-Value="_bindPassword" InputType="InputType.Password" />
+                            <MudTextField T="string" Immediate="true" Label="Lookup account password" @bind-Value="_bindPassword" InputType="InputType.Password"
+                                          HelperText="Write-only. Leave as is to keep the stored password, clear it to remove it. Type it again when you change the servers or weaken TLS." />
                         </MudItem>
+                        @if (SecretStore.IsMasked(_bindPassword) && DirectoryMoved)
+                        {
+                            <MudItem xs="12">
+                                <MudAlert Severity="Severity.Warning">@ReenterBindPassword</MudAlert>
+                            </MudItem>
+                        }
                         <MudItem xs="12" md="6">
                             <MudSelect T="string" Label="Directory type" @bind-Value="_ldap.DirectoryType">
                                 <MudSelectItem Value="@("activeDirectory")">Active Directory</MudSelectItem>
@@ -292,6 +299,40 @@
     private string? _backgroundUrl;
     private int _dim = SigninBackgroundSettings.DefaultDim;
     private readonly FormSnapshot _saved = new();
+    private LdapSettings? _storedLdap;
+    private bool _hasBindPassword;
+
+    internal const string ReenterBindPassword =
+        "Enter the lookup account password again, or clear it. You changed the servers or weakened TLS (LDAPS, StartTLS or " +
+        "the certificate check), and HomePort only sends a stored password to the directory it was saved for, as securely as then.";
+
+    /// <summary>The form's directory settings now point elsewhere, or with weaker TLS, than the stored password was saved for.</summary>
+    private bool DirectoryMoved
+    {
+        get
+        {
+            if (!_hasBindPassword || _storedLdap is null || _ldap is null)
+            {
+                return false;
+            }
+
+            var form = FormSnapshot.Copy(_ldap);
+            form.Hosts = Split(_hosts);
+            return HomePort.Web.Settings.CredentialBindings.NeedsSecretsAgain(LdapSettings.Section, _storedLdap, form);
+        }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="form"/> may use the stored lookup password (<paramref name="bindPassword"/> is the mask or
+    /// null): only while it still goes to the servers it was saved for, with TLS no weaker
+    /// (<see cref="HomePort.Web.Settings.CredentialBindings"/>). A typed or cleared password always may.
+    /// </summary>
+    internal static async Task<bool> MayKeepBindPasswordAsync(
+        SettingsStore settings, SecretStore secrets, LdapSettings form, string? bindPassword, CancellationToken cancellationToken) =>
+        !SecretStore.KeepsStored(bindPassword) ||
+        !await secrets.ExistsAsync(LdapSettings.BindPasswordSecret, cancellationToken) ||
+        !HomePort.Web.Settings.CredentialBindings.NeedsSecretsAgain(
+            LdapSettings.Section, await settings.GetAsync<LdapSettings>(LdapSettings.Section, cancellationToken), form);
 
     /// <summary>Everything Save writes, for the unsaved-changes bar. Uploads and the API key apply at once and aren't in it.</summary>
     private sealed record Form(SigninSettings Signin, LdapSettings Ldap, string? BindPassword, string? ReturnHosts, string? Hosts, int Dim);
@@ -321,6 +362,8 @@
         _returnHosts = string.Join(", ", _signin.ReturnHosts);
         _hosts = string.Join(", ", _ldap.Hosts);
         _savedIssuer = PasswordSignIn.DirectoryIssuer(_ldap);
+        _storedLdap = FormSnapshot.Copy(_ldap);
+        _hasBindPassword = await Secrets.ExistsAsync(LdapSettings.BindPasswordSecret);
         _bindPassword = await Secrets.GetAsync(LdapSettings.BindPasswordSecret) is null ? string.Empty : SecretStore.Masked;
         _caller = CurrentUser.From((await AuthenticationState).User);
         _isAdmin = await AccessNowAsync() == SettingsAccess.Admin;
@@ -398,6 +441,12 @@
             await using (var transaction = await Db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable))
             {
                 var storedLdap = await Settings.GetAsync<LdapSettings>(LdapSettings.Section);
+                if (!await MayKeepBindPasswordAsync(Settings, Secrets, form.Ldap, form.BindPassword, CancellationToken.None))
+                {
+                    Snackbar.Add(ReenterBindPassword, Severity.Error);
+                    return;
+                }
+
                 var oldIssuer = PasswordSignIn.DirectoryIssuer(storedLdap);
                 // The attribute mapping has its own page (User attributes); keep what that saved.
                 form.Ldap.Attributes = storedLdap.Attributes;
@@ -414,6 +463,8 @@
             }
 
             _savedIssuer = PasswordSignIn.DirectoryIssuer(form.Ldap);
+            _storedLdap = FormSnapshot.Copy(form.Ldap);
+            _hasBindPassword = await Secrets.ExistsAsync(LdapSettings.BindPasswordSecret);
             // A typed password is now stored and shows masked, unless it was changed again during the save.
             var storedPassword = await Secrets.GetAsync(LdapSettings.BindPasswordSecret) is null ? string.Empty : SecretStore.Masked;
             if (_bindPassword == form.BindPassword)
@@ -446,7 +497,25 @@
         try
         {
             _ldap!.Hosts = Split(_hosts);
-            var result = await Directory.TestConnectionAsync(_ldap, CancellationToken.None, _bindPassword ?? string.Empty);
+            var bindPassword = _bindPassword;
+            if (SecretStore.KeepsStored(bindPassword))
+            {
+                // The settings the password was saved for and the password itself from one snapshot, so a save in
+                // between can't pair it with servers it wasn't meant for.
+                var form = FormSnapshot.Copy(_ldap);
+                var (mayKeep, stored) = await HomePort.Web.Homepage.SettingsSnapshot.ReadAsync(Db, async () => (
+                    await MayKeepBindPasswordAsync(Settings, Secrets, form, bindPassword, CancellationToken.None),
+                    await Secrets.GetAsync(LdapSettings.BindPasswordSecret)), CancellationToken.None);
+                if (!mayKeep)
+                {
+                    Snackbar.Add(ReenterBindPassword, Severity.Error);
+                    return;
+                }
+
+                bindPassword = stored ?? string.Empty;
+            }
+
+            var result = await Directory.TestConnectionAsync(_ldap, CancellationToken.None, bindPassword);
             Report(result, "Connected and bound.");
         }
         finally
