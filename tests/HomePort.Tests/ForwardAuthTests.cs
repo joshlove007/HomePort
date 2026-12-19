@@ -1272,11 +1272,12 @@ public sealed class ForwardAuthUnitTests
             Assert.Equal(names.Order(StringComparer.Ordinal), lookups.Calls.Order(StringComparer.Ordinal));
             Assert.False(deny.IsCompleted || allow.IsCompleted);
 
-            // Ending the budgets that exist now ends both lists; a list that started another budget would wait on it.
-            var budgets = timers.Count;
+            // One budget per list, not one per name: exactly two timers. Ending them ends both lists; a list that started
+            // another budget would wait on it. The time limit only turns lists that never end into a failure, not a hang.
+            Assert.Equal(2, timers.Count);
             timers.FireAll();
             var lists = Task.WhenAll(deny, allow);
-            Assert.Same(lists, await Task.WhenAny(lists, timers.WaitForTimersAsync(budgets + 1, cancel)));
+            Assert.Same(lists, await Task.WhenAny(lists, timers.WaitForTimersAsync(3, cancel)).WaitAsync(TimeSpan.FromMinutes(2), cancel));
             var (denied, allowed) = (await deny, await allow);
             Assert.True(denied);
             Assert.False(allowed);
