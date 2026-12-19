@@ -325,7 +325,9 @@ public sealed class IcalTests
         [
             .. Enumerable.Range(0, 150).SelectMany(i => new[]
             {
-                "BEGIN:STANDARD", $"DTSTART:{1900 + i}1101T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500", rdates, "END:STANDARD",
+                // One part with 65,000 RDATEs (more would only make the test's own input huge), the rest with a couple.
+                "BEGIN:STANDARD", $"DTSTART:{1900 + i}1101T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500",
+                i == 0 ? rdates : "RDATE:19000101T000000,19010101T000000", "END:STANDARD",
             }),
             "BEGIN:DAYLIGHT", "DTSTART:19700308T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0400", "END:DAYLIGHT",
         ];
