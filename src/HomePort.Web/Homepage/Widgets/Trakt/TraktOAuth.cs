@@ -158,6 +158,21 @@ internal static partial class TraktOAuth
     /// </summary>
     private static string? OnPublicHost(HttpContext http)
     {
+        var publicUrl = http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl;
+        if (string.IsNullOrWhiteSpace(publicUrl) || !Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out var portal))
+        {
+            return null;
+        }
+
+        // Cookies are kept per host name, whatever the port or scheme, so only the name counts (and a proxy that
+        // doesn't forward the scheme can't cause a loop).
+        var host = http.Request.Host.Host;
+        if (string.Equals(host, portal.IdnHost, StringComparison.OrdinalIgnoreCase) || string.Equals(host, portal.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        // Already redirected once and still not on the public host: the proxy hides it, so carry on here.
         if (http.Request.Query.ContainsKey(OnPublicMarker))
         {
             if (Interlocked.Exchange(ref _warnedHost, 1) == 0)
@@ -168,18 +183,7 @@ internal static partial class TraktOAuth
             return null;
         }
 
-        var publicUrl = http.RequestServices.GetRequiredService<HomePortOptions>().PublicUrl;
-        if (string.IsNullOrWhiteSpace(publicUrl) || !Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out var portal))
-        {
-            return null;
-        }
-
-        // Cookies are kept per host name, whatever the port or scheme, so only the name counts (and a proxy that
-        // doesn't forward the scheme can't cause a loop).
-        var host = http.Request.Host.Host;
-        return string.Equals(host, portal.IdnHost, StringComparison.OrdinalIgnoreCase) || string.Equals(host, portal.Host, StringComparison.OrdinalIgnoreCase)
-            ? null
-            : RedirectUri(BaseUrl(http)) + "?" + OnPublicMarker + "=1";
+        return RedirectUri(BaseUrl(http)) + "?" + OnPublicMarker + "=1";
     }
 
     /// <summary>The pending link from the cookie, which is deleted: each one is used once.</summary>
