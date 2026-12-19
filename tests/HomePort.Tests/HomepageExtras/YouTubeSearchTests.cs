@@ -2,7 +2,7 @@ using System.Net;
 using HomePort.Data;
 using HomePort.Integrations.YouTube;
 using HomePort.Tests.Monitors;
-using HomePort.Web.SelfService;
+using HomePort.Web.Auth;
 using Microsoft.Extensions.DependencyInjection;
 using HomePort.Web.Homepage.Widgets.Misc;
 
@@ -29,6 +29,8 @@ public sealed class YouTubeSearchTests : IDisposable
             ? FakeUpstream.Json(Results)
             : FakeUpstream.Status(HttpStatusCode.BadRequest);
 
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
     public void Dispose() => _app.Dispose();
 
     [Fact]
@@ -53,7 +55,7 @@ public sealed class YouTubeSearchTests : IDisposable
     }
 
     [Fact]
-    public async Task Repeated_searches_come_from_the_cache_and_searches_are_limited_per_person_and_overall()
+    public async Task Repeated_searches_come_from_the_cache_and_searches_are_limited_per_minute_and_per_day()
     {
         await _app.SetSecretAsync(YouTubeClient.ApiKeySecret, ApiKey);
         using var user = await _app.UserAsync();
@@ -72,17 +74,58 @@ public sealed class YouTubeSearchTests : IDisposable
         (await CompatCalls.GetAsync(user, Path)).AssertSuccess(null);
         Assert.Equal(YouTubeCompat.PerPersonPerMinute, _app.Upstream.Requests.Count);
 
-        // Everyone together: once the hour's searches are used up, nobody reaches YouTube, cached answers still come back.
-        var limits = _app.Factory.Services.GetRequiredService<RequestLimits>();
-        while (limits.TryHit("youtube-all", YouTubeCompat.AllPerHour, TimeSpan.FromHours(1)))
-        {
-        }
-
-        (await CompatCalls.GetAsync(other, "/api/v2/homepage/youtube/fresh")).AssertError(HttpStatusCode.TooManyRequests, YouTubeCompat.TooMany);
+        // Everyone together: the admin's daily number, here 7, counts every search that reached YouTube. Cached ones still come back.
+        await _app.SaveAsync(YouTubeSettings.Section, new YouTubeSettings { DailySearches = 7 });
+        (await CompatCalls.GetAsync(other, "/api/v2/homepage/youtube/fresh1")).AssertSuccess(null);
+        (await CompatCalls.GetAsync(other, "/api/v2/homepage/youtube/fresh2")).AssertSuccess(null);
+        (await CompatCalls.GetAsync(other, "/api/v2/homepage/youtube/fresh3")).AssertError(HttpStatusCode.TooManyRequests, YouTubeCompat.TooMany);
         (await CompatCalls.GetAsync(other, "/api/v2/homepage/youtube/query1")).AssertSuccess(null);
-        Assert.Equal(YouTubeCompat.PerPersonPerMinute, _app.Upstream.Requests.Count);
+        Assert.Equal(7, _app.Upstream.Requests.Count);
     }
 
+    [Fact]
+    public void The_daily_quota_counts_per_person_and_overall_over_a_sliding_day()
+    {
+        var clock = new Clock();
+        var quota = new YouTubeQuota(clock);
+
+        Assert.All(Enumerable.Range(0, YouTubeCompat.PerPersonPerDay), _ => Assert.True(quota.TryHit("1", YouTubeCompat.PerPersonPerDay, 90)));
+        Assert.False(quota.TryHit("1", YouTubeCompat.PerPersonPerDay, 90));
+        Assert.True(quota.TryHit("2", YouTubeCompat.PerPersonPerDay, 21));
+        Assert.False(quota.TryHit("3", YouTubeCompat.PerPersonPerDay, 21));
+        Assert.False(quota.TryHit("3", YouTubeCompat.PerPersonPerDay, 0));
+
+        clock.Now += YouTubeQuota.Day;
+        Assert.True(quota.TryHit("1", YouTubeCompat.PerPersonPerDay, 21));
+    }
+
+    [Fact]
+    public async Task Only_admins_set_the_key_and_the_daily_number()
+    {
+        await using var scope = _app.Factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var db = services.GetRequiredService<HomePortDb>();
+        var store = services.GetRequiredService<SettingsStore>();
+        var secrets = services.GetRequiredService<SecretStore>();
+        var admin = new CurrentUser(1, "admin", GroupLevels.Admin, null);
+        var coAdmin = new CurrentUser(2, "co", GroupLevels.CoAdmin, null);
+
+        Assert.Equal(YouTubeSettings.DefaultDailySearches, (await store.GetAsync<YouTubeSettings>(YouTubeSettings.Section, Cancel)).DailySearches);
+        Assert.NotNull(await MiscAdmin.SaveAsync(db, store, secrets, TimeProvider.System, coAdmin, ApiKey, 500, Cancel));
+        Assert.NotNull(await MiscAdmin.SaveAsync(db, store, secrets, TimeProvider.System, admin, null, -1, Cancel));
+        Assert.Null(await MiscAdmin.SaveAsync(db, store, secrets, TimeProvider.System, admin, ApiKey, 50, Cancel));
+
+        Assert.Equal(50, (await store.GetAsync<YouTubeSettings>(YouTubeSettings.Section, Cancel)).DailySearches);
+        Assert.Equal(ApiKey, await secrets.GetAsync(YouTubeClient.ApiKeySecret, Cancel));
+        Assert.Equal("YouTube: daily searches, API key", Assert.Single(await _app.Factory.AuditAsync("homepage.update")).Detail);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 19, 0, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
     [Fact]
     public async Task A_refused_key_cross_site_requests_and_an_unreachable_youtube_say_so_without_the_key()
     {

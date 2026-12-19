@@ -22,7 +22,7 @@ public sealed partial class DonateWidget
         var (settings, _) = await DonateFeed.ReadSavedAsync(context);
         var currency = settings.Currency.Trim().ToUpperInvariant();
         var decimals = DonateFeed.Decimals(currency);
-        var signedIn = DonateFeed.DonorTag(context.Http) is not null;
+        var signedIn = CurrentUser.From(context.Http).Id is not null;
         var (outcome, donations) = settings.ShowUserHistory && signedIn ? await DonateFeed.HistoryAsync(context) : (UpstreamOutcome.Ok, []);
         if (outcome == UpstreamOutcome.Refused)
         {

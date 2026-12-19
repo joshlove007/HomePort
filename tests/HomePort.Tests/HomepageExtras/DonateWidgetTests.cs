@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests.HomepageExtras;
 
-public sealed class DonateWidgetTests : IDisposable
+public sealed partial class DonateWidgetTests : IDisposable
 {
     private const string SecretKey = "sk_test_synthetic-donate-key";
     private const string Type = DonateWidget.TypeId;
@@ -19,7 +19,7 @@ public sealed class DonateWidgetTests : IDisposable
 
     private readonly MonitorTestApp _app = new(DonateFeed.ClientName, TimeSpan.FromMinutes(2));
     private readonly List<string> _forms = [];
-    private int _donorId;
+    private string? _donorTag;
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -34,16 +34,19 @@ public sealed class DonateWidgetTests : IDisposable
 
             if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath == "/v1/checkout/sessions")
             {
+                var form = Uri.UnescapeDataString(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
                 lock (_forms)
                 {
-                    _forms.Add(Uri.UnescapeDataString(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult()));
+                    _forms.Add(form);
+                    // Stripe keeps the first donor's tag on their sessions; later tags (a new owner's) have none.
+                    _donorTag ??= Reference().Match(form) is { Success: true } match ? match.Groups[1].Value : null;
                 }
 
                 return FakeUpstream.Json($$"""{"id": "cs_test_synthetic", "object": "checkout.session", "url": "{{CheckoutUrl}}"}""");
             }
 
             return request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath == "/v1/checkout/sessions"
-                ? FakeUpstream.Json(Sessions(_donorId))
+                ? FakeUpstream.Json(Sessions(_donorTag ?? "homeport-none-none"))
                 : FakeUpstream.Status(HttpStatusCode.NotFound);
         };
     }
@@ -51,18 +54,26 @@ public sealed class DonateWidgetTests : IDisposable
     public void Dispose() => _app.Dispose();
 
     // Stripe's newest completed checkouts: two the donor made through HomePort, and others that must never show as theirs:
-    // someone else's, theirs for another product, one claiming their reference without HomePort's metadata, and one
-    // that only has their email address.
-    private static string Sessions(int donorId) => $$"""
-        {"object": "list", "has_more": false, "data": [
-          {{Session("cs_own_1", 500, $"homeport-user-{donorId}", $"homeport-user-{donorId}", "prod_Synthetic1")}},
-          {{Session("cs_other", 9900, "homeport-user-999999", "homeport-user-999999", "prod_Synthetic1")}},
-          {{Session("cs_own_2", 1250, $"homeport-user-{donorId}", $"homeport-user-{donorId}", "prod_Synthetic1")}},
-          {{Session("cs_other_product", 777, $"homeport-user-{donorId}", $"homeport-user-{donorId}", "prod_Elsewhere")}},
-          {{Session("cs_forged", 333, $"homeport-user-{donorId}", null, "prod_Synthetic1")}},
-          {{Session("cs_email_only", 4242, null, null, null)}}
-        ]}
-        """;
+    // someone else's, theirs for another product, one claiming their reference without HomePort's metadata, the same
+    // donor id from another HomePort install sharing the Stripe account, and one that only has their email address.
+    private static string Sessions(string tag)
+    {
+        var otherInstall = "homeport-" + new string('0', 32) + tag[^33..];
+        return $$"""
+            {"object": "list", "has_more": false, "data": [
+              {{Session("cs_own_1", 500, tag, tag, "prod_Synthetic1")}},
+              {{Session("cs_other", 9900, "homeport-x-y", "homeport-x-y", "prod_Synthetic1")}},
+              {{Session("cs_own_2", 1250, tag, tag, "prod_Synthetic1")}},
+              {{Session("cs_other_product", 777, tag, tag, "prod_Elsewhere")}},
+              {{Session("cs_forged", 333, tag, null, "prod_Synthetic1")}},
+              {{Session("cs_other_install", 555, otherInstall, otherInstall, "prod_Synthetic1")}},
+              {{Session("cs_email_only", 4242, null, null, null)}}
+            ]}
+            """;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex("client_reference_id=([^&]+)")]
+    private static partial System.Text.RegularExpressions.Regex Reference();
 
     private static string Session(string id, long amount, string? reference, string? donor, string? product)
     {
@@ -100,7 +111,6 @@ public sealed class DonateWidgetTests : IDisposable
     private async Task<HttpClient> DonorAsync()
     {
         var user = await _app.Factory.AddUserAsync(CompatCalls.Unique("donor"), GroupLevels.User);
-        _donorId = user.Id;
         return await UserWithEmailAsync(user, "donor@example.test");
     }
 
@@ -137,6 +147,7 @@ public sealed class DonateWidgetTests : IDisposable
         using var donor = await DonorAsync();
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await MonitorTestApp.CardAsync(donor, Type)).Status);
         await _app.SetSecretAsync(DonateSettings.SecretKeySecret, SecretKey);
+        await CheckoutAsync(donor, new { amount = 500 });
 
         var (status, body) = await MonitorTestApp.CardAsync(donor, Type);
 
@@ -144,7 +155,7 @@ public sealed class DonateWidgetTests : IDisposable
         var data = JsonElement.Parse(body);
         Assert.Equal(("3.00", "USD", "At least 3.00 USD"), (data.GetProperty("minimum").GetString(), data.GetProperty("currency").GetString(), data.GetProperty("minimumText").GetString()));
         Assert.Equal(["5.00 USD", "12.50 USD"], data.GetProperty("history").EnumerateArray().Select(d => d.GetProperty("amount").GetString()));
-        Assert.Equal("?status=complete&limit=100", Assert.Single(_app.Upstream.Requests).RequestUri!.Query);
+        Assert.Equal("?status=complete&limit=100", Assert.Single(_app.Upstream.Requests, r => r.Method == HttpMethod.Get).RequestUri!.Query);
         Assert.DoesNotContain(SecretKey, body, StringComparison.Ordinal);
         Assert.DoesNotContain("donor@example.test", body, StringComparison.Ordinal);
     }
@@ -166,8 +177,8 @@ public sealed class DonateWidgetTests : IDisposable
         Assert.Contains("line_items[0][price_data][unit_amount]=750", form, StringComparison.Ordinal);
         Assert.Contains("line_items[0][price_data][product]=prod_Synthetic1", form, StringComparison.Ordinal);
         Assert.Contains("line_items[0][price_data][currency]=usd", form, StringComparison.Ordinal);
-        Assert.Contains($"client_reference_id=homeport-user-{_donorId}", form, StringComparison.Ordinal);
-        Assert.Contains($"metadata[homeport_donor]=homeport-user-{_donorId}", form, StringComparison.Ordinal);
+        Assert.Matches("client_reference_id=homeport-[0-9a-f]{32}-[0-9a-f]{32}&", form);
+        Assert.EndsWith($"metadata[homeport_donor]={_donorTag}", form, StringComparison.Ordinal);
         Assert.Contains("metadata[homeport_product]=prod_Synthetic1", form, StringComparison.Ordinal);
         Assert.DoesNotContain("email", form, StringComparison.Ordinal);
         Assert.Contains("success_url=http://localhost/api/v2/homepage/donate/success", form, StringComparison.Ordinal);
@@ -213,6 +224,7 @@ public sealed class DonateWidgetTests : IDisposable
     {
         await SetUpAsync();
         using var donor = await DonorAsync();
+        await CheckoutAsync(donor, new { amount = 500 });
         var attacker = await _app.Factory.AddUserAsync(CompatCalls.Unique("taker"), GroupLevels.User);
         using var taker = await UserWithEmailAsync(attacker, "donor@example.test");
 
@@ -224,9 +236,34 @@ public sealed class DonateWidgetTests : IDisposable
         Assert.True(JsonElement.Parse(body).GetProperty("historyEmpty").GetBoolean());
         Assert.Empty(compat.Data.EnumerateArray());
         // The donor still sees exactly their own, for this product: never someone else's, another product's, an untagged
-        // session or one whose reference wasn't set by HomePort.
+        // session, one whose reference wasn't set by HomePort or one from another install.
         var own = await CompatCalls.GetAsync(donor, "/api/v2/homepage/donate");
         Assert.Equal(["cs_own_1", "cs_own_2"], own.Data.EnumerateArray().Select(d => d.GetProperty("id").GetString()));
+    }
+
+    [Fact]
+    public async Task A_row_given_to_someone_new_gets_a_new_donor_id_and_none_of_the_old_owners_donations()
+    {
+        await SetUpAsync();
+        var user = await _app.Factory.AddUserAsync(CompatCalls.Unique("owner"), GroupLevels.User);
+        using var client = await _app.Factory.SignedInClientAsync(user);
+        await CheckoutAsync(client, new { amount = 500 });
+        Assert.Equal(["cs_own_1", "cs_own_2"], (await CompatCalls.GetAsync(client, "/api/v2/homepage/donate")).Data.EnumerateArray().Select(d => d.GetProperty("id").GetString()));
+
+        // What the importer does when it gives the row to someone else (OrganizrImport.People).
+        await _app.Factory.UpdateAsync(async db =>
+        {
+            (await db.Users.FindAsync([user.Id], Cancel))!.DonorId = null;
+            await db.SaveChangesAsync(Cancel);
+        });
+        var gets = _app.Upstream.Requests.Count(r => r.Method == HttpMethod.Get);
+
+        Assert.Empty((await CompatCalls.GetAsync(client, "/api/v2/homepage/donate")).Data.EnumerateArray());
+        Assert.Equal(gets, _app.Upstream.Requests.Count(r => r.Method == HttpMethod.Get));
+        await CheckoutAsync(client, new { amount = 500 });
+        Assert.Matches("client_reference_id=homeport-[0-9a-f]{32}-[0-9a-f]{32}&", _forms[^1]);
+        Assert.DoesNotContain(_donorTag!, _forms[^1], StringComparison.Ordinal);
+        Assert.Empty((await CompatCalls.GetAsync(client, "/api/v2/homepage/donate")).Data.EnumerateArray());
     }
 
     [Fact]
@@ -234,6 +271,8 @@ public sealed class DonateWidgetTests : IDisposable
     {
         await SetUpAsync(secretKey: "sk_test_wrong-synthetic");
         using var donor = await DonorAsync();
+        // A refused checkout still gives the donor their id, so the card asks Stripe for their history.
+        Assert.Equal(HttpStatusCode.BadGateway, (await CheckoutAsync(donor, new { amount = 500 })).Status);
 
         var (status, body) = await MonitorTestApp.CardAsync(donor, Type);
 

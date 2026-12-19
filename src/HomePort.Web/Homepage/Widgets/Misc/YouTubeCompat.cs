@@ -11,7 +11,7 @@ namespace HomePort.Web.Homepage.Widgets.Misc;
 /// <c>GET /api/v2/homepage/youtube/{query}</c> (docs/spec/api/index.md, "YouTube search (trailers)"), with the key from
 /// Organizr's Misc settings (<c>youtubeAPI</c>). Organizr leaves it open to anyone; HomePort asks for a signed-in caller on
 /// its own pages, since every call spends the admin's YouTube quota, caches answers by query for an hour and limits searches
-/// per person and overall (429). The data keeps YouTube's own shape for the fields it
+/// per person (a minute and a day) and overall (a day, set on the YouTube admin page), answering 429 past them. The data keeps YouTube's own shape for the fields it
 /// passes on: <c>{"items": [{"id": {"kind", "videoId"}, "snippet": {"title", "channelTitle", "publishedAt",
 /// "thumbnails": {"default": {"url"}, ...}}}]}</c>, so a client reading <c>items[0].id.videoId</c> works.
 /// </summary>
@@ -27,16 +27,18 @@ internal static partial class YouTubeCompat
 
     public const string TooMany = "Too many YouTube searches. Try again later.";
 
-    // A person's searches a minute, and everyone's an hour: YouTube's free quota is about a hundred searches a day.
+    // YouTube's free quota is about a hundred searches a day: a person may search a few times a minute and 20 times a
+    // day, and everyone together YouTubeSettings.DailySearches times a day.
     public const int PerPersonPerMinute = 5;
 
-    public const int AllPerHour = 60;
+    public const int PerPersonPerDay = 20;
 
     public static void Map(RouteGroupBuilder api) =>
         api.MapGet("/homepage/youtube/{query}", SearchAsync).RequireCompatGroup(GroupLevels.AnySignedIn);
 
     internal static async Task<IResult> SearchAsync(
-        string query, HttpContext http, SecretStore secrets, IntegrationClients clients, YouTubeSearchCache cache, RequestLimits limits, ILoggerFactory loggers)
+        string query, HttpContext http, SecretStore secrets, SettingsStore settings, IntegrationClients clients, YouTubeSearchCache cache, RequestLimits limits,
+        YouTubeQuota quota, ILoggerFactory loggers)
     {
         http.Response.Headers.CacheControl = "private, no-store";
         if (!CompatFormKey.IsSameOrigin(http.Request))
@@ -62,8 +64,8 @@ internal static partial class YouTubeCompat
 
         // Only searches that reach YouTube count; the per-person limit goes first, so one person can't use up everyone's.
         var caller = CurrentUser.From(http).Id?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "api";
-        if (!limits.TryHit("youtube-user:" + caller, PerPersonPerMinute, TimeSpan.FromMinutes(1)) ||
-            !limits.TryHit("youtube-all", AllPerHour, TimeSpan.FromHours(1)))
+        var daily = (await settings.GetAsync<YouTubeSettings>(YouTubeSettings.Section, http.RequestAborted)).EffectiveDailySearches;
+        if (!limits.TryHit("youtube-user:" + caller, PerPersonPerMinute, TimeSpan.FromMinutes(1)) || !quota.TryHit(caller, PerPersonPerDay, daily))
         {
             return OrganizrResponse.Error(TooMany, StatusCodes.Status429TooManyRequests);
         }

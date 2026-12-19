@@ -2,9 +2,7 @@ using System.Globalization;
 using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.Stripe;
-using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
-using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Homepage.Widgets.Donate;
 
@@ -64,14 +62,6 @@ internal static partial class DonateFeed
 
     public const int HistoryLimit = 20;
 
-    /// <summary>
-    /// The tag a signed-in caller's checkouts carry (<c>client_reference_id</c>), and the only thing their history is
-    /// matched by: their HomePort user id, which they can't change. Never their email, which they can. Null for guests
-    /// and the API key, who have no history.
-    /// </summary>
-    public static string? DonorTag(HttpContext http) =>
-        CurrentUser.From(http).Id is { } id ? "homeport-user-" + id.ToString(CultureInfo.InvariantCulture) : null;
-
     /// <summary>A hosted checkout for <paramref name="amount"/> (smallest unit; null for the minimum). Throws nothing a caller has to catch.</summary>
     public static async Task<(StripeCheckout? Checkout, CheckoutProblem Problem)> CheckoutAsync(HomepageWidgetContext context, long? amount)
     {
@@ -91,7 +81,7 @@ internal static partial class DonateFeed
         try
         {
             var answer = await Client(context.Services).CreateCheckoutAsync(secretKey, settings.ProductId, value, settings.Currency.Trim().ToLowerInvariant(),
-                new Uri(root + SuccessPath), new Uri(root + CancelPath), DonorTag(context.Http), context.Aborted);
+                new Uri(root + SuccessPath), new Uri(root + CancelPath), await DonorTags.ForCallerAsync(context.Http, create: true), context.Aborted);
             return answer.Value is { } checkout ? ((StripeCheckout?)checkout, CheckoutProblem.None)
                 : Upstream.Failure(answer.Status) == UpstreamOutcome.Refused ? (null, CheckoutProblem.Refused)
                 : (null, CheckoutProblem.BadAnswer);
@@ -105,13 +95,13 @@ internal static partial class DonateFeed
 
     /// <summary>
     /// The caller's own completed donations to the configured product: the checkouts among Stripe's newest
-    /// <see cref="StripeClient.RecentWindow"/> that HomePort tagged with their <see cref="DonorTag"/> and the product. Empty
+    /// <see cref="StripeClient.RecentWindow"/> that HomePort tagged with their donor tag (<see cref="DonorTags"/>) and the product. Empty
     /// when history is off or the caller isn't a signed-in user. Throws when Stripe can't be reached; the outcome says whether it answered.
     /// </summary>
     public static async Task<(UpstreamOutcome Outcome, IReadOnlyList<StripeDonation> Donations)> HistoryAsync(HomepageWidgetContext context)
     {
         var (settings, secretKey) = await ReadSavedAsync(context);
-        if (!settings.ShowUserHistory || string.IsNullOrEmpty(secretKey) || string.IsNullOrWhiteSpace(settings.ProductId) || DonorTag(context.Http) is not { } donor)
+        if (!settings.ShowUserHistory || string.IsNullOrEmpty(secretKey) || string.IsNullOrWhiteSpace(settings.ProductId) || await DonorTags.ForCallerAsync(context.Http, create: false) is not { } donor)
         {
             return (UpstreamOutcome.Ok, []);
         }
