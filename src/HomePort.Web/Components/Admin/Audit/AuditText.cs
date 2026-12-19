@@ -138,6 +138,7 @@ internal static partial class AuditText
         ["shuckstop.run"] = "Checked drive deals",
         ["shuckstop.run-failed"] = "Drive deal check failed",
         ["import.organizr"] = "Imported from Organizr",
+        ["import.secret-delete"] = "Deleted an unused imported secret",
         ["audit.export"] = "Exported the audit log",
         ["audit.retention"] = "Changed audit log retention",
         ["audit.prune"] = "Deleted old audit entries",

@@ -1536,6 +1536,167 @@ public sealed class OrganizrImportTests
         Assert.Contains(report.Warnings, w => w.Message.Contains("became a symbolic link", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Ldaps_warns_that_homeport_checks_the_certificate_and_flags_servers_named_by_ip_address()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'ldap://dc1.example.test, ldaps://dc2.example.test'", "'ldaps://192.0.2.5:636, ldaps://dc2.example.test, [2001:db8::5]'");
+
+        var report = await RunAsync(factory, organizr, apply: false);
+
+        var ca = Assert.Single(report.Warnings, w => w.Message.StartsWith("ldap: the directory is reached over LDAPS or StartTLS", StringComparison.Ordinal));
+        Assert.Contains("Upload CA certificate", ca.Message, StringComparison.Ordinal);
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: server 192.0.2.5 is an IP address", StringComparison.Ordinal));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: server [2001:db8::5] is an IP address", StringComparison.Ordinal));
+        Assert.DoesNotContain(report.Warnings, w => w.Message.StartsWith("ldap: server dc2", StringComparison.Ordinal));
+
+        // A plain bind gets the "without TLS" warning instead; nothing about certificates. LDAPS comes from the first
+        // usable host only, as the directory client reads it, so a later ldaps:// entry doesn't make it one.
+        organizr.EditConfig("'ldaps://192.0.2.5:636, ldaps://dc2.example.test, [2001:db8::5]'", "'ldap://dc1.example.test, ldaps://192.0.2.5'");
+        report = await RunAsync(factory, organizr, apply: false);
+        Assert.DoesNotContain(report.Warnings, w => w.Message.Contains("certificate", StringComparison.Ordinal) && w.Message.StartsWith("ldap:", StringComparison.Ordinal));
+        Assert.Contains(report.Warnings, w => w.Message.StartsWith("ldap: passwords go to the directory without TLS", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Only_addresses_the_server_calls_are_checked_for_the_loopback_including_the_mail_server()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        UseMailer(organizr, "https://portal.example.test");
+        organizr.EditConfig("'PHPMAILER-smtpHost' => 'smtp.example.test'", "'PHPMAILER-smtpHost' => 'localhost'");
+        organizr.EditConfig("'title' => 'Test Portal',", """
+            'title' => 'Test Portal',
+            'jellyStatURL' => 'http://localhost:3000',
+            'jellyStatInternalURL' => 'http://jellystat.example.test:3000',
+            'rTorrentURL' => 'http://localhost:8080',
+            'rTorrentURLOverride' => 'http://127.0.0.1:8000/RPC2',
+            """);
+
+        var report = await RunAsync(factory, organizr, apply: false);
+
+        Assert.Equal(
+            ["homepage.rtorrent: rTorrentURLOverride points at 127.0.0.1.", "mail: PHPMAILER-smtpHost points at localhost."],
+            Loopback(report).Order(StringComparer.Ordinal));
+
+        // Shown as an iframe, JellyStat is only ever opened by browsers.
+        organizr.EditConfig("'jellyStatInternalURL' => 'http://jellystat.example.test:3000',", "'jellyStatInternalURL' => '', 'homepageJellyStatDisplayMode' => 'iframe',");
+        report = await RunAsync(factory, organizr, apply: false);
+        Assert.DoesNotContain(Loopback(report), m => m.StartsWith("homepage.jellystat", StringComparison.Ordinal));
+
+        organizr.EditConfig("'homepageJellyStatDisplayMode' => 'iframe',", "'homepageJellyStatDisplayMode' => 'native',");
+        report = await RunAsync(factory, organizr, apply: false);
+        Assert.Contains("homepage.jellystat: jellyStatURL points at localhost.", Loopback(report));
+
+        static IEnumerable<string> Loopback(ImportReport report) => report.Warnings
+            .Where(w => w.Message.Contains("points at HomePort itself", StringComparison.Ordinal))
+            .Select(w => w.Message[..(w.Message.IndexOf(" Inside", StringComparison.Ordinal))]);
+    }
+
+    [Fact]
+    public async Task Imported_app_addresses_on_the_loopback_are_flagged_but_browser_links_are_not()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'sonarrURL' => 'http://sonarr.example.test'", """
+            'sonarrURL' => 'http://sonarr.example.test, http://127.0.0.2:8989',
+            'plexURL' => 'http://LocalHost:32400',
+            'plexTabURL' => 'http://localhost:32400/web',
+            'jellyfinURL' => 'http://[::1]:8096',
+            'qBittorrentURL' => 'http://qbit.example.test:8080'
+            """);
+
+        var report = await RunAsync(factory, organizr, apply: false);
+
+        var loopback = report.Warnings.Where(w => w.Message.Contains("points at HomePort itself", StringComparison.Ordinal)).Select(w => w.Message).ToList();
+        Assert.Equal(3, loopback.Count);
+        Assert.Contains(loopback, m => m.StartsWith("homepage.plex: plexURL points at localhost.", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(loopback, m => m.StartsWith("homepage.sonarr: sonarrURL points at 127.0.0.2.", StringComparison.Ordinal));
+        Assert.Contains(loopback, m => m.StartsWith("sso.jellyfin: jellyfinURL points at [::1].", StringComparison.Ordinal));
+        Assert.All(loopback, m => Assert.Contains("enter it again after changing the address", m, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Organizr_settings_homeport_ignores_are_listed_when_they_were_on()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'title' => 'Test Portal',", """
+            'title' => 'Test Portal',
+            'blacklisted' => '192.0.2.66',
+            'localIPList' => '',
+            'authProxyEnabled' => true,
+            'lockoutSystem' => 'true',
+            'customCss' => 'body { color: red; }',
+            'customJava' => '',
+            'autoBackupCronEnabled' => false,
+            """);
+
+        var report = await RunAsync(factory, organizr, apply: false);
+
+        var ignored = report.Warnings.Where(w => w.Message.StartsWith("Organizr had this on, and HomePort doesn't do it", StringComparison.Ordinal)).Select(w => w.Message).ToList();
+        Assert.Equal(4, ignored.Count);
+        Assert.Contains(ignored, m => m.Contains("(blacklisted)", StringComparison.Ordinal));
+        Assert.Contains(ignored, m => m.Contains("(authProxyEnabled)", StringComparison.Ordinal));
+        Assert.Contains(ignored, m => m.Contains("(lockoutSystem)", StringComparison.Ordinal));
+        Assert.Contains(ignored, m => m.Contains("(customCss)", StringComparison.Ordinal));
+        // The list only names keys HomePort really leaves alone.
+        Assert.DoesNotContain(SettingsMap.Ignored.SelectMany(i => i.Keys), key => SettingsMap.Settings.Any(r => r.Key == key) || SettingsMap.FindSecret(key) is not null);
+    }
+
+    [Fact]
+    public async Task Widget_counts_are_split_into_on_and_off()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'title' => 'Test Portal',", "'title' => 'Test Portal', 'homepageUnifiEnabled' => 'true', 'homepageSonarrEnabled' => false, 'homepageNzbgetEnabled' => '0',");
+
+        var report = await RunAsync(factory, organizr, apply: false);
+
+        Assert.Equal((2, 2), (report.Count(OrganizrImport.EnabledWidgets).Read, report.Count(OrganizrImport.EnabledWidgets).Created));
+        Assert.Equal((2, 2), (report.Count(OrganizrImport.DisabledWidgets).Read, report.Count(OrganizrImport.DisabledWidgets).Created));
+    }
+
+    [Fact]
+    public async Task Secrets_homeport_does_not_read_are_reported_as_kept_but_unused_and_an_admin_can_delete_them()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        organizr.EditConfig("'title' => 'Test Portal',", "'title' => 'Test Portal', 'breezometerToken' => 'fake-breezometer-token', 'oidcAuthentikClientSecret' => 'fake-authentik-secret',");
+
+        var report = await RunAsync(factory, organizr, apply: true);
+
+        Assert.Equal(["unmapped.breezometerToken", "unmapped.examplePluginToken", "unmapped.myPlugin", "unmapped.oidcAuthentikClientSecret"], report.UnusedSecrets.Order(StringComparer.Ordinal));
+        Assert.Contains("Secrets kept but unused by HomePort", report.ToText(), StringComparison.Ordinal);
+        Assert.False(SecretsInUse.IsKeptButUnused("users.2.totpSecret"));
+
+        var admin = new CurrentUser(1, "admin", GroupLevels.Admin, null);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+            Assert.Equal(report.UnusedSecrets.Order(StringComparer.Ordinal), await UnusedSecrets.ListAsync(db, Cancel));
+            Assert.True(await UnusedSecrets.DeleteAsync(db, admin, TimeProvider.System, "unmapped.breezometerToken", Cancel));
+            // Only kept-but-unused secrets can go this way, never one HomePort reads.
+            Assert.False(await UnusedSecrets.DeleteAsync(db, admin, TimeProvider.System, "ldap.bindPassword", Cancel));
+        }
+
+        Assert.Null(await SecretAsync(factory, "unmapped.breezometerToken"));
+        Assert.NotNull(await SecretAsync(factory, "ldap.bindPassword"));
+        await factory.UpdateAsync(async db =>
+        {
+            var entry = await db.AuditLog.SingleAsync(e => e.Action == UnusedSecrets.DeleteAction, Cancel);
+            Assert.Equal(("admin", "Unused secret 'unmapped.breezometerToken'"), (entry.Username, entry.Detail));
+        });
+
+        using var client = await factory.SignedInClientAsync(await factory.AddUserAsync("unused-secrets-admin", GroupLevels.Admin));
+        var page = await client.GetStringAsync(new Uri("/admin/import", UriKind.Relative), Cancel);
+        Assert.Contains("unmapped.oidcAuthentikClientSecret", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("unmapped.breezometerToken", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("ldap.bindPassword", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("fake-", page, StringComparison.Ordinal);
+    }
+
     private static async Task<ImportReport> RunAsync(HomePortFactory factory, OrganizrFixture organizr, bool apply, ImportOptions? options = null)
     {
         await using var scope = factory.Services.CreateAsyncScope();
@@ -1558,4 +1719,16 @@ public sealed class OrganizrImportTests
             section = JsonNode.Parse((await db.Settings.SingleAsync(s => s.Name == name, Cancel)).Json)!.AsObject());
         return section!;
     }
+
+    [Theory]
+    [InlineData("localhost", true)]
+    [InlineData("LOCALHOST.", true)]
+    [InlineData("foo.localhost.", true)]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("[::ffff:127.0.0.1]", true)]
+    [InlineData("::1", true)]
+    [InlineData("nas.example.test.", false)]
+    [InlineData("192.0.2.10", false)]
+    public void Loopback_names_are_recognised_with_or_without_a_trailing_dot(string host, bool loopback) =>
+        Assert.Equal(loopback, OrganizrImport.IsLoopback(host));
 }

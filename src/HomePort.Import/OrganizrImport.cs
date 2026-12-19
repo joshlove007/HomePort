@@ -11,8 +11,9 @@ namespace HomePort.Import;
 /// id, so it can be repeated right before the switch. Everything happens in one transaction: a dry run rolls it back,
 /// so its report shows exactly what an apply would do, conflicts included. <paramref name="keepCredentialAddresses"/>
 /// keeps a credential HomePort keeps (skipped secrets, or one read from a file) from following an address the import changes.
+/// <paramref name="serverAddresses"/> says which addresses HomePort's server calls, for the report's loopback warnings.
 /// </summary>
-public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, TimeProvider time, KeepCredentialAddresses keepCredentialAddresses)
+public sealed partial class OrganizrImport(HomePortDb db, SecretStore secrets, TimeProvider time, KeepCredentialAddresses keepCredentialAddresses, ServerAddresses serverAddresses)
 {
     /// <summary>Folder under the data path for the database snapshot and uploads; everything in it is temporary.</summary>
     public const string WorkFolderName = "import";
