@@ -8,10 +8,13 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Users;
 
-/// <summary>A session as the session console shows it. <see cref="Handle"/> names it in forms instead of its id.</summary>
+/// <summary>
+/// A session as the session console shows it. <see cref="Handle"/> names it in forms instead of its id. <c>Method</c> is
+/// the sign-in method in words, <see cref="MethodKey"/> as recorded (<c>oidc:entra</c>), for pages that name providers.
+/// </summary>
 internal sealed record SessionRow(
     string Handle, DateTime Created, DateTime LastSeen, DateTime Expires, string Network, string Device, string? Method, bool Imported, bool Current,
-    string Place = "Unknown network", string Kind = "other")
+    string Place = "Unknown network", string Kind = "other", string? MethodKey = null)
 {
     public string Description => $"{Device}, {Network}{(Imported ? " (imported from Organizr)" : string.Empty)}";
 }
@@ -134,5 +137,6 @@ internal static class SessionConsole
             SessionDisplay.IsImported(session.Id),
             session.Id == currentSessionId,
             SessionDisplay.Place(session.IpAddress),
-            SessionDisplay.Kind(session.UserAgent));
+            SessionDisplay.Kind(session.UserAgent),
+            session.Method);
 }
