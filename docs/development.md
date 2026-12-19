@@ -1059,6 +1059,15 @@ How it fits together:
   `/admin/youtube` redirects there). Answers are cached by query for an hour, and searches that reach
   YouTube are limited per person (5 a minute with `RequestLimits`, 20 a day) and for everyone together (90 a day by default,
   set in that card; `YouTubeQuota`), so the free quota of about 100 searches a day can't be drained.
+- **Scrape.** `POST /api/v2/homepage/scrape` (fetch a URL the caller names, a Later route) is a stub: 501 "Scrape is
+  disabled" to everyone, body unread, nothing fetched. Fetching arbitrary URLs is a request-forgery risk and the spec
+  doesn't narrow it down enough to offer it safely.
+- **Coverage.** Every Organizr homepage route in docs/spec/api/index.md is mapped except `scrape` (above) and
+  `plex/search/{query}` (not built yet).
+  `HomepageCompatRouteTests` calls the media server, PVR, download client, request, indexer and Donate routes as a guest,
+  a user, an admin and the API key and checks the gate's envelopes (409 off, 401 below the item's group, 422 not set up)
+  before anything reaches the app; each widget's own tests cover its answers. Routing ignores a trailing slash, so
+  `jackett/download/` is `jackett/download`; `GET donate/` (no amount) is a checkout for the minimum, not the history.
 - **Donation history** is matched only by the tag HomePort puts on each checkout it creates (`client_reference_id` and
   `metadata[homeport_donor]` = `homeport-<install>-<donor>`, plus `metadata[homeport_product]`). Both ids are random: the
   donor id is `Users.DonorId`, made on a person's first donation and cleared by the importer when it gives the row to
