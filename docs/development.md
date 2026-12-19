@@ -304,7 +304,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   the markup so an app that loads before `portal.js` still counts. The failure panel offers Open in a new window, Try
   again, Edit tab (Co-Admin and up) and, after a timeout, Show the page anyway. A browser can't see into another
   site's frame (an app refusing to be framed fires `load` like any other), so the detectable reasons are: `timeout`
-  (no `load` in 8 seconds), `insecure` (http:// app in an https:// portal, except localhost), `blocked` (a same-origin
+  (no `load` in 8 seconds), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:
+  `localhost`, `*.localhost`, 127.0.0.0/8 and `[::1]`), `blocked` (a same-origin
   frame left at `about:blank`, or the server hint below). For the rest, the header shows Reload and Open in a new
   window while an iframe tab is open (`HeaderModel.ShowTabActions`/`FrameUrl`, `hp:tabshown` carries `url`).
 - **Server hint (TODO, tab editor).** An admin-only, cached check of a *saved* tab URL's `X-Frame-Options` and
@@ -323,7 +324,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
 - **Remembered categories.** The sidebar's open and closed categories are kept in `localStorage` under
   `homeport.menu.<hash>` (`data-hp-store` on `#hp-sidebar`: the first 16 hex digits of SHA-256 of
   `homeport-menu:<user id>`, `guest` for guests), by category name. Only what people click counts, so the admin's
-  "expanded by default" still applies to the other categories. On wide screens the menu button hides the sidebar,
+  "expanded by default" still applies to the other categories. Switching tabs opens the new tab's category, but on page
+  load a category the user closed stays closed even when it holds the open tab. On wide screens the menu button hides the sidebar,
   remembered as `homeport.sidebar.<hash>` = `hidden`; `js/portal-start.js` (given the hash as `data-hp-store`) applies it
   before the first paint. On phones the sidebar slides over the content instead.
 - **Icons.** App icons are drawn bare by default; the `portal` section's `iconBackgrounds` (`none` or `subtle`, on
