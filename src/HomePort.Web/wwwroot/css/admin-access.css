@@ -1,5 +1,5 @@
 /* Users, sessions, single sign-on and audit log admin pages. Status colours are the shared --hp-ok/-warn/-error tokens
-   from app.css; the light-dark() fallbacks are the same values, for builds without them. */
+   from app.css. */
 
 .hp-access-head {
   display: flex;
@@ -79,20 +79,20 @@
 
 .hp-access-pill-ok {
   border-color: transparent;
-  background: var(--hp-ok-bg, light-dark(#f0fdf4, #0f2a1f));
-  color: var(--hp-ok, light-dark(#15803d, #4ade80));
+  background: var(--hp-ok-bg);
+  color: var(--hp-ok);
 }
 
 .hp-access-pill-warn {
   border-color: transparent;
-  background: var(--hp-warn-bg, light-dark(#fffbeb, #2e2410));
-  color: var(--hp-warn, light-dark(#b45309, #fbbf24));
+  background: var(--hp-warn-bg);
+  color: var(--hp-warn);
 }
 
 .hp-access-pill-error {
   border-color: transparent;
-  background: var(--hp-error-bg, light-dark(#fef2f2, #3b1a20));
-  color: var(--hp-error, light-dark(#b91c1c, #fca5a5));
+  background: var(--hp-error-bg);
+  color: var(--hp-error);
 }
 
 .hp-access-pill-neutral {
@@ -168,8 +168,8 @@
 }
 
 .hp-access-tile-warn {
-  background: var(--hp-warn-bg, light-dark(#fffbeb, #2e2410));
-  color: var(--hp-warn, light-dark(#b45309, #fbbf24));
+  background: var(--hp-warn-bg);
+  color: var(--hp-warn);
 }
 
 /* Tables: 48px+ rows, row click opens, actions on the right. */
@@ -377,7 +377,7 @@
 
 /* The one red button: confirming something destructive (UserConfirmDialog). */
 .hp-access-danger.mud-button-filled {
-  background: var(--hp-error, light-dark(#b91c1c, #fca5a5));
+  background: var(--hp-error);
   color: var(--mud-palette-surface);
 }
 
