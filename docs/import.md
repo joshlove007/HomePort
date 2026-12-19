@@ -389,7 +389,7 @@ see [forward-auth.md](forward-auth.md#jellyfins-cookie-without-the-built-in-gate
 | `recentExclude` | string | `homepagePlexRecentExclude` | empty |
 | `playlist` | bool | `homepagePlexPlaylist` | `false` |
 | `playlistGroupId` | int | `homepagePlexPlaylistAuth` | `1` |
-| `searchExclude` | string | `homepagePlexSearchExclude` | empty |
+| `searchExclude` | string | `homepagePlexSearchExclude` (library section ids the search route leaves out) | empty |
 | `recentlyAddedMethod` | string | `homepagePlexRecentlyAddedMethod` | `legacy` |
 | `streamRefreshMs` | int | `homepageStreamRefresh` | `60000` |
 | `recentRefreshMs` | int | `homepageRecentRefresh` | `60000` |

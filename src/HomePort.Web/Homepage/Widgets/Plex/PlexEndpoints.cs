@@ -36,6 +36,7 @@ internal static partial class PlexEndpoints
         api.MapGet("/homepage/plex/recent", (Delegate)((HttpContext http) => CompatListAsync(http, PlexBlock.Recent))).WithWidgetErrors(PlexWidget.Type);
         api.MapGet("/homepage/plex/playlists", (Delegate)CompatPlaylistsAsync).WithWidgetErrors(PlexWidget.Type);
         api.MapPost("/homepage/plex/metadata", (Delegate)CompatMetadataAsync).WithWidgetErrors(PlexWidget.Type).RequireCompatFormKey();
+        api.MapGet("/homepage/plex/search/{query}", (Delegate)CompatSearchAsync).WithWidgetErrors(PlexWidget.Type);
     }
 
     /// <summary>
@@ -201,6 +202,51 @@ internal static partial class PlexEndpoints
         catch (Exception exception) when (IsUpstreamFailure(exception, http))
         {
             return CompatFailure(http, "Metadata", exception);
+        }
+    }
+
+    /// <summary>Longest search query passed to Plex, after trimming.</summary>
+    public const int MaxQueryLength = 100;
+
+    /// <summary>
+    /// <c>GET /api/v2/homepage/plex/search/{query}</c>: the library items matching the query, as a list like
+    /// <c>/plex/metadata</c>'s, through the configured server. The same gate as the metadata route: the item gate, then
+    /// at least one block for the caller (else 401), and items from libraries excluded from now playing, recently added
+    /// or search are left out. The query is 1 to <see cref="MaxQueryLength"/> characters without control characters
+    /// (else 422) and is never logged.
+    /// </summary>
+    internal static async Task<IResult> CompatSearchAsync(HttpContext http, string query)
+    {
+        var (source, view, failure) = await OpenCompatAsync(http, Rules());
+        if (failure is not null)
+        {
+            return failure;
+        }
+
+        if (!PlexAccess.AllowsAny(source!.Settings, CompatCaller.From(http).GroupId))
+        {
+            return OrganizrResponse.Error(HomepageGate.NotApprovedMessage, StatusCodes.Status401Unauthorized);
+        }
+
+        query = query.Trim();
+        if (query.Length == 0)
+        {
+            return OrganizrResponse.Error("Plex search query is not defined", StatusCodes.Status422UnprocessableEntity);
+        }
+
+        if (query.Length > MaxQueryLength || query.Any(char.IsControl))
+        {
+            return OrganizrResponse.Error("Plex search query is invalid", StatusCodes.Status422UnprocessableEntity);
+        }
+
+        try
+        {
+            var items = await source.SearchAsync(query, view!, http.RequestAborted);
+            return OrganizrResponse.Success(CompatData(source, view!, http, JsonSerializer.SerializeToNode(items, JsonSerializerOptions.Web)));
+        }
+        catch (Exception exception) when (IsUpstreamFailure(exception, http))
+        {
+            return CompatFailure(http, "Search", exception);
         }
     }
 
