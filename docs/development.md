@@ -877,8 +877,13 @@ How it fits together:
   `error`, and every failing region has failed `warn` three times in a row (automatic retries and Retry both count),
   the card **collapses** (`data-hp-collapsed`) to a 56px row: logo, name, "not answering since 14:02" (the first
   failure of the run, in the browser's time) under it, *Retry*, and a toggle (`data-hp-expand`, `aria-expanded`) that
-  shows the whole card again (`data-hp-expanded`). It keeps retrying and opens up by itself once anything works;
-  keyboard focus on a part that disappears moves to the card's refresh or Retry. The page header (`PageHeader` widget) greets
+  shows the whole card again (`data-hp-expanded`). A collapsed card then leaves the grid (`data-hp-chipped`), so it
+  leaves no hole, for a chip in one **"Not answering (N)" strip** under the grid (`section.hp-down-strip[data-hp-down]`,
+  rendered empty and `hidden`; homepage.js fills it in the cards' order and hides it when it's empty): the logo, the
+  name, "since 14:02", *Retry* (spins while the card loads) and a details toggle that brings the whole card back into
+  the grid; the card's own toggle folds it back into its chip, and focus follows. A card counts as visible for its
+  refreshes while its chip is. It keeps retrying and opens up by itself once anything works;
+  keyboard focus on a part that disappears moves to the card's refresh or Retry, or its chip's Retry. The page header (`PageHeader` widget) greets
   "Good morning/afternoon/evening, <name>" with today's date from the browser's clock. The grid is columns of at least
   320px, 16px apart, at most 1600px wide, filled in the configured order (no dense backfilling, so a narrow card never
   jumps ahead of a wide one and Tab order matches what you see); a card body taller than 36rem scrolls. A card with its own `data-hp-src`

@@ -3,7 +3,7 @@
 @using HomePort.Web.Homepage
 @* The Homepage tab's content: the page header (the Welcome widget) and the caller's widgets as cards, in the configured
    order. Every card gets the same chrome from here (logo, name, status, "updated", refresh, skeleton, problem panel,
-   the collapsed "not answering" row); the widget only renders its body. Each card loads and refreshes its own data from
+   the collapsed "not answering" row, the strip of chips for those under the grid); the widget only renders its body. Each card loads and refreshes its own data from
    /homepage/data/<type> (homepage.js); there's no live connection. Co-Admins and up also get one compact strip naming
    the widgets that are switched on but can't show yet (homepage.js shows it unless they dismissed that same list). *@
 @if (_first)
@@ -93,6 +93,15 @@
                 </article>
             }
         </div>
+        @* Cards that collapsed ("not answering since") leave the grid for a chip here, so they leave no holes; homepage.js
+           fills it and shows it while it holds any. *@
+        <section class="hp-down-strip" data-hp-down hidden>
+            <h2 class="hp-down-title">
+                @HomePortHeader.Svg(Icons.Material.Rounded.WarningAmber)
+                <span>Not answering (<span data-hp-down-count>0</span>)</span>
+            </h2>
+            <ul class="hp-down-list" data-hp-down-list></ul>
+        </section>
     }
 </div>
 @if (_first && (_header is not null || _cards.Count > 0 || _setup.Count > 0))
