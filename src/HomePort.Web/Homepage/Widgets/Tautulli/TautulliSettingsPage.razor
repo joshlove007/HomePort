@@ -52,6 +52,12 @@
                                     </MudAlert>
                                 }
                             </MudItem>
+                            @if (_otherUrls is { } otherUrls)
+                            {
+                                <MudItem xs="12">
+                                    <MudAlert Severity="Severity.Info" Dense="true">@otherUrls</MudAlert>
+                                </MudItem>
+                            }
                         </MudGrid>
                     </MudCardContent>
                 </MudCard>
@@ -137,6 +143,7 @@
     private Task DiscardAsync() => LoadAsync();
 
     private TautulliSettings? _form;
+    private string? _otherUrls;
     private string? _apiKey;
     private int _refreshSeconds;
     private List<Group> _groups = [];
@@ -157,7 +164,9 @@
         await using var scope = Scopes.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var db = services.GetRequiredService<HomePortDb>();
-        _form = TautulliAdmin.FormOf(await services.GetRequiredService<SettingsStore>().GetAsync<TautulliSettings>(TautulliSettings.Section));
+        var stored = await services.GetRequiredService<SettingsStore>().GetAsync<TautulliSettings>(TautulliSettings.Section);
+        _otherUrls = TautulliAdmin.OtherUrlsNote(stored.Url);
+        _form = TautulliAdmin.FormOf(stored);
         _apiKey = await services.GetRequiredService<SecretStore>().ExistsAsync(TautulliSettings.ApiKeySecret) ? SecretStore.Masked : string.Empty;
         _refreshSeconds = _form.RefreshMs / 1000;
         _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
