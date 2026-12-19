@@ -76,8 +76,13 @@ HomePort doesn't know. Use a token with `admin` (or the admin pages) for those.
 Send it in the `Authorization` header (or in Organizr's `Token` header):
 
 ```bash
-curl -H "Authorization: Bearer $HOMEPORT_TOKEN" https://homepage.example.com/api/v2/config/title
+# printf is a shell builtin, so the token goes to curl on stdin and never shows up in the process list.
+printf 'header = "Authorization: Bearer %s"\n' "$HOMEPORT_TOKEN" |
+  curl --config - https://homepage.example.com/api/v2/config/title
 ```
+
+Avoid `curl -H "Authorization: Bearer ..."`: anything on a command line can be read by other users of the machine
+(for example with `ps`).
 
 Never put it in the URL: unlike the API key, a token isn't read from `?apikey=`, since addresses end up in proxy logs.
 
@@ -86,24 +91,33 @@ Never put it in the URL: unlike the API key, a token isn't read from `?apikey=`,
 A token with only `config:write`, for the NAS script that renews the Entra app's client secret and tells HomePort:
 
 ```bash
-#!/bin/sh
-# HOMEPORT_TOKEN comes from a file only the script's user can read, never from the command line.
+#!/bin/bash
+# Both secrets come from files only the script's user can read, never from the command line:
+# the token HomePort showed once, and the new client secret the renewal step just wrote.
+set -eu
+umask 077
 HOMEPORT_TOKEN="$(cat /volume1/secrets/homeport-rotation-token)"
-NEW_SECRET="$1"          # the new client secret from Entra
-EXPIRES="$2"             # its end date, YYYY-MM-DD
+NEW_SECRET="$(cat /volume1/secrets/entra-new-client-secret)"
+EXPIRES="$1"             # its end date, YYYY-MM-DD (not a secret)
 
-curl --fail --silent --show-error -X PUT \
-  -H "Authorization: Bearer $HOMEPORT_TOKEN" \
-  -H "Content-Type: application/json" \
-  --data "{\"oidcEntraClientSecret\": \"$NEW_SECRET\", \"oidcEntraClientSecretExpires\": \"$EXPIRES\"}" \
-  https://homepage.example.com/api/v2/config
+BODY="$(mktemp)"
+trap 'rm -f "$BODY"' EXIT
+# Entra client secrets contain no quotes or backslashes, so they can go into the JSON as they are.
+printf '{"oidcEntraClientSecret": "%s", "oidcEntraClientSecretExpires": "%s"}' "$NEW_SECRET" "$EXPIRES" > "$BODY"
+
+# printf is a builtin, so the token reaches curl on stdin; --data @file reads the body from the protected file.
+printf 'header = "Authorization: Bearer %s"\n' "$HOMEPORT_TOKEN" |
+  curl --config - --fail --silent --show-error -X PUT \
+    -H "Content-Type: application/json" \
+    --data "@$BODY" \
+    https://homepage.example.com/api/v2/config
 ```
 
 HomePort answers `{"response":{"result":"success","message":"Config items updated",...}}` and the audit log has a
 `config.update` entry by `API token: NAS secret rotation` naming the two keys (never their values). A `401` means the
 token ended, was revoked, or lacks `config:write`; a `422` "`<key>` can't be changed with this token" names a key
-outside the list above. The same script works with the API key in a `Token` header, as it
-did with Organizr.
+outside the list above. The same script works with the API key (put `header = "Token: <key>"` on curl's stdin instead),
+as it did with Organizr.
 
 ## When a token stops working
 
