@@ -33,11 +33,13 @@ public sealed class TautulliWidgetTests : IDisposable
                     services.AddHttpClient(IntegrationHttp.ClientName("plex", tls)).ConfigurePrimaryHttpMessageHandler(() => _plex);
                 }
 
-                // The fakes answer at once; a short timeout keeps the stalled-answer test quick.
-                services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromSeconds(2));
+                // Far beyond a fake's instant answer, so a busy machine can't turn one into a timeout; the stalled tests set their own.
+                services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = _requestTimeout);
             },
         };
     }
+
+    private TimeSpan _requestTimeout = TimeSpan.FromMinutes(2);
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -262,15 +264,16 @@ public sealed class TautulliWidgetTests : IDisposable
     [Fact]
     public async Task A_stalled_answer_times_out_as_unreachable()
     {
+        _requestTimeout = IntegrationHttp.MinTimeout;
         _tautulli.Stall = true;
         await SetUpAsync();
         using var user = await UserAsync();
 
-        var started = DateTime.UtcNow;
+        // The bodies never end, so answering at all means HomePort's timeout gave up on them.
         var compat = await CompatCalls.GetAsync(user, CompatPath);
 
         compat.AssertError(HttpStatusCode.InternalServerError, TautulliCompat.ConnectionError);
-        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(20));
+        Assert.True(_tautulli.StallsGivenUp > 0);
     }
 
     [Fact]
