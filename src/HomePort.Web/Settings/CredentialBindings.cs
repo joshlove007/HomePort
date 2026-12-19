@@ -4,6 +4,7 @@ using HomePort.Integrations;
 using HomePort.Integrations.Arr;
 using HomePort.Integrations.Sabnzbd;
 using HomePort.Integrations.HealthChecks;
+using HomePort.Integrations.JellyStat;
 using HomePort.Integrations.RTorrent;
 using HomePort.Integrations.Pihole;
 using HomePort.Web.Sso;
@@ -22,9 +23,10 @@ internal static class CredentialBindings
     /// A section whose <c>url</c> its <see cref="Secrets"/> are sent to. <see cref="Files"/> are the section's own
     /// properties that point the same credentials at a file (<c>file:/run/secrets/...</c>), which win at runtime.
     /// <see cref="Address"/> is where its client actually sends for a configured URL, as comparable text (null when unusable).
-    /// <see cref="Url"/> is the property holding that URL; a section with two (JellyStat's internal URL) has a binding for each.
+    /// <see cref="Url"/> is the property holding that URL.
     /// <see cref="Resolve"/>, when set, works out the target from more than <c>url</c> (rTorrent's XML-RPC request URI,
-    /// which an override replaces): the text as typed and the address the client calls (null when unusable).
+    /// which an override replaces; JellyStat's internal URL, used instead of the URL when set): the text as typed and the
+    /// address the client calls (null when unusable).
     /// </summary>
     internal sealed record Binding(
         string Section, string[] Secrets, string[] Files, Func<string, string?> Address, string Url = "url",
@@ -56,8 +58,7 @@ internal static class CredentialBindings
         new("homepage.adguard", ["homepage.adguard.password"], [], IntegrationAddress),
         new("homepage.couchpotato", ["homepage.couchpotato.token"], [], ArrAddresses),
         new("homepage.sickrage", ["homepage.sickrage.token"], [], ArrAddresses),
-        new("homepage.jellystat", ["homepage.jellystat.apiKey"], [], IntegrationAddress),
-        new("homepage.jellystat", ["homepage.jellystat.apiKey"], [], IntegrationAddress, "internalUrl"),
+        new("homepage.jellystat", ["homepage.jellystat.apiKey"], [], IntegrationAddress, Resolve: JellyStatTarget),
         new("homepage.jackett", ["homepage.jackett.apiKey"], [], IntegrationAddress),
         new("homepage.prowlarr", ["homepage.prowlarr.apiKey"], [], IntegrationAddress),
         new("homepage.octoprint", ["homepage.octoprint.apiKey"], [], IntegrationAddress),
@@ -105,6 +106,17 @@ internal static class CredentialBindings
         var url = Text(read("url"));
         var endpoint = Text(read("urlOverride"));
         return (endpoint.Trim().Length > 0 ? endpoint : url, RTorrentSettings.EndpointFor(url, endpoint)?.AbsoluteUri);
+    }
+
+    /// <summary>
+    /// JellyStat: the key goes to the internal URL when there is one, else to the URL (<see cref="JellyStatSettings.Server"/>).
+    /// Compared as one target, so clearing the internal URL (which moves the key to the URL) counts as a new address.
+    /// </summary>
+    private static (string Raw, string? Address) JellyStatTarget(Func<string, JsonNode?> read)
+    {
+        var internalUrl = Text(read("internalUrl"));
+        var target = internalUrl.Trim().Length > 0 ? internalUrl : Text(read("url"));
+        return (target, IntegrationAddress(target));
     }
 
     /// <summary>The config key a secret is sent and read as.</summary>
