@@ -95,7 +95,7 @@
                     <MudGrid Spacing="3">
                         <MudItem xs="12" sm="6">
                             <MudSelect T="int" @bind-Value="Tab.GroupIdMax" Label="Hide it from groups above" Variant="Variant.Outlined" Margin="Margin.Dense"
-                                       HelperText="@($"Seen by: {GroupLabels.DescribeRange(Tab.GroupId, Tab.GroupIdMax, Groups)}")">
+                                       HelperText="@($"Seen by: {GroupLabels.DescribeTab(Tab.GroupId, Tab.GroupIdMax, Tab.AddToAdmin, Groups)}")">
                                 <MudSelectItem Value="GroupLevels.Admin">Don't hide it</MudSelectItem>
                                 @foreach (var group in Groups.Where(g => g.Id > GroupLevels.Admin && g.Id <= Tab.GroupId).OrderBy(g => g.Id))
                                 {
