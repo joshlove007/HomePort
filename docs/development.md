@@ -974,8 +974,10 @@ How it fits together:
   measuring copy beside its frame (`iframe[data-hp-sizer]`, `visibility: hidden`, `inert`, at the card's width) from
   `/homepage/customhtml/<type>/size` (same gate as the card; its URL is the card data's `sizer`): `sandbox="allow-scripts"`
   but a policy whose `script-src` is only the hash of HomePort's height script (so the block's own scripts, handlers and
-  `javascript:` links still don't run), `frame-src 'none'`, nothing to fetch, no forms or popups, and the block's
-  `<meta` start tags rewritten to an inert `<hp-meta` so a refresh can't take it to a page whose scripts would run. The
+  `javascript:` links still don't run), `frame-src 'none'`, nothing to fetch, no forms or popups, and every `<meta>`
+  tag in the block rewritten to an empty `<hp-meta></hp-meta>` (closed at once, so nothing after it changes parent) so
+  a refresh can't take it to a page whose scripts would run. The copy runs a script, which would hide `<noscript>`
+  content the block's frame shows, so there `<noscript>` becomes an ordinary `<hp-noscript>` element. The
   block's own frame is unchanged, exactly as strict. Links open in a new tab (`<base target="_blank">`, `allow-popups-to-escape-sandbox`); images, styles,
   fonts, media and frames load from any http(s) address. Only admins change a block's HTML or its script switch (the
   page ignores a co-admin's, the config API refuses `customHTML0n` from them); every save is audited by field name.

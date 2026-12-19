@@ -165,6 +165,27 @@ public sealed partial class CustomHtmlWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task The_measuring_copy_lays_out_what_the_scriptless_frame_shows()
+    {
+        await SetUpAsync(html: "<meta charset=\"utf-8\"><p>Content</p><META content='a>b' http-equiv=refresh>" +
+            "<noscript><p>Without scripts</p></noscript><NOSCRIPT class=x><meta http-equiv=refresh content=0></noscript >");
+        using var user = await UserAsync();
+
+        var copy = await user.GetStringAsync(new Uri("/homepage/customhtml/customhtml01/size", UriKind.Relative), Cancel);
+        var frame = await user.GetStringAsync(new Uri("/homepage/customhtml/customhtml01", UriKind.Relative), Cancel);
+
+        // Metadata becomes an empty element closed at once, so what follows keeps its parent and stays visible, and
+        // <noscript> content is laid out as the frame without scripts shows it.
+        Assert.Contains("<hp-meta></hp-meta><p>Content</p><hp-meta></hp-meta>" +
+            "<hp-noscript><p>Without scripts</p></hp-noscript><hp-noscript><hp-meta></hp-meta></hp-noscript>", copy, StringComparison.Ordinal);
+        Assert.DoesNotContain("http-equiv", copy, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("<noscript", copy, StringComparison.OrdinalIgnoreCase);
+        // The block's own frame gets the HTML as written.
+        Assert.Contains("<meta charset=\"utf-8\"><p>Content</p>", frame, StringComparison.Ordinal);
+        Assert.Contains("<noscript><p>Without scripts</p></noscript>", frame, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Each_block_follows_its_own_switch_group_and_html()
     {
         await SetUpAsync(block: 3, groupId: GroupLevels.PowerUser);

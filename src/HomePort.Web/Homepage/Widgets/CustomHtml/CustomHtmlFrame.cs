@@ -95,11 +95,19 @@ internal static partial class CustomHtmlFrame
 
     /// <summary>
     /// A hidden copy of a block whose scripts may not run, laid out at the card's width, that only reports its height,
-    /// so the block's own frame (unchanged, scripts still off) can fit its content. <c>&lt;meta&gt;</c> start tags become
-    /// an inert element: a refresh there could otherwise take the copy to a page whose scripts would run.
+    /// so the block's own frame (unchanged, scripts still off) can fit its content. It's laid out as the block's frame
+    /// shows it: that frame has no scripting, so <c>&lt;noscript&gt;</c> content shows there, and here it becomes an
+    /// ordinary element (the copy runs HomePort's script, which would hide it). Every <c>&lt;meta&gt;</c> tag becomes an
+    /// empty inert element, closed straight away so nothing after it changes parent: a refresh could otherwise take the
+    /// copy to a page whose scripts would run.
     /// </summary>
-    public static string SizerDocument(CustomHtmlSettings settings, string? theme) =>
-        Page(MetaTag().Replace(settings.Html, "<hp-meta"), theme, $"<script>{ResizeScript}</script>", extraStyle: "hp-meta{display:none}");
+    public static string SizerDocument(CustomHtmlSettings settings, string? theme)
+    {
+        var html = NoscriptStart().Replace(settings.Html, "<hp-noscript>");
+        html = NoscriptEnd().Replace(html, "</hp-noscript>");
+        html = MetaTag().Replace(html, "<hp-meta></hp-meta>");
+        return Page(html, theme, $"<script>{ResizeScript}</script>", extraStyle: "hp-meta{display:none}");
+    }
 
     private static string Page(string html, string? theme, string script, string extraStyle)
     {
@@ -125,9 +133,18 @@ internal static partial class CustomHtmlFrame
             """;
     }
 
-    // An HTML start tag's name runs to whitespace, '/' or '>', in any case.
-    [GeneratedRegex("<meta(?=[\\s/>]|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // A whole start tag, in any case: its name runs to whitespace, '/' or '>', and a '>' inside a quoted attribute value
+    // doesn't end it. One left unterminated runs to the end, so no <meta start tag can survive the rewrite.
+    private const string RestOfTag = "(?=[\\s/>]|$)(?:\"[^\"]*\"|'[^']*'|[^\"'>])*>?";
+
+    [GeneratedRegex("<meta" + RestOfTag, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex MetaTag();
+
+    [GeneratedRegex("<noscript" + RestOfTag, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NoscriptStart();
+
+    [GeneratedRegex("</noscript(?=[\\s/>]|$)[^>]*>?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NoscriptEnd();
 
     public static void Map(IEndpointRouteBuilder app)
     {
