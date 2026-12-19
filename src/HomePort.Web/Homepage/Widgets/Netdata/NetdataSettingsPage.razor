@@ -60,7 +60,7 @@
                                     }
                                 </MudSelect>
                             </MudItem>
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudSelect T="string" @bind-Value="chart.Chart" Label="Drawn as">
                                     @foreach (var (value, label) in StyleChoices(chart.Chart))
                                     {
@@ -68,10 +68,10 @@
                                     }
                                 </MudSelect>
                             </MudItem>
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudTextField @bind-Value="chart.Colour" Label="Colour" Placeholder="#14b8a6" MaxLength="20" HelperText="Hex; empty uses the theme's." />
                             </MudItem>
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudSelect T="string" @bind-Value="chart.Size" Label="Size">
                                     <MudSelectItem T="string" Value="@("sm")">Small</MudSelectItem>
                                     <MudSelectItem T="string" Value="@("")">Medium</MudSelectItem>

@@ -181,6 +181,11 @@
   height: 20px;
 }
 
+/* The logo sits in the link's text, so the text's own gap before it goes. */
+.hp-admin-nav-has-logo .mud-nav-link-text {
+  margin-inline-start: 0;
+}
+
 /* The widget gallery (Admin > Portal > Homepage): a search box and category chips over 96px tiles, four to a row on wide
    screens and two on phones. */
 .hp-gallery-toolbar {

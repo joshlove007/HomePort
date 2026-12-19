@@ -69,10 +69,10 @@
                     </MudCardHeader>
                     <MudCardContent>
                         <MudGrid>
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudSwitch T="bool" @bind-Value="_form.Streams" Color="Color.Primary" Label="Now playing" />
                             </MudItem>
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudSelect T="int" Label="Who sees now playing" @bind-Value="_form.StreamsGroupId" Dense="true">
                                     @foreach (var (id, name) in GroupChoices())
                                     {
@@ -80,17 +80,17 @@
                                     }
                                 </MudSelect>
                             </MudItem>
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudNumericField T="int" Label="Refresh now playing (seconds, 0 = once)" @bind-Value="_streamRefreshSeconds" Min="0" Max="86400" />
                             </MudItem>
                             <MudItem xs="12">
                                 @ExclusionPicker("Hide sessions from these libraries", _streamsExcluded, values => _streamsExcluded = values)
                             </MudItem>
 
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudSwitch T="bool" @bind-Value="_form.Recent" Color="Color.Primary" Label="Recently added" />
                             </MudItem>
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudSelect T="int" Label="Who sees recently added" @bind-Value="_form.RecentGroupId" Dense="true">
                                     @foreach (var (id, name) in GroupChoices())
                                     {
@@ -108,10 +108,10 @@
                                 @ExclusionPicker("Hide these libraries from recently added", _recentExcluded, values => _recentExcluded = values)
                             </MudItem>
 
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudSwitch T="bool" @bind-Value="_form.Playlist" Color="Color.Primary" Label="Playlists" />
                             </MudItem>
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudSelect T="int" Label="Who sees playlists" @bind-Value="_form.PlaylistGroupId" Dense="true">
                                     @foreach (var (id, name) in GroupChoices())
                                     {
@@ -119,11 +119,11 @@
                                     }
                                 </MudSelect>
                             </MudItem>
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudText Typo="Typo.caption" Class="mud-text-secondary">Video playlists only; ones with "private" in the title are left out.</MudText>
                             </MudItem>
 
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudSelect T="int" Label="Artwork resolution" @bind-Value="_form.CacheImageSize" Dense="true">
                                     <MudSelectItem T="int" Value="1">Standard</MudSelectItem>
                                     <MudSelectItem T="int" Value="2">High (2x)</MudSelectItem>

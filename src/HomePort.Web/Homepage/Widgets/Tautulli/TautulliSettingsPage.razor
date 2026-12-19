@@ -63,42 +63,42 @@
                             <MudItem xs="12" md="6">
                                 <MudTextField T="string" Label="Title" @bind-Value="_form.Header" MaxLength="100" />
                             </MudItem>
-                            <MudItem xs="12" md="3">
+                            <MudItem xs="12" md="6">
                                 <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Label="Show the title" />
                             </MudItem>
-                            <MudItem xs="12" md="3">
+                            <MudItem xs="12" md="6">
                                 <MudNumericField T="int" Label="Refresh (seconds, 0 = once)" @bind-Value="_refreshSeconds" Min="0" Max="HomepageRules.MaxRefreshSeconds" HideSpinButtons="true" />
                             </MudItem>
 
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudSwitch T="bool" @bind-Value="_form.Libraries" Color="Color.Primary" Label="Library stats" />
                             </MudItem>
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 @GroupPicker("Who sees library stats", _form.LibraryGroupId, id => _form.LibraryGroupId = id)
                             </MudItem>
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudTextField T="string" Label="Leave out these libraries" @bind-Value="_form.LibraryStatsExclude" HelperText="Library section ids, comma separated" />
                             </MudItem>
 
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudSwitch T="bool" @bind-Value="_form.TopMovies" Color="Color.Primary" Label="Most watched movies" />
                                 <MudSwitch T="bool" @bind-Value="_form.PopularMovies" Color="Color.Primary" Label="Most popular movies" />
                                 <MudSwitch T="bool" @bind-Value="_form.TopTv" Color="Color.Primary" Label="Most watched TV" />
                                 <MudSwitch T="bool" @bind-Value="_form.PopularTv" Color="Color.Primary" Label="Most popular TV" />
                             </MudItem>
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 @GroupPicker("Who sees movies and TV", _form.ViewsGroupId, id => _form.ViewsGroupId = id)
                             </MudItem>
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudTextField T="string" Label="Leave out items from these libraries" @bind-Value="_form.ViewingStatsExclude" HelperText="Library section ids, comma separated" />
                             </MudItem>
 
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 <MudSwitch T="bool" @bind-Value="_form.TopUsers" Color="Color.Primary" Label="Most active users" />
                                 <MudSwitch T="bool" @bind-Value="_form.TopPlatforms" Color="Color.Primary" Label="Most active platforms" />
                                 <MudSwitch T="bool" @bind-Value="_form.FriendlyName" Color="Color.Primary" Label="Users by their Tautulli friendly name" />
                             </MudItem>
-                            <MudItem xs="12" md="4">
+                            <MudItem xs="12" md="6">
                                 @GroupPicker("Who sees users and platforms", _form.MiscGroupId, id => _form.MiscGroupId = id)
                             </MudItem>
                             @if (_form.SocksEnabled)

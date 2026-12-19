@@ -37,15 +37,15 @@
                                 <MudSelectItem Value="@LdapSettings.External">The directory only</MudSelectItem>
                             </MudSelect>
                         </MudItem>
-                        <MudItem xs="12" md="4">
+                        <MudItem xs="12" md="6">
                             <MudNumericField T="int" Immediate="true" Label="Remember me for" @bind-Value="_signin.RememberMeDays" Min="1" Max="365"
                                              Adornment="Adornment.End" AdornmentText="days" HelperText="How long a session lasts with &quot;Remember me&quot; ticked." />
                         </MudItem>
-                        <MudItem xs="12" md="4">
+                        <MudItem xs="12" md="6">
                             <MudNumericField T="int" Immediate="true" Label="Failed attempts before a lockout" @bind-Value="_signin.MaxLoginAttempts" Min="1" Max="100"
                                              HelperText="Wrong passwords for one account before it's locked out." />
                         </MudItem>
-                        <MudItem xs="12" md="4">
+                        <MudItem xs="12" md="6">
                             <DurationField Label="Lockout" @bind-Milliseconds="_signin.LockoutMs"
                                            HelperText="How long sign-in stays blocked after that." />
                         </MudItem>
@@ -182,14 +182,14 @@
                         <MudItem xs="12" md="6">
                             <MudTextField T="string" Immediate="true" Label="Lookup account password" @bind-Value="_bindPassword" InputType="InputType.Password" />
                         </MudItem>
-                        <MudItem xs="12" md="4">
+                        <MudItem xs="12" md="6">
                             <MudSelect T="string" Label="Directory type" @bind-Value="_ldap.DirectoryType">
                                 <MudSelectItem Value="@("activeDirectory")">Active Directory</MudSelectItem>
                                 <MudSelectItem Value="@("openLdap")">OpenLDAP</MudSelectItem>
                                 <MudSelectItem Value="@("freeIpa")">FreeIPA</MudSelectItem>
                             </MudSelect>
                         </MudItem>
-                        <MudItem xs="12" md="8">
+                        <MudItem xs="12" md="6">
                             <MudSwitch T="bool" @bind-Value="_ldap.UseSsl" Color="Color.Primary" Label="LDAPS" />
                             <MudSwitch T="bool" @bind-Value="_ldap.UseStartTls" Color="Color.Primary" Label="StartTLS" />
                             <MudSwitch T="bool" @bind-Value="_ldap.VerifyCertificate" Color="Color.Primary" Label="Check the server certificate (turning this off only works on Windows)" />
@@ -226,13 +226,13 @@
                                 }
                             </div>
                         </MudItem>
-                        <MudItem xs="12" md="4">
+                        <MudItem xs="12" md="6">
                             <MudTextField T="string" Label="Test user name" @bind-Value="_testUser" />
                         </MudItem>
-                        <MudItem xs="12" md="4">
+                        <MudItem xs="12" md="6">
                             <MudTextField T="string" Label="Test password" @bind-Value="_testPassword" InputType="InputType.Password" />
                         </MudItem>
-                        <MudItem xs="12" md="4" Class="d-flex align-center gap-2">
+                        <MudItem xs="12" Class="d-flex align-center gap-2">
                             <MudButton Variant="Variant.Outlined" OnClick="TestConnectionAsync" Disabled="_busy">Test LDAP</MudButton>
                             <MudButton Variant="Variant.Outlined" OnClick="TestLoginAsync" Disabled="_busy">Test sign-in</MudButton>
                         </MudItem>
