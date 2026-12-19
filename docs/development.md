@@ -263,7 +263,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   refuses to reach a `register` account unless it is linked to it (`PasswordSignIn.UseExistingAccountAsync`).
 - **Limits**: `SelfService/RequestLimits.cs` (singleton, sliding windows per key, bounded memory): `recover-ip:`,
   `recover-user:`, `link-ip:`, `register-ip:` and `mail-test:<admin id>`; the plugins add `invite-ip:`,
-  `invite-create:<user id>`, `chat-user:<user id>`, `healthchecks-run:<user id>` and `shuckstop-run:<user id>`.
+  `invite-create:<user id>`, `chat-user:<user id>`, `healthchecks-run:<user id>` and `shuckstop-run:<user id>`; the
+  compat 2FA routes add `2fa-setup:<user id>` and `2fa-code:<user id>`.
 - **Sign-in page links**: `SelfServiceLinks.ForSignInAsync` picks "Forgot password?" (HomePort's reset page while it
   works, else `loginResetUrl`) and "Create account" (`loginRegisterUrl` when set, else HomePort's form while open).
 - The pages (`Components/Portal/RecoverPassword.razor`, `ResetPassword.razor`, `Register.razor`,
@@ -806,6 +807,20 @@ publish):
 - Answer through `OrganizrResponse` (the envelope from docs/spec/api/index.md) and guard with
   `.RequireCompatGroup(level)`, which answers Organizr's 401 "Not Authorized" envelope.
 - Implement only from `docs/spec/`. If the spec doesn't say, ask for it to be extended; don't go looking.
+- Account routes (`TwoFactorCompatEndpoints`, `LockCompatEndpoints`, `RegisterCompatEndpoints`, `PlexCompatEndpoints`)
+  reuse HomePort's own rules. **2FA**: `POST /2fa/google` keeps a set-up for 15 minutes in the secret
+  `users.<id>.totpPending` (never the stored secret; refused with 409 once 2FA is on), `POST /2fa` checks a code
+  against it, `PUT /2fa` turns 2FA on only after a checked code (or with `code` in its body) and answers the recovery
+  codes once, `DELETE /2fa` needs a current or recovery code in its JSON body and counts towards the sign-in lockout.
+  Set-up codes are limited per account (`2fa-code:<user id>` in `RequestLimits`). **Lock screen**: `POST /users/lock`
+  sets `Session.ScreenLocked` on the caller's session (`Auth/ScreenLock.cs`); `FindActiveAsync` then doesn't find it,
+  so pages, compat routes, forward auth and open admin pages treat the browser as signed out, but the cookies stay.
+  `POST /users/unlock` takes the account's password through `PasswordSignIn.CheckPasswordAsync` (same backends,
+  lockout and audit) and issues the compat cookie again. Signing in again replaces the locked session; signing out ends
+  it. **Registration** goes through
+  `Registration.RegisterAsync`. **Plex**: `GET /plex/servers` (Admin only) lists plex.tv's servers for the admin's
+  linked Plex token, else the Plex settings' token, without tokens or addresses; `POST /plex/register` and
+  `POST /emby/register` answer 501 (they'd create third-party accounts for anonymous callers).
 
 ### Settings
 
