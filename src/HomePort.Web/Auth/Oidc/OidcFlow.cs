@@ -245,10 +245,10 @@ internal static partial class OidcFlow
             services.GetService<IdentityPreviews>()?.RememberClaims(user.Id, providerId, claims);
         }
 
-        await AuditAsync(db, now, user.Id, user.Username, "signin.oidc", $"Signed in with {providerId}", cancellationToken);
-
         var signInPage = await store.GetAsync<OidcSignInPageSettings>(OidcSignInPageSettings.Section, cancellationToken);
-        await Sessions.StartAsync(http, user, signInPage.SessionLifetime);
+        // The session and its sign-in entry are saved together, so the entry can name the session.
+        await Sessions.StartAsync(http, user, signInPage.SessionLifetime,
+            new AuditEntry { Time = now, UserId = user.Id, Username = user.Username, Action = "signin.oidc", Detail = $"Signed in with {providerId}" });
         http.Response.Cookies.Delete(OidcSetup.NoRedirectCookie, new CookieOptions { Path = "/" });
         var providerTokens = new Dictionary<string, string>();
         if (preset.IsEntra && !string.IsNullOrEmpty(tokens.AccessToken))

@@ -32,6 +32,12 @@ internal static partial class AuditAlerts
     /// <summary>Written by the sign-in when failures lock an account or address out (<c>PasswordSignIn</c>).</summary>
     public const string LockoutAction = "signin.blocked";
 
+    /// <summary>In a lockout's detail: the account's own limit was reached.</summary>
+    public const string LockedAccount = "locked=account";
+
+    /// <summary>In a lockout's detail: the address's limit was reached; the entry names no account.</summary>
+    public const string LockedAddress = "locked=address";
+
     /// <summary>Written when an admin generates a new API key.</summary>
     public const string ApiKeyAction = "config.apikey";
 

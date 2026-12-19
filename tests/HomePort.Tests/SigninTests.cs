@@ -240,6 +240,44 @@ public sealed partial class SigninTests : IClassFixture<SigninFixture>
     }
 
     [Fact]
+    public async Task An_address_locked_out_is_audited_without_the_last_account_tried()
+    {
+        // Three failures lock an account, nine an address: two each for four accounts and one more for a fifth.
+        await UseSettingsAsync(s => s.MaxLoginAttempts = 3);
+        var names = Enumerable.Range(0, 5).Select(i => $"spray-target-{i}").ToList();
+        foreach (var name in names)
+        {
+            await _fixture.AddUserAsync(name, "Correct-horse-1");
+        }
+
+        var ip = SigninFixture.NewIp();
+        foreach (var name in names.SelectMany(name => new[] { name, name }).Take(9))
+        {
+            using var attempt = await SigninFixture.CompatLoginAsync(_fixture.Factory.AnonymousClient(), ip, ("username", name), ("password", "wrong-guess"));
+        }
+
+        var lockout = Assert.Single(await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().AuditLog
+            .Where(a => a.Action == HomePort.Web.SecurityAlerts.AuditAlerts.LockoutAction && a.Detail!.StartsWith($"ip={ip} ")).ToListAsync(Cancel)));
+        Assert.Null(lockout.UserId);
+        Assert.Null(lockout.Username);
+        Assert.Equal($"ip={ip} {HomePort.Web.SecurityAlerts.AuditAlerts.LockedAddress}", lockout.Detail);
+    }
+
+    [Fact]
+    public async Task A_sign_in_entry_names_the_session_it_started()
+    {
+        await UseSettingsAsync();
+        var user = await _fixture.AddUserAsync("session-named", "Correct-horse-1");
+        using var client = _fixture.Factory.AnonymousClient();
+
+        using var response = await SigninFixture.CompatLoginAsync(client, SigninFixture.NewIp(), ("username", "session-named"), ("password", "Correct-horse-1"));
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var entry = await _fixture.WithScopeAsync(s => s.GetRequiredService<HomePortDb>().AuditLog.SingleAsync(a => a.Action == "signin.ok" && a.UserId == user.Id, Cancel));
+        Assert.Equal((await SessionOfAsync(user.Id)).Id, entry.SessionId);
+    }
+
+    [Fact]
     public async Task The_client_counter_and_lockout_cookie_are_honoured()
     {
         await UseSettingsAsync();

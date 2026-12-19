@@ -58,6 +58,9 @@ public sealed class OidcSignInTests : IDisposable
         var link = await _test.WithDbAsync(db => db.ExternalLogins.SingleAsync(Ct));
         Assert.Equal(("keycloak", FakeIdp.Issuer, "sub-alice", user.Id), (link.Provider, link.Issuer, link.Subject, link.UserId));
         Assert.True(await _test.WithDbAsync(db => db.Sessions.AnyAsync(s => s.UserId == user.Id && !s.Revoked, Ct)));
+        // The sign-in's entry names the session it started (the security alerts read its browser and network).
+        var entry = await _test.WithDbAsync(db => db.AuditLog.SingleAsync(a => a.Action == "signin.oidc" && a.UserId == user.Id, Ct));
+        Assert.True(await _test.WithDbAsync(db => db.Sessions.AnyAsync(s => s.Id == entry.SessionId && s.UserId == user.Id, Ct)));
 
         var signIn = Assert.Single(_test.SignIns);
         Assert.Equal("oidc:keycloak", signIn.Method);

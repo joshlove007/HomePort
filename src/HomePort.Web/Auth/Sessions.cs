@@ -17,9 +17,10 @@ internal static class Sessions
 {
     /// <summary>
     /// Records a new session for <paramref name="user"/> and issues the cookie. Sign-in flows call this after checking
-    /// credentials, then <see cref="SignInHooks.RunSignedInAsync"/>.
+    /// credentials, then <see cref="SignInHooks.RunSignedInAsync"/>. A sign-in's <paramref name="audit"/> entry, when
+    /// given, is written in the same save and names the session (<see cref="AuditEntry.SessionId"/>).
     /// </summary>
-    public static async Task<Session> StartAsync(HttpContext context, User user, TimeSpan lifetime)
+    public static async Task<Session> StartAsync(HttpContext context, User user, TimeSpan lifetime, AuditEntry? audit = null)
     {
         var db = context.RequestServices.GetRequiredService<HomePortDb>();
         var now = context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
@@ -35,6 +36,12 @@ internal static class Sessions
             UserAgent = userAgent.Length > 500 ? userAgent[..500] : userAgent,
         };
         db.Sessions.Add(session);
+        if (audit is not null)
+        {
+            audit.SessionId = session.Id;
+            db.AuditLog.Add(audit);
+        }
+
         await db.SaveChangesAsync(context.RequestAborted);
 
         // Signing in again from behind the lock screen replaces the locked session.
