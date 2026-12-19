@@ -1,26 +1,41 @@
 @* The app launcher: every tab the caller can see as a tile, grouped by category like the sidebar. The 9-dot button in
    the header opens it; js/header.js moves focus in and back out, closes it on Escape, a click elsewhere or focus
-   leaving both it and the button, puts focus back on the button after a new-window tile, and lets the arrow keys move
-   between tiles. *@
+   leaving both it and the button, puts focus back on the button after a new-window tile, lets the arrow keys move
+   between tiles, and filters the tiles once there are enough of them to need a filter field. *@
 <div id="hp-launcher" class="hp-launcher" role="dialog" aria-label="Apps" hidden>
-    @foreach (var group in Groups)
+    @if (Groups.Sum(group => group.Tabs.Count) > FilterFrom)
     {
-        <section class="hp-launcher-group" aria-label="@(group.Heading ?? "Apps")">
-            @if (group.Heading is not null)
-            {
-                <h2 class="hp-launcher-heading">@group.Heading</h2>
-            }
-            <ul class="hp-launcher-grid">
-                @foreach (var tab in group.Tabs)
-                {
-                    <TabLink Tab="tab" Tile="true" />
-                }
-            </ul>
-        </section>
+        <div class="hp-launcher-filter">
+            @HomePortHeader.Svg(Icons.Material.Filled.Search)
+            <label for="hp-launcher-filter" class="hp-visually-hidden">Filter apps</label>
+            <input id="hp-launcher-filter" type="search" placeholder="Filter apps" autocomplete="off" spellcheck="false"
+                   aria-controls="hp-launcher-body" data-hp-launcher-filter />
+        </div>
     }
+    <div id="hp-launcher-body" class="hp-launcher-body">
+        @foreach (var group in Groups)
+        {
+            <section class="hp-launcher-group" aria-label="@(group.Heading ?? "Apps")" data-hp-heading="@group.Heading">
+                @if (group.Heading is not null)
+                {
+                    <h2 class="hp-launcher-heading">@group.Heading</h2>
+                }
+                <ul class="hp-launcher-grid">
+                    @foreach (var tab in group.Tabs)
+                    {
+                        <TabLink Tab="tab" Tile="true" />
+                    }
+                </ul>
+            </section>
+        }
+        <p class="hp-launcher-empty hp-muted" role="status" data-hp-launcher-empty></p>
+    </div>
 </div>
 
 @code {
+    /// <summary>More tiles than this and the launcher gets a filter field at the top.</summary>
+    public const int FilterFrom = 12;
+
     /// <summary>The caller's tabs in menu order; see <see cref="PortalMenu.LauncherGroups"/>.</summary>
     [Parameter, EditorRequired]
     public IReadOnlyList<LauncherGroup> Groups { get; set; } = [];

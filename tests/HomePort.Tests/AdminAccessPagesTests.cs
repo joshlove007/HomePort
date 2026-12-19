@@ -56,6 +56,16 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
         Assert.Equal([UserAction.Sessions], coAdminOnAdmin);
     }
 
+    [Fact]
+    public void No_password_pill_while_sign_in_checks_the_directory_only()
+    {
+        var user = new User { Username = "pw", PasswordHash = "x", Created = DateTime.UtcNow };
+        var names = new Dictionary<string, string>();
+
+        Assert.Equal(["Password"], UserSignInMethods.For(user, [], names).Select(m => m.Label));
+        Assert.Empty(UserSignInMethods.For(user, [], names, directoryOnly: true));
+    }
+
     [Theory]
     [InlineData("homepage.update", "Changed homepage widget")]
     [InlineData("signin.ok", "Signed in")]
@@ -67,23 +77,36 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     public void Action_keys_read_as_phrases(string action, string phrase) => Assert.Equal(phrase, AuditText.Describe(action));
 
     [Theory]
-    [InlineData("Homepage widget 'plex': enabled True, group 4", "Homepage widget 'plex': turned on, visible to User and up")]
-    [InlineData("Bookmarks plugin: enabled False", "Bookmarks plugin: turned off")]
-    [InlineData("Homepage widget 'calendar': enabled True, group 998", "Homepage widget 'calendar': turned on, visible to anyone signed in")]
-    [InlineData("Homepage widget 'x': enabled False, group 42", "Homepage widget 'x': turned off, visible to a group that no longer exists")]
-    [InlineData("User 5 'bob': email, group", "User 'bob': email, group")]
-    [InlineData("Bookmark category 12 'Media'", "Bookmark category 'Media'")]
-    [InlineData("method=local ip=192.0.2.7", "Password · from 192.0.2.7")]
-    [InlineData("method=oidc:entra ip=192.0.2.7", "Microsoft · from 192.0.2.7")]
-    [InlineData("ip=198.51.100.9", "from 198.51.100.9")]
-    [InlineData("Signed in with entra", "Microsoft")]
-    [InlineData("Homepage widget 'x': enabled True, group ３", "Homepage widget 'x': turned on, group ３")]
-    [InlineData("Homepage widget 'x': enabled True, group 99999999999", "Homepage widget 'x': turned on, group 99999999999")]
-    [InlineData("Tab 3 'True group 4': enabled False", "Tab 'True group 4': turned off")]
-    [InlineData("Tab 3 'Bob's group 4': enabled False", "Tab 'Bob's group 4': turned off")]
-    [InlineData("Homepage widget 'Bob's True app': enabled True, group 4", "Homepage widget 'Bob's True app': turned on, visible to User and up")]
-    public void Details_read_without_ids_booleans_or_group_numbers(string detail, string words) =>
-        Assert.Equal(words, AuditText.Detail(detail, new Dictionary<int, string> { [GroupLevels.User] = "User" }));
+    [InlineData("homepage.update", "Homepage widget 'plex': enabled True, group 4", "Homepage widget 'plex': turned on, visible to User and up")]
+    [InlineData("config.update", "Bookmarks plugin: enabled False", "Bookmarks plugin: turned off")]
+    [InlineData("homepage.update", "Homepage widget 'calendar': enabled True, group 998", "Homepage widget 'calendar': turned on, visible to anyone signed in")]
+    [InlineData("homepage.update", "Homepage widget 'x': enabled False, group 42", "Homepage widget 'x': turned off, visible to a group that no longer exists")]
+    [InlineData("user.update", "User 5 'bob': email, group", "User 'bob': email, group")]
+    [InlineData("bookmark-category.delete", "Bookmark category 12 'Media'", "Bookmark category 'Media'")]
+    [InlineData("signin.ok", "method=local ip=192.0.2.7", "Password · from 192.0.2.7")]
+    [InlineData("signin.ok", "method=oidc:entra ip=192.0.2.7", "Microsoft · from 192.0.2.7")]
+    [InlineData("signin.failed", "ip=198.51.100.9", "from 198.51.100.9")]
+    [InlineData("signin.oidc", "Signed in with entra", "Microsoft")]
+    [InlineData("homepage.update", "Homepage widget 'x': enabled True, group ３", "Homepage widget 'x': turned on, group ３")]
+    [InlineData("homepage.update", "Homepage widget 'x': enabled True, group 99999999999", "Homepage widget 'x': turned on, group 99999999999")]
+    [InlineData("tab.update", "Tab 3 'True group 4': enabled False", "Tab 'True group 4': turned off")]
+    [InlineData("tab.update", "Tab 3 'Bob's group 4': enabled False", "Tab 'Bob's group 4': turned off")]
+    [InlineData("homepage.update", "Homepage widget 'Bob's True app': enabled True, group 4", "Homepage widget 'Bob's True app': turned on, visible to User and up")]
+    // An account's group is one group, not a threshold.
+    [InlineData("oidc.lastAdminKept",
+        "Microsoft's group mapping says group 4, but this is the last active Admin, so they stay Admin. Make another account Admin or map their Microsoft group to 0.",
+        "Microsoft's group mapping says the User group, but this is the last active Admin, so they stay Admin. Make another account Admin or map their Microsoft group to the Admin group.")]
+    [InlineData("oidc.lastAdminKept", "Synology's group mapping says group 42, but", "Synology's group mapping says a group that no longer exists, but")]
+    public void Details_read_without_ids_booleans_or_group_numbers(string action, string detail, string words) =>
+        Assert.Equal(words, AuditText.Detail(action, detail, new Dictionary<int, string> { [GroupLevels.Admin] = "Admin", [GroupLevels.User] = "User" }));
+
+    [Theory]
+    [InlineData("tab.update", "bob", "bob")]
+    [InlineData("signin.failed", null, "No user")]
+    [InlineData("user.update", "", "No user")]
+    [InlineData("audit.prune", null, "HomePort")]
+    public void Entries_name_who_did_them(string action, string? username, string who) =>
+        Assert.Equal(who, AuditText.Who(action, username));
 
     [Fact]
     public void Areas_have_labels_without_trailing_dots()
@@ -99,12 +122,27 @@ public sealed class AdminAccessPagesTests : IClassFixture<HomePortFactory>
     [InlineData(-60 * 3, "3 minutes ago")]
     [InlineData(-60 * 60, "1 hour ago")]
     [InlineData(-60 * 60 * 30, "yesterday")]
+    [InlineData(-60 * 60 * 40, "2 days ago")]
+    [InlineData(60 * 60 * 36, "in 2 days")]
     [InlineData(60 * 60 * 24 * 4 + 60, "in 4 days")]
     [InlineData(-60 * 60 * 24 * 45, "on 4 Nov 2026")]
     public void Times_read_in_words(int seconds, string words)
     {
         var now = new DateTime(2026, 12, 19, 12, 0, 0, DateTimeKind.Utc);
         Assert.Equal(words, RelativeTime.Describe(now.AddSeconds(seconds), now));
+    }
+
+    [Fact]
+    public void Yesterday_is_the_viewers_calendar_day()
+    {
+        // 02:00 UTC on the 19th is 21:00 on the 18th five hours west; 23:00 UTC on the 17th, 27 hours earlier, is 18:00 on the 17th there.
+        var now = new DateTime(2026, 12, 19, 2, 0, 0, DateTimeKind.Utc);
+        var then = now.AddHours(-27);
+        var west = TimeZoneInfo.CreateCustomTimeZone("test-west", TimeSpan.FromHours(-5), "test-west", "test-west");
+
+        Assert.Equal("2 days ago", RelativeTime.Describe(then, now));
+        Assert.Equal("yesterday", RelativeTime.Describe(then, now, west));
+        Assert.Equal("tomorrow", RelativeTime.Describe(now, then, west));
     }
 
     [Fact]

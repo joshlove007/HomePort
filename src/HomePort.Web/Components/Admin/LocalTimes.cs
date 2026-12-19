@@ -35,7 +35,10 @@ internal sealed record BrowserTimeZone(TimeZoneInfo Zone, string Label)
 /// <summary>Times in words, the way people say them: "just now", "3 hours ago", "yesterday", "in 5 days".</summary>
 internal static class RelativeTime
 {
-    /// <summary>Older than a month, the day itself (in <paramref name="zone"/>, UTC when not given).</summary>
+    /// <summary>
+    /// Under a day, minutes or hours; past that, calendar days in <paramref name="zone"/> (UTC when not given), so
+    /// "yesterday" is the viewer's yesterday. Older than a month, the day itself.
+    /// </summary>
     public static string Describe(DateTime utc, DateTime nowUtc, TimeZoneInfo? zone = null)
     {
         var difference = nowUtc - utc;
@@ -56,17 +59,26 @@ internal static class RelativeTime
             return Phrase((int)span.TotalHours, "hour", future);
         }
 
-        if (span < TimeSpan.FromHours(48))
+        zone ??= TimeZoneInfo.Utc;
+        var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), zone);
+        var today = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(nowUtc, DateTimeKind.Utc), zone);
+        var days = Math.Abs((today.Date - local.Date).Days);
+        if (days == 0)
+        {
+            // A day that lasts 25 hours, when the clocks go back.
+            return Phrase((int)span.TotalHours, "hour", future);
+        }
+
+        if (days == 1)
         {
             return future ? "tomorrow" : "yesterday";
         }
 
-        if (span < TimeSpan.FromDays(30))
+        if (days < 30)
         {
-            return Phrase((int)span.TotalDays, "day", future);
+            return Phrase(days, "day", future);
         }
 
-        var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), zone ?? TimeZoneInfo.Utc);
         return "on " + local.ToString("d MMM yyyy", CultureInfo.InvariantCulture);
     }
 

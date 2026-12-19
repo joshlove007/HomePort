@@ -60,6 +60,12 @@ internal static partial class GateMiddleware
                 return;
             }
 
+            if (BarScript.IsRequest(context.Request))
+            {
+                await BarScript.ServeAsync(context, route);
+                return;
+            }
+
             if (config.EndpointFor(route) is not { RequestDelegate: { } proxy } endpoint)
             {
                 await GatePages.UnavailableAsync(context);

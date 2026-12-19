@@ -3,6 +3,8 @@
 @using System.Text.Json
 @using HomePort.Web.Hosting
 @inject NavigationManager Navigation
+@inject HomePortOptions Options
+@inject SettingsStore SettingsStore
 
 @* The tab shell. Every tab that opens inside the portal gets a pane; portal.js shows one at a time and keeps the others
    loaded, so switching back doesn't reload an app. Only the selected iframe gets a src here; the rest load when first
@@ -34,8 +36,6 @@ else if (_selected is null)
 }
 else
 {
-    var sandbox = _menu.Settings.SandboxAttribute();
-    var allow = _menu.Settings.AllowAttribute();
     var canEdit = _menu.Caller.Meets(GroupLevels.CoAdmin);
     <div class="hp-shell" data-hp-shell data-hp-initial="@_selected.Name" data-hp-names="@(JsonSerializer.Serialize(_menu.Tabs.Select(t => t.Name)))">
         @* The selected app stays under the page colour until it has loaded (portal.js), so dark mode doesn't flash white;
@@ -44,15 +44,20 @@ else
         {
             var isSelected = tab == _selected;
             var timeout = TimeoutMode(tab);
-            <section class="hp-pane" data-tab="@tab.Name" hidden="@(!isSelected)" aria-label="@tab.Name"
+            // A frame check found the app refuses to be shown here: portal.js shows the failure panel instead of loading it.
+            var refuses = tab.Kind == TabKind.Iframe && _hints.IsBlocked(tab.Tab, _portal);
+            <section class="hp-pane" data-tab="@tab.Name" hidden="@(!isSelected)" aria-label="@tab.Name" data-frame-hint="@(refuses ? "blocked" : null)"
+                     data-tab-id="@(tab.Kind == TabKind.Iframe ? (int?)tab.Tab.Id : null)"
                      data-state="@(isSelected && tab.Kind == TabKind.Iframe ? "pending" : null)"
                      data-preload="@(tab.Tab.Preload && tab.Kind == TabKind.Iframe ? "true" : null)"
                      data-timeout="@timeout" data-timeout-ms="@(timeout is null ? null : tab.Tab.TimeoutMs)">
                 @switch (tab.Kind)
                 {
                     case TabKind.Iframe:
-                        <iframe class="hp-frame" title="@tab.Name" data-src="@tab.Url" src="@(isSelected ? tab.Url : null)"
-                                data-loaded="@(isSelected ? "true" : null)" sandbox="@sandbox" allow="@allow"></iframe>
+                        var frame = _menu.FrameFor(tab);
+                        var loadNow = isSelected && !refuses;
+                        <iframe class="hp-frame" title="@tab.Name" data-src="@tab.Url" src="@(loadNow ? tab.Url : null)"
+                                data-loaded="@(loadNow ? "true" : null)" sandbox="@frame.Sandbox" allow="@frame.AllowAttribute" referrerpolicy="@frame.ReferrerPolicy"></iframe>
                         <FramePaneStatus Tab="tab" CanEdit="canEdit" />
                         break;
                     case TabKind.Homepage:
@@ -86,6 +91,8 @@ else
     private PortalMenu _menu = default!;
     private MenuTab? _selected;
     private bool _guestRedirect;
+    private TabFrameHints _hints = new();
+    private Uri _portal = default!;
 
     protected override async Task OnInitializedAsync()
     {
@@ -101,10 +108,22 @@ else
         _selected = Name is null ? _menu.DefaultTab : SelectOrRedirect(Name);
         if (_selected is not null)
         {
-            // Let iframe tabs use the powerful features iframeAllow grants (camera, microphone...): the page's own
-            // policy has to allow their origins first. Every other response keeps them switched off.
-            HttpContext.Response.Headers[SecurityHeaders.PermissionsPolicyHeader] =
-                SecurityHeaders.BuildPermissionsPolicy(_menu.Settings.AllowedFeatures(), _menu.IframeOrigins($"{HttpContext.Request.Scheme}://{HttpContext.Request.Host}/"));
+            var page = $"{HttpContext.Request.Scheme}://{HttpContext.Request.Host}/";
+            _portal = new Uri(page);
+            var frames = _menu.IframeOrigins(page).ToList();
+
+            // Let each iframe tab use the powerful features its preset grants (camera, microphone...): the page's own
+            // policy has to allow that tab's origin for that feature first. Every other response keeps them switched off.
+            HttpContext.Response.Headers[SecurityHeaders.PermissionsPolicyHeader] = SecurityHeaders.BuildPermissionsPolicy(
+                frames.Select(frame => (frame.Origin, (IReadOnlyCollection<string>)_menu.FrameFor(frame.Tab).Features)));
+
+            if (_menu.Settings.LimitsFrameSources)
+            {
+                HttpContext.Response.Headers.ContentSecurityPolicy = SecurityHeaders.BuildContentSecurityPolicy(
+                    Options.FrameAncestors, [.. frames.Select(frame => frame.Origin), .. _menu.Settings.ExtraFrameSources()]);
+            }
+
+            _hints = await TabFrameHints.LoadAsync(SettingsStore, HttpContext.RequestAborted);
         }
     }
 
