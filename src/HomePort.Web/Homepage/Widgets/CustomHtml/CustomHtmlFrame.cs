@@ -19,7 +19,7 @@ namespace HomePort.Web.Homepage.Widgets.CustomHtml;
 /// <c>javascript:</c> links don't run at all unless an admin allows scripts for that block, and then still only inside
 /// that opaque origin. Links open in a new tab (<c>allow-popups-to-escape-sandbox</c>), images, styles, fonts, media and
 /// nested frames load from any http(s) address, and forms are off. A block whose scripts may not run gets a hidden
-/// measuring copy at <c>&lt;type&gt;/size</c> (<see cref="SizerDocument"/>) whose policy only runs HomePort's height
+/// measuring copy at <c>&lt;type&gt;?size=1</c> (<see cref="SizerDocument"/>) whose policy only runs HomePort's height
 /// script, so its card fits the content while the block's own frame stays exactly as strict.
 /// </summary>
 internal static partial class CustomHtmlFrame
@@ -52,10 +52,13 @@ internal static partial class CustomHtmlFrame
 
     /// <summary>
     /// The measuring copy of a block whose own scripts may not run (<see cref="SizerDocument"/>), with the same version.
+    /// The same address as the block's frame plus a query parameter, so relative addresses in the block resolve
+    /// against the same directory in both.
     /// </summary>
-    public static string SizerUrl(string type, CustomHtmlSettings settings) => $"{FramePath[1..]}{type}{SizerSuffix}?v={Version(settings)}";
+    public static string SizerUrl(string type, CustomHtmlSettings settings) => $"{FramePath[1..]}{type}?{SizerQuery}=1&v={Version(settings)}";
 
-    public const string SizerSuffix = "/size";
+    /// <summary>The query parameter that asks for the measuring copy (<c>?size=1</c>).</summary>
+    public const string SizerQuery = "size";
 
     /// <summary>The iframe's <c>sandbox</c> attribute for the measuring copy: scripts, and nothing else.</summary>
     public const string SizerSandbox = "allow-scripts";
@@ -148,8 +151,8 @@ internal static partial class CustomHtmlFrame
 
     public static void Map(IEndpointRouteBuilder app)
     {
-        app.MapGet(FramePath + "{type}", (string type, HttpContext http, HomepageWidgets widgets) => ServeAsync(type, http, widgets));
-        app.MapGet(FramePath + "{type}" + SizerSuffix, (string type, HttpContext http, HomepageWidgets widgets) => ServeAsync(type, http, widgets, sizer: true));
+        app.MapGet(FramePath + "{type}", (string type, HttpContext http, HomepageWidgets widgets) =>
+            ServeAsync(type, http, widgets, sizer: http.Request.Query[SizerQuery] == "1"));
         app.MapGet(FramePath + "{type}/preview", PreviewAsync).RequireGroup(GroupLevels.CoAdmin);
     }
 

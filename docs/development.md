@@ -1003,7 +1003,7 @@ How it fits together:
   `js/widgets/customhtml.js` sizes it from a height message (matched by `event.source`, only a clamped number is read).
   A block that may run scripts sends it from a small script in its own document. One that may not gets a hidden
   measuring copy beside its frame (`iframe[data-hp-sizer]`, `visibility: hidden`, `inert`, at the card's width) from
-  `/homepage/customhtml/<type>/size` (same gate as the card; its URL is the card data's `sizer`): `sandbox="allow-scripts"`
+  `/homepage/customhtml/<type>?size=1` (the frame's own address plus a query parameter, so relative addresses in the block resolve the same; same gate as the card; its URL is the card data's `sizer`): `sandbox="allow-scripts"`
   but a policy whose `script-src` is only the hash of HomePort's height script (so the block's own scripts, handlers and
   `javascript:` links still don't run), `frame-src 'none'`, nothing to fetch, no forms or popups, and every `<meta>`
   tag in the block rewritten to an empty `<hp-meta></hp-meta>` (closed at once, so nothing after it changes parent) so
