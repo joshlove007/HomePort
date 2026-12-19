@@ -2,8 +2,8 @@ using System.Collections.Concurrent;
 
 namespace HomePort.Web.Gate.Proxy;
 
-/// <summary>What the last health check saw of an app's backend.</summary>
-internal sealed record GateBackendStatus(bool Up, int? StatusCode, string? Problem, DateTimeOffset Checked);
+/// <summary>What the last health check saw of an app's backend, with the framing headers of its answer when it was up.</summary>
+internal sealed record GateBackendStatus(bool Up, int? StatusCode, string? Problem, DateTimeOffset Checked, GateFramingHeaders? Framing = null);
 
 /// <summary>
 /// Checks every enabled backend once a minute (an HTTP GET of the backend URL, 5 seconds at most, a few at a time) so the
@@ -59,10 +59,11 @@ internal sealed partial class GateHealth(GateConfig config, IHttpClientFactory c
         try
         {
             var client = clients.CreateClient(route.AcceptAnyCertificate ? UnverifiedClient : Client);
-            using var request = new HttpRequestMessage(HttpMethod.Get, route.Backend);
+            using var request = Request(route);
             // Headers are enough; disposing the response drops the body unread.
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
-            return new GateBackendStatus(true, (int)response.StatusCode, null, time.GetUtcNow());
+            return new GateBackendStatus(true, (int)response.StatusCode, null, time.GetUtcNow(), new GateFramingHeaders(
+                Values(response, Microsoft.Net.Http.Headers.HeaderNames.XFrameOptions), Values(response, Microsoft.Net.Http.Headers.HeaderNames.ContentSecurityPolicy)));
         }
         catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -71,6 +72,25 @@ internal sealed partial class GateHealth(GateConfig config, IHttpClientFactory c
             return new GateBackendStatus(false, null, problem, time.GetUtcNow());
         }
     }
+
+    /// <summary>
+    /// The check's GET of the backend, with the same <c>Host</c> live requests carry (the public host name when
+    /// <see cref="GateRoute.PreserveHost"/> is on), so the framing headers it notes are the ones people get.
+    /// </summary>
+    internal static HttpRequestMessage Request(GateRoute route)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, route.Backend);
+        if (route.PreserveHost)
+        {
+            request.Headers.Host = route.Host;
+        }
+
+        return request;
+    }
+
+    // A few fields at most: it's only shown on the admin page.
+    private static string[] Values(HttpResponseMessage response, string name) =>
+        response.Headers.TryGetValues(name, out var values) ? [.. values.Take(8)] : [];
 
     [LoggerMessage(EventId = 920, Level = LogLevel.Debug, Message = "Gate backend for {Host} is down ({Problem})")]
     private static partial void LogDown(ILogger logger, string host, string problem);

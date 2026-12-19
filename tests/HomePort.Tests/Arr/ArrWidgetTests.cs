@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -18,6 +17,10 @@ public sealed class ArrWidgetTests : IDisposable
     private readonly FakeArr _arr = new();
     private readonly HomePortFactory _factory;
 
+    // Read when the app is first used. Far beyond what a busy machine needs for the fake's instant answers; the stalled
+    // body test sets a short one, as only the timeout can end its read.
+    private TimeSpan _requestTimeout = TimeSpan.FromMinutes(2);
+
     public ArrWidgetTests()
     {
         _factory = new HomePortFactory
@@ -32,8 +35,7 @@ public sealed class ArrWidgetTests : IDisposable
                     }
                 }
 
-                // Short, so the stalled-body test doesn't wait half a minute.
-                services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = TimeSpan.FromSeconds(1));
+                services.Configure<IntegrationHttpOptions>(options => options.RequestTimeout = _requestTimeout);
             },
         };
     }
@@ -339,13 +341,14 @@ public sealed class ArrWidgetTests : IDisposable
     [Fact]
     public async Task A_stalled_or_oversized_body_ends_the_read()
     {
+        _requestTimeout = TimeSpan.FromSeconds(1);
         _arr.Stall = true;
         await SetUpAsync(ArrApp.Sonarr);
         using var user = await UserAsync();
-        var timer = Stopwatch.StartNew();
 
+        // The body never ends, so answering at all means HomePort gave up reading it.
         Assert.Equal(HttpStatusCode.BadGateway, (await DataAsync(user, "/homepage/data/sonarr")).Status);
-        Assert.InRange(timer.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(15));
+        Assert.True(_arr.StalledReadsCancelled > 0);
 
         _arr.Stall = false;
         _arr.Huge = true;

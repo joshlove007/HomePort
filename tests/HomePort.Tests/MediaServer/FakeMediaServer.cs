@@ -62,6 +62,11 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
     /// <summary>Every answer sends its headers and then never sends the body.</summary>
     public bool Stall { get; set; }
 
+    private int _stalledReadsCancelled;
+
+    /// <summary>Reads of a stalled body (<see cref="Stall"/>) that the reader gave up on.</summary>
+    public int StalledReadsCancelled => Volatile.Read(ref _stalledReadsCancelled);
+
     public bool Unreachable { get; set; }
 
     /// <summary>Jellyfin 10.8 and older: no <c>/Items...?userId=</c> routes.</summary>
@@ -101,7 +106,7 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
 
         if (Stall)
         {
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream()) });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StallingStream(() => Interlocked.Increment(ref _stalledReadsCancelled))) });
         }
 
         if (FailWith is { } status)
@@ -426,11 +431,20 @@ internal sealed class FakeMediaServer(string kind, string basePath = "") : HttpM
             Task.FromException<int>(new InvalidDataException("corrupt gzip"));
     }
 
-    private sealed class StallingStream : MemoryStream
+    private sealed class StallingStream(Action cancelled) : MemoryStream
     {
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
-            await Task.Delay(Timeout.Infinite, cancellationToken);
+            try
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled();
+                throw;
+            }
+
             return 0;
         }
 

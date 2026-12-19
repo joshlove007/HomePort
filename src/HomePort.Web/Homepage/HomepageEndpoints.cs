@@ -1,6 +1,9 @@
+using System.Text.Json;
 using HomePort.Web.Auth;
 using HomePort.Web.Compat;
+using Microsoft.AspNetCore.Http.Json;
 using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.Extensions.Options;
 
 namespace HomePort.Web.Homepage;
 
@@ -57,13 +60,20 @@ internal static partial class HomepageEndpoints
         try
         {
             var data = await widget.Create().LoadAsync(context!) ?? new { };
-            // A card whose regions load separately, or that skipped its read, says nothing about its app.
-            if (upstream.Seen)
+            var options = http.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
+            var json = JsonSerializer.SerializeToElement(data, data.GetType(), options);
+            // A card that says it has nothing to show is a failed load, whatever it read. One whose regions load
+            // separately, or that skipped its read, says nothing about its app.
+            if (CarriesFailure(json))
+            {
+                http.RequestServices.GetService<WidgetHealth>()?.Failed(widget.Type);
+            }
+            else if (upstream.Seen)
             {
                 http.RequestServices.GetService<WidgetHealth>()?.Succeeded(widget.Type);
             }
 
-            return Results.Json(data);
+            return Results.Json(json, options);
         }
         catch (Exception exception) when (IsWidgetFailure(exception, http))
         {
@@ -113,6 +123,9 @@ internal static partial class HomepageEndpoints
                 var result = await next(context);
                 switch ((result as IStatusCodeHttpResult)?.StatusCode)
                 {
+                    case null or < 400 when health is not null && CarriesFailure(result, http):
+                        health.Failed(type);
+                        break;
                     case null or < 400 when upstream?.Seen == true:
                         health?.Succeeded(type);
                         break;
@@ -156,6 +169,32 @@ internal static partial class HomepageEndpoints
             .Any(literal => NotDataLoads.Contains(literal.Content, StringComparer.OrdinalIgnoreCase));
 
     internal static bool HasRequestHeader(HttpContext http) => http.Request.Headers[RequestHeader] == "1";
+
+    /// <summary>
+    /// Whether a widget's 200 answer has a <c>failure</c> (<see cref="HomepageCardFailure"/>): the card shows a problem
+    /// instead of data, so for widget health it's a failed load, not a good one (homepage.js reads it the same way).
+    /// </summary>
+    internal static bool CarriesFailure(JsonElement json) =>
+        json.ValueKind == JsonValueKind.Object && json.TryGetProperty("failure", out var failure) &&
+        failure.ValueKind == JsonValueKind.String && failure.GetString() is { Length: > 0 };
+
+    /// <summary><see cref="CarriesFailure(JsonElement)"/> for what a route handler returned (a JSON result or a plain object).</summary>
+    private static bool CarriesFailure(object? result, HttpContext http)
+    {
+        var value = result switch
+        {
+            IValueHttpResult valued => valued.Value,
+            IResult => null,
+            _ => result,
+        };
+        if (value is null)
+        {
+            return false;
+        }
+
+        var options = http.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
+        return CarriesFailure(value as JsonElement? ?? JsonSerializer.SerializeToElement(value, value.GetType(), options));
+    }
 
     private static IResult MissingHeader() => Error(StatusCodes.Status400BadRequest, $"Send the {RequestHeader}: 1 header.");
 

@@ -11,8 +11,15 @@
 @inject GateConfig Config
 @inject GateHealth Health
 @inject GateDenials Denials
+@inject GateResponseIssues Issues
 
 <PageTitle>Gate · Admin · HomePort</PageTitle>
+
+@* MudBlazor's warning text is too light on its tint in light mode; the shared status tokens pass AA in both themes. *@
+<style>
+    .hp-gate-warn.mud-alert { color: var(--hp-warn); background-color: var(--hp-warn-bg); }
+    .hp-gate-warn .mud-alert-icon { color: var(--hp-warn); }
+</style>
 
 <MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Built-in gate</MudText>
 <MudText Class="mud-text-secondary mb-4">
@@ -69,15 +76,17 @@
                 <MudTh>Group</MudTh>
                 <MudTh>Status</MudTh>
                 <MudTh>Denied this hour</MudTh>
+                <MudTh>Response fixes this hour</MudTh>
                 <MudTh></MudTh>
             </HeaderContent>
             <RowTemplate>
                 <MudTd DataLabel="Host">@context.Host</MudTd>
                 <MudTd DataLabel="Backend"><code>@context.BackendUrl</code></MudTd>
-                <MudTd DataLabel="Mode">@context.Mode.ToString().ToLowerInvariant()@(context.HostOnlyCookie ? ", host cookie" : string.Empty)</MudTd>
+                <MudTd DataLabel="Mode">@context.Mode.ToString().ToLowerInvariant()@(context.HostOnlyCookie ? ", host cookie" : string.Empty)@FramingLabel(context.Framing)</MudTd>
                 <MudTd DataLabel="Group">@GroupName(context.MinGroupId)</MudTd>
                 <MudTd DataLabel="Status">@StatusText(context)</MudTd>
                 <MudTd DataLabel="Denied this hour">@Denials.ThisHour(context.Id)</MudTd>
+                <MudTd DataLabel="Response fixes this hour">@IssuesText(context.Id)</MudTd>
                 <MudTd Style="text-align: right; white-space: nowrap">
                     @if (_isAdmin)
                     {
@@ -141,6 +150,52 @@
                         <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2">@formWarning</MudAlert>
                     }
                     <MudSwitch T="bool" @bind-Value="_form.PassPortalCookies" Label="Pass the Organizr-compatible cookie (organizr_token_...) to the app (only for apps that read it)" />
+
+                    <MudText Typo="Typo.subtitle1" HtmlTag="h3" Class="mt-4" id="gate-framing-label">Showing inside HomePort</MudText>
+                    <MudRadioGroup T="GateFraming" Value="_form.Framing" ValueChanged="SetFraming" aria-labelledby="gate-framing-label">
+                        <div class="d-flex flex-column">
+                            <MudRadio T="GateFraming" Value="GateFraming.AppDecides" Color="Color.Primary">Let the app decide (default)</MudRadio>
+                            <MudRadio T="GateFraming" Value="GateFraming.AllowHomePort" Color="Color.Primary">Allow HomePort to show it</MudRadio>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary ml-10 mb-1">For apps that refuse to be shown in other sites, such as Grafana or Home Assistant.</MudText>
+                            <MudRadio T="GateFraming" Value="GateFraming.OnlyHomePort" Color="Color.Primary">Only HomePort may show it</MudRadio>
+                            <MudText Typo="Typo.body2" Class="mud-text-secondary ml-10 mb-1">Also stops other sites, Home Assistant dashboards included, from embedding it, unless listed below.</MudText>
+                        </div>
+                    </MudRadioGroup>
+                    @if (_form.Framing != GateFraming.AppDecides)
+                    {
+                        <MudTextField T="string" Label="Other sites allowed to embed it" @bind-Value="_form.ExtraFrameAncestors"
+                                      HelperText="@AncestorsHelp" />
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="my-2 hp-gate-warn">
+                            Anyone who can run code on HomePort's own address could then show this app in a frame and trick clicks on it,
+                            including its sign-in and admin pages. Only allow apps you'd trust HomePort with.
+                        </MudAlert>
+                    }
+                    <MudCheckBox T="bool" @bind-Value="_form.FixHttpRedirects" Color="Color.Primary" Label="Fix http:// redirects to https" />
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary ml-10 mb-1">
+                        For apps that redirect to http:// behind your https proxy (Sonarr or Radarr without TrustedNetworks): a browser
+                        blocks those inside an https frame. Only redirects to this app's own host change.
+                    </MudText>
+                    @if (_form.Id is { } editedId)
+                    {
+                        <div class="mt-2">
+                            @if (Health.Status(editedId)?.Framing is { } seen)
+                            {
+                                <MudText Typo="Typo.body2">Last health check: @GateFramingRewrite.Describe(seen)</MudText>
+                                @if (_form.Framing != GateFraming.AppDecides && PreviewText(seen) is { } preview)
+                                {
+                                    <MudText Typo="Typo.body2">With these settings the gate sends <code>@preview</code> (other directives and X-Frame-Options unchanged).</MudText>
+                                }
+                                else if (_form.Framing != GateFraming.AppDecides)
+                                {
+                                    <MudText Typo="Typo.body2">With these settings the gate leaves its start page's framing headers as they are.</MudText>
+                                }
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body2" Class="mud-text-secondary">What the app sends shows here after its next health check (once a minute, while it's up).</MudText>
+                            }
+                        </div>
+                    }
                     <MudSwitch T="bool" @bind-Value="_form.Enabled" Color="Color.Primary" Label="Enabled" />
                     <MudSwitch T="bool" @bind-Value="_form.Maintenance" Color="Color.Warning" Label="Maintenance (show a maintenance page)" />
                     @if (_form.Maintenance)
@@ -206,6 +261,61 @@
             { Up: true } status => $"Up ({status.StatusCode})",
             { } status => $"Down ({status.Problem})",
         };
+    }
+
+    private static string FramingLabel(GateFraming framing) => framing switch
+    {
+        GateFraming.AllowHomePort => ", HomePort may show it",
+        GateFraming.OnlyHomePort => ", only HomePort may show it",
+        _ => string.Empty,
+    };
+
+    private string IssuesText(int appId)
+    {
+        var cookies = Issues.ThisHour(appId, GateIssue.DroppedCookie);
+        var policies = Issues.ThisHour(appId, GateIssue.UnreadablePolicy);
+        var parts = new List<string>();
+        if (cookies > 0)
+        {
+            parts.Add($"{cookies} HomePort cookie(s) dropped");
+        }
+
+        if (policies > 0)
+        {
+            parts.Add($"{policies} unreadable policy (left as is)");
+        }
+
+        return parts.Count == 0 ? "None" : string.Join(", ", parts);
+    }
+
+    private string AncestorsHelp =>
+        "Origins like https://dash.example.com, separated by commas. HomePort's own address is always allowed" +
+        (Config.HomePortFrameAncestors.Count > 0
+            ? $", and so are the sites that may show HomePort itself (HomePort__FrameAncestors: {string.Join(", ", Config.HomePortFrameAncestors)}), since a frame inside HomePort needs both."
+            : ". Sites you add to HomePort__FrameAncestors (allowed to show HomePort itself) are added here too.");
+
+    /// <summary>When the framing choice changes from "Let the app decide", Fix http:// redirects starts ticked.</summary>
+    private void SetFraming(GateFraming value)
+    {
+        if (_form is null)
+        {
+            return;
+        }
+
+        if (_form.Framing == GateFraming.AppDecides && value != GateFraming.AppDecides)
+        {
+            _form.FixHttpRedirects = true;
+        }
+
+        _form.Framing = value;
+    }
+
+    private string? PreviewText(GateFramingHeaders seen)
+    {
+        var (extra, invalid) = GateAdmin.ParseFrameAncestors(_form?.ExtraFrameAncestors);
+        return Config.PortalOrigin is { } portal && invalid is null && _form is not null
+            ? GateFramingRewrite.Preview(seen, _form.Framing, portal, [.. extra.Concat(Config.HomePortFrameAncestors).Distinct(StringComparer.OrdinalIgnoreCase)])
+            : null;
     }
 
     private void Edit(GatedApp? app) => _form = app is null ? new GateAppForm() : GateAdmin.ToForm(app, _users.Keys.ToHashSet(), _groups.Select(g => g.Id).ToHashSet());
