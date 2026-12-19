@@ -86,9 +86,10 @@ internal sealed record IcalRule(
     /// <paramref name="from"/>; it stops at <c>COUNT</c>, when <paramref name="pastUntil"/> says so, after
     /// <see cref="MaxPeriods"/>, or when <paramref name="budget"/> runs out (each period and candidate day costs one).
     /// A COUNT rule that would need more than <see cref="MaxCountWalk"/> to reach <paramref name="from"/> gives its first
-    /// instance only. The caller stops reading once it's past what it needs.
+    /// instance only. Times for which <paramref name="exists"/> says no (an hour skipped when clocks go forward) are
+    /// left out without counting. The caller stops reading once it's past what it needs.
     /// </summary>
-    public IEnumerable<DateTime> Occurrences(DateTime start, DateTime from, Func<DateTime, bool> pastUntil, IcalBudget budget)
+    public IEnumerable<DateTime> Occurrences(DateTime start, DateTime from, Func<DateTime, bool> pastUntil, IcalBudget budget, Func<DateTime, bool>? exists = null)
     {
         yield return start;
         var emitted = 1;
@@ -137,7 +138,8 @@ internal sealed record IcalRule(
                 any = true;
                 lastDay = day;
                 var at = day + start.TimeOfDay;
-                if (at <= start)
+                // A time the clocks skip (spring forward) isn't an instance and doesn't count towards COUNT.
+                if (at <= start || (exists is not null && !exists(at)))
                 {
                     continue;
                 }

@@ -2,10 +2,12 @@ namespace HomePort.Web.Homepage.Widgets.Calendar;
 
 /// <summary>
 /// Turns a feed's wall-clock times into moments. A <c>TZID</c> is looked up as a system time zone (IANA or Windows
-/// name; Mozilla-style <c>/prefix/Area/City</c> ids by their last part) and otherwise read from the feed's own
-/// <c>VTIMEZONE</c> (its <c>STANDARD</c>/<c>DAYLIGHT</c> offsets and yearly <c>BYMONTH</c>/<c>BYDAY</c> rules, which
-/// is how Outlook describes its zones). A time without a zone is "floating": it's in the calendar's
-/// <c>X-WR-TIMEZONE</c> when that's a known zone, else in HomePort's time zone.
+/// name; Mozilla-style <c>/prefix/Area/City</c> ids by their longest IANA-looking tail) and otherwise read from the
+/// feed's own <c>VTIMEZONE</c> (its <c>STANDARD</c>/<c>DAYLIGHT</c> offsets and yearly <c>BYMONTH</c>/<c>BYDAY</c>
+/// rules, which is how Outlook describes its zones). A time without a zone is "floating": it's in the calendar's
+/// <c>X-WR-TIMEZONE</c> (the feed's own zone of that name first, then a system one), else in HomePort's time zone. Work
+/// on a feed's own zones is charged to the expansion's <see cref="IcalBudget"/>; an offset no clock can have (beyond
+/// ±14 hours) drops that part of the zone and marks the feed partial.
 /// </summary>
 internal sealed class IcalZones
 {
@@ -14,53 +16,67 @@ internal sealed class IcalZones
 
     public const int MaxDatesPerObservance = 100;
 
-    private readonly Dictionary<string, Func<DateTime, DateTimeOffset>> _resolved = new(StringComparer.Ordinal);
+    private static readonly TimeSpan MaxOffset = TimeSpan.FromHours(14);
+
+    /// <summary>What working out one yearly change costs the budget.</summary>
+    private const int OnsetCost = 10;
+
+    private readonly Dictionary<string, Zone> _resolved = new(StringComparer.Ordinal);
     private readonly Dictionary<string, IcalComponent> _definitions;
-    private readonly Func<DateTime, DateTimeOffset> _floating;
+    private readonly Zone _floating;
     private readonly int _firstYear;
     private readonly int _lastYear;
+    private readonly IcalBudget _budget;
 
     /// <summary>
-    /// The zones of <paramref name="calendar"/>. A feed's own VTIMEZONE rules are worked out exactly for the years
-    /// <paramref name="firstYear"/> to <paramref name="lastYear"/> (the window and a margin); for a time outside them
-    /// (an EXDATE centuries away can't match anything in the window) only its fixed changes count, which is cheap.
+    /// The zones of <paramref name="calendar"/>. A feed's own VTIMEZONE rules are worked out for the years
+    /// <paramref name="firstYear"/> to <paramref name="lastYear"/> (the window and a margin) and for any time asked for
+    /// exactly; for other times (an EXDATE centuries away can't match anything in the window) only its fixed changes
+    /// count, which is cheap.
     /// </summary>
-    public IcalZones(IcalComponent calendar, TimeZoneInfo home, int firstYear, int lastYear)
+    public IcalZones(IcalComponent calendar, TimeZoneInfo home, int firstYear, int lastYear, IcalBudget budget)
     {
-        (_firstYear, _lastYear) = (firstYear, lastYear);
+        (_firstYear, _lastYear, _budget) = (firstYear, lastYear, budget);
         _definitions = calendar.Children
             .Where(c => c.Name == "VTIMEZONE" && c.First("TZID") is not null)
             .GroupBy(c => c.First("TZID")!.Value.Trim(), StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var named = calendar.First("X-WR-TIMEZONE")?.Value.Trim();
-        _floating = Find(named) is { } zone ? Converter(zone) : Converter(home);
+        _floating = named is not null && _definitions.TryGetValue(named, out var own) ? Defined(own)
+            : Find(named) is { } zone ? FromSystem(zone)
+            : FromSystem(home);
     }
 
-    /// <summary>The moment <paramref name="time"/> stands for.</summary>
-    public DateTimeOffset ToInstant(IcalTime time) => time.Kind switch
+    /// <summary>The moment <paramref name="time"/> stands for; <paramref name="exact"/> works out a feed zone's rules whatever the year.</summary>
+    public DateTimeOffset ToInstant(IcalTime time, bool exact = false) => time.Kind switch
     {
         IcalTimeKind.Utc => new DateTimeOffset(DateTime.SpecifyKind(time.Value, DateTimeKind.Unspecified), TimeSpan.Zero),
-        _ => ToInstant(time.Value, time.TzId),
+        _ => ToInstant(time.Value, time.TzId, exact),
     };
 
     /// <summary>The moment the wall-clock <paramref name="local"/> stands for in zone <paramref name="tzid"/> (null: floating).</summary>
-    public DateTimeOffset ToInstant(DateTime local, string? tzid)
+    public DateTimeOffset ToInstant(DateTime local, string? tzid, bool exact = false) =>
+        ZoneOf(tzid).Instant(DateTime.SpecifyKind(local, DateTimeKind.Unspecified), exact);
+
+    /// <summary>Whether the wall-clock <paramref name="local"/> happens at all in zone <paramref name="tzid"/>: not in an hour skipped when clocks go forward.</summary>
+    public bool Exists(DateTime local, string? tzid) => ZoneOf(tzid).Exists(DateTime.SpecifyKind(local, DateTimeKind.Unspecified));
+
+    private Zone ZoneOf(string? tzid)
     {
-        local = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
         if (tzid is null)
         {
-            return _floating(local);
+            return _floating;
         }
 
-        if (!_resolved.TryGetValue(tzid, out var convert))
+        if (!_resolved.TryGetValue(tzid, out var zone))
         {
-            convert = Find(tzid) is { } zone ? Converter(zone)
-                : _definitions.TryGetValue(tzid, out var definition) ? Defined(definition, _firstYear, _lastYear)
+            zone = Find(tzid) is { } system ? FromSystem(system)
+                : _definitions.TryGetValue(tzid, out var definition) ? Defined(definition)
                 : _floating;
-            _resolved[tzid] = convert;
+            _resolved[tzid] = zone;
         }
 
-        return convert(local);
+        return zone;
     }
 
     /// <summary>A system time zone for an iCal TZID, or null.</summary>
@@ -72,8 +88,10 @@ internal sealed class IcalZones
             return null;
         }
 
+        // The whole id, then ever shorter tails of it (longest first, so /mozilla.org/x/America/Argentina/Buenos_Aires
+        // finds America/Argentina/Buenos_Aires), keeping at least two parts.
         var parts = id.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        string[] candidates = parts.Length > 2 ? [id, string.Join('/', parts[^2..])] : [id];
+        IEnumerable<string> candidates = [id, .. Enumerable.Range(1, Math.Max(0, parts.Length - 2)).Select(skip => string.Join('/', parts[skip..]))];
         foreach (var candidate in candidates)
         {
             if (TryFind(candidate) is { } zone)
@@ -98,59 +116,71 @@ internal sealed class IcalZones
     private static TimeZoneInfo? TryFind(string id) => TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) ? zone : null;
 
     /// <summary>A wall-clock time in a skipped hour (spring forward) moves on by the hour; a repeated one takes the earlier moment.</summary>
-    private static Func<DateTime, DateTimeOffset> Converter(TimeZoneInfo zone) => local =>
-    {
-        if (zone.IsInvalidTime(local))
+    private static Zone FromSystem(TimeZoneInfo zone) => new(
+        (local, _) =>
         {
-            local = local.AddHours(1);
-        }
+            if (zone.IsInvalidTime(local))
+            {
+                local = local.AddHours(1);
+            }
 
-        var offset = zone.IsAmbiguousTime(local) ? zone.GetAmbiguousTimeOffsets(local).Max() : zone.GetUtcOffset(local);
-        return new DateTimeOffset(local, offset);
-    };
+            var offset = zone.IsAmbiguousTime(local) ? zone.GetAmbiguousTimeOffsets(local).Max() : zone.GetUtcOffset(local);
+            return new DateTimeOffset(local, offset);
+        },
+        local => !zone.IsInvalidTime(local));
 
     /// <summary>A VTIMEZONE's offset at a wall-clock time: the latest of its observances to have started by then.</summary>
-    private static Func<DateTime, DateTimeOffset> Defined(IcalComponent definition, int firstYear, int lastYear)
+    private Zone Defined(IcalComponent definition)
     {
-        var observances = definition.Children
-            .Where(c => c.Name is "STANDARD" or "DAYLIGHT")
-            .Take(MaxObservances)
-            .Select(Observance)
-            .OfType<ZoneObservance>()
-            .ToList();
-        if (observances.Count == 0)
+        var parts = definition.Children.Where(c => c.Name is "STANDARD" or "DAYLIGHT").Take(MaxObservances).ToList();
+        if (!_budget.Take(parts.Count))
         {
-            return local => new DateTimeOffset(local, TimeSpan.Zero);
+            return Utc;
+        }
+
+        var observances = parts.Select(Observance).OfType<ZoneObservance>().ToList();
+        if (observances.Count == 0 || !_budget.Take(observances.Sum(o => o.Dates.Count)))
+        {
+            return Utc;
         }
 
         // The fixed changes (each part's start and its RDATEs) are sorted once; the yearly rules' changes are worked out
-        // only for the years in range, once each. Every conversion is then one or two binary searches.
+        // once per year asked for. Every conversion is then one or two binary searches.
         var earliest = observances.MinBy(o => o.Start)!;
-        (DateTime Onset, TimeSpan Offset)[] fixedChanges =
-            [.. observances.SelectMany(o => o.Dates.Prepend(o.Start).Select(onset => (Onset: onset, Offset: o.OffsetTo))).OrderBy(t => t.Onset)];
-        var years = new Dictionary<int, (DateTime Onset, TimeSpan Offset)[]>();
-        return local =>
+        Change[] fixedChanges = [.. observances.SelectMany(o => o.Dates.Prepend(o.Start).Select(onset => new Change(onset, o.OffsetFrom, o.OffsetTo))).OrderBy(c => c.Onset)];
+        var (firstYear, lastYear, budget) = (_firstYear, _lastYear, _budget);
+        var years = new Dictionary<int, Change[]>();
+
+        Change? ChangeAt(DateTime local, bool exact)
         {
             var latest = Latest(fixedChanges, local);
-            if (local.Year >= firstYear && local.Year <= lastYear)
+            if (!exact && (local.Year < firstYear || local.Year > lastYear))
             {
-                if (!years.TryGetValue(local.Year, out var ruled))
-                {
-                    years[local.Year] = ruled = [.. observances.SelectMany(o => o.RuleOnsets(local.Year).Select(onset => (Onset: onset, Offset: o.OffsetTo))).OrderBy(t => t.Onset)];
-                }
-
-                if (Latest(ruled, local) is { } byRule && (latest is null || byRule.Onset >= latest.Value.Onset))
-                {
-                    latest = byRule;
-                }
+                return latest;
             }
 
-            return new DateTimeOffset(local, latest?.Offset ?? earliest.OffsetFrom);
-        };
+            if (!years.TryGetValue(local.Year, out var ruled))
+            {
+                // Two onsets per observance at most, each a few steps of month arithmetic; when the budget's gone, the
+                // fixed changes have to do.
+                ruled = budget.Take(observances.Count * 2 * OnsetCost)
+                    ? [.. observances.SelectMany(o => o.RuleOnsets(local.Year).Select(onset => new Change(onset, o.OffsetFrom, o.OffsetTo))).OrderBy(c => c.Onset)]
+                    : [];
+                years[local.Year] = ruled;
+            }
+
+            return Latest(ruled, local) is { } byRule && (latest is null || byRule.Onset >= latest.Onset) ? byRule : latest;
+        }
+
+        return new Zone(
+            (local, exact) => new DateTimeOffset(local, ChangeAt(local, exact)?.OffsetTo ?? earliest.OffsetFrom),
+            local => ChangeAt(local, exact: true) is not { } change || change.OffsetTo <= change.OffsetFrom || local >= change.Onset + (change.OffsetTo - change.OffsetFrom));
     }
 
+    private static Zone Utc { get; } = new((local, _) => new DateTimeOffset(local, TimeSpan.Zero), _ => true);
+
     /// <summary>The last change at or before <paramref name="local"/> in a sorted list, or null.</summary>
-    private static (DateTime Onset, TimeSpan Offset)? Latest((DateTime Onset, TimeSpan Offset)[] changes, DateTime local)
+    private static Change? Latest(Change[] changes, DateTime local)
     {
         var (low, high, found) = (0, changes.Length - 1, -1);
         while (low <= high)
@@ -169,21 +199,30 @@ internal sealed class IcalZones
 
         return found >= 0 ? changes[found] : null;
     }
-    private static ZoneObservance? Observance(IcalComponent component)
+
+    private ZoneObservance? Observance(IcalComponent component)
     {
-        if (IcalReader.Time(component.First("DTSTART")) is not { } start ||
-            Offset(component.First("TZOFFSETTO")?.Value) is not { } to)
+        var toText = component.First("TZOFFSETTO")?.Value;
+        var fromText = component.First("TZOFFSETFROM")?.Value;
+        var to = Offset(toText);
+        var from = Offset(fromText);
+        if ((toText is not null && to is null) || (fromText is not null && from is null))
+        {
+            // An offset no clock has (or can't be read): this part of the zone is left out.
+            _budget.MarkCut();
+        }
+
+        if (IcalReader.Time(component.First("DTSTART")) is not { } start || to is null)
         {
             return null;
         }
 
-        var from = Offset(component.First("TZOFFSETFROM")?.Value) ?? to;
         var rule = component.First("RRULE") is { } rrule ? IcalRule.Parse(rrule.Value) : null;
         var dates = IcalReader.Times(component.All("RDATE")).Take(MaxDatesPerObservance).Select(d => d.Value).ToList();
-        return new ZoneObservance(start.Value, from, to, rule is { Supported: true, Frequency: IcalFrequency.Yearly } ? rule : null, dates);
+        return new ZoneObservance(start.Value, from ?? to.Value, to.Value, rule is { Supported: true, Frequency: IcalFrequency.Yearly } ? rule : null, dates);
     }
 
-    /// <summary>A UTC offset such as <c>-0500</c> or <c>+053000</c>.</summary>
+    /// <summary>A UTC offset such as <c>-0500</c> or <c>+053000</c>, within the ±14 hours a clock can be off UTC.</summary>
     internal static TimeSpan? Offset(string? value)
     {
         var text = value?.Trim() ?? string.Empty;
@@ -195,8 +234,14 @@ internal sealed class IcalZones
         var hours = int.Parse(text[1..3], System.Globalization.CultureInfo.InvariantCulture);
         var minutes = int.Parse(text[3..5], System.Globalization.CultureInfo.InvariantCulture);
         var offset = new TimeSpan(hours, minutes, 0);
-        return hours > 18 || minutes > 59 ? null : text[0] == '-' ? -offset : offset;
+        return minutes > 59 || offset > MaxOffset ? null : text[0] == '-' ? -offset : offset;
     }
+
+    /// <summary>A zone: the moment a wall-clock time stands for (exactly, or roughly far from the window) and whether it exists.</summary>
+    private sealed record Zone(Func<DateTime, bool, DateTimeOffset> Instant, Func<DateTime, bool> Exists);
+
+    /// <summary>A change of offset at a wall-clock time (as it was before the change).</summary>
+    private sealed record Change(DateTime Onset, TimeSpan OffsetFrom, TimeSpan OffsetTo);
 
     private sealed record ZoneObservance(DateTime Start, TimeSpan OffsetFrom, TimeSpan OffsetTo, IcalRule? Rule, IReadOnlyList<DateTime> Dates)
     {
@@ -219,5 +264,6 @@ internal sealed class IcalZones
                     yield return onset;
                 }
             }
-        }    }
+        }
+    }
 }

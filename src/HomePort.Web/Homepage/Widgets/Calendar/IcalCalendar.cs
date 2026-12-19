@@ -72,6 +72,8 @@ internal sealed class IcalCalendar
 
     public const int MaxTextLength = 200;
 
+    public const int MaxUidLength = 1_000;
+
     private readonly IcalComponent _root;
 
     private IcalCalendar(IcalComponent root, IReadOnlyList<IcalEvent> events, bool truncated)
@@ -109,7 +111,7 @@ internal sealed class IcalCalendar
     public IcalExpansion Expand(int feed, CalendarWindow window, CancellationToken cancellationToken)
     {
         var budget = new IcalBudget(IcalBudget.PerFeed, cancellationToken);
-        var zones = new IcalZones(_root, window.Zone, window.First.Year - 1, window.Last.Year + 1);
+        var zones = new IcalZones(_root, window.Zone, window.First.Year - 1, window.Last.Year + 1, budget);
         var range = new Range(window, CalendarWindow.Midnight(window.First, window.Zone), CalendarWindow.Midnight(window.Last.AddDays(1), window.Zone));
         var overrides = Events.Where(e => e.RecurrenceId is not null)
             .GroupBy(e => e.Uid, StringComparer.Ordinal)
@@ -219,10 +221,11 @@ internal sealed class IcalCalendar
             : zones.ToInstant(local, e.Start.TzId);
 
         var maxLength = TimeSpan.FromDays(366);
-        var begins = zones.ToInstant(e.Start);
+        // The event's own start and end are resolved exactly, whatever their year: they give every instance its length.
+        var begins = zones.ToInstant(e.Start, exact: true);
         // DTEND gives every instance the first one's exact length. A DURATION's days are nominal: they're added to each
         // instance's wall-clock start, so a P1D event ends at the same time of day even across a clock change.
-        var exact = e.End is { } end ? zones.ToInstant(end) - begins : (TimeSpan?)null;
+        var exact = e.End is { } end ? zones.ToInstant(end, exact: true) - begins : (TimeSpan?)null;
         var duration = exact is null ? e.Duration : null;
 
         DateTimeOffset EndOf(DateTimeOffset at, DateTime local, Func<DateTime, DateTimeOffset> instant)
@@ -253,7 +256,8 @@ internal sealed class IcalCalendar
         // Wall-clock bounds with two days to spare either way: no zone is more than 14 hours from UTC.
         var from = range.From.UtcDateTime.AddDays(-2) - (longest > maxLength ? maxLength : longest < TimeSpan.Zero ? TimeSpan.Zero : longest);
         var to = range.To.UtcDateTime.AddDays(2);
-        var occurrences = rule?.Occurrences(e.Start.Value, from, local => PastUntil(rule.Until, local, Instant), budget) ?? [e.Start.Value];
+        var occurrences = rule?.Occurrences(e.Start.Value, from, local => PastUntil(rule.Until, local, Instant), budget,
+            local => e.Start.Kind == IcalTimeKind.Utc || zones.Exists(local, e.Start.TzId)) ?? [e.Start.Value];
         foreach (var local in occurrences)
         {
             if (local > to || results.Count >= MaxOccurrences)
@@ -305,7 +309,7 @@ internal sealed class IcalCalendar
         var hidden = component.First("CLASS")?.Value.Trim().ToUpperInvariant() is "PRIVATE" or "CONFIDENTIAL";
         var title = hidden ? "Busy" : Clean(component.First("SUMMARY")?.Value) ?? "Untitled event";
         var location = hidden ? null : Clean(component.First("LOCATION")?.Value);
-        var uid = Clean(component.First("UID")?.Value) ?? $"{title}|{component.First("DTSTART")!.Value}";
+        var uid = Uid(component.First("UID")?.Value) ?? $"{title}|{component.First("DTSTART")!.Value}";
         return new IcalEvent(
             uid, title, location, start, end,
             IcalReader.Duration(component.First("DURATION")?.Value),
@@ -315,6 +319,18 @@ internal sealed class IcalCalendar
             [.. IcalReader.Times(component.All("RDATE"))],
             IcalReader.Time(component.First("RECURRENCE-ID")),
             string.Equals(component.First("STATUS")?.Value.Trim(), "CANCELLED", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// A UID as written: it's what ties changed instances to their series, so it's never cut like display text. One
+    /// longer than <see cref="MaxUidLength"/> is replaced by its hash, which still tells different UIDs apart.
+    /// </summary>
+    private static string? Uid(string? value)
+    {
+        var text = value is null ? string.Empty : IcalReader.Text(value);
+        return text.Length == 0 ? null
+            : text.Length <= MaxUidLength ? text
+            : "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     }
 
     private static string? Clean(string? value)

@@ -479,6 +479,108 @@ public sealed class IcalTests
 
         Assert.Equal(["2026-03-02T14:00:00Z", "2026-03-09T13:00:00Z"], Starts(ics, Window("2026-03-01", "2026-03-31")));
     }
+    private static readonly string[] CustomEastern =
+    [
+        "BEGIN:VTIMEZONE", "TZID:Custom Eastern",
+        "BEGIN:STANDARD", "DTSTART:19701101T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500", "END:STANDARD",
+        "BEGIN:DAYLIGHT", "DTSTART:19700308T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU", "TZOFFSETFROM:-0500", "TZOFFSETTO:-0400", "END:DAYLIGHT",
+        "END:VTIMEZONE",
+    ];
+
+    [Theory]
+    [InlineData("America/New_York")]
+    [InlineData("Custom Eastern")]
+    public void Times_the_clocks_skip_are_left_out_without_counting(string zone)
+    {
+        // Clocks go forward at 02:00 on 8 March 2026, so 02:30 that day doesn't exist.
+        var ics = Ics([.. CustomEastern, .. Event("gap", $"DTSTART;TZID={zone}:20260306T023000", null, "Night shift", "RRULE:FREQ=DAILY;COUNT=4")]);
+
+        Assert.Equal(["2026-03-06T07:30:00Z", "2026-03-07T07:30:00Z", "2026-03-09T06:30:00Z", "2026-03-10T06:30:00Z"], Starts(ics, Window("2026-03-01", "2026-03-31")));
+    }
+
+    [Fact]
+    public void Offsets_no_clock_has_drop_that_part_of_the_zone_not_the_feed()
+    {
+        Assert.Equal(TimeSpan.FromHours(14), IcalZones.Offset("+1400"));
+        Assert.Equal(TimeSpan.FromHours(-14), IcalZones.Offset("-1400"));
+        Assert.Null(IcalZones.Offset("+1430"));
+        Assert.Null(IcalZones.Offset("-1500"));
+
+        var ics = Ics(
+            ["BEGIN:VTIMEZONE", "TZID:Odd",
+             "BEGIN:STANDARD", "DTSTART:19700101T000000", "TZOFFSETFROM:+1500", "TZOFFSETTO:+1500", "END:STANDARD",
+             "BEGIN:DAYLIGHT", "DTSTART:19800101T000000", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0200", "END:DAYLIGHT",
+             "END:VTIMEZONE",
+             .. Event("o", "DTSTART;TZID=Odd:20261201T090000"),
+             .. Event("u", "DTSTART:20261202T090000Z")]);
+
+        var (result, _) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.Equal(["2026-12-01T07:00:00Z", "2026-12-02T09:00:00Z"], result.Events.Select(e => e.Start).Order());
+        Assert.True(result.Partial);
+    }
+
+    [Fact]
+    public void Long_uids_keep_series_apart()
+    {
+        var prefix = new string('u', 300);
+        var ics = Ics(
+            [.. Event(prefix + "-one", "DTSTART:20261201T090000Z", null, "One", "RRULE:FREQ=DAILY;COUNT=2"),
+             .. Event(prefix + "-two", "DTSTART:20261201T100000Z", null, "Two", "RRULE:FREQ=DAILY;COUNT=2"),
+             .. Event(prefix + "-one", "DTSTART:20261202T090000Z", null, "One", "RECURRENCE-ID:20261202T090000Z", "STATUS:CANCELLED"),
+             .. Event(new string('x', 2000), "DTSTART:20261203T090000Z", null, "Huge uid")]);
+
+        Assert.Equal([("One", "2026-12-01T09:00:00Z"), ("Two", "2026-12-01T10:00:00Z"), ("Two", "2026-12-02T10:00:00Z"), ("Huge uid", "2026-12-03T09:00:00Z")],
+            Expand(ics, Window("2026-12-01", "2026-12-31")).Select(e => (e.Title, e.Start)));
+        Assert.StartsWith("sha256:", IcalCalendar.Read(ics)!.Events[^1].Uid, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Floating_times_use_the_feeds_own_zone_named_by_x_wr_timezone()
+    {
+        var ics = Ics(["X-WR-TIMEZONE:Custom Eastern", .. CustomEastern, .. Event("f", "DTSTART:20261218T100000")]);
+
+        Assert.Equal(["2026-12-18T15:00:00Z"], Starts(ics, Window("2026-12-01", "2026-12-31")));
+    }
+
+    [Fact]
+    public void Mozilla_ids_with_three_part_names_find_their_zone()
+    {
+        Assert.Equal("2026-12-18T13:00:00Z",
+            Assert.Single(Starts(Ics([.. Event("b", "DTSTART;TZID=/mozilla.org/20050126_1/America/Argentina/Buenos_Aires:20261218T100000")]), Window("2026-12-01", "2026-12-31"))));
+    }
+
+    [Fact]
+    public void An_events_own_start_and_end_are_resolved_exactly_whatever_their_year()
+    {
+        // Started in EST and ended in EDT in 2015: every instance lasts six months less an hour.
+        var ics = Ics([.. CustomEastern, .. Event("s", "DTSTART;TZID=Custom Eastern:20150110T090000", "DTEND;TZID=Custom Eastern:20150710T090000", "Season", "RRULE:FREQ=YEARLY")]);
+
+        var e = Assert.Single(Expand(ics, Window("2026-01-01", "2026-01-31")));
+        Assert.Equal(("2026-01-10T14:00:00Z", "2026-07-10T13:00:00Z"), (e.Start, e.End));
+    }
+
+    [Fact]
+    public void Feed_zone_work_is_charged_to_the_budget()
+    {
+        string[] zone =
+        [
+            "BEGIN:VTIMEZONE", "TZID:Busy",
+            .. Enumerable.Range(0, 100).SelectMany(i => new[]
+            {
+                "BEGIN:STANDARD", $"DTSTART:{1000 + i}1101T020000", "RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU", "TZOFFSETFROM:-0400", "TZOFFSETTO:-0500", "END:STANDARD",
+            }),
+            "END:VTIMEZONE",
+        ];
+        // Every event starts in a year of its own, and its start and end are resolved exactly.
+        var ics = Ics([.. zone, .. Enumerable.Range(0, 8000).SelectMany(i =>
+            Event($"y{i}", $"DTSTART;TZID=Busy:{1001 + i:0000}0601T090000", $"DTEND;TZID=Busy:{1001 + i:0000}0601T100000", "Yearly", "RRULE:FREQ=YEARLY"))]);
+
+        var (result, took) = Timed(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.True(took < TimeSpan.FromSeconds(2), took.ToString());
+        Assert.True(result.Partial);
+    }
     [Fact]
     public void Cancelling_stops_an_expansion_promptly()
     {
