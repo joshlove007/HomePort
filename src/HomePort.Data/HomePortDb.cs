@@ -39,6 +39,8 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<GateHandshakeCode> GateHandshakeCodes => Set<GateHandshakeCode>();
 
+    public DbSet<AccountToken> AccountTokens => Set<AccountToken>();
+
     /// <summary>
     /// Call after changing users or sessions with <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> in a way that can end or
     /// narrow access (revoking sessions, for example), so caches of access decisions drop what they read. Tracked changes
@@ -128,6 +130,13 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         });
 
         modelBuilder.Entity<GateHandshakeCode>().HasIndex(c => c.Expires);
+
+        modelBuilder.Entity<AccountToken>(token =>
+        {
+            token.HasIndex(t => t.TokenHash).IsUnique();
+            token.HasIndex(t => t.Expires);
+            token.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
     }
 
     /// <summary>The groups every install starts with, at Organizr's levels.</summary>
