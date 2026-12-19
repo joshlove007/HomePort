@@ -219,10 +219,13 @@ public sealed partial class DonateWidgetTests : IDisposable
         Assert.DoesNotContain("client_reference_id", _forms[1], StringComparison.Ordinal);
         Assert.DoesNotContain("homeport_donor", _forms[1], StringComparison.Ordinal);
 
-        // "donate/" without an amount is Organizr's checkout for the minimum, not the history.
+        // "donate/" without an amount is Organizr's checkout for the minimum (300), not the history.
+        var checkouts = _forms.Count;
         var noAmount = await CompatCalls.GetAsync(guest, "/api/v2/homepage/donate/");
         noAmount.AssertSuccess(null);
         Assert.Equal("cs_test_synthetic", noAmount.Data.GetProperty("id").GetString());
+        Assert.Equal(checkouts + 1, _forms.Count);
+        Assert.Contains("line_items[0][price_data][unit_amount]=300&", _forms[^1], StringComparison.Ordinal);
     }
 
     [Fact]
