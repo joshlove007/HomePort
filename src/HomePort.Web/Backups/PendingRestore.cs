@@ -1,16 +1,38 @@
 using System.Globalization;
 using System.Text.Json;
 using HomePort.Data;
+using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
 using HomePort.Web.Hosting;
 using HomePort.Web.SecurityAlerts;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.Data.Sqlite;
 
 namespace HomePort.Web.Backups;
 
-/// <summary>The note a staged restore leaves in <c>restore-pending/restore.json</c>. No secrets.</summary>
+/// <summary>How far applying a restore got; each step is recorded in the marker as soon as it's done.</summary>
+internal enum RestoreStep
+{
+    Staged,
+
+    /// <summary>The safety copy is in <c>backups/</c>; the live database may be half moved aside.</summary>
+    Copied,
+    Swapped,
+    FilesMoved,
+    KeysMerged,
+    AlertsReset,
+
+    /// <summary>In the restored audit log; only the clean-up is left.</summary>
+    Audited,
+}
+
+/// <summary>
+/// The note a staged restore leaves in <c>restore-pending/restore.json</c>, and how far applying it got. No secrets.
+/// <see cref="Previous"/> is the folder under <c>restore-previous/</c> that this restore moves the replaced files to.
+/// </summary>
 internal sealed record PendingRestoreMarker(
-    DateTime Staged, int? StagedById, string? StagedBy, DateTime ArchiveCreated, string? Migration, string? HomePortVersion, bool IncludesKeyRing);
+    DateTime Staged, int? StagedById, string? StagedBy, DateTime ArchiveCreated, string? Migration, string? HomePortVersion, bool IncludesKeyRing,
+    RestoreStep Step = RestoreStep.Staged, string? SafetyBackup = null, string? Previous = null);
 
 /// <summary>What the last start did with a staged restore.</summary>
 internal sealed record RestoreOutcome(PendingRestoreMarker? Marker, bool Applied, string? SafetyBackup, string? Problem, IReadOnlyList<string> Warnings);
@@ -67,18 +89,20 @@ internal static partial class PendingRestore
 
         Cancel(dataPath);
         var folder = PrivateDirectory.Ensure(Folder(dataPath)).FullName;
-        Directory.Move(upload.ExtractedPath, Path.Combine(folder, "files"));
+        var files = Path.Combine(folder, "files");
+        Directory.Move(upload.ExtractedPath, files);
         upload.Reset();
+
+        // Every folder an archive carries is there, empty when the archive had none: the restore replaces it either way,
+        // and a folder that's gone means it was moved in already.
+        foreach (var relative in BackupArchive.FileFolders)
+        {
+            PrivateDirectory.Ensure(Path.Combine(files, relative.Replace('/', Path.DirectorySeparatorChar)));
+        }
 
         var marker = new PendingRestoreMarker(time.GetUtcNow().UtcDateTime, userId, username, preview.Created, preview.Migration, preview.HomePortVersion,
             preview.IncludesKeyRing);
-        var temporary = Path.Combine(folder, $".{Guid.NewGuid():N}.tmp");
-        using (var file = BackupFolders.CreatePrivate(temporary))
-        {
-            JsonSerializer.Serialize(file, marker, Json);
-        }
-
-        File.Move(temporary, Path.Combine(folder, MarkerName));
+        Write(folder, marker);
         return marker;
     }
 
@@ -99,12 +123,17 @@ internal static partial class PendingRestore
     /// <summary>
     /// Applies a staged restore, if there is one: a copy of the current database goes to <c>backups/</c>, the current
     /// database, images and certificates move to <c>restore-previous/&lt;time&gt;/</c>, the staged ones take their
-    /// place, and the archive's Data Protection keys join the key ring (none are removed, so the safety copy's secrets
-    /// stay readable), and the security alerts checkpoint moves aside too. A failure before the database was swapped
-    /// leaves everything as it was and the marker renamed to <see cref="FailedMarkerName"/>; if the old database can't
-    /// even be put back, startup stops rather than run on an empty one.
+    /// place, the archive's Data Protection keys join the key ring for decrypting only (<see cref="KeyRingImport"/>),
+    /// and the security alerts checkpoint moves aside too. Each step is recorded in the marker as soon as it's done
+    /// (<see cref="RestoreStep"/>), so a start after a crash carries on where the last one stopped; the marker goes once
+    /// the restore is in the audit log (<see cref="Complete"/>). A failure before the database was swapped leaves
+    /// everything as it was and the marker renamed to <see cref="FailedMarkerName"/>; if the old database can't even be
+    /// put back, startup stops rather than run on an empty one.
     /// </summary>
-    public static async Task<RestoreOutcome?> ApplyAsync(string dataPath, TimeProvider time, ILogger logger)
+    /// <param name="keys">The app's key manager, to make sure the install keeps an active key of its own.</param>
+    /// <param name="stopAfter">Tests only: return right after recording this step, as a crash would.</param>
+    public static async Task<RestoreOutcome?> ApplyAsync(
+        string dataPath, TimeProvider time, ILogger logger, IKeyManager? keys, RestoreStep? stopAfter = null)
     {
         var folder = Folder(dataPath);
         var markerPath = Path.Combine(folder, MarkerName);
@@ -120,62 +149,157 @@ internal static partial class PendingRestore
         }
 
         var marker = Read(dataPath);
+        if (marker is { Step: RestoreStep.Audited })
+        {
+            // Finished; only the clean-up didn't happen.
+            BackupFolders.TryDelete(folder);
+            return null;
+        }
+
         var files = Path.Combine(folder, "files");
         var staged = Path.Combine(files, BackupArchive.DatabasePath.Replace('/', Path.DirectorySeparatorChar));
         var live = Path.Combine(dataPath, DatabaseSetup.DatabaseFileName);
-        var liveExisted = File.Exists(live);
-        var previous = PreviousFolder(dataPath, time);
-        string? safetyCopy = null;
-        try
+        var previous = PreviousFolder(dataPath, marker?.Previous, time);
+        var setAside = Path.Combine(previous, DatabaseSetup.DatabaseFileName);
+        if (marker is null || marker.Step < RestoreStep.Swapped)
         {
-            if (marker is null || !File.Exists(staged))
+            var liveExisted = File.Exists(live);
+            try
             {
-                throw new InvalidDataException("The staged restore is incomplete.");
+                if (marker is null)
+                {
+                    throw new InvalidDataException("The staged restore's marker can't be read.");
+                }
+
+                if (!File.Exists(staged))
+                {
+                    // The swap finished just before a crash, before it could be recorded.
+                    if (marker.Step != RestoreStep.Copied || !File.Exists(live) || !File.Exists(setAside))
+                    {
+                        throw new InvalidDataException("The staged restore is incomplete.");
+                    }
+                }
+                else
+                {
+                    if (marker.Step < RestoreStep.Copied)
+                    {
+                        ClearSignIns(staged);
+                        var safetyCopy = liveExisted && new FileInfo(live).Length > 0
+                            ? (await DatabaseBackups.CreateAsync(live, time, BackupNote.BeforeRestore, CancellationToken.None)).Name
+                            : null;
+                        marker = marker with { Step = RestoreStep.Copied, SafetyBackup = safetyCopy, Previous = Path.GetFileName(previous) };
+                        Write(folder, marker);
+                    }
+
+                    SwapDatabase(live, staged, previous);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or SqliteException)
+            {
+                // Never start on an empty database while the real one is set aside.
+                if (!File.Exists(live) && (liveExisted || File.Exists(setAside)))
+                {
+                    throw new InvalidOperationException(
+                        $"A restore failed and HomePort couldn't put its database back. The old database is in {previous}; copy it to {live}.", exception);
+                }
+
+                LogFailed(logger, exception);
+                TryMove(markerPath, Path.Combine(folder, FailedMarkerName));
+                return new RestoreOutcome(marker, Applied: false, marker?.SafetyBackup,
+                    "The restore couldn't be applied, so nothing changed. The details are in HomePort's log.", []);
             }
 
-            ClearSignIns(staged);
-            if (liveExisted && new FileInfo(live).Length > 0)
-            {
-                safetyCopy = (await DatabaseBackups.CreateAsync(live, time, BackupNote.BeforeRestore, CancellationToken.None)).Name;
-            }
-
-            SwapDatabase(live, staged, previous);
+            marker = Record(folder, marker, RestoreStep.Swapped, logger);
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException or SqliteException)
-        {
-            if (liveExisted && !File.Exists(live))
-            {
-                throw new InvalidOperationException(
-                    $"A restore failed and HomePort couldn't put its database back. The old database is in {previous}; copy it to {live}.", exception);
-            }
 
-            LogFailed(logger, exception);
-            TryMove(markerPath, Path.Combine(folder, FailedMarkerName));
-            return new RestoreOutcome(marker, Applied: false, safetyCopy, "The restore couldn't be applied, so nothing changed. The details are in HomePort's log.", []);
+        if (stopAfter == RestoreStep.Swapped)
+        {
+            return null;
         }
 
         var warnings = new List<string>();
-        foreach (var relative in BackupArchive.FileFolders)
+        if (marker.Step < RestoreStep.FilesMoved)
         {
-            ReplaceFolder(dataPath, files, previous, relative, warnings);
+            foreach (var relative in BackupArchive.FileFolders)
+            {
+                ReplaceFolder(dataPath, files, previous, relative, warnings);
+            }
+
+            marker = Record(folder, marker, RestoreStep.FilesMoved, logger);
         }
 
-        MergeKeyRing(dataPath, files, previous, warnings);
-        SetAlertStateAside(dataPath, previous, warnings);
+        if (marker.Step < RestoreStep.KeysMerged)
+        {
+            MergeKeyRing(dataPath, files, previous, marker.ArchiveCreated, time.GetUtcNow().UtcDateTime, keys, warnings);
+            marker = Record(folder, marker, RestoreStep.KeysMerged, logger);
+        }
+
+        if (marker.Step < RestoreStep.AlertsReset)
+        {
+            SetAlertStateAside(dataPath, previous, warnings);
+            marker = Record(folder, marker, RestoreStep.AlertsReset, logger);
+        }
+
+        // Nothing in it is needed any more, and it may hold plaintext keys.
+        BackupFolders.TryDelete(files);
         foreach (var warning in warnings)
         {
             LogWarning(logger, warning);
         }
 
-        BackupFolders.TryDelete(folder);
         PrunePrevious(dataPath);
-        LogApplied(logger, marker!.ArchiveCreated, safetyCopy ?? "none");
-        return new RestoreOutcome(marker, Applied: true, safetyCopy, null, warnings);
+        LogApplied(logger, marker.ArchiveCreated, marker.SafetyBackup ?? "none");
+        return new RestoreOutcome(marker, Applied: true, marker.SafetyBackup, null, warnings);
     }
 
-    private static string PreviousFolder(string dataPath, TimeProvider time)
+    /// <summary>The restore is in the audit log: records that and removes what's left of it.</summary>
+    public static void Complete(string dataPath, ILogger logger)
+    {
+        var folder = Folder(dataPath);
+        if (Read(dataPath) is { } marker)
+        {
+            Record(folder, marker, RestoreStep.Audited, logger);
+        }
+
+        BackupFolders.TryDelete(folder);
+    }
+
+    // Written next to the marker and moved over it, so a crash leaves either the old step or the new one.
+    private static void Write(string folder, PendingRestoreMarker marker)
+    {
+        var temporary = Path.Combine(folder, $".{Guid.NewGuid():N}.tmp");
+        using (var file = BackupFolders.CreatePrivate(temporary))
+        {
+            JsonSerializer.Serialize(file, marker, Json);
+        }
+
+        File.Move(temporary, Path.Combine(folder, MarkerName), overwrite: true);
+    }
+
+    // After the swap a marker that can't be written only means a later start repeats steps, which are safe to repeat.
+    private static PendingRestoreMarker Record(string folder, PendingRestoreMarker marker, RestoreStep step, ILogger logger)
+    {
+        marker = marker with { Step = step };
+        try
+        {
+            Write(folder, marker);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            LogWarning(logger, $"the restore's progress ({step}) couldn't be recorded ({exception.GetType().Name})");
+        }
+
+        return marker;
+    }
+
+    private static string PreviousFolder(string dataPath, string? name, TimeProvider time)
     {
         var root = PrivateDirectory.Ensure(Path.Combine(dataPath, BackupFolders.PreviousFolderName)).FullName;
+        if (name is not null && name == Path.GetFileName(name) && name is not ("." or ".."))
+        {
+            return PrivateDirectory.Ensure(Path.Combine(root, name)).FullName;
+        }
+
         var stamp = time.GetUtcNow().ToString("yyyyMMddHHmmss", CultureInfo.InvariantCulture);
         var path = Path.Combine(root, stamp);
         for (var n = 2; Directory.Exists(path); n++)
@@ -245,6 +369,12 @@ internal static partial class PendingRestore
         var native = relative.Replace('/', Path.DirectorySeparatorChar);
         var current = Path.Combine(dataPath, native);
         var restored = Path.Combine(files, native);
+        if (!Directory.Exists(restored))
+        {
+            // Moved in already, by a start that stopped before it could record it.
+            return;
+        }
+
         try
         {
             if (Directory.Exists(current))
@@ -254,11 +384,8 @@ internal static partial class PendingRestore
                 Directory.Move(current, aside);
             }
 
-            if (Directory.Exists(restored))
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(current)!);
-                Directory.Move(restored, current);
-            }
+            Directory.CreateDirectory(Path.GetDirectoryName(current)!);
+            Directory.Move(restored, current);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -287,38 +414,35 @@ internal static partial class PendingRestore
         }
     }
 
-    private static void MergeKeyRing(string dataPath, string files, string previous, List<string> warnings)
+    // The archive's keys join the ring for decrypting only (KeyRingImport); the Entra certificate, protected with them,
+    // replaces the current one. Then the install must still have an active key of its own to protect new secrets with.
+    private static void MergeKeyRing(
+        string dataPath, string files, string previous, DateTime archiveCreated, DateTime now, IKeyManager? keys, List<string> warnings)
     {
         var restored = Path.Combine(files, "keys");
-        if (!Directory.Exists(restored))
-        {
-            return;
-        }
-
-        var keys = PrivateDirectory.Ensure(Path.Combine(dataPath, "keys")).FullName;
+        var ring = PrivateDirectory.Ensure(Path.Combine(dataPath, "keys")).FullName;
         try
         {
-            foreach (var file in Directory.EnumerateFiles(restored))
+            if (Directory.Exists(restored))
             {
-                var name = Path.GetFileName(file);
-                var target = Path.Combine(keys, name);
-                if (name.StartsWith("key-", StringComparison.Ordinal))
+                KeyRingImport.Merge(restored, ring, archiveCreated, now, warnings);
+                var certificate = Path.Combine(restored, EntraCertificate.FileName);
+                if (File.Exists(certificate))
                 {
-                    // Same name, same key: Data Protection names keys by their id.
-                    if (!File.Exists(target))
+                    var target = Path.Combine(ring, EntraCertificate.FileName);
+                    if (File.Exists(target))
                     {
-                        File.Move(file, target);
+                        File.Move(target, Path.Combine(PrivateDirectory.Ensure(Path.Combine(previous, "keys")).FullName, EntraCertificate.FileName), overwrite: true);
                     }
 
-                    continue;
+                    File.Move(certificate, target);
                 }
+            }
 
-                if (File.Exists(target))
-                {
-                    File.Move(target, Path.Combine(PrivateDirectory.Ensure(Path.Combine(previous, "keys")).FullName, name));
-                }
-
-                File.Move(file, target);
+            var at = new DateTimeOffset(DateTime.SpecifyKind(now, DateTimeKind.Utc));
+            if (keys is not null && !keys.GetAllKeys().Any(key => !key.IsRevoked && key.ActivationDate <= at && key.ExpirationDate > at))
+            {
+                keys.CreateNewKey(at, at.AddDays(90));
             }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)

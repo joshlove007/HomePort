@@ -32,6 +32,10 @@ internal sealed partial class BackupScheduler(IServiceScopeFactory scopes, TimeP
             }
 
             await BackupsAdmin.AuditOutcomeAsync(scope.ServiceProvider, cancellationToken);
+            if (scope.ServiceProvider.GetRequiredService<RestoreOutcomes>().Last is { Applied: true })
+            {
+                PendingRestore.Complete(scope.ServiceProvider.GetRequiredService<HomePortOptions>().ResolvedDataPath, logger);
+            }
         }
         catch (SqliteException exception)
         {

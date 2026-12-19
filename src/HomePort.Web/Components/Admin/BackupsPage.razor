@@ -338,7 +338,8 @@
         var services = scope.ServiceProvider;
         _settings = await BackupSettings.ReadAsync(services.GetRequiredService<SettingsStore>(), CancellationToken.None);
         _rows = BackupCatalog.List(services.GetRequiredService<HomePortDb>());
-        _pending = PendingRestore.Read(Options.ResolvedDataPath);
+        // A restore applied at this start keeps its marker until it's in the audit log; that one isn't waiting.
+        _pending = PendingRestore.Read(Options.ResolvedDataPath) is { Step: RestoreStep.Staged } staged ? staged : null;
         _saved.Take(_settings);
     }
 

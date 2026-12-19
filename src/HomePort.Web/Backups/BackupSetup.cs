@@ -1,4 +1,5 @@
 using HomePort.Web.Hosting;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
 
 namespace HomePort.Web.Backups;
 
@@ -23,7 +24,8 @@ internal static class BackupSetup
     {
         var options = app.Services.GetRequiredService<HomePortOptions>();
         var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(PendingRestore));
-        var outcome = await PendingRestore.ApplyAsync(options.ResolvedDataPath, app.Services.GetRequiredService<TimeProvider>(), logger);
+        var outcome = await PendingRestore.ApplyAsync(options.ResolvedDataPath, app.Services.GetRequiredService<TimeProvider>(), logger,
+            app.Services.GetRequiredService<IKeyManager>());
         app.Services.GetRequiredService<RestoreOutcomes>().Last = outcome;
     }
 }

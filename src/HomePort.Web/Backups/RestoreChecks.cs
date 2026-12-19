@@ -114,7 +114,8 @@ internal static class RestoreChecks
                     await CheckReadableAsync(db, problems, cancellationToken);
                     if (problems.Count == 0)
                     {
-                        (readable, total) = await CountReadableSecretsAsync(db, KeyRing(upload, dataPath, folder, currentKeys), time, cancellationToken);
+                        var keyRing = KeyRing(upload, dataPath, folder, currentKeys, time.GetUtcNow().UtcDateTime, notes);
+                        (readable, total) = await CountReadableSecretsAsync(db, keyRing, time, cancellationToken);
                         if (!await db.Users.AnyAsync(u => u.GroupId == GroupLevels.Admin && !u.Disabled, cancellationToken))
                         {
                             notes.Add("The archive has no enabled Admin account. Use the admin command to make one after the restore.");
@@ -217,8 +218,12 @@ internal static class RestoreChecks
         }
     }
 
-    /// <summary>The key ring the install will have after the restore: this one's keys, plus the archive's when it has them.</summary>
-    private static IDataProtectionProvider KeyRing(RestoreUpload upload, string dataPath, string folder, IDataProtectionProvider current)
+    /// <summary>
+    /// The key ring the install will have after the restore: this one's keys, plus the archive's when it has them, taken
+    /// in by the same rules as the restore (<see cref="KeyRingImport"/>).
+    /// </summary>
+    private static IDataProtectionProvider KeyRing(
+        RestoreUpload upload, string dataPath, string folder, IDataProtectionProvider current, DateTime now, List<string> notes)
     {
         var archived = Path.Combine(upload.ExtractedPath, "keys");
         if (!Directory.Exists(archived))
@@ -227,17 +232,16 @@ internal static class RestoreChecks
         }
 
         var merged = PrivateDirectory.Ensure(Path.Combine(folder, "keys")).FullName;
-        foreach (var source in new[] { Path.Combine(dataPath, "keys"), archived }.Where(Directory.Exists))
+        var own = Path.Combine(dataPath, "keys");
+        if (Directory.Exists(own))
         {
-            foreach (var key in Directory.EnumerateFiles(source, "key-*.xml"))
+            foreach (var key in Directory.EnumerateFiles(own, "key-*.xml"))
             {
-                var target = Path.Combine(merged, Path.GetFileName(key));
-                if (!File.Exists(target))
-                {
-                    File.Copy(key, target);
-                }
+                File.Copy(key, Path.Combine(merged, Path.GetFileName(key)));
             }
         }
+
+        KeyRingImport.Merge(archived, merged, upload.Preview!.Created, now, notes);
 
         return DataProtectionProvider.Create(new DirectoryInfo(merged), builder => builder.SetApplicationName("HomePort").DisableAutomaticKeyGeneration());
     }

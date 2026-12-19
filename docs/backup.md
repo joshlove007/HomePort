@@ -76,14 +76,25 @@ At the next start, before anything opens the database:
   `<data>/restore-previous/<time>/` (the newest three are kept);
 - the archive's database and files take their place, with its sessions, password reset links and sign-in codes
   removed, so everyone signs in again and nothing revoked since the export comes back;
-- the archive's keys are **added** to the key ring (none are removed, so the copy from before the restore can still
-  read its secrets); the Entra certificate is replaced;
+- the archive's keys are **added** to the key ring for decrypting only (none are removed, so the copy from before the
+  restore can still read its secrets); the Entra certificate is replaced. Key files are stored unencrypted, so
+  whoever made the archive knows its keys: copied as they are, a planted key with a far-off expiration would become
+  the default for every new secret. So each key is parsed strictly and written again from its parts (only the
+  standard AES descriptor with an unencrypted master key, its id matching its file name, made and activated no later
+  than the archive), with its expiration moved to the moment of the restore at the latest; a key whose id is already
+  in the ring is left out. Data Protection still decrypts with an expired key but never protects with one, and if the
+  install has no active key of its own after the merge, a new one is made. The rehearsal applies the same rules;
 - the security alerts checkpoint (`security-alerts.json`) moves aside with them: it belongs to the replaced database
   (its audit cursor can be past the restored log's end, which would skip new entries), so the watcher takes a fresh
   baseline from the restored database;
 - then the migrations run as on every start, the watcher takes that baseline, and the restored audit log gets a
   `database.restore` entry (*Restored from a backup archive*) naming who staged it and the safety copy, the first
   entry the watcher reads afterwards.
+
+Each of these steps is recorded in `restore.json` (written to a temporary file and moved over it) as soon as it's
+done, and the marker only goes once the restore is in the audit log. A start after a crash carries on from the last
+recorded step (no second safety copy, which would be of the restored database), and only a restore whose database
+swap never happened is reported as failed.
 
 If the swap fails, the old database is put back, the marker is renamed `restore.failed.json` and HomePort starts as it
 was, with the reason in its log and on the page. If even putting it back fails, HomePort stops instead of starting
