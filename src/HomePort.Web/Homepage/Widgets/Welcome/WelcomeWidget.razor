@@ -1,6 +1,7 @@
 @attribute [HomepageWidget("welcome", "Welcome", Order = 1000, RefreshSeconds = 300, PageHeader = true,
     Description = "A greeting at the top of the homepage (\"Good afternoon, Josh\") with today's date.")]
 @inherits HomepageWidgetComponent
+@using Microsoft.EntityFrameworkCore
 
 @* The homepage's page header, rendered once above the cards rather than as a card. homepage.js picks the greeting
    ("Good morning/afternoon/evening") and the date from the browser's clock, since only the browser knows the
@@ -8,7 +9,7 @@
 <header class="hp-home-header">
     @if (_caller.IsSignedIn)
     {
-        <h1 class="hp-home-greeting" data-hp-greeting data-hp-name="@_caller.Username">Hello, @_caller.Username</h1>
+        <h1 class="hp-home-greeting" data-hp-greeting data-hp-name="@_name">Hello, @_name</h1>
     }
     else
     {
@@ -26,19 +27,35 @@
     private HttpContext HttpContext { get; set; } = default!;
 
     private CurrentUser _caller = CurrentUser.Guest;
+    private string? _name;
 
-    protected override void OnInitialized() => _caller = CurrentUser.From(HttpContext);
+    // The display name (from the directory or single sign-on) when the person has one, else the user name.
+    protected override async Task OnInitializedAsync()
+    {
+        _caller = CurrentUser.From(HttpContext);
+        _name = await DisplayNameAsync(HttpContext.RequestServices, _caller, HttpContext.RequestAborted);
+    }
+
+    private static async Task<string?> DisplayNameAsync(IServiceProvider services, CurrentUser caller, CancellationToken cancellationToken)
+    {
+        var name = caller.Id is { } id
+            ? await services.GetRequiredService<HomePortDb>().Users.AsNoTracking()
+                .Where(u => u.Id == id).Select(u => u.DisplayName).FirstOrDefaultAsync(cancellationToken)
+            : null;
+        return string.IsNullOrWhiteSpace(name) ? caller.Username : name;
+    }
 
     /// <summary>The page header doesn't load anything; the data route stays for scripts that used it.</summary>
-    public override Task<object?> LoadAsync(HomepageWidgetContext context)
+    public override async Task<object?> LoadAsync(HomepageWidgetContext context)
     {
         var caller = CurrentUser.From(context.Http);
         var time = context.Services.GetRequiredService<TimeProvider>();
-        return Task.FromResult<object?>(new
+        var name = await DisplayNameAsync(context.Services, caller, context.Http.RequestAborted);
+        return new
         {
-            greeting = caller.IsSignedIn ? $"Welcome back, {caller.Username}" : "Welcome to HomePort",
+            greeting = caller.IsSignedIn ? $"Welcome back, {name}" : "Welcome to HomePort",
             signedIn = caller.IsSignedIn,
             checkedAt = time.GetUtcNow().ToString("O", CultureInfo.InvariantCulture),
-        });
+        };
     }
 }

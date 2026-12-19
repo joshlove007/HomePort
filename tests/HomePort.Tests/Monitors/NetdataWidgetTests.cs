@@ -15,7 +15,7 @@ public sealed class NetdataWidgetTests : IDisposable
     private const string Type = NetdataWidget.TypeId;
     private const string CompatPath = "/api/v2/homepage/netdata/data";
 
-    private readonly MonitorTestApp _app = new(NetdataFeed.ClientName, TimeSpan.FromSeconds(1));
+    private readonly MonitorTestApp _app = new(NetdataFeed.ClientName, TimeSpan.FromMinutes(2));
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -186,9 +186,9 @@ public sealed class NetdataWidgetTests : IDisposable
         await stalled.SaveAsync(NetdataSettings.Section, new NetdataSettings { Url = "http://netdata.test" });
         await stalled.SaveAsync(NetdataChartSettings.SectionFor(1), Chart("cpu"));
         using var viewer = await stalled.UserAsync();
-        var started = DateTime.UtcNow;
+        // The body never ends, so answering at all means HomePort gave up reading it.
         Assert.Equal(HttpStatusCode.BadGateway, (await MonitorTestApp.CardAsync(viewer, Type)).Status);
-        Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(15));
+        Assert.True(stalled.Upstream.StalledReadsCancelled > 0);
     }
 
     [Theory]

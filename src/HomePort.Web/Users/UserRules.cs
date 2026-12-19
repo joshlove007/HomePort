@@ -5,6 +5,7 @@ using System.Text;
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
+using HomePort.Web.Users.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -73,8 +74,9 @@ internal static class UserRules
             return (null, ReservedEmail(email!));
         }
 
-        // Either value may clash with either column, as in Organizr.
-        if (await db.Users.AnyAsync(u => u.Username == username || u.Email == username || (email != null && (u.Username == email || u.Email == email)), cancellationToken))
+        // Either value may clash with either column, as in Organizr, and with anyone's principal name or other addresses.
+        if (await UserIdentity.TakenByAsync(db, username, 0, cancellationToken) is not null ||
+            (email is not null && await UserIdentity.TakenByAsync(db, email, 0, cancellationToken) is not null))
         {
             return (null, new AdminError(conflict, $"Username: {username} or Email: {email} is already taken"));
         }
@@ -108,7 +110,10 @@ internal static class UserRules
         user.Email = email;
     }
 
-    /// <summary>A username change: not empty, at most 50, not used as another user's username or email.</summary>
+    /// <summary>
+    /// A username change: not empty, at most 50, not a name a directory or single sign-on provider manages for this
+    /// account (<see cref="UserIdentity"/>), not used as another user's username, principal name or email.
+    /// </summary>
     public static async Task<AdminError?> CheckUsernameAsync(HomePortDb db, string? username, int userId, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(username))
@@ -121,12 +126,20 @@ internal static class UserRules
             return AdminError.OverLimit(UsernameLimit);
         }
 
-        return await db.Users.AnyAsync(u => u.Id != userId && (u.Username == username || u.Email == username), cancellationToken)
+        if (await ManagedChangeAsync(db, userId, IdentityField.Username, username, u => u.Username, cancellationToken) is { } readOnly)
+        {
+            return readOnly;
+        }
+
+        return await UserIdentity.TakenByAsync(db, username, userId, cancellationToken) is not null
             ? new AdminError(StatusCodes.Status409Conflict, $"Username: {username} is already taken")
             : null;
     }
 
-    /// <summary>An email change: not empty, at most 50, valid, not used as another user's email or username.</summary>
+    /// <summary>
+    /// An email change: not empty, at most 50, valid, not an address a directory or single sign-on provider manages for
+    /// this account, not used as another user's email, principal name or username.
+    /// </summary>
     public static async Task<AdminError?> CheckEmailAsync(HomePortDb db, string? email, int userId, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(email))
@@ -149,9 +162,36 @@ internal static class UserRules
             return ReservedEmail(email);
         }
 
-        return await db.Users.AnyAsync(u => u.Id != userId && (u.Email == email || u.Username == email), cancellationToken)
+        if (await ManagedChangeAsync(db, userId, IdentityField.Email, email, u => u.Email, cancellationToken) is { } readOnly)
+        {
+            return readOnly;
+        }
+
+        return await UserIdentity.TakenByAsync(db, email, userId, cancellationToken) is not null
             ? new AdminError(StatusCodes.Status409Conflict, $"Email: {email} is already taken")
             : null;
+    }
+
+    /// <summary>
+    /// Setting an account's email to <paramref name="email"/>, where null or blank clears it: the rules of
+    /// <see cref="CheckEmailAsync"/> for an address, and for clearing only that no source manages the address.
+    /// </summary>
+    public static async Task<AdminError?> CheckEmailChangeAsync(HomePortDb db, string? email, int userId, CancellationToken cancellationToken) =>
+        string.IsNullOrWhiteSpace(email)
+            ? await ManagedChangeAsync(db, userId, IdentityField.Email, null, u => u.Email, cancellationToken)
+            : await CheckEmailAsync(db, email.Trim(), userId, cancellationToken);
+
+    // A managed field may be sent back as it is (a profile form does that), never changed.
+    private static async Task<AdminError?> ManagedChangeAsync(
+        HomePortDb db, int userId, IdentityField field, string? value, System.Linq.Expressions.Expression<Func<User, string?>> current, CancellationToken cancellationToken)
+    {
+        if (userId <= 0)
+        {
+            return null;
+        }
+
+        var stored = await db.Users.AsNoTracking().Where(u => u.Id == userId).Select(current).FirstOrDefaultAsync(cancellationToken);
+        return string.Equals(stored, value, StringComparison.Ordinal) ? null : await UserIdentity.CheckEditableAsync(db, userId, field, cancellationToken);
     }
 
     public static AdminError? CheckPassword(string? password) =>

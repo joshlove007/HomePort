@@ -141,7 +141,7 @@
 }
 
 .hp-list-tile .hp-glyph {
-  color: #0f172a;
+  color: var(--hp-icon-tile-glyph);
 }
 
 .hp-list-tile-plain {

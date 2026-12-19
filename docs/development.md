@@ -144,6 +144,55 @@ into words; pass the `Group` rows the page read (any order):
 Only role words are made plural (`User` → `Users`, `Co-Admin` → `Co-Admins`); a custom name like `Family` or `Staff` is
 used as typed. A level that no longer has a group counts as the next group up ("Users and above" for a deleted 5).
 
+### Identity attributes
+
+An account has four identity attributes: the **display name** (`User.DisplayName`, shown wherever a person is named;
+`User.NameToShow` falls back to `Username`), the **short user name** (`User.Username`: what forward auth, the
+Organizr-compatible routes and cookies, the directory link and SSO into other apps match on), the **principal name**
+(`User.PrincipalName`, unique) and **email addresses** (`User.Email`, the primary one, plus `User.OtherEmails`, one
+per line, lower case). Code lives in `Users/Identity/`; the mapping is edited on *Admin > Sign-in & SSO > User
+attributes* (`Components/Admin/UserAttributesPage.razor`).
+
+- **Where they come from.** The `attributes` property of the `ldap` section and of each `oidc.<provider>` section
+  (`IdentityMapping`) names the LDAP attributes or claims per field; empty uses the source's default (AD:
+  `displayName`, `sAMAccountName`, `userPrincipalName`, `mail`, `otherMailbox`; OIDC: `name`, the preset's login claim
+  or `preferred_username`, `upn` then `preferred_username`, `email`, none). Several names are tried in order;
+  multi-valued attributes all count, and from `proxyAddresses` only `smtp:` entries do. Names that could hold
+  secrets (passwords, LAPS, keys, tokens, hashes) are refused. Entra can also read `otherMails` from Graph's `/me`
+  (only `User.Read`, which its default scopes ask for).
+- **Managed fields.** A field is managed when the account is linked to a source that is on (the directory under its
+  current servers and base DN, a usable OIDC provider) and that source's mapping reads the field; the directory wins
+  over OIDC providers, which go in sign-in button order. The user name, principal name and addresses additionally need
+  a source that vouches for names (the directory, presets with a login claim, generic providers with "trust
+  usernames"; Entra per account, recorded on the link as `ExternalLogin.IdentifiersVouched` at each sign-in, so a
+  guest only ever manages the display name). A source that doesn't vouch never makes them read-only, so a later one
+  that does can manage them. Managed fields are read-only for everyone: `UserRules`
+  (`CheckUsernameAsync`, `CheckEmailAsync`, `CheckEmailChangeAsync` for clearing) and `UserIdentityEdits` refuse
+  changes with a 409 naming the source; sending the stored value back is fine. `UserIdentity.ManagedFieldsAsync`
+  tells a page which fields to show read-only and their source's label ("Active Directory", "Microsoft Entra",
+  "Synology", ...). Unmanaged fields stay editable and sync never touches them.
+  The Users page's dialog (`Users/UserForm.cs`, `UserFormSave`) and the account Profile page (`/account`: display
+  name, principal name and other addresses for the person themselves; user name and email stay an admin's) show
+  managed fields read-only with "From <source>" and save the rest through these rules.
+- **Sync** (`IdentitySync`) runs after every directory sign-in (with the entry the sign-in read), after every OIDC
+  sign-in (with its claims) and in the scheduled directory refresh (`DirectoryAttributeRefresh`, run with the
+  directory photo refresh). It only writes the fields that source manages, only through the link that sign-in used,
+  in its own scope and write transaction; failures never affect the sign-in. A value the source no longer has clears
+  the field; an entry that couldn't be read changes nothing. It never renames an account (`Username`), and never takes
+  a principal name or address another account has as user name, principal name or address: the old value stays and a
+  warning and a `user.attributes-collision` audit entry say so. Changes are audited as `user.attributes`. OIDC
+  providers only fill the principal name and addresses when they vouch for their names (Entra members of the
+  configured tenant, presets with a login claim, generic providers with "trust usernames"), and the standard `email`
+  claim only when the provider vouches for that address.
+- **Sign-in names.** The password sign-in finds the account by user name, else by principal name, primary or other
+  address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
+  same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
+  directory link and the lockout counter (`id:<user id>`) are the same whatever was typed. Account creation, edits
+  and new SSO accounts refuse a user name or address that is another account's user name, principal name or address
+  (`UserIdentity.TakenByAsync`). Both compare identifiers with one rule, `UserIdentity.Key` (trimmed, Unicode NFC,
+  invariant lower case), in code rather than in SQLite, whose NOCASE only folds ASCII. An account single sign-on creates only gets an email the provider vouches for
+  (`OidcIdentity.TrustedEmail`) and no other account has; otherwise it starts without one.
+
 ### Sign-in hooks
 
 Sign-in methods and the things that happen around a sign-in (OIDC buttons, SSO cookies for Jellyfin/Seerr/Plex,
@@ -252,7 +301,8 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   apps are down, so it never calls an app or identity provider: only the database, settings, local files and memory
   (homepage loads are counted in memory by `Homepage/WidgetHealth.cs`: a card's data load, or a `GET` route with
   `.WithWidgetErrors` whose own path words aren't `test`, `search`, `metadata` or `names`, counts when it fails or
-  when it got an answer from the app; one that read nothing counts as neither). Facts only admins may see (database, backups,
+  when it got an answer from the app; one that read nothing counts as neither, and a 200 answer with a `failure`
+  field (`HomepageCardFailure`) counts as failed, since the card shows a problem). Facts only admins may see (database, backups,
   two-factor sign-in of admins, the importer) are left out for co-admins.
 - Admin pages don't use `<HeadContent>`: only the last one rendered shows, and AdminLayout's carries `admin.css` and
   `header.js`. A page that needs its own stylesheet links it in its body (as the users, single sign-on and audit pages
@@ -342,6 +392,11 @@ sign-in page may send people back there (`?rd=`); any other host is refused.
   runs in a write transaction taken before the read, so none is lost). The portal reads it with `var hints = await TabFrameHints.LoadAsync(settings, ct)` once per page and
   `hints.IsBlocked(tab)` per tab, which is false as soon as the tab's `Url` changes; it sets
   `data-frame-hint="blocked"` on that tab's pane.
+- Gated apps add a second, live source: the built-in gate notes hosts whose full HTML answer (`200`) to a
+  signed-in, allowed person's frame load (`Sec-Fetch-Dest: iframe`) leaves out HomePort's origin (`Gate/Proxy/GateFrameHints.cs`, a singleton, in memory for
+  an hour, forgotten on any gate reload or a later passing load). Inject `GateFrameHints` and call
+  `IsBlockedUrl(tab.Url)` (or `IsBlocked(host)`); it's false for hosts that aren't gated right now. Treat either source
+  as "blocked".
 - The icon picker (`Components/Admin/IconPicker.razor`) is one control: a preview tile, one search over app logos and
   icon fonts, Upload and an "Image address" field. Logo names come from `Icons/DashboardIcons/dashboard-icons.txt`
   (homarr-labs/dashboard-icons, names only; `update-dashboard-icons.py` next to it refreshes them); leaving a tab's
@@ -399,7 +454,8 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   the markup so an app that loads before `portal.js` still counts. The failure panel offers Open in a new window, Try
   again, Edit tab (Co-Admin and up) and, after a timeout, Show the page anyway. A browser can't see into another
   site's frame (an app refusing to be framed fires `load` like any other), so the detectable reasons are: `timeout`
-  (no `load` in 8 seconds), `insecure` (http:// app in an https:// portal, except localhost), `blocked` (a same-origin
+  (no `load` in 8 seconds), `insecure` (http:// app in an https:// portal, except loopback hosts browsers trust:
+  `localhost`, `*.localhost`, 127.0.0.0/8 and `[::1]`), `blocked` (a same-origin
   frame left at `about:blank`, or the server hint below). For the rest, the header shows Reload and Open in a new
   window while an iframe tab is open (`HeaderModel.ShowTabActions`/`FrameUrl`, `hp:tabshown` carries `url`).
 - **Server hint (TODO, tab editor).** An admin-only, cached check of a *saved* tab URL's `X-Frame-Options` and
@@ -407,14 +463,19 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
   portal's origin, render `data-frame-hint="blocked"` on that tab's `section.hp-pane` in `Home.razor`: `portal.js`
   then shows the failure panel straight away instead of loading the app (Try again still loads it). The panel's Edit
   tab link is `/admin/tabs?edit=<tab id>` (`FramePaneStatus.EditHref`); the tabs page should open that tab's editor.
-- **Quick switcher.** Ctrl+K / Cmd+K, `/` (when not typing) or the header's Search pill (wide screens) opens
-  `Components/Portal/QuickSwitcher.razor` (`js/palette.js`): every tab the caller can see and, for Co-Admin and up, the
-  admin pages from `AdminNav` (`QuickSwitcherEntries.For`). Rows are links; tab rows carry `data-hp-tab`, so Enter
-  opens them the way the sidebar does. Portal pages only for now; the admin layout could render the same markup.
+- **Quick switcher.** Ctrl+K / Cmd+K or the header's Search pill (wide screens; a round search button between 701 and
+  900px) opens `Components/Portal/QuickSwitcher.razor` (`js/palette.js`): every tab the caller can see and, for
+  Co-Admin and up, the admin pages from `AdminNav` (`QuickSwitcherEntries.For`). No single-key shortcut such as `/`
+  (WCAG 2.1.4). Rows are links; tab rows carry `data-hp-tab`, so Enter opens them the way the sidebar does. Tab moves
+  between the search box and the Close button (`data-hp-palette-close`); keys are ignored while an IME is composing.
+  Closing puts focus back on what opened it, or on the Apps button or account menu when it was opened from inside
+  those; after a tab is picked, on the open tab's link or a header button if the opener is gone. Portal pages only
+  for now; the admin layout could render the same markup.
 - **Remembered categories.** The sidebar's open and closed categories are kept in `localStorage` under
   `homeport.menu.<hash>` (`data-hp-store` on `#hp-sidebar`: the first 16 hex digits of SHA-256 of
   `homeport-menu:<user id>`, `guest` for guests), by category name. Only what people click counts, so the admin's
-  "expanded by default" still applies to the other categories. On wide screens the menu button hides the sidebar,
+  "expanded by default" still applies to the other categories. Switching tabs opens the new tab's category, but on page
+  load a category the user closed stays closed even when it holds the open tab. On wide screens the menu button hides the sidebar,
   remembered as `homeport.sidebar.<hash>` = `hidden`; `js/portal-start.js` (given the hash as `data-hp-store`) applies it
   before the first paint. On phones the sidebar slides over the content instead.
 - **Icons.** App icons are drawn bare by default; the `portal` section's `iconBackgrounds` (`none` or `subtle`, on
@@ -423,6 +484,22 @@ Every admin settings page follows one pattern (styles in `wwwroot/css/admin-page
 - **Scrollbars.** The sidebar, launcher and quick switcher share thin overlay-style scrollbars (`app.css`): 8px with a
   kept gutter (`scrollbar-gutter: stable`, no shift when scrolling starts), a rounded thumb in the text colour at low
   opacity, no track or arrows; `scrollbar-width`/`scrollbar-color` for Firefox only.
+
+### Built-in gate responses
+
+`Gate/Proxy/GateTransforms.cs` is the one place that changes what a gated app sends back. Besides caching, it always
+drops `Set-Cookie` fields for HomePort's credential cookies (`DropCredentialSetCookies`, the same names `KeptCookies`
+never forwards, plus `organizr_token_*`), and, except on `101`, applies the app's "Showing inside HomePort" settings
+(`GateFramingRewrite`: `Apply` for `frame-ancestors`, `FixHttpRedirect` for `Location`, `Allows` for the frame hint).
+The rewrite reads only the response and the route (`GateRoute.Framing`, `PortalOrigin` from `HomePort__PublicUrl`,
+`ExtraFrameOrigins` with `HomePort__FrameAncestors` folded in), never request headers, so caches can't mix variants;
+the http redirect fix also needs an https request. On `304`/`206`/`HEAD` (which browsers may merge over the stored
+page) it only rewrites policies already present and never adds one. `GateFramingRewrite.Origin(Uri)` builds origins
+(punycode, IPv6 brackets, non-default port); a missing HomePort origin turns framing off, never the routes. All of this is header work in the response-header phase, before any
+body transform. Anything it drops or can't read is counted in `GateResponseIssues`
+(per app per hour, shown on Admin > Gate) and logged at most once an hour per app, never with a cookie value. A new
+response change belongs there too, with a test in `tests/HomePort.Tests/Gate/GateFramingTests.cs` (the fake backend
+`GateBackend` sends any header with `h=Name:Value` and any status with `status=`).
 
 ### Header
 
@@ -623,10 +700,12 @@ How it fits together:
   timeouts and network errors are `warn` (amber, earlier data stays visible below, retried after 5 s and then twice as long each time up to 5 minutes, even on a card that loads once); 401, 403, 409 and
   422 need someone to act, so they're `error` (red) and wait for Retry. The page header (`PageHeader` widget) greets
   "Good morning/afternoon/evening, <name>" with today's date from the browser's clock. The grid is columns of at least
-  320px, 16px apart, at most 1600px wide; a card body taller than 36rem scrolls. A card with its own `data-hp-src`
+  320px, 16px apart, at most 1600px wide, filled in the configured order (no dense backfilling, so a narrow card never
+  jumps ahead of a wide one and Tab order matches what you see); a card body taller than 36rem scrolls. A card with its own `data-hp-src`
   regions inside (Plex, Emby, Jellyfin) shows its body from the start instead of the skeleton, so they load on their own.
   The card's status, "Updated" time and panel come from every region that carries data: its own answer (unless it's
-  an empty `{}` framing regions, as Emby's and Jellyfin's) and each region inside. All fine is green; all failed shows
+  an empty `{}` framing regions, as Emby's and Jellyfin's, and Plex's when now playing is off or hidden) and each region
+  inside. "Updated" is the latest success of any of them, so it never goes back when one region then fails. All fine is green; all failed shows
   the panel; some failed is amber "Part of this couldn't refresh", the failed regions saying so in their own line. A
   200 answer whose body can't be read (or times out while it's read) is a failure too, not empty data.
 - **Data.** `homepage.js` fetches `GET /homepage/data/<type>` when the card is shown and then every refresh interval

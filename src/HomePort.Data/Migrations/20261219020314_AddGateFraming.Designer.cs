@@ -11,68 +11,14 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261219022521_AddAccountTokens")]
-partial class _20261219022521_AddAccountTokens
+[Migration("20261219020314_AddGateFraming")]
+partial class _20261219020314_AddGateFraming
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder.HasAnnotation("ProductVersion", "11.0.1");
-
-        modelBuilder.Entity("HomePort.Data.AccountToken", b =>
-            {
-                b.Property<int>("Id")
-                    .ValueGeneratedOnAdd()
-                    .HasColumnType("INTEGER");
-
-                b.Property<DateTime>("Created")
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("Email")
-                    .IsRequired()
-                    .HasMaxLength(254)
-                    .HasColumnType("TEXT");
-
-                b.Property<DateTime>("Expires")
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("PasswordHash")
-                    .HasMaxLength(500)
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("Purpose")
-                    .IsRequired()
-                    .HasMaxLength(20)
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("SecurityStamp")
-                    .HasMaxLength(64)
-                    .HasColumnType("TEXT");
-
-                b.Property<string>("TokenHash")
-                    .IsRequired()
-                    .HasMaxLength(64)
-                    .HasColumnType("TEXT");
-
-                b.Property<int?>("UserId")
-                    .HasColumnType("INTEGER");
-
-                b.Property<string>("Username")
-                    .HasMaxLength(100)
-                    .HasColumnType("TEXT");
-
-                b.HasKey("Id");
-
-                b.HasIndex("Expires");
-
-                b.HasIndex("TokenHash")
-                    .IsUnique();
-
-                b.HasIndex("UserId");
-
-                b.ToTable("AccountTokens");
-            });
 
         modelBuilder.Entity("HomePort.Data.AuditEntry", b =>
             {
@@ -317,6 +263,16 @@ partial class _20261219022521_AddAccountTokens
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("Enabled")
+                    .HasColumnType("INTEGER");
+
+                b.PrimitiveCollection<string>("ExtraFrameAncestors")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("FixHttpRedirects")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("Framing")
                     .HasColumnType("INTEGER");
 
                 b.Property<string>("Host")
@@ -715,16 +671,6 @@ partial class _20261219022521_AddAccountTokens
                     .IsUnique();
 
                 b.ToTable("Users");
-            });
-
-        modelBuilder.Entity("HomePort.Data.AccountToken", b =>
-            {
-                b.HasOne("HomePort.Data.User", "User")
-                    .WithMany()
-                    .HasForeignKey("UserId")
-                    .OnDelete(DeleteBehavior.Cascade);
-
-                b.Navigation("User");
             });
 
         modelBuilder.Entity("HomePort.Data.ExternalLogin", b =>

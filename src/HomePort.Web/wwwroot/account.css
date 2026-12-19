@@ -336,6 +336,61 @@
   border-color: transparent;
 }
 
+.hp-account-form textarea {
+  min-height: 88px;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--hp-border);
+  border-radius: 8px;
+  background: var(--hp-bg);
+  color: var(--hp-text);
+  font: inherit;
+  resize: vertical;
+}
+
+.hp-account-form textarea:hover {
+  border-color: var(--hp-muted);
+}
+
+.hp-account-form textarea:focus-visible {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 0;
+  border-color: transparent;
+}
+
+/* Read-only: what a directory, single sign-on or an admin decides. Same text colour, a tonal fill and a dashed edge. */
+.hp-account-form input[readonly]:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]),
+.hp-account-form textarea[readonly] {
+  border-style: dashed;
+  background: var(--hp-hover);
+  color: var(--hp-text);
+  cursor: default;
+}
+
+.hp-account-form input[readonly]:not([type="file"]):hover,
+.hp-account-form textarea[readonly]:hover {
+  border-color: var(--hp-border);
+}
+
+.hp-account-hint {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  color: var(--hp-muted);
+  font-size: .8125rem;
+}
+
+.hp-account-hint svg {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.hp-profile-form {
+  margin-top: 12px;
+}
+
 .hp-account-form p {
   margin: 0;
 }

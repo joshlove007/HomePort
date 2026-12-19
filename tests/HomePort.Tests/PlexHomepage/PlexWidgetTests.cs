@@ -78,6 +78,22 @@ public sealed class PlexWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task With_now_playing_off_or_hidden_the_card_is_an_empty_frame_and_plex_isnt_asked()
+    {
+        await _app.SetUpAsync(settings => settings.StreamsGroupId = GroupLevels.PowerUser);
+        using var user = await _app.ClientAsync("plex-frame-user", GroupLevels.User);
+
+        var hidden = await GetAsync(user, "/homepage/data/plex", "same-origin");
+        await _app.SetUpAsync(settings => settings.Streams = false);
+        var off = await GetAsync(user, "/homepage/data/plex", "same-origin");
+
+        // homepage.js counts an empty answer from a card with regions as a frame, never as data (a success).
+        Assert.Equal((HttpStatusCode.OK, "{}"), hidden);
+        Assert.Equal((HttpStatusCode.OK, "{}"), off);
+        Assert.Empty(_app.Fake.Requests);
+    }
+
+    [Fact]
     public async Task Names_and_addresses_follow_the_show_names_settings_and_their_groups()
     {
         await _app.SetUpAsync(settings =>
@@ -338,7 +354,7 @@ public sealed class PlexWidgetTests : IDisposable
         var metadata = await CompatCalls.SendAsync(user, post);
 
         Assert.Equal(HttpStatusCode.OK, cardStatus);
-        Assert.False(JsonElement.Parse(card).GetProperty("streams").GetBoolean());
+        Assert.Equal("{}", card);
         Assert.Equal(HttpStatusCode.Unauthorized, compat.Status);
         Assert.Equal(HttpStatusCode.Unauthorized, metadata.Status);
         Assert.Empty(_app.Fake.Requests);

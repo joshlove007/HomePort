@@ -10,13 +10,15 @@ namespace HomePort.Web.Gate.Proxy;
 
 /// <summary>
 /// What the gate changes on the way to and from an app, for every gate route: drops HomePort's own credential cookies and any
-/// identity headers the browser sent, names the allowed user in <c>Remote-User</c>, <c>Remote-Email</c> and
-/// <c>Remote-Groups</c> (encoded like forward auth), passes the real client address, keeps gated responses out of
+/// identity headers the browser sent, names the allowed user in <c>Remote-User</c>, <c>Remote-Email</c>,
+/// <c>Remote-Groups</c> and <c>Remote-Name</c> (the display name; encoded like forward auth), passes the real client address, keeps gated responses out of
 /// shared caches and makes caches keep a guest's open-path answers apart from signed-in browsers' (<c>Vary: Cookie,
 /// Sec-Fetch-Site</c>).
+/// On the way back it also drops <c>Set-Cookie</c> fields for HomePort's credential cookies (always) and applies the app's
+/// "Showing inside HomePort" settings (<see cref="GateFramingRewrite"/>).
 /// <c>X-Forwarded-For/-Proto/-Host</c> come from YARP's own transform (set, never appended).
 /// </summary>
-internal sealed class GateTransforms : ITransformProvider
+internal sealed partial class GateTransforms : ITransformProvider
 {
     // Headers apps behind proxies commonly trust for identity; whatever the browser sent is dropped.
     private static readonly string[] IdentityHeaderPrefixes = ["Remote-", "X-Remote-", "X-HomePort-", "X-Organizr-", "X-Auth-Request-"];
@@ -87,6 +89,7 @@ internal sealed class GateTransforms : ITransformProvider
             headers.TryAddWithoutValidation("Remote-User", ForwardAuthEndpoints.HeaderValue(identity.Username));
             headers.TryAddWithoutValidation("Remote-Email", ForwardAuthEndpoints.HeaderValue(identity.Email));
             headers.TryAddWithoutValidation("Remote-Groups", ForwardAuthEndpoints.HeaderValue(identity.GroupName));
+            headers.TryAddWithoutValidation("Remote-Name", ForwardAuthEndpoints.HeaderValue(identity.NameToShow));
         }
 
         return ValueTask.CompletedTask;
@@ -98,6 +101,11 @@ internal sealed class GateTransforms : ITransformProvider
         if (context.ProxyResponse is null)
         {
             return ValueTask.CompletedTask;
+        }
+
+        if (GateMiddleware.Route(context.HttpContext) is { } route)
+        {
+            HardenResponse(context.HttpContext, route);
         }
 
         if (GateMiddleware.IsPrivate(context.HttpContext))
@@ -117,6 +125,121 @@ internal sealed class GateTransforms : ITransformProvider
         }
 
         return ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// Drops the app's <c>Set-Cookie</c> fields for HomePort's credentials (an app's server could otherwise replace or fix
+    /// the portal session on a shared cookie domain), then, except on <c>101</c>, rewrites the framing headers, fixes http
+    /// redirects and notes whether a frame was refused. Counts and logs (at most hourly) what it dropped or couldn't read.
+    /// </summary>
+    private static void HardenResponse(HttpContext http, GateRoute route)
+    {
+        var services = http.RequestServices;
+        var issues = services.GetRequiredService<GateResponseIssues>();
+        var logger = services.GetRequiredService<ILogger<GateTransforms>>();
+        var headers = http.Response.Headers;
+        var antiforgery = services.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name;
+        foreach (var kind in DropCredentialSetCookies(headers, antiforgery))
+        {
+            if (issues.Count(route.Id, GateIssue.DroppedCookie))
+            {
+                LogDroppedCookie(logger, route.Host, kind);
+            }
+        }
+
+        var status = http.Response.StatusCode;
+        if (status == StatusCodes.Status101SwitchingProtocols)
+        {
+            return;
+        }
+
+        if (route.FixHttpRedirects && http.Request.IsHttps)
+        {
+            GateFramingRewrite.FixHttpRedirect(headers, route.Host);
+        }
+
+        // Without a usable HomePort origin there's nothing to allow: the app's own headers stay.
+        if (route.PortalOrigin is not { } portal)
+        {
+            return;
+        }
+
+        // A 304, a 206 and a HEAD answer can be merged over a stored GET response: adding a policy there would replace
+        // the stored page's whole one.
+        var full = status is not (StatusCodes.Status304NotModified or StatusCodes.Status206PartialContent) && !HttpMethods.IsHead(http.Request.Method);
+        if (GateFramingRewrite.Apply(headers, route.Framing, portal, route.ExtraFrameOrigins, mayAddPolicy: full) == FramingOutcome.Unreadable &&
+            issues.Count(route.Id, GateIssue.UnreadablePolicy))
+        {
+            LogUnreadablePolicy(logger, route.Host);
+        }
+
+        if (IsFramedDocument(http) && GateFramingRewrite.Allows(headers, portal) is { } allowed)
+        {
+            services.GetRequiredService<GateFrameHints>().Record(route, refused: !allowed);
+        }
+    }
+
+    /// <summary>
+    /// A page a signed-in, allowed person opened in a frame: <c>Sec-Fetch-Dest</c> is the browser's word, so only callers
+    /// the gate named may set or clear the hint everyone sees, and only with a full HTML page (not a redirect, an error,
+    /// a 304 that may leave the policy out, or a 204/206).
+    /// </summary>
+    private static bool IsFramedDocument(HttpContext http)
+    {
+        var response = http.Response;
+        return GateMiddleware.Identity(http) is not null &&
+               http.Request.Headers["Sec-Fetch-Dest"].ToString() is "iframe" or "frame" &&
+               response.StatusCode is StatusCodes.Status200OK or StatusCodes.Status201Created or StatusCodes.Status202Accepted or StatusCodes.Status203NonAuthoritative &&
+               (response.ContentType ?? string.Empty).Split(';')[0].Trim() is var type &&
+               (type.Equals("text/html", StringComparison.OrdinalIgnoreCase) || type.Equals("application/xhtml+xml", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Removes every <c>Set-Cookie</c> field that names one of HomePort's credential cookies (the names
+    /// <see cref="KeptCookies"/> never forwards, chunks included, ignoring case, and <c>organizr_token_*</c> always) and
+    /// returns the kind of each one dropped (never its value). The name is read as a browser would: a field without a
+    /// name (<c>=homeport_session=x</c>, or no <c>=</c> at all) is sent back as its value, so that counts too.
+    /// </summary>
+    internal static List<string> DropCredentialSetCookies(IHeaderDictionary headers, string? antiforgeryCookie)
+    {
+        var dropped = new List<string>();
+        if (headers.SetCookie.Count == 0)
+        {
+            return dropped;
+        }
+
+        var kept = new List<string?>();
+        foreach (var field in headers.SetCookie)
+        {
+            if (CredentialKind(SetCookieName(field ?? string.Empty), antiforgeryCookie, includeCompat: true) is { } kind)
+            {
+                dropped.Add(kind);
+            }
+            else
+            {
+                kept.Add(field);
+            }
+        }
+
+        if (dropped.Count > 0)
+        {
+            headers.SetCookie = new StringValues([.. kept]);
+        }
+
+        return dropped;
+    }
+
+    private static string SetCookieName(string field)
+    {
+        var pair = field.Split(';', 2)[0];
+        var name = pair.Split('=', 2) is [var before, _] ? before.Trim() : string.Empty;
+        if (name.Length > 0)
+        {
+            return name;
+        }
+
+        var value = pair.Contains('=', StringComparison.Ordinal) ? pair[(pair.IndexOf('=', StringComparison.Ordinal) + 1)..] : pair;
+        return value.Split('=', 2)[0].Trim();
     }
 
     private static void AddVary(IHeaderDictionary headers, string name)
@@ -152,21 +275,43 @@ internal sealed class GateTransforms : ITransformProvider
         {
             foreach (var pair in (header ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                var name = pair.Split('=', 2)[0].Trim();
-                var baseName = ChunkBase(name);
-                if (CredentialCookies.Contains(baseName) ||
-                    (antiforgeryCookie is not null && baseName.Equals(antiforgeryCookie, StringComparison.OrdinalIgnoreCase)) ||
-                    (!passCompatCookie && name.StartsWith(CompatKeys.CookiePrefix, StringComparison.OrdinalIgnoreCase)))
+                if (CredentialKind(pair.Split('=', 2)[0].Trim(), antiforgeryCookie, includeCompat: !passCompatCookie) is null)
                 {
-                    continue;
+                    kept.Add(pair);
                 }
-
-                kept.Add(pair);
             }
         }
 
         return string.Join("; ", kept);
     }
+
+    /// <summary>Which of HomePort's credentials <paramref name="name"/> is (for logs: session, gate, antiforgery, organizr), or null for any other cookie.</summary>
+    private static string? CredentialKind(string name, string? antiforgeryCookie, bool includeCompat)
+    {
+        var baseName = ChunkBase(name);
+        if (baseName.Equals(AuthSetup.CookieName, StringComparison.OrdinalIgnoreCase))
+        {
+            return "session";
+        }
+
+        if (CredentialCookies.Contains(baseName))
+        {
+            return "gate";
+        }
+
+        if (antiforgeryCookie is not null && baseName.Equals(antiforgeryCookie, StringComparison.OrdinalIgnoreCase))
+        {
+            return "antiforgery";
+        }
+
+        return includeCompat && name.StartsWith(CompatKeys.CookiePrefix, StringComparison.OrdinalIgnoreCase) ? "organizr" : null;
+    }
+
+    [LoggerMessage(EventId = 912, Level = LogLevel.Warning, Message = "Gate dropped a Set-Cookie from {Host} for HomePort's {Kind} cookie (logged once an hour per app; see Admin > Gate)")]
+    private static partial void LogDroppedCookie(ILogger logger, string host, string kind);
+
+    [LoggerMessage(EventId = 913, Level = LogLevel.Warning, Message = "Gate left the framing headers from {Host} unchanged: its Content-Security-Policy couldn't be read (logged once an hour per app)")]
+    private static partial void LogUnreadablePolicy(ILogger logger, string host);
 
     /// <summary>
     /// The cookie a chunk belongs to: ASP.NET's chunking cookie manager splits a large ticket into <c>nameC1</c>,

@@ -7,6 +7,7 @@
 @using HomePort.Web.Auth.Oidc
 @using HomePort.Web.Components.Admin.Oidc
 @using HomePort.Web.Users
+@using HomePort.Web.Users.Identity
 @using Microsoft.EntityFrameworkCore
 @inject NavigationManager Navigation
 
@@ -56,12 +57,12 @@
                     }
                     else
                     {
-                        @context.User.Username[..1].ToUpperInvariant()
+                        @context.User.NameToShow[..1].ToUpperInvariant()
                     }
                 </MudAvatar>
                 <div class="hp-access-person-text">
                     <div class="hp-access-person-name">
-                        <span>@context.User.Username</span>
+                        <span>@context.User.NameToShow</span>
                         @if (context.Facts.IsSelf)
                         {
                             <span class="hp-access-pill">You</span>
@@ -75,7 +76,12 @@
                             <span class="hp-access-pill hp-access-pill-error">Disabled</span>
                         }
                     </div>
-                    <div class="hp-access-person-email">@(string.IsNullOrEmpty(context.User.Email) ? "No email" : context.User.Email)</div>
+                    @* The user name under the display name: what people sign in with and other apps see. *@
+                    <div class="hp-access-person-email">
+                        <span class="hp-access-person-username">@context.User.Username</span>
+                        <span aria-hidden="true"> · </span>
+                        <span>@(string.IsNullOrEmpty(context.User.Email) ? "No email" : context.User.Email)</span>
+                    </div>
                 </div>
             </div>
         </MudTd>
@@ -229,6 +235,7 @@
         (_groupFilter == AllGroups || row.User.GroupId == _groupFilter) &&
         (string.IsNullOrWhiteSpace(_search) ||
          row.User.Username.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) ||
+         row.User.DisplayName?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true ||
          row.User.Email?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true);
 
     // TODO: switch to the shared GroupLabels helper (Components/Admin/GroupLabels.cs) once it lands.
@@ -287,13 +294,17 @@
     private async Task AddAsync()
     {
         var defaultGroup = _groups.FirstOrDefault(g => g.IsDefault)?.Id ?? GroupLevels.User;
-        await OpenDialogAsync(null, new UserDialog.UserForm { GroupId = defaultGroup });
+        await OpenDialogAsync(null, new UserForm { GroupId = defaultGroup }, new Dictionary<string, string>());
     }
 
-    private Task EditAsync(User user) =>
-        OpenDialogAsync(user, new UserDialog.UserForm { Username = user.Username, Email = user.Email, GroupId = user.GroupId, Locked = user.Locked, Disabled = user.Disabled });
+    // Fields a directory or single sign-on provider manages show read-only, with where they come from.
+    private async Task EditAsync(User user)
+    {
+        var managed = await ReadAsync(db => UserIdentity.ManagedFieldsAsync(db, user.Id, CancellationToken.None));
+        await OpenDialogAsync(user, UserForm.From(user), managed.ToDictionary(m => m.Key.ToString(), m => m.Value.SourceLabel));
+    }
 
-    private async Task OpenDialogAsync(User? user, UserDialog.UserForm form)
+    private async Task OpenDialogAsync(User? user, UserForm form, IReadOnlyDictionary<string, string> managed)
     {
         var parameters = new DialogParameters<UserDialog>
         {
@@ -302,109 +313,17 @@
             { d => d.IsSelf, user is not null && user.Id == Caller.Id },
             { d => d.CallerIsAdmin, Caller.GroupId == GroupLevels.Admin },
             { d => d.Groups, _groups },
+            { d => d.Managed, managed },
             { d => d.Save, async edited => await (user is null ? CreateAsync(edited) : UpdateAsync(user.Id, edited)) is null },
         };
         await Dialogs.ShowAsync<UserDialog>(user is null ? "Add user" : $"Edit {user.Username}", parameters, new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true });
     }
 
-    private Task<AdminError?> CreateAsync(UserDialog.UserForm form) => ChangeAsync(async (db, caller) =>
-    {
-        if (form.Password.Length is > 0 and < PasswordDialog.MinimumLength)
-        {
-            return new AdminError(StatusCodes.Status409Conflict, $"Use a password of at least {PasswordDialog.MinimumLength} characters");
-        }
+    private Task<AdminError?> CreateAsync(UserForm form) =>
+        ChangeAsync((db, caller) => UserFormSave.CreateAsync(db, caller, form, Time, PasswordDialog.MinimumLength, CancellationToken.None), $"Added {form.Username.Trim()}");
 
-        var (user, error) = await UserRules.CreateAsync(db, form.Username, form.Password, form.Email, emailRequired: false, Time, CancellationToken.None);
-        if (error is not null)
-        {
-            return error;
-        }
-
-        if (await UserRules.CheckGroupChangeAsync(db, caller, user!, form.GroupId, CancellationToken.None) is { } groupError)
-        {
-            return groupError;
-        }
-
-        user!.GroupId = form.GroupId;
-        db.Users.Add(user);
-        await db.SaveChangesAsync();
-        AdminAudit.Add(db, caller, Time, "user.create", AdminAudit.Describe("User", user.Id, user.Username));
-        await db.SaveChangesAsync();
-        return null;
-    }, $"Added {form.Username.Trim()}");
-
-    private Task<AdminError?> UpdateAsync(int id, UserDialog.UserForm form) => ChangeAsync(async (db, caller) =>
-    {
-        var user = await db.Users.FindAsync(id);
-        if (user is null)
-        {
-            return new AdminError(StatusCodes.Status404NotFound, "User was not found");
-        }
-
-        if (UserRules.CheckCanManage(caller, user) is { } notAdmin)
-        {
-            return notAdmin;
-        }
-
-        var changed = new List<string>();
-        var email = string.IsNullOrWhiteSpace(form.Email) ? null : form.Email.Trim();
-        if (!string.Equals(email, user.Email, StringComparison.Ordinal))
-        {
-            if (email is not null && await UserRules.CheckEmailAsync(db, email, user.Id, CancellationToken.None) is { } emailError)
-            {
-                return emailError;
-            }
-
-            if (!UserRules.SameIdentifier(email, user.Email))
-            {
-                UserRules.NoteIdentifierChange(caller, user);
-            }
-
-            await UserRules.SetEmailAsync(db, user, email, CancellationToken.None);
-            changed.Add("email");
-        }
-
-        if (form.GroupId != user.GroupId)
-        {
-            if (await UserRules.CheckGroupChangeAsync(db, caller, user, form.GroupId, CancellationToken.None) is { } groupError)
-            {
-                return groupError;
-            }
-
-            user.GroupId = form.GroupId;
-            changed.Add("group");
-        }
-
-        if ((form.Locked && !user.Locked) || (form.Disabled && !user.Disabled))
-        {
-            if (await UserRules.CheckDisableAsync(db, caller, user, CancellationToken.None) is { } disableError)
-            {
-                return disableError;
-            }
-        }
-
-        // Locking or disabling ends anything pending for the account (see User.SecurityStamp).
-        if ((form.Locked && !user.Locked) || (form.Disabled && !user.Disabled))
-        {
-            user.RotateSecurityStamp();
-        }
-
-        if (form.Locked != user.Locked)
-        {
-            user.Locked = form.Locked;
-            changed.Add("locked");
-        }
-
-        if (form.Disabled != user.Disabled)
-        {
-            user.Disabled = form.Disabled;
-            changed.Add("disabled");
-        }
-
-        AdminAudit.Add(db, caller, Time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
-        await db.SaveChangesAsync();
-        return null;
-    }, "Saved");
+    private Task<AdminError?> UpdateAsync(int id, UserForm form) =>
+        ChangeAsync((db, caller) => UserFormSave.UpdateAsync(db, caller, id, form, Time, CancellationToken.None), "Saved");
 
     private async Task ResetPasswordAsync(User user)
     {

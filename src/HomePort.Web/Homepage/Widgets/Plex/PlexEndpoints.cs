@@ -38,13 +38,17 @@ internal static partial class PlexEndpoints
         api.MapPost("/homepage/plex/metadata", (Delegate)CompatMetadataAsync).WithWidgetErrors(PlexWidget.Type).RequireCompatFormKey();
     }
 
-    /// <summary>The card's data (<c>/homepage/data/plex</c>): now playing, when the caller may see it.</summary>
+    /// <summary>
+    /// The card's data (<c>/homepage/data/plex</c>): now playing, when the caller may see it. Otherwise an empty
+    /// <c>{}</c>, which homepage.js takes as a frame around the recently added and playlists regions, carrying no data
+    /// of its own, so its success never hides their failures.
+    /// </summary>
     public static async Task<object> CardAsync(HomepageWidgetContext context)
     {
         var saved = await PlexSource.ReadSavedAsync(context);
         if (!PlexAccess.Allows(saved.Settings, PlexBlock.Streams, context.CallerGroupId) || !CompatFormKey.IsSameOrigin(context.Http.Request))
         {
-            return new { streams = false, items = Array.Empty<PlexItem>(), showNames = false };
+            return new { };
         }
 
         var source = PlexSource.Open(context.Services, saved);

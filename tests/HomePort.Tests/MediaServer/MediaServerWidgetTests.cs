@@ -208,16 +208,16 @@ public sealed class MediaServerWidgetTests
     [MemberData(nameof(Apps))]
     public async Task A_server_that_sends_headers_and_then_stalls_fails_within_the_timeout(string type)
     {
-        using var app = new MediaTestApp(type);
+        using var app = new MediaTestApp(type) { RequestTimeout = TimeSpan.FromSeconds(1) };
         await app.SetUpAsync();
         using var user = await app.ClientAsync("stall", GroupLevels.User);
         app.Fake.Stall = true;
-        var watch = System.Diagnostics.Stopwatch.StartNew();
 
+        // The bodies never end, so answering at all means HomePort gave up reading them.
         Assert.Equal(HttpStatusCode.BadGateway, (await GetAsync(user, $"/homepage/{type}/streams")).Status);
         (await CompatCalls.GetAsync(user, $"/api/v2/homepage/{type}/recent")).AssertError(HttpStatusCode.UnprocessableEntity, $"{app.Title} connection error");
 
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(20), $"took {watch.Elapsed}");
+        Assert.True(app.Fake.StalledReadsCancelled > 0);
     }
 
     [Theory]

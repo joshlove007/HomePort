@@ -25,7 +25,7 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
         var bindName = ldap.UserPrefix + username + ldap.UserSuffix;
         var lookup = string.IsNullOrWhiteSpace(ldap.BaseDn) && !bindName.Contains('=', StringComparison.Ordinal)
             ? null
-            : new LdapLookup(bindName.Contains('=', StringComparison.Ordinal) ? bindName : null, username, ldap.BaseDn, IncludePhoto: true);
+            : new LdapLookup(bindName.Contains('=', StringComparison.Ordinal) ? bindName : null, username, ldap.BaseDn, IncludePhoto: true, ldap.AttributeNames());
 
         var result = await gateway.BindAsync(ldap, bindName, password, lookup, cancellationToken);
         switch (result.Status)
@@ -48,7 +48,14 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
     /// photo as the person instead, see <see cref="DirectoryPhoto"/>. The caller passes the settings it read
     /// (<paramref name="ldap"/>), so all its lookups go to the same directory even if the settings change meanwhile.
     /// </summary>
-    public async Task<LdapBindResult> GetPhotoAsync(LdapSettings ldap, string username, CancellationToken cancellationToken)
+    public Task<LdapBindResult> GetPhotoAsync(LdapSettings ldap, string username, CancellationToken cancellationToken) =>
+        LookUpAsync(ldap, username, includePhoto: true, cancellationToken);
+
+    /// <summary>
+    /// One person's entry read with the bind account, like <see cref="GetPhotoAsync"/>, with the attributes the identity
+    /// mapping names (<see cref="LdapSettings.AttributeNames"/>) and the photo only when <paramref name="includePhoto"/>.
+    /// </summary>
+    public async Task<LdapBindResult> LookUpAsync(LdapSettings ldap, string username, bool includePhoto, CancellationToken cancellationToken)
     {
         if (!ldap.Enabled || !ldap.IsConfigured || string.IsNullOrWhiteSpace(ldap.BaseDn) || string.IsNullOrWhiteSpace(username))
         {
@@ -56,7 +63,8 @@ internal sealed partial class LdapDirectory(LdapGateway gateway, SecretStore sec
         }
 
         var bindPassword = await secrets.GetAsync(LdapSettings.BindPasswordSecret, cancellationToken) ?? string.Empty;
-        var result = await gateway.BindAsync(ldap, ldap.BindUsername.Trim(), bindPassword, new LdapLookup(null, username, ldap.BaseDn, IncludePhoto: true), cancellationToken);
+        var lookup = new LdapLookup(null, username, ldap.BaseDn, includePhoto, ldap.AttributeNames());
+        var result = await gateway.BindAsync(ldap, ldap.BindUsername.Trim(), bindPassword, lookup, cancellationToken);
         if (result.Status != LdapBindStatus.Ok)
         {
             LogDirectoryError(logger, result.Status, result.Error);
