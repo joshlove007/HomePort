@@ -23,8 +23,11 @@ internal static class ImageCheck
         _ => false,
     };
 
-    // ICO: a directory of at least one entry, every entry's data inside the file and past the directory, and at least
-    // one image that is a well-formed PNG or a BMP DIB (header, palette and pixel rows all present).
+    // ICO: a directory of at least one entry (at most MaxIcoImages), every entry's data inside the file, past the
+    // directory and not overlapping another entry's, and at least one image that is a well-formed PNG or a BMP DIB
+    // (header, palette and pixel rows all present). Overlaps are refused so the bytes checked never exceed the file.
+    private const int MaxIcoImages = 256;
+
     private static bool IsIco(ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length < 6 || BinaryPrimitives.ReadUInt16LittleEndian(bytes) != 0 || BinaryPrimitives.ReadUInt16LittleEndian(bytes[2..]) is not (1 or 2))
@@ -34,12 +37,12 @@ internal static class ImageCheck
 
         int count = BinaryPrimitives.ReadUInt16LittleEndian(bytes[4..]);
         var directoryEnd = 6L + (16L * count);
-        if (count == 0 || directoryEnd > bytes.Length)
+        if (count == 0 || count > MaxIcoImages || directoryEnd > bytes.Length)
         {
             return false;
         }
 
-        var sawImage = false;
+        var entries = new (long Offset, long Size)[count];
         for (var i = 0; i < count; i++)
         {
             var entry = bytes.Slice(6 + (16 * i), 16);
@@ -50,11 +53,28 @@ internal static class ImageCheck
                 return false;
             }
 
-            var image = bytes.Slice((int)offset, (int)size);
-            sawImage |= image.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47]) ? IsPng(image) : IsDib(image);
+            entries[i] = (offset, size);
         }
 
-        return sawImage;
+        Array.Sort(entries);
+        for (var i = 1; i < entries.Length; i++)
+        {
+            if (entries[i - 1].Offset + entries[i - 1].Size > entries[i].Offset)
+            {
+                return false;
+            }
+        }
+
+        foreach (var (offset, size) in entries)
+        {
+            var image = bytes.Slice((int)offset, (int)size);
+            if (image.StartsWith((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47]) ? IsPng(image) : IsDib(image))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // A BITMAPINFOHEADER (or a later, longer version) as icons hold it: the height counts the image and its mask.

@@ -423,12 +423,53 @@ public sealed class OpsCompatTests(OpsCompatFixture fixture) : IClassFixture<Ops
         Assert.False(ImageCheck.IsWellFormed(Ico(TestImages.Png[..^12]), ".ico"));
         Assert.False(ImageCheck.IsWellFormed(Ico(dib[..^20]), ".ico"));
 
+        // Entries may not overlap (each byte is checked once) and an icon holds at most 256 images.
+        Assert.False(ImageCheck.IsWellFormed(IcoSharing(TestImages.Png, entries: 2), ".ico"));
+        Assert.False(ImageCheck.IsWellFormed(IcoSharing(TestImages.Png, entries: 257), ".ico"));
+        Assert.True(ImageCheck.IsWellFormed(IcoOf(TestImages.Png, dib), ".ico"));
+
         var good = await CompatCalls.SendAsync(coAdmin, Upload("/api/v2/image", Ico(TestImages.Png), "favicon.ico"));
         var signatureOnly = await CompatCalls.SendAsync(coAdmin, Upload("/api/v2/image", [0, 0, 1, 0, 1, 0, .. garbage], "favicon.ico"));
 
         good.AssertSuccess("Image uploaded");
         Assert.EndsWith(".ico", good.Data.GetProperty("name").GetString(), StringComparison.Ordinal);
         signatureOnly.AssertError(HttpStatusCode.UnprocessableEntity, "Upload a PNG, JPEG, GIF, WebP or ICO image");
+    }
+
+    /// <summary>An icon file whose <paramref name="entries"/> directory entries all point at the same <paramref name="payload"/>.</summary>
+    private static byte[] IcoSharing(byte[] payload, int entries)
+    {
+        var start = 6 + (16 * entries);
+        var ico = new byte[start + payload.Length];
+        ico[2] = 1;
+        BinaryPrimitives.WriteUInt16LittleEndian(ico.AsSpan(4), (ushort)entries);
+        for (var i = 0; i < entries; i++)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(ico.AsSpan(6 + (16 * i) + 8), (uint)payload.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(ico.AsSpan(6 + (16 * i) + 12), (uint)start);
+        }
+
+        payload.CopyTo(ico, start);
+        return ico;
+    }
+
+    /// <summary>An icon file with one entry per payload, stored one after another.</summary>
+    private static byte[] IcoOf(params byte[][] payloads)
+    {
+        var start = 6 + (16 * payloads.Length);
+        var ico = new byte[start + payloads.Sum(p => p.Length)];
+        ico[2] = 1;
+        BinaryPrimitives.WriteUInt16LittleEndian(ico.AsSpan(4), (ushort)payloads.Length);
+        var offset = start;
+        for (var i = 0; i < payloads.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(ico.AsSpan(6 + (16 * i) + 8), (uint)payloads[i].Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(ico.AsSpan(6 + (16 * i) + 12), (uint)offset);
+            payloads[i].CopyTo(ico, offset);
+            offset += payloads[i].Length;
+        }
+
+        return ico;
     }
 
     /// <summary>A one-image icon file holding <paramref name="payload"/> at <paramref name="offset"/> (22, right after the directory, by default).</summary>
