@@ -119,7 +119,8 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("/calendar", echo.GetProperty("path").GetString());
         Assert.Equal("?week=2", echo.GetProperty("query").GetString());
-        Assert.Equal("app_session=keep-me; jellyfin_credentials=y; connect.sid=z; mpt=p; homeport_theme=dark", EchoHeader(echo, "cookie"));
+        // jellyfin_credentials is for Jellyfin's host only (JellyfinHandoff).
+        Assert.Equal("app_session=keep-me; connect.sid=z; mpt=p; homeport_theme=dark", EchoHeader(echo, "cookie"));
         Assert.Equal(user.Username, EchoHeader(echo, "remote-user"));
         Assert.Equal("allowed@example.test", EchoHeader(echo, "remote-email"));
         Assert.Equal("User", EchoHeader(echo, "remote-groups"));
@@ -406,7 +407,8 @@ public sealed class GateProxyTests(GateFixture fixture) : IClassFixture<GateFixt
         using var sso = await SendAsync("sso.example.com", "/", $"{session}; {compatName}=c; jellyfin_credentials=y; {HostCookie}=z");
         using var rewritten = await SendAsync("rewrite.example.com", "/", session);
 
-        Assert.Equal($"{compatName}=c; jellyfin_credentials=y", EchoHeader(await EchoAsync(sso), "cookie"));
+        // jellyfin_credentials only goes to Jellyfin's own host.
+        Assert.Equal($"{compatName}=c", EchoHeader(await EchoAsync(sso), "cookie"));
         Assert.Equal(new Uri(fixture.Backend.Url).Authority, EchoHeader(await EchoAsync(rewritten), "host"));
         Assert.Equal("rewrite.example.com", EchoHeader(await EchoAsync(rewritten), "x-forwarded-host"));
     }

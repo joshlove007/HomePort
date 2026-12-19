@@ -83,7 +83,8 @@ internal sealed partial class GateTransforms : ITransformProvider
         var route = GateMiddleware.Route(http);
         var antiforgery = http.RequestServices.GetRequiredService<IOptions<AntiforgeryOptions>>().Value.Cookie.Name;
         var onlyNamed = route?.ForwardCookies == Data.GateCookieForwarding.OnlyNamed ? route.CookieAllowList : null;
-        if (KeptCookies(http.Request.Headers.Cookie, route?.PassPortalCookies == true, antiforgery, onlyNamed) is { Length: > 0 } cookies)
+        var jellyfin = route is not null && Sso.Jellyfin.JellyfinHandoff.Forwards(route);
+        if (KeptCookies(http.Request.Headers.Cookie, route?.PassPortalCookies == true, antiforgery, onlyNamed, jellyfin) is { Length: > 0 } cookies)
         {
             headers.TryAddWithoutValidation(HeaderNames.Cookie, cookies);
         }
@@ -278,14 +279,16 @@ internal sealed partial class GateTransforms : ITransformProvider
     /// <summary>
     /// The request's cookies without HomePort's own credentials: the session cookie, the Organizr-compatible token
     /// (unless <paramref name="passCompatCookie"/>, for Organizr-era apps that read it), the gate's handshake and host
-    /// cookies, Jellyfin's gate hand-off, and the antiforgery cookie (<paramref name="antiforgeryCookie"/>). With
+    /// cookies, Jellyfin's gate hand-off, and the antiforgery cookie (<paramref name="antiforgeryCookie"/>). Without
+    /// <paramref name="keepJellyfinCredentials"/> (any host but Jellyfin's) <c>jellyfin_credentials</c> goes too. With
     /// <paramref name="onlyNamed"/> (<see cref="Data.GateCookieForwarding.OnlyNamed"/>) only those names pass (and the
     /// Organizr token when <paramref name="passCompatCookie"/>); otherwise everything else passes, including the
     /// SSO cookies HomePort sets for the apps (<c>connect.sid</c>, <c>jellyfin_credentials</c>, <c>mpt</c>). HomePort's
     /// names, and their <c>C1</c>, <c>C2</c>, ... chunks (<see cref="ChunkBase"/>), are compared ignoring case, as <c>Request.Cookies</c> (which authenticates the caller) reads them, so a
     /// <c>HOMEPORT_SESSION</c> that signs someone in is never handed to the app.
     /// </summary>
-    internal static string KeptCookies(IEnumerable<string?> cookieHeaders, bool passCompatCookie, string? antiforgeryCookie, IReadOnlyList<string>? onlyNamed = null)
+    internal static string KeptCookies(
+        IEnumerable<string?> cookieHeaders, bool passCompatCookie, string? antiforgeryCookie, IReadOnlyList<string>? onlyNamed = null, bool keepJellyfinCredentials = true)
     {
         var kept = new List<string>();
         foreach (var header in cookieHeaders)
@@ -294,6 +297,7 @@ internal sealed partial class GateTransforms : ITransformProvider
             {
                 var name = pair.Split('=', 2)[0].Trim();
                 if (CredentialKind(name, antiforgeryCookie, includeCompat: !passCompatCookie) is null &&
+                    (keepJellyfinCredentials || !name.Equals(Sso.Jellyfin.JellyfinSso.CredentialsCookie, StringComparison.OrdinalIgnoreCase)) &&
                     (onlyNamed is null || GateCookiePolicy.IsNamed(name, onlyNamed) || (passCompatCookie && name.StartsWith(CompatKeys.CookiePrefix, StringComparison.OrdinalIgnoreCase))))
                 {
                     kept.Add(pair);

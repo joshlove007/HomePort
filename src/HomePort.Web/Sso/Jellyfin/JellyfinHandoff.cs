@@ -71,24 +71,30 @@ internal static class JellyfinHandoff
     /// <summary>
     /// On a gated answer: on Jellyfin's host, with SSO on, for the session the hand-off was made for, makes sure the
     /// browser holds exactly that <c>jellyfin_credentials</c>, host-only (a parent-domain copy is deleted, it would shadow
-    /// this one). On Jellyfin's host (or the host a hand-off names) without a valid hand-off (signed out, another session,
-    /// SSO turned off), deletes <c>jellyfin_credentials</c> so the plugin drops the session it handed over. Elsewhere it
-    /// does nothing.
+    /// this one). On Jellyfin's host without a valid hand-off (signed out, another session, SSO turned off), deletes
+    /// <c>jellyfin_credentials</c> so the plugin drops the session it handed over. On every other gated host a
+    /// host-only copy is one an earlier hand-off left (Jellyfin's address moved since), possibly another person's, so it
+    /// is deleted too (<see cref="Forwards"/> keeps it from the app); a parent-domain copy there belongs to a Jellyfin the
+    /// gate doesn't serve and stays.
     /// </summary>
     public static void Apply(HttpContext http, GateRoute route, string? sessionId)
     {
         var request = http.Request;
-        var handoff = request.Cookies.TryGetValue(Cookie, out var raw) && !string.IsNullOrEmpty(raw) ? Read(http, raw) : null;
-        var forThisHost = handoff?.Host == route.Host;
-        if (!forThisHost && !route.JellyfinHost)
+        var present = CredentialValues(request.Headers.Cookie);
+        if (!route.JellyfinHost)
         {
+            if (present.Count > 0)
+            {
+                http.Response.Cookies.Append(JellyfinSso.CredentialsCookie, string.Empty, HostOnly(http, DateTimeOffset.UnixEpoch));
+            }
+
             return;
         }
 
+        var handoff = request.Cookies.TryGetValue(Cookie, out var raw) && !string.IsNullOrEmpty(raw) ? Read(http, raw) : null;
         var now = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow().ToUnixTimeSeconds();
-        var valid = forThisHost && route is { JellyfinHost: true, JellyfinSsoEnabled: true } &&
+        var valid = handoff?.Host == route.Host && route.JellyfinSsoEnabled &&
                     sessionId is not null && handoff!.SessionId == sessionId && handoff.Expires > now;
-        var present = CredentialValues(request.Headers.Cookie);
         if (valid)
         {
             if (present is [var only] && only == handoff!.Credentials)
@@ -105,6 +111,9 @@ internal static class JellyfinHandoff
             http.Response.Cookies.Append(JellyfinSso.CredentialsCookie, string.Empty, HostOnly(http, DateTimeOffset.UnixEpoch));
         }
     }
+
+    /// <summary>Whether the app behind <paramref name="route"/> may get <c>jellyfin_credentials</c>: only Jellyfin's own host does.</summary>
+    public static bool Forwards(GateRoute route) => route.JellyfinHost;
 
     private static Payload? Read(HttpContext http, string raw)
     {

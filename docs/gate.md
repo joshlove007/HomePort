@@ -90,7 +90,7 @@ On the way to the app HomePort:
   HomePort reads them when it signs someone in;
 - passes the browser's other cookies as **Cookies the app gets** says. **All the browser sends** (the default, and
   how the gate always worked) passes every other cookie, including the SSO cookies HomePort sets so the apps can sign
-  people in (`connect.sid` for Seerr, `jellyfin_credentials` for Jellyfin, `mpt` for Plex), the apps' own cookies and,
+  people in (`connect.sid` for Seerr, `mpt` for Plex; `jellyfin_credentials` only on Jellyfin's host), the apps' own cookies and,
   with a shared cookie domain, every other app's parent-domain cookies. **Only the cookies named below** passes just
   the names you list (`SonarrAuth`, `connect.sid`; a name ending in `*` covers every cookie starting with it; names are
   compared exactly, as browsers do), plus the Organizr cookie when **Pass the Organizr cookie** is on. List every
@@ -113,7 +113,10 @@ copy that would shadow it. When the hand-off doesn't belong to the session the g
 else, expired, SSO turned off), the gate deletes `jellyfin_credentials` on that host and the parent domain, and the
 plugin drops the session it handed over; a denied request there (the sign-in redirect, `401` or `403` after a
 sign-out or revocation) deletes it too. Saving the Jellyfin settings, on the admin page or through `PUT /api/v2/config`
-(`ssoJellyfin`, `jellyfinURL`, `jellyfinSSOURL`), reloads the gate. Scripts on Jellyfin's own host can still read the token, as they can read
+(`ssoJellyfin`, `jellyfinURL`, `jellyfinSSOURL`), reloads the gate. Every other gated host never passes
+`jellyfin_credentials` to its app and deletes a host-only copy the browser sends (one an earlier hand-off left before
+Jellyfin's address moved, possibly another person's); a parent-domain copy, for a Jellyfin the gate doesn't serve,
+stays. Scripts on Jellyfin's own host can still read the token, as they can read
 the one Jellyfin keeps in its own storage. A Jellyfin the gate doesn't serve gets the parent-domain cookie as before.
 
 On the way back, HomePort drops every `Set-Cookie` the app sends for one of HomePort's own credentials: the session

@@ -124,9 +124,42 @@ public sealed class JellyfinHandoffTests(JellyfinHandoffFixture fixture) : IClas
             Assert.Contains(set, c => c.Contains("domain=.example.test", StringComparison.Ordinal));
         }
 
-        // Other hosts leave the browser's Jellyfin cookie alone.
+        // Other hosts only delete a host-only copy (one an earlier hand-off left); a parent-domain one isn't theirs.
         using var other = await SendAsync(JellyfinHandoffFixture.OtherHost, $"{session}; {Readable}");
-        Assert.Empty(SigninFixture.SetCookies(other));
+        var deleted = Assert.Single(SigninFixture.SetCookies(other));
+        Assert.True(IsDeletion(deleted), deleted);
+        Assert.DoesNotContain("domain=", deleted, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task After_jellyfin_moves_the_next_person_in_the_browser_never_gets_the_previous_persons_token_on_the_old_host()
+    {
+        try
+        {
+            // Person one signs in while Jellyfin is at A, and A hands them their host-only cookie.
+            var (firstSession, firstHandoff, _) = await SignInAsync();
+            using var atA = await SendAsync(JellyfinHandoffFixture.JellyfinHost, $"{firstSession}; {JellyfinHandoff.Cookie}={firstHandoff}");
+            var firstToken = ValueOf(Assert.Single(SigninFixture.SetCookies(atA), c => c.StartsWith(JellyfinSso.CredentialsCookie + "=", StringComparison.Ordinal) && !IsDeletion(c)));
+
+            // An admin moves Jellyfin to B; A stays gated. Person two signs in in the same browser: their hand-off names B.
+            await SaveJellyfinAsync(enabled: true, host: JellyfinHandoffFixture.OtherHost);
+            var (secondSession, secondHandoff, _) = await SignInAsync();
+
+            // The browser still holds person one's cookie for A. A must neither pass it to its app nor keep it.
+            using var response = await SendAsync(JellyfinHandoffFixture.JellyfinHost,
+                $"{secondSession}; {JellyfinHandoff.Cookie}={secondHandoff}; {JellyfinSso.CredentialsCookie}={firstToken}");
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.DoesNotContain(JellyfinSso.CredentialsCookie, EchoCookie(await EchoAsync(response)) ?? string.Empty, StringComparison.Ordinal);
+            var set = SigninFixture.SetCookies(response).Where(c => c.StartsWith(JellyfinSso.CredentialsCookie + "=", StringComparison.Ordinal)).ToList();
+            Assert.NotEmpty(set);
+            Assert.All(set, c => Assert.True(IsDeletion(c), c));
+            Assert.Contains(set, c => !c.Contains("domain=", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await SaveJellyfinAsync(enabled: true);
+        }
     }
 
     [Fact]
