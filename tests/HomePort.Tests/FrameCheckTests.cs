@@ -66,6 +66,7 @@ public sealed class FrameCheckTests
     [InlineData("169.254.169.254", false)]
     [InlineData("fe80::1", false)]
     [InlineData("fd00:ec2::254", false)]
+    [InlineData("fd20:ce::254", false)]
     [InlineData("100.100.100.200", false)]
     [InlineData("168.63.129.16", false)]
     [InlineData("224.0.0.1", false)]

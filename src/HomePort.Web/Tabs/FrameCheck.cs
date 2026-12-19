@@ -63,6 +63,7 @@ internal sealed partial class FrameCheck(FrameCheckSettings settings, ILogger<Fr
         IPNetwork.Parse("fe80::/10"),
         IPNetwork.Parse("ff00::/8"),
         IPNetwork.Parse("fd00:ec2::254/128"),
+        IPNetwork.Parse("fd20:ce::254/128"),
     ];
 
     /// <summary>
