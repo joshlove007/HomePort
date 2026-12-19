@@ -334,12 +334,18 @@
         card.removeAttribute('data-hp-collapsed');
         setExpanded(card, false);
         row?.replaceChildren();
+        // Which regions count as visible just changed (see visible); any that came due meanwhile load now.
+        queueMicrotask(loadStale);
       }
 
       return;
     }
 
-    card.setAttribute('data-hp-collapsed', '');
+    if (!card.hasAttribute('data-hp-collapsed')) {
+      card.setAttribute('data-hp-collapsed', '');
+      queueMicrotask(loadStale);
+    }
+
     if (row) {
       const time = document.createElement('time');
       time.dateTime = new Date(since).toISOString();
@@ -464,7 +470,17 @@
   // own interval once it works. A card with a problem someone has to fix waits for Retry.
   const maximumRetryDelay = 300000;
   const state = new Map(regions.map(region => [region, { timer: 0, busy: false, stale: false, blocked: false, failures: 0, since: 0, result: null }]));
-  const visible = region => !document.hidden && region.getClientRects().length > 0;
+  // A region inside a collapsed card is hidden with the card's body, but it's what the card waits on: it counts as
+  // visible whenever the card itself is, so it keeps retrying and its success can reopen the card.
+  const visible = region => {
+    if (document.hidden) {
+      return false;
+    }
+
+    const owner = region.parentElement?.closest('.hp-widget[data-hp-src]');
+    const folded = owner && owner.hasAttribute('data-hp-collapsed') && !owner.hasAttribute('data-hp-expanded');
+    return (folded ? owner : region).getClientRects().length > 0;
+  };
 
   const schedule = region => {
     const interval = Number(region.dataset.hpInterval);
@@ -560,6 +576,7 @@
     const expandable = toggle?.closest('.hp-widget[data-hp-src]');
     if (expandable && state.has(expandable)) {
       setExpanded(expandable, !expandable.hasAttribute('data-hp-expanded'));
+      loadStale();
       return;
     }
 
