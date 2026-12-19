@@ -6,9 +6,12 @@ using HomePort.Integrations.Pihole;
 using HomePort.Integrations.QBittorrent;
 using HomePort.Integrations.Seerr;
 using HomePort.Integrations.Deluge;
+using HomePort.Integrations.JDownloader;
 using HomePort.Integrations.Nzbget;
+using HomePort.Integrations.RTorrent;
 using HomePort.Integrations.Sabnzbd;
 using HomePort.Integrations.Transmission;
+using HomePort.Integrations.UTorrent;
 using HomePort.Integrations.HealthChecks;
 using HomePort.Integrations.Netdata;
 using HomePort.Integrations.Tautulli;
@@ -63,6 +66,9 @@ internal static class TypedDefaults
             [NzbgetSettings.Section] = Typed(new NzbgetSettings()),
             [TransmissionSettings.Section] = Typed(new TransmissionSettings()),
             [DelugeSettings.Section] = Typed(new DelugeSettings()),
+            [RTorrentSettings.Section] = Typed(new RTorrentSettings()),
+            [UTorrentSettings.Section] = Typed(new UTorrentSettings()),
+            [JDownloaderSettings.Section] = Typed(new JDownloaderSettings()),
             [TautulliSettings.Section] = Typed(new TautulliSettings()),
             [PiholeSettings.Section] = Typed(new PiholeSettings()),
             [AdGuardSettings.Section] = Typed(new AdGuardSettings()),

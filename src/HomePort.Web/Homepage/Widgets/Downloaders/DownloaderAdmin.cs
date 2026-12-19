@@ -2,9 +2,12 @@ using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.Deluge;
 using HomePort.Integrations.Downloaders;
+using HomePort.Integrations.JDownloader;
 using HomePort.Integrations.Nzbget;
+using HomePort.Integrations.RTorrent;
 using HomePort.Integrations.Sabnzbd;
 using HomePort.Integrations.Transmission;
+using HomePort.Integrations.UTorrent;
 using HomePort.Web.Admin;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
@@ -22,6 +25,8 @@ internal static class DownloaderAdmin
     public const int MaxUrlLength = 2000;
 
     public const int MaxUsernameLength = 200;
+
+    public const int MaxLabelLength = 200;
 
     public const int MaxRefreshMs = HomepageRules.MaxRefreshSeconds * 1000;
 
@@ -53,7 +58,7 @@ internal static class DownloaderAdmin
         var secretChanged = isAdmin && !KeepsSecret(secret);
         if (isAdmin)
         {
-            if (!secretChanged && !string.IsNullOrWhiteSpace(form.Url) && !MayKeepSecret(stored, form) &&
+            if (!secretChanged && form.HasAddress() && !MayKeepSecret(stored, form) &&
                 await secrets.ExistsAsync(app.SecretName, cancellationToken))
             {
                 return new AdminError(StatusCodes.Status422UnprocessableEntity, ReenterSecret(app));
@@ -63,6 +68,10 @@ internal static class DownloaderAdmin
             stored.DisableCertCheck = form.DisableCertCheck;
             stored.UseCustomCertificate = form.UseCustomCertificate;
             SetUsername(stored, Username(form)?.Trim());
+            if (stored is RTorrentSettings endpoint && form is RTorrentSettings next)
+            {
+                endpoint.UrlOverride = next.UrlOverride?.Trim() ?? string.Empty;
+            }
         }
 
         stored.Combine = form.Combine;
@@ -76,6 +85,14 @@ internal static class DownloaderAdmin
         if (stored is DelugeSettings deluge && form is DelugeSettings delugeOptions)
         {
             deluge.HideStatus = delugeOptions.HideStatus;
+        }
+
+        if (stored is RTorrentSettings rtorrent && form is RTorrentSettings rtorrentOptions)
+        {
+            rtorrent.SortOrder = rtorrentOptions.SortOrder.Trim();
+            rtorrent.ReverseSorting = rtorrentOptions.ReverseSorting;
+            rtorrent.IgnoreLabel = rtorrentOptions.IgnoreLabel?.Trim() ?? string.Empty;
+            rtorrent.Limit = rtorrentOptions.Limit;
         }
 
         // Declared as object so the app's own class (and all its properties) is what gets written.
@@ -111,7 +128,7 @@ internal static class DownloaderAdmin
             return (false, invalid.Message);
         }
 
-        if (string.IsNullOrWhiteSpace(form.Url))
+        if (!form.HasAddress())
         {
             return (false, $"Enter the {app.Title} URL first.");
         }
@@ -171,20 +188,55 @@ internal static class DownloaderAdmin
             stored.Url = SabnzbdSettings.FirstEntry(stored.Url);
         }
 
+        // An imported sort order the page doesn't offer shows as the default, which is also how the card sorts it.
+        if (stored is RTorrentSettings rtorrent && !IsSortOrder(rtorrent.SortOrder))
+        {
+            rtorrent.SortOrder = RTorrentSettings.DefaultSortOrder;
+        }
+
+        // Likewise an imported limit outside what the page takes: none (0) lists them all, which the largest limit does too.
+        if (stored is RTorrentSettings { Limit: < 1 or > RTorrentSettings.MaxLimit } limited)
+        {
+            limited.Limit = RTorrentSettings.MaxLimit;
+        }
+
         return stored;
     }
 
     internal static AdminError? Validate(DownloaderApp app, DownloaderSettings settings, bool connection = true)
     {
         var url = settings.Url?.Trim() ?? string.Empty;
-        if (connection && (url.Length > MaxUrlLength || url.Contains(',', StringComparison.Ordinal) || (url.Length > 0 && !IntegrationServer.TryNormalize(url, out _))))
+        if (connection && !IsSingleUrl(url))
         {
             return new AdminError(StatusCodes.Status422UnprocessableEntity, $"The {app.Title} URL must be one http or https address.");
+        }
+
+        if (connection && settings is RTorrentSettings { UrlOverride: var endpoint } && !IsSingleUrl(endpoint?.Trim() ?? string.Empty))
+        {
+            return new AdminError(StatusCodes.Status422UnprocessableEntity, "The XML-RPC address must be one http or https address.");
         }
 
         if (connection && (Username(settings)?.Length ?? 0) > MaxUsernameLength)
         {
             return AdminError.Invalid("Username");
+        }
+
+        if (settings is RTorrentSettings rtorrent)
+        {
+            if (!IsSortOrder(rtorrent.SortOrder))
+            {
+                return AdminError.Invalid("Sort order");
+            }
+
+            if ((rtorrent.IgnoreLabel?.Trim().Length ?? 0) > MaxLabelLength)
+            {
+                return AdminError.Invalid("Label to hide");
+            }
+
+            if (rtorrent.Limit is < 1 or > RTorrentSettings.MaxLimit)
+            {
+                return new AdminError(StatusCodes.Status422UnprocessableEntity, $"List 1 to {RTorrentSettings.MaxLimit} torrents.");
+            }
         }
 
         return settings.RefreshMs is 0 or (>= HomepageCards.MinRefreshMs and <= MaxRefreshMs)
@@ -193,11 +245,20 @@ internal static class DownloaderAdmin
                 $"Refresh every {HomepageCards.MinRefreshMs / 1000} to {HomepageRules.MaxRefreshSeconds} seconds, or 0 to load once.");
     }
 
-    /// <summary>The username of the apps that have one (NZBGet, Transmission), else null.</summary>
+    /// <summary>Empty, or one usable http(s) URL.</summary>
+    private static bool IsSingleUrl(string url) =>
+        url.Length <= MaxUrlLength && !url.Contains(',', StringComparison.Ordinal) && (url.Length == 0 || IntegrationServer.TryNormalize(url, out _));
+
+    private static bool IsSortOrder(string? order) => RTorrentSettings.SortOrders.Any(option => option.Value == order?.Trim());
+
+    /// <summary>The username of the apps that have one, else null.</summary>
     internal static string? Username(DownloaderSettings settings) => settings switch
     {
         NzbgetSettings nzbget => nzbget.Username,
         TransmissionSettings transmission => transmission.Username,
+        RTorrentSettings rtorrent => rtorrent.Username,
+        UTorrentSettings utorrent => utorrent.Username,
+        JDownloaderSettings jdownloader => jdownloader.Username,
         _ => null,
     };
 
@@ -210,6 +271,15 @@ internal static class DownloaderAdmin
                 break;
             case TransmissionSettings transmission:
                 transmission.Username = username ?? string.Empty;
+                break;
+            case RTorrentSettings rtorrent:
+                rtorrent.Username = username ?? string.Empty;
+                break;
+            case UTorrentSettings utorrent:
+                utorrent.Username = username ?? string.Empty;
+                break;
+            case JDownloaderSettings jdownloader:
+                jdownloader.Username = username ?? string.Empty;
                 break;
         }
     }

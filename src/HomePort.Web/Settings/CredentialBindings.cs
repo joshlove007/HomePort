@@ -21,8 +21,9 @@ internal static class CredentialBindings
     /// A section whose <c>url</c> its <see cref="Secrets"/> are sent to. <see cref="Files"/> are the section's own
     /// properties that point the same credentials at a file (<c>file:/run/secrets/...</c>), which win at runtime.
     /// <see cref="Address"/> is where its client actually sends for a configured URL, as comparable text (null when unusable).
+    /// <see cref="Override"/> names a property that, when set, is sent to instead of <c>url</c> (rTorrent's XML-RPC address).
     /// </summary>
-    internal sealed record Binding(string Section, string[] Secrets, string[] Files, Func<string, string?> Address);
+    internal sealed record Binding(string Section, string[] Secrets, string[] Files, Func<string, string?> Address, string? Override = null);
 
     public static IReadOnlyList<Binding> All { get; } =
     [
@@ -39,6 +40,9 @@ internal static class CredentialBindings
         new("homepage.nzbget", ["homepage.nzbget.password"], [], IntegrationAddress),
         new("homepage.transmission", ["homepage.transmission.password"], [], IntegrationAddress),
         new("homepage.deluge", ["homepage.deluge.password"], [], IntegrationAddress),
+        new("homepage.rtorrent", ["homepage.rtorrent.password"], [], IntegrationAddress, Override: "urlOverride"),
+        new("homepage.utorrent", ["homepage.utorrent.password"], [], IntegrationAddress),
+        new("homepage.jdownloader", ["homepage.jdownloader.password"], [], IntegrationAddress),
         new("homepage.tautulli", ["homepage.tautulli.apiKey"], [], TautulliAddress),
         new("homepage.uptimekuma", ["homepage.uptimekuma.apiKey"], [], IntegrationAddress),
         new("homepage.healthchecks", ["homepage.healthchecks.apiKey"], [], HealthChecksAddresses),
@@ -62,13 +66,17 @@ internal static class CredentialBindings
     /// </summary>
     public static bool NeedsSecretsAgain(Binding binding, Func<string, JsonNode?> before, Func<string, JsonNode?> after)
     {
-        var url = Text(after("url"));
+        var url = Target(binding, after);
         return url.Trim().Length > 0 && (
-            !SameAddress(binding, Text(before("url")), url) ||
+            !SameAddress(binding, Target(binding, before), url) ||
             Homepage.CertificateCheck.Weakens(
                 (IsOn(before("disableCertCheck")), IsOn(before("useCustomCertificate"))),
                 (IsOn(after("disableCertCheck")), IsOn(after("useCustomCertificate")))));
     }
+
+    /// <summary>The URL the credentials go to: the override when the binding has one and it's set, else <c>url</c>.</summary>
+    private static string Target(Binding binding, Func<string, JsonNode?> read) =>
+        binding.Override is { } property && Text(read(property)) is var target && target.Trim().Length > 0 ? target : Text(read("url"));
 
     /// <summary>The config key a secret is sent and read as.</summary>
     public static string KeyOf(string secretName) => Array.Find(SettingsMap.Secrets, rule => rule.Name == secretName)?.Key ?? secretName;

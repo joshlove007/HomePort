@@ -1,10 +1,11 @@
-@* The settings page of a download client widget (SABnzbd, NZBGet, Transmission, Deluge); each widget's
+@* The settings page of a download client widget (SABnzbd, NZBGet, torrent clients, JDownloader); each widget's
    <Name>SettingsPage.razor is the route and puts this on it. The rules are in DownloaderAdmin. *@
 @inherits AdminPage
 @using HomePort.Integrations
 @using HomePort.Integrations.Deluge
 @using HomePort.Integrations.Downloaders
 @using HomePort.Integrations.Nzbget
+@using HomePort.Integrations.RTorrent
 @using HomePort.Integrations.Sabnzbd
 @using HomePort.Web.Admin
 
@@ -13,6 +14,10 @@
     The @App.Title queue on the homepage. HomePort talks to @App.Title from the server, so the @App.SecretLabel.ToLowerInvariant()
     never reaches anyone's browser. Switch the card on and choose who sees it under <MudLink Href="/admin/homepage">Homepage widgets</MudLink>.
 </MudText>
+@if (App.Note is { } note)
+{
+    <MudAlert Severity="Severity.Info" Class="mb-4">@note</MudAlert>
+}
 
 @if (_form is null)
 {
@@ -29,6 +34,12 @@ else
             }
             <MudTextField T="string" @bind-Value="_form.Url" Label="URL" Placeholder="@App.UrlExample" Class="mt-2" Disabled="!_isAdmin"
                           MaxLength="DownloaderAdmin.MaxUrlLength" HelperText="@($"The address HomePort's server uses to reach {App.Title}.")" />
+            @if (_form is RTorrentSettings endpoint)
+            {
+                <MudTextField T="string" @bind-Value="endpoint.UrlOverride" Label="XML-RPC address (optional)" Placeholder="http://rtorrent.lan/rutorrent/plugins/httprpc/action.php"
+                              Class="mt-4" Disabled="!_isAdmin" MaxLength="DownloaderAdmin.MaxUrlLength"
+                              HelperText="The full address of rTorrent's XML-RPC when it isn't the URL plus /RPC2. Used instead of the URL." />
+            }
             @if (DownloaderAdmin.Username(_form) is not null)
             {
                 <MudTextField T="string" @bind-Value="_username" Label="Username" Class="mt-4" Disabled="!_isAdmin"
@@ -57,6 +68,20 @@ else
             @if (_form is DelugeSettings deluge)
             {
                 <MudSwitch T="bool" @bind-Value="deluge.HideStatus" Color="Color.Primary" Label="Hide each torrent's state" />
+            }
+            @if (_form is RTorrentSettings rtorrent)
+            {
+                <MudSelect T="string" @bind-Value="rtorrent.SortOrder" Label="Sort by" Class="mt-4">
+                    @foreach (var (value, label) in RTorrentSettings.SortOrders)
+                    {
+                        <MudSelectItem T="string" Value="value">@label</MudSelectItem>
+                    }
+                </MudSelect>
+                <MudSwitch T="bool" @bind-Value="rtorrent.ReverseSorting" Color="Color.Primary" Class="mt-2" Label="Reverse the order" />
+                <MudTextField T="string" @bind-Value="rtorrent.IgnoreLabel" Label="Label to hide" Class="mt-4" MaxLength="DownloaderAdmin.MaxLabelLength"
+                              HelperText="Torrents with this label (as ruTorrent shows it) are left out of the card." />
+                <MudNumericField T="int" @bind-Value="rtorrent.Limit" Label="Most torrents listed" Min="1" Max="RTorrentSettings.MaxLimit" Class="mt-4"
+                                 HideSpinButtons="true" HelperText="After hiding; the card shows the first ones and counts the rest." />
             }
             <MudSwitch T="bool" @bind-Value="_form.Combine" Color="Color.Primary" Class="mt-2" Label="Title the card &quot;Downloaders&quot;" />
             <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
@@ -95,7 +120,7 @@ else
 
     // What the shared transport will actually do (IntegrationHttp.TlsFor): an https IPv4 URL is never verified.
     private bool SkipsCertificateCheck =>
-        IntegrationServer.Create(_form?.Url, _form?.DisableCertCheck ?? false, _form?.UseCustomCertificate ?? false) is { } server &&
+        _form?.Server() is { } server &&
         server.BaseUri.Scheme == Uri.UriSchemeHttps && IntegrationHttp.TlsFor(server, customCaAvailable: true) == IntegrationTls.Skip;
 
     private protected override async Task LoadAsync()

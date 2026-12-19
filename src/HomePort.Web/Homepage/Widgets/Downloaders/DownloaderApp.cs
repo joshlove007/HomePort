@@ -4,7 +4,7 @@ using HomePort.Integrations.Downloaders;
 namespace HomePort.Web.Homepage.Widgets.Downloaders;
 
 /// <summary>
-/// One download client widget (SABnzbd, NZBGet, Transmission, Deluge) as the shared card, compat routes and settings
+/// One download client widget (SABnzbd, NZBGet, torrent clients, JDownloader) as the shared card, compat routes and settings
 /// page see it: its names, where its settings and credential live, and how to read its queue. Each widget declares one
 /// as its <c>App</c>.
 /// </summary>
@@ -21,6 +21,7 @@ namespace HomePort.Web.Homepage.Widgets.Downloaders;
 /// <param name="CanPause">Whether the card offers pausing and resuming the whole queue (SABnzbd).</param>
 /// <param name="ReadSettings">Reads the app's settings class from its section.</param>
 /// <param name="Load">Reads the queue with these settings and this credential, keeping sessions in the given store.</param>
+/// <param name="Note">A paragraph for the settings page about what the URL points at (JDownloader's bridge), or null.</param>
 public sealed record DownloaderApp(
     string Type,
     string Title,
@@ -34,4 +35,5 @@ public sealed record DownloaderApp(
     string ItemNoun,
     bool CanPause,
     Func<SettingsStore, CancellationToken, Task<DownloaderSettings>> ReadSettings,
-    Func<IServiceProvider, DownloaderSessions, DownloaderSettings, string?, CancellationToken, Task<DownloaderSnapshot>> Load);
+    Func<IServiceProvider, DownloaderSessions, DownloaderSettings, string?, CancellationToken, Task<DownloaderSnapshot>> Load,
+    string? Note = null);
