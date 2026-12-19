@@ -1,0 +1,413 @@
+using System.Globalization;
+using System.Net;
+using HomePort.Data;
+using HomePort.Web.Admin.Overview;
+using HomePort.Web.Homepage;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http;
+
+namespace HomePort.Tests;
+
+/// <summary>The admin Overview: a dashboard read from the database and memory only, trimmed for co-admins.</summary>
+public sealed class AdminOverviewTests : IDisposable
+{
+    private readonly OutboundCalls _outbound = new();
+    private readonly HomePortFactory _factory;
+
+    public AdminOverviewTests()
+    {
+        _factory = new HomePortFactory
+        {
+            // Every HttpClient from IHttpClientFactory (widgets, single sign-on, pictures) goes through this.
+            TestServices = services =>
+            {
+                services.ConfigureAll<HttpClientFactoryOptions>(options =>
+                    options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = _outbound));
+                services.AddSingleton(FlakyWidget.Catalog());
+            },
+        };
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public void Dispose()
+    {
+        _factory.Dispose();
+        _outbound.Dispose();
+    }
+
+    [Fact]
+    public async Task It_renders_without_calling_out_and_shows_setup_health_and_activity()
+    {
+        var admin = await _factory.AddUserAsync("overview-admin", GroupLevels.Admin);
+        await SeedAsync();
+        using var client = await _factory.SignedInClientAsync(admin);
+        var before = _outbound.Requests.Count;
+
+        var html = await GetAsync(client);
+
+        Assert.Equal(before, _outbound.Requests.Count);
+        Assert.Contains("Finish setting up", html, StringComparison.Ordinal);
+        Assert.Contains("Add your apps as tabs", html, StringComparison.Ordinal);
+        Assert.Contains("1 tab in the menu.", html, StringComparison.Ordinal);
+        Assert.Contains("The client secret for Synology expires on", html, StringComparison.Ordinal);
+        Assert.Contains("Version", html, StringComparison.Ordinal);
+        Assert.Contains("<dt>Database</dt>", html, StringComparison.Ordinal);
+        Assert.Contains("Protect admins with two-factor sign-in", html, StringComparison.Ordinal);
+        Assert.Contains("Bring in Organizr, or keep a backup", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/import\"", html, StringComparison.Ordinal);
+        Assert.Contains("bob added a tab", html, StringComparison.Ordinal);
+        Assert.Contains("Someone failed to sign in", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Co_admins_only_see_what_they_may_open()
+    {
+        var coAdmin = await _factory.AddUserAsync("overview-co", GroupLevels.CoAdmin);
+        await SeedAsync();
+        using var client = await _factory.SignedInClientAsync(coAdmin);
+
+        var html = await GetAsync(client);
+
+        Assert.Contains("Recent activity", html, StringComparison.Ordinal);
+        Assert.Contains("Version", html, StringComparison.Ordinal);
+        Assert.Contains("href=\"/admin/tabs\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<dt>Database</dt>", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("two-factor sign-in", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("Bring in Organizr", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/admin/import\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Activity_shows_the_latest_ten_in_words_with_secrets_masked()
+    {
+        var admin = await _factory.AddUserAsync("overview-activity", GroupLevels.Admin);
+        var start = DateTime.UtcNow.AddHours(-2);
+        await _factory.UpdateAsync(db =>
+        {
+            db.AuditLog.Add(new AuditEntry { Time = start, Action = "tab.delete", Username = "oldest", Detail = "Tab 9" });
+            for (var i = 1; i <= 9; i++)
+            {
+                db.AuditLog.Add(new AuditEntry { Time = start.AddMinutes(i), Action = "category.reorder", Username = "carol" });
+            }
+
+            db.AuditLog.Add(new AuditEntry { Time = start.AddMinutes(30), Action = "config.update", Username = "dave", Detail = "ldap password=hunter2hunter2" });
+            return db.SaveChangesAsync(Ct);
+        });
+        using var client = await _factory.SignedInClientAsync(admin);
+
+        var html = await GetAsync(client);
+
+        // Eleven entries: the oldest one drops off.
+        Assert.Contains("carol reordered the categories", html, StringComparison.Ordinal);
+        Assert.Contains("dave changed settings", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("oldest", html, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("tab.create", "bob", "bob added a tab")]
+    [InlineData("tab.reorder", "bob", "bob reordered the tabs")]
+    [InlineData("homepage.plex.update", "bob", "bob changed the homepage plex settings")]
+    [InlineData("bookmarks.settings", "bob", "bob changed the bookmarks settings")]
+    [InlineData("signin.failed", null, "Someone failed to sign in")]
+    [InlineData("audit.prune", null, "HomePort cleared old audit entries")]
+    [InlineData("something.new", "bob", "bob did something.new")]
+    public void Audit_actions_read_as_sentences(string action, string? user, string expected) =>
+        Assert.Equal(expected, ActivityText.Describe(action, user));
+
+    [Fact]
+    public void A_widget_is_failing_until_it_loads_again()
+    {
+        var clock = new ManualClock(DateTimeOffset.UtcNow);
+        var health = new WidgetHealth(clock);
+
+        health.Succeeded("plex");
+        clock.Advance(TimeSpan.FromMinutes(1));
+        health.Failed("plex");
+        Assert.True(health.Snapshot()["plex"].Failing);
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        health.Succeeded("plex");
+        Assert.False(health.Snapshot()["plex"].Failing);
+        Assert.Equal(1, health.Snapshot()["plex"].Failures);
+    }
+
+    [Fact]
+    public async Task Parallel_answers_in_one_watched_load_set_its_flag_without_touching_the_request_items()
+    {
+        var http = new DefaultHttpContext();
+        var accessor = new HttpContextAccessor { HttpContext = http };
+        var flag = UpstreamReads.Watch(http);
+        var itemsBefore = http.Items.ToList();
+        using var client = new HttpClient(new UpstreamReads.Mark(accessor) { InnerHandler = new SlowAnswers() });
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 200).Select(i => client.GetAsync(new Uri($"http://app.example.test/{i}"), Ct)));
+
+        Assert.All(responses, response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
+        Assert.True(flag.Seen);
+        Assert.Equal(itemsBefore, http.Items.ToList());
+        foreach (var response in responses)
+        {
+            response.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Other_requests_are_left_alone()
+    {
+        var http = new DefaultHttpContext();
+        using var client = new HttpClient(new UpstreamReads.Mark(new HttpContextAccessor { HttpContext = http }) { InnerHandler = new SlowAnswers() });
+
+        using var response = await client.GetAsync(new Uri("http://idp.example.test/.well-known/openid-configuration"), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Empty(http.Items);
+    }
+
+    [Fact]
+    public async Task A_widget_that_fans_out_counts_one_good_load()
+    {
+        var admin = await _factory.AddUserAsync("overview-fan-out", GroupLevels.Admin);
+        await EnableFlakyAsync();
+        using var client = await _factory.SignedInClientAsync(admin);
+        FlakyWidget.Down = false;
+
+        (await CompatCalls.GetAsync(client, FlakyWidget.QueuePath)).AssertSuccess(null);
+
+        var loads = _factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId];
+        Assert.NotNull(loads.LastSuccess);
+        Assert.False(loads.Failing);
+    }
+
+    [Fact]
+    public void The_latest_outcome_wins_even_in_the_same_instant()
+    {
+        var health = new WidgetHealth(new ManualClock(DateTimeOffset.UtcNow));
+
+        health.Failed("plex");
+        health.Succeeded("plex");
+        Assert.False(health.Snapshot()["plex"].Failing);
+
+        health.Failed("plex");
+        Assert.True(health.Snapshot()["plex"].Failing);
+    }
+
+    [Fact]
+    public void Only_data_reads_count_decided_by_the_route_not_its_parameters()
+    {
+        var routes = _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>().ToList();
+        RouteEndpoint Route(string pattern) => routes.First(route => route.RoutePattern.RawText == pattern);
+
+        Assert.True(HomepageEndpoints.IsDataLoad("GET", Route("/api/v2/homepage/healthchecks/{tags}")));
+        Assert.True(HomepageEndpoints.IsDataLoad("GET", Route("/api/v2/homepage/plex/recent")));
+        Assert.False(HomepageEndpoints.IsDataLoad("GET", Route("/api/v2/homepage/tautulli/names")));
+        Assert.False(HomepageEndpoints.IsDataLoad("GET", Route(FlakyWidget.SearchPath)));
+        Assert.False(HomepageEndpoints.IsDataLoad("POST", Route("/api/v2/test/pihole")));
+    }
+
+    [Fact]
+    public async Task A_card_that_only_greets_is_not_a_load()
+    {
+        var user = await _factory.AddUserAsync("overview-widget", GroupLevels.User);
+        await _factory.UpdateAsync(db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = "welcome", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
+            return db.SaveChangesAsync(Ct);
+        });
+        using var client = await _factory.SignedInClientAsync(user);
+
+        using var response = await client.GetHomepageDataAsync(new Uri("/homepage/data/welcome", UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.False(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot().ContainsKey("welcome"));
+    }
+
+    [Fact]
+    public async Task A_failed_connection_test_search_or_action_does_not_mark_the_widget_as_not_loading()
+    {
+        var admin = await _factory.AddUserAsync("overview-flaky-test", GroupLevels.Admin);
+        await EnableFlakyAsync();
+        using var client = await _factory.SignedInClientAsync(admin);
+        FlakyWidget.Down = false;
+        (await CompatCalls.GetAsync(client, FlakyWidget.QueuePath)).AssertSuccess(null);
+
+        using (var test = await client.PostAsync(new Uri(FlakyWidget.TestPath, UriKind.Relative), null, Ct))
+        {
+            Assert.Equal(HttpStatusCode.InternalServerError, test.StatusCode);
+        }
+
+        using (var search = await client.GetAsync(new Uri(FlakyWidget.SearchPath, UriKind.Relative), Ct))
+        {
+            Assert.Equal(HttpStatusCode.BadGateway, search.StatusCode);
+        }
+
+        var loads = _factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId];
+        Assert.False(loads.Failing);
+        Assert.Equal(0, loads.Failures);
+        var html = await GetAsync(client);
+        Assert.Contains("1 on, loading fine", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("isn't loading", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_compat_data_failure_shows_until_the_next_good_load()
+    {
+        var admin = await _factory.AddUserAsync("overview-flaky-data", GroupLevels.Admin);
+        await EnableFlakyAsync();
+        using var client = await _factory.SignedInClientAsync(admin);
+
+        FlakyWidget.Down = true;
+        using (var failed = await client.GetAsync(new Uri(FlakyWidget.QueuePath, UriKind.Relative), Ct))
+        {
+            Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        }
+
+        Assert.Contains("Test flaky isn't loading", await GetAsync(client), StringComparison.Ordinal);
+
+        FlakyWidget.Down = false;
+        (await CompatCalls.GetAsync(client, FlakyWidget.QueuePath)).AssertSuccess(null);
+
+        var html = await GetAsync(client);
+        Assert.DoesNotContain("isn't loading", html, StringComparison.Ordinal);
+        Assert.Contains("1 on, loading fine", html, StringComparison.Ordinal);
+        Assert.False(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId].Failing);
+    }
+
+    [Fact]
+    public async Task A_card_load_that_reads_nothing_does_not_clear_a_failure()
+    {
+        var admin = await _factory.AddUserAsync("overview-flaky-card", GroupLevels.Admin);
+        await EnableFlakyAsync();
+        using var client = await _factory.SignedInClientAsync(admin);
+        FlakyWidget.Down = true;
+        using (await client.GetAsync(new Uri(FlakyWidget.QueuePath, UriKind.Relative), Ct))
+        {
+        }
+
+        using var card = await client.GetHomepageDataAsync(new Uri("/homepage/data/" + FlakyWidget.TypeId, UriKind.Relative), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, card.StatusCode);
+        Assert.True(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId].Failing);
+        FlakyWidget.Down = false;
+    }
+
+    [Fact]
+    public async Task A_route_parameter_named_test_is_still_a_data_read()
+    {
+        var admin = await _factory.AddUserAsync("overview-flaky-tags", GroupLevels.Admin);
+        await EnableFlakyAsync();
+        using var client = await _factory.SignedInClientAsync(admin);
+        FlakyWidget.Down = true;
+
+        using (var failed = await client.GetAsync(new Uri("/api/v2/homepage/test-flaky/tags/test", UriKind.Relative), Ct))
+        {
+            Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        }
+
+        Assert.True(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId].Failing);
+        FlakyWidget.Down = false;
+        (await CompatCalls.GetAsync(client, "/api/v2/homepage/test-flaky/tags/search")).AssertSuccess(null);
+        Assert.False(_factory.Services.GetRequiredService<WidgetHealth>().Snapshot()[FlakyWidget.TypeId].Failing);
+    }
+
+    private Task EnableFlakyAsync() => _factory.UpdateAsync(db =>
+    {
+        db.HomepageItems.Add(new HomepageItem { Type = FlakyWidget.TypeId, Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
+        return db.SaveChangesAsync(Ct);
+    });
+
+    // A tab, a widget pointing at an app, and a single sign-on secret about to expire.
+    private Task SeedAsync() => _factory.UpdateAsync(async db =>
+    {
+        db.Tabs.Add(new Tab { Name = "Media", Url = "https://media.example.test", Type = TabType.Iframe, Enabled = true });
+        db.Tabs.Add(new Tab { Name = "Old", Url = "https://old.example.test", Type = TabType.Iframe, Enabled = false });
+        db.HomepageItems.Add(new HomepageItem { Type = "plex", Enabled = true, Order = 1, SettingsJson = "{\"url\":\"http://192.0.2.10:32400\"}" });
+        db.AuditLog.Add(new AuditEntry { Time = DateTime.UtcNow.AddMinutes(-5), Action = "tab.create", Username = "bob", Detail = "Tab 1 'Media'" });
+        db.AuditLog.Add(new AuditEntry { Time = DateTime.UtcNow.AddMinutes(-4), Action = "signin.failed" });
+        await db.SaveChangesAsync(Ct);
+        var settings = new SettingsStore(db, TimeProvider.System);
+        await settings.SaveAsync("oidc", new Dictionary<string, object> { ["enabled"] = true }, Ct);
+        await settings.SaveAsync("oidc.synology", new Dictionary<string, object>
+        {
+            ["enabled"] = true,
+            ["clientSecretExpires"] = DateTime.UtcNow.AddDays(10).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        }, Ct);
+    });
+
+    private static async Task<string> GetAsync(HttpClient client)
+    {
+        using var response = await client.GetAsync(new Uri("/admin", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        // Text as a person reads it ("isn't", not "isn&#x27;t").
+        return WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync(Ct));
+    }
+
+    /// <summary>A widget with a compat data read that fails while <see cref="Down"/>, and a test and a search that always fail.</summary>
+    [HomepageWidget(TypeId, "Test flaky")]
+    internal sealed class FlakyWidget : HomepageWidgetComponent
+    {
+        public const string TypeId = "test-flaky";
+        public const string QueuePath = "/api/v2/homepage/test-flaky/queue";
+        public const string TestPath = "/api/v2/test/test-flaky";
+        public const string SearchPath = "/homepage/test-flaky/search";
+
+        public static volatile bool Down;
+
+        // Like Jellyfin's card: its regions load separately, so the card's own load reads nothing.
+        public override Task<object?> LoadAsync(HomepageWidgetContext context) => Task.FromResult<object?>(new { });
+
+        public override void MapEndpoints(IEndpointRouteBuilder app) =>
+            app.MapGet(SearchPath, IResult () => throw new HttpRequestException("down")).WithWidgetErrors(TypeId);
+
+        public override void MapCompat(RouteGroupBuilder api)
+        {
+            api.MapGet("/homepage/test-flaky/queue", (IHttpClientFactory clients) => ReadAsync(clients)).WithWidgetErrors(TypeId);
+            api.MapGet("/homepage/test-flaky/tags/{tag}", (IHttpClientFactory clients, string tag) => ReadAsync(clients)).WithWidgetErrors(TypeId);
+            api.MapPost("/test/test-flaky", IResult () => throw new HttpRequestException("down")).WithWidgetErrors(TypeId);
+        }
+
+        // Asks "the app" (the test's outbound handler) like a real widget, many calls at once as Plex and the media
+        // servers do, then fails while Down.
+        private static async Task<IResult> ReadAsync(IHttpClientFactory clients)
+        {
+            var client = clients.CreateClient(TypeId);
+            var responses = await Task.WhenAll(Enumerable.Range(0, 20).Select(i => client.GetAsync(new Uri($"http://flaky.example.test/queue/{i}"))));
+            foreach (var response in responses)
+            {
+                response.Dispose();
+            }
+
+            return Down ? throw new HttpRequestException("down") : HomePort.Web.Compat.OrganizrResponse.Success(new { queue = 0 });
+        }
+
+        public static HomepageWidgets Catalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(FlakyWidget)]);
+    }
+
+    /// <summary>Answers 200 after a short, varying wait, so answers to parallel requests arrive together.</summary>
+    private sealed class SlowAnswers : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Random.Shared.Next(0, 3), cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
+
+    /// <summary>Records and refuses every outbound request.</summary>
+    private sealed class OutboundCalls : HttpMessageHandler
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<Uri?> _requests = new();
+
+        public IReadOnlyList<Uri?> Requests => [.. _requests];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            _requests.Enqueue(request.RequestUri);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+        }
+    }
+}

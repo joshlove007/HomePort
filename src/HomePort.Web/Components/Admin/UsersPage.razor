@@ -4,159 +4,285 @@
 @attribute [AdminNav("Users", Icon = Icons.Material.Filled.People, Group = "People", Order = 10)]
 @inherits AdminPage
 @using HomePort.Web.Admin
+@using HomePort.Web.Auth.Oidc
+@using HomePort.Web.Components.Admin.Oidc
 @using HomePort.Web.Users
 @using Microsoft.EntityFrameworkCore
+@inject NavigationManager Navigation
 
 <PageTitle>Users · Admin · HomePort</PageTitle>
+@* In the body: a page's HeadContent would replace the layout's (only one shows). *@
+<link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
-<MudStack Row="true" AlignItems="AlignItems.Center" Class="mb-4">
-    <MudText Typo="Typo.h5" HtmlTag="h1">Users</MudText>
-    <MudSpacer />
+<BrowserZone>
+<div class="hp-access-head">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Users</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">Everyone who can sign in to HomePort, their group and how they sign in.</MudText>
+    </div>
     <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.PersonAdd" OnClick="AddAsync">Add user</MudButton>
-</MudStack>
+</div>
 
-<MudTable T="User" Items="_users" Filter="Matches" Loading="_users is null" Hover="true" Outlined="true" Elevation="0" Dense="true">
-    <ToolBarContent>
-        <MudTextField T="string" @bind-Value="_search" Placeholder="Search by name or email" Adornment="Adornment.Start"
-                      AdornmentIcon="@Icons.Material.Filled.Search" Immediate="true" Clearable="true" Class="mt-0" />
-    </ToolBarContent>
+<div class="hp-access-filters">
+    <MudTextField T="string" @bind-Value="_search" Placeholder="Search by name or email" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                  Immediate="true" Clearable="true" Variant="Variant.Outlined" Margin="Margin.Dense" Class="hp-access-search" aria-label="Search users" />
+    <MudChipSet T="int" @bind-SelectedValue="_groupFilter" SelectionMode="SelectionMode.SingleSelection" CheckMark="true" Size="Size.Small"
+                Variant="Variant.Outlined" SelectedColor="Color.Primary" aria-label="Filter by group">
+        <MudChip T="int" Value="AllGroups" Text="@($"All · {_rows.Count}")" Default="true" />
+        @foreach (var (id, name, count) in GroupCounts)
+        {
+            <MudChip T="int" Value="id" Text="@($"{name} · {count}")" />
+        }
+    </MudChipSet>
+</div>
+
+<MudTable T="UserRow" Items="_rows" Filter="Matches" Hover="true" Outlined="true" Elevation="0" Breakpoint="Breakpoint.Sm"
+          OnRowClick="OpenAsync" RowClassFunc="RowClass" Class="hp-access-table">
     <HeaderContent>
-        <MudTh>User</MudTh>
+        <MudTh>Person</MudTh>
         <MudTh>Group</MudTh>
-        <MudTh>Sign-in</MudTh>
-        <MudTh>Last sign-in</MudTh>
-        <MudTh></MudTh>
+        <MudTh>Signs in with</MudTh>
+        <MudTh>Last active</MudTh>
+        <MudTh><span class="hp-visually-hidden">Actions</span></MudTh>
     </HeaderContent>
     <RowTemplate>
-        <MudTd DataLabel="User">
-            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                <MudAvatar Size="Size.Small">
+        <MudTd DataLabel="Person">
+            <div class="hp-access-person">
+                <MudAvatar Size="Size.Medium" Class="hp-access-avatar">
                     @* Synced, uploaded and imported pictures are stored as images/avatars/<file>: resolve them like the portal does. *@
-                    @if (HomePort.Web.Tabs.PortalMenu.AvatarUrl(context.Image) is { } image)
+                    @if (HomePort.Web.Tabs.PortalMenu.AvatarUrl(context.User.Image) is { } image)
                     {
                         <MudImage Src="@image" Alt="" />
                     }
                     else
                     {
-                        @context.Username[..1].ToUpperInvariant()
+                        @context.User.Username[..1].ToUpperInvariant()
                     }
                 </MudAvatar>
-                <div>
-                    <MudText Typo="Typo.subtitle2">
-                        @context.Username
-                        @if (context.Id == Caller.Id)
+                <div class="hp-access-person-text">
+                    <div class="hp-access-person-name">
+                        <span>@context.User.Username</span>
+                        @if (context.Facts.IsSelf)
                         {
-                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Class="ml-1">You</MudChip>
+                            <span class="hp-access-pill">You</span>
                         }
-                        @if (context.Locked)
+                        @if (context.User.Locked)
                         {
-                            <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined" Class="ml-1">Locked</MudChip>
+                            <span class="hp-access-pill hp-access-pill-warn">Locked</span>
                         }
-                        @if (context.Disabled)
+                        @if (context.User.Disabled)
                         {
-                            <MudChip T="string" Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined" Class="ml-1">Disabled</MudChip>
+                            <span class="hp-access-pill hp-access-pill-error">Disabled</span>
                         }
-                    </MudText>
-                    <MudText Typo="Typo.caption" Class="mud-text-secondary">@context.Email</MudText>
+                    </div>
+                    <div class="hp-access-person-email">@(string.IsNullOrEmpty(context.User.Email) ? "No email" : context.User.Email)</div>
                 </div>
-            </MudStack>
+            </div>
         </MudTd>
-        <MudTd DataLabel="Group">@GroupName(context.GroupId)</MudTd>
-        <MudTd DataLabel="Sign-in">@context.AuthSource</MudTd>
-        <MudTd DataLabel="Last sign-in">@(context.LastLogin?.ToString("yyyy-MM-dd HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture) ?? "Never")</MudTd>
-        <MudTd Style="text-align: right; white-space: nowrap">
-            @{ var manageable = CanManage(context); }
-            <MudIconButton Icon="@Icons.Material.Filled.Edit" aria-label="@($"Edit {context.Username}")" Disabled="!manageable" OnClick="() => EditAsync(context)" />
-            @if (UserRules.HasHomePortPassword(context))
+        <MudTd DataLabel="Group"><span class="hp-access-pill hp-access-pill-group">@context.Group</span></MudTd>
+        <MudTd DataLabel="Signs in with">
+            <div class="hp-access-methods">
+                @foreach (var method in context.Methods)
+                {
+                    <span class="hp-access-pill hp-access-method">
+                        @if (method.ProviderId is { } provider)
+                        {
+                            <ProviderLogo ProviderId="@provider" Size="14" />
+                        }
+                        else if (method.Icon is { } icon)
+                        {
+                            <MudIcon Icon="@icon" Size="Size.Small" aria-hidden="true" />
+                        }
+                        @method.Label
+                    </span>
+                }
+                @if (_twoFactor.Contains(context.User.Id))
+                {
+                    <span class="hp-access-pill hp-access-method"><MudIcon Icon="@Icons.Material.Outlined.Shield" Size="Size.Small" aria-hidden="true" />Two-factor</span>
+                }
+                @if (context.Methods.Count == 0)
+                {
+                    <span class="hp-access-pill hp-access-pill-warn">No way to sign in yet</span>
+                }
+            </div>
+        </MudTd>
+        <MudTd DataLabel="Last active">
+            @if (context.LastActive is { } seen)
             {
-                <MudTooltip Text="Reset password">
-                    <MudIconButton Icon="@Icons.Material.Filled.Password" aria-label="@($"Reset the password of {context.Username}")" Disabled="!manageable" OnClick="() => ResetPasswordAsync(context)" />
-                </MudTooltip>
+                <LocalTime Value="seen" Prefix="Active " />
             }
-            <MudTooltip Text="Sessions">
-                <MudIconButton Icon="@Icons.Material.Filled.Devices" aria-label="@($"Sessions of {context.Username}")" Href="@($"/admin/users/{context.Id}/sessions")" />
-            </MudTooltip>
-            <MudTooltip Text="Sign out everywhere">
-                <MudIconButton Icon="@Icons.Material.Filled.Logout" aria-label="@($"Sign {context.Username} out everywhere")" Disabled="!CanSignOut(context)" OnClick="() => SignOutEverywhereAsync(context)" />
-            </MudTooltip>
-            @if (CallerIsAdmin && _twoFactor.Contains(context.Id))
+            else
             {
-                <MudTooltip Text="Reset two-factor sign-in">
-                    <MudIconButton Icon="@Icons.Material.Filled.PhonelinkErase" aria-label="@($"Reset two-factor sign-in of {context.Username}")" OnClick="() => ResetTwoFactorAsync(context)" />
-                </MudTooltip>
+                <span class="mud-text-secondary">Never signed in</span>
             }
-            @if (CallerIsAdmin && _directoryReady && !_directoryLinked.Contains(context.Id))
-            {
-                <MudTooltip Text="Link to directory">
-                    <MudIconButton Icon="@Icons.Material.Filled.AccountTree" aria-label="@($"Link {context.Username} to the directory")" OnClick="() => LinkDirectoryAsync(context)" />
-                </MudTooltip>
-            }
-            @if (CallerIsAdmin && _ssoLinks.Contains(context.Id))
-            {
-                <MudTooltip Text="Remove single sign-on links">
-                    <MudIconButton Icon="@Icons.Material.Filled.LinkOff" aria-label="@($"Remove the single sign-on links of {context.Username}")" OnClick="() => RemoveSsoLinksAsync(context)" />
-                </MudTooltip>
-            }
-            <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error" aria-label="@($"Delete {context.Username}")"
-                           Disabled="!manageable || context.Id == Caller.Id" OnClick="() => DeleteAsync(context)" />
+        </MudTd>
+        <MudTd Class="hp-access-actions">
+            @* Clicks here are the buttons' own, not the row's. *@
+            <div class="hp-access-actions-inner" @onclick:stopPropagation="true">
+                @if (context.Facts.CanManage)
+                {
+                    <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="() => EditAsync(context.User)" aria-label="@($"Edit {context.User.Username}")">Edit</MudButton>
+                }
+                <MudMenu @ref="_menus[context.User.Id]" Icon="@Icons.Material.Filled.MoreVert" AriaLabel="@($"More actions for {context.User.Username}")" Size="Size.Small"
+                         AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true">
+                    @foreach (var item in context.Menu)
+                    {
+                        @if (item.Destructive)
+                        {
+                            <MudDivider />
+                        }
+                        @if (item.Action == UserAction.Sessions)
+                        {
+                            <MudMenuItem Icon="@item.Icon" Href="@SessionsPath(context.User)">@item.Label</MudMenuItem>
+                        }
+                        else
+                        {
+                            <MudMenuItem Icon="@item.Icon" OnClick="() => PickAsync(context, item)">@item.Label</MudMenuItem>
+                        }
+                    }
+                </MudMenu>
+            </div>
         </MudTd>
     </RowTemplate>
     <NoRecordsContent>
-        <MudText>No users match.</MudText>
+        <div class="hp-access-empty">
+            <MudIcon Icon="@Icons.Material.Outlined.PersonSearch" Size="Size.Large" aria-hidden="true" />
+            <MudText>No one matches @(string.IsNullOrWhiteSpace(_search) ? "this group" : $"\"{_search.Trim()}\"").</MudText>
+            <MudButton Variant="Variant.Outlined" OnClick="ClearFilters">Clear filters</MudButton>
+        </div>
     </NoRecordsContent>
 </MudTable>
+</BrowserZone>
 
 @code {
-    private List<User>? _users;
+    private const int AllGroups = -1;
+
+    private sealed record UserRow(User User, string Group, IReadOnlyList<UserSignInMethod> Methods, DateTime? LastActive, UserMenuFacts Facts, IReadOnlyList<UserMenuItem> Menu);
+
+    private List<UserRow> _rows = [];
     private List<Group> _groups = [];
     private string? _search;
+    private int _groupFilter = AllGroups;
     private HashSet<int> _twoFactor = [];
-    private HashSet<int> _ssoLinks = [];
-    private HashSet<int> _directoryLinked = [];
     private bool _directoryReady;
 
     // Only decides which buttons show; every change checks the caller's group again on the server.
     private bool CallerIsAdmin => Caller.GroupId == GroupLevels.Admin;
 
+    private IEnumerable<(int Id, string Name, int Count)> GroupCounts =>
+        _rows.GroupBy(r => r.User.GroupId).OrderBy(g => g.Key).Select(g => (g.Key, GroupName(g.Key), g.Count()));
+
+    private sealed record Loaded(List<User> Users, List<Group> Groups, Dictionary<int, DateTime> LastSeen, List<(int UserId, string Provider, string Issuer, string Subject)> Links,
+        Dictionary<string, string> ProviderNames, HashSet<int> TwoFactor, LdapSettings? Directory);
+
     private protected override async Task LoadAsync()
     {
-        (_users, _groups) = await ReadAsync(async db => (
-            await db.Users.AsNoTracking().OrderBy(u => u.Username).ToListAsync(),
-            await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync()));
-        if (!CallerIsAdmin)
+        var callerIsAdmin = CallerIsAdmin;
+        var loaded = await ReadAsync(async db =>
+        {
+            var users = await db.Users.AsNoTracking().OrderBy(u => u.Username).ToListAsync();
+            var groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
+            var lastSeen = await db.Sessions.AsNoTracking().GroupBy(s => s.UserId).Select(g => new { g.Key, Last = g.Max(s => s.LastSeen) }).ToDictionaryAsync(s => s.Key, s => s.Last);
+            // Providers only: subjects are read for the directory check, never shown.
+            var links = (await db.ExternalLogins.AsNoTracking().Select(l => new { l.UserId, l.Provider, l.Issuer, l.Subject }).ToListAsync())
+                .Select(l => (l.UserId, l.Provider, l.Issuer, l.Subject)).ToList();
+            var store = new SettingsStore(db, Time);
+            var oidc = await OidcConfig.LoadAsync(store, CancellationToken.None);
+            var names = OidcPresets.All.ToDictionary(p => p.Id, p => p.NameFor(oidc.GetProvider(p.Id)));
+            var twoFactor = callerIsAdmin ? await UserSignIns.WithTwoFactorAsync(db, CancellationToken.None) : [];
+            var directory = callerIsAdmin ? await store.GetAsync<LdapSettings>(LdapSettings.Section) : null;
+            return new Loaded(users, groups, lastSeen, links, names, twoFactor, directory);
+        });
+
+        _groups = loaded.Groups;
+        _twoFactor = loaded.TwoFactor;
+        _directoryReady = loaded.Directory?.UsedForSignIn == true;
+        var issuer = loaded.Directory is { } ldap ? PasswordSignIn.DirectoryIssuer(ldap) : null;
+        var linksByUser = loaded.Links.ToLookup(l => l.UserId);
+        _rows = [.. loaded.Users.Select(user =>
+        {
+            var links = linksByUser[user.Id].ToList();
+            var directoryLinked = links.Any(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer && user.AuthSource == DirectoryIdentity.Provider &&
+                                                 l.Subject == PasswordSignIn.DirectorySubject(DirectoryIdentity.NormalizeName(user.Username)));
+            var facts = new UserMenuFacts(
+                user.Username,
+                IsSelf: user.Id == Caller.Id,
+                CanManage: UserRules.CheckCanManage(Caller, user) is null,
+                // Stricter than editing: a co-admin can't sign out admins, co-admins or themselves here (see SessionConsole.CheckCanRevoke).
+                CanSignOut: SessionConsole.CheckCanRevoke(Caller, user) is null,
+                CallerIsAdmin,
+                HasPassword: UserRules.HasHomePortPassword(user),
+                HasTwoFactor: _twoFactor.Contains(user.Id),
+                CanLinkDirectory: _directoryReady && !directoryLinked,
+                HasSsoLinks: links.Any(l => ExternalLoginKinds.IsSso(l.Provider)));
+            var lastActive = loaded.LastSeen.TryGetValue(user.Id, out var seen) ? seen : user.LastLogin;
+            if (user.LastLogin is { } login && (lastActive is null || login > lastActive))
+            {
+                lastActive = login;
+            }
+
+            return new UserRow(user, GroupName(user.GroupId), UserSignInMethods.For(user, links.Select(l => l.Provider), loaded.ProviderNames), lastActive, facts, UserMenu.For(facts));
+        })];
+    }
+
+    private bool Matches(UserRow row) =>
+        (_groupFilter == AllGroups || row.User.GroupId == _groupFilter) &&
+        (string.IsNullOrWhiteSpace(_search) ||
+         row.User.Username.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) ||
+         row.User.Email?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true);
+
+    // TODO: switch to the shared GroupLabels helper (Components/Admin/GroupLabels.cs) once it lands.
+    private string GroupName(int groupId) => _groups.FirstOrDefault(g => g.Id == groupId)?.Name ?? "Unknown group";
+
+    private static string SessionsPath(User user) => $"/admin/users/{user.Id}/sessions";
+
+    private static string RowClass(UserRow row, int index) => row.Facts.CanManage ? "hp-access-row-open" : string.Empty;
+
+    private void ClearFilters() => (_search, _groupFilter) = (null, AllGroups);
+
+    // A row opens its person: the edit dialog, or their sessions when the caller may only look.
+    private async Task OpenAsync(TableRowClickEventArgs<UserRow> click)
+    {
+        if (click.Item is not { } row)
         {
             return;
         }
 
-        await ReadAsync(async db =>
+        if (row.Facts.CanManage)
         {
-            _twoFactor = await UserSignIns.WithTwoFactorAsync(db, CancellationToken.None);
-            var links = await db.ExternalLogins.AsNoTracking().Select(l => new { l.UserId, l.Provider, l.Issuer, l.Subject }).ToListAsync();
-            _ssoLinks = [.. links.Where(l => HomePort.Web.Auth.Oidc.ExternalLoginKinds.IsSso(l.Provider)).Select(l => l.UserId)];
-            var ldap = await new SettingsStore(db, Time).GetAsync<LdapSettings>(LdapSettings.Section);
-            _directoryReady = ldap.UsedForSignIn;
-            var issuer = PasswordSignIn.DirectoryIssuer(ldap);
-            var usernames = _users!.ToDictionary(u => u.Id);
-            _directoryLinked = [.. links
-                .Where(l => l.Provider == DirectoryIdentity.Provider && l.Issuer == issuer &&
-                            usernames.TryGetValue(l.UserId, out var user) && user.AuthSource == DirectoryIdentity.Provider &&
-                            l.Subject == PasswordSignIn.DirectorySubject(DirectoryIdentity.NormalizeName(user.Username)))
-                .Select(l => l.UserId)];
-            return true;
-        });
+            await EditAsync(row.User);
+        }
+        else
+        {
+            Navigation.NavigateTo(SessionsPath(row.User));
+        }
     }
 
-    private bool Matches(User user) =>
-        string.IsNullOrWhiteSpace(_search) ||
-        user.Username.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) ||
-        user.Email?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true;
+    private readonly Dictionary<int, MudMenu> _menus = [];
 
-    private string GroupName(int groupId) => _groups.FirstOrDefault(g => g.Id == groupId)?.Name ?? $"Group {groupId}";
+    // A menu stays open until its item's handler returns, so close it before asking anything.
+    private async Task PickAsync(UserRow row, UserMenuItem item)
+    {
+        if (_menus.TryGetValue(row.User.Id, out var menu))
+        {
+            await menu.CloseMenuAsync();
+        }
 
-    private bool CanManage(User user) => UserRules.CheckCanManage(Caller, user) is null;
+        await RunAsync(row, item);
+    }
 
-    // Stricter than editing: a co-admin can't sign out admins, co-admins or themselves here (see SessionConsole.CheckCanRevoke).
-    private bool CanSignOut(User user) => SessionConsole.CheckCanRevoke(Caller, user) is null;
+    private Task<bool> AskAsync(UserConfirmation question) => UserConfirmDialog.AskAsync(Dialogs, question);
+
+    private Task RunAsync(UserRow row, UserMenuItem item) => UserMenu.RunAsync(item, AskAsync, () => item.Action switch
+    {
+        UserAction.ResetPassword => ResetPasswordAsync(row.User),
+        UserAction.SignOutEverywhere => SignOutEverywhereAsync(row.User),
+        UserAction.ResetTwoFactor => ResetTwoFactorAsync(row.User),
+        UserAction.LinkDirectory => LinkDirectoryAsync(row.User),
+        UserAction.RemoveSsoLinks => RemoveSsoLinksAsync(row.User),
+        UserAction.Delete => DeleteAsync(row.User),
+        _ => Task.CompletedTask,
+    });
 
     private async Task AddAsync()
     {
@@ -317,77 +443,41 @@
         return null;
     }, "Password set");
 
-    private async Task SignOutEverywhereAsync(User user)
-    {
-        var self = user.Id == Caller.Id;
-        if (!await ConfirmAsync("Sign out everywhere", self
-                ? "End all of your sessions, this one included?"
-                : $"End all of {user.Username}'s sessions? They'll have to sign in again.", yes: "Sign out"))
-        {
-            return;
-        }
-
-        await ChangeAsync(
+    // These run once UserMenu.RunAsync has the person's confirmation.
+    private Task SignOutEverywhereAsync(User user) =>
+        ChangeAsync(
             (db, caller) => SessionActions.SignOutEverywhereAsync(db, caller, user.Id, Time, CancellationToken.None),
             $"Signed {user.Username} out everywhere");
-    }
 
-    private async Task DeleteAsync(User user)
+    private Task DeleteAsync(User user) => ChangeAsync(async (db, caller) =>
     {
-        if (!await ConfirmAsync("Delete user", $"Delete {user.Username}? Their sessions end and this can't be undone."))
+        var target = await db.Users.FindAsync(user.Id);
+        if (target is null)
         {
-            return;
-        }
-
-        await ChangeAsync(async (db, caller) =>
-        {
-            var target = await db.Users.FindAsync(user.Id);
-            if (target is null)
-            {
-                return null;
-            }
-
-            if (await UserRules.CheckDeleteAsync(db, caller, target, CancellationToken.None) is { } error)
-            {
-                return error;
-            }
-
-            await UserRules.DeleteAsync(db, target, CancellationToken.None);
-            AdminAudit.Add(db, caller, Time, "user.delete", AdminAudit.Describe("User", user.Id, user.Username));
-            await db.SaveChangesAsync();
             return null;
-        }, $"Deleted {user.Username}");
-    }
-
-    private async Task ResetTwoFactorAsync(User user)
-    {
-        if (await ConfirmAsync("Reset two-factor sign-in", $"Turn off {user.Username}'s two-factor sign-in? They sign in with their password alone until they set it up again.", yes: "Reset"))
-        {
-            await ChangeInScopeAsync((services, caller) => UserSignIns.ResetTwoFactorAsync(services, caller, user.Id, CancellationToken.None),
-                $"Two-factor sign-in turned off for {user.Username}");
         }
-    }
 
-    private async Task LinkDirectoryAsync(User user)
-    {
-        if (await ConfirmAsync("Link to directory",
-                $"Let the directory account named '{user.Username}' sign in to this account? Only do this when it's the same person: for an Admin or Co-Admin this is what lets their directory password in.",
-                yes: "Link"))
+        if (await UserRules.CheckDeleteAsync(db, caller, target, CancellationToken.None) is { } error)
         {
-            await ChangeInScopeAsync((services, caller) => UserSignIns.LinkDirectoryAsync(services, caller, user.Id, CancellationToken.None),
-                $"{user.Username} now signs in through the directory");
+            return error;
         }
-    }
+
+        await UserRules.DeleteAsync(db, target, CancellationToken.None);
+        AdminAudit.Add(db, caller, Time, "user.delete", AdminAudit.Describe("User", user.Id, user.Username));
+        await db.SaveChangesAsync();
+        return null;
+    }, $"Deleted {user.Username}");
+
+    private Task ResetTwoFactorAsync(User user) =>
+        ChangeInScopeAsync((services, caller) => UserSignIns.ResetTwoFactorAsync(services, caller, user.Id, CancellationToken.None),
+            $"Two-factor sign-in turned off for {user.Username}");
+
+    private Task LinkDirectoryAsync(User user) =>
+        ChangeInScopeAsync((services, caller) => UserSignIns.LinkDirectoryAsync(services, caller, user.Id, CancellationToken.None),
+            $"{user.Username} now signs in through the directory");
 
     private async Task RemoveSsoLinksAsync(User user)
     {
-        if (!await ConfirmAsync("Remove single sign-on links",
-                $"Remove {user.Username}'s single sign-on links? Signing in with those providers stops working for them, and isn't linked again automatically by their name or email: they or an admin have to link it explicitly.",
-                yes: "Remove"))
-        {
-            return;
-        }
-
         // No discovery or secret file read needed: every single sign-on link goes, so only the password and directory are left to count.
         UserSignIns.Removal? removal = null;
         var error = await ChangeInScopeAsync(async (services, caller) =>
