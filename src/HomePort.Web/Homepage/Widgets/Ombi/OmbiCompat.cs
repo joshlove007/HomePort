@@ -41,13 +41,13 @@ internal static class OmbiCompat
     /// </summary>
     internal static async Task<IResult> ListAsync(HttpContext http, string? kind, string? limit, string? offset)
     {
-        var (who, failure) = await RequestGate.CompatAsync(http, OmbiWidget.TypeId, null, manage: false);
+        var (who, context, failure) = await RequestGate.CompatAsync(http, OmbiWidget.TypeId, null, manage: false);
         if (failure is not null)
         {
             return failure;
         }
 
-        var connection = await OmbiSource.OpenAsync(http.RequestServices, http.RequestAborted);
+        var connection = await OmbiSource.OpenAsync(context!);
         var options = OmbiSource.Options(connection.Settings);
         var take = Number(limit, 1, RequestOptions.MaxLimit) ?? options.ListLimit;
         var skip = Number(offset, 0, 100_000) ?? 0;
@@ -67,8 +67,7 @@ internal static class OmbiCompat
     /// <summary>A new request: a movie by TMDB id, a series by TVDB id (seasons as <c>ombiTvDefault</c> says).</summary>
     internal static async Task<IResult> CreateAsync(HttpContext http, string kind, string id)
     {
-        var (settings, apiKey) = await OmbiSource.ReadSavedAsync(http.RequestServices, http.RequestAborted);
-        var (who, failure) = await RequestGate.CompatAsync(http, OmbiWidget.TypeId, OmbiEndpoints.RequestRule(settings), manage: false);
+        var (who, context, failure) = await RequestGate.CompatAsync(http, OmbiWidget.TypeId, OmbiEndpoints.RequestRuleAsync, manage: false);
         if (failure is not null)
         {
             return failure;
@@ -81,7 +80,7 @@ internal static class OmbiCompat
 
         var type = RequestGate.MediaType(kind)!;
         var mediaId = RequestGate.Id(id)!.Value;
-        var connection = OmbiSource.Connect(http.RequestServices, settings, apiKey);
+        var connection = await OmbiSource.OpenAsync(context!);
         var result = await OmbiSource.CreateAsync(connection, who!, type, mediaId, http.RequestAborted);
         if (result.Ok)
         {
@@ -93,7 +92,7 @@ internal static class OmbiCompat
 
     internal static async Task<IResult> ManageAsync(HttpContext http, string kind, string id, string action)
     {
-        var (who, failure) = await RequestGate.CompatAsync(http, OmbiWidget.TypeId, null, manage: true);
+        var (who, context, failure) = await RequestGate.CompatAsync(http, OmbiWidget.TypeId, null, manage: true);
         if (failure is not null)
         {
             return failure;
@@ -106,7 +105,7 @@ internal static class OmbiCompat
 
         var type = RequestGate.MediaType(kind)!;
         var requestId = RequestGate.Id(id)!.Value;
-        var connection = await OmbiSource.OpenAsync(http.RequestServices, http.RequestAborted);
+        var connection = await OmbiSource.OpenAsync(context!);
         var result = await OmbiSource.ManageAsync(connection, type, action, requestId, http.RequestAborted);
         if (result.Ok)
         {

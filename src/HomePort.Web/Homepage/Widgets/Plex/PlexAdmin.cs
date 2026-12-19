@@ -66,7 +66,7 @@ internal static partial class PlexAdmin
                 }
 
                 await secrets.ApplyAsync(PlexSettings.TokenSecret, form.Token?.Trim(), cancellationToken);
-                if (form.MachineId?.Trim() is { } machineId && machineId != SecretStore.Masked &&
+                if (form.MachineId?.Trim() is { } machineId && !SecretStore.IsMasked(machineId) &&
                     machineId != (await secrets.GetAsync(PlexSettings.MachineIdSecret, cancellationToken) ?? string.Empty))
                 {
                     changed.Add("machineId");
@@ -176,7 +176,7 @@ internal static partial class PlexAdmin
                 return AdminError.Invalid("plexTabName");
             }
 
-            if (form.MachineId?.Trim() is { Length: > 0 } machineId && machineId != SecretStore.Masked && !MachineId().IsMatch(machineId))
+            if (form.MachineId?.Trim() is { Length: > 0 } machineId && !SecretStore.IsMasked(machineId) && !MachineId().IsMatch(machineId))
             {
                 return AdminError.Invalid("plexID");
             }
