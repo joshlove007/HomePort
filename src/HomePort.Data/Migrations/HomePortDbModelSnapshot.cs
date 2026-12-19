@@ -15,12 +15,66 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219030331_AddInjectBarAndSameWindow";
+    public override string LastMigrationId => "20261219040856_AddIframeSecurity";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder.HasAnnotation("ProductVersion", "11.0.1");
+
+        modelBuilder.Entity("HomePort.Data.AccountToken", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("Created")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Email")
+                    .IsRequired()
+                    .HasMaxLength(254)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Expires")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("PasswordHash")
+                    .HasMaxLength(500)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Purpose")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SecurityStamp")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("TokenHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("UserId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Username")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Expires");
+
+                b.HasIndex("TokenHash")
+                    .IsUnique();
+
+                b.HasIndex("UserId");
+
+                b.ToTable("AccountTokens");
+            });
 
         modelBuilder.Entity("HomePort.Data.AuditEntry", b =>
             {
@@ -180,6 +234,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER");
 
+                b.Property<bool>("IdentifiersVouched")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("Issuer")
                     .IsRequired()
                     .HasMaxLength(500)
@@ -283,9 +340,6 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("HostOnlyCookie")
-                    .HasColumnType("INTEGER");
-
-                b.Property<bool>("InjectBar")
                     .HasColumnType("INTEGER");
 
                 b.PrimitiveCollection<string>("LanCidrs")
@@ -554,6 +608,21 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<int>("GroupIdMax")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("IframeAllow")
+                    .HasMaxLength(1000)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("IframeReferrerPolicy")
+                    .HasMaxLength(40)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("IframeSandbox")
+                    .HasMaxLength(1000)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("IframeSecurity")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("Image")
                     .HasMaxLength(1000)
                     .HasColumnType("TEXT");
@@ -582,9 +651,6 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("Preload")
-                    .HasColumnType("INTEGER");
-
-                b.Property<bool>("SameWindow")
                     .HasColumnType("INTEGER");
 
                 b.Property<bool>("Splash")
@@ -628,6 +694,10 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<bool>("Disabled")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("DisplayName")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("Email")
                     .HasMaxLength(254)
                     .HasColumnType("TEXT")
@@ -649,9 +719,18 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.Property<bool>("Locked")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("OtherEmails")
+                    .HasMaxLength(4000)
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("PasswordHash")
                     .HasMaxLength(500)
                     .HasColumnType("TEXT");
+
+                b.Property<string>("PrincipalName")
+                    .HasMaxLength(254)
+                    .HasColumnType("TEXT")
+                    .UseCollation("NOCASE");
 
                 b.Property<string>("SecurityStamp")
                     .IsRequired()
@@ -675,10 +754,23 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
 
                 b.HasIndex("Email");
 
+                b.HasIndex("PrincipalName")
+                    .IsUnique();
+
                 b.HasIndex("Username")
                     .IsUnique();
 
                 b.ToTable("Users");
+            });
+
+        modelBuilder.Entity("HomePort.Data.AccountToken", b =>
+            {
+                b.HasOne("HomePort.Data.User", "User")
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                b.Navigation("User");
             });
 
         modelBuilder.Entity("HomePort.Data.ExternalLogin", b =>

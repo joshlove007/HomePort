@@ -91,7 +91,10 @@ internal static class OidcAdminActions
                 submitted.ClientSecretExpires = string.Empty;
             }
 
-            await services.GetRequiredService<SettingsStore>().SaveAsync(OidcProviderSettings.SectionFor(providerId), submitted, cancellationToken);
+            var store = services.GetRequiredService<SettingsStore>();
+            // The attribute mapping has its own page (User attributes); keep what that saved.
+            submitted.Attributes = (await store.GetAsync<OidcProviderSettings>(OidcProviderSettings.SectionFor(providerId), cancellationToken)).Attributes;
+            await store.SaveAsync(OidcProviderSettings.SectionFor(providerId), submitted, cancellationToken);
             await services.GetRequiredService<SecretStore>().ApplyAsync(OidcProviderSettings.SecretName(providerId), secret ?? string.Empty, cancellationToken);
             return null;
         }, cancellationToken));

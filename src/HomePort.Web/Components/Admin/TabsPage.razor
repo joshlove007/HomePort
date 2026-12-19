@@ -281,6 +281,7 @@ else
         IEnumerable<string>? changed = null;
         if (isNew)
         {
+            TabRules.NormalizeFrameSecurity(tab);
             await TabRules.ClearOtherDefaultsAsync(db, tab, CancellationToken.None);
             db.Tabs.Add(tab);
         }
@@ -294,9 +295,7 @@ else
             }
 
             await TabRules.ClearOtherDefaultsAsync(db, tab, CancellationToken.None);
-            var entry = db.Entry(existing);
-            entry.CurrentValues.SetValues(tab);
-            changed = entry.Properties.Where(p => p.IsModified).Select(p => p.Metadata.Name).ToList();
+            changed = TabRules.ApplyEdit(db, existing, tab);
         }
 
         await db.SaveChangesAsync();

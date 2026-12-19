@@ -77,7 +77,7 @@ On the way to the app HomePort:
   `X-Auth-Request-*`, `X-Forwarded-User`, `-Email`, `-Groups`, `-Preferred-Username`, `X-WebAuth-User`) and
   `Forwarded`, `X-Real-IP`, `X-Original-*`, and every header whose name contains an underscore (as nginx does by
   default: CGI and WSGI apps read `Remote_User` and `Remote-User` as the same `HTTP_REMOTE_USER`);
-- sets `Remote-User`, `Remote-Email` and `Remote-Groups` (the group's name) for an allowed, signed-in person, encoded as
+- sets `Remote-User`, `Remote-Email`, `Remote-Groups` (the group's name) and `Remote-Name` (the display name) for an allowed, signed-in person, encoded as
   in [forward auth](forward-auth.md); guests let in by `lan` or `paths` get none;
 - sets `X-Forwarded-For` (the client), `-Proto`, `-Host` and `X-Real-IP`, replacing whatever came in;
 - drops HomePort's own credentials: the HomePort session cookie (`homeport_session`), the gate's handshake and
@@ -198,6 +198,11 @@ inside a frame whose page is on another site. So a host-only cookie app on anoth
 new-window tab. Admin > Gate warns about such apps and names the iframe tabs that show them (tabs whose URL is an
 absolute URL on that host; the site is worked out without the public suffix list, so treat it as a hint). Apps on
 HomePort's own site work in iframe tabs either way.
+
+**Iframe tabs of gated apps need `allow-same-origin`.** Every tab's "Security inside HomePort" preset (tab editor,
+Advanced) has it: Recommended (the default for every tab), Strict, and Compatible with the default portal list. Only a
+Custom tab (or a changed `portal.sandbox`) can leave it out, and then a gated app can't load: its files are requested
+from an opaque origin, without the HomePort sign-in cookie, and the gate answers 401. See [development.md](development.md#iframe-security) for what each preset allows.
 
 The cookie names the session, so signing out or revoking the session ends it too. Return URLs never leave the app's
 host. `/.homeport/` on a gated host belongs to the gate.

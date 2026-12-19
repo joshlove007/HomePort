@@ -1,12 +1,16 @@
 @page "/account"
 @attribute [RequireGroup(GroupLevels.AnySignedIn)]
 @attribute [AccountLink("Profile", "Your name, picture and how you sign in", Order = 0, Icon = Icons.Material.Outlined.AccountCircle)]
+@using HomePort.Web.Admin
 @using HomePort.Web.Components.Layout
+@using HomePort.Web.Users
 @using HomePort.Web.Users.Avatars
+@using HomePort.Web.Users.Identity
 @using Microsoft.EntityFrameworkCore
 @inject HomePortDb Db
 @inject SettingsStore Settings
 @inject TimeProvider Time
+@inject NavigationManager Navigation
 
 <PageTitle>Profile · HomePort</PageTitle>
 
@@ -21,12 +25,16 @@
                 }
                 else
                 {
-                    <span class="hp-profile-letter" aria-hidden="true">@Initial(user.Username)</span>
+                    <span class="hp-profile-letter" aria-hidden="true">@Initial(user.NameToShow)</span>
                 }
                 <span class="hp-profile-change" aria-hidden="true">@HomePortHeader.Svg(Icons.Material.Outlined.PhotoCamera) Change</span>
             </a>
             <div class="hp-profile-text">
-                <h1 id="profile-name">@user.Username</h1>
+                <h1 id="profile-name">@user.NameToShow</h1>
+                @if (user.NameToShow != user.Username)
+                {
+                    <p class="hp-muted">@user.Username</p>
+                }
                 @if (Email(user.Email) is { } email)
                 {
                     <p class="hp-muted">@email</p>
@@ -41,17 +49,56 @@
             </div>
         </section>
 
-        <section class="hp-account-card" aria-labelledby="profile-details">
-            <h2 id="profile-details">Details</h2>
+        @* Posted as a normal form and answered with a redirect, so the header shows a changed name at once. Fields a
+           directory or single sign-on provider manages, and the user name and email (an admin's), are read-only and
+           not posted. *@
+        <form method="post" @formname="profile-details" @onsubmit="SaveAsync" data-enhance="false" class="hp-account-card" aria-labelledby="profile-details">
+            <AntiforgeryToken />
+            <h2 id="profile-details">Your details</h2>
+            @if (Saved == "profile")
+            {
+                <p class="hp-account-note hp-account-note-ok" role="status">@HomePortHeader.Svg(Icons.Material.Outlined.CheckCircle) <span>Your details were saved.</span></p>
+            }
+            @if (_error is not null)
+            {
+                <p class="hp-account-note hp-account-note-warn" role="alert" id="profile-error">@HomePortHeader.Svg(Icons.Material.Outlined.Info) <span>@_error</span></p>
+            }
+            <div class="hp-account-form hp-profile-form">
+                <label for="profile-display-name">Display name</label>
+                <input id="profile-display-name" name="@PostedName(IdentityField.DisplayName, nameof(DisplayName))" value="@_displayName"
+                       readonly="@Locked(IdentityField.DisplayName)" maxlength="@IdentityValues.DisplayNameLimit" autocomplete="name" aria-describedby="profile-display-name-hint" />
+                <p class="hp-account-hint" id="profile-display-name-hint">@Hint(IdentityField.DisplayName, "Shown in the header and greetings. Leave it empty to show your user name.")</p>
+
+                <label for="profile-username">User name</label>
+                <input id="profile-username" value="@user.Username" readonly aria-describedby="profile-username-hint" />
+                <p class="hp-account-hint" id="profile-username-hint">@Hint(IdentityField.Username, "Only an admin can change it.", adminOnly: true)</p>
+
+                <label for="profile-principal-name">Principal name</label>
+                <input id="profile-principal-name" name="@PostedName(IdentityField.PrincipalName, nameof(PrincipalName))" value="@_principalName"
+                       readonly="@Locked(IdentityField.PrincipalName)" maxlength="@IdentityValues.PrincipalNameLimit" autocomplete="off" spellcheck="false" aria-describedby="profile-principal-name-hint" />
+                <p class="hp-account-hint" id="profile-principal-name-hint">@Hint(IdentityField.PrincipalName, "Optional: a longer name you can sign in with, such as name@example.com.")</p>
+
+                <label for="profile-email">Email</label>
+                <input id="profile-email" type="email" value="@(Email(user.Email) ?? string.Empty)" readonly aria-describedby="profile-email-hint" />
+                <p class="hp-account-hint" id="profile-email-hint">@Hint(IdentityField.Email, "Only an admin can change it.", adminOnly: true)</p>
+
+                <label for="profile-other-emails">Other email addresses</label>
+                <textarea id="profile-other-emails" name="@PostedName(IdentityField.OtherEmails, nameof(OtherEmails))" rows="3"
+                          readonly="@Locked(IdentityField.OtherEmails)" spellcheck="false" aria-describedby="profile-other-emails-hint">@_otherEmails</textarea>
+                <p class="hp-account-hint" id="profile-other-emails-hint">@Hint(IdentityField.OtherEmails, "One per line. You can sign in with any of them.")</p>
+
+                @if (CanEditAny)
+                {
+                    <div class="hp-account-actions">
+                        <button type="submit" class="hp-account-button hp-account-primary">Save</button>
+                    </div>
+                }
+            </div>
+        </form>
+
+        <section class="hp-account-card" aria-labelledby="profile-account">
+            <h2 id="profile-account">Account</h2>
             <dl class="hp-account-details">
-                <div>
-                    <dt>User name</dt>
-                    <dd>@user.Username</dd>
-                </div>
-                <div>
-                    <dt>Email</dt>
-                    <dd>@(Email(user.Email) ?? "None")</dd>
-                </div>
                 <div>
                     <dt>Group</dt>
                     <dd>@_groupName</dd>
@@ -72,21 +119,44 @@
                     </div>
                 }
             </dl>
-            <p class="hp-muted hp-account-small">Only an admin can change your user name, email or group.</p>
+            <p class="hp-muted hp-account-small">Only an admin can change your group.</p>
         </section>
     }
 </AccountShell>
 
 @code {
+    internal const string Path = "/account";
+
+    private static readonly IdentityField[] Editable = [IdentityField.DisplayName, IdentityField.PrincipalName, IdentityField.OtherEmails];
+
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "profile-details")]
+    private string? DisplayName { get; set; }
+
+    [SupplyParameterFromForm(FormName = "profile-details")]
+    private string? PrincipalName { get; set; }
+
+    [SupplyParameterFromForm(FormName = "profile-details")]
+    private string? OtherEmails { get; set; }
+
+    [SupplyParameterFromQuery]
+    private string? Saved { get; set; }
 
     private User? _user;
     private string? _picture;
     private string _groupName = string.Empty;
     private IReadOnlyList<AccountSignIn> _methods = [];
+    private IReadOnlyDictionary<IdentityField, ManagedField> _managed = new Dictionary<IdentityField, ManagedField>();
+    private string? _displayName;
+    private string? _principalName;
+    private string? _otherEmails;
+    private string? _error;
 
     private DateTime Now => Time.GetUtcNow().UtcDateTime;
+
+    private bool CanEditAny => Editable.Any(editable => !_managed.ContainsKey(editable));
 
     protected override async Task OnInitializedAsync()
     {
@@ -98,12 +168,78 @@
             return;
         }
 
+        _managed = await UserIdentity.ManagedFieldsAsync(Db, _user.Id, aborted);
+        (_displayName, _principalName, _otherEmails) = (_user.DisplayName, _user.PrincipalName, string.Join('\n', _user.OtherEmailList()));
         _picture = PortalMenu.AvatarUrl(_user.Image);
         _groupName = await Db.Groups.AsNoTracking().Where(g => g.Id == _user.GroupId).Select(g => g.Name).FirstOrDefaultAsync(aborted)
             ?? $"Group {_user.GroupId.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
         var ldap = await Settings.GetAsync<LdapSettings>(LdapSettings.Section, aborted);
         _methods = await AccountSignIns.ListAsync(HttpContext.RequestServices, _user, ldap, aborted);
     }
+
+    /// <summary>
+    /// Saves the fields no directory or single sign-on provider manages, through the same rules as the Users page
+    /// (<see cref="UserIdentityEdits"/>), in one write transaction. Managed fields aren't posted and stay as they are.
+    /// </summary>
+    private async Task SaveAsync()
+    {
+        var caller = CurrentUser.From(HttpContext);
+        if (caller.Id is not { } id)
+        {
+            return;
+        }
+
+        var aborted = HttpContext.RequestAborted;
+        var error = await AdminWrite.RunAsync(Db, async () =>
+        {
+            var user = await Db.Users.FirstOrDefaultAsync(u => u.Id == id, aborted);
+            if (user is null)
+            {
+                return new AdminError(StatusCodes.Status404NotFound, "Your account was not found.");
+            }
+
+            var managed = await UserIdentity.ManagedFieldsAsync(Db, id, aborted);
+            var changed = new List<string>();
+            var problem =
+                (managed.ContainsKey(IdentityField.DisplayName) ? null : await UserIdentityEdits.SetDisplayNameAsync(Db, user, DisplayName, changed, aborted))
+                ?? (managed.ContainsKey(IdentityField.PrincipalName) ? null : await UserIdentityEdits.SetPrincipalNameAsync(Db, user, PrincipalName, changed, aborted))
+                ?? (managed.ContainsKey(IdentityField.OtherEmails) ? null : await UserIdentityEdits.SetOtherEmailsAsync(
+                    Db, user, (OtherEmails ?? string.Empty).Split([',', ';', ' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries), changed, aborted));
+            if (problem is not null)
+            {
+                return problem;
+            }
+
+            if (changed.Count > 0)
+            {
+                AdminAudit.Add(Db, caller, Time, "user.update", AdminAudit.Describe("User", user.Id, user.Username, changed));
+                await Db.SaveChangesAsync(aborted);
+            }
+
+            return null;
+        }, aborted);
+
+        if (error is null)
+        {
+            Navigation.NavigateTo($"{Path}?saved=profile#profile-details", forceLoad: true);
+            return;
+        }
+
+        // Show what was typed, with why it wasn't saved.
+        _error = error.Message;
+        _displayName = Locked(IdentityField.DisplayName) ? _displayName : DisplayName;
+        _principalName = Locked(IdentityField.PrincipalName) ? _principalName : PrincipalName;
+        _otherEmails = Locked(IdentityField.OtherEmails) ? _otherEmails : OtherEmails;
+    }
+
+    private bool Locked(IdentityField field) => _managed.ContainsKey(field);
+
+    // Read-only fields aren't posted at all.
+    private string? PostedName(IdentityField field, string name) => Locked(field) ? null : name;
+
+    private RenderFragment Hint(IdentityField field, string otherwise, bool adminOnly = false) => _managed.TryGetValue(field, out var managed)
+        ? @<text>@HomePortHeader.Svg(Icons.Material.Outlined.Lock) <span>From @managed.SourceLabel</span></text>
+        : @<text>@if (adminOnly) { @HomePortHeader.Svg(Icons.Material.Outlined.Lock) }<span>@otherwise</span></text>;
 
     private static string Initial(string name) => name.Length > 0 ? name[..1].ToUpperInvariant() : "?";
 

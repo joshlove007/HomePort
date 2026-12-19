@@ -35,6 +35,7 @@ internal static class CompatEndpoints
         api.MapTabsCompat();
         api.MapCategoriesCompat();
         api.MapUsersCompat();
+        api.MapRecoveryCompat();
         api.MapGroupsCompat();
         api.MapConfigCompat();
         api.MapLaunchCompat();

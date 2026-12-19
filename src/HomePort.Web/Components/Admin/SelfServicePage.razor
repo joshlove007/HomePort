@@ -1,0 +1,175 @@
+@page "/admin/recovery"
+@rendermode InteractiveServer
+@attribute [RequireGroup(GroupLevels.Admin)]
+@attribute [AdminNav("Recovery & sign-up", Icon = Icons.Material.Filled.LockReset, Group = "Sign-in & SSO", Order = 35)]
+@inherits AdminPage
+@using HomePort.Web.Mail
+@using HomePort.Web.SelfService
+@using Microsoft.EntityFrameworkCore
+
+<PageTitle>Recovery &amp; sign-up · Admin · HomePort</PageTitle>
+
+<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Recovery &amp; sign-up</MudText>
+<MudText Class="mud-text-secondary mb-4">
+    Let people reset a forgotten HomePort password by email, and create their own accounts. Only Admins see this page.
+</MudText>
+
+@if (_settings is not null)
+{
+    <MudStack Spacing="4">
+        @if (!_mailReady)
+        {
+            <MudAlert Severity="Severity.Warning">
+                Email isn't set up, so password reset and email confirmation can't work yet.
+                <MudLink Href="/admin/email">Set up email</MudLink>
+            </MudAlert>
+        }
+
+        <MudCard Outlined="true">
+            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Password reset by email</MudText></MudCardHeader>
+            <MudCardContent>
+                <MudSwitch T="bool" @bind-Value="_settings.RecoveryEnabled" Color="Color.Primary" Label="Let people reset their HomePort password by email" />
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                    The sign-in page's "Forgot password?" opens HomePort's reset page. Whatever is typed there, the page
+                    answers the same way. Accounts with a HomePort password get a link that works once, for
+                    @((int)AccountTokens.ResetLifetime.TotalMinutes) minutes; using it signs them out everywhere and keeps
+                    two-factor sign-in on. Directory and single sign-on accounts get an email saying where to reset their
+                    password instead@(_externalReset is null ? "." : $" (the sign-in page's link, {_externalReset}).")
+                </MudText>
+                <MudSwitch T="bool" @bind-Value="_settings.RecoveryForAdmins" Color="Color.Warning" Label="Admins and Co-Admins too" />
+                <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                    Off by default: anyone who can read an admin's mailbox could take over HomePort. Two-factor sign-in still applies.
+                </MudText>
+                <MudTextField T="string" @bind-Value="_settings.RecoveryText" Label="Text on the reset page (optional)" Lines="2"
+                              MaxLength="SelfServiceAdmin.RecoveryTextLimit" Counter="SelfServiceAdmin.RecoveryTextLimit" />
+            </MudCardContent>
+        </MudCard>
+
+        <MudCard Outlined="true">
+            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Self-registration</MudText></MudCardHeader>
+            <MudCardContent>
+                <MudRadioGroup T="string" @bind-Value="_settings.Registration" aria-label="Who can create an account">
+                    <MudRadio T="string" Value="@SelfServiceSettings.RegistrationOff" Color="Color.Primary">Off: only admins create accounts</MudRadio>
+                    <MudRadio T="string" Value="@SelfServiceSettings.RegistrationPassword" Color="Color.Primary">People who know the registration password</MudRadio>
+                    <MudRadio T="string" Value="@SelfServiceSettings.RegistrationOpen" Color="Color.Primary">Anyone who can open the sign-in page</MudRadio>
+                </MudRadioGroup>
+
+                @if (_settings.Registration == SelfServiceSettings.RegistrationPassword)
+                {
+                    <MudTextField T="string" @bind-Value="_registrationPassword" Label="Registration password" InputType="InputType.Password" Class="mt-2" autocomplete="new-password"
+                                  HelperText="Write-only. Share it with the people you want to let in. Leave as is to keep the stored one." />
+                }
+
+                @if (_settings.RegistrationOn)
+                {
+                    <MudSelect T="int?" @bind-Value="_settings.RegistrationGroupId" Label="New accounts join" Class="mt-4">
+                        <MudSelectItem T="int?" Value="null">The default group (@DefaultGroupName)</MudSelectItem>
+                        @foreach (var group in _groups.Where(g => SelfServiceSettings.IsAllowedGroup(g.Id)))
+                        {
+                            <MudSelectItem T="int?" Value="@group.Id">@group.Name</MudSelectItem>
+                        }
+                    </MudSelect>
+                    <MudSwitch T="bool" @bind-Value="_settings.RegistrationVerifyEmail" Color="Color.Primary" Class="mt-4"
+                               Label="Confirm the email address before the account exists" />
+                    <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                        Recommended: nobody can then take a name or address they don't own, and the form doesn't tell anyone which
+                        addresses already have an account.
+                    </MudText>
+
+                    @foreach (var warning in Warnings)
+                    {
+                        <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-3">@warning</MudAlert>
+                    }
+
+                    @if (_externalRegister is not null)
+                    {
+                        <MudText Typo="Typo.body2" Class="mt-3">
+                            <span>The sign-in page's "Create account" link points to @_externalRegister (set on the</span>
+                            <MudLink Href="/admin/signin">Sign-in</MudLink>
+                            <span>page). Clear it there to link to HomePort's own form, <code>@Registration.RegisterPath</code>.</span>
+                        </MudText>
+                    }
+                    else
+                    {
+                        <MudText Typo="Typo.body2" Class="mt-3">
+                            The sign-in page links to HomePort's form, <code>@Registration.RegisterPath</code>, while registration is open.
+                        </MudText>
+                    }
+                }
+            </MudCardContent>
+        </MudCard>
+
+        <div>
+            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
+        </div>
+    </MudStack>
+}
+
+@code {
+    private SelfServiceSettings? _settings;
+    private string? _registrationPassword;
+    private IReadOnlyList<Group> _groups = [];
+    private bool _mailReady;
+    private bool _directorySignIn;
+    private string? _externalReset;
+    private string? _externalRegister;
+    private bool _busy;
+
+    private string DefaultGroupName => _groups.FirstOrDefault(g => g.IsDefault) is { } group && SelfServiceSettings.IsAllowedGroup(group.Id)
+        ? group.Name
+        : "none usable: choose a group";
+
+    private IEnumerable<string> Warnings
+    {
+        get
+        {
+            if (_settings!.RegistrationVerifyEmail && !_mailReady)
+            {
+                yield return "Registration stays closed until email is set up, or until you turn email confirmation off.";
+            }
+
+            if (_settings.RegistrationGroupId is null && !(_groups.FirstOrDefault(g => g.IsDefault) is { } group && SelfServiceSettings.IsAllowedGroup(group.Id)))
+            {
+                yield return "The default group is an admin group (or there is none), so registration stays closed until you choose a group.";
+            }
+
+            if (_directorySignIn)
+            {
+                yield return "Directory sign-in is on. A directory sign-in never takes over a self-registered account, so someone who registers a colleague's directory name first keeps them out of HomePort until an admin removes that account. Prefer a registration password with email confirmation.";
+            }
+        }
+    }
+
+    private protected override async Task LoadAsync()
+    {
+        await using var scope = Scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var store = services.GetRequiredService<SettingsStore>();
+        _settings = await store.GetAsync<SelfServiceSettings>(SelfServiceSettings.Section);
+        _registrationPassword = await services.GetRequiredService<SecretStore>().ExistsAsync(SelfServiceSettings.RegistrationPasswordSecret) ? SecretStore.Masked : string.Empty;
+        _groups = await services.GetRequiredService<HomePortDb>().Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
+        _mailReady = await services.GetRequiredService<Mailer>().CanSendLinksAsync(CancellationToken.None);
+        _directorySignIn = (await store.GetAsync<LdapSettings>(LdapSettings.Section)).UsedForSignIn;
+        var signin = await store.GetAsync<SigninSettings>(SigninSettings.Section);
+        _externalReset = PasswordRecovery.ExternalResetLink(signin);
+        _externalRegister = Uri.TryCreate(signin.RegisterUrl?.Trim(), UriKind.Absolute, out var register) &&
+                            (register.Scheme == Uri.UriSchemeHttps || register.Scheme == Uri.UriSchemeHttp)
+            ? register.AbsoluteUri
+            : null;
+    }
+
+    private async Task SaveAsync()
+    {
+        _busy = true;
+        try
+        {
+            var settings = _settings!;
+            var password = settings.Registration == SelfServiceSettings.RegistrationPassword ? _registrationPassword : null;
+            await ChangeInScopeAsync((services, caller) => SelfServiceAdmin.SaveAsync(services, caller, settings, password), "Saved");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

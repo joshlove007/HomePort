@@ -11,14 +11,68 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 namespace HomePort.Data.Migrations;
 
 [DbContext(typeof(HomePortDb))]
-[Migration("20261219030331_AddInjectBarAndSameWindow")]
-partial class _20261219030331_AddInjectBarAndSameWindow
+[Migration("20261219034032_AddAccountTokens")]
+partial class _20261219034032_AddAccountTokens
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder.HasAnnotation("ProductVersion", "11.0.1");
+
+        modelBuilder.Entity("HomePort.Data.AccountToken", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("Created")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Email")
+                    .IsRequired()
+                    .HasMaxLength(254)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Expires")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("PasswordHash")
+                    .HasMaxLength(500)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Purpose")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("SecurityStamp")
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("TokenHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("UserId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Username")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Expires");
+
+                b.HasIndex("TokenHash")
+                    .IsUnique();
+
+                b.HasIndex("UserId");
+
+                b.ToTable("AccountTokens");
+            });
 
         modelBuilder.Entity("HomePort.Data.AuditEntry", b =>
             {
@@ -178,6 +232,9 @@ partial class _20261219030331_AddInjectBarAndSameWindow
                     .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER");
 
+                b.Property<bool>("IdentifiersVouched")
+                    .HasColumnType("INTEGER");
+
                 b.Property<string>("Issuer")
                     .IsRequired()
                     .HasMaxLength(500)
@@ -281,9 +338,6 @@ partial class _20261219030331_AddInjectBarAndSameWindow
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("HostOnlyCookie")
-                    .HasColumnType("INTEGER");
-
-                b.Property<bool>("InjectBar")
                     .HasColumnType("INTEGER");
 
                 b.PrimitiveCollection<string>("LanCidrs")
@@ -582,9 +636,6 @@ partial class _20261219030331_AddInjectBarAndSameWindow
                 b.Property<bool>("Preload")
                     .HasColumnType("INTEGER");
 
-                b.Property<bool>("SameWindow")
-                    .HasColumnType("INTEGER");
-
                 b.Property<bool>("Splash")
                     .HasColumnType("INTEGER");
 
@@ -626,6 +677,10 @@ partial class _20261219030331_AddInjectBarAndSameWindow
                 b.Property<bool>("Disabled")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("DisplayName")
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("Email")
                     .HasMaxLength(254)
                     .HasColumnType("TEXT")
@@ -647,9 +702,18 @@ partial class _20261219030331_AddInjectBarAndSameWindow
                 b.Property<bool>("Locked")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("OtherEmails")
+                    .HasMaxLength(4000)
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("PasswordHash")
                     .HasMaxLength(500)
                     .HasColumnType("TEXT");
+
+                b.Property<string>("PrincipalName")
+                    .HasMaxLength(254)
+                    .HasColumnType("TEXT")
+                    .UseCollation("NOCASE");
 
                 b.Property<string>("SecurityStamp")
                     .IsRequired()
@@ -673,10 +737,23 @@ partial class _20261219030331_AddInjectBarAndSameWindow
 
                 b.HasIndex("Email");
 
+                b.HasIndex("PrincipalName")
+                    .IsUnique();
+
                 b.HasIndex("Username")
                     .IsUnique();
 
                 b.ToTable("Users");
+            });
+
+        modelBuilder.Entity("HomePort.Data.AccountToken", b =>
+            {
+                b.HasOne("HomePort.Data.User", "User")
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade);
+
+                b.Navigation("User");
             });
 
         modelBuilder.Entity("HomePort.Data.ExternalLogin", b =>

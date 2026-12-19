@@ -19,6 +19,25 @@ public enum TabTimeout
     Reload = 2,
 }
 
+/// <summary>
+/// What an iframe tab may do inside HomePort: its <c>sandbox</c>, <c>allow</c> and <c>referrerpolicy</c>. HomePort's
+/// own, not an Organizr column. The presets are in <c>HomePort.Web.Tabs.FramePolicy</c>.
+/// </summary>
+public enum IframeSecurity
+{
+    /// <summary>The portal-wide <c>portal.sandbox</c> and <c>portal.iframeAllow</c> settings, minus camera, microphone and screen capture.</summary>
+    Compatible = 0,
+
+    /// <summary>Everything apps were seen to need, without letting the app replace HomePort unless clicked.</summary>
+    Recommended = 1,
+
+    /// <summary>Scripts, forms and its own storage only.</summary>
+    Strict = 2,
+
+    /// <summary><see cref="Tab.IframeSandbox"/>, <see cref="Tab.IframeAllow"/> and <see cref="Tab.IframeReferrerPolicy"/>.</summary>
+    Custom = 3,
+}
+
 /// <summary>A menu entry. Visibility rule and field meanings: docs/spec/api/tabs.md.</summary>
 public sealed class Tab
 {
@@ -80,4 +99,19 @@ public sealed class Tab
 
     /// <summary>Load the tab's content when the portal opens.</summary>
     public bool Preload { get; set; }
+
+    /// <summary>How much an iframe tab's app may do inside HomePort. New tabs, imported ones included, are Recommended.</summary>
+    public IframeSecurity IframeSecurity { get; set; } = IframeSecurity.Recommended;
+
+    /// <summary>Space-separated <c>sandbox</c> tokens, for <see cref="IframeSecurity.Custom"/> only.</summary>
+    [MaxLength(1000)]
+    public string? IframeSandbox { get; set; }
+
+    /// <summary>Space-separated <c>allow</c> features, for <see cref="IframeSecurity.Custom"/> only.</summary>
+    [MaxLength(1000)]
+    public string? IframeAllow { get; set; }
+
+    /// <summary>The <c>referrerpolicy</c>, for <see cref="IframeSecurity.Custom"/> only; empty for the page's default.</summary>
+    [MaxLength(40)]
+    public string? IframeReferrerPolicy { get; set; }
 }
