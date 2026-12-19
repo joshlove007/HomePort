@@ -15,7 +15,7 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261219054456_AddUserDonorId";
+    public override string LastMigrationId => "20261219085432_AddPlugins";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -228,6 +228,37 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.ToTable("Categories");
             });
 
+        modelBuilder.Entity("HomePort.Data.ChatMessage", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Text")
+                    .IsRequired()
+                    .HasMaxLength(2000)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Time")
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("UserId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Username")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Time");
+
+                b.HasIndex("UserId");
+
+                b.ToTable("ChatMessages");
+            });
+
         modelBuilder.Entity("HomePort.Data.ExternalLogin", b =>
             {
                 b.Property<int>("Id")
@@ -321,6 +352,10 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasMaxLength(2000)
                     .HasColumnType("TEXT");
 
+                b.PrimitiveCollection<string>("CookieAllowList")
+                    .IsRequired()
+                    .HasColumnType("TEXT");
+
                 b.Property<bool>("Enabled")
                     .HasColumnType("INTEGER");
 
@@ -329,6 +364,9 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT");
 
                 b.Property<bool>("FixHttpRedirects")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int>("ForwardCookies")
                     .HasColumnType("INTEGER");
 
                 b.Property<int>("Framing")
@@ -446,6 +484,46 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                     });
             });
 
+        modelBuilder.Entity("HomePort.Data.HealthCheckResult", b =>
+            {
+                b.Property<long>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Detail")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("DurationMs")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Pinged")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime>("Time")
+                    .HasColumnType("TEXT");
+
+                b.Property<bool>("Up")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Uuid")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Uuid", "Time");
+
+                b.ToTable("HealthCheckResults");
+            });
+
         modelBuilder.Entity("HomePort.Data.HomepageItem", b =>
             {
                 b.Property<int>("Id")
@@ -473,6 +551,69 @@ partial class HomePortDbModelSnapshot : ModelSnapshot
                 b.HasKey("Id");
 
                 b.ToTable("HomepageItems");
+            });
+
+        modelBuilder.Entity("HomePort.Data.Invite", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("CodeHash")
+                    .IsRequired()
+                    .HasMaxLength(64)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime>("Created")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("CreatedByName")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<int?>("CreatedByUserId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Email")
+                    .HasMaxLength(254)
+                    .HasColumnType("TEXT");
+
+                b.Property<DateTime?>("Expires")
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("GroupId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<DateTime?>("LastUsed")
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("LastUsedBy")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("MaxUses")
+                    .HasColumnType("INTEGER");
+
+                b.Property<string>("Name")
+                    .HasMaxLength(100)
+                    .HasColumnType("TEXT");
+
+                b.Property<string>("Type")
+                    .IsRequired()
+                    .HasMaxLength(20)
+                    .HasColumnType("TEXT");
+
+                b.Property<int>("UseCount")
+                    .HasColumnType("INTEGER");
+
+                b.HasKey("Id");
+
+                b.HasIndex("CodeHash")
+                    .IsUnique();
+
+                b.HasIndex("CreatedByUserId");
+
+                b.ToTable("Invites");
             });
 
         modelBuilder.Entity("HomePort.Data.Secret", b =>

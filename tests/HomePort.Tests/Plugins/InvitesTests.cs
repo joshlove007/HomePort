@@ -1,0 +1,241 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.RegularExpressions;
+using HomePort.Data;
+using HomePort.Tests.SelfService;
+using HomePort.Web.Auth;
+using HomePort.Web.Plugins.Invites;
+using HomePort.Web.SelfService;
+using Microsoft.EntityFrameworkCore;
+
+namespace HomePort.Tests.Plugins;
+
+/// <summary>The Invites plugin: codes, who may make them, redeeming, limits, the email and the page.</summary>
+public sealed partial class InvitesTests : IClassFixture<SelfServiceFixture>
+{
+    private const string Password = "Brand-new-horse-1";
+    private const string Path = "/api/v2/plugins/invites";
+
+    private readonly SelfServiceFixture _fixture;
+
+    public InvitesTests(SelfServiceFixture fixture) => _fixture = fixture;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Codes_are_random_shown_once_and_stored_only_as_a_hash()
+    {
+        await UseAsync(new InvitesSettings { Enabled = true });
+        using var admin = await SignInAsync(GroupLevels.Admin);
+
+        var first = await CompatCalls.PostAsync(admin, Path, new { username = "Pat" });
+        var second = await CompatCalls.PostAsync(admin, Path, new { username = "Sam" });
+        var list = await CompatCalls.GetAsync(admin, Path);
+
+        first.AssertSuccess("Invite created");
+        var code = first.Data.GetProperty("code").GetString()!;
+        Assert.Matches(CodePattern(), code);
+        Assert.NotEqual(code, second.Data.GetProperty("code").GetString());
+        var row = await _fixture.Factory.QueryAsync(db => db.Invites.SingleAsync(i => i.Id == first.Data.GetProperty("id").GetInt32(), Cancel));
+        Assert.Equal(Invite.HashOf(code), row.CodeHash);
+        Assert.DoesNotContain(Invite.Normalize(code), row.CodeHash, StringComparison.OrdinalIgnoreCase);
+        Assert.All(list.Data.EnumerateArray(), invite => Assert.Null(invite.GetProperty("code").GetString()));
+        Assert.All(await _fixture.Factory.AuditAsync("invite.create"), entry => Assert.DoesNotContain(Invite.Normalize(code), Invite.Normalize(entry.Detail ?? string.Empty), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Redeeming_creates_an_untrusted_account_in_the_invite_group_until_it_is_used_up()
+    {
+        await UseAsync(new InvitesSettings { Enabled = true });
+        using var admin = await SignInAsync(GroupLevels.Admin);
+        var code = await CreateAsync(admin, new { group_id = GroupLevels.PowerUser, uses = 2 });
+        using var guest = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+
+        var verified = await SendAsync(guest, ip, HttpMethod.Get, $"{Path}/{code}");
+        var one = await RedeemAsync(guest, ip, code, "invited-one", "invited-one@example.test");
+        // Codes are read without dashes and in any case.
+        var two = await RedeemAsync(guest, ip, Invite.Normalize(code).ToLowerInvariant(), "invited-two", "invited-two@example.test");
+        var three = await RedeemAsync(guest, ip, code, "invited-three", "invited-three@example.test");
+
+        verified.AssertSuccess("Invite code is valid");
+        one.AssertSuccess("Account created");
+        two.AssertSuccess("Account created");
+        three.AssertError(HttpStatusCode.NotFound, "Invite code is invalid");
+        var user = await _fixture.Factory.QueryAsync(db => db.Users.SingleAsync(u => u.Username == "invited-one", Cancel));
+        Assert.Equal(GroupLevels.PowerUser, user.GroupId);
+        Assert.Equal(Registration.AuthSource, user.AuthSource);
+        Assert.False(user.IdentifiersTrusted);
+        Assert.True(LocalPasswords.Verify(user, Password, out _));
+        var invite = await _fixture.Factory.QueryAsync(db => db.Invites.SingleAsync(i => i.CodeHash == Invite.HashOf(code), Cancel));
+        Assert.Equal((2, "invited-two"), (invite.UseCount, invite.LastUsedBy));
+        Assert.Contains(await _fixture.Factory.AuditAsync("invite.redeem"), a => a.UserId == user.Id);
+        Assert.NotEmpty(await _fixture.Factory.AuditAsync("invite.redeem-rejected"));
+    }
+
+    [Fact]
+    public async Task Expired_codes_and_taken_names_are_refused_without_using_the_invite()
+    {
+        await UseAsync(new InvitesSettings { Enabled = true });
+        using var admin = await SignInAsync(GroupLevels.Admin);
+        var expired = await CreateAsync(admin, new { days = 1 });
+        await _fixture.Factory.UpdateAsync(db => db.Invites.Where(i => i.CodeHash == Invite.HashOf(expired))
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.Expires, DateTime.UtcNow.AddMinutes(-1)), Cancel));
+        var code = await CreateAsync(admin, new { });
+        var taken = await _fixture.AddUserAsync(CompatCalls.Unique("taken"), Password);
+        using var guest = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+
+        var late = await RedeemAsync(guest, ip, expired, "too-late", "too-late@example.test");
+        var clash = await RedeemAsync(guest, ip, code, taken.Username, "clash@example.test");
+        var weak = await RedeemAsync(guest, ip, code, "weak-password", "weak@example.test", password: "short");
+
+        late.AssertError(HttpStatusCode.NotFound, "Invite code is invalid");
+        clash.AssertError(HttpStatusCode.Conflict, "Username taken");
+        weak.AssertError(HttpStatusCode.UnprocessableEntity, "Password is too short or too long");
+        Assert.Equal(0, await _fixture.Factory.QueryAsync(db => db.Invites.Where(i => i.CodeHash == Invite.HashOf(code)).Select(i => i.UseCount).SingleAsync(Cancel)));
+    }
+
+    [Fact]
+    public async Task Invites_never_make_admins_co_admins_or_guests()
+    {
+        await UseAsync(new InvitesSettings { Enabled = true });
+        using var admin = await SignInAsync(GroupLevels.Admin);
+
+        foreach (var group in new[] { GroupLevels.Admin, GroupLevels.CoAdmin, GroupLevels.Guest, GroupLevels.AnySignedIn })
+        {
+            (await CompatCalls.PostAsync(admin, Path, new { group_id = group })).AssertError(HttpStatusCode.UnprocessableEntity, "Choose a group below Co-Admin for the new account");
+        }
+
+        // Even a row changed behind HomePort's back can't make one.
+        var code = await CreateAsync(admin, new { });
+        await _fixture.Factory.UpdateAsync(db => db.Invites.Where(i => i.CodeHash == Invite.HashOf(code))
+            .ExecuteUpdateAsync(s => s.SetProperty(i => i.GroupId, GroupLevels.CoAdmin), Cancel));
+        using var guest = _fixture.Factory.AnonymousClient();
+        (await RedeemAsync(guest, SigninFixture.NewIp(), code, "would-be-coadmin", "would-be@example.test"))
+            .AssertError(HttpStatusCode.NotFound, "Invite code is invalid");
+        Assert.False(await _fixture.Factory.QueryAsync(db => db.Users.AnyAsync(u => u.Username == "would-be-coadmin", Cancel)));
+    }
+
+    [Fact]
+    public async Task People_below_co_admin_manage_only_their_own_invites_within_the_limits()
+    {
+        await UseAsync(new InvitesSettings { Enabled = true, ManageGroupId = GroupLevels.User, MaximumInvites = 1 });
+        using var admin = await SignInAsync(GroupLevels.Admin);
+        var adminsCode = await CreateAsync(admin, new { });
+        using var user = await SignInAsync(GroupLevels.User);
+        using var guest = _fixture.Factory.AnonymousClient();
+
+        var above = await CompatCalls.PostAsync(user, Path, new { group_id = GroupLevels.PowerUser });
+        var own = await CompatCalls.PostAsync(user, Path, new { group_id = GroupLevels.User });
+        var tooMany = await CompatCalls.PostAsync(user, Path, new { });
+        var list = await CompatCalls.GetAsync(user, Path);
+        var notTheirs = await CompatCalls.DeleteAsync(user, $"{Path}/{adminsCode}");
+        var notAllowed = await CompatCalls.DeleteAsync(user, $"{Path}/{own.Data.GetProperty("id").GetInt32()}");
+        var guestList = await CompatCalls.GetAsync(guest, Path);
+        await UseAsync(new InvitesSettings { Enabled = true, ManageGroupId = GroupLevels.User, MaximumInvites = 1, AllowDelete = true });
+        var deleted = await CompatCalls.DeleteAsync(user, $"{Path}/{own.Data.GetProperty("id").GetInt32()}");
+
+        above.AssertError(HttpStatusCode.UnprocessableEntity, "Choose a group below Co-Admin for the new account");
+        own.AssertSuccess("Invite created");
+        tooMany.AssertError(HttpStatusCode.Conflict, "You can have 1 unused invites at a time");
+        Assert.Equal([own.Data.GetProperty("id").GetInt32()], list.Data.EnumerateArray().Select(i => i.GetProperty("id").GetInt32()));
+        notTheirs.AssertError(HttpStatusCode.NotFound, "Invite not found");
+        notAllowed.AssertError(HttpStatusCode.Forbidden, "You can't delete this invite");
+        guestList.AssertError(HttpStatusCode.Unauthorized, "Not Authorized");
+        deleted.AssertSuccess(null, HttpStatusCode.NoContent);
+    }
+
+    [Fact]
+    public async Task While_the_plugin_is_off_nothing_is_made_or_redeemed()
+    {
+        await UseAsync(new InvitesSettings { Enabled = true });
+        using var admin = await SignInAsync(GroupLevels.Admin);
+        var code = await CreateAsync(admin, new { });
+        await UseAsync(new InvitesSettings());
+        using var guest = _fixture.Factory.AnonymousClient();
+        var before = await _fixture.Factory.QueryAsync(db => db.Invites.CountAsync(Cancel));
+
+        var create = await CompatCalls.PostAsync(admin, Path, new { });
+        var redeem = await RedeemAsync(guest, SigninFixture.NewIp(), code, "while-off", "while-off@example.test");
+        var page = await SelfServiceFixture.GetPageAsync(guest, SigninFixture.NewIp(), InviteRules.RedeemPath);
+
+        create.AssertSuccess(null);
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, create.Data.ValueKind);
+        redeem.AssertSuccess(null);
+        Assert.Equal(before, await _fixture.Factory.QueryAsync(db => db.Invites.CountAsync(Cancel)));
+        Assert.False(await _fixture.Factory.QueryAsync(db => db.Users.AnyAsync(u => u.Username == "while-off", Cancel)));
+        Assert.Contains("Invites can't be used here right now.", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Attempts_are_limited_per_address()
+    {
+        await UseAsync(new InvitesSettings { Enabled = true });
+        using var guest = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+
+        for (var attempt = 0; attempt < InviteRules.AttemptsPerAddress; attempt++)
+        {
+            (await SendAsync(guest, ip, HttpMethod.Get, $"{Path}/WRONG-CODE-{attempt:00}")).AssertError(HttpStatusCode.NotFound, "Invite code is invalid");
+        }
+
+        (await SendAsync(guest, ip, HttpMethod.Get, $"{Path}/WRONG-CODE-XX")).AssertError(HttpStatusCode.TooManyRequests, "Too many attempts. Try again later");
+        (await SendAsync(guest, SigninFixture.NewIp(), HttpMethod.Get, $"{Path}/WRONG-CODE-XX")).AssertError(HttpStatusCode.NotFound, "Invite code is invalid");
+    }
+
+    [Fact]
+    public async Task An_emailed_invite_opens_the_page_and_gives_its_address_to_the_account()
+    {
+        await _fixture.UseMailAsync();
+        await UseAsync(new InvitesSettings { Enabled = true });
+        using var admin = await SignInAsync(GroupLevels.Admin);
+        var to = $"{CompatCalls.Unique("invitee")}@example.test";
+
+        var created = await CompatCalls.PostAsync(admin, Path, new { username = "Robin", email = to });
+        var mail = await _fixture.Smtp.WaitForAsync(m => m.To == to);
+        var link = LinkPattern().Match(mail.Body).Groups[1].Value;
+        using var guest = _fixture.Factory.AnonymousClient();
+        var ip = SigninFixture.NewIp();
+        var page = await SelfServiceFixture.GetPageAsync(guest, ip, new Uri(link).PathAndQuery);
+        var done = await SelfServiceFixture.TextAsync(await SelfServiceFixture.PostPageAsync(guest, ip, InviteRules.RedeemPath, "invite",
+            [("Code", created.Data.GetProperty("code").GetString()!), ("Username", "robin-invited"), ("Email", "someone-else@example.test"),
+             ("Password", Password), ("Confirm", Password)]));
+
+        created.AssertSuccess("Invite created");
+        Assert.Contains("Hello Robin,", mail.Body, StringComparison.Ordinal);
+        Assert.StartsWith($"{SelfServiceFixture.PortalUrl}{InviteRules.RedeemPath}?code=", link, StringComparison.Ordinal);
+        Assert.Contains($"value=\"{created.Data.GetProperty("code").GetString()}\"", page, StringComparison.Ordinal);
+        Assert.Contains($"value=\"{to}\"", page, StringComparison.Ordinal);
+        Assert.Contains("Account created", done, StringComparison.Ordinal);
+        Assert.Equal(to, await _fixture.Factory.QueryAsync(db => db.Users.Where(u => u.Username == "robin-invited").Select(u => u.Email).SingleAsync(Cancel)));
+    }
+
+    private Task UseAsync(InvitesSettings settings) => _fixture.Signin.SaveAsync(InvitesSettings.Section, settings);
+
+    private async Task<HttpClient> SignInAsync(int group) =>
+        await _fixture.Factory.SignedInClientAsync(await _fixture.Factory.AddUserAsync(CompatCalls.Unique($"inv{group}"), group));
+
+    private static async Task<string> CreateAsync(HttpClient client, object body)
+    {
+        var created = await CompatCalls.PostAsync(client, Path, body);
+        created.AssertSuccess("Invite created");
+        return created.Data.GetProperty("code").GetString()!;
+    }
+
+    private static Task<CompatResult> RedeemAsync(HttpClient client, string ip, string code, string username, string email, string password = Password) =>
+        SendAsync(client, ip, HttpMethod.Post, $"{Path}/{Uri.EscapeDataString(code)}", new { username, email, password });
+
+    private static Task<CompatResult> SendAsync(HttpClient client, string ip, HttpMethod method, string path, object? body = null)
+    {
+        var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative)) { Content = body is null ? null : JsonContent.Create(body) };
+        request.Headers.Add(HomePortFactory.RemoteAddressHeader, ip);
+        return CompatCalls.SendAsync(client, request);
+    }
+
+    [GeneratedRegex("^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$")]
+    private static partial Regex CodePattern();
+
+    [GeneratedRegex(@"(https://\S+\?code=\S+)")]
+    private static partial Regex LinkPattern();
+}
