@@ -656,6 +656,41 @@ public sealed class IcalTests
         Assert.Equal(["2026-12-01T09:00:00Z", "2026-12-03T09:00:00Z"], Starts(ics, Window("2026-12-01", "2026-12-31")));
     }
 
+    [Fact]
+    public void A_utc_rdate_cant_bring_back_an_instance_taken_out_on_the_events_own_clock()
+    {
+        // 09:00 in New York is 14:00 UTC in December: each RDATE names an instance that was excluded, moved or cancelled.
+        var ics = Ics(
+            [.. Event("series", "DTSTART;TZID=America/New_York:20261201T090000", null, "Daily", "RRULE:FREQ=DAILY;COUNT=4",
+                "EXDATE;TZID=America/New_York:20261202T090000", "RDATE:20261202T140000Z,20261203T140000Z,20261204T140000Z"),
+             .. Event("series", "DTSTART;TZID=America/New_York:20261203T150000", null, "Daily, moved", "RECURRENCE-ID;TZID=America/New_York:20261203T090000"),
+             "BEGIN:VEVENT", "UID:series", "RECURRENCE-ID;TZID=America/New_York:20261204T090000", "STATUS:CANCELLED", "END:VEVENT"]);
+
+        Assert.Equal(["2026-12-01T14:00:00Z", "2026-12-03T20:00:00Z"], Starts(ics, Window("2026-12-01", "2026-12-31", NewYork)));
+    }
+
+    [Fact]
+    public void Exception_and_extra_dates_at_the_calendars_edges_dont_drop_the_series()
+    {
+        // 0001-01-01 at +14:00 and 9999-12-31 at -14:00 are moments a DateTimeOffset can't hold: those dates are skipped,
+        // the series and its changed instances stay.
+        static string[] Zone(string id, string offset) =>
+            ["BEGIN:VTIMEZONE", $"TZID:{id}", "BEGIN:STANDARD", "DTSTART:19700101T000000", $"TZOFFSETFROM:{offset}", $"TZOFFSETTO:{offset}", "END:STANDARD", "END:VTIMEZONE"];
+        static string[] Series(string zone, string edge, int moved) =>
+            [.. Event(zone, $"DTSTART;TZID={zone}:20261202T090000", null, zone, "RRULE:FREQ=DAILY;COUNT=2",
+                $"EXDATE;TZID={zone}:{edge}", $"RDATE;TZID={zone}:{edge}"),
+             .. Event(zone, $"DTSTART;TZID={zone}:202612{moved}T090000", null, zone + " moved", $"RECURRENCE-ID;TZID={zone}:{edge}")];
+        var ics = Ics([.. Zone("Plus", "+1400"), .. Zone("Minus", "-1400"),
+            .. Series("Plus", "00010101T000000", 10), .. Series("Minus", "99991231T230000", 11)]);
+
+        var events = Expand(ics, Window("2026-12-01", "2026-12-31"));
+
+        Assert.Equal(
+            [("Plus", "2026-12-01T19:00:00Z"), ("Plus", "2026-12-02T19:00:00Z"), ("Minus", "2026-12-02T23:00:00Z"), ("Minus", "2026-12-03T23:00:00Z"),
+             ("Plus moved", "2026-12-09T19:00:00Z"), ("Minus moved", "2026-12-11T23:00:00Z")],
+            events.Select(e => (e.Title, e.Start)));
+    }
+
     [Theory]
     [InlineData("FREQ=DAILY;COUNT=abc")]
     [InlineData("FREQ=DAILY;COUNT=99999999999")]
@@ -849,7 +884,7 @@ public sealed class IcalTests
 
         // The agenda shows each event's whole span; the month and week views what it is on each day.
         Assert.Contains("eventList(state, listed, key, true)", script, StringComparison.Ordinal);
-        Assert.Contains("whole ? rangeLabel(event) : when(event, dayKey)", script, StringComparison.Ordinal);
+        Assert.Contains("whole ? rangeLabel(event, dayKey) : when(event, dayKey)", script, StringComparison.Ordinal);
         // "Show more" is only offered when something is left (looking ahead past a full page) and hands focus to the first
         // new row, a programmatic focus target.
         Assert.Contains("more = agendaEvents(state, iso(date), todayKey).length > 0;", script, StringComparison.Ordinal);
@@ -859,6 +894,29 @@ public sealed class IcalTests
         Assert.Contains("eventList(state, events.slice(0, dayRows), dayKey)", script, StringComparison.Ordinal);
         Assert.DoesNotContain("eventList(state, events, key)", script, StringComparison.Ordinal);
     }
+    [Fact]
+    public void An_ongoing_event_in_the_agenda_names_the_day_it_started()
+    {
+        // Listed under Today, a timed event that began on an earlier day reads "Fri 18 Dec 11p – Sun 20 Dec 1a".
+        var script = CardScript();
+
+        Assert.Contains("const rangeLabel = (event, dayKey) => {", script, StringComparison.Ordinal);
+        Assert.Contains("const starts = event.date < dayKey ? `${day(event.date)} ${text(event.time)}` : text(event.time);", script, StringComparison.Ordinal);
+        Assert.Contains("return `${starts} – ${day(endDate)}", script, StringComparison.Ordinal);
+        Assert.Contains("rangeLabel(event, dayKey)", script, StringComparison.Ordinal);
+    }
+
+    private static string CardScript()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "HomePort.slnx")))
+        {
+            root = root.Parent;
+        }
+
+        return File.ReadAllText(Path.Combine(root!.FullName, "src", "HomePort.Web", "wwwroot", "js", "widgets", "calendar.js"));
+    }
+
     [Fact]
     public void Cancelling_stops_an_expansion_promptly()
     {

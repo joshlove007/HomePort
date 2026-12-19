@@ -123,14 +123,15 @@ internal static partial class HomepageEndpoints
                 var result = await next(context);
                 switch ((result as IStatusCodeHttpResult)?.StatusCode)
                 {
+                    // The route said it failed (a compat 401/422 from the app, see UpstreamReads.Failed), or it answered
+                    // 200 with a failure, or a 5xx.
+                    case var _ when upstream?.Failed == true:
                     case null or < 400 when health is not null && CarriesFailure(result, http):
-                        health.Failed(type);
+                    case >= 500:
+                        health?.Failed(type);
                         break;
                     case null or < 400 when upstream?.Seen == true:
                         health?.Succeeded(type);
-                        break;
-                    case >= 500:
-                        health?.Failed(type);
                         break;
                 }
 
