@@ -113,6 +113,20 @@ public sealed class HtmlBackend : IAsyncDisposable
                 response.Headers.CacheControl = "no-transform";
                 await WriteAsync(response, Encoding.UTF8.GetBytes(Page));
                 break;
+            case "/encoded":
+                // ?type= sets the Content-Type, ?bom= starts the body with a byte order mark (utf8, utf16le, utf16be, utf32le, utf32be).
+                response.ContentType = context.Request.Query["type"].ToString();
+                byte[] bom = context.Request.Query["bom"].ToString() switch
+                {
+                    "utf8" => [0xEF, 0xBB, 0xBF],
+                    "utf16le" => [0xFF, 0xFE],
+                    "utf16be" => [0xFE, 0xFF],
+                    "utf32le" => [0xFF, 0xFE, 0x00, 0x00],
+                    "utf32be" => [0x00, 0x00, 0xFE, 0xFF],
+                    _ => [],
+                };
+                await WriteAsync(response, [.. bom, .. Encoding.UTF8.GetBytes(Page)]);
+                break;
             default:
                 await WriteAsync(response, Encoding.UTF8.GetBytes(Page));
                 break;
@@ -316,6 +330,29 @@ public sealed class BarInjectionTests(BarFixture fixture) : IClassFixture<BarFix
         // A top-level page request asks for an uncompressed answer before the gate knows what it gets back.
         var candidate = method == "GET" && dest == "document" && range is null;
         Assert.Equal(candidate ? "identity" : "gzip, br", Header(response, "X-Seen-Accept-Encoding"));
+    }
+
+    [Theory]
+    [InlineData("text/html; charset=\"UTF-16\"", "", "skipped-charset")]
+    [InlineData("text/html; charset=utf-32le", "", "skipped-charset")]
+    [InlineData("text/html; charset=utf-8", "utf16le", "skipped-charset")]
+    [InlineData("text/html; charset=utf-8", "utf16be", "skipped-charset")]
+    [InlineData("text/html", "utf16le", "skipped-charset")]
+    [InlineData("text/html", "utf32le", "skipped-charset")]
+    [InlineData("text/html", "utf32be", "skipped-charset")]
+    [InlineData("text/html; charset=\"utf-8\"", "", "injected")]
+    [InlineData("text/html; charset=utf-8", "utf8", "injected")]
+    public async Task Only_pages_in_an_ascii_compatible_encoding_get_the_tag(string type, string bom, string status)
+    {
+        var path = $"/encoded?type={Uri.EscapeDataString(type)}&bom={bom}";
+        using var direct = await DirectAsync(path);
+        var original = await direct.Content.ReadAsByteArrayAsync(Cancel);
+
+        using var response = await SendAsync("bar.example.com", path);
+        var body = await response.Content.ReadAsByteArrayAsync(Cancel);
+
+        Assert.Equal(status, Header(response, BarInjection.StatusHeader));
+        Assert.Equal(status == "injected" ? [.. original, .. Encoding.UTF8.GetBytes(Tag)] : original, body);
     }
 
     [Fact]

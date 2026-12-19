@@ -96,10 +96,18 @@ internal static class BarInjection
             response.Headers.Remove(header);
         }
 
-        response.Headers[StatusHeader] = "injected";
         context.SuppressResponseBody = true;
         await CopyWithTagAsync(http, upstream, encoding, Encoding.UTF8.GetBytes(Tag(nonce)));
     }
+
+    /// <summary>
+    /// A UTF-16 or UTF-32 byte order mark, which overrides the header's charset (HTML's encoding sniffing): an ASCII tag
+    /// can't be appended to such a page. <paramref name="start"/> is the page's first (up to) four bytes.
+    /// </summary>
+    internal static bool HasWideByteOrderMark(ReadOnlySpan<byte> start) =>
+        start.StartsWith((ReadOnlySpan<byte>)[0xFF, 0xFE]) ||
+        start.StartsWith((ReadOnlySpan<byte>)[0xFE, 0xFF]) ||
+        start.StartsWith((ReadOnlySpan<byte>)[0x00, 0x00, 0xFE, 0xFF]);
 
     private static async Task CopyWithTagAsync(HttpContext http, HttpResponseMessage upstream, string encoding, byte[] tag)
     {
@@ -117,19 +125,33 @@ internal static class BarInjection
                 _ => raw,
             };
             var buffer = new byte[16 * 1024];
-            int read;
-            while ((read = await body.ReadAsync(buffer, idle.Token)) > 0)
+
+            // The first bytes decide (nothing is sent before): a wide byte order mark means the page passes untouched.
+            var read = 0;
+            int got;
+            while (read < 4 && (got = await body.ReadAsync(buffer.AsMemory(read), idle.Token)) > 0)
+            {
+                read += got;
+            }
+
+            var wide = HasWideByteOrderMark(buffer.AsSpan(0, read));
+            http.Response.Headers[StatusHeader] = wide ? "skipped-charset" : "injected";
+            while (read > 0)
             {
                 await output.WriteAsync(buffer.AsMemory(0, read), idle.Token);
                 await output.FlushAsync(idle.Token);
                 idle.CancelAfter(IdleTimeout);
+                read = await body.ReadAsync(buffer, idle.Token);
             }
 
-            await output.WriteAsync(tag, idle.Token);
+            if (!wide)
+            {
+                await output.WriteAsync(tag, idle.Token);
+            }
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or HttpRequestException or OperationCanceledException)
         {
-            // The headers are gone already: cut the connection so the browser sees a broken page, not a complete one.
+            // Cut the connection so the browser sees a broken page, not a complete one.
             http.Abort();
         }
     }
@@ -224,7 +246,7 @@ internal static class BarInjection
     }
 
     /// <summary>An HTML page; <paramref name="utf16"/> when its charset isn't ASCII-compatible (the tag can't simply be appended).</summary>
-    private static bool IsHtml(string? contentType, out bool utf16)
+    internal static bool IsHtml(string? contentType, out bool utf16)
     {
         utf16 = false;
         if (!MediaTypeHeaderValue.TryParse(contentType, out var type) || !type.MediaType.Equals("text/html", StringComparison.OrdinalIgnoreCase))
@@ -232,9 +254,9 @@ internal static class BarInjection
             return false;
         }
 
-        var charset = type.Charset.Value ?? string.Empty;
+        var charset = HeaderUtilities.RemoveQuotes(type.Charset).Value?.Trim() ?? string.Empty;
         utf16 = charset.StartsWith("utf-16", StringComparison.OrdinalIgnoreCase) || charset.StartsWith("utf-32", StringComparison.OrdinalIgnoreCase) ||
-                charset.StartsWith("ucs", StringComparison.OrdinalIgnoreCase);
+                charset.StartsWith("ucs", StringComparison.OrdinalIgnoreCase) || charset.Equals("unicode", StringComparison.OrdinalIgnoreCase);
         return true;
     }
 

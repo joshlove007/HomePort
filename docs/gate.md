@@ -148,7 +148,7 @@ How it works:
   `Sec-Fetch-Dest` to https sites only, so the button needs the app on https. Frames, scripts, API calls, `HEAD`,
   WebSockets and HomePort's own host are never touched.
 - For candidates the gate asks the app for an uncompressed answer (`Accept-Encoding: identity`). Only a `200` with
-  `Content-Type: text/html` (an ASCII-compatible charset) that isn't a download (`Content-Disposition: attachment`) or
+  `Content-Type: text/html` in an ASCII-compatible encoding (no UTF-16 or UTF-32 charset or byte order mark) that isn't a download (`Content-Disposition: attachment`) or
   marked `Cache-Control: no-transform` is changed: decoded if the app compressed it anyway (gzip, br, deflate), passed
   on as it arrives (never held back whole) and followed by
   `<script src="/.homeport/bar.js" async></script>` after its last byte. `ETag`, `Content-Length`, `Accept-Ranges` and
