@@ -1,0 +1,23 @@
+@* A time in words ("3 hours ago"), with the full local date and time on hover and focus. *@
+@inject TimeProvider Time
+
+<MudTooltip Text="@Full" Inline="true">
+    <time datetime="@Value.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture)" tabindex="0" class="hp-access-time">@Prefix@Words</time><span class="hp-visually-hidden"> (@Full)</span>
+</MudTooltip>
+
+@code {
+    [CascadingParameter]
+    private BrowserTimeZone Zone { get; set; } = BrowserTimeZone.Utc;
+
+    /// <summary>A UTC time.</summary>
+    [Parameter, EditorRequired]
+    public DateTime Value { get; set; }
+
+    /// <summary>Put before the words, for example "Active ".</summary>
+    [Parameter]
+    public string? Prefix { get; set; }
+
+    private string Words => RelativeTime.Describe(Value, Time.GetUtcNow().UtcDateTime, Zone.Zone);
+
+    private string Full => Zone.Full(Value);
+}

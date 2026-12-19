@@ -8,8 +8,12 @@
 
 <PageTitle>Menu · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Menu</MudText>
-<MudText Class="mud-text-secondary mb-4">How the portal lists tabs. People can choose their own navigation style on their account page.</MudText>
+<div class="hp-page-header">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Menu</MudText>
+        <MudText Class="mud-text-secondary">How the portal lists tabs. People can choose their own navigation style on their account page.</MudText>
+    </div>
+</div>
 
 @if (_settings is null)
 {
@@ -24,7 +28,7 @@ else
                 <MudSelectItem T="string" Value="@PortalNavigation.Sidebar">Sidebar</MudSelectItem>
                 <MudSelectItem T="string" Value="@PortalNavigation.Launcher">App launcher</MudSelectItem>
             </MudSelect>
-            <MudSelect T="string" @bind-Value="_settings.UnsortedTabs" Label="Tabs without a category" Variant="Variant.Outlined">
+            <MudSelect T="string" @bind-Value="_settings.UnsortedTabs" Label="Tabs without a category" HelperText="Where the sidebar lists tabs that aren't in a category.">
                 <MudSelectItem T="string" Value="@("top")">Above the categories</MudSelectItem>
                 <MudSelectItem T="string" Value="@("bottom")">Below the categories</MudSelectItem>
             </MudSelect>
@@ -53,16 +57,16 @@ else
                               ErrorText="@($"Not an address like https://login.example.com: {string.Join(", ", _invalidSources)}")"
                               HelperText="One per line: https://host or https://host:port, nothing after it." />
             }
-            <div>
-                <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Save" OnClick="SaveAsync">Save</MudButton>
-            </div>
         </MudStack>
     </MudPaper>
+    <UnsavedChangesBar Dirty="_saved.IsDirty(_settings)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
 }
 
 @code {
     private PortalSettings? _settings;
     private List<string> _invalidSources = [];
+    private readonly FormSnapshot _saved = new();
+    private bool _busy;
 
     private protected override async Task LoadAsync()
     {
@@ -72,38 +76,49 @@ else
         settings.IconBackgrounds = settings.SubtleIconTiles ? "subtle" : "none";
         settings.FrameSources = settings.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
         _settings = settings;
+        _saved.Take(settings);
     }
 
+    private void Discard() => _settings = _saved.Restore<PortalSettings>();
+
     // Only these change; the rest of the section (sandbox, iframe permissions, Organizr's other keys) is kept.
-    private Task SaveAsync()
+    private async Task SaveAsync()
     {
-        var edited = _settings!;
+        var edited = FormSnapshot.Copy(_settings!);
         _invalidSources = [];
         var extra = edited.ExtraFrameSources(_invalidSources);
         if (edited.LimitsFrameSources && _invalidSources.Count > 0)
         {
-            return Task.CompletedTask;
+            return;
         }
 
-        return ChangeInScopeAsync(async (services, caller) =>
+        _busy = true;
+        try
         {
-            var store = services.GetRequiredService<SettingsStore>();
-            var stored = await store.GetAsync<Dictionary<string, System.Text.Json.Nodes.JsonNode?>>(PortalSettings.Section);
-            var before = await store.GetAsync<PortalSettings>(PortalSettings.Section);
-            stored["navigationStyle"] = PortalNavigation.Resolve(edited.NavigationStyle, null);
-            stored["unsortedTabs"] = edited.UnsortedAtBottom ? "bottom" : "top";
-            stored["expandCategoriesByDefault"] = edited.ExpandCategoriesByDefault;
-            stored["autoCollapseCategories"] = edited.AutoCollapseCategories;
-            stored["iconBackgrounds"] = edited.SubtleIconTiles ? "subtle" : "none";
-            var frameSources = edited.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
-            stored["frameSources"] = frameSources;
-            stored["frameSourcesList"] = string.Join('\n', extra);
-            AdminAudit.Add(services.GetRequiredService<HomePortDb>(), caller, Time, "config.update",
-                "Portal menu: navigationStyle, unsortedTabs, expandCategoriesByDefault, autoCollapseCategories, iconBackgrounds, " +
-                FrameSourcesAudit(before, frameSources, extra));
-            await store.SaveAsync(PortalSettings.Section, stored);
-            return null;
-        }, "Saved the menu settings");
+            await ChangeInScopeAsync(async (services, caller) =>
+            {
+                var store = services.GetRequiredService<SettingsStore>();
+                var stored = await store.GetAsync<Dictionary<string, System.Text.Json.Nodes.JsonNode?>>(PortalSettings.Section);
+                var before = await store.GetAsync<PortalSettings>(PortalSettings.Section);
+                stored["navigationStyle"] = PortalNavigation.Resolve(edited.NavigationStyle, null);
+                stored["unsortedTabs"] = edited.UnsortedAtBottom ? "bottom" : "top";
+                stored["expandCategoriesByDefault"] = edited.ExpandCategoriesByDefault;
+                stored["autoCollapseCategories"] = edited.AutoCollapseCategories;
+                stored["iconBackgrounds"] = edited.SubtleIconTiles ? "subtle" : "none";
+                var frameSources = edited.LimitsFrameSources ? PortalSettings.TabFrameSources : PortalSettings.AnyFrameSources;
+                stored["frameSources"] = frameSources;
+                stored["frameSourcesList"] = string.Join('\n', extra);
+                AdminAudit.Add(services.GetRequiredService<HomePortDb>(), caller, Time, "config.update",
+                    "Portal menu: navigationStyle, unsortedTabs, expandCategoriesByDefault, autoCollapseCategories, iconBackgrounds, " +
+                    FrameSourcesAudit(before, frameSources, extra));
+                await store.SaveAsync(PortalSettings.Section, stored);
+                return null;
+            }, "Saved the menu settings");
+        }
+        finally
+        {
+            _busy = false;
+        }
     }
 
     /// <summary>The frame sources part of the audit entry: what the setting went from and to, and the list when it changed.</summary>

@@ -1,0 +1,123 @@
+@* Group mappings as a two-column table (identity provider group -> HomePort group) with a preview of who ends up
+   where. Edits the rows in place; the page turns them into the stored mappings with GroupMappingRows.TryBuild. *@
+
+<div class="hp-access-mappings">
+    @if (Rows.Count == 0)
+    {
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">@EmptyText</MudText>
+    }
+    @foreach (var row in Rows)
+    {
+        var problem = GroupMappingRows.Problem(row, Rows);
+        var groupProblem = problem is not null && row.GroupId is null && !string.IsNullOrWhiteSpace(row.Source);
+        <div class="hp-access-mapping-row">
+            <MudTextField T="string" @bind-Value="row.Source" Label="Identity provider group" Placeholder="Name or id, for example Family"
+                          Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" ReadOnly="ReadOnly" MaxLength="GroupMappingRows.SourceLimit"
+                          Error="@(problem is not null && !groupProblem)" ErrorText="@problem" />
+            <MudIcon Icon="@Icons.Material.Filled.ArrowForward" Class="hp-access-mapping-arrow" aria-hidden="true" />
+            <MudSelect T="int?" @bind-Value="row.GroupId" Label="HomePort group" Variant="Variant.Outlined" Margin="Margin.Dense" ReadOnly="ReadOnly"
+                       Error="groupProblem" ErrorText="@problem">
+                @foreach (var group in Groups)
+                {
+                    <MudSelectItem T="int?" Value="group.Id">@group.Name</MudSelectItem>
+                }
+                @if (row.GroupId is { } id && Groups.All(g => g.Id != id))
+                {
+                    <MudSelectItem T="int?" Value="id">@MissingGroup</MudSelectItem>
+                }
+            </MudSelect>
+            @if (!ReadOnly)
+            {
+                <MudIconButton Icon="@Icons.Material.Outlined.Delete" OnClick="() => Rows.Remove(row)"
+                               aria-label="@(string.IsNullOrWhiteSpace(row.Source) ? "Remove this mapping" : $"Remove the mapping for {row.Source.Trim()}")" />
+            }
+        </div>
+    }
+    @if (!ReadOnly)
+    {
+        <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" OnClick="() => Rows.Add(new GroupMappingRow())" Class="mt-1">Add mapping</MudButton>
+    }
+
+    <div class="hp-access-preview" aria-live="polite">
+        <MudText Typo="Typo.subtitle2" HtmlTag="h3">Who goes where</MudText>
+        <ul>
+            @if (UsesInherited)
+            {
+                <li>@InheritedText</li>
+            }
+            @{ var (destinations, ignored) = Preview; }
+            @foreach (var (groupId, sources) in destinations)
+            {
+                <li>Members of @Join(sources) join <strong>@GroupName(groupId)</strong></li>
+            }
+            @foreach (var source in ignored)
+            {
+                <li>"@source" is ignored: already mapped above (names are compared without case or surrounding spaces)</li>
+            }
+            <li>Everyone else: @Fallback</li>
+        </ul>
+        <MudTextField T="string" @bind-Value="_sample" Label="Try someone's groups" Placeholder="Comma-separated, for example Family, Staff"
+                      Variant="Variant.Outlined" Margin="Margin.Dense" Immediate="true" Clearable="true" Class="hp-access-try" />
+        @if (!string.IsNullOrWhiteSpace(_sample))
+        {
+            <MudText Typo="Typo.body2" Class="mt-1">@SampleResult</MudText>
+        }
+    </div>
+</div>
+
+@code {
+    private const string MissingGroup = "A group that no longer exists";
+
+    private string? _sample;
+
+    [Parameter, EditorRequired]
+    public List<GroupMappingRow> Rows { get; set; } = [];
+
+    [Parameter, EditorRequired]
+    public IReadOnlyList<Group> Groups { get; set; } = [];
+
+    /// <summary>How several matches are settled (<c>OidcSettings.ModeFirst</c> and so on).</summary>
+    [Parameter]
+    public string Mode { get; set; } = HomePort.Web.Auth.Oidc.OidcSettings.ModeFirst;
+
+    /// <summary>What happens to someone no mapping matches, in words: "they get the default group (User)".</summary>
+    [Parameter, EditorRequired]
+    public string Fallback { get; set; } = string.Empty;
+
+    [Parameter]
+    public string EmptyText { get; set; } = "No mappings yet.";
+
+    [Parameter]
+    public bool ReadOnly { get; set; }
+
+    /// <summary>Mappings that apply while these rows are empty (a provider's page: the global ones), as sign-in does.</summary>
+    [Parameter]
+    public IReadOnlyDictionary<string, int>? Inherited { get; set; }
+
+    [Parameter]
+    public string InheritedText { get; set; } = "No mappings of its own, so the global ones apply:";
+
+    // The preview and the try-it box use exactly what sign-in would: stored keys as they are, the first match winning.
+    private IReadOnlyDictionary<string, int> Effective => GroupMappingRows.Effective(Rows, Inherited);
+
+    private bool UsesInherited => Inherited is { Count: > 0 } inherited && ReferenceEquals(Effective, inherited);
+
+    private (List<(int GroupId, List<string> Sources)> Destinations, List<string> Ignored) Preview => GroupMappingRows.Destinations(Effective);
+
+    private string SampleResult
+    {
+        get
+        {
+            var groups = (_sample ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            return HomePort.Web.Auth.Oidc.GroupMapper.Map(groups, Effective, Mode) is { } id
+                ? $"They'd join {GroupName(id)}."
+                : $"No mapping matches: {Fallback}";
+        }
+    }
+
+    // TODO: switch to the shared GroupLabels helper (Components/Admin/GroupLabels.cs) once it lands.
+    private string GroupName(int id) => Groups.FirstOrDefault(g => g.Id == id)?.Name ?? MissingGroup.ToLowerInvariant();
+
+    private static string Join(List<string> sources) =>
+        sources.Count == 1 ? $"\"{sources[0]}\"" : string.Join(", ", sources.Take(sources.Count - 1).Select(s => $"\"{s}\"")) + $" or \"{sources[^1]}\"";
+}

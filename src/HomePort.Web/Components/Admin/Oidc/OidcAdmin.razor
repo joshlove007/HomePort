@@ -4,16 +4,32 @@
 @attribute [AdminNav("Single sign-on", Icon = Icons.Material.Filled.Key, Group = "Sign-in & SSO", Order = 31)]
 @inject IServiceScopeFactory Scopes
 @inject ISnackbar Snackbar
+@inject IDialogService Dialogs
 @inject NavigationManager Navigation
+@inject EntraCertificate Certificates
+@inject TimeProvider Time
 
 <PageTitle>Single sign-on · HomePort</PageTitle>
+@* In the body: a page's HeadContent would replace the layout's (only one shows). *@
+<link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-4">Single sign-on</MudText>
+<BrowserZone>
+<div class="hp-access-head">
+    <div>
+        <MudText Typo="Typo.h5" HtmlTag="h1">Single sign-on</MudText>
+        <MudText Typo="Typo.body2" Class="mud-text-secondary">Let people sign in with an identity provider such as Microsoft Entra ID or Synology, and choose which HomePort group they get.</MudText>
+    </div>
+</div>
 <OidcExpiryAlerts />
 
 @if (_settings is null)
 {
-    <MudProgressLinear Indeterminate="true" />
+    <div class="hp-access-providers" aria-busy="true">
+        @for (var i = 0; i < 4; i++)
+        {
+            <MudSkeleton SkeletonType="SkeletonType.Rectangle" Height="112px" Class="hp-access-skeleton" />
+        }
+    </div>
 }
 else
 {
@@ -22,34 +38,75 @@ else
         <MudAlert Severity="Severity.Info" Class="mb-4">Only Admins can change who can sign in and which group people get. You can choose the auto-redirect.</MudAlert>
     }
 
-    <MudCard Outlined="true" Class="mb-6">
+    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Providers</MudText>
+    <ul class="hp-access-providers">
+        @foreach (var preset in OidcPresets.All)
+        {
+            var provider = _config!.GetProvider(preset.Id);
+            var name = preset.NameFor(provider);
+            var (status, tone) = Status(provider);
+            <li class="hp-access-provider">
+                <span class="hp-access-tile hp-access-tile-logo" aria-hidden="true"><ProviderLogo ProviderId="@preset.Id" Size="24" /></span>
+                <div class="hp-access-provider-body">
+                    <div class="hp-access-provider-name">@name</div>
+                    <div class="hp-access-person-email">@Kind(preset.Id)</div>
+                    <div class="hp-access-methods mt-2">
+                        <span class="hp-access-pill hp-access-pill-@tone">@status</span>
+                        @if (_expiry.FirstOrDefault(w => w.ProviderId == preset.Id && w.DaysLeft <= OidcExpiry.WarnDays) is { } due)
+                        {
+                            <span class="hp-access-pill @(due.DaysLeft < 0 ? "hp-access-pill-error" : "hp-access-pill-warn")">
+                                @(due.DaysLeft < 0 ? $"{Capital(due.What)} expired" : due.DaysLeft == 0 ? $"{Capital(due.What)} expires today" : $"{Capital(due.What)} expires in {due.DaysLeft} day{(due.DaysLeft == 1 ? "" : "s")}")
+                            </span>
+                        }
+                    </div>
+                </div>
+                <div class="hp-access-provider-actions">
+                    <MudButton Variant="Variant.Outlined" Size="Size.Small" Href="@($"/admin/oidc/{preset.Id}")" aria-label="@($"Edit {name}")">Edit</MudButton>
+                    @if (_config.IsUsable(preset.Id) && !_myLinks.Any(l => l.Provider == preset.Id))
+                    {
+                        <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="@(() => Link(preset.Id))" aria-label="@($"Link my account to {name}")">Link my account</MudButton>
+                    }
+                </div>
+            </li>
+        }
+    </ul>
+
+    <MudCard Outlined="true" Class="mb-6 mt-6">
         <MudCardContent>
+            <MudText Typo="Typo.h6" HtmlTag="h2">Sign-in</MudText>
             <MudSwitch @bind-Value="_settings.Enabled" Color="Color.Primary" Label="Allow signing in with an identity provider" Disabled="@(!_isAdmin)" />
             <MudText Typo="Typo.body2" Class="mud-text-secondary mt-1">The sign-in page layout and the session length are part of the sign-in page's settings.</MudText>
             <MudSwitch @bind-Value="_settings.AutoRedirect" Color="Color.Primary" Label="Send the sign-in page straight to a provider" Class="mt-4" />
-            <MudSelect T="string" @bind-Value="_settings.AutoRedirectProvider" Label="Provider to send it to" Disabled="@(!_settings.AutoRedirect)">
+            <MudSelect T="string" @bind-Value="_settings.AutoRedirectProvider" Label="Provider to send it to" Disabled="@(!_settings.AutoRedirect)" Variant="Variant.Outlined" Margin="Margin.Dense" Class="mt-2">
                 @foreach (var preset in OidcPresets.All)
                 {
                     <MudSelectItem Value="@preset.Id">@preset.NameFor(_config!.GetProvider(preset.Id))</MudSelectItem>
                 }
             </MudSelect>
-            <MudSwitch @bind-Value="_settings.AutoCreateUsers" Color="Color.Primary" Label="Create an account on someone's first sign-in" Class="mt-4" Disabled="@(!_isAdmin)" />
+
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">New accounts</MudText>
+            <MudSwitch @bind-Value="_settings.AutoCreateUsers" Color="Color.Primary" Label="Create an account on someone's first sign-in" Disabled="@(!_isAdmin)" />
             <MudSwitch @bind-Value="_settings.LinkExistingUsers" Color="Color.Primary" Label="Link a first sign-in to the account with the same verified email (never admin accounts)" Disabled="@(!_isAdmin)" />
-            <MudSelect T="int?" @bind-Value="_settings.DefaultGroupId" Label="Group when no mapping matches" Class="mt-4" Disabled="@(!_isAdmin)">
-                <MudSelectItem Value="@((int?)null)">The default group</MudSelectItem>
+            <MudSelect T="int?" @bind-Value="_settings.DefaultGroupId" Label="Group when no mapping matches" Class="mt-4" Disabled="@(!_isAdmin)" Variant="Variant.Outlined" Margin="Margin.Dense">
+                <MudSelectItem Value="@((int?)null)">The default group (@DefaultGroupName)</MudSelectItem>
                 @foreach (var group in _groups)
                 {
-                    <MudSelectItem Value="@((int?)group.Id)">@group.Name (@group.Id)</MudSelectItem>
+                    <MudSelectItem Value="@((int?)group.Id)">@group.Name</MudSelectItem>
                 }
             </MudSelect>
-            <MudTextField @bind-Value="_settings.GroupClaim" Label="Group claim" HelperText="The ID token claim that lists someone's groups, usually groups." Class="mt-4" ReadOnly="@(!_isAdmin)" />
-            <MudTextField @bind-Value="_mappings" Label="Group mappings" Lines="5" Class="mt-4" ReadOnly="@(!_isAdmin)"
-                          HelperText='Identity provider group (name or id) to HomePort group id, as JSON: {"HomePort Admins": 0, "Family": 4}. Providers can override this.' />
-            <MudSelect T="string" @bind-Value="_settings.GroupMappingMode" Label="When several groups match" Class="mt-4" Disabled="@(!_isAdmin)">
+
+            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Group mappings</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary mb-3">
+                Give people a HomePort group from the groups their identity provider says they're in. A provider can have mappings of its own instead.
+            </MudText>
+            <GroupMappingEditor Rows="_mappingRows" Groups="_groups" Mode="@_settings.GroupMappingMode" ReadOnly="@(!_isAdmin)"
+                                Fallback="@Fallback" EmptyText="No mappings yet: everyone gets the group above." />
+            <MudSelect T="string" @bind-Value="_settings.GroupMappingMode" Label="When several groups match" Class="mt-4" Disabled="@(!_isAdmin)" Variant="Variant.Outlined" Margin="Margin.Dense">
                 <MudSelectItem Value="@OidcSettings.ModeFirst">Use the first match</MudSelectItem>
                 <MudSelectItem Value="@OidcSettings.ModeHighest">Use the most privileged</MudSelectItem>
                 <MudSelectItem Value="@OidcSettings.ModeLowest">Use the least privileged</MudSelectItem>
             </MudSelect>
+            <MudTextField @bind-Value="_settings.GroupClaim" Label="Group claim" HelperText="The ID token claim that lists someone's groups, usually groups." Class="mt-4" ReadOnly="@(!_isAdmin)" Variant="Variant.Outlined" Margin="Margin.Dense" />
             <MudSwitch @bind-Value="_settings.UpdateGroupsOnLogin" Color="Color.Primary" Label="Update people's group on every sign-in when a mapping matches" Class="mt-4" Disabled="@(!_isAdmin)" />
         </MudCardContent>
         <MudCardActions>
@@ -57,60 +114,38 @@ else
         </MudCardActions>
     </MudCard>
 
-    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Providers</MudText>
-    <MudSimpleTable Outlined="true" Class="mb-6">
-        <thead>
-            <tr><th>Provider</th><th>Status</th><th></th></tr>
-        </thead>
-        <tbody>
-            @foreach (var preset in OidcPresets.All)
-            {
-                var provider = _config!.GetProvider(preset.Id);
-                <tr>
-                    <td><MudLink Href="@($"/admin/oidc/{preset.Id}")">@preset.NameFor(provider)</MudLink> <span class="mud-text-secondary">(@preset.Id)</span></td>
-                    <td>
-                        @if (provider.Enabled)
-                        {
-                            <MudChip T="string" Color="Color.Success" Size="Size.Small">Enabled</MudChip>
-                        }
-                        else
-                        {
-                            <MudChip T="string" Size="Size.Small">Off</MudChip>
-                        }
-                    </td>
-                    <td style="text-align: right">
-                        <MudButton Size="Size.Small" Href="@($"/admin/oidc/{preset.Id}")">Configure</MudButton>
-                        @if (_config!.IsUsable(preset.Id) && !_myLinks.Any(l => l.Provider == preset.Id))
-                        {
-                            <MudButton Size="Size.Small" Variant="Variant.Outlined" OnClick="@(() => Link(preset.Id))">Link my account</MudButton>
-                        }
-                    </td>
-                </tr>
-            }
-        </tbody>
-    </MudSimpleTable>
-
     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Your linked sign-ins</MudText>
     @if (_myLinks.Count == 0)
     {
-        <MudText Class="mud-text-secondary">None yet. Admin accounts are never linked automatically: use "Link my account" above.</MudText>
+        <MudText Class="mud-text-secondary">
+            None yet.
+            @if (OidcPresets.All.Any(p => _config!.IsUsable(p.Id)))
+            {
+                <text>Admin accounts are never linked automatically: use "Link my account" on a provider above.</text>
+            }
+            else
+            {
+                <text>Once a provider is on, you can link your account to it here.</text>
+            }
+        </MudText>
     }
     else
     {
-        <MudSimpleTable Outlined="true">
-            <tbody>
-                @foreach (var link in _myLinks)
-                {
-                    <tr>
-                        <td>@(OidcPresets.Find(link.Provider)?.NameFor(_config!.GetProvider(link.Provider)) ?? link.Provider)</td>
-                        <td>Linked @link.Linked.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</td>
-                        <td style="text-align: right"><MudButton Size="Size.Small" Color="Color.Error" OnClick="@(() => UnlinkAsync(link))" Disabled="_busy">Remove</MudButton></td>
-                    </tr>
-                }
-            </tbody>
-        </MudSimpleTable>
+        <ul class="hp-access-links">
+            @foreach (var link in _myLinks)
+            {
+                var name = OidcPresets.Find(link.Provider)?.NameFor(_config!.GetProvider(link.Provider)) ?? "Single sign-on";
+                <li>
+                    <span class="hp-access-tile hp-access-tile-logo" aria-hidden="true"><ProviderLogo ProviderId="@link.Provider" /></span>
+                    <span class="hp-access-links-name">@name</span>
+                    <span class="mud-text-secondary">Linked <LocalTime Value="link.Linked" /></span>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" OnClick="@(() => UnlinkAsync(link, name))" Disabled="_busy" aria-label="@($"Remove your {name} sign-in")">Remove</MudButton>
+                </li>
+            }
+        </ul>
     }
 }
+</BrowserZone>
 
 @code {
     [CascadingParameter]
@@ -118,12 +153,37 @@ else
 
     private OidcConfig? _config;
     private OidcSettings? _settings;
-    private string? _mappings;
+    private List<GroupMappingRow> _mappingRows = [];
+    private IReadOnlyList<OidcExpiryWarning> _expiry = [];
     private List<Group> _groups = [];
     private List<ExternalLogin> _myLinks = [];
     private CurrentUser _caller = CurrentUser.Guest;
     private bool _isAdmin;
     private bool _busy;
+
+    // TODO: switch to the shared GroupLabels helper (Components/Admin/GroupLabels.cs) once it lands.
+    private string GroupName(int id) => _groups.FirstOrDefault(g => g.Id == id)?.Name ?? "a group that no longer exists";
+
+    private string DefaultGroupName => _groups.FirstOrDefault(g => g.IsDefault)?.Name ?? GroupName(GroupLevels.User);
+
+    private string Fallback => GroupMappingRows.Fallback(_settings?.DefaultGroupId is { } id ? GroupName(id) : $"the default group, {DefaultGroupName}");
+
+    private (string Text, string Tone) Status(OidcProviderSettings provider) =>
+        !provider.Enabled ? (string.IsNullOrWhiteSpace(provider.ClientId) ? "Not set up" : "Off", "neutral")
+        : !_settings!.Enabled ? ("Paused: single sign-on is off", "warn")
+        : ("On", "ok");
+
+    private static string Kind(string providerId) => providerId switch
+    {
+        OidcPresets.Entra => "Microsoft Entra ID",
+        OidcPresets.Synology => "Synology SSO Server",
+        "pocketid" => "Pocket ID",
+        "google" => "Google accounts",
+        "generic" => "Any OpenID Connect provider",
+        _ => "OpenID Connect",
+    };
+
+    private static string Capital(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
 
     protected override async Task OnInitializedAsync()
     {
@@ -139,7 +199,8 @@ else
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         _config = await OidcConfig.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), CancellationToken.None);
         _settings = _config.Global;
-        _mappings = GroupMapper.Format(_settings.GroupMappings ?? []);
+        _mappingRows = GroupMappingRows.From(_settings.GroupMappings);
+        _expiry = OidcExpiry.All(_config, Certificates.Current, Time.GetUtcNow().UtcDateTime);
         _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
         _myLinks = await db.ExternalLogins.AsNoTracking()
             .Where(l => l.UserId == _caller.Id && !ExternalLoginKinds.NotSso.Contains(l.Provider))
@@ -147,9 +208,30 @@ else
             .ToListAsync();
     }
 
+    /// <summary>
+    /// Gets the form ready to send, or says what's wrong. Only an Admin's form carries group changes: anyone else's sends
+    /// the claim and mappings back exactly as loaded, so the server sees no privilege change in them.
+    /// </summary>
+    internal static string? PrepareSave(OidcSettings settings, IReadOnlyList<GroupMappingRow> rows, bool isAdmin)
+    {
+        if (!isAdmin)
+        {
+            return null;
+        }
+
+        if (!GroupMappingRows.TryBuild(rows, out var mappings, out var error))
+        {
+            return error;
+        }
+
+        settings.GroupClaim = string.IsNullOrWhiteSpace(settings.GroupClaim) ? "groups" : settings.GroupClaim.Trim();
+        settings.GroupMappings = mappings;
+        return null;
+    }
+
     private async Task SaveAsync()
     {
-        if (!GroupMapper.TryParse(_mappings, out var mappings, out var error))
+        if (PrepareSave(_settings!, _mappingRows, _isAdmin) is { } error)
         {
             Snackbar.Add(error, Severity.Error);
             return;
@@ -158,9 +240,7 @@ else
         _busy = true;
         try
         {
-            _settings!.GroupClaim = string.IsNullOrWhiteSpace(_settings.GroupClaim) ? "groups" : _settings.GroupClaim.Trim();
-            _settings.GroupMappings = mappings;
-            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings, CancellationToken.None) is { } refused)
+            if (await OidcAdminActions.SaveGlobalAsync(Scopes, _caller, _settings!, CancellationToken.None) is { } refused)
             {
                 Snackbar.Add(refused, Severity.Error);
             }
@@ -180,8 +260,13 @@ else
     private void Link(string providerId) =>
         Navigation.NavigateTo($"/oidc/{providerId}/link?rd={Uri.EscapeDataString("/admin/oidc")}", forceLoad: true);
 
-    private async Task UnlinkAsync(ExternalLogin link)
+    private async Task UnlinkAsync(ExternalLogin link, string name)
     {
+        if (!await UserConfirmDialog.AskAsync(Dialogs, new("Remove linked sign-in", $"Stop signing in to HomePort with {name}? You can link it again later.", "Remove")))
+        {
+            return;
+        }
+
         _busy = true;
         try
         {
