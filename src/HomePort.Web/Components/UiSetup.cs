@@ -11,10 +11,26 @@ internal static class UiSetup
     public static void AddHomePortUi(this WebApplicationBuilder builder)
     {
         builder.Services.AddRazorComponents()
-            .AddInteractiveServerComponents();
+            .AddInteractiveServerComponents()
+            // The live connection starts with the state carried over from prerendering (the header, an Overview),
+            // which grows with real data (avatars, many tabs, audit lines). 32 KB, the default, was too small.
+            .AddHubOptions(options => options.MaximumReceiveMessageSize = 512 * 1024);
         // HomePort sets CSP and X-Frame-Options itself (see SecurityHeaders) so framing can be allowed for configured origins.
         builder.Services.AddAntiforgery(options => options.SuppressXFrameOptionsHeader = true);
-        builder.Services.AddMudServices();
+        builder.Services.AddMudServices(mud =>
+        {
+            // One place for every message: bottom centre (never over the header), short, gone after 4 seconds.
+            mud.SnackbarConfiguration.PositionClass = MudBlazor.Defaults.Classes.Position.BottomCenter;
+            mud.SnackbarConfiguration.VisibleStateDuration = 4000;
+            mud.SnackbarConfiguration.ShowTransitionDuration = 150;
+            mud.SnackbarConfiguration.HideTransitionDuration = 150;
+            mud.SnackbarConfiguration.NewestOnTop = false;
+            mud.SnackbarConfiguration.PreventDuplicates = true;
+            mud.SnackbarConfiguration.MaxDisplayedSnackbars = 3;
+            mud.SnackbarConfiguration.ShowCloseIcon = true;
+        });
+        // Outlined, dense inputs on every admin form (see MudInputDefaults).
+        builder.Services.AddScoped<Microsoft.AspNetCore.Components.IComponentActivator, MudInputDefaults>();
         builder.Services.AddScoped<Admin.AdminChanges>();
     }
 

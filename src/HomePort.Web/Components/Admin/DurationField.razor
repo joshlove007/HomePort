@@ -1,0 +1,59 @@
+@* A duration stored in milliseconds, edited as a number and a unit in words (see Durations). *@
+
+<div class="hp-duration">
+    <MudNumericField T="decimal" Immediate="true" Label="@Label" Value="_amount" ValueChanged="AmountChangedAsync" Min="0" Max="Durations.MaxAmount(_unit)" HelperText="@HelperText"
+                     Disabled="Disabled" Class="hp-duration-amount" />
+    <MudSelect T="DurationUnit" Label="Unit" Value="_unit" ValueChanged="UnitChangedAsync" Disabled="Disabled" Class="hp-duration-unit"
+               aria-label="@($"{Label}: unit")">
+        @foreach (var unit in Units)
+        {
+            <MudSelectItem T="DurationUnit" Value="unit">@Durations.Name(unit, _amount)</MudSelectItem>
+        }
+    </MudSelect>
+</div>
+
+@code {
+    private static readonly DurationUnit[] Units = [DurationUnit.Seconds, DurationUnit.Minutes, DurationUnit.Hours];
+
+    private decimal _amount;
+    private DurationUnit _unit = DurationUnit.Seconds;
+
+    /// <summary>The stored value, in milliseconds.</summary>
+    [Parameter]
+    public int Milliseconds { get; set; }
+
+    [Parameter]
+    public EventCallback<int> MillisecondsChanged { get; set; }
+
+    [Parameter, EditorRequired]
+    public string Label { get; set; } = string.Empty;
+
+    [Parameter]
+    public string? HelperText { get; set; }
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    // Only re-split when the value changed from outside (loaded, discarded), so "90 seconds" typed stays that way.
+    protected override void OnParametersSet()
+    {
+        if (Durations.ToMilliseconds(_amount, _unit) != Milliseconds)
+        {
+            (_amount, _unit) = Durations.FromMilliseconds(Milliseconds);
+        }
+    }
+
+    private Task AmountChangedAsync(decimal amount)
+    {
+        (_amount, var milliseconds) = Durations.Edit(amount, _unit);
+        return MillisecondsChanged.InvokeAsync(milliseconds);
+    }
+
+    // Changing the unit keeps the number ("5", then "minutes", means five minutes), as far as the new unit holds it.
+    private Task UnitChangedAsync(DurationUnit unit)
+    {
+        _unit = unit;
+        (_amount, var milliseconds) = Durations.Edit(_amount, _unit);
+        return MillisecondsChanged.InvokeAsync(milliseconds);
+    }
+}

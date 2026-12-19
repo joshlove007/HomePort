@@ -33,6 +33,44 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         Assert.All(AdminNav.Items, item => Assert.False(string.IsNullOrEmpty(item.Icon), $"{item.Href} has no icon"));
 
     [Fact]
+    public async Task A_long_tab_list_does_not_grow_the_state_an_admin_page_carries_to_its_live_connection()
+    {
+        // Admin never shows the launcher, so the tab list mustn't ride along with the header: with real data it pushed
+        // the circuit's first message past SignalR's size limit and every admin control stopped responding.
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-state", GroupLevels.Admin));
+        var before = PersistedStateLength(await GetHtmlAsync(client, "/admin/tabs"));
+        await _factory.UpdateAsync(db =>
+        {
+            for (var i = 0; i < 60; i++)
+            {
+                db.Tabs.Add(new Tab
+                {
+                    Name = $"Shell state app {i} with a fairly long name",
+                    Type = TabType.Iframe,
+                    Url = $"https://app{i}.example.test/some/long/path/to/the/dashboard",
+                    Image = $"https://icons.example.test/app{i}.svg",
+                    Enabled = true,
+                    GroupId = GroupLevels.Guest,
+                });
+            }
+
+            return db.SaveChangesAsync(Ct);
+        });
+
+        var after = PersistedStateLength(await GetHtmlAsync(client, "/admin/tabs"));
+
+        Assert.True(after - before < 1024, $"Carried-over state grew by {after - before} characters for 60 tabs");
+    }
+
+    private static int PersistedStateLength(string html)
+    {
+        const string Marker = "<!--Blazor-Server-Component-State:";
+        var start = html.IndexOf(Marker, StringComparison.Ordinal);
+        Assert.True(start >= 0, "No carried-over component state in the page");
+        return html.IndexOf("-->", start, StringComparison.Ordinal) - start;
+    }
+
+    [Fact]
     public async Task Widget_settings_pages_are_listed_on_the_homepage_page_not_in_the_drawer()
     {
         using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-widgets", GroupLevels.CoAdmin));
