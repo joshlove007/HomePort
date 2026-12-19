@@ -11,122 +11,131 @@
 
 <PageTitle>Tautulli · Homepage · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Tautulli</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    Library stats and the most watched and popular movies, TV, users and platforms of the last 30 days, from Tautulli.
-    HomePort calls Tautulli from the server, so the API key never reaches anyone's browser. Switch the card on and choose
-    who sees it on <MudLink Href="/admin/homepage">Homepage widgets</MudLink>; each block below has its own group as well.
-    The same connection gives the Plex card its viewers' friendly names, when that's switched on there.
-</MudText>
-
-@if (_form is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudStack Spacing="4">
-        <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText></MudCardHeader>
-            <MudCardContent>
-                @if (!_isAdmin)
-                {
-                    <MudAlert Severity="Severity.Info" Class="mb-3">Only admins can change the URL, the API key and the certificate options, or test the connection.</MudAlert>
-                }
-                <MudGrid>
-                    <MudItem xs="12" md="6">
-                        <MudTextField T="string" Label="Tautulli URL" @bind-Value="_form.Url" Disabled="!_isAdmin" HelperText="For example http://tautulli.lan:8181" />
-                    </MudItem>
-                    <MudItem xs="12" md="6">
-                        <MudTextField T="string" Label="API key" @bind-Value="_apiKey" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
-                                      HelperText="Write-only. Leave as it is to keep it, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
-                    </MudItem>
-                    <MudItem xs="12">
-                        <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
-                        <MudSwitch T="bool" @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
-                                   Label="Check the certificate against the custom CA (uploaded on Homepage widgets)" />
-                        @if (SkipsCertificateCheck)
-                        {
-                            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
-                                The certificate isn't checked@(IsIpAddress ? " (an https URL with an IP address never is)" : string.Empty), so anyone between
-                                HomePort and Tautulli could read the API key.
-                            </MudAlert>
-                        }
-                    </MudItem>
-                </MudGrid>
-            </MudCardContent>
-        </MudCard>
-
-        <MudCard Outlined="true">
-            <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText></MudCardHeader>
-            <MudCardContent>
-                <MudGrid>
-                    <MudItem xs="12" md="6">
-                        <MudTextField T="string" Label="Title" @bind-Value="_form.Header" MaxLength="100" />
-                    </MudItem>
-                    <MudItem xs="12" md="3">
-                        <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Label="Show the title" />
-                    </MudItem>
-                    <MudItem xs="12" md="3">
-                        <MudNumericField T="int" Label="Refresh (seconds, 0 = once)" @bind-Value="_refreshSeconds" Min="0" Max="HomepageRules.MaxRefreshSeconds" HideSpinButtons="true" />
-                    </MudItem>
-
-                    <MudItem xs="12" md="4">
-                        <MudSwitch T="bool" @bind-Value="_form.Libraries" Color="Color.Primary" Label="Library stats" />
-                    </MudItem>
-                    <MudItem xs="12" md="4">
-                        @GroupPicker("Who sees library stats", _form.LibraryGroupId, id => _form.LibraryGroupId = id)
-                    </MudItem>
-                    <MudItem xs="12" md="4">
-                        <MudTextField T="string" Label="Leave out these libraries" @bind-Value="_form.LibraryStatsExclude" HelperText="Library section ids, comma separated" />
-                    </MudItem>
-
-                    <MudItem xs="12" md="4">
-                        <MudSwitch T="bool" @bind-Value="_form.TopMovies" Color="Color.Primary" Label="Most watched movies" />
-                        <MudSwitch T="bool" @bind-Value="_form.PopularMovies" Color="Color.Primary" Label="Most popular movies" />
-                        <MudSwitch T="bool" @bind-Value="_form.TopTv" Color="Color.Primary" Label="Most watched TV" />
-                        <MudSwitch T="bool" @bind-Value="_form.PopularTv" Color="Color.Primary" Label="Most popular TV" />
-                    </MudItem>
-                    <MudItem xs="12" md="4">
-                        @GroupPicker("Who sees movies and TV", _form.ViewsGroupId, id => _form.ViewsGroupId = id)
-                    </MudItem>
-                    <MudItem xs="12" md="4">
-                        <MudTextField T="string" Label="Leave out items from these libraries" @bind-Value="_form.ViewingStatsExclude" HelperText="Library section ids, comma separated" />
-                    </MudItem>
-
-                    <MudItem xs="12" md="4">
-                        <MudSwitch T="bool" @bind-Value="_form.TopUsers" Color="Color.Primary" Label="Most active users" />
-                        <MudSwitch T="bool" @bind-Value="_form.TopPlatforms" Color="Color.Primary" Label="Most active platforms" />
-                        <MudSwitch T="bool" @bind-Value="_form.FriendlyName" Color="Color.Primary" Label="Users by their Tautulli friendly name" />
-                    </MudItem>
-                    <MudItem xs="12" md="4">
-                        @GroupPicker("Who sees users and platforms", _form.MiscGroupId, id => _form.MiscGroupId = id)
-                    </MudItem>
-                    @if (_form.SocksEnabled)
-                    {
-                        <MudItem xs="12">
-                            <MudAlert Severity="Severity.Info">
-                                The imported API pass-through setting (Organizr's "socks") is kept, but HomePort doesn't offer the pass-through yet.
-                            </MudAlert>
-                        </MudItem>
-                    }
-                </MudGrid>
-            </MudCardContent>
-        </MudCard>
-
-        <div class="d-flex gap-2">
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin">Test connection</MudButton>
-        </div>
-
-        @if (_test is { } test)
+<AdminPageShell Title="Tautulli">
+    <DescriptionContent>
+        Library stats and the most watched and popular movies, TV, users and platforms of the last 30 days, from Tautulli.
+        HomePort calls Tautulli from the server, so the API key never reaches anyone's browser. Each block below has its own group.
+        The same connection gives the Plex card its viewers' friendly names, when that's switched on there.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_form is null)
         {
-            <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
         }
-    </MudStack>
-}
+        else
+        {
+            <MudStack Spacing="4">
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText></MudCardHeader>
+                    <MudCardContent>
+                        @if (!_isAdmin)
+                        {
+                            <MudAlert Severity="Severity.Info" Class="mb-3">Only admins can change the URL, the API key and the certificate options, or test the connection.</MudAlert>
+                        }
+                        <MudGrid>
+                            <MudItem xs="12" md="6">
+                                <MudTextField T="string" Label="Tautulli URL" @bind-Value="_form.Url" Disabled="!_isAdmin" HelperText="For example http://tautulli.lan:8181" />
+                            </MudItem>
+                            <MudItem xs="12" md="6">
+                                <MudTextField T="string" Label="API key" @bind-Value="_apiKey" InputType="InputType.Password" Disabled="!_isAdmin" autocomplete="new-password"
+                                              HelperText="Write-only. Leave as it is to keep it, clear it to remove it. Type it again when you change the URL or weaken the certificate check." />
+                            </MudItem>
+                            <MudItem xs="12">
+                                <MudSwitch T="bool" @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+                                <MudSwitch T="bool" @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
+                                           Label="Check the certificate against the custom CA (uploaded on Homepage widgets)" />
+                                @if (SkipsCertificateCheck)
+                                {
+                                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+                                        The certificate isn't checked@(IsIpAddress ? " (an https URL with an IP address never is)" : string.Empty), so anyone between
+                                        HomePort and Tautulli could read the API key.
+                                    </MudAlert>
+                                }
+                            </MudItem>
+                        </MudGrid>
+                    </MudCardContent>
+                </MudCard>
+
+                <MudCard Outlined="true">
+                    <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">Card</MudText></MudCardHeader>
+                    <MudCardContent>
+                        <MudGrid>
+                            <MudItem xs="12" md="6">
+                                <MudTextField T="string" Label="Title" @bind-Value="_form.Header" MaxLength="100" />
+                            </MudItem>
+                            <MudItem xs="12" md="3">
+                                <MudSwitch T="bool" @bind-Value="_form.HeaderToggle" Color="Color.Primary" Label="Show the title" />
+                            </MudItem>
+                            <MudItem xs="12" md="3">
+                                <MudNumericField T="int" Label="Refresh (seconds, 0 = once)" @bind-Value="_refreshSeconds" Min="0" Max="HomepageRules.MaxRefreshSeconds" HideSpinButtons="true" />
+                            </MudItem>
+
+                            <MudItem xs="12" md="4">
+                                <MudSwitch T="bool" @bind-Value="_form.Libraries" Color="Color.Primary" Label="Library stats" />
+                            </MudItem>
+                            <MudItem xs="12" md="4">
+                                @GroupPicker("Who sees library stats", _form.LibraryGroupId, id => _form.LibraryGroupId = id)
+                            </MudItem>
+                            <MudItem xs="12" md="4">
+                                <MudTextField T="string" Label="Leave out these libraries" @bind-Value="_form.LibraryStatsExclude" HelperText="Library section ids, comma separated" />
+                            </MudItem>
+
+                            <MudItem xs="12" md="4">
+                                <MudSwitch T="bool" @bind-Value="_form.TopMovies" Color="Color.Primary" Label="Most watched movies" />
+                                <MudSwitch T="bool" @bind-Value="_form.PopularMovies" Color="Color.Primary" Label="Most popular movies" />
+                                <MudSwitch T="bool" @bind-Value="_form.TopTv" Color="Color.Primary" Label="Most watched TV" />
+                                <MudSwitch T="bool" @bind-Value="_form.PopularTv" Color="Color.Primary" Label="Most popular TV" />
+                            </MudItem>
+                            <MudItem xs="12" md="4">
+                                @GroupPicker("Who sees movies and TV", _form.ViewsGroupId, id => _form.ViewsGroupId = id)
+                            </MudItem>
+                            <MudItem xs="12" md="4">
+                                <MudTextField T="string" Label="Leave out items from these libraries" @bind-Value="_form.ViewingStatsExclude" HelperText="Library section ids, comma separated" />
+                            </MudItem>
+
+                            <MudItem xs="12" md="4">
+                                <MudSwitch T="bool" @bind-Value="_form.TopUsers" Color="Color.Primary" Label="Most active users" />
+                                <MudSwitch T="bool" @bind-Value="_form.TopPlatforms" Color="Color.Primary" Label="Most active platforms" />
+                                <MudSwitch T="bool" @bind-Value="_form.FriendlyName" Color="Color.Primary" Label="Users by their Tautulli friendly name" />
+                            </MudItem>
+                            <MudItem xs="12" md="4">
+                                @GroupPicker("Who sees users and platforms", _form.MiscGroupId, id => _form.MiscGroupId = id)
+                            </MudItem>
+                            @if (_form.SocksEnabled)
+                            {
+                                <MudItem xs="12">
+                                    <MudAlert Severity="Severity.Info">
+                                        The imported API pass-through setting (Organizr's "socks") is kept, but HomePort doesn't offer the pass-through yet.
+                                    </MudAlert>
+                                </MudItem>
+                            }
+                        </MudGrid>
+                    </MudCardContent>
+                </MudCard>
+
+                <div class="d-flex gap-2">
+                    <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy || !_isAdmin">Test connection</MudButton>
+                </div>
+
+                @if (_test is { } test)
+                {
+                    <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
+                }
+            </MudStack>
+        }
+
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _form, _apiKey, _refreshSeconds };
+
+    private Task DiscardAsync() => LoadAsync();
+
     private TautulliSettings? _form;
     private string? _apiKey;
     private int _refreshSeconds;
@@ -153,6 +162,7 @@ else
         _refreshSeconds = _form.RefreshMs / 1000;
         _groups = await db.Groups.AsNoTracking().OrderBy(g => g.Id).ToListAsync();
         _isAdmin = await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is { GroupId: GroupLevels.Admin };
+        _saved.Take(Snapshot);
     }
 
     private RenderFragment GroupPicker(string label, int value, Action<int> changed) => __builder =>

@@ -5,66 +5,64 @@
 @using HomePort.Integrations.Indexers
 @using HomePort.Web.Admin
 
-<div class="hp-page-header">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">@App.Title</MudText>
-        <MudText Class="mud-text-secondary">
-            A search over @App.Title's indexers on the homepage. HomePort talks to @App.Title from the server, so the API key never
-            reaches anyone's browser. Switch the card on, and choose who sees it and how often it refreshes, at the top of this page.
-        </MudText>
-    </div>
-</div>
-
-@if (_form is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    @if (!_isAdmin)
-    {
-        <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">@IndexerAdmin.AdminsOnly</MudAlert>
-    }
-    <MudPaper Outlined="true" Class="pa-4 mb-4">
-        <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-        <MudTextField T="string" @bind-Value="_form.Settings.Url" Label="URL" Placeholder="@App.UrlExample" Class="mt-2" Disabled="!_isAdmin"
-                      MaxLength="IndexerAdmin.MaxUrlLength" HelperText="@($"The address HomePort's server uses to reach {App.Title}.")" />
-        <MudTextField T="string" @bind-Value="_form.ApiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
-                      autocomplete="new-password" MaxLength="IndexerAdmin.MaxApiKeyLength"
-                      HelperText="@($"From {App.Title}'s settings. Write-only: leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check.")" />
-        <MudSwitch T="bool" @bind-Value="_form.Settings.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
-        <MudSwitch T="bool" @bind-Value="_form.Settings.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
-                   Label="Check the HTTPS certificate against the custom CA uploaded under Widgets" />
-        @if (SkipsCertificateCheck)
+<AdminPageShell Title="@App.Title">
+    <DescriptionContent>
+        A search over @App.Title's indexers on the homepage. HomePort talks to @App.Title from the server, so the API key never
+        reaches anyone's browser.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_form is null)
         {
-            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
-                The certificate check is off for this URL, so anyone who can get between HomePort and @App.Title could read the API key.
-                Use a host name with a trusted certificate, or your uploaded CA, to have it checked.
-            </MudAlert>
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
         }
-        <div class="mt-4">
-            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="@(_busy || !_isAdmin)">Test connection</MudButton>
-        </div>
-        @if (_test is { } test)
+        else
         {
-            <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
+            @if (!_isAdmin)
+            {
+                <MudAlert Severity="Severity.Info" Dense="true" Class="mb-4">@IndexerAdmin.AdminsOnly</MudAlert>
+            }
+            <MudPaper Outlined="true" Class="pa-4 mb-4">
+                <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+                <MudTextField T="string" @bind-Value="_form.Settings.Url" Label="URL" Placeholder="@App.UrlExample" Class="mt-2" Disabled="!_isAdmin"
+                              MaxLength="IndexerAdmin.MaxUrlLength" HelperText="@($"The address HomePort's server uses to reach {App.Title}.")" />
+                <MudTextField T="string" @bind-Value="_form.ApiKey" Label="API key" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
+                              autocomplete="new-password" MaxLength="IndexerAdmin.MaxApiKeyLength"
+                              HelperText="@($"From {App.Title}'s settings. Write-only: leave as is to keep the stored key, clear it to remove it. Type it again when you change the URL or weaken the certificate check.")" />
+                <MudSwitch T="bool" @bind-Value="_form.Settings.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+                <MudSwitch T="bool" @bind-Value="_form.Settings.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin"
+                           Label="Check the HTTPS certificate against the custom CA uploaded under Widgets" />
+                @if (SkipsCertificateCheck)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">
+                        The certificate check is off for this URL, so anyone who can get between HomePort and @App.Title could read the API key.
+                        Use a host name with a trusted certificate, or your uploaded CA, to have it checked.
+                    </MudAlert>
+                }
+                <div class="mt-4">
+                    <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="@(_busy || !_isAdmin)">Test connection</MudButton>
+                </div>
+                @if (_test is { } test)
+                {
+                    <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" Class="mt-4" role="status">@test.Message</MudAlert>
+                }
+            </MudPaper>
+
+            <MudPaper Outlined="true" Class="pa-4">
+                <MudText Typo="Typo.h6" HtmlTag="h2">Search results</MudText>
+                <MudSwitch T="bool" @bind-Value="_form.Settings.BlackholeDownload" Color="Color.Primary" Class="mt-2" Disabled="!_isAdmin"
+                           Label="@($"Admins and Co-Admins can {App.SendLabel.ToLowerInvariant()}")" />
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                    @(App == IndexerApp.Jackett
+                        ? "Adds a button to each search result that has Jackett save it in its blackhole folder, set in Jackett's own settings, where a download client can pick it up."
+                        : "Adds a button to each search result that has Prowlarr hand it to its download client, as its own search page does.")
+                    Everyone else who sees the card can search, but not download.
+                </MudText>
+            </MudPaper>
+
+            <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
         }
-    </MudPaper>
-
-    <MudPaper Outlined="true" Class="pa-4">
-        <MudText Typo="Typo.h6" HtmlTag="h2">Search results</MudText>
-        <MudSwitch T="bool" @bind-Value="_form.Settings.BlackholeDownload" Color="Color.Primary" Class="mt-2" Disabled="!_isAdmin"
-                   Label="@($"Admins and Co-Admins can {App.SendLabel.ToLowerInvariant()}")" />
-        <MudText Typo="Typo.body2" Class="mud-text-secondary">
-            @(App == IndexerApp.Jackett
-                ? "Adds a button to each search result that has Jackett save it in its blackhole folder, set in Jackett's own settings, where a download client can pick it up."
-                : "Adds a button to each search result that has Prowlarr hand it to its download client, as its own search page does.")
-            Everyone else who sees the card can search, but not download.
-        </MudText>
-    </MudPaper>
-
-    <UnsavedChangesBar Dirty="_saved.IsDirty(_form)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
-}
+    </ChildContent>
+</AdminPageShell>
 
 @code {
     [Parameter]

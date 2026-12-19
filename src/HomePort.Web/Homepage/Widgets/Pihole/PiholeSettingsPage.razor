@@ -10,54 +10,63 @@
 
 <PageTitle>Pi-hole · Homepage · Admin · HomePort</PageTitle>
 
-<MudText Typo="Typo.h5" HtmlTag="h1" Class="mb-2">Pi-hole</MudText>
-<MudText Class="mud-text-secondary mb-4">
-    Queries, blocked queries and the most blocked domains from Pi-hole v6. HomePort signs in to Pi-hole's API from the
-    server and reuses one session per Pi-hole, so the password never reaches anyone's browser. Switch the card on and
-    choose who sees it under <MudLink Href="/admin/homepage">Homepage widgets</MudLink>.
-</MudText>
+<AdminPageShell Title="Pi-hole">
+    <DescriptionContent>
+        Queries, blocked queries and the most blocked domains from Pi-hole v6. HomePort signs in to Pi-hole's API from the
+        server and reuses one session per Pi-hole, so the password never reaches anyone's browser.
+    </DescriptionContent>
+    <ChildContent>
+        @if (_form is null)
+        {
+            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+        }
+        else
+        {
+            <MudCard Outlined="true" Class="mb-4">
+                <MudCardContent>
+                    <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
+                    @if (!_isAdmin)
+                    {
+                        <MudAlert Severity="Severity.Info" Class="my-2">Only admins can change the addresses, the password and the certificate options.</MudAlert>
+                    }
+                    <MudTextField @bind-Value="_form.Url" Label="Pi-hole URL" Placeholder="http://pi.hole" Class="mt-2" Disabled="!_isAdmin" MaxLength="PiholeAdmin.MaxUrlLength"
+                                  HelperText="The address HomePort's server uses. Several Pi-holes: up to four addresses, separated by commas." />
+                    <MudTextField @bind-Value="_token" Label="Password or app password" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
+                                  MaxLength="PiholeAdmin.MaxTokenLength" autocomplete="new-password"
+                                  HelperText="Write-only. Empty when Pi-hole has no password. With two-factor sign-in on, use an app password (Settings > Web interface / API). Several Pi-holes: one per address, separated by commas, in the same order. Type it again when you change an address or weaken the certificate check." />
+                    <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
+                    <MudSwitch @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin" Label="Check the HTTPS certificate against the custom CA uploaded under Homepage widgets" />
 
-@if (_form is null)
-{
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-}
-else
-{
-    <MudCard Outlined="true" Class="mb-4">
-        <MudCardContent>
-            <MudText Typo="Typo.h6" HtmlTag="h2">Connection</MudText>
-            @if (!_isAdmin)
+                    <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Card</MudText>
+                    <MudSwitch @bind-Value="_form.HeaderToggle" Color="Color.Primary" Class="mt-2" Label="Show the title" />
+                    <MudSwitch @bind-Value="_form.ShowTopBlocked" Color="Color.Primary" Label="List the most blocked domains" />
+                    <MudSwitch @bind-Value="_form.Combine" Color="Color.Primary" Label="Several Pi-holes: show them as one set of totals" />
+                    <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
+                                     HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
+                </MudCardContent>
+                <MudCardActions>
+                    <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" >Test connection</MudButton>
+                </MudCardActions>
+            </MudCard>
+
+            @if (_test is { } test)
             {
-                <MudAlert Severity="Severity.Info" Class="my-2">Only admins can change the addresses, the password and the certificate options.</MudAlert>
+                <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
             }
-            <MudTextField @bind-Value="_form.Url" Label="Pi-hole URL" Placeholder="http://pi.hole" Class="mt-2" Disabled="!_isAdmin" MaxLength="PiholeAdmin.MaxUrlLength"
-                          HelperText="The address HomePort's server uses. Several Pi-holes: up to four addresses, separated by commas." />
-            <MudTextField @bind-Value="_token" Label="Password or app password" InputType="InputType.Password" Class="mt-4" Disabled="!_isAdmin"
-                          MaxLength="PiholeAdmin.MaxTokenLength" autocomplete="new-password"
-                          HelperText="Write-only. Empty when Pi-hole has no password. With two-factor sign-in on, use an app password (Settings > Web interface / API). Several Pi-holes: one per address, separated by commas, in the same order. Type it again when you change an address or weaken the certificate check." />
-            <MudSwitch @bind-Value="_form.DisableCertCheck" Color="Color.Warning" Class="mt-4" Disabled="!_isAdmin" Label="Don't check the HTTPS certificate" />
-            <MudSwitch @bind-Value="_form.UseCustomCertificate" Color="Color.Primary" Disabled="!_isAdmin" Label="Check the HTTPS certificate against the custom CA uploaded under Homepage widgets" />
+        }
 
-            <MudText Typo="Typo.h6" HtmlTag="h2" Class="mt-6">Card</MudText>
-            <MudSwitch @bind-Value="_form.HeaderToggle" Color="Color.Primary" Class="mt-2" Label="Show the title" />
-            <MudSwitch @bind-Value="_form.ShowTopBlocked" Color="Color.Primary" Label="List the most blocked domains" />
-            <MudSwitch @bind-Value="_form.Combine" Color="Color.Primary" Label="Several Pi-holes: show them as one set of totals" />
-            <MudNumericField T="int" @bind-Value="_refreshSeconds" Label="Refresh (seconds)" Min="0" Max="HomepageRules.MaxRefreshSeconds" Class="mt-4"
-                             HideSpinButtons="true" HelperText="@($"{HomepageCards.MinRefreshMs / 1000} or more; 0 loads once when the page opens.")" />
-        </MudCardContent>
-        <MudCardActions>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-            <MudButton Variant="Variant.Outlined" OnClick="TestAsync" Disabled="_busy" Class="ml-2">Test connection</MudButton>
-        </MudCardActions>
-    </MudCard>
-
-    @if (_test is { } test)
-    {
-        <MudAlert Severity="@(test.Ok ? Severity.Success : Severity.Error)" role="status">@test.Message</MudAlert>
-    }
-}
+        <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="DiscardAsync" />
+    </ChildContent>
+</AdminPageShell>
 
 @code {
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _form, _token, _refreshSeconds };
+
+    private Task DiscardAsync() => LoadAsync();
+
     private PiholeSettings? _form;
     private string? _token;
     private int _refreshSeconds;
@@ -74,6 +83,7 @@ else
         _token = await services.GetRequiredService<SecretStore>().ExistsAsync(PiholeSettings.TokenSecret) ? SecretStore.Masked : string.Empty;
         _refreshSeconds = _form.RefreshMs / 1000;
         _isAdmin = await ResolveCallerAsync(db, Caller, Time.GetUtcNow().UtcDateTime, CancellationToken.None) is { GroupId: GroupLevels.Admin };
+        _saved.Take(Snapshot);
     }
 
     private PiholeForm Form()

@@ -14,12 +14,7 @@
 <link rel="stylesheet" href="@Assets["css/admin-access.css"]" />
 
 <BrowserZone>
-<div class="hp-access-head">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Single sign-on</MudText>
-        <MudText Typo="Typo.body2" Class="mud-text-secondary">Let people sign in with an identity provider such as Microsoft Entra ID or Synology, and choose which HomePort group they get.</MudText>
-    </div>
-</div>
+<AdminPageShell Title="Single sign-on" Description="Let people sign in with an identity provider such as Microsoft Entra ID or Synology, and choose which HomePort group they get.">
 <OidcExpiryAlerts />
 
 @if (_settings is null)
@@ -44,14 +39,14 @@ else
         {
             var provider = _config!.GetProvider(preset.Id);
             var name = preset.NameFor(provider);
-            var (status, tone) = Status(provider);
+            var (status, why) = Status(provider);
             <li class="hp-access-provider">
                 <span class="hp-access-tile hp-access-tile-logo" aria-hidden="true"><ProviderLogo ProviderId="@preset.Id" Size="24" /></span>
                 <div class="hp-access-provider-body">
                     <div class="hp-access-provider-name">@name</div>
                     <div class="hp-access-person-email">@Kind(preset.Id)</div>
                     <div class="hp-access-methods mt-2">
-                        <span class="hp-access-pill hp-access-pill-@tone">@status</span>
+                        <StatusBadge Status="status" Title="@why" />
                         @if (_expiry.FirstOrDefault(w => w.ProviderId == preset.Id && w.DaysLeft <= OidcExpiry.WarnDays) is { } due)
                         {
                             <span class="hp-access-pill @(due.DaysLeft < 0 ? "hp-access-pill-error" : "hp-access-pill-warn")">
@@ -110,9 +105,6 @@ else
             <MudTextField @bind-Value="_settings.GroupClaim" Label="Group claim" HelperText="The ID token claim that lists someone's groups, usually groups." Class="mt-4" ReadOnly="@(!_isAdmin)" Variant="Variant.Outlined" Margin="Margin.Dense" />
             <MudSwitch @bind-Value="_settings.UpdateGroupsOnLogin" Color="Color.Primary" Label="Update people's group on every sign-in when a mapping matches" Class="mt-4" Disabled="@(!_isAdmin)" />
         </MudCardContent>
-        <MudCardActions>
-            <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="SaveAsync" Disabled="_busy">Save</MudButton>
-        </MudCardActions>
     </MudCard>
 
     <MudText Typo="Typo.h6" HtmlTag="h2" Class="mb-2">Your linked sign-ins</MudText>
@@ -145,7 +137,10 @@ else
             }
         </ul>
     }
+
+    <UnsavedChangesBar Dirty="_saved.IsDirty(Snapshot)" Busy="_busy" OnSave="SaveAsync" OnDiscard="LoadAsync" />
 }
+</AdminPageShell>
 </BrowserZone>
 
 @code {
@@ -161,16 +156,22 @@ else
     private CurrentUser _caller = CurrentUser.Guest;
     private bool _isAdmin;
     private bool _busy;
+    private readonly FormSnapshot _saved = new();
+
+    // What the unsaved-changes bar compares; Discard reads the saved settings again.
+    private object Snapshot => new { _settings, _mappingRows };
 
     // TODO: switch to the shared GroupLabels helper (Components/Admin/GroupLabels.cs) once it lands.
     private string GroupName(int id) => _groups.FirstOrDefault(g => g.Id == id)?.Name ?? "a group that no longer exists";
 
     private string DefaultGroupName => _groups.FirstOrDefault(g => g.IsDefault)?.Name ?? GroupName(GroupLevels.User);
 
-    private (string Text, string Tone) Status(OidcProviderSettings provider) =>
-        !provider.Enabled ? (string.IsNullOrWhiteSpace(provider.ClientId) ? "Not set up" : "Off", "neutral")
-        : !_settings!.Enabled ? ("Paused: single sign-on is off", "warn")
-        : ("On", "ok");
+    // The admin status words: on the sign-in page (OK), on but missing what sign-in needs, or not in use.
+    private (AdminStatus Status, string Why) Status(OidcProviderSettings provider) =>
+        !provider.Enabled ? (AdminStatus.Off, "Not on the sign-in page")
+        : string.IsNullOrWhiteSpace(provider.ClientId) ? (AdminStatus.NeedsSetup, "On, but it has no client id yet")
+        : !_settings!.Enabled ? (AdminStatus.Off, "Paused: single sign-on is off")
+        : (AdminStatus.Ok, "On the sign-in page");
 
     private static string Kind(string providerId) => providerId switch
     {
@@ -205,6 +206,7 @@ else
             .Where(l => l.UserId == _caller.Id && !ExternalLoginKinds.NotSso.Contains(l.Provider))
             .OrderBy(l => l.Provider)
             .ToListAsync();
+        _saved.Take(Snapshot);
     }
 
     /// <summary>

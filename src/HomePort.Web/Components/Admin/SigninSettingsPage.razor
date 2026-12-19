@@ -20,13 +20,7 @@
 
 <PageTitle>Sign-in · Admin · HomePort</PageTitle>
 
-<div class="hp-page-header">
-    <div>
-        <MudText Typo="Typo.h5" HtmlTag="h1">Sign-in</MudText>
-        <MudText Class="mud-text-secondary">How people sign in, what the sign-in page says and how long sessions last.</MudText>
-    </div>
-</div>
-
+<AdminPageShell Title="Sign-in" Description="How people sign in, what the sign-in page says and how long sessions last.">
 @if (_signin is not null && _ldap is not null)
 {
     <MudStack Spacing="4">
@@ -42,9 +36,6 @@
                                 <MudSelectItem Value="@LdapSettings.Both">The directory, then HomePort accounts</MudSelectItem>
                                 <MudSelectItem Value="@LdapSettings.External">The directory only</MudSelectItem>
                             </MudSelect>
-                        </MudItem>
-                        <MudItem xs="12" md="6">
-                            <MudSwitch T="bool" @bind-Value="_ldap.Enabled" Color="Color.Primary" Label="Use the LDAP / Active Directory settings below" />
                         </MudItem>
                         <MudItem xs="12" md="4">
                             <MudNumericField T="int" Immediate="true" Label="Remember me for" @bind-Value="_signin.RememberMeDays" Min="1" Max="365"
@@ -157,9 +148,16 @@
             <MudCard Outlined="true">
                 <MudCardHeader><MudText Typo="Typo.h6" HtmlTag="h2">LDAP / Active Directory</MudText></MudCardHeader>
                 <MudCardContent>
+                    <MudSwitch T="bool" @bind-Value="_ldap.Enabled" Color="Color.Primary" Label="Sign people in with a directory (LDAP or Active Directory)" />
+                    @if (!_ldap.Enabled)
+                    {
+                        <MudText Typo="Typo.body2" Class="mud-text-secondary">Off. Turn it on to set up the servers, the lookup account and the certificate.</MudText>
+                    }
+                    @* The directory's fields only matter while it's on, so they fold away until then (what's saved stays saved). *@
+                    <MudCollapse Expanded="_ldap.Enabled">
                     @if (_savedIssuer is not null && IssuerOf(_hosts, _ldap) != _savedIssuer)
                     {
-                        <MudAlert Severity="Severity.Warning" Class="mb-3">
+                        <MudAlert Severity="Severity.Warning" Class="my-3">
                             You changed the servers or base DN. When you save, every account linked to the directory (admins
                             included) is moved to the new one and can then sign in through it. Only do this for the same
                             directory under a new address.
@@ -239,6 +237,7 @@
                             <MudButton Variant="Variant.Outlined" OnClick="TestLoginAsync" Disabled="_busy">Test sign-in</MudButton>
                         </MudItem>
                     </MudGrid>
+                    </MudCollapse>
                 </MudCardContent>
             </MudCard>
         }
@@ -272,6 +271,7 @@
     </MudStack>
     <UnsavedChangesBar Dirty="_saved.IsDirty(CurrentForm)" Busy="_busy" OnSave="SaveAsync" OnDiscard="Discard" />
 }
+</AdminPageShell>
 
 @code {
     private SigninSettings? _signin;
