@@ -42,6 +42,41 @@ internal sealed class PortalSettings
     /// </summary>
     public string IconBackgrounds { get; set; } = "none";
 
+    /// <summary>
+    /// <c>any</c> (the default: the portal may frame any http(s) page) or <c>tabs</c> (only the origins of the caller's
+    /// iframe tabs plus <see cref="FrameSourcesList"/>, CSP <c>frame-src</c>). HomePort's own, set on Admin › Portal › Menu.
+    /// </summary>
+    public string FrameSources { get; set; } = AnyFrameSources;
+
+    /// <summary>Extra origins the portal may frame when <see cref="FrameSources"/> is <c>tabs</c>, separated by spaces, commas or new lines.</summary>
+    public string FrameSourcesList { get; set; } = string.Empty;
+
+    public const string AnyFrameSources = "any";
+
+    public const string TabFrameSources = "tabs";
+
+    [JsonIgnore]
+    public bool LimitsFrameSources => string.Equals(FrameSources?.Trim(), TabFrameSources, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The valid origins in <see cref="FrameSourcesList"/>; <paramref name="invalid"/> gets the entries that aren't one.</summary>
+    public IReadOnlyList<string> ExtraFrameSources(List<string>? invalid = null)
+    {
+        var origins = new List<string>();
+        foreach (var entry in (FrameSourcesList ?? string.Empty).Split([' ', ',', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (Hosting.SecurityHeaders.TryNormalizeOrigin(entry, out var origin))
+            {
+                origins.Add(origin);
+            }
+            else
+            {
+                invalid?.Add(entry);
+            }
+        }
+
+        return [.. origins.Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
     [JsonIgnore]
     public bool SubtleIconTiles => string.Equals(IconBackgrounds?.Trim(), "subtle", StringComparison.OrdinalIgnoreCase);
 
@@ -60,7 +95,7 @@ internal sealed class PortalSettings
     private static string? Join(IReadOnlyList<string> tokens, string separator) => tokens.Count == 0 ? null : string.Join(separator, tokens);
 
     // Only lowercase words with dashes get through, so a setting can't smuggle anything else into an attribute or header.
-    private static List<string> Tokens(string? list) =>
+    internal static List<string> Tokens(string? list) =>
         [.. (list ?? string.Empty)
             .Split([',', ' ', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(token => token.ToLowerInvariant())
