@@ -30,8 +30,9 @@ You need:
 - If Organizr uses single sign-on: admin access to the identity provider's app registration (Entra admin center,
   Synology SSO Server, ...) to add a second redirect URI.
 - If Organizr signs people in through Active Directory or LDAP over LDAPS or StartTLS: the directory's CA certificate
-  (root and intermediates, PEM or DER; public, no private key). Organizr never checked the directory's certificate;
-  HomePort does, see [import.md](import.md#ldap).
+  as PEM (root and intermediates; public, no private key) and the directory server's name as its certificate names it.
+  Organizr never checked the directory's certificate; HomePort does, and needs both before the first sign-in, see
+  [step 6](#directory-over-ldaps-or-starttls-trust-its-ca-before-the-first-sign-in).
 - A DNS name for the test host that resolves to the reverse proxy, and a certificate that covers it (a wildcard
   certificate covers both names).
 - A sign-in you can fall back on that doesn't depend on single sign-on: an Admin account with a password Organizr
@@ -163,18 +164,47 @@ the final re-import.
 sudo docker exec homeport dotnet HomePort.Web.dll admin list-admins
 ```
 
-Every Admin line ends with `can sign in yes` or `no`. Fix the account you'll use ([admin-cli.md](admin-cli.md#cutover-signing-in-as-an-imported-admin)):
+Every Admin line ends with `can sign in yes` or `no`.
+
+### Directory over LDAPS or StartTLS: trust its CA before the first sign-in
+
+HomePort checks the directory's certificate (Organizr never did): it must chain to the CA HomePort trusts, and the
+server name in the LDAP settings must match the certificate (an IP address fails unless the certificate lists it).
+Set this up **before anyone signs in**. In `external` mode it's the only way in for an Admin without working single
+sign-on: that mode checks the directory and nothing else, so neither `admin set-password` nor the password form at
+`/signin?local=1` gets past a directory HomePort refuses, and the CA upload page needs a signed-in Admin.
+
+1. Put the directory's CA (root and any intermediates, PEM, certificates only, no private key, at most 64 KB) where
+   HomePort looks for an uploaded one, readable by the container's user:
+
+   ```bash
+   sudo mkdir -p /volume1/docker/homeport/config/certs
+   sudo cp /path/to/directory-root-ca.pem /volume1/docker/homeport/config/certs/ldap-ca.pem
+   sudo chown -R 1654:1654 /volume1/docker/homeport/config/certs
+   sudo chmod 700 /volume1/docker/homeport/config/certs
+   sudo chmod 600 /volume1/docker/homeport/config/certs/ldap-ca.pem
+   ```
+
+   HomePort reads it at the next directory connection (no restart) and builds `certs/ldap-ca.d/` next to it itself,
+   so the folder must stay writable by uid 1654. While the file is there, only it is trusted for the directory. It's the
+   same file *Upload CA certificate* on `/admin/signin` writes, so you can replace it there later.
+2. The server name has to be one the certificate names. If Organizr's host field holds an IP address, in `external`
+   mode change `authBackendHost` in **your copy** of `config.php` to the directory server's name before importing
+   (Organizr's own file stays as it is), and again before the final re-import. In `both` mode you can instead change it
+   on `/admin/signin` after signing in; that asks for the bind password again and moves the directory links with it.
+
+Then sign in with a directory account (below) and press *Test LDAP* on `/admin/signin`. A
+`certificate verify failed` there means the CA or the name is wrong.
+
+### Fix the account and sign in
+
+Fix the account you'll use ([admin-cli.md](admin-cli.md#cutover-signing-in-as-an-imported-admin)):
 `link-ldap` for a directory account without a link, `set-password` for a local one (typed at the prompt, never on the
-command line), `link-oidc <user> entra <object id>` to use Entra (admins are never linked automatically), and
-`reset-2fa` only if the authenticator app is gone.
+command line; not used in `external` mode), `link-oidc <user> entra <object id>` to use Entra (admins are never linked
+automatically), and `reset-2fa` only if the authenticator app is gone.
 
 Sign in on the test host in a private window. If the sign-in page jumps straight to a provider, use
 `/signin?local=1`. Then turn on two-factor sign-in for that account if it doesn't have it (`/account/security`).
-
-If the directory uses LDAPS or StartTLS, do this now, before anything else depends on it: *Admin > Sign-in*
-(`/admin/signin`), LDAP card, *Upload CA certificate*, then *Test LDAP*. The server names must match the directory's
-certificate: an IP address in Organizr's host field fails the check, so change it to the DC's name. Changing the
-servers asks for the bind password again.
 
 ## 7. Check everything on the test host
 
@@ -282,23 +312,34 @@ Once the switch is settled you can retire the nginx gate, one host at a time, wi
 
 For the built-in gate:
 
-1. On *Admin > Gate* (`/admin/gate`) set the LAN networks and add the app for one host, mapping the nginx rule:
+1. **Turn the gate on.** On *Admin > Gate* (`/admin/gate`) switch on *Proxy the hosts below*, fill in *LAN networks*,
+   and save with the bar at the bottom of the page. The gate is off by default, and saving an app doesn't turn it on:
+   while it's off nothing is proxied, so a host you point at HomePort gets HomePort's own pages instead of the app.
+2. **Add the app** for one host, mapping the nginx rule. New apps start at group 4 (User), so always set *Highest group
+   allowed* to the old threshold, or an Admin-only host or path opens to every User:
 
    | nginx gate | Built-in gate |
    | --- | --- |
    | Whole host behind `auth_request`, home network let in by `satisfy any` | Mode `lan`, *Highest group allowed* = the old threshold |
-   | Whole host behind `auth_request`, no LAN bypass | Mode `gate` |
+   | Whole host behind `auth_request`, no LAN bypass | Mode `gate`, *Highest group allowed* = the old threshold |
    | Home network only, nobody from outside | No exact match: `lan` mode still lets allowed people in from outside. Keep such hosts on nginx, or put an access control profile on the reverse proxy rule. |
-   | Public app with protected paths (`/admin`) | Mode `paths`. The listed paths need sign-in for everyone, home network included. |
+   | Public app with protected paths (`/admin`) | Mode `paths`, *Highest group allowed* = the old threshold. The listed paths need sign-in for everyone, home network included. |
 
    The backend URL must be reachable **from inside the HomePort container**: `127.0.0.1` is the container itself.
    Use the host's LAN address, or the `homeport` network's gateway (`10.250.80.1` with the default subnet) for an app on
    host networking. An app published only on the host's `127.0.0.1` can't be reached from the container at all.
-2. Point that host's reverse proxy rule at `HTTP` / `localhost` / `8090` (with the WebSocket header if the app needs
+3. Point that host's reverse proxy rule at `HTTP` / `localhost` / `8090` (with the WebSocket header if the app needs
    it). HomePort picks the app by host name.
-3. Check: from outside, signed out you get HomePort's sign-in and come back to the page; too low a group gets a 403 page;
-   at home it opens. *Admin > Gate* shows the app as up.
-4. Next host. When none is left on nginx, stop the gate container.
+4. Check, by the app's mode (*Admin > Gate* should also show the app as up). Everywhere, "denied" means: signed out,
+   HomePort's sign-in page and back to the page afterwards; signed in with a group above the threshold, a 403 page.
+
+   | Mode | At home | From outside |
+   | --- | --- | --- |
+   | `lan` | Opens without signing in | Denied unless signed in at or below the threshold |
+   | `gate` | Denied unless signed in at or below the threshold (no home bypass) | Same |
+   | `paths` | Other paths open signed out; the protected paths are denied unless signed in at or below the threshold | Same |
+
+5. Next host. When none is left on nginx, stop the gate container.
 
 Rolling one host back is pointing its rule at the nginx gate again.
 
@@ -336,7 +377,8 @@ Before the switch:
 - [ ] HomePort is healthy on the test host, no "Ignored X-Forwarded" warning, admin pages respond.
 - [ ] Dry-run report read: no skipped users, every warning handled or accepted, unmapped features checked.
 - [ ] `admin list-admins` shows the Admin you'll use with `can sign in yes`, and you signed in with it.
-- [ ] LDAPS/StartTLS: CA uploaded, *Test LDAP* passes, a directory user can sign in.
+- [ ] LDAPS/StartTLS: CA in `config/certs/ldap-ca.pem` before the first sign-in, server name matches the certificate,
+      *Test LDAP* passes, a directory user can sign in.
 - [ ] Each SSO provider works on the test host (extra redirect URI registered).
 - [ ] Tabs, categories, groups, users and homepage widgets match Organizr.
 - [ ] `/api/v2/auth/0` without a cookie answers `401`; signed in, `/api/v2/auth/<your group>` answers `200`.

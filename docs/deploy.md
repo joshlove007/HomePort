@@ -320,9 +320,15 @@ steps below are the short version.
      [Single sign-on redirect URIs](#9-single-sign-on-redirect-uris),
    - an Admin account can open the admin pages (this also proves the WebSocket header works).
 
-   If AD sign-in uses LDAPS or StartTLS with a certificate from your own CA, upload that CA on *Admin > Sign-in*
-   (`/admin/signin`, LDAP card, *Upload CA certificate*) and use the server name the certificate names, not an IP
-   address; on Linux the "don't check the certificate" switch has no effect. See
+   If AD sign-in uses LDAPS or StartTLS with a certificate from your own CA, HomePort has to trust that CA, and the
+   server name in the LDAP settings must match the certificate (not an IP address); on Linux the "don't check the
+   certificate" switch has no effect. Put the CA in place **before the first sign-in**: as PEM (certificates only) at
+   `/volume1/docker/homeport/config/certs/ldap-ca.pem`, the folder and file owned by `1654:1654` (folder 700, file 600),
+   the same file *Upload CA certificate* on `/admin/signin` writes. HomePort picks it up at the next directory
+   connection. With LDAP in `external` mode this is required when no Admin has working single sign-on: that mode never
+   checks local passwords, so neither `set-password` nor `/signin?local=1` gets an Admin in to reach the upload page.
+   If Organizr's server field is an IP address, put the server's name in your copy of `config.php`
+   (`authBackendHost`) before importing. Details: [cutover.md](cutover.md#directory-over-ldaps-or-starttls-trust-its-ca-before-the-first-sign-in),
    [import.md](import.md#ldap). If AD sign-in still fails with a TLS or certificate error here, stop and sort that out
    before switching.
 4. **Final re-import** right before the switch (step 7 again) if Organizr changed meanwhile. A re-import overwrites
