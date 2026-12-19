@@ -167,6 +167,7 @@ internal static partial class MediaEndpoints
     private static IResult CompatFailure(HttpContext http, MediaServerApp app, string what, Exception exception)
     {
         LogLoadFailed(Logger(http), app.Type, what, exception.GetType().Name);
+        UpstreamReads.Failed(http);
         return exception is HttpRequestException { StatusCode: not null }
             ? OrganizrResponse.Error($"{app.Title} API error", StatusCodes.Status401Unauthorized, Array.Empty<object>())
             : OrganizrResponse.Error($"{app.Title} connection error", StatusCodes.Status422UnprocessableEntity, new[] { $"{app.Title} couldn't be reached." });
