@@ -130,7 +130,8 @@ nothing else. Existing examples: `Hosting/HostingSetup.cs`, `Auth/AuthSetup.cs`,
   `accessGeneration` settings row, which forward auth treats as part of the generation. Forward auth reads
   `PRAGMA data_version` on a connection of its own (`Gate/DatabaseVersion`) on every check and reads the row again
   (one read shared by every check waiting) only when that moved. A command's revocation therefore reaches forward auth
-  on its next check.
+  on its next check. `data_version` only compares on one connection, so when that connection is reopened (switching the
+  journal mode does) `DatabaseVersion` hands out a number it never gave before and the row is read again.
 - People see and end their own sessions at `/account/sessions`; admins and co-admins see anyone's from the users page
   (`Users/Sessions/`). Session ids never reach the browser: pages name a session by `SessionConsole.Handle(id)` and
   only match it against the owner's own sessions.
