@@ -75,4 +75,26 @@ internal sealed record SecurityAlertNetwork(Func<bool, HttpMessageHandler> Creat
     /// <summary>Only the host, for the delivery list and the audit log: a webhook's path can carry a token.</summary>
     public static string HostOf(string url) =>
         Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : "an invalid address";
+
+    /// <summary>
+    /// Whether two server addresses are the same server: scheme and host without regard to case (as URLs and DNS treat
+    /// them), the same port, and the rest (path and query, which servers may read with case) exactly. A trailing slash
+    /// doesn't count.
+    /// </summary>
+    public static bool SameServer(string? a, string? b)
+    {
+        a = a?.Trim() ?? string.Empty;
+        b = b?.Trim() ?? string.Empty;
+        if (!Uri.TryCreate(a, UriKind.Absolute, out var first) || !Uri.TryCreate(b, UriKind.Absolute, out var second))
+        {
+            return string.Equals(a.TrimEnd('/'), b.TrimEnd('/'), StringComparison.Ordinal);
+        }
+
+        return string.Equals(first.Scheme, second.Scheme, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(first.IdnHost, second.IdnHost, StringComparison.OrdinalIgnoreCase) &&
+               first.Port == second.Port &&
+               string.Equals(Rest(first), Rest(second), StringComparison.Ordinal);
+
+        static string Rest(Uri uri) => uri.GetComponents(UriComponents.PathAndQuery, UriFormat.UriEscaped).TrimEnd('/');
+    }
 }

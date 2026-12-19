@@ -16,8 +16,11 @@ internal enum AlertChannel
 /// <summary>How one try went. <see cref="Detail"/> is safe to show and audit: never a server's reply, a URL path or a secret.</summary>
 internal sealed record ChannelResult(bool Delivered, string Detail, bool Retry);
 
-/// <summary>Sends one alert through one channel, once (<see cref="SecurityAlertSender"/> retries). Scoped.</summary>
-internal sealed class SecurityAlertChannels(HomePortDb db, SecretStore secrets, Mailer mailer, IHttpClientFactory clients)
+/// <summary>
+/// Sends one alert through one channel (for email, to one admin), once (<see cref="SecurityAlertSender"/> retries),
+/// with the settings and secrets of one <see cref="SecurityAlertConfig"/>. Scoped.
+/// </summary>
+internal sealed class SecurityAlertChannels(Mailer mailer, IHttpClientFactory clients)
 {
     public static string Name(AlertChannel channel) => channel switch
     {
@@ -51,11 +54,12 @@ internal sealed class SecurityAlertChannels(HomePortDb db, SecretStore secrets, 
         }
     }
 
-    public Task<ChannelResult> SendAsync(AlertChannel channel, SecurityAlert alert, SecurityAlertSettings settings, CancellationToken cancellationToken) => channel switch
+    /// <summary>Sends <paramref name="alert"/>; <paramref name="recipient"/> is the admin's address for email, null otherwise.</summary>
+    public Task<ChannelResult> SendAsync(AlertChannel channel, SecurityAlert alert, SecurityAlertConfig config, string? recipient, CancellationToken cancellationToken) => channel switch
     {
-        AlertChannel.Email => EmailAsync(alert, settings, cancellationToken),
-        AlertChannel.Webhook => WebhookAsync(alert, settings, cancellationToken),
-        _ => NtfyAsync(alert, settings, cancellationToken),
+        AlertChannel.Email => EmailAsync(alert, recipient, cancellationToken),
+        AlertChannel.Webhook => WebhookAsync(alert, config, cancellationToken),
+        _ => NtfyAsync(alert, config, cancellationToken),
     };
 
     /// <summary>The chosen admins' addresses: accounts still in the Admin group, not disabled, with a usable email.</summary>
@@ -68,40 +72,29 @@ internal sealed class SecurityAlertChannels(HomePortDb db, SecretStore secrets, 
         return [.. emails.Where(e => MailAddresses.IsUsable(e) && !User.IsReservedEmail(e)).Select(e => e!).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
-    private async Task<ChannelResult> EmailAsync(SecurityAlert alert, SecurityAlertSettings settings, CancellationToken cancellationToken)
+    private async Task<ChannelResult> EmailAsync(SecurityAlert alert, string? to, CancellationToken cancellationToken)
     {
-        var recipients = await RecipientsAsync(db, settings.Email.UserIds, cancellationToken);
-        if (recipients.Count == 0)
+        if (to is null)
         {
             return new(false, "No chosen admin has an email address", Retry: false);
         }
 
         var linkBase = mailer.LinkBase(await mailer.GetSettingsAsync(cancellationToken));
-        var body = SecurityAlertPayload.EmailBody(alert, linkBase);
-        var sent = 0;
-        string? failure = null;
-        foreach (var to in recipients)
+        try
         {
-            try
-            {
-                await mailer.SendAsync(new OutgoingMail(to, SecurityAlertPayload.EmailSubject(alert), body), cancellationToken);
-                sent++;
-            }
-            catch (MailException exception)
-            {
-                failure = exception.Message;
-            }
+            await mailer.SendAsync(new OutgoingMail(to, SecurityAlertPayload.EmailSubject(alert), SecurityAlertPayload.EmailBody(alert, linkBase)), cancellationToken);
+            return new(true, $"Sent to {MailAddresses.Mask(to)}", false);
         }
-
-        return sent == recipients.Count ? new(true, $"Sent to {Admins(sent)}", false)
-            : sent > 0 ? new(true, $"Sent to {sent} of {Admins(recipients.Count)}; {failure}", false)
-            : new(false, failure ?? "Not sent", Retry: true);
+        catch (MailException exception)
+        {
+            return new(false, $"{MailAddresses.Mask(to)}: {exception.Message}", Retry: true);
+        }
     }
 
-    private async Task<ChannelResult> WebhookAsync(SecurityAlert alert, SecurityAlertSettings settings, CancellationToken cancellationToken)
+    private async Task<ChannelResult> WebhookAsync(SecurityAlert alert, SecurityAlertConfig config, CancellationToken cancellationToken)
     {
-        var webhook = settings.Webhook;
-        var url = await secrets.GetAsync(SecurityAlertSettings.WebhookUrlName, cancellationToken) ?? string.Empty;
+        var webhook = config.Settings.Webhook;
+        var url = config.WebhookUrl ?? string.Empty;
         if (url.Length == 0)
         {
             return new(false, "No webhook address is stored", Retry: false);
@@ -112,7 +105,7 @@ internal sealed class SecurityAlertChannels(HomePortDb db, SecretStore secrets, 
             return new(false, problem, Retry: false);
         }
 
-        if (await secrets.GetAsync(SecurityAlertSettings.WebhookSecretName, cancellationToken) is not { Length: > 0 } secret)
+        if (config.WebhookSecret is not { Length: > 0 } secret)
         {
             return new(false, "No signing secret is stored", Retry: false);
         }
@@ -124,15 +117,15 @@ internal sealed class SecurityAlertChannels(HomePortDb db, SecretStore secrets, 
         return await PostAsync(request, webhook.AllowLan, cancellationToken);
     }
 
-    private async Task<ChannelResult> NtfyAsync(SecurityAlert alert, SecurityAlertSettings settings, CancellationToken cancellationToken)
+    private async Task<ChannelResult> NtfyAsync(SecurityAlert alert, SecurityAlertConfig config, CancellationToken cancellationToken)
     {
-        var ntfy = settings.Ntfy;
+        var ntfy = config.Settings.Ntfy;
         if (SecurityAlertNetwork.Problem(ntfy.Server, "ntfy server", ntfy.AllowLan) is { } problem)
         {
             return new(false, problem, Retry: false);
         }
 
-        var topic = await secrets.GetAsync(SecurityAlertSettings.NtfyTopicName, cancellationToken);
+        var topic = config.NtfyTopic;
         if (!SecurityAlertsAdmin.IsTopic(topic))
         {
             return new(false, "No usable ntfy topic is set", Retry: false);
@@ -140,7 +133,7 @@ internal sealed class SecurityAlertChannels(HomePortDb db, SecretStore secrets, 
 
         var root = new Uri(ntfy.Server.TrimEnd('/') + "/");
         using var request = new HttpRequestMessage(HttpMethod.Post, root) { Content = Json(SecurityAlertPayload.Ntfy(alert, topic)) };
-        if (await secrets.GetAsync(SecurityAlertSettings.NtfyTokenName, cancellationToken) is { Length: > 0 } token)
+        if (config.NtfyToken is { Length: > 0 } token)
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         }
@@ -182,5 +175,5 @@ internal sealed class SecurityAlertChannels(HomePortDb db, SecretStore secrets, 
         return content;
     }
 
-    private static string Admins(int count) => count == 1 ? "1 admin" : $"{count.ToString(System.Globalization.CultureInfo.InvariantCulture)} admins";
 }
+

@@ -1,4 +1,3 @@
-using System.Threading.Channels;
 using HomePort.Data;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,11 +10,18 @@ internal sealed record SecurityAlertRetry(IReadOnlyList<TimeSpan> Delays)
 }
 
 /// <summary>
-/// Delivers queued alerts in the background through every channel that's on, a few at a time, retrying failures with
-/// backoff. The queue is bounded and keeps <see cref="Reserved"/> places for new-admin and protection-off alerts, which
-/// a flood of anything else can't take. An alert that doesn't fit is counted, never anyone held up, and the count goes
-/// out as one summary as soon as there's room again. Every delivery
-/// is listed for the Security alerts page; one that failed for good is audited too (channel and reason, no payload).
+/// Delivers queued alerts in the background through every channel that's on, a few at a time. Urgent alerts
+/// (<see cref="IsUrgent"/>) have a queue of their own that is always read first, and <see cref="Reserved"/> places a
+/// flood of anything else can't take. An alert that doesn't fit is counted, never anyone held up, and the count goes out
+/// as one summary as soon as there's room again.
+/// <para>
+/// Each delivery reads the settings and secrets once (<see cref="SecurityAlertConfig"/>) and every retry uses that same
+/// snapshot. Email goes to each chosen admin separately, so only the addresses that failed are retried and audited. A
+/// retry waits for its backoff without taking a worker, so a failing channel never holds up other alerts. Every
+/// delivery is listed for the Security alerts page; one that failed for good is audited too (channel and reason, no
+/// payload). Alerts not finished yet (<see cref="Pending"/>) and the held-back count are saved with the watcher's
+/// checkpoint and sent again after a restart.
+/// </para>
 /// </summary>
 internal sealed partial class SecurityAlertSender(
     IServiceScopeFactory scopes, TimeProvider time, SecurityAlertRetry retry, ILogger<SecurityAlertSender> logger) : BackgroundService
@@ -30,10 +36,14 @@ internal sealed partial class SecurityAlertSender(
     private const int Parallel = 4;
     private static readonly TimeSpan Keep = TimeSpan.FromDays(30);
 
-    private readonly Channel<SecurityAlert> _queue = Channel.CreateBounded<SecurityAlert>(new BoundedChannelOptions(Capacity) { SingleReader = true });
+    private readonly Queue<SecurityAlert> _urgent = new();
+    private readonly Queue<SecurityAlert> _normal = new();
+    private readonly SemaphoreSlim _available = new(0);
     private readonly SemaphoreSlim _running = new(Parallel, Parallel);
+    private readonly Dictionary<Guid, Open> _open = [];
     private readonly Dictionary<SecurityEvent, int> _heldBack = [];
     private readonly Lock _lock = new();
+    private CancellationToken _stopping = CancellationToken.None;
 
     /// <summary>
     /// Alerts that must never wait behind a flood: a new admin, protection being turned off, and failed sign-ins or a
@@ -50,7 +60,7 @@ internal sealed partial class SecurityAlertSender(
         lock (_lock)
         {
             FlushHeldBack();
-            if ((IsUrgent(alert) || _queue.Reader.Count < Capacity - Reserved) && _queue.Writer.TryWrite(alert))
+            if (TryEnqueue(alert))
             {
                 return true;
             }
@@ -65,10 +75,66 @@ internal sealed partial class SecurityAlertSender(
         }
     }
 
+    /// <summary>Alerts queued or being delivered (retries included), for the watcher's checkpoint. No secrets in them.</summary>
+    public List<SecurityAlert> Pending()
+    {
+        lock (_lock)
+        {
+            return [.. _open.Values.Select(open => open.Alert)];
+        }
+    }
+
+    /// <summary>How many alerts didn't fit, per event, not yet sent as a summary.</summary>
+    public Dictionary<SecurityEvent, int> HeldBack()
+    {
+        lock (_lock)
+        {
+            return new(_heldBack);
+        }
+    }
+
+    /// <summary>Takes up what a previous run left unfinished (from the watcher's checkpoint).</summary>
+    public void Restore(IEnumerable<SecurityAlert> pending, IReadOnlyDictionary<SecurityEvent, int> heldBack)
+    {
+        lock (_lock)
+        {
+            foreach (var (kind, count) in heldBack)
+            {
+                _heldBack[kind] = _heldBack.GetValueOrDefault(kind) + count;
+            }
+        }
+
+        foreach (var alert in pending.OrderByDescending(IsUrgent))
+        {
+            TryQueue(alert);
+        }
+    }
+
+    // Under _lock.
+    private bool TryEnqueue(SecurityAlert alert)
+    {
+        if (_open.ContainsKey(alert.Id))
+        {
+            return true;
+        }
+
+        var urgent = IsUrgent(alert);
+        if (urgent ? _urgent.Count + _normal.Count >= Capacity : _normal.Count + _urgent.Count >= Capacity - Reserved)
+        {
+            return false;
+        }
+
+        (urgent ? _urgent : _normal).Enqueue(alert);
+        _open[alert.Id] = new Open(alert);
+        _available.Release();
+        return true;
+    }
+
     // One alert for everything that didn't fit, once the flood has drained enough for ordinary alerts to fit again.
+    // Under _lock.
     private void FlushHeldBack()
     {
-        if (_heldBack.Count == 0 || _queue.Reader.Count >= Capacity - Reserved)
+        if (_heldBack.Count == 0 || _normal.Count + _urgent.Count >= Capacity - Reserved)
         {
             return;
         }
@@ -81,7 +147,7 @@ internal sealed partial class SecurityAlertSender(
         var summary = new SecurityAlert(kind, $"{total} security alerts held back",
             $"Too many alerts came at once, so these weren't sent one by one: {kinds}. The audit log has each event.",
             time.GetUtcNow().UtcDateTime, "held-back") { Count = total };
-        if (_queue.Writer.TryWrite(summary))
+        if (TryEnqueue(summary))
         {
             _heldBack.Clear();
         }
@@ -89,28 +155,28 @@ internal sealed partial class SecurityAlertSender(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        _stopping = stoppingToken;
         try
         {
-            await foreach (var alert in _queue.Reader.ReadAllAsync(stoppingToken))
+            while (true)
             {
+                // A worker first, then the alert: whatever is urgent by then goes before the rest.
+                await _running.WaitAsync(stoppingToken);
+                await _available.WaitAsync(stoppingToken);
+                SecurityAlert alert;
+                Open open;
                 lock (_lock)
                 {
+                    alert = _urgent.Count > 0 ? _urgent.Dequeue() : _normal.Dequeue();
+                    open = _open[alert.Id];
                     FlushHeldBack();
                 }
 
-                await _running.WaitAsync(stoppingToken);
                 _ = Task.Run(async () =>
                 {
                     try
                     {
-                        await DeliverAsync(alert, stoppingToken);
-                    }
-                    catch (Exception exception) when (exception is not OutOfMemoryException)
-                    {
-                        if (!stoppingToken.IsCancellationRequested)
-                        {
-                            LogDeliveryCrashed(logger, exception.GetType().Name);
-                        }
+                        await BeginAsync(open, stoppingToken);
                     }
                     finally
                     {
@@ -124,39 +190,135 @@ internal sealed partial class SecurityAlertSender(
         }
     }
 
-    /// <summary>Sends <paramref name="alert"/> through every channel that's on now, each with its retries, and records the outcome.</summary>
+    /// <summary>
+    /// Sends <paramref name="alert"/> through every channel that's on now, with its retries, and records the outcome;
+    /// finishes once every channel has. For callers that want to wait for it (tests); the queue doesn't.
+    /// </summary>
     public async Task DeliverAsync(SecurityAlert alert, CancellationToken cancellationToken)
     {
-        SecurityAlertSettings settings;
-        await using (var scope = scopes.CreateAsyncScope())
+        Open open;
+        lock (_lock)
         {
-            settings = await SecurityAlertSettings.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), scope.ServiceProvider.GetRequiredService<SecretStore>(), cancellationToken);
+            open = _open.TryGetValue(alert.Id, out var existing) ? existing : _open[alert.Id] = new Open(alert);
         }
 
-        await Task.WhenAll(SecurityAlertChannels.Enabled(settings).Select(channel => DeliverAsync(channel, alert, settings, cancellationToken)));
+        await BeginAsync(open, cancellationToken);
+        await open.Done.Task.WaitAsync(cancellationToken);
     }
 
-    private async Task DeliverAsync(AlertChannel channel, SecurityAlert alert, SecurityAlertSettings settings, CancellationToken cancellationToken)
+    // Reads the settings and secrets once, makes one job per channel (per admin for email) and tries each once; retries
+    // are scheduled without holding the worker.
+    private async Task BeginAsync(Open open, CancellationToken cancellationToken)
     {
-        var attempts = 0;
-        ChannelResult result;
-        while (true)
+        try
         {
-            attempts++;
+            SecurityAlertConfig config;
+            var jobs = new List<Job>();
             await using (var scope = scopes.CreateAsyncScope())
             {
-                result = await scope.ServiceProvider.GetRequiredService<SecurityAlertChannels>().SendAsync(channel, alert, settings, cancellationToken);
+                config = await SecurityAlertConfig.ReadAsync(scope.ServiceProvider, cancellationToken);
+                foreach (var channel in SecurityAlertChannels.Enabled(config.Settings))
+                {
+                    if (channel != AlertChannel.Email)
+                    {
+                        jobs.Add(new Job(open, channel, null, config));
+                        continue;
+                    }
+
+                    var recipients = await SecurityAlertChannels.RecipientsAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), config.Settings.Email.UserIds, cancellationToken);
+                    jobs.AddRange(recipients.Count == 0 ? [new Job(open, channel, null, config)] : recipients.Select(to => new Job(open, channel, to, config)));
+                }
             }
 
-            if (result.Delivered || !result.Retry || attempts > retry.Delays.Count)
+            lock (_lock)
             {
-                break;
+                open.Jobs = jobs.Count;
             }
 
-            await Task.Delay(retry.Delays[attempts - 1], time, cancellationToken);
+            if (jobs.Count == 0)
+            {
+                Finish(open);
+                return;
+            }
+
+            await Task.WhenAll(jobs.Select(job => AttemptAsync(job, cancellationToken)));
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        {
+            LogDeliveryCrashed(logger, exception.GetType().Name);
+            Finish(open);
+        }
+    }
+
+    private async Task AttemptAsync(Job job, CancellationToken cancellationToken)
+    {
+        job.Attempts++;
+        ChannelResult result;
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            result = await scope.ServiceProvider.GetRequiredService<SecurityAlertChannels>()
+                .SendAsync(job.Channel, job.Open.Alert, job.Config, job.Recipient, cancellationToken);
         }
 
-        await RecordAsync(scopes, time, channel, alert, result, attempts, audit: !result.Delivered, cancellationToken);
+        if (!result.Delivered && result.Retry && job.Attempts <= retry.Delays.Count)
+        {
+            _ = RetryLaterAsync(job, retry.Delays[job.Attempts - 1]);
+            return;
+        }
+
+        await RecordAsync(scopes, time, job.Channel, job.Open.Alert, result, job.Attempts, audit: !result.Delivered, cancellationToken);
+        JobDone(job.Open);
+    }
+
+    // Waits out the backoff without a worker, then takes one for the next try. Stopping leaves the alert pending, so the
+    // checkpoint keeps it for the next run.
+    private async Task RetryLaterAsync(Job job, TimeSpan delay)
+    {
+        var stopping = _stopping;
+        try
+        {
+            await Task.Delay(delay, time, stopping);
+            await _running.WaitAsync(stopping);
+            try
+            {
+                await AttemptAsync(job, stopping);
+            }
+            finally
+            {
+                _running.Release();
+            }
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            LogDeliveryCrashed(logger, exception.GetType().Name);
+            JobDone(job.Open);
+        }
+    }
+
+    private void JobDone(Open open)
+    {
+        lock (_lock)
+        {
+            if (--open.Jobs > 0)
+            {
+                return;
+            }
+        }
+
+        Finish(open);
+    }
+
+    private void Finish(Open open)
+    {
+        lock (_lock)
+        {
+            _open.Remove(open.Alert.Id);
+        }
+
+        open.Done.TrySetResult();
     }
 
     /// <summary>Lists a delivery for the page and, when <paramref name="audit"/>, audits its failure. Deliveries older than 30 days go.</summary>
@@ -191,6 +353,30 @@ internal sealed partial class SecurityAlertSender(
         await db.SaveChangesAsync(cancellationToken);
         var cutoff = now - Keep;
         await db.SecurityAlertDeliveries.Where(d => d.Time < cutoff).ExecuteDeleteAsync(cancellationToken);
+    }
+
+    // An alert between being queued and every channel being done with it.
+    private sealed class Open(SecurityAlert alert)
+    {
+        public SecurityAlert Alert { get; } = alert;
+
+        public int Jobs { get; set; }
+
+        public TaskCompletionSource Done { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    // One channel (one admin, for email) of one alert, with the settings and secrets it was started with.
+    private sealed class Job(Open open, AlertChannel channel, string? recipient, SecurityAlertConfig config)
+    {
+        public Open Open { get; } = open;
+
+        public AlertChannel Channel { get; } = channel;
+
+        public string? Recipient { get; } = recipient;
+
+        public SecurityAlertConfig Config { get; } = config;
+
+        public int Attempts { get; set; }
     }
 
     [LoggerMessage(EventId = 2111, Level = LogLevel.Warning, Message = "The security alert queue is full; a {Event} alert and any more until there is room are counted into one summary")]

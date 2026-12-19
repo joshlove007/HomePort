@@ -21,6 +21,18 @@ internal sealed class SecurityAlertState
     /// <summary>Whether the built-in gate was on at the last look (<c>gate.proxyEnabled</c>).</summary>
     public bool? GateOn { get; set; }
 
+    /// <summary>
+    /// The watched directory and app sign-on sections as last seen (their stored JSON, which never holds a secret), so
+    /// a weakening saved while HomePort was stopped is still compared on the next start.
+    /// </summary>
+    public Dictionary<string, string> Tls { get; set; } = new(StringComparer.Ordinal);
+
+    /// <summary>Alerts queued or being delivered when this was saved; sent again after a restart. They hold no secrets.</summary>
+    public List<SecurityAlert> Pending { get; set; } = [];
+
+    /// <summary>Alerts that didn't fit in the queue, per event, not yet sent as a summary.</summary>
+    public Dictionary<SecurityEvent, int> HeldBack { get; set; } = [];
+
     /// <summary>The saved state, or null when there's none or it can't be read.</summary>
     public static SecurityAlertState? Load(string path)
     {

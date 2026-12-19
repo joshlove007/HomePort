@@ -13,9 +13,10 @@ namespace HomePort.Web.SecurityAlerts;
 
 /// <summary>
 /// Reads what happened since its last look and raises alerts for it, every few seconds in the background: new audit
-/// entries (<see cref="AuditAlerts"/>), accounts that joined the Admin or Co-Admin group by any path, directory or
-/// app sign-on settings saved with weaker TLS, and the built-in gate switched off. Nothing on the request path waits
-/// for it. Alerts pass the <see cref="SecurityAlertThrottle"/> and go to the <see cref="SecurityAlertSender"/>'s queue.
+/// entries in order (<see cref="AuditAlerts"/>: sign-ins, admins made, the gate switched, ...), and then, as a fallback
+/// for changes no entry describes, accounts that joined the Admin or Co-Admin group, directory or app sign-on settings
+/// saved with weaker TLS, and the built-in gate switched off. Nothing on the request path waits for it. Alerts pass the
+/// <see cref="SecurityAlertThrottle"/> and go to the <see cref="SecurityAlertSender"/>'s queue.
 /// </summary>
 internal sealed partial class SecurityAlertWatcher(
     IServiceScopeFactory scopes, TimeProvider time, HomePortOptions options, SecurityAlertThrottle throttle, SecurityAlertSender sender,
@@ -39,7 +40,6 @@ internal sealed partial class SecurityAlertWatcher(
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly FailedSignInCounter _failures = new();
-    private readonly Dictionary<string, string> _tls = new(StringComparer.Ordinal);
     private SecurityAlertState? _state;
     private DateTime _stateWritten;
 
@@ -66,10 +66,10 @@ internal sealed partial class SecurityAlertWatcher(
     }
 
     /// <summary>
-    /// One look: returns the alerts it raised (after the throttle), which are queued when a channel is on, new-admin and
-    /// protection-off ones first. The first look after a fresh install only notes where things stand. A look that fails
-    /// part way still queues what it raised and moves the cursor only past the entries it finished, so the next look
-    /// neither loses nor repeats an alert.
+    /// One look: returns the alerts it raised (after the throttle), which are queued when a channel is on, urgent ones
+    /// first. The first look after a fresh install only notes where things stand. A look that fails part way still
+    /// queues what it raised and moves the cursor only past the entries it finished, so the next look neither loses nor
+    /// repeats an alert. The checkpoint saved afterwards holds what's still waiting to be delivered too.
     /// </summary>
     public async Task<IReadOnlyList<SecurityAlert>> ScanAsync(CancellationToken cancellationToken)
     {
@@ -97,16 +97,14 @@ internal sealed partial class SecurityAlertWatcher(
 
                 var passed = throttle.TryPass(alert, out var extra);
                 raised.AddRange(extra);
-
                 if (passed)
                 {
                     raised.Add(alert);
                 }
             }
 
-            var scan = new ScanContext(db, settings, _failures, Raise);
+            var scan = new ScanContext(db, settings, _failures, Raise, state);
             var cursor = state.AuditCursor;
-            var changed = false;
             try
             {
                 var entries = await db.AuditLog.AsNoTracking()
@@ -124,16 +122,22 @@ internal sealed partial class SecurityAlertWatcher(
                     cursor = entry.Id;
                 }
 
-                changed |= await CheckAdminsAsync(db, state, entries, now, Raise, cancellationToken);
-                changed |= await CheckGateAsync(store, state, entries, now, Raise, cancellationToken);
-                await CheckTlsAsync(db, now, Raise, cancellationToken);
-                _failures.Prune(now, TimeSpan.FromMinutes(Math.Clamp(settings.FailedSignInMinutes, 1, 24 * 60)));
+                scan.StateChanged |= await CheckAdminsAsync(db, state, entries, now, Raise, cancellationToken);
+                scan.StateChanged |= await CheckGateAsync(store, state, entries, now, Raise, cancellationToken);
+                scan.StateChanged |= await CheckTlsAsync(db, state, now, Raise, cancellationToken);
+                // Only once caught up: while working through a backlog, failures are counted by their own times, and the
+                // wall clock would drop the ones the next batch still needs.
+                if (entries.Count < BatchSize)
+                {
+                    _failures.Prune(now, TimeSpan.FromMinutes(Math.Clamp(settings.FailedSignInMinutes, 1, 24 * 60)));
+                }
             }
             finally
             {
                 // Whatever this look got to: alerts already through the throttle must go out, or they'd be lost.
                 AuditAlerts.RaiseFailures(scan.FailureAlerts, now, Raise);
-                raised.AddRange(throttle.Due(now));
+                // A summary is for an event that's still switched on.
+                raised.AddRange(throttle.Due(now).Where(alert => settings.IsOn(alert.Event)));
                 raised = [.. raised.OrderByDescending(SecurityAlertSender.IsUrgent)];
                 if (settings.AnyChannel)
                 {
@@ -145,7 +149,7 @@ internal sealed partial class SecurityAlertWatcher(
 
                 var cursorMoved = cursor != state.AuditCursor;
                 state.AuditCursor = cursor;
-                if (changed || raised.Count > 0 || (cursorMoved && now - _stateWritten >= CursorWriteInterval))
+                if (scan.StateChanged || raised.Count > 0 || (cursorMoved && now - _stateWritten >= CursorWriteInterval))
                 {
                     SaveState(now);
                 }
@@ -159,14 +163,13 @@ internal sealed partial class SecurityAlertWatcher(
         }
     }
 
-    /// <summary>Loads where the last run got to. True on a fresh install: everything until now is the starting point.</summary>
+    /// <summary>
+    /// Loads where the last run got to and hands its unfinished deliveries back to the sender. True on a fresh install:
+    /// everything until now is the starting point.
+    /// </summary>
     private async Task<bool> StartAsync(HomePortDb db, SettingsStore store, DateTime now, CancellationToken cancellationToken)
     {
-        foreach (var (section, json) in await ReadTlsAsync(db, cancellationToken))
-        {
-            _tls[section] = json;
-        }
-
+        var tls = await ReadTlsAsync(db, cancellationToken);
         var last = await db.AuditLog.MaxAsync(a => (long?)a.Id, cancellationToken) ?? 0;
         var gateOn = (await store.GetAsync<GateSettings>(GateSettings.Section, cancellationToken)).ProxyEnabled;
         if (SecurityAlertState.Load(StatePath) is { } saved)
@@ -174,20 +177,32 @@ internal sealed partial class SecurityAlertWatcher(
             // A database restored from an older backup: start from its end rather than wait for ids to catch up.
             saved.AuditCursor = Math.Min(saved.AuditCursor, last);
             saved.GateOn ??= gateOn;
+            // What was last seen stays the baseline, so a weakening saved while HomePort was stopped still alerts.
+            foreach (var (section, json) in tls)
+            {
+                saved.Tls.TryAdd(section, json);
+            }
+
             _state = saved;
             _stateWritten = now;
+            sender.Restore(saved.Pending, saved.HeldBack);
             return false;
         }
 
-        _state = new SecurityAlertState { AuditCursor = last, Admins = await CurrentAdminsAsync(db, cancellationToken), GateOn = gateOn };
+        _state = new SecurityAlertState
+        {
+            AuditCursor = last,
+            Admins = await CurrentAdminsAsync(db, cancellationToken),
+            GateOn = gateOn,
+            Tls = tls.ToDictionary(t => t.Section, t => t.Json, StringComparer.Ordinal),
+        };
         SaveState(now);
         return true;
     }
 
     /// <summary>
-    /// The built-in gate going from on to off, read from its stored setting (so retention deleting old audit entries, the
-    /// config API or an import can't hide it). Who did it comes from this look's <c>gate.proxy</c> entry, when there is
-    /// one. Returns whether the remembered state changed.
+    /// The fallback for the built-in gate going from on to off without a <c>gate.proxy</c> entry saying so (the config
+    /// API, an import): the stored setting against the state the entries left. Returns whether that state changed.
     /// </summary>
     private static async Task<bool> CheckGateAsync(
         SettingsStore store, SecurityAlertState state, List<AuditEntry> entries, DateTime now, Action<SecurityAlert> raise, CancellationToken cancellationToken)
@@ -231,11 +246,15 @@ internal sealed partial class SecurityAlertWatcher(
 
     private string StatePath => Path.Combine(options.ResolvedDataPath, SecurityAlertState.FileName);
 
+    // The checkpoint: the cursor and snapshots, and what the sender hasn't finished yet, so nothing whose entries the
+    // cursor has passed is lost with an in-memory queue.
     private void SaveState(DateTime now)
     {
         try
         {
-            _state!.Save(StatePath);
+            _state!.Pending = sender.Pending();
+            _state.HeldBack = sender.HeldBack();
+            _state.Save(StatePath);
             _stateWritten = now;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
@@ -248,9 +267,9 @@ internal sealed partial class SecurityAlertWatcher(
         db.Users.AsNoTracking().Where(u => u.GroupId <= GroupLevels.CoAdmin).ToDictionaryAsync(u => u.Id, u => u.GroupId, cancellationToken);
 
     /// <summary>
-    /// Accounts that are Admins or Co-Admins now and weren't (or were only Co-Admins) at the last look, however they
-    /// got there: the users page, the API, the command line, a group mapping at sign-in or an import. Returns whether
-    /// the set changed.
+    /// The fallback for accounts that are Admins or Co-Admins now and weren't (or were only Co-Admins) after this look's
+    /// entries, however they got there without an entry saying so: a group mapping at sign-in or an import. Returns
+    /// whether the set changed.
     /// </summary>
     private static async Task<bool> CheckAdminsAsync(
         HomePortDb db, SecurityAlertState state, List<AuditEntry> entries, DateTime now, Action<SecurityAlert> raise, CancellationToken cancellationToken)
@@ -261,12 +280,7 @@ internal sealed partial class SecurityAlertWatcher(
             .ToListAsync(cancellationToken);
         foreach (var user in current.Where(u => !state.Admins.TryGetValue(u.Id, out var before) || before > u.GroupId))
         {
-            var role = user.GroupId == GroupLevels.Admin ? "an Admin" : "a Co-Admin";
-            var name = AuditAlerts.Name(user.Username);
-            var by = ChangedBy(entries, user.Id) is { } actor ? $" {actor} made the change." : string.Empty;
-            raise(new SecurityAlert(SecurityEvent.NewAdmin, $"{name} is now {role}",
-                $"The account {name} is now {role}.{by} If you didn't expect this, check the Users page and the audit log.",
-                now, $"new-admin:{user.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)}", user.Username));
+            raise(AuditAlerts.NewAdmin(user.Id, user.Username, user.GroupId, ChangedBy(entries, user.Id), now));
         }
 
         var changed = current.Count != state.Admins.Count || current.Any(u => !state.Admins.TryGetValue(u.Id, out var group) || group != u.GroupId);
@@ -293,11 +307,13 @@ internal sealed partial class SecurityAlertWatcher(
         };
     }
 
-    private async Task CheckTlsAsync(HomePortDb db, DateTime now, Action<SecurityAlert> raise, CancellationToken cancellationToken)
+    /// <summary>Compares each watched section with the one last seen (kept in the checkpoint). Returns whether any changed.</summary>
+    private static async Task<bool> CheckTlsAsync(HomePortDb db, SecurityAlertState state, DateTime now, Action<SecurityAlert> raise, CancellationToken cancellationToken)
     {
+        var changed = false;
         foreach (var (section, json) in await ReadTlsAsync(db, cancellationToken))
         {
-            if (_tls.TryGetValue(section, out var before) && before == json)
+            if (state.Tls.TryGetValue(section, out var before) && before == json)
             {
                 continue;
             }
@@ -308,8 +324,11 @@ internal sealed partial class SecurityAlertWatcher(
                 raise(AuditAlerts.TlsWeakened(Array.Find(TlsSections, s => s.Section == section).Label, now, section));
             }
 
-            _tls[section] = json;
+            state.Tls[section] = json;
+            changed = true;
         }
+
+        return changed;
     }
 
     /// <summary>Each watched section as stored, or as its defaults when it was never saved.</summary>

@@ -12,8 +12,11 @@ namespace HomePort.Web.SecurityAlerts;
 /// What one scan of the audit log works with, and where the alerts it finds go. Failed sign-in and lockout alerts are
 /// collected in <see cref="FailureAlerts"/> first, so a flood becomes one alert (<see cref="AuditAlerts.RaiseFailures"/>).
 /// </summary>
-internal sealed record ScanContext(HomePortDb Db, SecurityAlertSettings Settings, FailedSignInCounter Failures, Action<SecurityAlert> Raise)
+internal sealed record ScanContext(HomePortDb Db, SecurityAlertSettings Settings, FailedSignInCounter Failures, Action<SecurityAlert> Raise, SecurityAlertState State)
 {
+    /// <summary>Set when an entry changed what <see cref="State"/> remembers (the admins, the gate), so it's saved.</summary>
+    public bool StateChanged { get; set; }
+
     public List<SecurityAlert> FailureAlerts { get; } = [];
 
     /// <summary>Whether an account is an Admin or Co-Admin, read once per look.</summary>
@@ -64,6 +67,12 @@ internal static partial class AuditAlerts
                 await TwoFactorOffAsync(scan, entry, ResetUserId(entry.Detail), cancellationToken);
                 break;
 
+            case "user.create" or "user.update" or "invite.redeem" or "user.delete":
+                AdminChange(scan, entry);
+                break;
+            case "gate.proxy":
+                GateChange(scan, entry);
+                break;
             case ApiKeyAction:
                 ApiKey(scan, entry);
                 break;
@@ -205,6 +214,86 @@ internal static partial class AuditAlerts
             $"{By(entry)} replaced HomePort's API key. Apps still using the old key stop working; anyone holding the new one acts as an Admin.",
             entry.Time, "protection-off:apikey", entry.Username));
 
+    /// <summary>
+    /// An account created in, moved into or out of, or deleted from the Admin or Co-Admin group, as the entry says, in
+    /// the order it happened, so promoting someone and demoting (or deleting) them again before the next look still
+    /// alerts. What <see cref="ScanContext.State"/> remembers follows, and the watcher's snapshot of the group stays the
+    /// fallback for changes no entry describes.
+    /// </summary>
+    private static void AdminChange(ScanContext scan, AuditEntry entry)
+    {
+        if (entry.Detail is null || DescribedAccount().Match(entry.Detail) is not { Success: true } account ||
+            !int.TryParse(account.Groups["id"].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+        {
+            return;
+        }
+
+        int? group = entry.Action switch
+        {
+            "user.delete" => int.MaxValue,
+            "user.update" when GroupChange().Match(entry.Detail) is { Success: true } change => Level(change.Groups[2].Value),
+            "user.create" when entry.Detail.Contains("': Admin", StringComparison.Ordinal) => GroupLevels.Admin,
+            "user.create" or "invite.redeem" when CreatedIn().Match(entry.Detail) is { Success: true } created => Level(created.Groups[1].Value),
+            _ => null,
+        };
+        if (group is not { } to)
+        {
+            return;
+        }
+
+        var admins = scan.State.Admins;
+        if (to > GroupLevels.CoAdmin)
+        {
+            scan.StateChanged |= admins.Remove(id);
+            return;
+        }
+
+        if (!admins.TryGetValue(id, out var before) || before > to)
+        {
+            scan.Raise(NewAdmin(id, account.Groups["name"].Value, to, entry.UserId == id ? null : entry.Username is null ? "HomePort" : Name(entry.Username), entry.Time));
+        }
+
+        if (!admins.TryGetValue(id, out var known) || known != to)
+        {
+            admins[id] = to;
+            scan.StateChanged = true;
+        }
+    }
+
+    /// <summary>The built-in gate switched by an admin, in order: off after on alerts, even when it's back on by the next look.</summary>
+    private static void GateChange(ScanContext scan, AuditEntry entry)
+    {
+        bool? on = entry.Detail?.StartsWith("Built-in gate on", StringComparison.Ordinal) == true ? true
+            : entry.Detail?.StartsWith("Built-in gate off", StringComparison.Ordinal) == true ? false
+            : null;
+        if (on is not { } now || scan.State.GateOn == now)
+        {
+            return;
+        }
+
+        if (scan.State.GateOn == true && !now)
+        {
+            scan.Raise(GateOff(entry, entry.Time));
+        }
+
+        scan.State.GateOn = now;
+        scan.StateChanged = true;
+    }
+
+    /// <summary>An account that is now an Admin or Co-Admin; <paramref name="by"/> who did it, when known.</summary>
+    public static SecurityAlert NewAdmin(int id, string? username, int group, string? by, DateTime time)
+    {
+        var role = group == GroupLevels.Admin ? "an Admin" : "a Co-Admin";
+        var name = Name(username);
+        var who = by is null ? string.Empty : $" {by} made the change.";
+        return new SecurityAlert(SecurityEvent.NewAdmin, $"{name} is now {role}",
+            $"The account {name} is now {role}.{who} If you didn't expect this, check the Users page and the audit log.",
+            time, $"new-admin:{id.ToString(CultureInfo.InvariantCulture)}", username);
+    }
+
+    private static int? Level(string digits) =>
+        int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var level) ? level : null;
+
     /// <summary>The built-in gate went from on to off (the watcher compares the stored setting, whatever changed it).</summary>
     public static SecurityAlert GateOff(AuditEntry? entry, DateTime time) =>
         new(SecurityEvent.ProtectionOff, "Built-in gate switched off",
@@ -255,6 +344,17 @@ internal static partial class AuditAlerts
 
     [GeneratedRegex(@"^User ([0-9]+) '")]
     private static partial Regex DescribedUser();
+
+    // "User 5 'bob': group 4 to 0", "User 5 'bob'; in group 1", "User 5 'bob': Admin" (the command line), "User 5 'bob'
+    // created with invite 3 (1 of 5 used); in group 4; ip=…" (AdminAudit.Describe and InGroup, InviteRules).
+    [GeneratedRegex(@"^User (?<id>[0-9]+) '(?<name>.*?)'(?=:|;| created with invite|$)")]
+    private static partial Regex DescribedAccount();
+
+    [GeneratedRegex(@"\bgroup ([0-9]+) to ([0-9]+)\b")]
+    private static partial Regex GroupChange();
+
+    [GeneratedRegex(@"\bin group ([0-9]+)\b")]
+    private static partial Regex CreatedIn();
 
     [GeneratedRegex(@"\bfor user ([0-9]+)$")]
     private static partial Regex ResetUser();

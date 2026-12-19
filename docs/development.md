@@ -920,17 +920,22 @@ channel; settings section `securityAlerts`. The webhook address (Discord and Sla
 secret, the ntfy topic (on ntfy.sh, a read credential) and token are write-only secrets (`securityAlerts.webhookUrl`,
 `.webhookSecret`, `.ntfyTopic`, `.ntfyToken`); the section only keeps the webhook's host and the ntfy server.
 `SecurityAlertSettings.LoadAsync` moves a plain address or topic an older version saved into the secret store. A
-topic or token only stays with the ntfy server it was saved for.
+topic or token only stays with the ntfy server it was saved for (scheme and host compared without case, the path and
+query exactly: `SecurityAlertNetwork.SameServer`).
 
 - **Watcher** (`SecurityAlertWatcher`, a hosted service): every 5 seconds it reads the audit entries after its cursor
-  (`AuditAlerts` turns them into alerts), the set of Admin and Co-Admin accounts (so a promotion by any path counts:
-  users page, API, command line, group mapping at sign-in, import) and the stored `ldap`, `sso.jellyfin` and
-  `sso.seerr` sections (a save that `CredentialBindings.WeakensTls` calls weaker is "protection turned off") and
-  `gate.proxyEnabled` (on to off, whatever changed it; audit retention can't hide it). Its cursor, the admin set and
-  the gate's state live in `<DataPath>/security-alerts.json` (not the database, so its bookkeeping never reads as a
-  changed setting), so a restart (an import run while HomePort was stopped, say) neither repeats nor skips events;
-  entries more than a day old when it catches up don't alert. A look that fails part way still queues what it raised
-  and moves the cursor only past the entries it finished.
+  in order (`AuditAlerts` turns them into alerts, and follows `user.create`/`user.update`/`invite.redeem`/`user.delete`
+  group changes and `gate.proxy` switches, so a change undone before the next look still alerts). Then, as a fallback
+  for changes no entry describes, it compares the Admin and Co-Admin accounts (group mapping at sign-in, an import),
+  `gate.proxyEnabled` (the config API; audit retention can't hide it) and the stored `ldap`, `sso.jellyfin` and
+  `sso.seerr` sections (a save that `CredentialBindings.WeakensTls` calls weaker, https to plain http included, is
+  "protection turned off") with what it last saw. Its checkpoint, `<DataPath>/security-alerts.json` (not the database,
+  so its bookkeeping never reads as a changed setting), holds the cursor, those snapshots, and the alerts the sender
+  hasn't finished plus its held-back count, which are sent again after a restart (at least once, so one may repeat
+  after a crash). So a restart (an import run, or a weaker TLS setting saved, while HomePort was stopped) neither
+  repeats nor skips events; entries more than a day old when it catches up don't alert. A look that fails part way
+  still queues what it raised and moves the cursor only past the entries it finished. Failed sign-ins are counted by
+  their own times, and old ones only dropped once the backlog is read.
 - **Events**: a new Admin or Co-Admin; N failed sign-ins (`signin.failed`) for one account or from one address within
   a window, and every lockout (`signin.blocked`, written by the sign-in when failures lock it); an Admin's sign-in
   (`signin.ok`, `signin.oidc`) with a browser family and network (IPv4 /24, IPv6 /64) not in `KnownDevices` for them
@@ -943,11 +948,15 @@ topic or token only stays with the ntfy server it was saved for.
   accounts or addresses raises one "N accounts or addresses" alert, and at most 5 such alerts go out per window; the
   first one over that goes out at once as a note naming it, and the window's summary names the rest. Those about an
   Admin or Co-Admin are never capped or merged (always their own alert, queued as urgent), and merged alerts list them
-  first, so decoys can't hide an attack on an admin. In memory.
-- **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin, protection off, an admin's failed sign-ins or lockout)
-  may take (the watcher queues those first); what doesn't fit is counted into one "held back" summary sent once
-  there's room, never silently dropped. A few at a time, two retries with
-  backoff, through email (`Mailer`, to the chosen accounts still in the Admin group), a webhook (JSON `POST`, header
+  first, so decoys can't hide an attack on an admin. A summary only goes out while its event is still switched on.
+  In memory.
+- **Delivery** (`SecurityAlertSender`): a bounded queue of 100 with 20 places only urgent alerts (new admin,
+  protection off, an admin's failed sign-ins or lockout) may take, read before everything else; what doesn't fit is
+  counted into one "held back" summary sent once there's room, never silently dropped. A few at a time, each delivery
+  with one snapshot of the settings and secrets (`SecurityAlertConfig`) that every retry reuses, so a retry never
+  sends one server's token to another. Two retries with backoff, waited out without holding a worker, through email
+  (`Mailer`, to each chosen account still in the Admin group separately, so only a refused address is retried and
+  audited), a webhook (JSON `POST`, header
   `X-HomePort-Signature-256: sha256=<hex HMAC-SHA256 of the body>`) and ntfy (JSON publish, optional bearer token).
   Webhook and ntfy are https only and go through `SecurityAlertNetwork`: the frame check's connection rules, plus
   private LAN addresses only with the channel's "Allow LAN addresses". Each delivery is listed on the page

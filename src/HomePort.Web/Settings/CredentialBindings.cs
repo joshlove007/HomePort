@@ -126,7 +126,13 @@ internal static class CredentialBindings
     /// </summary>
     public static bool WeakensTls(string section, JsonObject before, JsonObject after) =>
         All.FirstOrDefault(b => b.Section == section) is { } binding &&
-        (binding.Weakens ?? CertificateOptionsWeaken)(property => before[property], property => after[property]);
+        ((binding.Weakens ?? CertificateOptionsWeaken)(property => before[property], property => after[property]) ||
+         LeavesHttps(binding, property => before[property], property => after[property]));
+
+    // An https address saved as plain http (a bare host counts as http, as SsoUrls reads it): no TLS at all any more.
+    private static bool LeavesHttps(Binding binding, Func<string, JsonNode?> before, Func<string, JsonNode?> after) =>
+        Target(binding, before).Address?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true &&
+        Target(binding, after).Address?.StartsWith("http://", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>
     /// The importer's side of the rule (<see cref="KeepCredentialAddresses"/>): for each binding of <paramref name="section"/>

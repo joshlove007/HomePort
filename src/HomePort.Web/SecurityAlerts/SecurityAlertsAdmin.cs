@@ -98,7 +98,7 @@ internal static partial class SecurityAlertsAdmin
 
         // The topic (on ntfy.sh, a read credential) and the token go to the server, so they only stay with the server
         // they were saved for.
-        var serverChanged = !string.Equals(saved.Ntfy.Server.Trim().TrimEnd('/'), submitted.Ntfy.Server.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+        var serverChanged = !SecurityAlertNetwork.SameServer(saved.Ntfy.Server, submitted.Ntfy.Server);
         if (serverChanged &&
             ((SecretStore.KeepsStored(typed.NtfyToken) && await secrets.ExistsAsync(SecurityAlertSettings.NtfyTokenName)) ||
              (SecretStore.KeepsStored(typed.NtfyTopic) && await secrets.ExistsAsync(SecurityAlertSettings.NtfyTopicName))))
@@ -182,16 +182,33 @@ internal static partial class SecurityAlertsAdmin
             return (false, TooManyTests);
         }
 
-        var settings = await SecurityAlertSettings.LoadAsync(services.GetRequiredService<SettingsStore>(), services.GetRequiredService<SecretStore>(), cancellationToken);
+        var config = await SecurityAlertConfig.ReadAsync(services, cancellationToken);
         var name = AuditAlerts.Name(current.Username);
         var alert = new SecurityAlert(SecurityEvent.Test, "Test alert",
             $"This is a test of HomePort's security alerts, sent by {name} through {SecurityAlertChannels.Words(channel)}. If you can read it, this channel works.",
             time.GetUtcNow().UtcDateTime, "test", current.Username);
-        var result = await services.GetRequiredService<SecurityAlertChannels>().SendAsync(channel, alert, settings, cancellationToken);
-        await SecurityAlertSender.RecordAsync(scopes, time, channel, alert, result, attempts: 1, audit: false, cancellationToken);
-        AdminAudit.Add(db, current, time, result.Delivered ? "alerts.test" : "alerts.test.failed", $"{SecurityAlertChannels.Words(channel)}: {result.Detail}");
+        // Email goes to each chosen admin separately, like an alert.
+        List<string?> recipients = channel == AlertChannel.Email
+            ? [.. await SecurityAlertChannels.RecipientsAsync(db, config.Settings.Email.UserIds, cancellationToken)]
+            : [null];
+        if (recipients.Count == 0)
+        {
+            recipients.Add(null);
+        }
+
+        var results = new List<ChannelResult>();
+        foreach (var to in recipients)
+        {
+            var result = await services.GetRequiredService<SecurityAlertChannels>().SendAsync(channel, alert, config, to, cancellationToken);
+            await SecurityAlertSender.RecordAsync(scopes, time, channel, alert, result, attempts: 1, audit: false, cancellationToken);
+            results.Add(result);
+        }
+
+        var sent = results.All(r => r.Delivered);
+        var detail = string.Join("; ", results.Select(r => r.Detail));
+        AdminAudit.Add(db, current, time, sent ? "alerts.test" : "alerts.test.failed", $"{SecurityAlertChannels.Words(channel)}: {detail}");
         await db.SaveChangesAsync(cancellationToken);
-        return result.Delivered ? (true, $"Test alert sent ({result.Detail})") : (false, $"Test alert not sent: {result.Detail}");
+        return sent ? (true, $"Test alert sent ({detail})") : (false, $"Test alert not sent: {detail}");
     }
 
     [GeneratedRegex("^[A-Za-z0-9_-]{1,64}$")]
