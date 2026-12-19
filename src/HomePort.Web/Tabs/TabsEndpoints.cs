@@ -2,7 +2,6 @@ using System.Globalization;
 using HomePort.Data;
 using HomePort.Web.Auth;
 using HomePort.Web.Hosting;
-using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.Tabs;
 
@@ -44,11 +43,9 @@ internal static class TabsEndpoints
                     return Results.Json(new { message = FrameCheckGate.LimitMessage }, statusCode: StatusCodes.Status429TooManyRequests);
                 }
 
-                if (body.TabId is { } tabId &&
-                    await db.Tabs.AsNoTracking().Where(t => t.Id == tabId).Select(t => t.Url).FirstOrDefaultAsync(http.RequestAborted) is { } saved &&
-                    saved.Trim() == body.Url?.Trim())
+                if (body.TabId is { } tabId)
                 {
-                    await TabFrameHints.RecordAsync(db, settings, tabId, saved, result.Verdict, http.RequestAborted);
+                    await TabFrameHints.RecordAsync(db, settings, tabId, body.Url, portal, result.Verdict, http.RequestAborted);
                 }
 
                 return Results.Ok(new { verdict = result.Verdict.ToString().ToLowerInvariant(), message = result.Message, suggestNewWindow = result.SuggestNewWindow });

@@ -13,6 +13,9 @@ public sealed class FrameCheckTests
 {
     private static readonly Uri Portal = new("https://portal.example.test");
 
+    /// <summary>HomePort's origin as the test clients see it.</summary>
+    internal static readonly Uri LocalPortal = new("http://localhost");
+
     private static FrameCheckResult Evaluate(string app, params (string Name, string Value)[] headers)
     {
         using var response = new HttpResponseMessage(HttpStatusCode.OK);
@@ -88,12 +91,33 @@ public sealed class FrameCheckTests
     public void A_hint_stops_applying_once_the_address_changes()
     {
         var tab = new Tab { Id = 7, Name = "app", Url = "https://app.example.test" };
-        var hints = new TabFrameHints { Blocked = { [7] = TabFrameHints.Hash("https://app.example.test") } };
+        var hints = new TabFrameHints { Blocked = { [7] = TabFrameHints.Hash(Portal, "https://app.example.test") } };
 
-        Assert.True(hints.IsBlocked(tab));
+        Assert.True(hints.IsBlocked(tab, Portal));
         tab.Url = "https://elsewhere.example.test";
-        Assert.False(hints.IsBlocked(tab));
+        Assert.False(hints.IsBlocked(tab, Portal));
     }
+
+    [Fact]
+    public void A_hint_only_applies_on_the_portal_origin_it_was_checked_for()
+    {
+        var tab = new Tab { Id = 7, Name = "app", Url = "http://app.example.test" };
+        var hints = new TabFrameHints { Blocked = { [7] = TabFrameHints.Hash(new Uri("https://Portal.example.test:443/"), tab.Url) } };
+
+        Assert.True(hints.IsBlocked(tab, Portal));
+        Assert.False(hints.IsBlocked(tab, new Uri("http://portal.example.test")));
+        Assert.False(hints.IsBlocked(tab, new Uri("https://portal.example.test:8443")));
+    }
+
+    [Theory]
+    [InlineData("http://portal.example.test:80", true)]
+    [InlineData("http://portal.example.test", true)]
+    [InlineData("portal.example.test:80", true)]
+    [InlineData("https://portal.example.test:80", false)]
+    [InlineData("http://portal.example.test:8080", false)]
+    public void An_http_source_on_port_80_matches_the_https_portal_on_443(string source, bool allowed) =>
+        Assert.Equal(allowed ? FrameVerdict.Allowed : FrameVerdict.Blocked,
+            Evaluate("http://app.example.test/", ("Content-Security-Policy", $"frame-ancestors {source}")).Verdict);
 }
 
 /// <summary>The frame-check endpoint with HomePort's real client: the guards hold before anything is sent.</summary>
@@ -333,10 +357,39 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
         Assert.False(cleared);
     }
 
-    private async Task<bool> HintAsync(Tab tab)
+    private async Task<bool> HintAsync(Tab tab, Uri? portal = null)
     {
         await using var scope = _factory.Host.Services.CreateAsyncScope();
-        return (await TabFrameHints.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Ct)).IsBlocked(tab);
+        return (await TabFrameHints.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Ct)).IsBlocked(tab, portal ?? FrameCheckTests.LocalPortal);
+    }
+
+    private async Task<bool> AnyHintAsync(Tab tab)
+    {
+        await using var scope = _factory.Host.Services.CreateAsyncScope();
+        return (await TabFrameHints.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Ct)).Blocked.ContainsKey(tab.Id);
+    }
+
+    [Fact]
+    public async Task An_address_with_variables_saves_no_hint_even_when_blocked_for_the_admin()
+    {
+        var tab = new Tab { Name = "PerUser", Url = "https://peruser.example.test/{username}", Image = "dashboard-icons::plex", Enabled = true };
+        await _factory.Host.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(tab);
+            await db.SaveChangesAsync(Ct);
+        });
+        _factory.App.Respond = (_, _) =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Headers.TryAddWithoutValidation("X-Frame-Options", "DENY");
+            return Task.FromResult(response);
+        };
+        using var client = await CoAdminAsync();
+
+        var result = await FrameCheckEndpointTests.CheckAsync(client, tab.Url, tab.Id);
+
+        Assert.Equal("blocked", result.GetProperty("verdict").GetString());
+        Assert.False(await AnyHintAsync(tab));
     }
 
     private static Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> RedirectTo(string location) => (request, _) =>
@@ -376,7 +429,8 @@ public sealed class FrameCheckFakeAppTests : IClassFixture<FrameCheckFakeAppTest
         Assert.Equal("blocked", result.GetProperty("verdict").GetString());
         Assert.Equal(FrameCheck.MixedContent.Message, result.GetProperty("message").GetString());
         Assert.Single(_factory.App.Requests);
-        Assert.True(await HintAsync(tab));
+        Assert.True(await HintAsync(tab, new Uri("https://localhost")));
+        Assert.False(await HintAsync(tab, new Uri("http://localhost")));
     }
 
     [Fact]
@@ -598,7 +652,7 @@ public sealed class FrameCheckTlsTests : IClassFixture<FrameCheckTlsTests.Factor
 
         Assert.Equal(FrameCheck.UntrustedCertificate.Message, result.GetProperty("message").GetString());
         await using var scope = _factory.Services.CreateAsyncScope();
-        Assert.False((await TabFrameHints.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Ct)).IsBlocked(tab));
+        Assert.False((await TabFrameHints.LoadAsync(scope.ServiceProvider.GetRequiredService<SettingsStore>(), Ct)).IsBlocked(tab, FrameCheckTests.LocalPortal));
     }
 }
 
@@ -641,7 +695,7 @@ public sealed class TabFrameHintCleanupTests : IClassFixture<HomePortFactory>
         {
             db.Tabs.Add(tab);
             await db.SaveChangesAsync(Ct);
-            await TabFrameHints.RecordAsync(db, new SettingsStore(db, TimeProvider.System), tab.Id, tab.Url, FrameVerdict.Blocked, Ct);
+            await TabFrameHints.RecordAsync(db, new SettingsStore(db, TimeProvider.System), tab.Id, tab.Url, FrameCheckTests.LocalPortal, FrameVerdict.Blocked, Ct);
         });
         return tab;
     }
@@ -672,11 +726,11 @@ public sealed class TabFrameHintCleanupTests : IClassFixture<HomePortFactory>
         {
             await using var scope = _factory.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
-            await TabFrameHints.RecordAsync(db, scope.ServiceProvider.GetRequiredService<SettingsStore>(), tab.Id, tab.Url, FrameVerdict.Blocked, Ct);
+            await TabFrameHints.RecordAsync(db, scope.ServiceProvider.GetRequiredService<SettingsStore>(), tab.Id, tab.Url, FrameCheckTests.LocalPortal, FrameVerdict.Blocked, Ct);
         }, Ct)));
 
         var hints = await HintsAsync();
-        Assert.All(tabs, tab => Assert.True(hints.IsBlocked(tab)));
+        Assert.All(tabs, tab => Assert.True(hints.IsBlocked(tab, FrameCheckTests.LocalPortal)));
     }
 
     [Fact]
@@ -710,14 +764,14 @@ public sealed class TabFrameHintCleanupTests : IClassFixture<HomePortFactory>
         {
             await using var scope = _factory.Services.CreateAsyncScope();
             await TabFrameHints.RecordAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), scope.ServiceProvider.GetRequiredService<SettingsStore>(),
-                recorded.Id, recorded.Url, FrameVerdict.Blocked, Ct);
+                recorded.Id, recorded.Url, FrameCheckTests.LocalPortal, FrameVerdict.Blocked, Ct);
         }, Ct);
 
         await Task.WhenAll(deleting, recording).WaitAsync(TimeSpan.FromSeconds(20), Ct);
 
         var hints = await HintsAsync();
         Assert.DoesNotContain(deleted.Id, hints.Blocked.Keys);
-        Assert.True(hints.IsBlocked(recorded));
+        Assert.True(hints.IsBlocked(recorded, FrameCheckTests.LocalPortal));
     }
 
     [Fact]
@@ -730,6 +784,25 @@ public sealed class TabFrameHintCleanupTests : IClassFixture<HomePortFactory>
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.DoesNotContain(tab.Id, (await HintsAsync()).Blocked.Keys);
+    }
+
+    [Fact]
+    public async Task A_verdict_only_applies_while_the_tab_still_has_the_checked_address()
+    {
+        var tab = await AddBlockedTabAsync("movedaway");
+        await _factory.UpdateAsync(async db =>
+        {
+            var settings = new SettingsStore(db, TimeProvider.System);
+            // A check of an address the tab no longer has, blocked or allowed, changes nothing.
+            await TabFrameHints.RecordAsync(db, settings, tab.Id, "https://old.example.test/", FrameCheckTests.LocalPortal, FrameVerdict.Allowed, Ct);
+            var other = new Tab { Name = "changedmeanwhile", Url = "https://new.example.test/", Image = "dashboard-icons::plex", Enabled = true };
+            db.Tabs.Add(other);
+            await db.SaveChangesAsync(Ct);
+            await TabFrameHints.RecordAsync(db, settings, other.Id, "https://old.example.test/", FrameCheckTests.LocalPortal, FrameVerdict.Blocked, Ct);
+            Assert.DoesNotContain(other.Id, (await TabFrameHints.LoadAsync(settings, Ct)).Blocked.Keys);
+        });
+
+        Assert.True((await HintsAsync()).IsBlocked(tab, FrameCheckTests.LocalPortal));
     }
 
     [Fact]
@@ -746,6 +819,6 @@ public sealed class TabFrameHintCleanupTests : IClassFixture<HomePortFactory>
 
         var hints = await HintsAsync();
         Assert.DoesNotContain(gone.Id, hints.Blocked.Keys);
-        Assert.True(hints.IsBlocked(kept));
+        Assert.True(hints.IsBlocked(kept, FrameCheckTests.LocalPortal));
     }
 }

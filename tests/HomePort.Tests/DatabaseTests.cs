@@ -1,12 +1,65 @@
 using HomePort.Data;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace HomePort.Tests;
 
 public sealed class DatabaseTests
 {
+    [Fact]
+    public async Task Tabs_that_existed_before_iframe_presets_become_recommended()
+    {
+        var cancel = TestContext.Current.CancellationToken;
+        var path = Path.Combine(Path.GetTempPath(), $"homeport-presets-{Guid.NewGuid():N}.db");
+        try
+        {
+            var options = new DbContextOptionsBuilder<HomePortDb>().UseSqlite($"Data Source={path};Pooling=False").Options;
+            await using (var db = new HomePortDb(options))
+            {
+                var migrator = db.GetService<Microsoft.EntityFrameworkCore.Migrations.IMigrator>();
+                var all = db.Database.GetMigrations().ToList();
+                var presets = all.FindIndex(m => m.EndsWith("_AddIframeSecurity", StringComparison.Ordinal));
+                Assert.True(presets > 0, "The iframe presets migration is missing");
+                await migrator.MigrateAsync(all[presets - 1], cancel);
+
+                // A tab as an older version stored it: fill every required column the old schema has.
+                var connection = db.Database.GetDbConnection();
+                await connection.OpenAsync(cancel);
+                var columns = new List<string>();
+                await using (var info = connection.CreateCommand())
+                {
+                    info.CommandText = "SELECT name FROM pragma_table_info('Tabs') WHERE \"notnull\" = 1 AND dflt_value IS NULL AND pk = 0";
+                    await using var reader = await info.ExecuteReaderAsync(cancel);
+                    while (await reader.ReadAsync(cancel))
+                    {
+                        columns.Add(reader.GetString(0));
+                    }
+                }
+
+                await using (var insert = connection.CreateCommand())
+                {
+                    insert.CommandText = $"INSERT INTO Tabs ({string.Join(", ", columns.Select(c => $"\"{c}\""))}) VALUES ({string.Join(", ", columns.Select(_ => "0"))})";
+                    await insert.ExecuteNonQueryAsync(cancel);
+                }
+
+                await connection.CloseAsync();
+                await migrator.MigrateAsync(cancellationToken: cancel);
+            }
+
+            await using (var db = new HomePortDb(options))
+            {
+                Assert.Equal(IframeSecurity.Recommended, await db.Tabs.Select(t => t.IframeSecurity).SingleAsync(cancel));
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public async Task First_start_creates_the_database_with_the_default_groups_and_no_backup()
     {

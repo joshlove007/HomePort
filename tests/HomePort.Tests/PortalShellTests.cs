@@ -52,8 +52,7 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         Assert.Contains("Shell Media", html, StringComparison.Ordinal);
         Assert.Contains("data-hp-tab=\"Shell Movies\"", html, StringComparison.Ordinal);
         Assert.Contains("src=\"https://shell-movies.example.test/?u=shell-viewer\"", html, StringComparison.Ordinal);
-        Assert.Contains("sandbox=\"allow-presentation allow-forms", html, StringComparison.Ordinal);
-        Assert.Contains("allow=\"fullscreen; autoplay", html, StringComparison.Ordinal);
+        Assert.Contains($"sandbox=\"{FramePolicy.Recommended.Sandbox}\" allow=\"{FramePolicy.Recommended.Allow}{FramePolicyShellTests.Deny()}\" referrerpolicy=\"no-referrer\"", html, StringComparison.Ordinal);
         Assert.Contains("href=\"https://docs.example.test\" target=\"_blank\" rel=\"noopener\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Shell Admin Only", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Shell Off", html, StringComparison.Ordinal);
@@ -137,10 +136,18 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         Assert.Contains("class=\"hp-portal\" data-theme=\"dark\"", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
+    private static Tab WithCamera(Tab tab)
+    {
+        tab.IframeSecurity = IframeSecurity.Custom;
+        tab.IframeSandbox = "allow-scripts allow-same-origin";
+        tab.IframeAllow = "camera microphone";
+        return tab;
+    }
+
     [Fact]
     public async Task Shell_lets_iframe_tabs_use_the_allowed_features_and_other_pages_stay_locked()
     {
-        await SeedAsync(Iframe("Policy Cam", GroupLevels.Guest, order: 1));
+        await SeedAsync(WithCamera(Iframe("Policy Cam", GroupLevels.Guest, order: 1)), Iframe("Policy Plain", GroupLevels.Guest, order: 2));
         using var client = _factory.AnonymousClient();
 
         using var shell = await client.GetAsync(new Uri("/tab/Policy%20Cam", UriKind.Relative), Ct);
@@ -149,14 +156,15 @@ public sealed class PortalShellTests : IClassFixture<HomePortFactory>
         var shellPolicy = shell.Headers.GetValues("Permissions-Policy").Single();
         Assert.Matches("camera=\\(self [^)]*\"https://policy-cam\\.example\\.test\"[^)]*\\)", shellPolicy);
         Assert.Matches("microphone=\\(self [^)]*\"https://policy-cam\\.example\\.test\"[^)]*\\)", shellPolicy);
+        Assert.DoesNotContain("policy-plain", shellPolicy, StringComparison.Ordinal);
         Assert.Contains("geolocation=()", shellPolicy, StringComparison.Ordinal);
-        Assert.Equal("camera=(), microphone=(), geolocation=(), payment=(), usb=()", other.Headers.GetValues("Permissions-Policy").Single());
+        Assert.Equal("camera=(), microphone=(), display-capture=(), geolocation=(), payment=(), usb=()", other.Headers.GetValues("Permissions-Policy").Single());
     }
 
     [Fact]
     public async Task Protocol_relative_iframe_urls_count_as_origins_of_the_page_scheme()
     {
-        var tab = Iframe("Relative Cam", GroupLevels.Guest, order: 1);
+        var tab = WithCamera(Iframe("Relative Cam", GroupLevels.Guest, order: 1));
         tab.Url = "//camera.example.test/live";
         await SeedAsync(tab);
         using var client = _factory.AnonymousClient();
