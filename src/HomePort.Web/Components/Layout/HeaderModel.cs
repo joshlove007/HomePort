@@ -26,7 +26,16 @@ public sealed record HeaderModel
     /// <summary>The 9-dot button and its tiles; no button when empty.</summary>
     public IReadOnlyList<LauncherGroup> Launcher { get; init; } = [];
 
-    /// <summary>The narrow-screen button that slides the sidebar in (element id <c>hp-sidebar</c>).</summary>
+    /// <summary>
+    /// Show the 9-dot launcher: the portal's launcher navigation style only (the sidebar style has the sidebar instead,
+    /// never both), and never on the admin pages.
+    /// </summary>
+    public bool ShowLauncher { get; init; }
+
+    /// <summary>
+    /// The menu (hamburger) button for the sidebar (element id <c>hp-sidebar</c>): it hides and shows the sidebar on wide
+    /// screens and slides it in on narrow ones.
+    /// </summary>
     public bool ShowMenuButton { get; init; }
 
     /// <summary>The open tab's name, shown next to the logo on narrow screens (portal.js keeps it current).</summary>
@@ -34,6 +43,18 @@ public sealed record HeaderModel
 
     /// <summary>A word after the brand name, such as "Admin".</summary>
     public string? Tag { get; init; }
+
+    /// <summary>The "Search" pill (wide screens) that opens the quick switcher, <c>#hp-palette</c>, which the page renders.</summary>
+    public bool ShowSearch { get; init; }
+
+    /// <summary>
+    /// Reload and open-in-a-new-window buttons for the open iframe tab. Rendered when true, shown while
+    /// <see cref="FrameUrl"/> is set; portal.js keeps them current as tabs change (<c>hp:tabshown</c>).
+    /// </summary>
+    public bool ShowTabActions { get; init; }
+
+    /// <summary>The open tab's address when it's an iframe tab.</summary>
+    public string? FrameUrl { get; init; }
 
     /// <summary>Guests get a "Sign in" button, except on the sign-in page itself.</summary>
     public bool ShowSignIn { get; init; }
@@ -44,8 +65,9 @@ public sealed record HeaderModel
     internal static async Task<HeaderModel> ForPortalAsync(HttpContext http, PortalMenu menu, bool failed)
     {
         var path = http.Request.Path;
+        var onShell = path == "/" || path.StartsWithSegments("/tab", StringComparison.OrdinalIgnoreCase);
         var current = path == "/" ? menu.DefaultTab
-            : path.StartsWithSegments("/tab", StringComparison.OrdinalIgnoreCase) ? menu.Find(http.GetRouteValue("Name") as string)
+            : onShell ? menu.Find(http.GetRouteValue("Name") as string)
             : null;
         return new HeaderModel
         {
@@ -55,8 +77,11 @@ public sealed record HeaderModel
             ShowAdmin = menu.Caller.Meets(GroupLevels.CoAdmin),
             ShowSpeedtest = !failed && menu.Caller.IsSignedIn && await SpeedtestAccess.CheckAsync(http) == SpeedtestAccessResult.Allowed,
             Launcher = menu.LauncherGroups,
+            ShowLauncher = !menu.UsesSidebar,
             ShowMenuButton = menu.UsesSidebar && menu.Tabs.Count > 0,
             Title = current is { OpensInPortal: true } ? current.Name : null,
+            ShowTabActions = onShell && menu.PortalTabs.Any(tab => tab.Kind == TabKind.Iframe),
+            FrameUrl = current is { Kind: TabKind.Iframe } ? current.Url : null,
             ShowSignIn = !path.Equals(AuthSetup.SignInPath, StringComparison.OrdinalIgnoreCase),
             Theme = HeaderTheme.From(http),
         };

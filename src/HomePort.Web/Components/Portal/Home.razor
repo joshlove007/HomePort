@@ -36,12 +36,16 @@ else
 {
     var sandbox = _menu.Settings.SandboxAttribute();
     var allow = _menu.Settings.AllowAttribute();
+    var canEdit = _menu.Caller.Meets(GroupLevels.CoAdmin);
     <div class="hp-shell" data-hp-shell data-hp-initial="@_selected.Name" data-hp-names="@(JsonSerializer.Serialize(_menu.Tabs.Select(t => t.Name)))">
+        @* The selected app stays under the page colour until it has loaded (portal.js), so dark mode doesn't flash white;
+           the cover (and hiding it from Tab and screen readers) only applies under .hp-scripted, so without JavaScript nothing covers it. *@
         @foreach (var tab in _menu.PortalTabs)
         {
             var isSelected = tab == _selected;
             var timeout = TimeoutMode(tab);
             <section class="hp-pane" data-tab="@tab.Name" hidden="@(!isSelected)" aria-label="@tab.Name"
+                     data-state="@(isSelected && tab.Kind == TabKind.Iframe ? "pending" : null)"
                      data-preload="@(tab.Tab.Preload && tab.Kind == TabKind.Iframe ? "true" : null)"
                      data-timeout="@timeout" data-timeout-ms="@(timeout is null ? null : tab.Tab.TimeoutMs)">
                 @switch (tab.Kind)
@@ -49,6 +53,7 @@ else
                     case TabKind.Iframe:
                         <iframe class="hp-frame" title="@tab.Name" data-src="@tab.Url" src="@(isSelected ? tab.Url : null)"
                                 data-loaded="@(isSelected ? "true" : null)" sandbox="@sandbox" allow="@allow"></iframe>
+                        <FramePaneStatus Tab="tab" CanEdit="canEdit" />
                         break;
                     case TabKind.Homepage:
                         <HomepageView />
