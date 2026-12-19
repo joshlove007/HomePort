@@ -43,6 +43,7 @@ internal sealed partial class SecurityAlertSender(
     private readonly Dictionary<Guid, Open> _open = [];
     private readonly Dictionary<SecurityEvent, int> _heldBack = [];
     private readonly Lock _lock = new();
+    private long _version;
     private CancellationToken _stopping = CancellationToken.None;
 
     /// <summary>
@@ -71,6 +72,7 @@ internal sealed partial class SecurityAlertSender(
             }
 
             _heldBack[alert.Event] = _heldBack.GetValueOrDefault(alert.Event) + alert.Count;
+            _version++;
             return false;
         }
     }
@@ -81,6 +83,30 @@ internal sealed partial class SecurityAlertSender(
         lock (_lock)
         {
             return [.. _open.Values.Select(open => open.Alert)];
+        }
+    }
+
+    /// <summary>
+    /// Goes up whenever <see cref="Pending"/> or <see cref="HeldBack"/> changes (an alert queued or finished), so the
+    /// watcher knows its checkpoint is out of date: one still listing a delivered alert would send it again after a crash.
+    /// </summary>
+    public long PendingVersion
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _version;
+            }
+        }
+    }
+
+    /// <summary>Completes once <paramref name="id"/> is no longer pending (delivered, failed for good, or never queued).</summary>
+    internal Task FinishedAsync(Guid id)
+    {
+        lock (_lock)
+        {
+            return _open.TryGetValue(id, out var open) ? open.Done.Task : Task.CompletedTask;
         }
     }
 
@@ -101,6 +127,7 @@ internal sealed partial class SecurityAlertSender(
             foreach (var (kind, count) in heldBack)
             {
                 _heldBack[kind] = _heldBack.GetValueOrDefault(kind) + count;
+                _version++;
             }
         }
 
@@ -126,6 +153,7 @@ internal sealed partial class SecurityAlertSender(
 
         (urgent ? _urgent : _normal).Enqueue(alert);
         _open[alert.Id] = new Open(alert);
+        _version++;
         _available.Release();
         return true;
     }
@@ -150,6 +178,7 @@ internal sealed partial class SecurityAlertSender(
         if (TryEnqueue(summary))
         {
             _heldBack.Clear();
+            _version++;
         }
     }
 
@@ -199,8 +228,11 @@ internal sealed partial class SecurityAlertSender(
         Open open;
         lock (_lock)
         {
-            open = _open.TryGetValue(alert.Id, out var existing) ? existing : _open[alert.Id] = new Open(alert);
-        }
+            if (!_open.TryGetValue(alert.Id, out open!))
+            {
+                open = _open[alert.Id] = new Open(alert);
+                _version++;
+            }        }
 
         await BeginAsync(open, cancellationToken);
         await open.Done.Task.WaitAsync(cancellationToken);
@@ -315,7 +347,10 @@ internal sealed partial class SecurityAlertSender(
     {
         lock (_lock)
         {
-            _open.Remove(open.Alert.Id);
+            if (_open.Remove(open.Alert.Id))
+            {
+                _version++;
+            }
         }
 
         open.Done.TrySetResult();

@@ -223,6 +223,8 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     public async Task An_import_alerts_and_a_switched_off_event_stays_quiet()
     {
         await UseSettingsAsync(s => s.NewAdmin = false);
+        // A window of its own: other tests raise import alerts too.
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
         await ScanAsync();
 
         await Factory.AddUserAsync("alerts-quiet-admin", GroupLevels.Admin);
@@ -610,7 +612,9 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         var tries = 0;
         _fixture.Respond = request =>
         {
-            if (!request.RequestUri!.Host.StartsWith("ntfy-", StringComparison.Ordinal) || Interlocked.Increment(ref tries) > 1)
+            // Only this alert's requests: alerts other tests left pending may be delivered meanwhile.
+            if (!request.Content!.ReadAsStringAsync().GetAwaiter().GetResult().Contains("Snapshot check", StringComparison.Ordinal) ||
+                Interlocked.Increment(ref tries) > 1)
             {
                 return HttpStatusCode.OK;
             }
@@ -865,6 +869,29 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
         Assert.Single(raised, a => a.Title == "alerts-undo-demoted is now an Admin");
         Assert.Single(raised, a => a.Title == "alerts-undo-deleted is now a Co-Admin");
         Assert.Empty(await ScanAsync());
+    }
+
+    [Fact]
+    public async Task A_delivered_alert_is_not_sent_again_after_an_unclean_stop()
+    {
+        await UseWebhookAsync();
+        _fixture.Clock.Advance(TimeSpan.FromHours(1));
+        await ScanAsync();
+        var sender = Factory.Services.GetRequiredService<SecurityAlertSender>();
+
+        await AuditAsync("import.organizr", "3 users", null);
+        var alert = Assert.Single(await ScanAsync(), a => a.ThrottleKey == "import");
+        await sender.FinishedAsync(alert.Id).WaitAsync(TimeSpan.FromMinutes(2), Ct);
+        // The next look, with nothing new to report, notes that the delivery finished.
+        await ScanAsync();
+
+        // Killed: no StopAsync, so only what the looks saved survives.
+        var restartedSender = ActivatorUtilities.CreateInstance<SecurityAlertSender>(Factory.Services);
+        using var restarted = ActivatorUtilities.CreateInstance<SecurityAlertWatcher>(Factory.Services, new SecurityAlertThrottle(), restartedSender);
+        await restarted.ScanAsync(Ct);
+
+        Assert.DoesNotContain(restartedSender.Pending(), a => a.Id == alert.Id);
+        restartedSender.Dispose();
     }
 
     private IServiceScopeFactory Scopes => Factory.Services.GetRequiredService<IServiceScopeFactory>();

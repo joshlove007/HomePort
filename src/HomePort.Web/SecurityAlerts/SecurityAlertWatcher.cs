@@ -43,6 +43,9 @@ internal sealed partial class SecurityAlertWatcher(
     private SecurityAlertState? _state;
     private DateTime _stateWritten;
 
+    // The sender's PendingVersion the checkpoint was last saved with.
+    private long _pendingSaved = -1;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(Interval, time);
@@ -149,7 +152,10 @@ internal sealed partial class SecurityAlertWatcher(
 
                 var cursorMoved = cursor != state.AuditCursor;
                 state.AuditCursor = cursor;
-                if (scan.StateChanged || raised.Count > 0 || (cursorMoved && now - _stateWritten >= CursorWriteInterval))
+                // Also when deliveries finished (or were queued) since the last save, so the checkpoint never lists an
+                // alert that was already sent.
+                if (scan.StateChanged || raised.Count > 0 || sender.PendingVersion != _pendingSaved ||
+                    (cursorMoved && now - _stateWritten >= CursorWriteInterval))
                 {
                     SaveState(now);
                 }
@@ -186,6 +192,7 @@ internal sealed partial class SecurityAlertWatcher(
             _state = saved;
             _stateWritten = now;
             sender.Restore(saved.Pending, saved.HeldBack);
+            SaveState(now);
             return false;
         }
 
@@ -252,10 +259,13 @@ internal sealed partial class SecurityAlertWatcher(
     {
         try
         {
+            // The version first: a change made while saving shows up as a difference next time.
+            var version = sender.PendingVersion;
             _state!.Pending = sender.Pending();
             _state.HeldBack = sender.HeldBack();
             _state.Save(StatePath);
             _stateWritten = now;
+            _pendingSaved = version;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

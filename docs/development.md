@@ -931,8 +931,9 @@ query exactly: `SecurityAlertNetwork.SameServer`).
   `sso.seerr` sections (a save that `CredentialBindings.WeakensTls` calls weaker, https to plain http included, is
   "protection turned off") with what it last saw. Its checkpoint, `<DataPath>/security-alerts.json` (not the database,
   so its bookkeeping never reads as a changed setting), holds the cursor, those snapshots, and the alerts the sender
-  hasn't finished plus its held-back count, which are sent again after a restart (at least once, so one may repeat
-  after a crash). So a restart (an import run, or a weaker TLS setting saved, while HomePort was stopped) neither
+  hasn't finished plus its held-back count, which are sent again after a restart. It's saved again on the next look
+  whenever that set changed (a delivery finished), and right after a restart takes it up, so only an alert finished in
+  the last few seconds before a crash can go out twice. So a restart (an import run, or a weaker TLS setting saved, while HomePort was stopped) neither
   repeats nor skips events; entries more than a day old when it catches up don't alert. A look that fails part way
   still queues what it raised and moves the cursor only past the entries it finished. Failed sign-ins are counted by
   their own times, and old ones only dropped once the backlog is read.
