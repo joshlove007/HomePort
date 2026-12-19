@@ -306,6 +306,7 @@ public static partial class SettingsMap
         new("homepage.tautulli", "socksEnabled", "tautulliSocksEnabled", Flag, false),
         new("homepage.tautulli", "socksGroupId", "tautulliSocksAuth", Number, 999),
         .. MonitorSettings(),
+        .. IndexerSettings(),
         new("homepage.pihole", "url", "piholeURL", Text, ""),
         new("homepage.pihole", "combine", "homepagePiholeCombine", Flag, false),
         new("homepage.pihole", "headerToggle", "piholeHeaderToggle", Flag, true),
@@ -373,6 +374,7 @@ public static partial class SettingsMap
         .. MoreDownloaderSecrets(),
         new("homepage.tautulli.apiKey", "tautulliApikey"),
         .. MonitorSecrets(),
+        .. IndexerSecrets(),
         new("homepage.pihole.token", "piholeToken"),
         new("homepage.adguard.password", "adGuardPassword"),
         new("compat.organizrHash", "organizrHash"),
@@ -406,5 +408,6 @@ public static partial class SettingsMap
         new("sonarrqueue", "homepageSonarrQueueEnabled", "homepageSonarrQueueAuth", new OrderKey("homepageOrderSonarrQueue", 26)),
         new("radarrqueue", "homepageRadarrQueueEnabled", "homepageRadarrQueueAuth", new OrderKey("homepageOrderRadarrQueue", 27)),
         .. MonitorWidgets(),
+        .. IndexerWidgets(),
     ];
 }

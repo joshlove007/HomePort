@@ -1,15 +1,22 @@
 @* Asks the browser for its time zone once the page is live and hands it to every LocalTime inside. Until then (and
-   while prerendering) times show in UTC. *@
+   while prerendering) times show in UTC. While live it also ticks once a minute, one timer for the whole page, so
+   times in words ("3 minutes ago") move on. *@
+@implements IDisposable
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
+@inject TimeProvider Time
 
-<CascadingValue Value="_zone">@ChildContent</CascadingValue>
+<CascadingValue Value="_zone"><CascadingValue Value="this" IsFixed="true">@ChildContent</CascadingValue></CascadingValue>
 
 @code {
     private BrowserTimeZone _zone = BrowserTimeZone.Utc;
+    private ITimer? _timer;
 
     [Parameter]
     public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>Raised once a minute while the page is live (on a timer thread).</summary>
+    public event Action? Ticked;
 
     private sealed record Reply(string? Zone, int Offset);
 
@@ -20,6 +27,7 @@
             return;
         }
 
+        _timer = Time.CreateTimer(_ => Ticked?.Invoke(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
         try
         {
             var script = new Uri(new Uri(Navigation.BaseUri), Assets["js/admin-time.js"]).ToString();
@@ -35,4 +43,6 @@
         {
         }
     }
+
+    public void Dispose() => _timer?.Dispose();
 }

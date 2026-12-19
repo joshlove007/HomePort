@@ -107,14 +107,15 @@ internal sealed record UserSignInMethod(string Label, string? ProviderId = null,
 internal static class UserSignInMethods
 {
     /// <summary>
-    /// A HomePort password, the directory, then each single sign-on provider linked, by its button name.
-    /// <paramref name="providerNames"/> maps provider ids to names; unknown ids show as "Single sign-on".
+    /// A HomePort password (not while sign-in checks the directory only, <paramref name="directoryOnly"/>: it's refused
+    /// then), the directory, then each single sign-on provider linked, by its button name. <paramref name="providerNames"/>
+    /// maps provider ids to names; unknown ids show as "Single sign-on".
     /// </summary>
-    public static IReadOnlyList<UserSignInMethod> For(User user, IEnumerable<string> linkedProviders, IReadOnlyDictionary<string, string> providerNames)
+    public static IReadOnlyList<UserSignInMethod> For(User user, IEnumerable<string> linkedProviders, IReadOnlyDictionary<string, string> providerNames, bool directoryOnly = false)
     {
         var methods = new List<UserSignInMethod>();
         var providers = linkedProviders.Distinct(StringComparer.Ordinal).ToList();
-        if (!string.IsNullOrEmpty(user.PasswordHash))
+        if (!string.IsNullOrEmpty(user.PasswordHash) && !directoryOnly)
         {
             methods.Add(new("Password", Icon: MudBlazor.Icons.Material.Outlined.Password));
         }

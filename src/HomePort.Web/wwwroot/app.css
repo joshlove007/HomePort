@@ -39,6 +39,8 @@
   --hp-selected-text: #1d4ed8;
   --hp-focus: #2563eb;
   --hp-shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .08);
+  /* The shade at the edge of a list that scrolls on (the launcher). */
+  --hp-scroll-shadow: rgba(15, 23, 42, .16);
   /* The optional tile behind app logos (Icon backgrounds: subtle): light here, a step above the surface in dark. The
      admin icon picker and lists always use it, with font glyphs in --hp-icon-tile-glyph. */
   --hp-icon-tile: #f1f5f9;
@@ -70,6 +72,7 @@
     --hp-selected-text: #bfdbfe;
     --hp-focus: #60a5fa;
     --hp-shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
+    --hp-scroll-shadow: rgba(0, 0, 0, .6);
     --hp-icon-tile: #1c2740;
     --hp-icon-tile-border: transparent;
     --hp-icon-tile-glyph: #e2e8f0;
@@ -100,6 +103,7 @@
   --hp-selected-text: #1d4ed8;
   --hp-focus: #2563eb;
   --hp-shadow: 0 12px 32px rgba(15, 23, 42, .18), 0 2px 6px rgba(15, 23, 42, .08);
+  --hp-scroll-shadow: rgba(15, 23, 42, .16);
   --hp-icon-tile: #f1f5f9;
   --hp-icon-tile-border: #e2e8f0;
   --hp-icon-tile-glyph: #0f172a;
@@ -128,6 +132,7 @@
   --hp-selected-text: #bfdbfe;
   --hp-focus: #60a5fa;
   --hp-shadow: 0 12px 32px rgba(0, 0, 0, .55), 0 2px 6px rgba(0, 0, 0, .3);
+  --hp-scroll-shadow: rgba(0, 0, 0, .6);
   --hp-icon-tile: #1c2740;
   --hp-icon-tile-border: transparent;
   --hp-icon-tile-glyph: #e2e8f0;
@@ -250,6 +255,58 @@ h1:focus {
   flex: 1;
 }
 
+/* The open tab's logo: only in launcher navigation on wide screens, where no sidebar shows where you are, so the header
+   does (a divider, the logo and the name). */
+.hp-header-app-icon {
+  display: none;
+}
+
+@media (min-width: 701px) {
+  .hp-portal[data-nav="launcher"] .hp-header-app-icon:not(:empty) {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    margin-left: 4px;
+    padding-left: 12px;
+    border-left: 1px solid var(--hp-header-border);
+  }
+
+  .hp-portal[data-nav="launcher"] .hp-header-app-icon:not(:empty) + .hp-header-title {
+    display: block;
+    flex: 0 1 auto;
+    margin-left: 8px;
+  }
+}
+
+/* "Skip to content": the first thing Tab reaches on a portal page, out of sight until then. */
+.hp-skip-link {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 100;
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: var(--hp-surface);
+  color: var(--hp-text);
+  box-shadow: var(--hp-shadow);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.hp-skip-link:not(:focus) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Where the skip link puts focus; a ring round the whole page would say nothing. */
+.hp-content:focus {
+  outline: none;
+}
+
 .hp-body {
   flex: 1;
   display: flex;
@@ -324,7 +381,7 @@ details[open] > .hp-icon-button,
   display: none;
 }
 
-/* "Search  Ctrl K": opens the quick switcher. Wide screens only; narrow ones have the menu and the launcher. */
+/* "Search  Ctrl K": opens the quick switcher. */
 .hp-search-pill {
   display: inline-flex;
   flex: 0 1 220px;
@@ -365,8 +422,9 @@ details[open] > .hp-icon-button,
   white-space: nowrap;
 }
 
-/* Between phones and wide screens the header is crowded: the pill becomes a round search button. */
-@media (min-width: 701px) and (max-width: 900px) {
+/* Narrower screens: the header is crowded, so the pill becomes a 40px round search button (phones too, where it opens
+   the switcher full screen). */
+@media (max-width: 900px) {
   .hp-search-pill {
     flex: 0 0 auto;
     justify-content: center;
@@ -532,7 +590,8 @@ details[open] > .hp-icon-button,
   outline-offset: -2px;
 }
 
-/* App launcher: a popover of tiles under the 9-dot button, three to a row, grouped by category. */
+/* App launcher: a popover under the 9-dot button, four tiles to a row, grouped by category, with a filter field at the
+   top once there are more than 12 apps. The tiles scroll in .hp-launcher-body, which shades the edge that has more. */
 .hp-launcher-anchor {
   position: relative;
   display: flex;
@@ -543,12 +602,12 @@ details[open] > .hp-icon-button,
   top: calc(100% + .5rem);
   left: 0;
   z-index: 40;
-  width: 336px;
-  max-height: min(70vh, 560px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  /* The scrollbar's gutter (below) makes up the right-hand padding. */
-  padding: .75rem .25rem .75rem .75rem;
+  display: flex;
+  flex-direction: column;
+  width: 472px;
+  max-width: calc(100vw - 16px);
+  max-height: min(70vh, 640px);
+  overflow: hidden;
   box-sizing: border-box;
   border: 1px solid var(--hp-border);
   border-radius: 20px;
@@ -561,10 +620,84 @@ details[open] > .hp-icon-button,
   display: none;
 }
 
-.hp-launcher-group + .hp-launcher-group {
+.hp-launcher-filter {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 12px 4px;
+  padding: 0 12px;
+  border: 1px solid var(--hp-border);
+  border-radius: 999px;
+  background: var(--hp-bg);
+  color: var(--hp-muted);
+}
+
+.hp-launcher-filter:has(input:focus-visible) {
+  outline: 2px solid var(--hp-focus);
+  outline-offset: 1px;
+}
+
+.hp-launcher-filter svg {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+}
+
+.hp-launcher-filter input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--hp-text);
+  font: inherit;
+  font-size: 1rem;
+}
+
+.hp-launcher-filter input::placeholder {
+  color: var(--hp-muted);
+  opacity: 1;
+}
+
+/* Scroll shadows: two surface-coloured covers that scroll with the content (local) hide two shades that stay put
+   (scroll), so a shade only shows at an edge with more tiles beyond it. The shades stop short of the 8px scrollbar
+   gutter, where the covers don't reach. */
+.hp-launcher-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* The scrollbar's gutter (below) makes up the right-hand padding. */
+  padding: .75rem .25rem .75rem .75rem;
+  background:
+    linear-gradient(var(--hp-surface) 40%, transparent) center top / 100% 40px no-repeat local,
+    linear-gradient(transparent, var(--hp-surface) 60%) center bottom / 100% 40px no-repeat local,
+    linear-gradient(var(--hp-scroll-shadow), transparent) left top / calc(100% - 8px) 14px no-repeat scroll,
+    linear-gradient(transparent, var(--hp-scroll-shadow)) left bottom / calc(100% - 8px) 14px no-repeat scroll,
+    var(--hp-surface);
+}
+
+.hp-launcher-group[hidden] {
+  display: none;
+}
+
+.hp-launcher-group:not([hidden]) ~ .hp-launcher-group:not([hidden]) {
   margin-top: .5rem;
   padding-top: .5rem;
   border-top: 1px solid var(--hp-border);
+}
+
+.hp-launcher-empty {
+  margin: 0;
+  padding: 24px 16px;
+  text-align: center;
+}
+
+.hp-launcher-empty:empty {
+  display: none;
 }
 
 .hp-launcher-heading {
@@ -577,7 +710,7 @@ details[open] > .hp-icon-button,
 
 .hp-launcher-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: .25rem;
   margin: 0;
   padding: 0;
@@ -591,7 +724,7 @@ details[open] > .hp-icon-button,
   align-items: center;
   gap: .5rem;
   min-width: 0;
-  padding: .8rem .35rem .65rem;
+  padding: .8rem .25rem .65rem;
   border-radius: var(--hp-radius);
   color: var(--hp-text);
   text-decoration: none;
@@ -638,14 +771,19 @@ details[open] > .hp-icon-button,
   right: .55rem;
 }
 
+/* Names wrap to two lines before they're cut (the full name is the tile's tooltip); a long word is hyphenated. */
 .hp-launcher-name {
+  display: -webkit-box;
   max-width: 100%;
   overflow: hidden;
   font-size: .8rem;
   line-height: 1.3;
   text-align: center;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 /* Sidebar menu: rows are pills, the selected tab a brand-tinted one; categories are small headings that fold. */
@@ -670,43 +808,43 @@ details[open] > .hp-icon-button,
    the text colour, no track, no arrows. The gutter is always kept, so nothing moves when a list starts scrolling, and
    the thumb stays clear of the rounded corners of the launcher and the switcher. */
 .hp-sidebar,
-.hp-launcher,
+.hp-launcher-body,
 .hp-palette-list {
   scrollbar-gutter: stable;
 }
 
-:is(.hp-sidebar, .hp-launcher, .hp-palette-list)::-webkit-scrollbar {
+:is(.hp-sidebar, .hp-launcher-body, .hp-palette-list)::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 
-:is(.hp-sidebar, .hp-launcher, .hp-palette-list)::-webkit-scrollbar-track,
-:is(.hp-sidebar, .hp-launcher, .hp-palette-list)::-webkit-scrollbar-corner {
+:is(.hp-sidebar, .hp-launcher-body, .hp-palette-list)::-webkit-scrollbar-track,
+:is(.hp-sidebar, .hp-launcher-body, .hp-palette-list)::-webkit-scrollbar-corner {
   background: transparent;
 }
 
-:is(.hp-launcher, .hp-palette-list)::-webkit-scrollbar-track {
+:is(.hp-launcher-body, .hp-palette-list)::-webkit-scrollbar-track {
   margin-block: 14px;
 }
 
-:is(.hp-sidebar, .hp-launcher, .hp-palette-list)::-webkit-scrollbar-button {
+:is(.hp-sidebar, .hp-launcher-body, .hp-palette-list)::-webkit-scrollbar-button {
   display: none;
 }
 
-:is(.hp-sidebar, .hp-launcher, .hp-palette-list)::-webkit-scrollbar-thumb {
+:is(.hp-sidebar, .hp-launcher-body, .hp-palette-list)::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: 999px;
   background: color-mix(in srgb, var(--hp-text) 22%, transparent) padding-box;
 }
 
-:is(.hp-sidebar, .hp-launcher, .hp-palette-list):hover::-webkit-scrollbar-thumb {
+:is(.hp-sidebar, .hp-launcher-body, .hp-palette-list):hover::-webkit-scrollbar-thumb {
   background-color: color-mix(in srgb, var(--hp-text) 38%, transparent);
 }
 
 /* Firefox has no ::-webkit-scrollbar; Chromium ignores those rules once these properties are set, so only here. */
 @supports not selector(::-webkit-scrollbar) {
   .hp-sidebar,
-  .hp-launcher,
+  .hp-launcher-body,
   .hp-palette-list {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--hp-text) 28%, transparent) transparent;
@@ -925,6 +1063,23 @@ details[open] > .hp-icon-button,
   flex: 1;
   width: 100%;
   border: 0;
+  /* The frame follows the portal's light or dark, so a page that offers both (the browser's own error page among
+     them) matches the portal instead of flashing white in dark mode. */
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  .hp-frame {
+    color-scheme: dark;
+  }
+}
+
+[data-theme="light"] .hp-frame {
+  color-scheme: light;
+}
+
+[data-theme="dark"] .hp-frame {
+  color-scheme: dark;
 }
 
 /* Iframe tabs while loading and when they don't load (FramePaneStatus.razor; portal.js sets data-state). The app stays
@@ -1316,6 +1471,49 @@ details[open] > .hp-icon-button,
   }
 }
 
+.hp-palette-cancel {
+  display: none;
+}
+
+/* Phones: the switcher fills the screen, the search box at the top with Cancel beside it, results below. */
+@media (max-width: 700px) {
+  .hp-palette-box {
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    padding-top: env(safe-area-inset-top);
+    box-sizing: border-box;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .hp-palette-close {
+    display: none;
+  }
+
+  .hp-palette-cancel {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    height: 40px;
+    margin-right: -8px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--hp-selected-text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .hp-palette-cancel:hover {
+    background: var(--hp-hover);
+  }
+}
+
 /* Launcher only, without JavaScript: the tabs as a wrapping strip of links under the header. */
 .hp-noscript-nav {
   max-height: 40vh;
@@ -1404,7 +1602,6 @@ details[open] > .hp-icon-button,
     display: none;
   }
 
-  .hp-search-pill,
   .hp-tab-reload {
     display: none;
   }
@@ -1442,6 +1639,7 @@ details[open] > .hp-icon-button,
     left: 0;
     right: 0;
     width: auto;
+    max-width: none;
     max-height: calc(100vh - var(--hp-header-height));
     max-height: calc(100dvh - var(--hp-header-height));
     border-width: 0 0 1px;

@@ -13,6 +13,8 @@ using HomePort.Integrations.Sabnzbd;
 using HomePort.Integrations.Transmission;
 using HomePort.Integrations.UTorrent;
 using HomePort.Integrations.HealthChecks;
+using HomePort.Integrations.Indexers;
+using HomePort.Integrations.OctoPrint;
 using HomePort.Integrations.Netdata;
 using HomePort.Integrations.Tautulli;
 using HomePort.Integrations.UniFi;
@@ -85,6 +87,9 @@ internal static class TypedDefaults
         sections[UptimeKumaSettings.Section] = Typed(new UptimeKumaSettings());
         sections[HealthChecksSettings.Section] = Typed(new HealthChecksSettings());
         sections[NetdataSettings.Section] = Typed(new NetdataSettings());
+        sections["homepage.jackett"] = Typed(new IndexerSettings());
+        sections["homepage.prowlarr"] = Typed(new IndexerSettings());
+        sections[OctoPrintSettings.Section] = Typed(new OctoPrintSettings());
         for (var slot = 1; slot <= NetdataChartSettings.Slots; slot++)
         {
             sections[NetdataChartSettings.SectionFor(slot)] = Typed(new NetdataChartSettings());

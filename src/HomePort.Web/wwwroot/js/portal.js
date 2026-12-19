@@ -60,6 +60,17 @@
   document.addEventListener('hp:launcheropen', () => setMenuOpen(false));
   narrow.addEventListener('change', syncSidebar);
   syncSidebar();
+
+  // --- Skip to content -----------------------------------------------------------------------------------------
+  // Focus moves to the content without touching the address: a #fragment would read as a tab name below.
+  document.querySelector('[data-hp-skip]')?.addEventListener('click', event => {
+    const main = document.getElementById('hp-main');
+    if (main) {
+      event.preventDefault();
+      main.focus();
+    }
+  });
+
   // --- Categories: optionally only one open at a time -----------------------------------------------------------
   const autoCollapse = sidebar?.dataset.autoCollapse === 'true';
   if (autoCollapse) {
@@ -200,13 +211,57 @@
     stopWatch(pane);
     pane.dataset.reason = reason;
     pane.querySelectorAll('.hp-pane-failed [data-hp-reason]').forEach(element => {
-      element.hidden = element.dataset.hpReason !== reason;
+      element.hidden = !element.dataset.hpReason.split(' ').includes(reason);
     });
     pane.dataset.state = 'failed';
   };
 
+  // --- Is the app answering? ---------------------------------------------------------------------------------------
+  // Chromium fires load for its own error page inside a cross-origin frame, so an app that is down would look loaded.
+  // After load (and when a tab times out) the server is asked whether the tab's app answers (Tabs/TabReachability.cs,
+  // by tab id only). Only a clear "down" counts: no answer from HomePort, or too many questions, changes nothing.
+  // Each navigation gets a number, so an answer about an earlier one is dropped.
+  const askGrace = 1500;
+  const navigations = new WeakMap();
+  const fresh = new WeakSet();
+  const askServer = pane => {
+    const id = pane.dataset.tabId;
+    if (!id) {
+      return Promise.resolve(true);
+    }
+    const again = fresh.has(pane);
+    fresh.delete(pane);
+    return fetch(`/api/tabs/${encodeURIComponent(id)}/reachable${again ? '?fresh=1' : ''}`, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    })
+      .then(response => (response.ok ? response.json() : null))
+      .then(body => body?.up !== false)
+      .catch(() => true);
+  };
+
+  // Another site's page (or a sandboxed one) can't be looked into: contentDocument is null.
+  const crossOrigin = frame => {
+    try {
+      return !frame.contentDocument;
+    } catch {
+      return true;
+    }
+  };
+
+  const timedOut = pane => {
+    const navigation = navigations.get(pane);
+    fail(pane, 'timeout');
+    askServer(pane).then(up => {
+      if (!up && navigations.get(pane) === navigation && pane.dataset.state === 'failed' && pane.dataset.reason === 'timeout') {
+        fail(pane, 'down');
+      }
+    });
+  };
+
   const watch = pane => {
     stopWatch(pane);
+    navigations.set(pane, {});
     pane.dataset.state = 'pending';
     watches.set(pane, [
       setTimeout(() => {
@@ -214,7 +269,7 @@
           pane.dataset.state = 'loading';
         }
       }, loadingDelay),
-      setTimeout(() => fail(pane, 'timeout'), loadTimeout),
+      setTimeout(() => timedOut(pane), loadTimeout),
     ]);
   };
 
@@ -251,12 +306,67 @@
     stopWatch(pane);
     if (leftBlank(frame)) {
       fail(pane, 'blocked');
-    } else if (pane.dataset.state !== 'failed' || pane.dataset.reason === 'timeout') {
-      pane.dataset.state = 'loaded';
+      return;
     }
+    if (pane.dataset.state === 'failed') {
+      // Only a timeout can turn out to be a slow app; the other failures stay.
+      if (pane.dataset.reason !== 'timeout') {
+        return;
+      }
+      if (!pane.dataset.tabId || !crossOrigin(frame)) {
+        pane.dataset.state = 'loaded';
+        return;
+      }
+      // A late page from another site may be the browser's own error page: the timeout card stays while the server
+      // is asked, and only an app that answers is shown.
+      const navigation = navigations.get(pane);
+      askServer(pane).then(up => {
+        if (navigations.get(pane) !== navigation || pane.dataset.state !== 'failed' || pane.dataset.reason !== 'timeout') {
+          return;
+        }
+        if (up) {
+          pane.dataset.state = 'loaded';
+        } else {
+          fail(pane, 'down');
+        }
+      });
+      return;
+    }
+    // Later loads are the app's own navigation; a page from this site has already been looked into.
+    if (pane.dataset.state === 'loaded' || !pane.dataset.tabId || !crossOrigin(frame)) {
+      pane.dataset.state = 'loaded';
+      return;
+    }
+    // The first load of another site's page: it stays covered while the server is asked, but not for long.
+    const navigation = navigations.get(pane);
+    const stillAsking = () => navigations.get(pane) === navigation && pane.dataset.state !== 'failed';
+    watches.set(pane, [
+      setTimeout(() => {
+        if (stillAsking() && pane.dataset.state === 'pending') {
+          pane.dataset.state = 'loading';
+        }
+      }, loadingDelay),
+      setTimeout(() => {
+        if (stillAsking()) {
+          pane.dataset.state = 'loaded';
+        }
+      }, askGrace),
+    ]);
+    askServer(pane).then(up => {
+      if (!stillAsking()) {
+        return;
+      }
+      if (up) {
+        stopWatch(pane);
+        pane.dataset.state = 'loaded';
+      } else {
+        fail(pane, 'down');
+      }
+    });
   };
 
-  // Loads (or reloads) a pane's app. "force" is Try again: it loads even what is known to fail.
+  // Loads (or reloads) a pane's app. "force" is Try again: it loads even what is known to fail, and asks the server
+  // afresh.
   const navigate = (pane, force) => {
     const frame = frameOf(pane);
     frame.dataset.loaded = 'true';
@@ -264,6 +374,9 @@
     if (failure && !force) {
       fail(pane, failure);
       return;
+    }
+    if (force) {
+      fresh.add(pane);
     }
     watch(pane);
     frame.src = frame.dataset.src;
@@ -297,6 +410,7 @@
     const frame = frameOf(pane);
     if (frame && frame.dataset.loaded === 'true') {
       stopWatch(pane);
+      navigations.set(pane, {});
       delete pane.dataset.state;
       frame.src = 'about:blank';
       frame.dataset.loaded = 'false';
@@ -315,6 +429,7 @@
       if (failure) {
         fail(pane, failure);
       } else if (frame.dataset.hpLoadSeen === 'true') {
+        watch(pane);
         loaded(pane, frame);
       } else {
         watch(pane);
@@ -332,6 +447,7 @@
       navigate(pane, true);
     } else if (target.closest('[data-hp-show-anyway]')) {
       stopWatch(pane);
+      navigations.set(pane, {});
       pane.dataset.state = 'loaded';
     }
   });

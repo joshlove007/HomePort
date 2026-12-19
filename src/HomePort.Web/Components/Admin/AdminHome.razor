@@ -178,12 +178,9 @@ else
 
     private protected override async Task LoadAsync()
     {
-        _links = [.. QuickLinks
-            .Select(href => AdminNav.Items.FirstOrDefault(item => item.Href == href))
-            .OfType<AdminNavItem>()
-            .Where(item => Caller.Meets(item.MaxLevel))];
         if (Overview is not null)
         {
+            _links = QuickLinksFor(Caller);
             return;
         }
 
@@ -195,10 +192,12 @@ else
             // The page stays open as long as its connection, so a refresh checks the caller again.
             if (await ResolveCallerAsync(db, Caller, Now, CancellationToken.None) is not { } caller)
             {
-                (_ended, Overview) = (true, null);
+                (_ended, Overview, _links) = (true, null, []);
                 return;
             }
 
+            // From the caller as they are now: someone demoted since the page opened loses the links they can't open.
+            _links = QuickLinksFor(caller);
             Overview = await AdminOverview.LoadAsync(scope.ServiceProvider, caller, CancellationToken.None);
         }
         finally
@@ -206,6 +205,14 @@ else
             _loading = false;
         }
     }
+
+    internal static IReadOnlyList<AdminNavItem> QuickLinksFor(CurrentUser caller) =>
+    [
+        .. QuickLinks
+            .Select(href => AdminNav.Items.FirstOrDefault(item => item.Href == href))
+            .OfType<AdminNavItem>()
+            .Where(item => caller.Meets(item.MaxLevel)),
+    ];
 
     private Task RefreshAsync()
     {

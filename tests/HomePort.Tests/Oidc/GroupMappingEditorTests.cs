@@ -118,8 +118,60 @@ public sealed class GroupMappingEditorTests
         var html = await client.GetStringAsync(new Uri("/admin/oidc/keycloak", UriKind.Relative), Ct);
 
         Assert.Contains("the global ones apply", html, StringComparison.Ordinal);
-        Assert.Contains("Members of &quot;Family&quot; join <strong>Kin</strong>", html, StringComparison.Ordinal);
+        Assert.Contains("New accounts for members of &quot;Family&quot; join <strong>Kin</strong>", html, StringComparison.Ordinal);
         Assert.Contains("new accounts join Kin", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Blank_keys_are_kept_in_storage_but_never_listed()
+    {
+        var rows = GroupMappingRows.From(Legacy);
+
+        var (destinations, ignored) = GroupMappingRows.Destinations(GroupMappingRows.Effective(rows, null));
+
+        Assert.DoesNotContain(destinations.SelectMany(d => d.Sources), source => source.Length == 0);
+        Assert.DoesNotContain(string.Empty, ignored);
+        Assert.True(GroupMappingRows.TryBuild(rows, out var built, out _));
+        Assert.Contains(string.Empty, built.Keys);
+    }
+
+    [Fact]
+    public void A_mapping_to_a_deleted_group_previews_the_group_sign_in_falls_back_to()
+    {
+        Group[] groups = [new() { Id = GroupLevels.Admin, Name = "Admin" }, new() { Id = GroupLevels.User, Name = "User" }, new() { Id = 7, Name = "Kin", IsDefault = true }];
+        var mappings = new Dictionary<string, int> { ["Old"] = 42, ["Admins"] = GroupLevels.Admin, [" "] = 42 };
+
+        Assert.Equal(GroupLevels.Admin, GroupMappingRows.GroupSignInGives(GroupLevels.Admin, GroupLevels.User, groups));
+        Assert.Equal(GroupLevels.User, GroupMappingRows.GroupSignInGives(42, GroupLevels.User, groups));
+        Assert.Equal(7, GroupMappingRows.GroupSignInGives(42, 43, groups));
+        Assert.Equal(7, GroupMappingRows.GroupSignInGives(null, null, groups));
+        Assert.Equal(["Old"], GroupMappingRows.Stale(mappings, groups));
+        Assert.Equal("new accounts join the default group, Kin, and people who already have an account keep their group.", GroupMappingRows.Fallback(43, groups));
+    }
+
+    [Fact]
+    public async Task The_preview_shows_stale_mappings_and_whether_existing_accounts_move()
+    {
+        using var test = new OidcTestApp();
+        await test.ConfigureAsync(
+            global: g => (g.GroupMappings, g.DefaultGroupId, g.UpdateGroupsOnLogin) = (new() { ["Family"] = 7, ["Old"] = 42 }, 7, false),
+            provider: p => p.UpdateGroupsOnLogin = OidcProviderSettings.UpdateOn);
+        await test.WithDbAsync(async db =>
+        {
+            db.Groups.Add(new Group { Id = 7, Name = "Kin" });
+            return await db.SaveChangesAsync(Ct);
+        });
+        using var client = await test.SignedInClientAsync(await test.AddUserAsync("stale-preview", GroupLevels.Admin));
+
+        var global = await client.GetStringAsync(new Uri("/admin/oidc", UriKind.Relative), Ct);
+        var provider = await client.GetStringAsync(new Uri("/admin/oidc/keycloak", UriKind.Relative), Ct);
+
+        Assert.Contains("New accounts for members of &quot;Old&quot; join <strong>Kin</strong>, since the group they&#x27;re mapped to no longer exists", global, StringComparison.Ordinal);
+        Assert.Contains("&quot;Old&quot; points at a group that no longer exists", global, StringComparison.Ordinal);
+        Assert.Contains("People who already have an account keep their group", global, StringComparison.Ordinal);
+        // The provider turns updating on for itself.
+        Assert.Contains("Members of &quot;Family&quot; join <strong>Kin</strong>", provider, StringComparison.Ordinal);
+        Assert.Contains("People who already have an account move to their mapped group when they next sign in", provider, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -199,7 +251,7 @@ public sealed class GroupMappingEditorTests
 
         var html = await client.GetStringAsync(new Uri("/admin/oidc", UriKind.Relative), Ct);
 
-        Assert.Contains("Members of &quot;Family&quot; join <strong>Kin</strong>", html, StringComparison.Ordinal);
+        Assert.Contains("New accounts for members of &quot;Family&quot; join <strong>Kin</strong>", html, StringComparison.Ordinal);
         Assert.Contains("new accounts join Kin", html, StringComparison.Ordinal);
         Assert.DoesNotMatch(new System.Text.RegularExpressions.Regex(@"(Kin|Admin|User|Guest) \(\d+\)"), html);
         Assert.DoesNotContain("\"Family\": 7", html, StringComparison.Ordinal);

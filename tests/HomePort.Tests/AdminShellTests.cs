@@ -153,6 +153,25 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
     }
 
     [Fact]
+    public async Task The_system_dark_first_paint_has_the_colours_admin_lists_use()
+    {
+        using var client = await _factory.SignedInClientAsync(await _factory.AddUserAsync("shell-theme-palette", GroupLevels.CoAdmin));
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/admin", UriKind.Relative));
+        request.Headers.Add("Cookie", "homeport_theme=dark");
+        using var response = await client.SendAsync(request, Ct);
+        var dark = await response.Content.ReadAsStringAsync(Ct);
+
+        // What MudBlazor writes once it knows the theme is dark; the system-dark first paint must match it.
+        var live = System.Text.RegularExpressions.Regex.Matches(dark, @"--mud-palette-([a-z-]+): ([^;]+);")
+            .GroupBy(m => m.Groups[1].Value)
+            .ToDictionary(g => g.Key, g => g.First().Groups[2].Value.Trim());
+        foreach (var name in new[] { "background", "background-gray", "surface", "primary", "primary-rgb", "action-default-hover", "text-primary", "lines-default" })
+        {
+            Assert.Contains($"--mud-palette-{name}: {live[name]};", HomePortTheme.SystemDarkCss, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public async Task The_admin_header_has_no_app_launcher_even_for_launcher_users()
     {
         await _factory.UpdateAsync(db =>
