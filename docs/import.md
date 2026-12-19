@@ -281,9 +281,15 @@ as they are and the `PHPMAILER-*` keys stay in the unmapped bag (its password as
 | `username` | string | `PHPMAILER-smtpHostUsername`, empty when `PHPMAILER-smtpHostAuth` is off | empty |
 | `fromName` | string | `PHPMAILER-smtpHostSenderName` (left as it is when missing) | `Organizr` |
 | `fromAddress` | string | `PHPMAILER-smtpHostSenderEmail` (left as it is when missing, with a warning: Organizr's default isn't a real address) | `no-reply@Organizr.tld` |
-| `portalUrl` | string | `PHPMAILER-domain`, when it's an http(s) address | empty |
+| `portalUrl` | string | `PHPMAILER-domain`, when it's an http(s) address, else empty | empty |
 
 The password is the secret `mail.password` (removed when `PHPMAILER-smtpHostAuth` is off or the password is empty).
+Like *Admin > Email*, the import never sends a password to a server it wasn't saved for: when Organizr's server
+(host, port or security) differs from HomePort's saved one and HomePort's password would still be the one used (it's
+read from a file, or secrets are skipped), HomePort keeps its saved server, user name and password and the report
+says so. Otherwise Organizr's server and password replace HomePort's, and a full import clears HomePort's password
+file reference so it can't win over Organizr's password. `portalUrl` is always set: empty when `PHPMAILER-domain` is
+missing or not an http(s) address, so an address from an earlier import doesn't stay.
 HomePort always checks the server's certificate, so `PHPMAILER-verifyCert` off only gets a warning, and it never
 sends a password unencrypted. `PHPMAILER-debugTesting`, `-template`, `-logo` and the `-emailTemplate...` keys stay in
 the unmapped bag: HomePort writes its own plain-text emails. The keys mapped here aren't config API keys once imported

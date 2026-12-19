@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Import;
 
@@ -52,22 +53,17 @@ public sealed partial class OrganizrImport
         }
 
         var mail = SectionOf(sections, MailSection);
-        mail["host"] = MailerText(run, "smtpHost", "host") ?? string.Empty;
+        var host = MailerText(run, "smtpHost", "host")?.Trim() ?? string.Empty;
 
         // PHPMailer's "tls" is STARTTLS and its "ssl" is TLS from the first byte.
         var type = (MailerText(run, "smtpHostType", "security") ?? "tls").Trim().ToLowerInvariant();
         var security = type switch { "tls" => "starttls", "ssl" => "tls", _ => "none" };
-        mail["security"] = security;
 
         var defaultPort = security switch { "starttls" => 587, "tls" => 465, _ => 25 };
         var portText = MailerText(run, "smtpHostPort", "port");
-        if (int.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out var port) && port is > 0 and <= 65535)
+        if (!int.TryParse(portText, NumberStyles.None, CultureInfo.InvariantCulture, out var port) || port is < 1 or > 65535)
         {
-            mail["port"] = port;
-        }
-        else
-        {
-            mail["port"] = defaultPort;
+            port = defaultPort;
             if (!string.IsNullOrWhiteSpace(portText))
             {
                 run.Report.Warn($"{MailerPrefix}smtpHostPort isn't a port number, so HomePort uses {defaultPort.ToString(CultureInfo.InvariantCulture)}.");
@@ -76,21 +72,47 @@ public sealed partial class OrganizrImport
 
         var auth = Flag(run, MailerPrefix + "smtpHostAuth", true, $"settings {MailSection}.username");
         var username = MailerText(run, "smtpHostUsername", "username");
-        mail["username"] = auth ? username ?? string.Empty : string.Empty;
         var passwordKey = MailerPrefix + "smtpHostPassword";
         var password = run.Config.Text(passwordKey);
-        if (auth && !string.IsNullOrEmpty(password))
+
+        // The password HomePort sends is bound to the server it was saved for (MailAdmin.MovesCredential). One the import
+        // doesn't replace (read from a file, which wins at runtime, or stored while secrets are skipped) must not follow
+        // Organizr's server: then HomePort's mail server stays as saved.
+        var saved = await SavedMailServerAsync(cancellationToken);
+        var moves = !string.Equals(saved.Host, host, StringComparison.OrdinalIgnoreCase) || saved.Port != port || saved.Security != security;
+        var kept = saved.PasswordFile.Length > 0 ? "is read from a file"
+            : run.Options.SkipSecrets && await db.Secrets.AnyAsync(s => s.Name == MailPasswordSecret, cancellationToken) ? "wasn't replaced (secrets are skipped)"
+            : null;
+        if (moves && kept is not null)
         {
-            run.Report.Mappings.Add(new(passwordKey, $"secret {MailPasswordSecret}"));
-            await StoreSecretAsync(run, MailPasswordSecret, Reveal(run, passwordKey, password), cancellationToken);
-            if (security == "none")
-            {
-                run.Report.Warn("Organizr sent email without encryption. HomePort never sends a password unencrypted, so choose STARTTLS or TLS at Admin > Email.");
-            }
+            run.Report.Warn($"mail: HomePort keeps its own mail server ({saved.Host}:{saved.Port.ToString(CultureInfo.InvariantCulture)}), because its password {kept} " +
+                            $"and would otherwise go to Organizr's ({host}:{port.ToString(CultureInfo.InvariantCulture)}). Change the server and password together at Admin > Email.");
         }
         else
         {
-            await RemoveSecretAsync(run, MailPasswordSecret, cancellationToken);
+            mail["host"] = host;
+            mail["security"] = security;
+            mail["port"] = port;
+            mail["username"] = auth ? username ?? string.Empty : string.Empty;
+            if (!run.Options.SkipSecrets)
+            {
+                // Organizr's credential replaces HomePort's, so a file reference left from before mustn't win over it.
+                mail["passwordFile"] = string.Empty;
+            }
+
+            if (auth && !string.IsNullOrEmpty(password))
+            {
+                run.Report.Mappings.Add(new(passwordKey, $"secret {MailPasswordSecret}"));
+                await StoreSecretAsync(run, MailPasswordSecret, Reveal(run, passwordKey, password), cancellationToken);
+                if (security == "none")
+                {
+                    run.Report.Warn("Organizr sent email without encryption. HomePort never sends a password unencrypted, so choose STARTTLS or TLS at Admin > Email.");
+                }
+            }
+            else
+            {
+                await RemoveSecretAsync(run, MailPasswordSecret, cancellationToken);
+            }
         }
 
         if (run.Config.Has(MailerPrefix + "smtpHostSenderName"))
@@ -107,7 +129,9 @@ public sealed partial class OrganizrImport
             run.Report.Warn("Organizr sent email from its placeholder sender address; set a real one at Admin > Email.");
         }
 
+        // Always set, so an address an earlier import brought in doesn't outlive Organizr's.
         var domain = MailerText(run, "domain", "portalUrl")?.Trim();
+        mail["portalUrl"] = string.Empty;
         if (Uri.TryCreate(domain, UriKind.Absolute, out var portal) && portal.Scheme is "http" or "https")
         {
             mail["portalUrl"] = domain;
@@ -127,6 +151,15 @@ public sealed partial class OrganizrImport
         {
             run.Report.Info("Organizr's email templates aren't used: HomePort sends its own plain-text emails (the templates are kept in the unmapped bag).");
         }
+    }
+
+    /// <summary>The mail server HomePort has saved now, with MailSettings' defaults for what isn't there.</summary>
+    private async Task<(string Host, int Port, string Security, string PasswordFile)> SavedMailServerAsync(CancellationToken cancellationToken)
+    {
+        var row = await db.Settings.FindAsync([MailSection], cancellationToken);
+        var saved = row is null ? [] : ParseObject(row.Json);
+        string Text(string property) => (SettingsMap.Scalar(saved[property]) as string ?? string.Empty).Trim();
+        return (Text("host"), Loose.Int(SettingsMap.Scalar(saved["port"])) ?? 587, saved.ContainsKey("security") ? Text("security") : "starttls", Text("passwordFile"));
     }
 
     private static string? MailerText(Run run, string name, string property)

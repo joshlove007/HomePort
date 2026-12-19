@@ -284,6 +284,75 @@ public sealed class OrganizrImportTests
         Assert.Equal("smtp.example.test", (await SectionAsync(factory, OrganizrImport.UnmappedSection))["PHPMAILER-smtpHost"]!.GetValue<string>());
     }
 
+    [Theory]
+    [InlineData("password file", "homeport-smtp.example.test", true)]
+    [InlineData("secrets skipped", "homeport-smtp.example.test", true)]
+    [InlineData("password file", "smtp.example.test", false)]
+    public async Task A_mail_password_the_import_does_not_replace_never_follows_organizrs_server(string kept, string savedHost, bool keepsServer)
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        UseMailer(organizr, domain: "https://portal.example.test");
+        var file = kept == "password file" ? "file:/run/secrets/homeport-mail" : string.Empty;
+        await SaveMailAsync(factory, new HomePort.Web.Mail.MailSettings
+        {
+            Host = savedHost, Port = 465, Security = HomePort.Web.Mail.MailSettings.SecurityTls, Username = "hp-user", PasswordFile = file, FromAddress = "hp@example.test",
+        });
+
+        var report = await RunAsync(factory, organizr, apply: true, new ImportOptions { SkipSecrets = kept == "secrets skipped" });
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var mail = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<HomePort.Web.Mail.MailSettings>(HomePort.Web.Mail.MailSettings.Section, Cancel);
+        var password = await scope.ServiceProvider.GetRequiredService<SecretStore>().GetAsync(HomePort.Web.Mail.MailSettings.PasswordSecret, Cancel);
+        if (keepsServer)
+        {
+            Assert.Equal((savedHost, "hp-user", file, "fake-homeport-mail"), (mail.Host, mail.Username, mail.PasswordFile, password));
+            Assert.Contains(report.Warnings, w => w.Message.StartsWith("mail: HomePort keeps its own mail server", StringComparison.Ordinal));
+        }
+        else
+        {
+            // The same server: Organizr's password is adopted, and the old file reference no longer wins over it.
+            Assert.Equal(("smtp.example.test", "mailer", string.Empty, "fake-smtp-password"), (mail.Host, mail.Username, mail.PasswordFile, password));
+        }
+
+        Assert.Equal(("portal@example.test", "https://portal.example.test"), (mail.FromAddress, mail.PortalUrl));
+    }
+
+    [Fact]
+    public async Task A_portal_url_from_before_goes_when_organizr_has_no_usable_domain()
+    {
+        using var factory = new HomePortFactory();
+        using var organizr = new OrganizrFixture();
+        UseMailer(organizr, domain: "not a url");
+        await SaveMailAsync(factory, new HomePort.Web.Mail.MailSettings { Host = "smtp.example.test", PortalUrl = "https://old-portal.example.test" });
+
+        await RunAsync(factory, organizr, apply: true);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var mail = await scope.ServiceProvider.GetRequiredService<SettingsStore>().GetAsync<HomePort.Web.Mail.MailSettings>(HomePort.Web.Mail.MailSettings.Section, Cancel);
+        Assert.Equal(string.Empty, mail.PortalUrl);
+    }
+
+    private static void UseMailer(OrganizrFixture organizr, string domain) =>
+        organizr.EditConfig("\t'title' => 'Test Portal',", $$"""
+            	'title' => 'Test Portal',
+            	'PHPMAILER-enabled' => true,
+            	'PHPMAILER-smtpHost' => 'smtp.example.test',
+            	'PHPMAILER-smtpHostPort' => '465',
+            	'PHPMAILER-smtpHostType' => 'ssl',
+            	'PHPMAILER-smtpHostUsername' => 'mailer',
+            	'PHPMAILER-smtpHostPassword' => '{{OrganizrFixture.Encrypt(OrganizrFixture.OrganizrHash, "fake-smtp-password")}}',
+            	'PHPMAILER-smtpHostSenderEmail' => 'portal@example.test',
+            	'PHPMAILER-domain' => '{{domain}}',
+            """);
+
+    private static async Task SaveMailAsync(HomePortFactory factory, HomePort.Web.Mail.MailSettings mail)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SettingsStore>().SaveAsync(HomePort.Web.Mail.MailSettings.Section, mail, Cancel);
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(HomePort.Web.Mail.MailSettings.PasswordSecret, "fake-homeport-mail", Cancel);
+    }
+
     [Fact]
     public async Task Existing_properties_of_a_section_are_kept()
     {
