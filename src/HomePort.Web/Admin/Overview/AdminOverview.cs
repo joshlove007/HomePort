@@ -4,6 +4,7 @@ using HomePort.Data;
 using HomePort.Web.Admin.Audit;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
+using HomePort.Web.Components.Admin.Audit;
 using HomePort.Web.Gate;
 using HomePort.Web.Homepage;
 using HomePort.Web.Settings;
@@ -26,8 +27,8 @@ public enum HealthLevel
 /// <summary>A line of the Overview's health card: "Version 1.2.0", "Homepage widgets: 2 aren't loading".</summary>
 public sealed record HealthRow(string Label, string Value, HealthLevel Level = HealthLevel.Ok, string? Detail = null, string? Href = null, string? LinkText = null);
 
-/// <summary>An audit entry in words (<see cref="ActivityText"/>), secrets masked.</summary>
-public sealed record ActivityLine(DateTime Time, string Text, string? Detail, bool Failed);
+/// <summary>An audit entry in words (<see cref="ActivityText"/>), secrets masked; <paramref name="Count"/> sign-ins folded into one.</summary>
+public sealed record ActivityLine(DateTime Time, string Text, string? Detail, bool Failed, int Count = 1);
 
 /// <summary>
 /// What the admin Overview shows. Everything comes from the database, settings, local files and memory: no app or
@@ -37,7 +38,11 @@ public sealed record ActivityLine(DateTime Time, string Text, string? Detail, bo
 public sealed record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep> Setup, IReadOnlyList<HealthRow> Health, IReadOnlyList<ActivityLine> Activity)
 {
     public const int ActivityCount = 10;
-    public const string ReleasesUrl = "https://github.com/joshlove007/HomePort/releases";
+
+    /// <summary>How many of the newest audit entries the activity list reads, to fill its lines once sign-ins are folded.</summary>
+    private const int ActivityScan = 300;
+    public const string RepositoryUrl = "https://github.com/joshlove007/HomePort";
+    public const string ReleasesUrl = RepositoryUrl + "/releases";
     private const int DetailLength = 140;
 
     /// <summary>Every required step is done, so the checklist can go.</summary>
@@ -113,16 +118,61 @@ public sealed record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep> Setup,
 
         var entries = await db.AuditLog.AsNoTracking()
             .OrderByDescending(entry => entry.Time).ThenByDescending(entry => entry.Id)
-            .Take(ActivityCount)
+            .Take(ActivityScan)
             .ToListAsync(cancellationToken);
-        var activity = entries.Select(entry => new ActivityLine(
-            entry.Time,
-            ActivityText.Describe(entry.Action, entry.Username is null ? null : AuditRedaction.Redact(entry.Username)),
-            Shorten(AuditRedaction.Redact(entry.Detail)),
-            AuditOutcomes.Failed(entry.Action))).ToList();
+        var groupNames = await db.Groups.AsNoTracking().ToDictionaryAsync(group => group.Id, group => group.Name, cancellationToken);
 
-        return new AdminOverview(isAdmin, setup, health, activity);
+        return new AdminOverview(isAdmin, setup, health, ActivityLines(entries, groupNames, now));
     }
+
+    /// <summary>
+    /// The latest changes and failures in words. Checks that change nothing (a frame check, a preview, a test email) are
+    /// left out, and someone's successful sign-ins on one day are one line ("bob signed in 9 times today") where the
+    /// newest one was, with its details in words ("Password · this computer").
+    /// </summary>
+    internal static IReadOnlyList<ActivityLine> ActivityLines(IReadOnlyList<AuditEntry> newestFirst, IReadOnlyDictionary<int, string> groupNames, DateTime now)
+    {
+        var lines = new List<ActivityLine>();
+        var signIns = new Dictionary<(string?, DateOnly), int>();
+        foreach (var entry in newestFirst.Where(entry => !QuietActions.Contains(entry.Action)))
+        {
+            var user = entry.Username is null ? null : AuditRedaction.Redact(entry.Username);
+            if (SignInActions.Contains(entry.Action))
+            {
+                var key = (user?.ToUpperInvariant(), DateOnly.FromDateTime(entry.Time));
+                if (signIns.TryGetValue(key, out var index))
+                {
+                    lines[index] = lines[index] with { Count = lines[index].Count + 1 };
+                    continue;
+                }
+
+                if (lines.Count < ActivityCount)
+                {
+                    signIns[key] = lines.Count;
+                }
+            }
+
+            // Once the list is full, older entries only count towards a sign-in line already in it.
+            if (lines.Count < ActivityCount)
+            {
+                lines.Add(new ActivityLine(entry.Time, ActivityText.Describe(entry.Action, user),
+                    Shorten(AuditText.Detail(entry.Action, AuditRedaction.Redact(entry.Detail), groupNames)), AuditOutcomes.Failed(entry.Action)));
+            }
+        }
+
+        return [.. lines.Select(line => line.Count > 1 ? line with { Text = $"{line.Text} {HumanText.Count(line.Count, "time")}{Day(line.Time, now)}" } : line)];
+    }
+
+    private static string Day(DateTime time, DateTime now) =>
+        DateOnly.FromDateTime(time) == DateOnly.FromDateTime(now) ? " today"
+        : DateOnly.FromDateTime(time) == DateOnly.FromDateTime(now).AddDays(-1) ? " yesterday"
+        : string.Empty;
+
+    // Successful sign-ins, folded per person and day.
+    private static readonly HashSet<string> SignInActions = new(StringComparer.OrdinalIgnoreCase) { "signin.ok", "signin.oidc" };
+
+    // Checks and previews: they're in the audit log, but they change nothing.
+    private static readonly HashSet<string> QuietActions = new(StringComparer.OrdinalIgnoreCase) { "tab.framecheck", "signin.attributes-preview", "mail.test" };
 
     private static string SignInHint(List<string> sso, LdapSettings ldap) =>
         sso.Count > 0 ? $"Single sign-on with {string.Join(", ", sso)}."
