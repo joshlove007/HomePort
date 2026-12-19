@@ -55,35 +55,44 @@ internal sealed class YouTubeSearchCache(TimeProvider time)
 
         async Task RunAsync()
         {
+            YouTubeSearch? outcome = null;
+            Exception? error = null;
             try
             {
                 if (Find(query) is { } cached)
                 {
-                    answer.SetResult(new YouTubeSearch(cached, Limited: false));
-                    return;
+                    outcome = new YouTubeSearch(cached, Limited: false);
                 }
-
-                if (!admit())
+                else if (!admit())
                 {
-                    answer.SetResult(new YouTubeSearch(null, Limited: true));
-                    return;
+                    outcome = new YouTubeSearch(null, Limited: true);
                 }
-
-                var result = await search();
-                if (result.Videos is { } videos)
+                else
                 {
-                    Keep(query, videos);
-                }
+                    var result = await search();
+                    if (result.Videos is { } videos)
+                    {
+                        Keep(query, videos);
+                    }
 
-                answer.SetResult(new YouTubeSearch(result.Videos, Limited: false));
+                    outcome = new YouTubeSearch(result.Videos, Limited: false);
+                }
             }
             catch (Exception exception)
             {
-                answer.SetException(exception);
+                error = exception;
             }
-            finally
+
+            // Stop counting as running before anyone hears the answer, so a joiner that retries after a refusal
+            // starts its own search instead of rejoining this finished one.
+            _running.TryRemove(new KeyValuePair<string, Task<YouTubeSearch>>(key, answer.Task));
+            if (error is null)
             {
-                _running.TryRemove(new KeyValuePair<string, Task<YouTubeSearch>>(key, answer.Task));
+                answer.SetResult(outcome!);
+            }
+            else
+            {
+                answer.SetException(error);
             }
         }
     }

@@ -178,4 +178,33 @@ public sealed class YouTubeSearchTests : IDisposable
         (await CompatCalls.GetAsync(user, Path)).AssertError(HttpStatusCode.InternalServerError, YouTubeCompat.ConnectionError);
         _app.AssertNotLogged("wrong-synthetic-key");
     }
+
+    [Fact]
+    public async Task A_refused_search_is_gone_before_anyone_hears_so_a_retry_starts_its_own()
+    {
+        var cache = new YouTubeSearchCache(TimeProvider.System);
+        using var admitting = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var winner = Task.Run(() => cache.Search("Some Movie", () =>
+        {
+            admitting.Set();
+            release.Wait(Cancel);
+            return false;
+        }, () => throw new InvalidOperationException("never called"), out _), Cancel);
+
+        Assert.True(admitting.Wait(TimeSpan.FromSeconds(10), Cancel));
+        var joiner = cache.Search("some  movie", () => true, () => throw new InvalidOperationException("never called"), out var joined);
+        Assert.True(joined);
+
+        release.Set();
+        Assert.True((await joiner).Limited);
+        Assert.True((await winner).Limited);
+
+        var admitted = false;
+        var retry = cache.Search("Some Movie", () => admitted = true,
+            () => Task.FromResult(new YouTubeAnswer(HttpStatusCode.OK, [])), out var retryJoined);
+        Assert.False(retryJoined);
+        Assert.False((await retry).Limited);
+        Assert.True(admitted);
+    }
 }
