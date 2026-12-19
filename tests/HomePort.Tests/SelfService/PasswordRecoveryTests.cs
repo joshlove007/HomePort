@@ -242,6 +242,17 @@ public sealed class PasswordRecoveryTests : IClassFixture<SelfServiceFixture>
 
     private const string RecoveryCompatMessage = HomePort.Web.Compat.RecoveryCompatEndpoints.Sent;
 
+    [Fact]
+    public async Task Another_site_cannot_send_recovery_mail_through_a_visitors_browser()
+    {
+        await UseDefaultsAsync();
+        using var client = _fixture.Factory.AnonymousClient();
+
+        var (status, _) = await CompatAsync(client, "nobody@example.test", fetchSite: "cross-site");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, status);
+    }
+
     private async Task UseDefaultsAsync(bool directory = false)
     {
         await _fixture.UseMailAsync();
@@ -261,11 +272,16 @@ public sealed class PasswordRecoveryTests : IClassFixture<SelfServiceFixture>
     private static Task<HttpResponseMessage> ResetAsync(HttpClient client, string ip, string path, string token, string next, string confirm) =>
         SelfServiceFixture.PostPageAsync(client, ip, path, "reset", [("Token", token), ("NewPassword", next), ("ConfirmPassword", confirm)], formPage: RecoverPage);
 
-    private static async Task<(HttpStatusCode Status, string Body)> CompatAsync(HttpClient client, string? email)
+    private static async Task<(HttpStatusCode Status, string Body)> CompatAsync(HttpClient client, string? email, string? fetchSite = null)
     {
         using var content = JsonContent.Create(email is null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["email"] = email });
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/v2/users/recover", UriKind.Relative)) { Content = content };
         request.Headers.Add(HomePortFactory.RemoteAddressHeader, SigninFixture.NewIp());
+        if (fetchSite is not null)
+        {
+            request.Headers.Add("Sec-Fetch-Site", fetchSite);
+        }
+
         using var response = await client.SendAsync(request, Cancel);
         return (response.StatusCode, await response.Content.ReadAsStringAsync(Cancel));
     }

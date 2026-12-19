@@ -13,7 +13,8 @@ internal static class RecoveryCompatEndpoints
 
     public static RouteGroupBuilder MapRecoveryCompat(this RouteGroupBuilder api)
     {
-        api.MapPost("/users/recover", RecoverAsync);
+        // Anonymous, so the origin check is what keeps another site from sending recovery mail through visitors' browsers.
+        api.MapPost("/users/recover", RecoverAsync).RequireCompatFormKey();
         return api;
     }
 
