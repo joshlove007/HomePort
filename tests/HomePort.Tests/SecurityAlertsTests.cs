@@ -1104,6 +1104,13 @@ public sealed class SecurityAlertsTests : IClassFixture<SecurityAlertsFixture>
     public async Task Email_cannot_be_saved_on_when_none_of_the_chosen_accounts_is_an_admin()
     {
         await UseSettingsAsync();
+        // Kept secrets are checked again before the email rule: another test may have left a LAN webhook address or an
+        // ntfy topic stored. Only the email rule is under test here.
+        foreach (var name in new[] { SecurityAlertSettings.WebhookUrlName, SecurityAlertSettings.NtfyTopicName, SecurityAlertSettings.NtfyTokenName })
+        {
+            await ClearSecretAsync(name);
+        }
+
         var admin = await SignedInAdminAsync("alerts-email-choice", GroupLevels.Admin);
         var member = await Factory.AddUserAsync("alerts-email-member", GroupLevels.User);
 
