@@ -144,6 +144,55 @@ into words; pass the `Group` rows the page read (any order):
 Only role words are made plural (`User` → `Users`, `Co-Admin` → `Co-Admins`); a custom name like `Family` or `Staff` is
 used as typed. A level that no longer has a group counts as the next group up ("Users and above" for a deleted 5).
 
+### Identity attributes
+
+An account has four identity attributes: the **display name** (`User.DisplayName`, shown wherever a person is named;
+`User.NameToShow` falls back to `Username`), the **short user name** (`User.Username`: what forward auth, the
+Organizr-compatible routes and cookies, the directory link and SSO into other apps match on), the **principal name**
+(`User.PrincipalName`, unique) and **email addresses** (`User.Email`, the primary one, plus `User.OtherEmails`, one
+per line, lower case). Code lives in `Users/Identity/`; the mapping is edited on *Admin > Sign-in & SSO > User
+attributes* (`Components/Admin/UserAttributesPage.razor`).
+
+- **Where they come from.** The `attributes` property of the `ldap` section and of each `oidc.<provider>` section
+  (`IdentityMapping`) names the LDAP attributes or claims per field; empty uses the source's default (AD:
+  `displayName`, `sAMAccountName`, `userPrincipalName`, `mail`, `otherMailbox`; OIDC: `name`, the preset's login claim
+  or `preferred_username`, `upn` then `preferred_username`, `email`, none). Several names are tried in order;
+  multi-valued attributes all count, and from `proxyAddresses` only `smtp:` entries do. Names that could hold
+  secrets (passwords, LAPS, keys, tokens, hashes) are refused. Entra can also read `otherMails` from Graph's `/me`
+  (only `User.Read`, which its default scopes ask for).
+- **Managed fields.** A field is managed when the account is linked to a source that is on (the directory under its
+  current servers and base DN, a usable OIDC provider) and that source's mapping reads the field; the directory wins
+  over OIDC providers, which go in sign-in button order. The user name, principal name and addresses additionally need
+  a source that vouches for names (the directory, presets with a login claim, generic providers with "trust
+  usernames"; Entra per account, recorded on the link as `ExternalLogin.IdentifiersVouched` at each sign-in, so a
+  guest only ever manages the display name). A source that doesn't vouch never makes them read-only, so a later one
+  that does can manage them. Managed fields are read-only for everyone: `UserRules`
+  (`CheckUsernameAsync`, `CheckEmailAsync`, `CheckEmailChangeAsync` for clearing) and `UserIdentityEdits` refuse
+  changes with a 409 naming the source; sending the stored value back is fine. `UserIdentity.ManagedFieldsAsync`
+  tells a page which fields to show read-only and their source's label ("Active Directory", "Microsoft Entra",
+  "Synology", ...). Unmanaged fields stay editable and sync never touches them.
+  The Users page's dialog (`Users/UserForm.cs`, `UserFormSave`) and the account Profile page (`/account`: display
+  name, principal name and other addresses for the person themselves; user name and email stay an admin's) show
+  managed fields read-only with "From <source>" and save the rest through these rules.
+- **Sync** (`IdentitySync`) runs after every directory sign-in (with the entry the sign-in read), after every OIDC
+  sign-in (with its claims) and in the scheduled directory refresh (`DirectoryAttributeRefresh`, run with the
+  directory photo refresh). It only writes the fields that source manages, only through the link that sign-in used,
+  in its own scope and write transaction; failures never affect the sign-in. A value the source no longer has clears
+  the field; an entry that couldn't be read changes nothing. It never renames an account (`Username`), and never takes
+  a principal name or address another account has as user name, principal name or address: the old value stays and a
+  warning and a `user.attributes-collision` audit entry say so. Changes are audited as `user.attributes`. OIDC
+  providers only fill the principal name and addresses when they vouch for their names (Entra members of the
+  configured tenant, presets with a login claim, generic providers with "trust usernames"), and the standard `email`
+  claim only when the provider vouches for that address.
+- **Sign-in names.** The password sign-in finds the account by user name, else by principal name, primary or other
+  address when exactly one account has it (`UserIdentity.FindForSignInAsync`); several accounts mean none, with the
+  same answer as an unknown name. The directory is then asked with the account's own user name, so the bind, the
+  directory link and the lockout counter (`id:<user id>`) are the same whatever was typed. Account creation, edits
+  and new SSO accounts refuse a user name or address that is another account's user name, principal name or address
+  (`UserIdentity.TakenByAsync`). Both compare identifiers with one rule, `UserIdentity.Key` (trimmed, Unicode NFC,
+  invariant lower case), in code rather than in SQLite, whose NOCASE only folds ASCII. An account single sign-on creates only gets an email the provider vouches for
+  (`OidcIdentity.TrustedEmail`) and no other account has; otherwise it starts without one.
+
 ### Sign-in hooks
 
 Sign-in methods and the things that happen around a sign-in (OIDC buttons, SSO cookies for Jellyfin/Seerr/Plex,

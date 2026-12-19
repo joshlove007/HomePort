@@ -76,7 +76,7 @@ On the way to the app HomePort:
   `X-Auth-Request-*`, `X-Forwarded-User`, `-Email`, `-Groups`, `-Preferred-Username`, `X-WebAuth-User`) and
   `Forwarded`, `X-Real-IP`, `X-Original-*`, and every header whose name contains an underscore (as nginx does by
   default: CGI and WSGI apps read `Remote_User` and `Remote-User` as the same `HTTP_REMOTE_USER`);
-- sets `Remote-User`, `Remote-Email` and `Remote-Groups` (the group's name) for an allowed, signed-in person, encoded as
+- sets `Remote-User`, `Remote-Email`, `Remote-Groups` (the group's name) and `Remote-Name` (the display name) for an allowed, signed-in person, encoded as
   in [forward auth](forward-auth.md); guests let in by `lan` or `paths` get none;
 - sets `X-Forwarded-For` (the client), `-Proto`, `-Host` and `X-Real-IP`, replacing whatever came in;
 - drops HomePort's own credentials: the HomePort session cookie (`homeport_session`), the gate's handshake and

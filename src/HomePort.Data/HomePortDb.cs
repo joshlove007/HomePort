@@ -72,6 +72,9 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
             user.HasIndex(u => u.Username).IsUnique();
             user.Property(u => u.Email).UseCollation("NOCASE");
             user.HasIndex(u => u.Email);
+            // Unique when set (SQLite allows any number of NULLs in a unique index).
+            user.Property(u => u.PrincipalName).UseCollation("NOCASE");
+            user.HasIndex(u => u.PrincipalName).IsUnique();
         });
 
         modelBuilder.Entity<Group>(group =>

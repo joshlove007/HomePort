@@ -104,6 +104,9 @@ internal sealed class OidcProviderSettings
     /// <summary>HomePort's own: a <c>file:/run/secrets/...</c> reference to read the client secret from instead of storing it.</summary>
     public string ClientSecretFile { get; set; } = string.Empty;
 
+    /// <summary>HomePort's own: which claims fill an account's name, principal name and addresses.</summary>
+    public HomePort.Web.Users.Identity.IdentityMapping Attributes { get; set; } = new();
+
     [JsonIgnore]
     public bool UsesCertificate => ClientAuth == AuthCertificate;
 
