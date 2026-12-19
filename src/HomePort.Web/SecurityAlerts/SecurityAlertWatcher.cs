@@ -1,12 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using HomePort.Data;
-using HomePort.Web.Auth;
 using HomePort.Web.Gate;
 using HomePort.Web.Hosting;
 using HomePort.Web.Settings;
-using HomePort.Web.Sso.Jellyfin;
-using HomePort.Web.Sso.Seerr;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomePort.Web.SecurityAlerts;
@@ -30,13 +27,8 @@ internal sealed partial class SecurityAlertWatcher(
     private static readonly TimeSpan CursorWriteInterval = TimeSpan.FromMinutes(1);
     private static readonly JsonSerializerOptions StoredJson = new(JsonSerializerDefaults.Web);
 
-    /// <summary>The sections whose TLS options are watched, with how they're named in alerts and their defaults.</summary>
-    private static readonly (string Section, string Label, Func<object> Defaults)[] TlsSections =
-    [
-        (LdapSettings.Section, "Directory (LDAP)", () => new LdapSettings()),
-        (JellyfinSsoSettings.Section, "Jellyfin sign-on", () => new JellyfinSsoSettings()),
-        (SeerrSsoSettings.Section, "Seerr sign-on", () => new SeerrSsoSettings()),
-    ];
+    // At most this many failed sign-ins before the cursor are counted again at a start.
+    private const int RecountLimit = 10_000;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly FailedSignInCounter _failures = new();
@@ -83,8 +75,8 @@ internal sealed partial class SecurityAlertWatcher(
             var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
             var store = scope.ServiceProvider.GetRequiredService<SettingsStore>();
             var now = time.GetUtcNow().UtcDateTime;
-            var settings = await SecurityAlertSettings.LoadAsync(store, scope.ServiceProvider.GetRequiredService<SecretStore>(), cancellationToken);
-            if (_state is null && await StartAsync(db, store, now, cancellationToken))
+            var settings = await SecurityAlertSettings.LoadAsync(store, cancellationToken);
+            if (_state is null && await StartAsync(db, store, settings, now, cancellationToken))
             {
                 return [];
             }
@@ -108,6 +100,8 @@ internal sealed partial class SecurityAlertWatcher(
 
             var scan = new ScanContext(db, settings, _failures, Raise, state);
             var cursor = state.AuditCursor;
+            var caughtUp = false;
+            DateTime? lastTime = null;
             try
             {
                 var entries = await db.AuditLog.AsNoTracking()
@@ -123,24 +117,29 @@ internal sealed partial class SecurityAlertWatcher(
                     }
 
                     cursor = entry.Id;
+                    lastTime = lastTime > entry.Time ? lastTime : entry.Time;
                 }
 
+                caughtUp = entries.Count < BatchSize;
                 scan.StateChanged |= await CheckAdminsAsync(db, state, entries, now, Raise, cancellationToken);
                 scan.StateChanged |= await CheckGateAsync(store, state, entries, now, Raise, cancellationToken);
-                scan.StateChanged |= await CheckTlsAsync(db, state, now, Raise, cancellationToken);
+                scan.StateChanged |= await CheckTlsAsync(db, state, scan.TlsAlerted, now, Raise, cancellationToken);
                 // Only once caught up: while working through a backlog, failures are counted by their own times, and the
                 // wall clock would drop the ones the next batch still needs.
-                if (entries.Count < BatchSize)
+                if (caughtUp)
                 {
-                    _failures.Prune(now, TimeSpan.FromMinutes(Math.Clamp(settings.FailedSignInMinutes, 1, 24 * 60)));
+                    _failures.Prune(now, AuditAlerts.FailureWindow(settings));
                 }
             }
             finally
             {
+                // While working through a backlog, the throttle's windows end by the time of the entries read so far, so
+                // the next batch's alerts still fall in them; once caught up, by the clock.
+                var clock = caughtUp || lastTime is not { } last || last > now ? now : last;
                 // Whatever this look got to: alerts already through the throttle must go out, or they'd be lost.
-                AuditAlerts.RaiseFailures(scan.FailureAlerts, now, Raise);
+                AuditAlerts.RaiseFailures(scan.FailureAlerts, clock, Raise);
                 // A summary is for an event that's still switched on.
-                raised.AddRange(throttle.Due(now).Where(alert => settings.IsOn(alert.Event)));
+                raised.AddRange(throttle.Due(clock).Where(alert => settings.IsOn(alert.Event)));
                 raised = [.. raised.OrderByDescending(SecurityAlertSender.IsUrgent)];
                 if (settings.AnyChannel)
                 {
@@ -173,7 +172,7 @@ internal sealed partial class SecurityAlertWatcher(
     /// Loads where the last run got to and hands its unfinished deliveries back to the sender. True on a fresh install:
     /// everything until now is the starting point.
     /// </summary>
-    private async Task<bool> StartAsync(HomePortDb db, SettingsStore store, DateTime now, CancellationToken cancellationToken)
+    private async Task<bool> StartAsync(HomePortDb db, SettingsStore store, SecurityAlertSettings settings, DateTime now, CancellationToken cancellationToken)
     {
         var tls = await ReadTlsAsync(db, cancellationToken);
         var last = await db.AuditLog.MaxAsync(a => (long?)a.Id, cancellationToken) ?? 0;
@@ -189,6 +188,7 @@ internal sealed partial class SecurityAlertWatcher(
                 saved.Tls.TryAdd(section, json);
             }
 
+            await RecountFailuresAsync(db, saved.AuditCursor, AuditAlerts.FailureWindow(settings), cancellationToken);
             _state = saved;
             _stateWritten = now;
             sender.Restore(saved.Pending, saved.HeldBack);
@@ -196,15 +196,43 @@ internal sealed partial class SecurityAlertWatcher(
             return false;
         }
 
+        var admins = await db.Users.AsNoTracking().Where(u => u.GroupId <= GroupLevels.CoAdmin)
+            .Select(u => new { u.Id, u.Username, u.GroupId }).ToListAsync(cancellationToken);
         _state = new SecurityAlertState
         {
             AuditCursor = last,
-            Admins = await CurrentAdminsAsync(db, cancellationToken),
+            Admins = admins.ToDictionary(u => u.Id, u => u.GroupId),
+            AdminNames = admins.ToDictionary(u => u.Id, u => u.Username),
             GateOn = gateOn,
             Tls = tls.ToDictionary(t => t.Section, t => t.Json, StringComparer.Ordinal),
         };
         SaveState(now);
         return true;
+    }
+
+    /// <summary>
+    /// The failed sign-ins counted before a restart aren't kept: they're counted again from the entries before the
+    /// cursor that are still within the window of the last one, so failures either side of a restart still add up.
+    /// </summary>
+    private async Task RecountFailuresAsync(HomePortDb db, long cursor, TimeSpan window, CancellationToken cancellationToken)
+    {
+        var end = await db.AuditLog.AsNoTracking().Where(a => a.Id <= cursor).OrderByDescending(a => a.Id).Select(a => (DateTime?)a.Time).FirstOrDefaultAsync(cancellationToken);
+        if (end is not { } until)
+        {
+            return;
+        }
+
+        var since = until - window;
+        var failures = await db.AuditLog.AsNoTracking()
+            .Where(a => a.Id <= cursor && a.Action == "signin.failed" && a.Time > since)
+            .OrderByDescending(a => a.Id)
+            .Take(RecountLimit)
+            .Select(a => new { a.Id, a.Time, a.UserId, a.Detail })
+            .ToListAsync(cancellationToken);
+        foreach (var failure in failures.OrderBy(f => f.Id))
+        {
+            AuditAlerts.CountFailure(_failures, failure.UserId, AuditAlerts.AddressKey(AuditAlerts.IpOf(failure.Detail)), failure.Time, window);
+        }
     }
 
     /// <summary>
@@ -273,9 +301,6 @@ internal sealed partial class SecurityAlertWatcher(
         }
     }
 
-    private static Task<Dictionary<int, int>> CurrentAdminsAsync(HomePortDb db, CancellationToken cancellationToken) =>
-        db.Users.AsNoTracking().Where(u => u.GroupId <= GroupLevels.CoAdmin).ToDictionaryAsync(u => u.Id, u => u.GroupId, cancellationToken);
-
     /// <summary>
     /// The fallback for accounts that are Admins or Co-Admins now and weren't (or were only Co-Admins) after this look's
     /// entries, however they got there without an entry saying so: a group mapping at sign-in or an import. Returns
@@ -293,10 +318,12 @@ internal sealed partial class SecurityAlertWatcher(
             raise(AuditAlerts.NewAdmin(user.Id, user.Username, user.GroupId, ChangedBy(entries, user.Id), now));
         }
 
-        var changed = current.Count != state.Admins.Count || current.Any(u => !state.Admins.TryGetValue(u.Id, out var group) || group != u.GroupId);
+        var changed = current.Count != state.Admins.Count || current.Count != state.AdminNames.Count ||
+                      current.Any(u => !state.Admins.TryGetValue(u.Id, out var group) || group != u.GroupId || state.AdminNames.GetValueOrDefault(u.Id) != u.Username);
         if (changed)
         {
             state.Admins = current.ToDictionary(u => u.Id, u => u.GroupId);
+            state.AdminNames = current.ToDictionary(u => u.Id, u => u.Username);
         }
 
         return changed;
@@ -317,8 +344,13 @@ internal sealed partial class SecurityAlertWatcher(
         };
     }
 
-    /// <summary>Compares each watched section with the one last seen (kept in the checkpoint). Returns whether any changed.</summary>
-    private static async Task<bool> CheckTlsAsync(HomePortDb db, SecurityAlertState state, DateTime now, Action<SecurityAlert> raise, CancellationToken cancellationToken)
+    /// <summary>
+    /// The fallback for weaker TLS saved without a <see cref="TlsChanges"/> entry (the config API, an import): compares
+    /// each watched section with the one last seen (kept in the checkpoint), unless an entry of this look already alerted
+    /// on it (<paramref name="alerted"/>). Returns whether any changed.
+    /// </summary>
+    private static async Task<bool> CheckTlsAsync(
+        HomePortDb db, SecurityAlertState state, HashSet<string> alerted, DateTime now, Action<SecurityAlert> raise, CancellationToken cancellationToken)
     {
         var changed = false;
         foreach (var (section, json) in await ReadTlsAsync(db, cancellationToken))
@@ -328,10 +360,10 @@ internal sealed partial class SecurityAlertWatcher(
                 continue;
             }
 
-            if (before is not null && JsonNode.Parse(before) is JsonObject old && JsonNode.Parse(json) is JsonObject next &&
+            if (before is not null && !alerted.Contains(section) && JsonNode.Parse(before) is JsonObject old && JsonNode.Parse(json) is JsonObject next &&
                 CredentialBindings.WeakensTls(section, old, next))
             {
-                raise(AuditAlerts.TlsWeakened(Array.Find(TlsSections, s => s.Section == section).Label, now, section));
+                raise(AuditAlerts.TlsWeakened(TlsChanges.Label(section), now, section));
             }
 
             state.Tls[section] = json;
@@ -344,9 +376,9 @@ internal sealed partial class SecurityAlertWatcher(
     /// <summary>Each watched section as stored, or as its defaults when it was never saved.</summary>
     private static async Task<List<(string Section, string Json)>> ReadTlsAsync(HomePortDb db, CancellationToken cancellationToken)
     {
-        var names = TlsSections.Select(s => s.Section).ToList();
+        var names = TlsChanges.Sections.Select(s => s.Section).ToList();
         var stored = await db.Settings.AsNoTracking().Where(s => names.Contains(s.Name)).ToDictionaryAsync(s => s.Name, s => s.Json, cancellationToken);
-        return [.. TlsSections.Select(s => (s.Section, stored.TryGetValue(s.Section, out var json) ? json : DefaultsJson(s.Defaults())))];
+        return [.. TlsChanges.Sections.Select(s => (s.Section, stored.TryGetValue(s.Section, out var json) ? json : DefaultsJson(s.Defaults())))];
     }
 
     private static string DefaultsJson(object defaults) => JsonSerializer.Serialize(defaults, defaults.GetType(), StoredJson);

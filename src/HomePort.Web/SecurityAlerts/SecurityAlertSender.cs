@@ -7,6 +7,9 @@ namespace HomePort.Web.SecurityAlerts;
 internal sealed record SecurityAlertRetry(IReadOnlyList<TimeSpan> Delays)
 {
     public static SecurityAlertRetry Default { get; } = new([TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(1)]);
+
+    /// <summary>How long a delivery that couldn't be prepared or recorded (a settings or database read or write) waits to try again.</summary>
+    public TimeSpan Recover { get; init; } = TimeSpan.FromMinutes(1);
 }
 
 /// <summary>
@@ -238,90 +241,135 @@ internal sealed partial class SecurityAlertSender(
             {
                 open = _open[alert.Id] = new Open(alert);
                 _version++;
-            }        }
+            }
+        }
 
         await BeginAsync(open, cancellationToken);
         await open.Done.Task.WaitAsync(cancellationToken);
     }
 
-    // Reads the settings and secrets once, makes one job per channel (per admin for email) and tries each once; retries
-    // are scheduled without holding the worker.
+    // Makes the alert's jobs and tries each once; retries are scheduled without holding the worker. When making them
+    // fails (a settings or database read), the alert stays pending and is prepared again later.
     private async Task BeginAsync(Open open, CancellationToken cancellationToken)
     {
+        List<Job> jobs;
         try
         {
-            SecurityAlertConfig config;
-            var jobs = new List<Job>();
-            await using (var scope = scopes.CreateAsyncScope())
-            {
-                config = await SecurityAlertConfig.ReadAsync(scope.ServiceProvider, cancellationToken);
-                foreach (var channel in SecurityAlertChannels.Enabled(config.Settings))
-                {
-                    if (channel != AlertChannel.Email)
-                    {
-                        jobs.Add(new Job(open, channel, null, config));
-                        continue;
-                    }
-
-                    var recipients = await SecurityAlertChannels.RecipientsAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), config.Settings.Email.UserIds, cancellationToken);
-                    jobs.AddRange(recipients.Count == 0 ? [new Job(open, channel, null, config)] : recipients.Select(to => new Job(open, channel, to, config)));
-                }
-            }
-
-            lock (_lock)
-            {
-                open.Jobs = jobs.Count;
-            }
-
-            if (jobs.Count == 0)
-            {
-                Finish(open);
-                return;
-            }
-
-            await Task.WhenAll(jobs.Select(job => AttemptAsync(job, cancellationToken)));
+            jobs = await PrepareAsync(open, cancellationToken);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
         {
-            LogDeliveryCrashed(logger, exception.GetType().Name);
-            Finish(open);
+            LogTryAgain(logger, exception.GetType().Name);
+            _ = LaterAsync(retry.Recover, stopping => BeginAsync(open, stopping));
+            return;
         }
+
+        lock (_lock)
+        {
+            open.Jobs = jobs.Count;
+        }
+
+        if (jobs.Count == 0)
+        {
+            Finish(open);
+            return;
+        }
+
+        await Task.WhenAll(jobs.Select(job => AttemptAsync(job, cancellationToken)));
     }
 
+    // Reads the settings and secrets once and makes one job per channel (per admin for email), leaving out those already
+    // recorded for this alert (Target): after a restart only what wasn't finished is sent.
+    private async Task<List<Job>> PrepareAsync(Open open, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
+        var config = await SecurityAlertConfig.ReadAsync(scope.ServiceProvider, cancellationToken);
+        var done = await db.SecurityAlertDeliveries.AsNoTracking()
+            .Where(d => d.AlertId == open.Alert.Id && d.Target != null)
+            .Select(d => d.Target!)
+            .ToListAsync(cancellationToken);
+        var jobs = new List<Job>();
+        foreach (var channel in SecurityAlertChannels.Enabled(config.Settings))
+        {
+            if (channel != AlertChannel.Email)
+            {
+                jobs.Add(new Job(open, channel, null, config));
+                continue;
+            }
+
+            var recipients = await SecurityAlertChannels.RecipientsAsync(db, config.Settings.Email.UserIds, cancellationToken);
+            jobs.AddRange(recipients.Count == 0 ? [new Job(open, channel, null, config)] : recipients.Select(to => new Job(open, channel, to, config)));
+        }
+
+        return [.. jobs.Where(job => !done.Contains(job.Target, StringComparer.Ordinal))];
+    }
+
+    // One try of one job, then its outcome recorded; the job is done once that's recorded. A send that failed and may be
+    // retried waits for its backoff. A database read or write that failed (the recipient check, the record) is tried
+    // again later, and a delivery that already went out is then only recorded, never sent again.
     private async Task AttemptAsync(Job job, CancellationToken cancellationToken)
     {
-        job.Attempts++;
-        ChannelResult result;
-        await using (var scope = scopes.CreateAsyncScope())
+        try
         {
-            if (job.Recipient is { } recipient &&
-                !await SecurityAlertChannels.IsStillRecipientAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), recipient, cancellationToken))
+            if (job.Outcome is null && await TryAsync(job, cancellationToken) is { } backoff)
             {
-                // Demoted, disabled, locked or a new address since: dropped without sending.
-                await RecordAsync(scopes, time, job.Channel, job.Open.Alert,
-                    new ChannelResult(false, $"Not sent: {Mail.MailAddresses.Mask(recipient.Address)} is no longer an Admin to email", false),
-                    job.Attempts - 1, audit: false, cancellationToken);
-                JobDone(job.Open);
+                _ = LaterAsync(backoff, stopping => AttemptAsync(job, stopping));
                 return;
             }
 
+            var (result, audit) = job.Outcome!.Value;
+            await RecordAsync(scopes, time, job.Channel, job.Open.Alert, result, job.Attempts, audit, job.Target, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        {
+            LogTryAgain(logger, exception.GetType().Name);
+            _ = LaterAsync(retry.Recover, stopping => AttemptAsync(job, stopping));
+            return;
+        }
+
+        JobDone(job.Open);
+    }
+
+    // Sends the job once, unless its admin may no longer get alerts, and sets its outcome; returns the backoff instead
+    // when the try failed and may be retried.
+    private async Task<TimeSpan?> TryAsync(Job job, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        if (job.Recipient is { } recipient &&
+            !await SecurityAlertChannels.IsStillRecipientAsync(scope.ServiceProvider.GetRequiredService<HomePortDb>(), recipient, cancellationToken))
+        {
+            // Demoted, disabled, locked or a new address since: dropped without sending.
+            job.Outcome = (new ChannelResult(false, $"Not sent: {Mail.MailAddresses.Mask(recipient.Address)} is no longer an Admin to email", false), false);
+            return null;
+        }
+
+        job.Attempts++;
+        ChannelResult result;
+        try
+        {
             result = await scope.ServiceProvider.GetRequiredService<SecurityAlertChannels>()
                 .SendAsync(job.Channel, job.Open.Alert, job.Config, job.Recipient?.Address, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        {
+            // Counted as a failed try, so it's retried like one and, in the end, recorded.
+            LogDeliveryCrashed(logger, exception.GetType().Name);
+            result = new(false, $"Failed ({exception.GetType().Name})", Retry: true);
         }
 
         if (!result.Delivered && result.Retry && job.Attempts <= retry.Delays.Count)
         {
-            _ = RetryLaterAsync(job, retry.Delays[job.Attempts - 1]);
-            return;
+            return retry.Delays[job.Attempts - 1];
         }
 
-        await RecordAsync(scopes, time, job.Channel, job.Open.Alert, result, job.Attempts, audit: !result.Delivered, cancellationToken);
-        JobDone(job.Open);
+        job.Outcome = (result, !result.Delivered);
+        return null;
     }
 
-    // Waits out the backoff without a worker, then takes one for the next try. Stopping leaves the alert pending, so the
+    // Waits out the delay without a worker, then takes one for the work. Stopping leaves the alert pending, so the
     // checkpoint keeps it for the next run.
-    private async Task RetryLaterAsync(Job job, TimeSpan delay)
+    private async Task LaterAsync(TimeSpan delay, Func<CancellationToken, Task> work)
     {
         var stopping = _stopping;
         try
@@ -330,7 +378,7 @@ internal sealed partial class SecurityAlertSender(
             await _running.WaitAsync(stopping);
             try
             {
-                await AttemptAsync(job, stopping);
+                await work(stopping);
             }
             finally
             {
@@ -339,11 +387,6 @@ internal sealed partial class SecurityAlertSender(
         }
         catch (OperationCanceledException) when (stopping.IsCancellationRequested)
         {
-        }
-        catch (Exception exception) when (exception is not OutOfMemoryException)
-        {
-            LogDeliveryCrashed(logger, exception.GetType().Name);
-            JobDone(job.Open);
         }
     }
 
@@ -375,13 +418,23 @@ internal sealed partial class SecurityAlertSender(
         open.Done.TrySetResult();
     }
 
-    /// <summary>Lists a delivery for the page and, when <paramref name="audit"/>, audits its failure. Deliveries older than 30 days go.</summary>
+    /// <summary>
+    /// Lists a delivery for the page and, when <paramref name="audit"/>, audits its failure. Deliveries older than 30 days
+    /// go. With a <paramref name="target"/> (one job of a queued alert) it's recorded once, however often this is called,
+    /// and marks that job done for the alert after a restart.
+    /// </summary>
     internal static async Task RecordAsync(
-        IServiceScopeFactory scopes, TimeProvider time, AlertChannel channel, SecurityAlert alert, ChannelResult result, int attempts, bool audit, CancellationToken cancellationToken)
+        IServiceScopeFactory scopes, TimeProvider time, AlertChannel channel, SecurityAlert alert, ChannelResult result, int attempts, bool audit, string? target,
+        CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HomePortDb>();
         var now = time.GetUtcNow().UtcDateTime;
+        if (target is not null && await db.SecurityAlertDeliveries.AnyAsync(d => d.AlertId == alert.Id && d.Target == target, cancellationToken))
+        {
+            return;
+        }
+
         var detail = result.Detail.Length > 200 ? result.Detail[..200] : result.Detail;
         db.SecurityAlertDeliveries.Add(new SecurityAlertDelivery
         {
@@ -392,6 +445,8 @@ internal sealed partial class SecurityAlertSender(
             Delivered = result.Delivered,
             Attempts = attempts,
             Detail = detail,
+            AlertId = alert.Id,
+            Target = target,
         });
         if (audit)
         {
@@ -430,12 +485,22 @@ internal sealed partial class SecurityAlertSender(
 
         public SecurityAlertConfig Config { get; } = config;
 
-        public int Attempts { get; set; }
-    }
+        /// <summary>Which job of the alert this is, as recorded: <c>webhook</c>, <c>ntfy</c>, <c>email</c> or <c>email:&lt;user id&gt;</c>.</summary>
+        public string Target => Recipient is { } to
+            ? $"email:{to.UserId.ToString(System.Globalization.CultureInfo.InvariantCulture)}"
+            : SecurityAlertChannels.Name(Channel);
 
+        public int Attempts { get; set; }
+
+        /// <summary>How it ended (and whether to audit it), once it has; set before it's recorded, so a failed record never sends again.</summary>
+        public (ChannelResult Result, bool Audit)? Outcome { get; set; }
+    }
     [LoggerMessage(EventId = 2111, Level = LogLevel.Warning, Message = "The security alert queue is full; a {Event} alert and any more until there is room are counted into one summary")]
     private static partial void LogQueueFull(ILogger logger, string @event);
 
     [LoggerMessage(EventId = 2112, Level = LogLevel.Error, Message = "Delivering a security alert failed ({Exception})")]
     private static partial void LogDeliveryCrashed(ILogger logger, string exception);
+
+    [LoggerMessage(EventId = 2113, Level = LogLevel.Warning, Message = "Couldn't prepare a security alert or record its delivery ({Exception}); it stays pending and is tried again shortly")]
+    private static partial void LogTryAgain(ILogger logger, string exception);
 }
