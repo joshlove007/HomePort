@@ -3,12 +3,20 @@ using HomePort.Data;
 using HomePort.Integrations;
 using HomePort.Integrations.Arr;
 using HomePort.Integrations.Deluge;
+using HomePort.Integrations.Emby;
 using HomePort.Integrations.Nzbget;
+using HomePort.Integrations.Ombi;
 using HomePort.Integrations.QBittorrent;
 using HomePort.Integrations.Sabnzbd;
+using HomePort.Integrations.Seerr;
 using HomePort.Integrations.Tautulli;
 using HomePort.Integrations.Transmission;
 using HomePort.Web.Homepage;
+using HomePort.Web.Homepage.Widgets.Emby;
+using HomePort.Web.Homepage.Widgets.Ombi;
+using HomePort.Web.Homepage.Widgets.Overseerr;
+using HomePort.Web.Homepage.Widgets.Requests;
+using HomePort.Web.Sso.Seerr;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -94,6 +102,60 @@ public sealed class HomepageGateSnapshotTests : IDisposable
         Assert.Contains("old.test", _upstream.Hosts);
         Assert.DoesNotContain("new.test", _upstream.Hosts);
     }
+
+    [Fact]
+    public async Task Emby_routes_load_from_the_server_the_gate_checked()
+    {
+        await SeedAsync(EmbyWidget.Type, GroupLevels.User, EmbySettings.Section, new EmbySettings { Url = "http://old.test" }, EmbySettings.ApiKeySecret);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var widget = _factory.Services.GetRequiredService<HomepageWidgets>().Find(EmbyWidget.Type)!;
+        var (context, failure) = await HomepageGate.CheckAsync(new DefaultHttpContext { RequestServices = scope.ServiceProvider }, widget, GroupLevels.User);
+        Assert.Null(failure);
+
+        await SaveAsync(EmbySettings.Section, new EmbySettings { Url = "http://new.test" });
+
+        // What the data, metadata and image routes open: the connection the gate's setup check read.
+        Assert.Equal("old.test", (await EmbyWidget.App.SnapshotAsync(context!)).Connection.BaseUri!.Host);
+    }
+
+    [Fact]
+    public async Task Request_routes_talk_to_the_server_the_gate_checked()
+    {
+        await SeedAsync(OmbiWidget.TypeId, GroupLevels.Guest, OmbiSettings.Section,
+            new OmbiSettings { Url = "http://old.test", RequestGroupId = GroupLevels.Guest }, OmbiSettings.ApiKeySecret);
+        await SeedAsync(OverseerrWidget.TypeId, GroupLevels.Guest, SeerrSsoSettings.Section, new SeerrSsoSettings { Url = "http://old.test" }, SeerrSsoSettings.ApiKeySecret);
+        await SaveAsync(OverseerrSettings.Section, new OverseerrSettings { RequestGroupId = GroupLevels.Guest });
+        await using var scope = _factory.Services.CreateAsyncScope();
+        var (_, ombi, ombiFailure) = await RequestGate.NativeAsync(
+            new DefaultHttpContext { RequestServices = scope.ServiceProvider }, OmbiWidget.TypeId, OmbiEndpoints.RequestRuleAsync, manage: false);
+        var (_, seerr, seerrFailure) = await RequestGate.CompatAsync(
+            new DefaultHttpContext { RequestServices = scope.ServiceProvider }, OverseerrWidget.TypeId, OverseerrEndpoints.RequestRuleAsync, manage: false);
+        Assert.Null(ombiFailure);
+        Assert.Null(seerrFailure);
+
+        // An admin points both elsewhere (and closes requests) after the gate passed...
+        await SaveAsync(OmbiSettings.Section, new OmbiSettings { Url = "http://new.test", RequestGroupId = GroupLevels.Admin });
+        await SaveAsync(SeerrSsoSettings.Section, new SeerrSsoSettings { Url = "http://new.test" });
+
+        // ...and the routes still send with what the gate authorized.
+        Assert.Equal("http://old.test", (await OmbiSource.OpenAsync(ombi!)).Settings.Url);
+        Assert.Contains("old.test", (await OverseerrSource.OpenAsync(seerr!)).Address, StringComparison.Ordinal);
+    }
+
+    private async Task SeedAsync(string type, int groupId, string section, object settings, string secretName)
+    {
+        await _factory.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Add(new HomepageItem { Type = type, Enabled = true, Order = 1, RequiredGroupId = groupId });
+            await db.SaveChangesAsync(Cancel);
+        });
+        await SaveAsync(section, settings);
+        await using var scope = _factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<SecretStore>().SetAsync(secretName, "synthetic-secret", Cancel);
+    }
+
+    private Task SaveAsync(string section, object settings) =>
+        _factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync(section, settings, Cancel));
 
     private static (string Secret, object Settings) Settings(string type, string url) => type switch
     {

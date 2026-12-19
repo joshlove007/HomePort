@@ -2,6 +2,7 @@ using HomePort.Data;
 using HomePort.Import;
 using HomePort.Web.Auth;
 using HomePort.Web.Components.Admin;
+using HomePort.Web.Settings;
 
 namespace HomePort.Web.Import;
 
@@ -21,7 +22,7 @@ internal static partial class ImportRunner
         await using var scope = scopes.CreateAsyncScope();
         try
         {
-            var importer = ActivatorUtilities.CreateInstance<OrganizrImport>(scope.ServiceProvider);
+            var importer = Create(scope.ServiceProvider);
             var report = apply
                 ? await importer.ApplyAsync(databasePath, configPath, dataPath, options, cancellationToken)
                 : await importer.DryRunAsync(databasePath, configPath, dataPath, options, cancellationToken);
@@ -37,6 +38,10 @@ internal static partial class ImportRunner
             return (null, UnexpectedError);
         }
     }
+
+    /// <summary>The importer, with the credential binding rule it needs to skip secrets (<see cref="CredentialBindings.KeepForImport"/>).</summary>
+    internal static OrganizrImport Create(IServiceProvider services) =>
+        ActivatorUtilities.CreateInstance<OrganizrImport>(services, (KeepCredentialAddresses)CredentialBindings.KeepForImport);
 
     /// <summary>
     /// Whether <paramref name="caller"/> may still import: their session is active and they're in the Admin group now,

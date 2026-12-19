@@ -44,9 +44,8 @@ internal static partial class MediaEndpoints
         }
 
         var caller = CurrentUser.From(http);
-        var saved = await app.ReadAsync(http.RequestServices, http.RequestAborted);
         var widget = http.RequestServices.GetRequiredService<HomepageWidgets>().Find(app.Type)!;
-        var (context, failure) = await HomepageGate.CheckAsync(http, widget, caller.GroupId, [MediaAccess.Rule(app, saved.Settings, block)]);
+        var (context, failure) = await HomepageGate.CheckAsync(http, widget, caller.GroupId, BlockRule(app, block));
         if (failure is not null)
         {
             return Error(failure.Status == StatusCodes.Status401Unauthorized && caller.IsSignedIn ? StatusCodes.Status403Forbidden : failure.Status, failure.Message);
@@ -54,7 +53,7 @@ internal static partial class MediaEndpoints
 
         try
         {
-            var source = MediaSource.Open(app, http.RequestServices, saved);
+            var source = MediaSource.Open(app, http.RequestServices, await app.SnapshotAsync(context!));
             var view = source.ViewFor(context!.CallerGroupId);
             if (block == MediaBlock.Streams)
             {
@@ -91,8 +90,7 @@ internal static partial class MediaEndpoints
             return CompatFormKey.NotAuthorized(http.Request);
         }
 
-        var saved = await app.ReadAsync(http.RequestServices, http.RequestAborted);
-        var (context, failure) = await HomepageGate.CheckCompatAsync(http, app.Type, [MediaAccess.Rule(app, saved.Settings, block)]);
+        var (context, failure) = await HomepageGate.CheckCompatAsync(http, app.Type, BlockRule(app, block));
         if (failure is not null)
         {
             return failure.ToCompatResult();
@@ -100,7 +98,7 @@ internal static partial class MediaEndpoints
 
         try
         {
-            var source = MediaSource.Open(app, http.RequestServices, saved);
+            var source = MediaSource.Open(app, http.RequestServices, await app.SnapshotAsync(context!));
             var view = source.ViewFor(context!.CallerGroupId);
             var items = block == MediaBlock.Streams
                 ? await source.StreamsAsync(view, http.RequestAborted)
@@ -127,7 +125,7 @@ internal static partial class MediaEndpoints
             return failure.ToCompatResult();
         }
 
-        var saved = await app.ReadAsync(http.RequestServices, http.RequestAborted);
+        var saved = await app.SnapshotAsync(context!);
         if (!MediaAccess.AllowsAny(app, saved.Settings, context!.CallerGroupId))
         {
             return OrganizrResponse.Error(HomepageGate.NotApprovedMessage, StatusCodes.Status401Unauthorized);
@@ -155,6 +153,13 @@ internal static partial class MediaEndpoints
             return CompatFailure(http, app, "Metadata", exception);
         }
     }
+
+    /// <summary>
+    /// The block's own switch and group as a gate rule, from the request's snapshot (<see cref="MediaServerApp.SnapshotAsync"/>):
+    /// the gate checks, and the route then loads with, the same settings and connection.
+    /// </summary>
+    private static Func<HomepageWidgetContext, Task<IReadOnlyList<HomepageGateRule>>> BlockRule(MediaServerApp app, MediaBlock block) =>
+        async context => [MediaAccess.Rule(app, (await app.SnapshotAsync(context)).Settings, block)];
 
     private static JsonObject CompatData(MediaView view, HttpContext http, IReadOnlyList<MediaItem> items) => new()
     {

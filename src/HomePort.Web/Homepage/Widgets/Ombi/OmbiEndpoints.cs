@@ -1,5 +1,4 @@
 using HomePort.Data;
-using HomePort.Integrations.Ombi;
 using HomePort.Web.Homepage.Widgets.Requests;
 
 namespace HomePort.Web.Homepage.Widgets.Ombi;
@@ -29,8 +28,7 @@ internal static class OmbiEndpoints
 
     internal static async Task<IResult> SearchAsync(HttpContext http, string? q)
     {
-        var (settings, apiKey) = await OmbiSource.ReadSavedAsync(http.RequestServices, http.RequestAborted);
-        var (_, failure) = await RequestGate.NativeAsync(http, OmbiWidget.TypeId, RequestRule(settings), manage: false);
+        var (_, context, failure) = await RequestGate.NativeAsync(http, OmbiWidget.TypeId, RequestRuleAsync, manage: false);
         if (failure is not null)
         {
             return failure;
@@ -41,7 +39,7 @@ internal static class OmbiEndpoints
             return RequestGate.Error(StatusCodes.Status422UnprocessableEntity, $"Type 2 to {RequestGate.MaxQueryLength} characters to search.");
         }
 
-        var connection = OmbiSource.Connect(http.RequestServices, settings, apiKey);
+        var connection = await OmbiSource.OpenAsync(context!);
         var rows = new List<object>();
         foreach (var type in new[] { "movie", "tv" })
         {
@@ -55,8 +53,7 @@ internal static class OmbiEndpoints
 
     internal static async Task<IResult> RequestAsync(HttpContext http)
     {
-        var (settings, apiKey) = await OmbiSource.ReadSavedAsync(http.RequestServices, http.RequestAborted);
-        var (who, failure) = await RequestGate.NativeAsync(http, OmbiWidget.TypeId, RequestRule(settings), manage: false);
+        var (who, context, failure) = await RequestGate.NativeAsync(http, OmbiWidget.TypeId, RequestRuleAsync, manage: false);
         if (failure is not null)
         {
             return failure;
@@ -68,7 +65,7 @@ internal static class OmbiEndpoints
             return RequestGate.Error(StatusCodes.Status422UnprocessableEntity, "Send the type (movie or tv) and id of the title to request.");
         }
 
-        var connection = OmbiSource.Connect(http.RequestServices, settings, apiKey);
+        var connection = await OmbiSource.OpenAsync(context!);
         var result = await OmbiSource.CreateAsync(connection, who!, type, id, http.RequestAborted);
         if (result.Ok)
         {
@@ -80,7 +77,7 @@ internal static class OmbiEndpoints
 
     internal static async Task<IResult> ManageAsync(HttpContext http)
     {
-        var (who, failure) = await RequestGate.NativeAsync(http, OmbiWidget.TypeId, null, manage: true);
+        var (who, context, failure) = await RequestGate.NativeAsync(http, OmbiWidget.TypeId, null, manage: true);
         if (failure is not null)
         {
             return failure;
@@ -94,7 +91,7 @@ internal static class OmbiEndpoints
             return RequestGate.Error(StatusCodes.Status422UnprocessableEntity, "Send the request's type and id and an action: approve, deny or delete.");
         }
 
-        var connection = await OmbiSource.OpenAsync(http.RequestServices, http.RequestAborted);
+        var connection = await OmbiSource.OpenAsync(context!);
         var result = await OmbiSource.ManageAsync(connection, type, action, id, http.RequestAborted);
         if (result.Ok)
         {
@@ -105,9 +102,10 @@ internal static class OmbiEndpoints
     }
 
     /// <summary>
-    /// <c>homepageOmbiRequestAuth</c> as a gate rule. Routes take it from the snapshot they then talk to Ombi with
-    /// (<see cref="OmbiSource.ReadSavedAsync"/>), so a save in between can't allow one request with old settings and send
-    /// it with new ones.
+    /// <c>homepageOmbiRequestAuth</c> as a gate rule, from the request's snapshot the route then talks to Ombi with
+    /// (<see cref="OmbiSource.ReadSavedAsync(HomepageWidgetContext)"/>), so a save in between can't allow one request with
+    /// old settings and send it with new ones.
     /// </summary>
-    internal static HomepageGateRule RequestRule(OmbiSettings settings) => RequestGate.RequestRule(OmbiWidget.RequestKey, settings.RequestGroupId);
+    internal static async Task<HomepageGateRule> RequestRuleAsync(HomepageWidgetContext context) =>
+        RequestGate.RequestRule(OmbiWidget.RequestKey, (await OmbiSource.ReadSavedAsync(context)).Settings.RequestGroupId);
 }

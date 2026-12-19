@@ -22,7 +22,7 @@ public sealed partial class OmbiWidget
             return RequestCard.CrossSite("Ombi requests");
         }
 
-        var connection = await OmbiSource.OpenAsync(context.Services, context.Aborted);
+        var connection = await OmbiSource.OpenAsync(context);
         var who = await RequestCaller.FromAsync(context.Http, compat: false, context.Aborted);
         var options = OmbiSource.Options(connection.Settings);
         var (requests, _, unlinked) = await OmbiSource.ListAsync(connection, who, "all", options.ListLimit, 0, context.Aborted);
@@ -32,10 +32,10 @@ public sealed partial class OmbiWidget
         return RequestCard.Build("Ombi requests", rows, who, options, unlinked ? OmbiSource.Unlinked : null, canRequest);
     }
 
-    /// <summary>Organizr's not_empty check: <c>ombiURL</c> and <c>ombiToken</c>.</summary>
+    /// <summary>Organizr's not_empty check: <c>ombiURL</c> and <c>ombiToken</c>, on the request's snapshot.</summary>
     public override async Task<string?> MissingSettingAsync(HomepageWidgetContext context)
     {
-        var settings = await context.GetSettingsAsync<OmbiSettings>();
+        var (settings, _) = await OmbiSource.ReadSavedAsync(context);
         return settings.Server() is null ? "ombiURL"
             : !await context.Services.GetRequiredService<SecretStore>().ExistsAsync(OmbiSettings.ApiKeySecret, context.Aborted) ? "ombiToken"
             : null;

@@ -17,7 +17,7 @@ public sealed partial class EmbyWidget
     public override Task<object?> LoadAsync(HomepageWidgetContext context) => Task.FromResult<object?>(new { });
 
     /// <summary>Organizr's not_empty check: <c>embyURL</c>, <c>embyToken</c>.</summary>
-    public override Task<string?> MissingSettingAsync(HomepageWidgetContext context) => App.MissingSettingAsync(context.Services, context.Aborted);
+    public override Task<string?> MissingSettingAsync(HomepageWidgetContext context) => App.MissingSettingAsync(context);
 
     public override void AddServices(WebApplicationBuilder builder) => MediaServerSetup.AddServices(builder, App);
 

@@ -42,13 +42,13 @@ internal static class OverseerrCompat
     /// </summary>
     internal static async Task<IResult> ListAsync(HttpContext http, string? kind, string? limit, string? offset)
     {
-        var (who, failure) = await RequestGate.CompatAsync(http, OverseerrWidget.TypeId, null, manage: false);
+        var (who, context, failure) = await RequestGate.CompatAsync(http, OverseerrWidget.TypeId, null, manage: false);
         if (failure is not null)
         {
             return failure;
         }
 
-        var connection = await OverseerrSource.OpenAsync(http.RequestServices, http.RequestAborted);
+        var connection = await OverseerrSource.OpenAsync(context!);
         var options = OverseerrSource.Options(connection.Options);
         var take = Number(limit, 1, RequestOptions.MaxLimit) ?? options.ListLimit;
         var skip = Number(offset, 0, 100_000) ?? 0;
@@ -67,7 +67,7 @@ internal static class OverseerrCompat
     /// <summary>A movie's or series' details by TMDB id, trimmed to what a request card shows.</summary>
     internal static async Task<IResult> MetadataAsync(HttpContext http, string kind, string id)
     {
-        var (_, failure) = await RequestGate.CompatAsync(http, OverseerrWidget.TypeId, null, manage: false);
+        var (_, context, failure) = await RequestGate.CompatAsync(http, OverseerrWidget.TypeId, null, manage: false);
         if (failure is not null)
         {
             return failure;
@@ -78,7 +78,7 @@ internal static class OverseerrCompat
             return invalid;
         }
 
-        var connection = await OverseerrSource.OpenAsync(http.RequestServices, http.RequestAborted);
+        var connection = await OverseerrSource.OpenAsync(context!);
         SeerrTitle? title;
         try
         {
@@ -107,8 +107,7 @@ internal static class OverseerrCompat
     /// <summary>A new request for a TMDB id; <c>seasons</c> is <c>all</c> or a comma list (default <c>overseerrTvDefault</c>).</summary>
     internal static async Task<IResult> CreateAsync(HttpContext http, string kind, string id, string? seasons)
     {
-        var (sso, apiKey, options) = await OverseerrSource.ReadSavedAsync(http.RequestServices, http.RequestAborted);
-        var (who, failure) = await RequestGate.CompatAsync(http, OverseerrWidget.TypeId, OverseerrEndpoints.RequestRule(options), manage: false);
+        var (who, context, failure) = await RequestGate.CompatAsync(http, OverseerrWidget.TypeId, OverseerrEndpoints.RequestRuleAsync, manage: false);
         if (failure is not null)
         {
             return failure;
@@ -127,7 +126,7 @@ internal static class OverseerrCompat
 
         var type = RequestGate.MediaType(kind)!;
         var tmdbId = RequestGate.Id(id)!.Value;
-        var connection = OverseerrSource.Connect(http.RequestServices, sso, apiKey, options);
+        var connection = await OverseerrSource.OpenAsync(context!);
         var result = await OverseerrSource.CreateAsync(connection, who!, type, tmdbId, wanted, http.RequestAborted);
         if (result.Ok)
         {
@@ -139,7 +138,7 @@ internal static class OverseerrCompat
 
     internal static async Task<IResult> ManageAsync(HttpContext http, string kind, string id, string action)
     {
-        var (who, failure) = await RequestGate.CompatAsync(http, OverseerrWidget.TypeId, null, manage: true);
+        var (who, context, failure) = await RequestGate.CompatAsync(http, OverseerrWidget.TypeId, null, manage: true);
         if (failure is not null)
         {
             return failure;
@@ -151,7 +150,7 @@ internal static class OverseerrCompat
         }
 
         var requestId = RequestGate.Id(id)!.Value;
-        var connection = await OverseerrSource.OpenAsync(http.RequestServices, http.RequestAborted);
+        var connection = await OverseerrSource.OpenAsync(context!);
         var result = await OverseerrSource.ManageAsync(connection, action, requestId, http.RequestAborted);
         if (result.Ok)
         {
