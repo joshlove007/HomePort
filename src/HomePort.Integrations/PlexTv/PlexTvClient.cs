@@ -31,7 +31,14 @@ public sealed record PlexPinStatus(PlexPinState State, string? AuthToken = null)
 }
 
 /// <summary>plex.tv couldn't be reached or answered something unexpected. The message never holds a token or PIN code.</summary>
-public sealed class PlexTvException(string message, Exception? inner = null) : Exception(message, inner);
+public sealed class PlexTvException(string message, Exception? inner = null) : Exception(message, inner)
+{
+    /// <summary>plex.tv's answer when it answered with an error (401 for a token it doesn't accept).</summary>
+    public HttpStatusCode? StatusCode { get; init; }
+}
+
+/// <summary>A Plex Media Server the token's account can reach, from plex.tv's resource list. No tokens or addresses.</summary>
+public sealed record PlexServer(string Name, string MachineIdentifier, bool Owned, string? ProductVersion, string? Platform, bool Presence);
 
 /// <summary>
 /// plex.tv's PIN sign-in, from Plex's public "Authenticating with Plex" guide: create a PIN, send the person to the Auth
@@ -43,7 +50,8 @@ public sealed partial class PlexTvClient(HttpClient http)
     public const string Product = "HomePort";
     public static readonly Uri BaseAddress = new("https://plex.tv/");
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
-    public const long MaxResponseBytes = 64 * 1024;
+    // The resource list names every device of the account, so it gets more room than a PIN needs.
+    public const long MaxResponseBytes = 1024 * 1024;
 
     private const string AuthApp = "https://app.plex.tv/auth#?";
 
@@ -110,6 +118,33 @@ public sealed partial class PlexTvClient(HttpClient http)
     /// <summary>Plex tokens are short URL-safe strings; anything else isn't stored or put in a cookie.</summary>
     public static bool IsTokenShaped(string? token) => token is not null && TokenShape().IsMatch(token);
 
+    /// <summary>
+    /// The Plex Media Servers <paramref name="token"/>'s account can reach (plex.tv's <c>api/v2/resources</c>), owned
+    /// ones first. The resources' own access tokens and connection addresses are dropped here.
+    /// </summary>
+    public async Task<IReadOnlyList<PlexServer>> GetServersAsync(string clientId, string token, CancellationToken cancellationToken)
+    {
+        if (!IsTokenShaped(token))
+        {
+            throw new PlexTvException("That isn't a Plex token.");
+        }
+
+        using var request = Request(HttpMethod.Get, "api/v2/resources?includeHttps=1", clientId);
+        request.Headers.Add("X-Plex-Token", token);
+        var resources = await SendAsync<List<ResourceResponse>>(request, cancellationToken) ?? throw new PlexTvException("plex.tv didn't list the account's servers.");
+        return [.. resources
+            .Where(r => r.Provides?.Split(',').Contains("server", StringComparer.Ordinal) == true && !string.IsNullOrEmpty(r.ClientIdentifier))
+            .Select(r => new PlexServer(r.Name ?? r.ClientIdentifier!, r.ClientIdentifier!, IsTrue(r.Owned), r.ProductVersion, r.Platform, IsTrue(r.Presence)))
+            .OrderByDescending(s => s.Owned)
+            .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)];
+    }
+
+    // plex.tv's JSON uses true/false here; its XML-era clients sent 1/0.
+    private static bool IsTrue(JsonElement value) =>
+        value.ValueKind == JsonValueKind.True ||
+        (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) && number == 1) ||
+        (value.ValueKind == JsonValueKind.String && value.GetString() is "1" or "true");
+
     private static HttpRequestMessage Request(HttpMethod method, string path, string clientId)
     {
         var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
@@ -132,7 +167,7 @@ public sealed partial class PlexTvClient(HttpClient http)
 
             if (!response.IsSuccessStatusCode)
             {
-                throw new PlexTvException($"plex.tv answered {(int)response.StatusCode}.");
+                throw new PlexTvException($"plex.tv answered {(int)response.StatusCode}.") { StatusCode = response.StatusCode };
             }
 
             return await response.Content.ReadFromJsonAsync<T>(cancellationToken);
@@ -148,6 +183,15 @@ public sealed partial class PlexTvClient(HttpClient http)
         [property: JsonPropertyName("id")] long Id,
         [property: JsonPropertyName("code")] string? Code,
         [property: JsonPropertyName("authToken")] string? AuthToken);
+
+    private sealed record ResourceResponse(
+        [property: JsonPropertyName("name")] string? Name,
+        [property: JsonPropertyName("clientIdentifier")] string? ClientIdentifier,
+        [property: JsonPropertyName("provides")] string? Provides,
+        [property: JsonPropertyName("owned")] JsonElement Owned,
+        [property: JsonPropertyName("productVersion")] string? ProductVersion,
+        [property: JsonPropertyName("platform")] string? Platform,
+        [property: JsonPropertyName("presence")] JsonElement Presence);
 
     [GeneratedRegex(@"^[A-Za-z0-9]{1,64}\z")]
     private static partial Regex PinCodeShape();

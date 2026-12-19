@@ -37,6 +37,13 @@ internal static class Sessions
         db.Sessions.Add(session);
         await db.SaveChangesAsync(context.RequestAborted);
 
+        // Signing in again from behind the lock screen replaces the locked session.
+        if (ScreenLock.LockedSessionId(context) is { } locked)
+        {
+            await db.Sessions.Where(s => s.Id == locked).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), context.RequestAborted);
+            db.AccessChanged();
+        }
+
         var principal = CreatePrincipal(user.Id, user.Username, user.GroupId, session.Id);
         await context.SignInAsync(
             AuthSetup.Scheme,
@@ -56,7 +63,8 @@ internal static class Sessions
         var user = caller.Id is { } id ? await db.Users.FindAsync([id], context.RequestAborted) : null;
         await context.RequestServices.GetRequiredService<SignInHooks>().RunSigningOutAsync(context, user, context.RequestAborted);
 
-        if (caller.SessionId is { } sessionId)
+        // Signing out from behind the lock screen ends the locked session.
+        if ((caller.SessionId ?? ScreenLock.LockedSessionId(context)) is { } sessionId)
         {
             await db.Sessions.Where(s => s.Id == sessionId).ExecuteUpdateAsync(s => s.SetProperty(x => x.Revoked, true), context.RequestAborted);
             db.AccessChanged();
@@ -77,7 +85,12 @@ internal static class Sessions
         if (active is null)
         {
             context.RejectPrincipal();
-            await context.HttpContext.SignOutAsync(AuthSetup.Scheme);
+            // A locked screen keeps its cookie, so the password can unlock it again.
+            if (sessionId is null || !await ScreenLock.NoteIfLockedAsync(context.HttpContext, sessionId, null, now, context.HttpContext.RequestAborted))
+            {
+                await context.HttpContext.SignOutAsync(AuthSetup.Scheme);
+            }
+
             return;
         }
 
@@ -89,15 +102,18 @@ internal static class Sessions
     internal static void Touch(IServiceProvider services, string sessionId, ActiveSession active, DateTime now) =>
         services.GetRequiredService<SessionTouches>().Touch(sessionId, active.LastSeen, now);
 
-    /// <summary>The session and its user's current group, or null when it's revoked, expired, unknown, or the user is locked or disabled.</summary>
+    /// <summary>
+    /// The session and its user's current group, or null when it's revoked, expired, unknown, behind the lock screen
+    /// (<see cref="ScreenLock"/>), or the user is locked or disabled.
+    /// </summary>
     internal static async Task<ActiveSession?> FindActiveAsync(HomePortDb db, string sessionId, DateTime now, CancellationToken cancellationToken)
     {
         var row = await db.Sessions.AsNoTracking()
             .Where(s => s.Id == sessionId)
-            .Select(s => new { s.UserId, s.Revoked, s.Expires, s.LastSeen, s.User!.Username, s.User.GroupId, s.User.Locked, s.User.Disabled })
+            .Select(s => new { s.UserId, s.Revoked, s.ScreenLocked, s.Expires, s.LastSeen, s.User!.Username, s.User.GroupId, s.User.Locked, s.User.Disabled })
             .FirstOrDefaultAsync(cancellationToken);
 
-        return row is null || row.Revoked || row.Expires <= now || row.Locked || row.Disabled
+        return row is null || row.Revoked || row.ScreenLocked || row.Expires <= now || row.Locked || row.Disabled
             ? null
             : new ActiveSession(row.UserId, row.Username, row.GroupId, row.LastSeen, row.Expires);
     }

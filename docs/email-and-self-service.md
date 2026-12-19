@@ -102,3 +102,6 @@ Safety notes:
 - **Limits**: 10 attempts per hour from one address. CAPTCHA isn't offered.
 - **Audit log**: `user.register`, `user.register.pending` (waiting for its email), `user.register.rejected` (wrong
   registration password, bad confirmation link), `user.register.collision`, `user.register.error`.
+- Organizr's `POST /api/v2/users/register` (body `email`, `username`, `password`, `registrationPassword`) follows the
+  same rules and limits. An account created at once is signed in, as in Organizr; with email confirmation on it only
+  answers "Check your email". While registration is closed it answers 422 "Registration is not enabled".
