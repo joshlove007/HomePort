@@ -13,7 +13,9 @@
 // After each load the region gets an "hp:data" event (detail = the JSON) for widgets with their own script.
 //
 // Cards (.hp-widget, drawn by HomepageView) also get the shared chrome: the status dot, "Updated 2m ago", the refresh
-// button, the skeleton until the first load and a problem panel with Retry. The panel says what went wrong in plain
+// button, the skeleton until the first load and a problem panel with Retry. A refresh never brings the skeleton back:
+// the card keeps its data or its problem and the refresh icon spins. After three temporary failures in a row the card
+// collapses to a "not answering since" row. The panel says what went wrong in plain
 // words chosen here from the status code, or from a 200 answer's `failure` field (HomepageCardFailure.cs); it never
 // shows text from the response, so nothing an app said (or a URL with a token in it) can end up on the page. The page header's greeting uses the browser's own clock.
 (() => {
@@ -32,6 +34,40 @@
       date.textContent = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
       date.setAttribute('datetime', `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`);
     }
+  });
+
+  // The "widgets need setup" strip (Co-Admins and up): shown unless this person hid it while it named these same
+  // widgets. It's kept per account (HomepageView hashes the id) and comes back once the list changes.
+  const setupKey = strip => `homeport.homepage.setup.${strip.dataset.hpStore}`;
+  document.querySelectorAll('[data-hp-setup]:not([data-hp-ready])').forEach(strip => {
+    strip.setAttribute('data-hp-ready', '');
+    let hidden = null;
+    try {
+      hidden = localStorage.getItem(setupKey(strip));
+    } catch {
+      // Storage off: the strip just shows.
+    }
+
+    strip.hidden = hidden === strip.dataset.hpSetup;
+    strip.querySelector('[data-hp-setup-dismiss]')?.addEventListener('click', () => {
+      try {
+        localStorage.setItem(setupKey(strip), strip.dataset.hpSetup);
+      } catch {
+        // Hidden for this visit only.
+      }
+
+      document.querySelectorAll('[data-hp-setup]').forEach(other => {
+        if (setupKey(other) === setupKey(strip) && other.dataset.hpSetup === strip.dataset.hpSetup) {
+          other.hidden = true;
+        }
+      });
+      // The button is gone: keep the keyboard on the homepage rather than back at the top of the page.
+      const home = strip.closest('.hp-home');
+      if (home) {
+        home.tabIndex = -1;
+        home.focus({ preventScroll: true });
+      }
+    });
   });
 
   // Each region is set up once, even if this script ends up on the page more than once.
@@ -250,13 +286,73 @@
     return hours < 24 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
   };
 
+  const fullTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+
+  // "Updated 2m ago", the exact local time shown on hover and focus (homepage.css) and read out with it.
   const showUpdated = card => {
     const element = part(card, 'updated');
     const at = Number(card.dataset.hpUpdatedAt);
     if (element && at > 0) {
-      element.textContent = `Updated ${relative(Date.now() - at)}`;
-      element.title = new Date(at).toLocaleString();
+      const full = fullTime.format(new Date(at));
+      const exact = document.createElement('span');
+      exact.className = 'hp-visually-hidden';
+      exact.textContent = ` (${full})`;
+      element.replaceChildren(`Updated ${relative(Date.now() - at)}`, exact);
+      element.dataset.hpFull = full;
       element.setAttribute('datetime', new Date(at).toISOString());
+    }
+  };
+
+  // --- Collapsed cards ------------------------------------------------------------------------------------------
+  // A card whose app hasn't answered three times in a row shrinks to one 56px row: Sonarr, "not answering since 14:02"
+  // under it, Retry, and a toggle that shows the whole card again. It keeps retrying and opens up once anything works.
+  const collapseAfter = 3;
+
+  const collapsedRetry = card => card.querySelector(':scope > .hp-widget-head .hp-widget-collapsed-retry');
+
+  const setExpanded = (card, open) => {
+    card.toggleAttribute('data-hp-expanded', open);
+    const toggle = part(card, 'expand');
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', String(open));
+      toggle.setAttribute('aria-label', `${open ? 'Hide' : 'Show'} details about ${titleOf(card)}`);
+      toggle.title = open ? 'Hide details' : 'Show details';
+    }
+  };
+
+  const sinceText = at => {
+    const date = new Date(at);
+    return date.toDateString() === new Date().toDateString()
+      ? date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+      : date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  };
+
+  const setCollapsed = (card, since) => {
+    const row = part(card, 'since');
+    if (!since) {
+      if (card.hasAttribute('data-hp-collapsed')) {
+        card.removeAttribute('data-hp-collapsed');
+        setExpanded(card, false);
+        row?.replaceChildren();
+      }
+
+      return;
+    }
+
+    card.setAttribute('data-hp-collapsed', '');
+    if (row) {
+      const time = document.createElement('time');
+      time.dateTime = new Date(since).toISOString();
+      time.textContent = sinceText(since);
+      row.replaceChildren('not answering since ', time);
+    }
+  };
+
+  // When what had the keyboard focus disappears (a panel's Retry as the card collapses or recovers), move it to the
+  // card's own refresh or Retry instead of losing it to the top of the page.
+  const keepFocus = (card, focused) => {
+    if (focused instanceof HTMLElement && focused !== document.body && card.contains(focused) && focused.getClientRects().length === 0) {
+      [part(card, 'refresh'), collapsedRetry(card)].find(element => element && element.getClientRects().length > 0)?.focus();
     }
   };
 
@@ -270,6 +366,7 @@
       name.textContent = title;
       card.setAttribute('aria-label', title);
       part(card, 'refresh')?.setAttribute('aria-label', `Refresh ${title}`);
+      setExpanded(card, card.hasAttribute('data-hp-expanded'));
     }
   };
 
@@ -309,12 +406,15 @@
   const cardRegions = card => regions.filter(region => region === card || (card.contains(region) && region.closest('.hp-widget') === card));
 
   const refreshCard = card => {
+    const focused = document.activeElement;
     const results = cardRegions(card).map(region => state.get(region).result).filter(Boolean);
     if (results.length === 0) {
       // Only an empty frame so far: still waiting for the regions that carry the data.
       card.dataset.hpState = 'loading';
       setStatus(card, 'loading');
       showProblem(card, null);
+      setCollapsed(card, 0);
+      keepFocus(card, focused);
       return;
     }
 
@@ -349,6 +449,12 @@
       setStatus(card, blocking ? 'error' : 'warn', 'Part of this couldn\'t refresh');
       showProblem(card, own && !own.ok ? own.problem : null);
     }
+
+    // Nothing worked, it's the temporary kind, and every failing part has failed three times running: one row.
+    const failing = cardRegions(card).map(region => state.get(region)).filter(entry => entry.result && !entry.result.ok);
+    const collapse = good.length === 0 && !blocking && failing.length > 0 && failing.every(entry => entry.failures >= collapseAfter);
+    setCollapsed(card, collapse ? Math.min(...failing.map(entry => entry.since)) : 0);
+    keepFocus(card, focused);
   };
 
   // --- Loading and refreshing ---------------------------------------------------------------------------------
@@ -357,7 +463,7 @@
   // whatever its interval (even "load once"): after 5 s, then twice as long each time up to 5 minutes, back to its
   // own interval once it works. A card with a problem someone has to fix waits for Retry.
   const maximumRetryDelay = 300000;
-  const state = new Map(regions.map(region => [region, { timer: 0, busy: false, stale: false, blocked: false, failures: 0, result: null }]));
+  const state = new Map(regions.map(region => [region, { timer: 0, busy: false, stale: false, blocked: false, failures: 0, since: 0, result: null }]));
   const visible = region => !document.hidden && region.getClientRects().length > 0;
 
   const schedule = region => {
@@ -382,7 +488,9 @@
     entry.stale = false;
     const card = isCard(region);
     region.setAttribute('aria-busy', 'true');
-    if (card && !region.hasAttribute('data-hp-loaded')) {
+    // The skeleton only stands in before anything is known. A card already showing data or a problem keeps it while
+    // it refreshes; its refresh icon spins (homepage.css) instead of the card flickering back to grey lines.
+    if (card && !region.hasAttribute('data-hp-loaded') && cardRegions(region).every(other => !state.get(other).result)) {
       region.dataset.hpState = 'loading';
       setStatus(region, 'loading');
     }
@@ -412,6 +520,7 @@
 
       entry.blocked = false;
       entry.failures = 0;
+      entry.since = 0;
       // An empty answer from a card that only frames its regions carries no data, so it doesn't count either way.
       entry.result = card && region.hasAttribute('data-hp-regions') && isEmpty(data) ? null : { ok: true, at: Date.now() };
       bind(region, data);
@@ -424,6 +533,7 @@
       const problem = problemOf(error, titleOf(region));
       entry.blocked = problem.severity === 'error';
       entry.failures = entry.blocked ? 0 : Math.min(entry.failures + 1, 32);
+      entry.since = entry.failures === 0 ? 0 : entry.failures === 1 || !entry.since ? Date.now() : entry.since;
       entry.result = { ok: false, problem };
       if (!card) {
         showError(region, problem.text);
@@ -445,7 +555,15 @@
 
   // Refresh and Retry: the card and every region inside it, now.
   document.addEventListener('click', event => {
-    const button = event.target instanceof Element ? event.target.closest('[data-hp-refresh], [data-hp-retry]') : null;
+    const target = event.target instanceof Element ? event.target : null;
+    const toggle = target?.closest('[data-hp-expand]');
+    const expandable = toggle?.closest('.hp-widget[data-hp-src]');
+    if (expandable && state.has(expandable)) {
+      setExpanded(expandable, !expandable.hasAttribute('data-hp-expanded'));
+      return;
+    }
+
+    const button = target?.closest('[data-hp-refresh], [data-hp-retry]');
     const card = button?.closest('.hp-widget[data-hp-src]');
     if (!card || !state.has(card)) {
       return;

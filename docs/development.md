@@ -429,7 +429,7 @@ own `-bg` in its theme, so status *text* can use them directly; a test (`Homepag
 | `--hp-ok` / `--hp-ok-bg` | up, done, available | #15803d / #f0fdf4 | #4ade80 / #0f2a1f |
 | `--hp-warn` / `--hp-warn-bg` | temporary trouble, needs a look (a widget that can't reach its app, a queue warning) | #b45309 / #fffbeb | #fbbf24 / #2e2410 |
 | `--hp-error` / `--hp-error-bg` | failed, down, blocking (someone has to act) | #b91c1c / #fef2f2 | #fca5a5 / #3b1a20 |
-| `--hp-info` / `--hp-info-bg` | neutral notes and chips ("Only admins see this") | #1d4ed8 / #eff6ff | #93c5fd / #13254a |
+| `--hp-info` / `--hp-info-bg` | neutral notes and chips (the homepage's "needs setup" strip) | #1d4ed8 / #eff6ff | #93c5fd / #13254a |
 
 - Use them for status text, dots, borders and bars instead of hard-coded colours (no `#dc2626`, no brand teal for
   "available": `--hp-teal` is 3.7:1 on white). On a status-coloured fill (a dot with a symbol in it) write the symbol
@@ -577,20 +577,33 @@ How it fits together:
 - **Which cards show.** Each widget has one `HomepageItems` row (its first by order, then id) with `Enabled`, `Order`
   and `RequiredGroupId`, edited on *Admin > Portal > Homepage* (or at the top of the widget's settings page). A card is shown when its row is enabled, the caller's
   group id is at most `RequiredGroupId` (998 any signed-in user, 999 everyone) and `MissingSettingAsync` returns null.
-  Cards are in ascending `Order`, ties by id. Co-Admins and up also get a dashed **ghost card** where a widget is
-  switched on but `MissingSettingAsync` says it can't show: "<Title> isn't set up yet" with *Set it up*, or, when the
-  missing setting is a plugin switch (`<NAME>-enabled`, as Bookmarks' `BOOKMARK-enabled`), "The <Title> plugin is
-  switched off" with *Turn on the plugin*; both link to `SettingsPage` (or `/admin/homepage`). Ghost cards load no data
-  and nobody else ever sees them.
+  Cards are in ascending `Order`, ties by id. Widgets that are switched on but can't show (`MissingSettingAsync` says
+  so) get no card at all: Co-Admins and up see one compact **"needs setup" strip** above the cards instead, "2 widgets
+  need setup: Plex, Bookmarks" with each name linking to its `SettingsPage` (or `/admin/homepage`; the reason, "<Title>
+  isn't set up yet." or, for a plugin switch such as Bookmarks' `BOOKMARK-enabled`, "The <Title> plugin is switched
+  off.", is its tooltip), then *Homepage settings* and a close button. The strip is rendered `hidden` with the
+  widget types (`data-hp-setup`, sorted) and a per-account key (`data-hp-store`, a hash, not the id); homepage.js shows
+  it unless that person closed it while it named the same widgets (local storage
+  `homeport.homepage.setup.<key>`), so it comes back as soon as the list changes. It loads no data and nobody else
+  ever sees it.
 - **Card chrome** (`Components/Portal/HomepageView.razor`, `wwwroot/css/homepage.css`, `wwwroot/js/homepage.js`).
   Every card is `article.hp-widget` with a header row: the app logo on a 24px tile, the name (a custom title the
   widget shows in a `.hp-widget-title` element is copied in, and that element is hidden), a status dot (`loading`,
-  `ok`, `warn`, `error`, with an `aria-label`), "Updated 2m ago" (refreshed every 30 s, the absolute local time as its
-  tooltip) and a refresh button. Until the first load the body is replaced by skeleton lines (a shimmer, off under
-  `prefers-reduced-motion`). When a load fails, an amber panel says what happened in plain words picked from the
-  status code alone (never text from the response) with *Retry* and, for Co-Admins and up, *Fix in settings*: 5xx,
+  `ok`, `warn`, `error`, with an `aria-label`), "Updated 2m ago" (refreshed every 30 s; it takes focus, and the exact
+  local time shows as a tooltip on hover and focus and is read out with it) and a refresh button. Card icon buttons
+  (`.hp-widget-icon-button`: refresh, show details, the strip's close) are 32px round hit areas with a 20px icon and
+  a focus ring inside them. Until the first load the body is replaced by skeleton lines (a shimmer, off under
+  `prefers-reduced-motion`); the skeleton never comes back: a card refreshing over data or over a problem keeps
+  showing it, and its refresh icon spins (`aria-busy`; under reduced motion it only changes colour). When a load
+  fails, an amber panel says what happened in plain words picked from the status code alone (never text from the
+  response) with *Retry* and, for Co-Admins and up, *Fix in settings*: 5xx,
   timeouts and network errors are `warn` (amber, earlier data stays visible below, retried after 5 s and then twice as long each time up to 5 minutes, even on a card that loads once); 401, 403, 409 and
-  422 need someone to act, so they're `error` (red) and wait for Retry. The page header (`PageHeader` widget) greets
+  422 need someone to act, so they're `error` (red) and wait for Retry. When nothing in a card worked, nothing is
+  `error`, and every failing region has failed `warn` three times in a row (automatic retries and Retry both count),
+  the card **collapses** (`data-hp-collapsed`) to a 56px row: logo, name, "not answering since 14:02" (the first
+  failure of the run, in the browser's time) under it, *Retry*, and a toggle (`data-hp-expand`, `aria-expanded`) that
+  shows the whole card again (`data-hp-expanded`). It keeps retrying and opens up by itself once anything works;
+  keyboard focus on a part that disappears moves to the card's refresh or Retry. The page header (`PageHeader` widget) greets
   "Good morning/afternoon/evening, <name>" with today's date from the browser's clock. The grid is columns of at least
   320px, 16px apart, at most 1600px wide, filled in the configured order (no dense backfilling, so a narrow card never
   jumps ahead of a wide one and Tab order matches what you see); a card body taller than 36rem scrolls. A card with its own `data-hp-src`
