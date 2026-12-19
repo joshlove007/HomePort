@@ -8,13 +8,16 @@ namespace HomePort.Web.Components;
 /// </summary>
 internal static class UiSetup
 {
+    /// <summary>The largest message a browser may send over the live connection; a bigger one drops the circuit.</summary>
+    public const int MaxReceiveMessageBytes = 512 * 1024;
+
     public static void AddHomePortUi(this WebApplicationBuilder builder)
     {
         builder.Services.AddRazorComponents()
             .AddInteractiveServerComponents()
             // The live connection starts with the state carried over from prerendering (the header, an Overview),
             // which grows with real data (avatars, many tabs, audit lines). 32 KB, the default, was too small.
-            .AddHubOptions(options => options.MaximumReceiveMessageSize = 512 * 1024);
+            .AddHubOptions(options => options.MaximumReceiveMessageSize = MaxReceiveMessageBytes);
         // HomePort sets CSP and X-Frame-Options itself (see SecurityHeaders) so framing can be allowed for configured origins.
         builder.Services.AddAntiforgery(options => options.SuppressXFrameOptionsHeader = true);
         builder.Services.AddMudServices(mud =>

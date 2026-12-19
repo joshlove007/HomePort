@@ -29,6 +29,9 @@ internal sealed class GateAppForm
     /// <summary>Path rules as edited; copies, so editing never changes a loaded app.</summary>
     public List<GatePathRule> PathRules { get; set; } = [];
 
+    /// <summary>The mode or a path rule lets LAN clients in, so the app's own LAN networks matter (the form shows them).</summary>
+    public bool NeedsLanNetworks => Mode is GateMode.Lan or GateMode.LanOnly || PathRules.Any(rule => rule.Access == GatePathAccess.LanOnly);
+
     public bool PreserveHost { get; set; } = true;
     public bool PassPortalCookies { get; set; }
     public GateCookieForwarding ForwardCookies { get; set; }

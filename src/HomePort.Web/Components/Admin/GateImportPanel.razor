@@ -14,10 +14,23 @@
         </CardHeaderContent>
     </MudCardHeader>
     <MudCardContent>
-        <MudTextField T="string" Label="Gate rules (JSON)" Lines="12" Immediate="true" Value="_text" ValueChanged="TextChanged"
-                      Class="hp-gate-import-text" Disabled="_busy" spellcheck="false" />
+        @if (_fileName is null)
+        {
+            @* A pasted text crosses the live connection in one message, so it stays well under that limit; files stream. *@
+            <MudTextField T="string" Label="Gate rules (JSON)" Lines="12" Immediate="true" Value="_text" ValueChanged="TextChanged"
+                          MaxLength="GateImport.MaxPasteLength" Counter="GateImport.MaxPasteLength"
+                          HelperText="@($"Paste up to {GateImport.MaxPasteLength:N0} characters; upload a bigger file below.")"
+                          Class="hp-gate-import-text" Disabled="_busy" spellcheck="false" />
+        }
+        else
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Class="hp-gate-import-file">
+                <MudText Typo="Typo.body2">Using the uploaded file <strong>@_fileName</strong> (@_fileSize).</MudText>
+                <MudButton Variant="Variant.Text" OnClick="ClearFile" Disabled="_busy">Paste text instead</MudButton>
+            </MudStack>
+        }
         <div class="mt-2">
-            <label class="mud-typography-body2" for="gate-import-file">Or upload a file (.json, at most 1 MB):</label>
+            <label class="mud-typography-body2" for="gate-import-file">@(_fileName is null ? "Or upload a file" : "Upload another file") (.json, at most 1 MB):</label>
             <InputFile id="gate-import-file" accept=".json,application/json" OnChange="UploadAsync" disabled="@_busy" />
         </div>
 
@@ -73,7 +86,7 @@
         }
     </MudCardContent>
     <MudCardActions>
-        <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="PreviewAsync" Disabled="@(_busy || string.IsNullOrWhiteSpace(_text))">Preview</MudButton>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="PreviewAsync" Disabled="@(_busy || string.IsNullOrWhiteSpace(Source))">Preview</MudButton>
         <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApplyAsync" Disabled="@(_busy || !CanApply)">Apply import</MudButton>
         <MudButton Variant="Variant.Text" OnClick="Close">Close</MudButton>
     </MudCardActions>
@@ -91,24 +104,41 @@
     public EventCallback Close { get; set; }
 
     private string? _text;
+    private string? _fileText;
+    private string? _fileName;
+    private string? _fileSize;
     private string? _previewed;
     private GateImportPlan? _plan;
     private string? _uploadError;
     private bool _busy;
     private bool _applied;
 
+    // An uploaded file stays on the server; only pasted text comes from the text box.
+    private string Source => _fileText ?? _text ?? string.Empty;
+
     // Only the very text that was previewed, without problems, can be applied.
-    private bool CanApply => _plan is { Errors.Count: 0 } plan && !_applied && _previewed == _text &&
+    private bool CanApply => _plan is { Errors.Count: 0 } plan && !_applied && _previewed == Source &&
                              (plan.Changes.Any(c => c.Action != "No change") || plan.LanChange is not null);
 
     private void TextChanged(string? text)
     {
         _text = text;
-        if (_text != _previewed)
+        SourceChanged();
+    }
+
+    private void SourceChanged()
+    {
+        if (Source != _previewed)
         {
             _plan = null;
             _applied = false;
         }
+    }
+
+    private void ClearFile()
+    {
+        (_fileText, _fileName, _fileSize) = (null, null, null);
+        SourceChanged();
     }
 
     private async Task UploadAsync(InputFileChangeEventArgs e)
@@ -118,7 +148,10 @@
         {
             await using var stream = e.File.OpenReadStream(GateImport.MaxLength);
             using var reader = new StreamReader(stream);
-            TextChanged(await reader.ReadToEndAsync());
+            _fileText = await reader.ReadToEndAsync();
+            _fileName = e.File.Name;
+            _fileSize = e.File.Size < 1024 ? $"{e.File.Size} bytes" : $"{e.File.Size / 1024.0:0.#} KB";
+            SourceChanged();
         }
         catch (IOException)
         {
@@ -131,7 +164,7 @@
         _busy = true;
         try
         {
-            var text = _text ?? string.Empty;
+            var text = Source;
             _plan = await Preview(text);
             _previewed = text;
             _applied = false;
@@ -147,8 +180,7 @@
         _busy = true;
         try
         {
-            var text = _text ?? string.Empty;
-            if (await Apply(text) is { } plan)
+            if (await Apply(Source) is { } plan)
             {
                 _plan = plan;
                 _applied = plan.Errors.Count == 0;

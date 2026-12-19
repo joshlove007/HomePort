@@ -278,6 +278,16 @@ public sealed class GatePathRuleTests
         Assert.Equal(new GateAccess(GateNeed.SignIn, true, GroupLevels.User, true), GatePathRules.Access(route, new PathString("/x%2F..%2Fadmin")));
     }
 
+    [Fact]
+    public void The_app_form_shows_its_lan_networks_when_the_mode_or_any_path_rule_lets_the_lan_in()
+    {
+        Assert.False(new GateAppForm { Mode = GateMode.Gate }.NeedsLanNetworks);
+        Assert.False(new GateAppForm { PathRules = [new() { Prefix = "/admin", Access = GatePathAccess.SignIn }] }.NeedsLanNetworks);
+        Assert.True(new GateAppForm { Mode = GateMode.Lan }.NeedsLanNetworks);
+        Assert.True(new GateAppForm { Mode = GateMode.LanOnly }.NeedsLanNetworks);
+        Assert.True(new GateAppForm { PathRules = [new() { Prefix = "/internal", Access = GatePathAccess.LanOnly }] }.NeedsLanNetworks);
+    }
+
     [Theory]
     [InlineData("admin")]
     [InlineData("/")]
@@ -461,6 +471,66 @@ public sealed class GateImportTests
 
         Assert.Contains("$.apps[0].upsteam", error, StringComparison.Ordinal);
         Assert.DoesNotContain("HomePort.", error, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{ "format": "homeport-gate/1", "apps": [null] }""", "apps[0]")]
+    [InlineData("""{ "format": "homeport-gate/1", "lanNetworks": ["192.168.0.0/24", null], "apps": [] }""", "lanNetworks[1]")]
+    [InlineData("""{ "format": "homeport-gate/1", "apps": [{ "host": "x.example.com", "paths": [null] }] }""", "apps[0].paths[0]")]
+    [InlineData("""{ "format": "homeport-gate/1", "apps": [{ "host": "a.example.com" }, { "host": "x.example.com", "lanNetworks": [null] }] }""", "apps[1].lanNetworks[0]")]
+    [InlineData("""{ "format": "homeport-gate/1", "apps": [{ "host": "x.example.com", "allowUsers": [null] }] }""", "apps[0].allowUsers[0]")]
+    [InlineData("""{ "format": "homeport-gate/1", "apps": [{ "host": "x.example.com", "signInPaths": [null] }] }""", "apps[0].signInPaths[0]")]
+    public async Task Null_entries_are_refused_by_where_they_are(string text, string where)
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
+        var admin = await factory.AddUserAsync("import-null", GroupLevels.Admin);
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, null);
+
+        var (file, error) = GateImport.Read(text);
+        var plan = await QueryAsync(factory, db => GateImport.PreviewAsync(db, caller, TimeProvider.System, factory.Services.GetRequiredService<HomePortOptions>(), text));
+
+        Assert.Null(file);
+        Assert.StartsWith(where + " is null", error, StringComparison.Ordinal);
+        Assert.Equal(error, Assert.Single(plan.Errors));
+    }
+
+    [Fact]
+    public void Pasted_rules_stay_well_under_the_live_connections_message_limit_and_bigger_files_are_uploaded()
+    {
+        // Worst case a character is sent as a 6-byte escape; leave room for the rest of the event message.
+        Assert.True(GateImport.MaxPasteLength * 6 <= HomePort.Web.Components.UiSetup.MaxReceiveMessageBytes * 3 / 4);
+        Assert.True(GateImport.MaxLength > HomePort.Web.Components.UiSetup.MaxReceiveMessageBytes);
+    }
+
+    [Fact]
+    public async Task Applying_reports_success_only_when_the_commit_and_the_gate_reload_both_worked()
+    {
+        using var factory = new HomePortFactory { Settings = [("HomePort:PublicUrl", "https://portal.example.com")] };
+        var admin = await factory.AddUserAsync("import-apply", GroupLevels.Admin);
+        await factory.AddUserAsync("import-friend", GroupLevels.Guest);
+        (await factory.SignedInClientAsync(admin)).Dispose();
+        var session = await QueryAsync(factory, db => db.Sessions.Where(s => s.UserId == admin.Id).Select(s => s.Id).SingleAsync(Cancel));
+        var caller = new CurrentUser(admin.Id, admin.Username, GroupLevels.Admin, session);
+        var options = factory.Services.GetRequiredService<HomePortOptions>();
+        var scopes = factory.Services.GetRequiredService<IServiceScopeFactory>();
+        var reloads = 0;
+        Task Reload()
+        {
+            reloads++;
+            return Task.CompletedTask;
+        }
+
+        var noSession = await GateImport.ApplyAsync(scopes, caller with { SessionId = "gone" }, TimeProvider.System, options, Reload, Example);
+        var failedReload = await GateImport.ApplyAsync(scopes, caller, TimeProvider.System, options, () => throw new InvalidOperationException("reload"), Example);
+        var savedApps = await QueryAsync(factory, db => db.GatedApps.CountAsync(Cancel));
+        await factory.UpdateAsync(db => db.GatedApps.ExecuteDeleteAsync(Cancel));
+        var applied = await GateImport.ApplyAsync(scopes, caller, TimeProvider.System, options, Reload, Example);
+
+        Assert.NotEmpty(noSession.Errors);
+        Assert.Contains("saved, but the running gate couldn't load it", Assert.Single(failedReload.Errors), StringComparison.Ordinal);
+        Assert.Equal(3, savedApps);
+        Assert.Empty(applied.Errors);
+        Assert.Equal(1, reloads);
     }
 
     private static async Task<AdminError?> RunAsync(HomePortFactory factory, Func<HomePortDb, Task<AdminError?>> change)

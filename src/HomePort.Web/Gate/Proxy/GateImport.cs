@@ -55,7 +55,16 @@ public sealed record GateImportPlan(IReadOnlyList<GateImportChange> Changes, str
 internal static class GateImport
 {
     public const string Format = "homeport-gate/1";
+
+    /// <summary>The largest file, uploaded (streamed in chunks).</summary>
     public const int MaxLength = 1_000_000;
+
+    /// <summary>
+    /// The most that may be pasted. A pasted text goes to the server in one message of the live connection, at up to 6
+    /// bytes a character (escaped control characters), and must stay well under its limit (UiSetup); bigger files are
+    /// uploaded.
+    /// </summary>
+    public const int MaxPasteLength = 64_000;
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -290,6 +299,49 @@ internal static class GateImport
         return (new GateImportPlan(changes, lanChange, []), null);
     }
 
+    /// <summary>
+    /// Applies <paramref name="text"/> as <paramref name="caller"/> (re-read first; one transaction, committed only
+    /// without problems), then runs <paramref name="reload"/> so the gate uses it. The plan has no errors only when the
+    /// commit and the reload both worked.
+    /// </summary>
+    public static async Task<GateImportPlan> ApplyAsync(
+        IServiceScopeFactory scopes, CurrentUser caller, TimeProvider time, HomePortOptions options, Func<Task> reload, string? text)
+    {
+        GateImportPlan? plan = null;
+        AdminError? error;
+        try
+        {
+            error = await Components.Admin.AdminPage.RunAsCallerAsync(scopes, caller, time, async (services, current) =>
+            {
+                (plan, var importError) = await ImportAsync(services.GetRequiredService<HomePortDb>(), current, time, options, text);
+                return importError;
+            });
+        }
+        catch (Exception)
+        {
+            return new GateImportPlan([], null, ["The import couldn't be saved, so nothing changed. Try again."]);
+        }
+
+        if (error is not null || plan is null)
+        {
+            return plan is { Errors.Count: > 0 } ? plan : new GateImportPlan([], null, [error?.Message ?? "Nothing was imported."]);
+        }
+
+        try
+        {
+            await reload();
+        }
+        catch (Exception)
+        {
+            return plan with
+            {
+                Errors = ["The import was saved, but the running gate couldn't load it. Reload this page to check the apps, then save the gate settings or restart HomePort to apply them."],
+            };
+        }
+
+        return plan;
+    }
+
     /// <summary>The file, or why it can't be read.</summary>
     internal static (GateImportFile? File, string? Error) Read(string? text)
     {
@@ -326,7 +378,41 @@ internal static class GateImport
             return (null, $"The file lists more than {GateRules.MaxApps} apps.");
         }
 
-        return (file, null);
+        return NullEntry(file) is { } where ? (null, $"{where} is null; leave out what you don't need instead.") : (file, null);
+    }
+
+    /// <summary>The first list entry that is JSON <c>null</c>, as a path such as <c>apps[2].paths[0]</c>, or null when there is none.</summary>
+    private static string? NullEntry(GateImportFile file)
+    {
+        static int? FirstNull<T>(List<T>? list) => list?.FindIndex(item => item is null) is >= 0 and var index ? index : null;
+
+        if (FirstNull(file.LanNetworks) is { } lan)
+        {
+            return $"lanNetworks[{lan}]";
+        }
+
+        if (FirstNull(file.Apps) is { } app)
+        {
+            return $"apps[{app}]";
+        }
+
+        foreach (var (item, i) in (file.Apps ?? []).Select((item, i) => (item, i)))
+        {
+            var where = (FirstNull(item.LanNetworks), FirstNull(item.SignInPaths), FirstNull(item.AllowUsers), FirstNull(item.Paths)) switch
+            {
+                ({ } n, _, _, _) => $"lanNetworks[{n}]",
+                (_, { } n, _, _) => $"signInPaths[{n}]",
+                (_, _, { } n, _) => $"allowUsers[{n}]",
+                (_, _, _, { } n) => $"paths[{n}]",
+                _ => null,
+            };
+            if (where is not null)
+            {
+                return $"apps[{i}].{where}";
+            }
+        }
+
+        return null;
     }
 
     internal static GateMode? ParseMode(string? text) => text?.Trim().ToLowerInvariant() switch

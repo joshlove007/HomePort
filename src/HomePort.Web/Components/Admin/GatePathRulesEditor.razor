@@ -31,7 +31,7 @@
             <MudTextField T="string" Immediate="true" Label="Path" @bind-Value="rule.Prefix" Placeholder="/admin"
                           Error="@(GatePathRules.PrefixError(rule.Prefix) is not null && rule.Prefix.Length > 0)"
                           ErrorText="@(GatePathRules.PrefixError(rule.Prefix) ?? string.Empty)" />
-            <MudSelect T="GatePathAccess" Label="Who may open it" @bind-Value="rule.Access">
+            <MudSelect T="GatePathAccess" Label="Who may open it" Value="rule.Access" ValueChanged="access => SetAccessAsync(rule, access)">
                 <MudSelectItem Value="GatePathAccess.SignIn">Sign-in, even on the LAN</MudSelectItem>
                 <MudSelectItem Value="GatePathAccess.Public">Public, no sign-in</MudSelectItem>
                 <MudSelectItem Value="GatePathAccess.LanOnly">LAN only</MudSelectItem>
@@ -53,14 +53,14 @@
                 <span></span>
             }
             <MudIconButton Icon="@Icons.Material.Filled.Delete" aria-label="@($"Remove the rule for {(string.IsNullOrWhiteSpace(rule.Prefix) ? "this path" : rule.Prefix)}")"
-                           OnClick="() => Rules.RemoveAt(index)" />
+                           OnClick="() => RemoveAsync(index)" />
         </div>
     }
 </div>
 
 @if (Rules.Count < GatePathRules.MaxRules)
 {
-    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" OnClick="Add" Class="mt-1">Add path rule</MudButton>
+    <MudButton Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Add" OnClick="AddAsync" Class="mt-1">Add path rule</MudButton>
 }
 
 @code {
@@ -73,7 +73,30 @@
     [Parameter]
     public bool LanOnlyApp { get; set; }
 
-    private void Add() => Rules.Add(new GatePathRule { Access = GatePathAccess.SignIn });
+    /// <summary>
+    /// Raised after a rule is added, removed or changes what it needs, so the form around it shows what that needs (the
+    /// app's LAN networks for a LAN-only rule).
+    /// </summary>
+    [Parameter]
+    public EventCallback RulesChanged { get; set; }
+
+    private Task AddAsync()
+    {
+        Rules.Add(new GatePathRule { Access = GatePathAccess.SignIn });
+        return RulesChanged.InvokeAsync();
+    }
+
+    private Task RemoveAsync(int index)
+    {
+        Rules.RemoveAt(index);
+        return RulesChanged.InvokeAsync();
+    }
+
+    private Task SetAccessAsync(GatePathRule rule, GatePathAccess access)
+    {
+        rule.Access = access;
+        return RulesChanged.InvokeAsync();
+    }
 
     private string GroupText(int? id) => id switch
     {

@@ -170,7 +170,7 @@
                                     <MudSelectItem Value="id">@id · @name</MudSelectItem>
                                 }
                             </MudSelect>
-                            @if (_form.Mode is GateMode.Lan or GateMode.LanOnly || _form.PathRules.Any(r => r.Access == GatePathAccess.LanOnly))
+                            @if (_form.NeedsLanNetworks)
                             {
                                 <MudTextField T="string" Immediate="true" Label="LAN networks for this app" @bind-Value="_form.LanCidrs" HelperText="Empty uses the gate's LAN networks." />
                             }
@@ -178,7 +178,7 @@
                             {
                                 <MudTextField T="string" Immediate="true" Label="Paths that need sign-in" @bind-Value="_form.PathPrefixes" HelperText="For example /admin, /settings." />
                             }
-                            <GatePathRulesEditor Rules="_form.PathRules" Groups="_groups" LanOnlyApp="@(_form.Mode == GateMode.LanOnly)" />
+                            <GatePathRulesEditor Rules="_form.PathRules" Groups="_groups" LanOnlyApp="@(_form.Mode == GateMode.LanOnly)" RulesChanged="StateHasChanged" />
                             <MudSwitch T="bool" @bind-Value="_form.PreserveHost" Label="Send the public host name to the app" />
                             <MudSwitch T="bool" @bind-Value="_form.HostOnlyCookie" Label="Use a cookie of this host only (sign-in handshake) instead of the shared portal session" />
                             @foreach (var formWarning in new[] { GateAdmin.PortWarning(_form.Host, _form.HostOnlyCookie), GateAdmin.CrossSiteWarning(_form.Host, _form.HostOnlyCookie, Config.PortalHost, _framedTabs) }.OfType<string>())
@@ -317,16 +317,36 @@
         }
     }
 
+    /// <summary>Applies an import; the panel only says it worked when the commit and the gate's reload both did.</summary>
     private async Task<GateImportPlan?> ApplyImportAsync(string text)
     {
-        GateImportPlan? plan = null;
-        await RunAsync(() => ChangeInScopeAsync(async (services, caller) =>
+        _busy = true;
+        try
         {
-            var (result, error) = await GateImport.ImportAsync(services.GetRequiredService<HomePortDb>(), caller, Time, Options, text);
-            plan = result;
-            return error;
-        }, "Imported gate rules"));
-        return plan;
+            var plan = await GateImport.ApplyAsync(Scopes, Caller, Time, Options, () => Config.ReloadAsync(), text);
+            if (plan.Errors.Count == 0)
+            {
+                _ = Health.CheckAllAsync(CancellationToken.None);
+                Changes.Raise(this);
+                Snackbar.Add("Imported gate rules", Severity.Success);
+            }
+            else
+            {
+                Snackbar.Add(plan.Errors.Count == 1 ? plan.Errors[0] : $"{plan.Errors.Count} problems; nothing was imported.", Severity.Error);
+            }
+
+            await LoadAsync();
+            return plan;
+        }
+        catch (Exception)
+        {
+            Snackbar.Add("Something went wrong. Reload the page to see what was saved.", Severity.Error);
+            return null;
+        }
+        finally
+        {
+            _busy = false;
+        }
     }
 
     private protected override async Task LoadAsync()
