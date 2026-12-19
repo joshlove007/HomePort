@@ -141,8 +141,9 @@ internal static class UserFormSave
                 return groupError;
             }
 
+            var previousGroup = user.GroupId;
             user.GroupId = form.GroupId;
-            changed.Add("group");
+            changed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"group {previousGroup} to {form.GroupId}"));
         }
 
         if ((form.Locked && !user.Locked) || (form.Disabled && !user.Disabled))

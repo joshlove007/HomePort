@@ -35,7 +35,7 @@ public sealed record ActivityLine(DateTime Time, string Text, string? Detail, bo
 /// identity provider is asked anything, so the page is fast and works while they're down. Admin-only facts (the
 /// database, backups, two-factor sign-in of admins, the importer) are left out for co-admins.
 /// </summary>
-public sealed record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep> Setup, IReadOnlyList<HealthRow> Health, IReadOnlyList<ActivityLine> Activity)
+public sealed partial record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep> Setup, IReadOnlyList<HealthRow> Health, IReadOnlyList<ActivityLine> Activity)
 {
     public const int ActivityCount = 10;
 
@@ -122,46 +122,128 @@ public sealed record AdminOverview(bool IsAdmin, IReadOnlyList<SetupStep> Setup,
             .ToListAsync(cancellationToken);
         var groupNames = await db.Groups.AsNoTracking().ToDictionaryAsync(group => group.Id, group => group.Name, cancellationToken);
 
-        return new AdminOverview(isAdmin, setup, health, ActivityLines(entries, groupNames, now));
+        var widgetTitles = services.GetRequiredService<HomepageWidgets>().All.ToDictionary(widget => widget.Type, widget => widget.Title, StringComparer.Ordinal);
+
+        return new AdminOverview(isAdmin, setup, health, ActivityLines(entries, groupNames, now, widgetTitles));
     }
 
     /// <summary>
     /// The latest changes and failures in words. Checks that change nothing (a frame check, a preview, a test email) are
     /// left out, and someone's successful sign-ins on one day the same way (password, directory, one provider) are one
     /// line ("bob signed in 9 times today") where the newest one was, with its details in words ("Password · this computer").
+    /// Anything else one person (or nobody, for failed sign-ins) did of one kind (<see cref="ActivityText.Family"/>) with
+    /// at most <see cref="BurstGap"/> between entries is one line too, naming what it touched: "bob changed 8 homepage
+    /// widgets" with "Calendar, Custom HTML 1, Weather +5", "3 failed sign-ins (unknown account)" with "this computer".
+    /// Failures are never folded into successes, so they stay in view.
     /// </summary>
-    internal static IReadOnlyList<ActivityLine> ActivityLines(IReadOnlyList<AuditEntry> newestFirst, IReadOnlyDictionary<int, string> groupNames, DateTime now)
+    internal static IReadOnlyList<ActivityLine> ActivityLines(IReadOnlyList<AuditEntry> newestFirst, IReadOnlyDictionary<int, string> groupNames, DateTime now,
+        IReadOnlyDictionary<string, string>? widgetTitles = null)
     {
-        var lines = new List<ActivityLine>();
-        var signIns = new Dictionary<(string?, DateOnly, string), int>();
+        var lines = new List<Fold>();
+        var signIns = new Dictionary<(string?, DateOnly, string), Fold>();
+        var bursts = new Dictionary<(string?, string), Fold>();
         foreach (var entry in newestFirst.Where(entry => !QuietActions.Contains(entry.Action)))
         {
             var user = entry.Username is null ? null : AuditRedaction.Redact(entry.Username);
+            var detail = AuditText.Detail(entry.Action, AuditRedaction.Redact(entry.Detail), groupNames, widgetTitles);
             if (SignInActions.Contains(entry.Action))
             {
                 var key = (user?.ToUpperInvariant(), DateOnly.FromDateTime(entry.Time), Method(entry));
-                if (signIns.TryGetValue(key, out var index))
+                if (signIns.TryGetValue(key, out var day))
                 {
-                    lines[index] = lines[index] with { Count = lines[index].Count + 1 };
+                    day.Add(entry, detail);
                     continue;
                 }
 
                 if (lines.Count < ActivityCount)
                 {
-                    signIns[key] = lines.Count;
+                    signIns[key] = Start(lines, entry, user, detail, signIn: true);
                 }
+
+                continue;
             }
 
-            // Once the list is full, older entries only count towards a sign-in line already in it.
+            var family = (user?.ToUpperInvariant(), ActivityText.Family(entry.Action));
+            if (bursts.TryGetValue(family, out var burst) && burst.Oldest - entry.Time <= BurstGap)
+            {
+                burst.Add(entry, detail);
+                continue;
+            }
+
+            // Once the list is full, older entries only count towards a line already in it.
             if (lines.Count < ActivityCount)
             {
-                lines.Add(new ActivityLine(entry.Time, ActivityText.Describe(entry.Action, user),
-                    Shorten(AuditText.Detail(entry.Action, AuditRedaction.Redact(entry.Detail), groupNames)), AuditOutcomes.Failed(entry.Action)));
+                bursts[family] = Start(lines, entry, user, detail, signIn: false);
             }
         }
 
-        return [.. lines.Select(line => line.Count > 1 ? line with { Text = $"{line.Text} {HumanText.Count(line.Count, "time")}{Day(line.Time, now)}" } : line)];
+        return [.. lines.Select(line => line.ToLine(now))];
     }
+
+    /// <summary>The most time between two entries of one person's run of changes on the Overview.</summary>
+    internal static readonly TimeSpan BurstGap = TimeSpan.FromMinutes(10);
+
+    private static Fold Start(List<Fold> lines, AuditEntry entry, string? user, string detail, bool signIn)
+    {
+        var fold = new Fold(entry, user, detail, signIn);
+        lines.Add(fold);
+        return fold;
+    }
+
+    /// <summary>One Overview line while it's being gathered: its newest entry, how many more joined it and what they touched.</summary>
+    private sealed class Fold(AuditEntry newest, string? user, string detail, bool signIn)
+    {
+        private const int Named = 3;
+        private readonly List<string> _things = [Thing(detail)];
+        private int _count = 1;
+
+        public DateTime Oldest { get; private set; } = newest.Time;
+
+        public void Add(AuditEntry entry, string detail)
+        {
+            _count++;
+            Oldest = entry.Time;
+            _things.Add(Thing(detail));
+        }
+
+        public ActivityLine ToLine(DateTime now)
+        {
+            var failed = AuditOutcomes.Failed(newest.Action);
+            if (_count == 1)
+            {
+                return new(newest.Time, ActivityText.Describe(newest.Action, user), Shorten(detail), failed);
+            }
+
+            if (signIn)
+            {
+                return new(newest.Time, $"{ActivityText.Describe(newest.Action, user)} {HumanText.Count(_count, "time")}{Day(newest.Time, now)}",
+                    Shorten(detail), failed, _count);
+            }
+
+            var things = _things.Where(thing => thing.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
+            var named = things.Count == 0 ? null
+                : string.Join(", ", things.Take(Named)) + (things.Count > Named ? $" +{(things.Count - Named).ToString(CultureInfo.InvariantCulture)}" : string.Empty);
+            return new(newest.Time, ActivityText.DescribeMany(ActivityText.Family(newest.Action), user, _count, Math.Max(things.Count, 1)), Shorten(named ?? string.Empty), failed, _count);
+        }
+
+        // What an entry's detail is about: "User 'bob': email" is bob, "Custom HTML 1: turned on" is Custom HTML 1, "Pi-hole
+        // settings and password" is Pi-hole, a failed sign-in's "this computer" is itself.
+        private static string Thing(string detail)
+        {
+            var head = detail.Split([": ", "; "], 2, StringSplitOptions.None)[0].Trim();
+            if (NamedThing().Match(head) is { Success: true } name)
+            {
+                return name.Groups[1].Value;
+            }
+
+            var settings = head.IndexOf(" settings", StringComparison.Ordinal);
+            return settings > 0 ? head[..settings] : head;
+        }
+    }
+
+    // "User 'bob'", "Bookmark category 'Media'": the quoted name is the thing.
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Z][a-z]+(?: [a-z]+)* '(.*)'$")]
+    private static partial System.Text.RegularExpressions.Regex NamedThing();
 
     // Only sign-ins the same way fold together, so the line's sentence and details hold for every one of them: the
     // action ("signed in" or "signed in with single sign-on") and, for passwords, the method (local or directory).

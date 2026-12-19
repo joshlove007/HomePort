@@ -1,3 +1,4 @@
+using System.Globalization;
 using HomePort.Web.Admin.Audit;
 
 namespace HomePort.Web.Admin.Overview;
@@ -40,12 +41,80 @@ internal static class ActivityText
         ["speedtest.clear"] = "cleared the speed test results",
     };
 
-    /// <summary>"bob added a tab"; "Someone failed to sign in" and "HomePort cleared old audit entries" without a user.</summary>
+    /// <summary>
+    /// "bob added a tab"; "HomePort cleared old audit entries" without a user; a failed sign-in without one is "Failed
+    /// sign-in (unknown account)" (the name typed matched no account) and any other sign-in "Someone ...".
+    /// </summary>
     public static string Describe(string action, string? username)
     {
+        if (username is null && action.Equals("signin.failed", StringComparison.OrdinalIgnoreCase))
+        {
+            return "Failed sign-in (unknown account)";
+        }
+
         var who = username ?? (action.StartsWith("signin.", StringComparison.OrdinalIgnoreCase) ? "Someone" : "HomePort");
         return $"{who} {Phrase(action)}";
     }
+
+    /// <summary>
+    /// <paramref name="total"/> entries of one kind (<see cref="Family"/>) by one person, about <paramref name="things"/>
+    /// different things: "bob changed 8 homepage widgets", "bob changed a tab 3 times", "3 failed sign-ins (unknown
+    /// account)", "bob reordered the tabs 2 times".
+    /// </summary>
+    public static string DescribeMany(string family, string? username, int total, int things)
+    {
+        if (family.Equals("signin.failed", StringComparison.OrdinalIgnoreCase))
+        {
+            var failures = HumanText.Count(total, "failed sign-in");
+            return username is null ? $"{failures} (unknown account)" : $"{failures} for {username}";
+        }
+
+        if (Counted(family) is { } counted)
+        {
+            var who = username ?? "HomePort";
+            return things > 1
+                ? $"{who} {counted.Verb} {things.ToString(CultureInfo.InvariantCulture)} {Plural(counted.Noun)}"
+                : $"{who} {counted.Verb} {Article(counted.Noun)} {counted.Noun} {HumanText.Count(total, "time")}";
+        }
+
+        return $"{Describe(family, username)} {HumanText.Count(total, "time")}";
+    }
+
+    /// <summary>
+    /// What an action counts as when entries are folded together: a widget's own settings page (homepage.plex.update) and
+    /// the homepage list's switch (homepage.update) both change a homepage widget; anything else is its own kind.
+    /// </summary>
+    public static string Family(string action)
+    {
+        var parts = action.Split('.');
+        return parts is ["homepage", "update"] or ["homepage", _, "update"] or ["homepage", "unifi"] ? "homepage.update" : action;
+    }
+
+    // Kinds whose entries are about one thing each, so several read as "changed 3 tabs".
+    private static (string Verb, string Noun)? Counted(string family)
+    {
+        if (family.Equals("homepage.update", StringComparison.OrdinalIgnoreCase))
+        {
+            return ("changed", "homepage widget");
+        }
+
+        var dot = family.LastIndexOf('.');
+        if (dot <= 0 || family[..dot].Contains('.', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var noun = family[..dot].Replace('-', ' ');
+        return family[(dot + 1)..].ToLowerInvariant() switch
+        {
+            "create" => ("added", noun),
+            "update" => ("changed", noun),
+            "delete" => ("deleted", noun),
+            _ => null,
+        };
+    }
+
+    private static string Article(string noun) => "aeiou".Contains(noun[0], StringComparison.Ordinal) ? "an" : "a";
 
     private static string Phrase(string action)
     {

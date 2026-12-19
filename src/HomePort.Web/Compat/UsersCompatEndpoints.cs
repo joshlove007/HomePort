@@ -193,8 +193,8 @@ internal static class UsersCompatEndpoints
 
             if (groupId != user.GroupId)
             {
+                changed.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"group {user.GroupId} to {groupId}"));
                 user.GroupId = groupId;
-                changed.Add("group_id");
             }
         }
 
