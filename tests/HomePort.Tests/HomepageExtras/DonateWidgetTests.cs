@@ -148,7 +148,7 @@ public sealed partial class DonateWidgetTests : IDisposable
         using var donor = await DonorAsync();
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await MonitorTestApp.CardAsync(donor, Type)).Status);
         await _app.SetSecretAsync(DonateSettings.SecretKeySecret, SecretKey);
-        await CheckoutAsync(donor, new { amount = 500 });
+        await CheckoutAsync(donor, new { amount = "5.00" });
 
         var (status, body) = await MonitorTestApp.CardAsync(donor, Type);
 
@@ -167,9 +167,9 @@ public sealed partial class DonateWidgetTests : IDisposable
         await SetUpAsync();
         using var donor = await DonorAsync();
 
-        var (status, body) = await CheckoutAsync(donor, new { amount = 750 });
-        var (low, lowBody) = await CheckoutAsync(donor, new { amount = 299 });
-        var (noHeader, _) = await CheckoutAsync(donor, new { amount = 750 }, header: false);
+        var (status, body) = await CheckoutAsync(donor, new { amount = "7.50" });
+        var (low, lowBody) = await CheckoutAsync(donor, new { amount = "2.99" });
+        var (noHeader, _) = await CheckoutAsync(donor, new { amount = "7.50" }, header: false);
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Equal(CheckoutUrl, body.GetProperty("url").GetString());
@@ -225,7 +225,7 @@ public sealed partial class DonateWidgetTests : IDisposable
     {
         await SetUpAsync();
         using var donor = await DonorAsync();
-        await CheckoutAsync(donor, new { amount = 500 });
+        await CheckoutAsync(donor, new { amount = "5.00" });
         var attacker = await _app.Factory.AddUserAsync(CompatCalls.Unique("taker"), GroupLevels.User);
         using var taker = await UserWithEmailAsync(attacker, "donor@example.test");
 
@@ -248,7 +248,7 @@ public sealed partial class DonateWidgetTests : IDisposable
         await SetUpAsync();
         var user = await _app.Factory.AddUserAsync(CompatCalls.Unique("owner"), GroupLevels.User);
         using var client = await _app.Factory.SignedInClientAsync(user);
-        await CheckoutAsync(client, new { amount = 500 });
+        await CheckoutAsync(client, new { amount = "5.00" });
         Assert.Equal(["cs_own_1", "cs_own_2"], (await CompatCalls.GetAsync(client, "/api/v2/homepage/donate")).Data.EnumerateArray().Select(d => d.GetProperty("id").GetString()));
 
         // What the importer does when it gives the row to someone else (OrganizrImport.People).
@@ -261,7 +261,7 @@ public sealed partial class DonateWidgetTests : IDisposable
 
         Assert.Empty((await CompatCalls.GetAsync(client, "/api/v2/homepage/donate")).Data.EnumerateArray());
         Assert.Equal(gets, _app.Upstream.Requests.Count(r => r.Method == HttpMethod.Get));
-        await CheckoutAsync(client, new { amount = 500 });
+        await CheckoutAsync(client, new { amount = "5.00" });
         Assert.Matches("client_reference_id=homeport-[0-9a-f]{32}-[0-9a-f]{32}&", _forms[^1]);
         Assert.DoesNotContain(_donorTag!, _forms[^1], StringComparison.Ordinal);
         Assert.Empty((await CompatCalls.GetAsync(client, "/api/v2/homepage/donate")).Data.EnumerateArray());
@@ -284,8 +284,8 @@ public sealed partial class DonateWidgetTests : IDisposable
         using var donor = await DonorAsync();
 
         var card = JsonElement.Parse((await MonitorTestApp.CardAsync(donor, Type)).Body);
-        var (fraction, fractionBody) = await CheckoutAsync(donor, new { amount = 150 });
-        var (whole, _) = await CheckoutAsync(donor, new { amount = 200 });
+        var (fraction, fractionBody) = await CheckoutAsync(donor, new { amount = "1.5" });
+        var (whole, _) = await CheckoutAsync(donor, new { amount = "2" });
 
         Assert.Equal(("1", "1.00"), (card.GetProperty("step").GetString(), card.GetProperty("minimum").GetString()));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, fraction);
@@ -302,12 +302,72 @@ public sealed partial class DonateWidgetTests : IDisposable
     }
 
     [Fact]
+    public async Task Amounts_are_read_exactly_as_typed_and_never_rounded()
+    {
+        await SetUpAsync(s => { s.Currency = "jpy"; s.Minimum = 100; });
+        using var donor = await DonorAsync();
+
+        var (half, halfBody) = await CheckoutAsync(donor, new { amount = "300.5" });
+        var (whole, _) = await CheckoutAsync(donor, new { amount = "300" });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, half);
+        Assert.Equal("Donate a whole amount: this currency has no fractions.", halfBody.GetProperty("error").GetString());
+        Assert.Equal(HttpStatusCode.OK, whole);
+        Assert.Contains("line_items[0][price_data][unit_amount]=300&", Assert.Single(_forms), StringComparison.Ordinal);
+        Assert.Equal((750L, (string?)null), DonateFeed.ParseAmount("7,50", "usd"));
+        Assert.Equal((700L, (string?)null), DonateFeed.ParseAmount("7.000", "usd"));
+        Assert.Equal("Use at most 2 decimal places.", DonateFeed.ParseAmount("7.505", "usd").Error);
+        Assert.Equal("Donate a whole amount: this currency has no fractions.", DonateFeed.ParseAmount("5.5", "ugx").Error);
+        Assert.Equal((500L, (string?)null), DonateFeed.ParseAmount("5", "ugx"));
+        Assert.NotNull(DonateFeed.ParseAmount("1e3", "usd").Error);
+        Assert.NotNull(DonateFeed.ParseAmount("-5", "usd").Error);
+
+        // The card sends what was typed and checks it against the input's step itself; it never rounds.
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (!File.Exists(Path.Combine(root.FullName, "HomePort.slnx")))
+        {
+            root = root.Parent!;
+        }
+
+        var script = await File.ReadAllTextAsync(Path.Combine(root.FullName, "src", "HomePort.Web", "wwwroot", "js", "widgets", "donate.js"), Cancel);
+        Assert.DoesNotContain("Math.round", script, StringComparison.Ordinal);
+        Assert.Contains("amount: text", script, StringComparison.Ordinal);
+        Assert.Contains("input?.step", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Three_decimal_currencies_are_refused_when_saving_and_at_checkout()
+    {
+        await SetUpAsync(s => s.Currency = "kwd");
+        using var donor = await DonorAsync();
+
+        var card = JsonElement.Parse((await MonitorTestApp.CardAsync(donor, Type)).Body);
+        var (status, _) = await CheckoutAsync(donor, new { amount = "5.00" });
+        var compat = await CompatCalls.GetAsync(donor, "/api/v2/homepage/donate/500");
+
+        Assert.Equal("settings", card.GetProperty("failure").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        compat.AssertError(HttpStatusCode.Conflict, DonateFeed.UnsupportedCurrency);
+        Assert.Empty(_forms);
+
+        await using var scope = _app.Factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var admin = new CurrentUser(1, "admin", GroupLevels.Admin, null);
+        foreach (var currency in new[] { "bhd", "JOD", "kwd", "omr", "tnd" })
+        {
+            Assert.Equal(DonateFeed.UnsupportedCurrency, (await DonateAdmin.SaveAsync(services.GetRequiredService<HomePortDb>(), services.GetRequiredService<SettingsStore>(),
+                services.GetRequiredService<SecretStore>(), TimeProvider.System, admin, new DonateSettings { ProductId = "prod_Synthetic1", Currency = currency, Minimum = 1000 },
+                null, null, Cancel))?.Message);
+        }
+    }
+
+    [Fact]
     public async Task A_refused_key_is_a_credentials_failure_and_409_in_compat()
     {
         await SetUpAsync(secretKey: "sk_test_wrong-synthetic");
         using var donor = await DonorAsync();
         // A refused checkout still gives the donor their id, so the card asks Stripe for their history.
-        Assert.Equal(HttpStatusCode.BadGateway, (await CheckoutAsync(donor, new { amount = 500 })).Status);
+        Assert.Equal(HttpStatusCode.BadGateway, (await CheckoutAsync(donor, new { amount = "5.00" })).Status);
 
         var (status, body) = await MonitorTestApp.CardAsync(donor, Type);
 
