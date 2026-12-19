@@ -41,7 +41,8 @@ internal static partial class ImportRunner
 
     /// <summary>The importer, with the credential binding rule it needs to skip secrets (<see cref="CredentialBindings.KeepForImport"/>).</summary>
     internal static OrganizrImport Create(IServiceProvider services) =>
-        ActivatorUtilities.CreateInstance<OrganizrImport>(services, (KeepCredentialAddresses)CredentialBindings.KeepForImport);
+        ActivatorUtilities.CreateInstance<OrganizrImport>(services, (KeepCredentialAddresses)CredentialBindings.KeepForImport,
+            (ServerAddresses)CredentialBindings.ServerAddressesForImport);
 
     /// <summary>
     /// Whether <paramref name="caller"/> may still import: their session is active and they're in the Admin group now,

@@ -1,0 +1,158 @@
+@* Admin > Gate: import gate rules from a JSON file (Gate/Proxy/GateImport.cs, docs/gate.md "Importing gate rules"). *@
+@using HomePort.Web.Gate.Proxy
+@using Microsoft.AspNetCore.Components.Forms
+
+<MudCard Outlined="true">
+    <MudCardHeader>
+        <CardHeaderContent>
+            <MudText Typo="Typo.h6" HtmlTag="h2">Import gate rules</MudText>
+            <MudText Typo="Typo.body2" Class="mud-text-secondary">
+                Paste or upload a gate rules file (<code>"format": "@GateImport.Format"</code>, see docs/gate.md "Importing gate
+                rules" for how to write one from an nginx gate). Apps already gated are updated with what the file says,
+                others are added, none are removed. Preview first: nothing changes until you apply.
+            </MudText>
+        </CardHeaderContent>
+    </MudCardHeader>
+    <MudCardContent>
+        @if (_draft.FileName is null)
+        {
+            @* A pasted text crosses the live connection in one message, so it stays well under that limit; files stream. *@
+            <MudTextField T="string" Label="Gate rules (JSON)" Lines="12" Immediate="true" Value="_draft.Text" ValueChanged="_draft.SetText"
+                          MaxLength="GateImport.MaxPasteLength" Counter="GateImport.MaxPasteLength"
+                          HelperText="@($"Paste up to {GateImport.MaxPasteLength:N0} characters; upload a bigger file below.")"
+                          Class="hp-gate-import-text" Disabled="_draft.Busy" spellcheck="false" />
+        }
+        else
+        {
+            <MudStack Row="true" AlignItems="AlignItems.Center" Class="hp-gate-import-file">
+                <MudText Typo="Typo.body2">Using the uploaded file <strong>@_draft.FileName</strong> (@_draft.FileSize).</MudText>
+                <MudButton Variant="Variant.Text" OnClick="_draft.ClearFile" Disabled="_draft.Busy">Paste text instead</MudButton>
+            </MudStack>
+        }
+        <div class="mt-2">
+            <label class="mud-typography-body2" for="gate-import-file">@(_draft.FileName is null ? "Or upload a file" : "Upload another file") (.json, at most 1 MB):</label>
+            <InputFile id="gate-import-file" accept=".json,application/json" OnChange="UploadAsync" disabled="@_draft.Busy" />
+        </div>
+
+        @if (_uploadError is not null)
+        {
+            <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2 hp-gate-warn">@_uploadError</MudAlert>
+        }
+
+        @if (_draft.Plan is { } plan)
+        {
+            <div class="mt-4" aria-live="polite">
+                @if (plan.Errors.Count > 0)
+                {
+                    <MudAlert Severity="Severity.Warning" Class="hp-gate-warn mb-2">
+                        <strong>Nothing can be imported until these are fixed:</strong>
+                        <ul class="mt-1 mb-0">
+                            @foreach (var error in plan.Errors)
+                            {
+                                <li>@error</li>
+                            }
+                        </ul>
+                    </MudAlert>
+                }
+                else if (_draft.Applied)
+                {
+                    <MudAlert Severity="Severity.Success" Dense="true" Class="mb-2">Imported. The gate uses the new rules now.</MudAlert>
+                }
+                else
+                {
+                    <MudText Typo="Typo.body2" Class="mb-2">Preview: this is what applying the file does.</MudText>
+                }
+
+                @if (plan.LanChange is { } lan)
+                {
+                    <MudText Typo="Typo.body2" Class="mb-2">@lan</MudText>
+                }
+
+                @if (plan.Changes.Count > 0)
+                {
+                    <MudSimpleTable Dense="true" Outlined="true" Elevation="0">
+                        <thead>
+                            <tr><th scope="col">Host</th><th scope="col">Change</th><th scope="col">Details</th></tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var change in plan.Changes)
+                            {
+                                <tr><td>@change.Host</td><td>@change.Action</td><td>@change.Details</td></tr>
+                            }
+                        </tbody>
+                    </MudSimpleTable>
+                }
+            </div>
+        }
+    </MudCardContent>
+    <MudCardActions>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" OnClick="PreviewAsync" Disabled="!_draft.CanPreview">Preview</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Primary" OnClick="ApplyAsync" Disabled="!_draft.CanApply">Apply import</MudButton>
+        <MudButton Variant="Variant.Text" OnClick="Close">Close</MudButton>
+    </MudCardActions>
+</MudCard>
+
+@code {
+    [Parameter, EditorRequired]
+    public Func<string, Task<GateImportPlan?>> Preview { get; set; } = default!;
+
+    /// <summary>Applies the file; returns the plan it applied (or why it couldn't).</summary>
+    [Parameter, EditorRequired]
+    public Func<string, Task<GateImportPlan?>> Apply { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback Close { get; set; }
+
+    private readonly GateImportDraft _draft = new();
+    private string? _uploadError;
+
+    private async Task UploadAsync(InputFileChangeEventArgs e)
+    {
+        _uploadError = null;
+        _draft.StartUpload();
+        try
+        {
+            await using var stream = e.File.OpenReadStream(GateImport.MaxLength);
+            using var reader = new StreamReader(stream);
+            _draft.FinishUpload(e.File.Name, e.File.Size, await reader.ReadToEndAsync());
+        }
+        catch (IOException)
+        {
+            _uploadError = "That file is larger than 1 MB or couldn't be read.";
+        }
+        finally
+        {
+            _draft.Done();
+        }
+    }
+
+    private async Task PreviewAsync()
+    {
+        var text = _draft.StartPreview();
+        try
+        {
+            _draft.FinishPreview(text, await Preview(text));
+        }
+        finally
+        {
+            _draft.Done();
+        }
+    }
+
+    private async Task ApplyAsync()
+    {
+        if (_draft.StartApply() is not { } text)
+        {
+            return;
+        }
+
+        try
+        {
+            _draft.FinishApply(await Apply(text));
+        }
+        finally
+        {
+            _draft.Done();
+        }
+    }
+}

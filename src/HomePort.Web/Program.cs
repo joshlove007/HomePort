@@ -1,6 +1,7 @@
 using HomePort.Data;
 using HomePort.Web.Admin;
 using HomePort.Web.Admin.Audit;
+using HomePort.Web.ApiTokens;
 using HomePort.Web.Auth;
 using HomePort.Web.Auth.Oidc;
 using HomePort.Web.Compat;
@@ -61,6 +62,7 @@ builder.AddHomePortAudit();
 builder.AddHomepage(options);
 builder.AddHomePortPlugins();
 builder.AddHomePortSecurityAlerts();
+builder.AddHomePortApiTokens();
 
 var app = builder.Build();
 

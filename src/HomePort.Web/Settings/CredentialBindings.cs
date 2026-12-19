@@ -200,6 +200,50 @@ internal static class CredentialBindings
         return notes;
     }
 
+    /// <summary>
+    /// The importer's loopback check (<see cref="ServerAddresses"/>): where HomePort's server sends for
+    /// <paramref name="section"/> as <paramref name="settings"/> leave it. A section with a binding answers with the
+    /// target <see cref="NeedsSecretsAgain"/> compares (JellyStat's internal URL, rTorrent's override, each directory
+    /// server, the OIDC discovery URL), and nothing for JellyStat shown as an iframe, which the server never calls.
+    /// Sections without a credential name their server-side property: the mail server's host, the HealthChecks ping
+    /// URL, else <c>url</c>.
+    /// </summary>
+    public static IReadOnlyList<ServerAddress> ServerAddressesForImport(string section, JsonObject settings)
+    {
+        JsonNode? Read(string property) => ImportValue(section, settings, property);
+        if (section == JellyStatSettings.Section &&
+            string.Equals(Text(Read("displayMode")).Trim(), JellyStatSettings.Iframe, StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+
+        if (section == SettingsMap.LdapSection)
+        {
+            return [.. ListEntries(Read("hosts")).Select(host => new ServerAddress("hosts", host))];
+        }
+
+        if (All.FirstOrDefault(b => b.Section == section) is not { } binding)
+        {
+            var property = section switch { "mail" => "host", "healthchecks" => "pingUrl", _ => "url" };
+            return Text(Read(property)) is { Length: > 0 } address ? [new ServerAddress(property, address)] : [];
+        }
+
+        var read = new List<string>();
+        var raw = Target(binding, property =>
+        {
+            read.Add(property);
+            return Read(property);
+        }).Raw;
+        if (raw.Trim().Length == 0)
+        {
+            return [];
+        }
+
+        // The property the target came from: the one holding exactly that text, else the first one set.
+        var source = read.Find(property => Text(Read(property)) == raw) ?? read.Find(property => Text(Read(property)).Trim().Length > 0) ?? binding.Url;
+        return [new ServerAddress(source, raw)];
+    }
+
     private static void Restore(JsonObject saved, JsonObject merged, string property)
     {
         if (saved.TryGetPropertyValue(property, out var value))

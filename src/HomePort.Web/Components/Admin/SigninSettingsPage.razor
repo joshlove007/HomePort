@@ -262,7 +262,7 @@
                 </MudText>
                 @if (_isAdmin)
                 {
-                    <MudText Class="mb-2">Scripts and the nginx gate can call the Organizr-compatible API with the API key in a <code>Token</code> header. It acts as an admin.</MudText>
+                    <MudText Class="mb-2">Scripts and the nginx gate can call the Organizr-compatible API with the API key in a <code>Token</code> header. It acts as an admin. For scripts, prefer an <MudLink Href="/admin/api-tokens">API token</MudLink> with only the scopes the script needs and an end date.</MudText>
                     @if (_newApiKey is not null)
                     {
                         <MudAlert Severity="Severity.Warning" Class="mb-2">Copy it now, it won't be shown again: <code>@_newApiKey</code></MudAlert>

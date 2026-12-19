@@ -426,8 +426,11 @@ public sealed class OpsCompatTests(OpsCompatFixture fixture) : IClassFixture<Ops
 
         var made = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => DatabaseBackups.CreateAsync(db, clock, Cancel)));
 
-        Assert.Equal(6, made.Select(b => b.Name).Distinct(StringComparer.Ordinal).Count());
-        Assert.All(made, b => Assert.StartsWith("homeport-20300102030405", b.Name, StringComparison.Ordinal));
+        // Every backup keeps its own file: the six free names of that second, nothing replaced (on Linux a plain
+        // no-overwrite move could hand two backups the same name and keep only one copy).
+        string[] expected = ["homeport-20300102030405.db", .. Enumerable.Range(2, 5).Select(n => $"homeport-20300102030405-{n}.db")];
+        Assert.Equal(expected.Order(StringComparer.Ordinal), made.Select(b => b.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(expected.Order(StringComparer.Ordinal), DatabaseBackups.List(db).Select(b => b.Name).Where(n => n.StartsWith("homeport-2030", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
         Assert.All(made, b => Assert.True(new FileInfo(Path.Combine(folder, b.Name)).Length > 0));
         Assert.Equal([Path.Combine(folder, ".incomplete-planted.tmp")], Directory.EnumerateFiles(folder, ".incomplete-*"));
         Assert.DoesNotContain(DatabaseBackups.List(db), b => b.Name.StartsWith('.'));

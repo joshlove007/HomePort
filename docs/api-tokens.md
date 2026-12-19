@@ -1,0 +1,137 @@
+# API tokens
+
+Scoped tokens for scripts that call HomePort's Organizr-compatible API (`/api/v2/...`). They're a HomePort extra:
+Organizr only has one install-wide API key, which can do everything an admin can. That key still works exactly as
+before (Admin > Sign-in & SSO > Sign-in, "Organizr compatibility"), but **for scripts, use a token**: each one does only
+what its scopes allow, ends on a date you choose, names itself in the audit log and can be revoked on its own.
+
+## Making a token
+
+Admin > Sign-in & SSO > **API tokens** (Admins only), **New token**:
+
+- **Name**: what uses it ("NAS secret rotation"). The audit log names the caller `API token: <name>`.
+- **Works for**: 1 to 365 days, 90 by default. Every token ends; make a new one before it does.
+- **Scopes**: one or more of the table below.
+
+HomePort shows the token **once**, right after it's made (`hp_` and 43 more characters). Copy it then: HomePort keeps
+only a SHA-256 fingerprint of it and can't show it again. **In use** lists every token that still works (never cut
+off), with its name, scopes, who made it, when it was made and last used, and when it ends; **Revoke** stops it at
+once. **Ended and revoked** lists the rest, newest first, 50 at a time; **Clear these** deletes them all. Making,
+revoking and clearing are in the audit log (`apitoken.create`, `apitoken.revoke`, `apitoken.clear`), without the token.
+
+## Scopes
+
+| Scope | What it allows |
+| --- | --- |
+| `config:read` | `GET /api/v2/config`, `/api/v2/config/{key}` and `/api/v2/config/search/{term}`. Secrets read `***Secure***`, as for everyone. |
+| `config:write` | `PUT /api/v2/config`, for the keys listed under [What `config:write` may change](#what-configwrite-may-change). Doesn't include reading; add `config:read` when the script reads too. |
+| `homepage:read` | `GET` on the homepage widget routes, `/api/v2/homepage/...`, except the donation routes (they start a payment). |
+| `forward-auth` | The Organizr-compatible forward-auth check, `/api/v2/auth/{group}` and its aliases, passes as an admin. |
+| `admin` | Everything the Organizr API key can do, on every `/api/v2` route. |
+
+Where a scope applies, the token is level 0 with no account of its own, like the API key without a session.
+On any other route it counts for nothing: the answer is the one a caller without a token gets (Organizr's 401
+"Not Authorized" envelope on routes that need a level). A token without `admin` is still not an admin for what a
+route decides by level: `config:read` sees the config as a Co-Admin does (every secret `***Secure***`, the API key
+included, and the HealthChecks plugin's check ids masked), and `config:write` may only change the keys below.
+
+## What `config:write` may change
+
+It rotates credentials; it never decides who can sign in, who sees what, where HomePort connects or what it trusts.
+Only the keys listed here are accepted. Any other key, in the same request or alone, refuses the whole request with
+`422` "`<key>` can't be changed with this token" and nothing is saved.
+
+- The identity providers' client secrets and Entra's expiry: `oidcEntraClientSecret`, `oidcEntraClientSecretExpires`,
+  `oidcSynologyClientSecret`.
+- The app sign-on keys: `jellyfinToken`, `overseerrToken`, `overseerrFallbackPassword`.
+- The homepage widgets' passwords and API keys: `plexToken`, `unifiPassword`, `qBittorrentPassword`, `ombiToken`,
+  `embyToken`, `sonarrToken`, `radarrToken`, `lidarrToken`, `sabnzbdToken`, `nzbgetPassword`, `transmissionPassword`,
+  `delugePassword`, `rTorrentPassword`, `uTorrentPassword`, `jdownloaderPassword`, `tautulliApikey`, `piholeToken`,
+  `adGuardPassword`, `promPageToken`, `youtubeAPI`, `jackettToken`, `prowlarrToken`, `octoprintToken`,
+  `uptimeKumaToken`, `healthChecksToken`, `couchpotatoToken`, `sickrageToken`, `traktClientSecret`, `jellyStatApikey`.
+- Look and wording: `title`, `unsortedTabs`, `expandCategoriesByDefault`, `autoCollapseCategories`,
+  `autoExpandNavBar`; the sign-in page's `oidcLoginLayout`, `loginResetText`, `loginRegisterText`, `loginLinksNewTab`;
+  the card headers and refresh times `homepageBookmarksHeader`, `homepageBookmarksHeaderToggle`,
+  `homepageBookmarksRefresh`, `speedtestHeader`, `speedtestHeaderToggle`, `homepageSpeedtestRefresh`; the Pi-hole and
+  AdGuard Home card options `homepagePiholeCombine`, `piholeHeaderToggle`, `homepagePiholeRefresh`,
+  `adguardQueriesToggle`, `adguardQueriesBlockedToggle`, `adguardPercentToggle`, `adguardProcessingToggle`,
+  `adguardDomainListToggle`, `adguardHeaderToggle`, `homepageAdGuardRefresh`.
+- The homepage widgets' order: the `homepageOrder...` keys.
+
+The secrets follow the same rule as for everyone: a credential only stays with the address it was saved for, and since
+a `config:write` token can't change addresses, it can only replace the credential for the app already set up.
+
+Never with `config:write`, even where a Co-Admin may: the API key (`organizrAPI`) and `organizrHash`; sign-in and trust
+settings (`authBackend`, the directory's settings and `ldapBindPassword`, the identity providers' other settings and
+the SSO auto-redirect, group mappings, `registrationPassword` and self-service, remember-me and lockout); any address
+(`<app>URL` such as `speedtestURL`, the sign-in page's `loginResetUrl` and `loginRegisterUrl`, the calendar's iCal
+links); who sees what or whether it's on (the widgets' `homepage...Enabled` and `homepage...Auth` keys, the plugins'
+`...-enabled` and `...-Auth-include` keys); the iframe policy (`sandbox`, `iframeAllow`); certificate options
+(`<app>DisableCertCheck`, `<app>UseCustomCertificate`); payment keys (`homepageDonateSecretToken`,
+`homepageDonatePublicToken`); the Plex server id (`plexID`); Trakt's own access and refresh tokens; and any key
+HomePort doesn't know. Use a token with `admin` (or the admin pages) for those.
+
+## Using a token
+
+Send it in the `Authorization` header (or in Organizr's `Token` header):
+
+```bash
+# printf is a shell builtin, so the token goes to curl on stdin and never shows up in the process list.
+printf 'header = "Authorization: Bearer %s"\n' "$HOMEPORT_TOKEN" |
+  curl --config - https://homepage.example.com/api/v2/config/title
+```
+
+Avoid `curl -H "Authorization: Bearer ..."`: anything on a command line can be read by other users of the machine
+(for example with `ps`).
+
+Never put it in the URL: unlike the API key, a token isn't read from `?apikey=`, since addresses end up in proxy logs.
+
+### Example: rotating the Entra client secret
+
+A token with only `config:write`, for the NAS script that renews the Entra app's client secret and tells HomePort:
+
+```bash
+#!/bin/bash
+# Both secrets come from files only the script's user can read, never from the command line:
+# the token HomePort showed once, and the new client secret the renewal step just wrote.
+set -eu
+umask 077
+HOMEPORT_TOKEN="$(cat /volume1/secrets/homeport-rotation-token)"
+NEW_SECRET="$(cat /volume1/secrets/entra-new-client-secret)"
+EXPIRES="$1"             # its end date, YYYY-MM-DD (not a secret)
+
+BODY="$(mktemp)"
+trap 'rm -f "$BODY"' EXIT
+# Entra client secrets contain no quotes or backslashes, so they can go into the JSON as they are.
+printf '{"oidcEntraClientSecret": "%s", "oidcEntraClientSecretExpires": "%s"}' "$NEW_SECRET" "$EXPIRES" > "$BODY"
+
+# printf is a builtin, so the token reaches curl on stdin; --data @file reads the body from the protected file.
+printf 'header = "Authorization: Bearer %s"\n' "$HOMEPORT_TOKEN" |
+  curl --config - --fail --silent --show-error -X PUT \
+    -H "Content-Type: application/json" \
+    --data "@$BODY" \
+    https://homepage.example.com/api/v2/config
+```
+
+HomePort answers `{"response":{"result":"success","message":"Config items updated",...}}` and the audit log has a
+`config.update` entry by `API token: NAS secret rotation` naming the two keys (never their values). A `401` means the
+token ended, was revoked, or lacks `config:write`; a `422` "`<key>` can't be changed with this token" names a key
+outside the list above. The same script works with the API key (put `header = "Token: <key>"` on curl's stdin instead),
+as it did with Organizr.
+
+## When a token stops working
+
+- It ended (**Works for** ran out) or was revoked.
+- The admin who made it is no longer an Admin, or their account was locked or disabled (as for their sessions). Deleting the account deletes its tokens.
+- The address it comes from sent 10 tokens HomePort didn't accept in 15 minutes; tokens from that address are then
+  refused until the window has passed. Behind a reverse proxy, set `HomePort__TrustedProxyNetworks__0` so HomePort sees
+  the real client address ([development.md](development.md#bootstrap-settings)).
+
+A known token that's refused (ended, revoked, owner locked, disabled or no longer an admin) leaves an `apitoken.refused` entry in the audit
+log: a script to update, or a token someone else has. Unknown tokens are only logged, with the client address.
+
+## What a token never does
+
+- Sign anyone in. It sets no cookie, starts no session and grants nothing on HomePort's own pages or the native
+  forward-auth check (`/auth/check`), nor on the built-in gate.
+- Get stored, logged or audited. Only its fingerprint is in the database.

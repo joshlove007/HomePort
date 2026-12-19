@@ -51,6 +51,8 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
 
     public DbSet<KnownDevice> KnownDevices => Set<KnownDevice>();
 
+    public DbSet<ApiToken> ApiTokens => Set<ApiToken>();
+
     /// <summary>
     /// Call after changing users or sessions with <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> in a way that can end or
     /// narrow access (revoking sessions, for example), so caches of access decisions drop what they read. Tracked changes
@@ -140,6 +142,11 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         {
             app.HasIndex(a => a.Host).IsUnique();
             app.Property(a => a.Mode).HasConversion<string>().HasMaxLength(10);
+            app.ComplexCollection(a => a.PathRules, rules =>
+            {
+                rules.ToJson();
+                rules.Property(r => r.Access).HasConversion<string>();
+            });
         });
 
         modelBuilder.Entity<GateHandshakeCode>().HasIndex(c => c.Expires);
@@ -171,6 +178,12 @@ public sealed class HomePortDb(DbContextOptions<HomePortDb> options) : DbContext
         {
             device.HasIndex(d => new { d.UserId, d.Key }).IsUnique();
             device.HasOne<User>().WithMany().HasForeignKey(d => d.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ApiToken>(token =>
+        {
+            token.HasIndex(t => t.TokenHash).IsUnique();
+            token.HasOne(t => t.User).WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 

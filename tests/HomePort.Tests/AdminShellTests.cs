@@ -36,7 +36,7 @@ public sealed class AdminShellTests : IClassFixture<HomePortFactory>
         var menu = AdminNav.Arrange(AdminNav.Items).ToList();
 
         var signIn = menu.Single(g => g.Group == "Sign-in & SSO").Items.Select(i => i.Title);
-        Assert.Equal(["Sign-in", "Single sign-on", "App sign-on", "Recovery & sign-up", "Email", "User attributes"], signIn);
+        Assert.Equal(["Sign-in", "Single sign-on", "App sign-on", "Recovery & sign-up", "Email", "User attributes", "API tokens"], signIn);
         Assert.DoesNotContain(menu.SelectMany(g => g.Items), item => item.Title is "YouTube" or "Plex" or "Jellyfin" or "Seerr");
         // Plugins grow with what's installed; the rest of the menu stays short enough to scan.
         Assert.InRange(menu.Where(g => g.Group != "Plugins").Sum(g => g.Items.Count), 12, 20);

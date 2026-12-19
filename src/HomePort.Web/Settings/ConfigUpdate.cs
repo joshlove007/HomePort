@@ -57,6 +57,45 @@ internal static class ConfigUpdate
     public static bool IsCertificateKey(string key) =>
         key.EndsWith("DisableCertCheck", StringComparison.OrdinalIgnoreCase) || key.EndsWith("UseCustomCertificate", StringComparison.OrdinalIgnoreCase);
 
+    // A config:write API token rotates credentials; it never decides who can sign in, who sees what, where HomePort
+    // connects or what it trusts. Everything it may write is listed here (default deny): these secrets (behind
+    // CredentialBindings like any other caller, so only for the address already saved), Entra's client secret expiry,
+    // a few look-and-wording settings a Co-Admin may change too, and the homepage widgets' order. Never the API key, the
+    // install secret, the directory's password, the registration password, any address (URLs, the public sign-in links,
+    // the calendar's iCal links), who sees a widget or plugin or whether it's on, iframe policy, payment keys,
+    // certificate checks or keys HomePort doesn't know. A new key is denied until it's added here.
+    internal static readonly HashSet<string> TokenSecrets = new(StringComparer.Ordinal)
+    {
+        "oidc.entra.clientSecret", "oidc.synology.clientSecret",
+        "sso.jellyfin.apiKey", "sso.seerr.apiKey", "sso.seerr.fallbackPassword",
+        "homepage.plex.token", "homepage.unifi.password", "homepage.qbittorrent.password", "homepage.ombi.apiKey",
+        "homepage.emby.apiKey", "homepage.sonarr.token", "homepage.radarr.token", "homepage.lidarr.token",
+        "homepage.sabnzbd.apiKey", "homepage.nzbget.password", "homepage.transmission.password", "homepage.deluge.password",
+        "homepage.rtorrent.password", "homepage.utorrent.password", "homepage.jdownloader.password",
+        "homepage.tautulli.apiKey", "homepage.pihole.token", "homepage.adguard.password", "homepage.prompage.token",
+        "homepage.misc.youtubeApiKey", "homepage.jackett.apiKey", "homepage.prowlarr.apiKey", "homepage.octoprint.apiKey",
+        "homepage.uptimekuma.apiKey", "homepage.healthchecks.apiKey", "homepage.couchpotato.token", "homepage.sickrage.token",
+        "homepage.trakt.clientSecret", "homepage.jellystat.apiKey",
+    };
+
+    internal static readonly HashSet<string> TokenProperties = new(StringComparer.Ordinal)
+    {
+        "oidc.entra.clientSecretExpires",
+        "portal.title", "portal.unsortedTabs", "portal.expandCategoriesByDefault", "portal.autoCollapseCategories", "portal.autoExpandNavBar",
+        "signin.layout", "signin.resetText", "signin.registerText", "signin.newTab",
+        "bookmarks.header", "bookmarks.headerToggle", "bookmarks.refreshMs",
+        "homepage.speedtest.header", "homepage.speedtest.headerToggle", "homepage.speedtest.refreshMs",
+        "homepage.pihole.combine", "homepage.pihole.headerToggle", "homepage.pihole.refreshMs",
+        "homepage.adguard.queriesToggle", "homepage.adguard.queriesBlockedToggle", "homepage.adguard.percentToggle",
+        "homepage.adguard.processingToggle", "homepage.adguard.domainListToggle", "homepage.adguard.headerToggle", "homepage.adguard.refreshMs",
+    };
+
+    /// <summary>Whether an API token without the <c>admin</c> scope may write <paramref name="key"/> (default deny).</summary>
+    public static bool ScopedTokenMay(string key) =>
+        (SettingsMap.FindSecret(key) is { } secret && TokenSecrets.Contains(secret.Name)) ||
+        (SettingsMap.FindSetting(key) is { } rule && TokenProperties.Contains($"{rule.Section}.{rule.Property}")) ||
+        (SettingsMap.FindWidget(key) is { } widget && widget.OrderKeys.Any(order => order.Key == key));
+
     /// <summary>Validates and applies <paramref name="body"/> for <paramref name="caller"/>; null when it was saved.</summary>
     public static async Task<AdminError?> ApplyAsync(HttpContext http, CurrentUser caller, IReadOnlyDictionary<string, JsonNode?> body, CancellationToken cancellationToken)
     {
@@ -66,7 +105,17 @@ internal static class ConfigUpdate
             return new AdminError(StatusCodes.Status409Conflict, "No data submitted");
         }
 
-        if (caller.GroupId != GroupLevels.Admin && values.Any(entry => !CoAdminMay(entry.Key)))
+        if (caller.IsScopedToken)
+        {
+            foreach (var (key, _) in values)
+            {
+                if (!ScopedTokenMay(key))
+                {
+                    return new AdminError(StatusCodes.Status422UnprocessableEntity, $"{key} can't be changed with this token");
+                }
+            }
+        }
+        else if (caller.GroupId != GroupLevels.Admin && values.Any(entry => !CoAdminMay(entry.Key)))
         {
             return AdminError.NotAuthorized;
         }

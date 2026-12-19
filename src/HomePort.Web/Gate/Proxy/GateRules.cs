@@ -12,18 +12,15 @@ internal static class GateRules
     public const int MaxPathPrefixes = 50;
     public const int MaxAllowed = 100;
 
-    /// <summary>Signed in, and at or below the app's group or on one of its allow lists.</summary>
-    public static bool IsAllowed(GateRoute route, ForwardAuthIdentity caller) =>
+    /// <summary>Signed in, and at or below the group <paramref name="access"/> asks for, or on one of the app's allow lists when it counts them.</summary>
+    public static bool IsAllowed(GateRoute route, ForwardAuthIdentity caller, GateAccess access) =>
         caller.UserId is { } id &&
-        (GroupLevels.Allows(caller.GroupId, route.MinGroupId) || route.AllowedUserIds.Contains(id) || route.AllowedGroupIds.Contains(caller.GroupId));
+        (GroupLevels.Allows(caller.GroupId, access.MinGroupId) ||
+         (access.UseAllowLists && (route.AllowedUserIds.Contains(id) || route.AllowedGroupIds.Contains(caller.GroupId))));
 
-    /// <summary>Whether this request needs a signed-in, allowed user under the app's mode.</summary>
-    public static bool NeedsSignIn(GateRoute route, HttpContext http, IReadOnlyList<IPNetwork> trustedProxies) => route.Mode switch
-    {
-        GateMode.Lan => !IsLan(ClientAddress(http), route.LanNetworks, trustedProxies),
-        GateMode.Paths => IsProtectedPath(http.Request.Path, route.PathPrefixes),
-        _ => true,
-    };
+    /// <summary>Whether the client is on the app's LAN networks (see <see cref="IsLan"/>).</summary>
+    public static bool IsLan(GateRoute route, HttpContext http, IReadOnlyList<IPNetwork> trustedProxies) =>
+        IsLan(ClientAddress(http), route.LanNetworks, trustedProxies);
 
     /// <summary>
     /// The client's address, or null when it is unknown: a trusted proxy connected but gave no usable

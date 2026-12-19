@@ -15,6 +15,10 @@ internal static class GatePages
         WriteAsync(http, StatusCodes.Status403Forbidden, "No access",
             "You're signed in, but your account isn't allowed to open this app. Ask an administrator if you need it.", portal, "Back to HomePort");
 
+    public static Task LanOnlyAsync(HttpContext http) =>
+        WriteAsync(http, StatusCodes.Status403Forbidden, "Only on the local network",
+            "This can only be opened from the local network.", null, null);
+
     public static Task MaintenanceAsync(HttpContext http, GateRoute route) =>
         WriteAsync(http, StatusCodes.Status503ServiceUnavailable, "Down for maintenance",
             string.IsNullOrWhiteSpace(route.MaintenanceMessage) ? "This app is down for maintenance. Please try again later." : route.MaintenanceMessage, null, null);

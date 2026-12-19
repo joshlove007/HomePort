@@ -57,7 +57,7 @@ On `200` the response carries `Remote-User` (the short user name), `Remote-Email
 `Remote-Groups` (the group's name) and `Remote-Name` (the display name, else the user name) for signed-in people. On `401` it carries `X-HomePort-Signin` with the absolute sign-in URL, for example
 `https://homepage.example.com/signin?rd=https%3A%2F%2Fsonarr.example.com%2Fcalendar%3Fweek%3D2`; only the `rd` value
 is percent-encoded, so the return URL survives with its query string. A `403` has neither: the person is signed in,
-sending them to the sign-in page wouldn't help. The install API key grants nothing here.
+sending them to the sign-in page wouldn't help. The install API key and [API tokens](api-tokens.md) grant nothing here.
 
 ### nginx
 
@@ -164,7 +164,7 @@ The Organizr forward-auth endpoint as docs/spec/api/auth.md describes it, so an 
   the same under `/api/v2/organizr-auth`, `/api/v2/auth-{group}`, and `?group=N` on any of them (the query wins).
   `GET /api/?v1/auth&group=N` redirects to `/api/v2/auth?group=N`. A missing group means `0`.
 - The caller is the HomePort session cookie, else `organizr_token_<uuid>`, else the install API key (`Token` header or
-  `apikey` query, as `Organizr API` at level 0), else a guest. An `organizr_token_<uuid>` that isn't valid makes the
+  `apikey` query, as `Organizr API` at level 0) or an [API token](api-tokens.md) with the `forward-auth` or `admin` scope (as `API token: <name>` at level 0), else a guest. An `organizr_token_<uuid>` that isn't valid makes the
   caller a guest whose email reads `guest@guest.com` (in `data.email` and `X-Organizr-Email`), as in Organizr. No account may have that address (auth-and-sso.md §9 item 18).
 - Allowed: `200` with Organizr's JSON envelope and `X-Organizr-User`, `X-Organizr-Email`, `X-Organizr-Group` (plus
   `Remote-User`, `Remote-Email`, `Remote-Groups`, `Remote-Name` for signed-in people). `X-Organizr-User` is always the
@@ -202,6 +202,9 @@ to its config:
   (it only matters for allow/deny lists and the optional "same address" session rule; the gate uses neither).
 - On `401` the gate sends people to the portal's root, as before. The LAN bypass (`satisfy any`) stays in nginx.
 - To return people to the page they asked for, switch a location to `/auth/check` as in the nginx example above.
+- To retire the gate, the [built-in gate](gate.md#importing-gate-rules) takes its hosts, LAN bypass, LAN-only hosts and
+  per-path rules from a small import file. These endpoints decide by group only; LAN-only and path rules exist only in
+  the built-in gate.
 
 ## Speed and caching
 
