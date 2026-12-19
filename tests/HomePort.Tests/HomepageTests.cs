@@ -80,11 +80,11 @@ public sealed class HomepageTests
     [Fact]
     public async Task The_homepage_shows_each_caller_the_cards_their_group_may_see_with_their_refresh()
     {
-        using var factory = new HomePortFactory();
+        using var factory = new HomePortFactory { TestServices = services => services.AddSingleton(AlphaCatalog()) };
         await factory.UpdateAsync(async db =>
         {
             db.Tabs.Add(new Tab { Name = "Homepage", Type = TabType.Internal, Url = "api/v2/page/homepage", Enabled = true, IsDefault = true, GroupId = GroupLevels.Guest });
-            db.HomepageItems.Add(new HomepageItem { Type = "welcome", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.PowerUser });
+            db.HomepageItems.Add(new HomepageItem { Type = "alpha", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.PowerUser });
             await db.SaveChangesAsync();
         });
         using var user = await factory.SignedInClientAsync(await factory.AddUserAsync("hp-user", GroupLevels.User));
@@ -93,34 +93,35 @@ public sealed class HomepageTests
         var userPage = await user.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
         var powerPage = await power.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
 
-        Assert.DoesNotContain("data-hp-widget=\"welcome\"", userPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-hp-widget=\"alpha\"", userPage, StringComparison.Ordinal);
         Assert.Contains("Nothing to show here yet", userPage, StringComparison.Ordinal);
-        Assert.Contains("data-hp-widget=\"welcome\"", powerPage, StringComparison.Ordinal);
-        Assert.Contains("data-hp-src=\"/homepage/data/welcome\"", powerPage, StringComparison.Ordinal);
-        Assert.Contains("data-hp-interval=\"300000\"", powerPage, StringComparison.Ordinal);
-        Assert.Contains("data-hp-text=\"greeting\"", powerPage, StringComparison.Ordinal);
+        Assert.Contains("data-hp-widget=\"alpha\"", powerPage, StringComparison.Ordinal);
+        Assert.Contains("data-hp-src=\"/homepage/data/alpha\"", powerPage, StringComparison.Ordinal);
+        Assert.Contains("data-hp-interval=\"60000\"", powerPage, StringComparison.Ordinal);
         Assert.Contains("js/homepage", powerPage, StringComparison.Ordinal);
 
-        await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync("homepage.welcome", new { refreshMs = 15_000 }, Cancel));
+        await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync("homepage.alpha", new { refreshMs = 15_000 }, Cancel));
         Assert.Contains("data-hp-interval=\"15000\"", await power.GetStringAsync(new Uri("/", UriKind.Relative), Cancel), StringComparison.Ordinal);
     }
 
     [Fact]
     public async Task Two_homepage_tabs_share_one_copy_of_the_script_and_stylesheet()
     {
-        using var factory = new HomePortFactory();
+        using var factory = new HomePortFactory { TestServices = services => services.AddSingleton(AlphaCatalog()) };
         await factory.UpdateAsync(async db =>
         {
             db.Tabs.Add(new Tab { Name = "Home", Type = TabType.Internal, Url = "api/v2/page/homepage", Enabled = true, IsDefault = true, GroupId = GroupLevels.Guest, Order = 1 });
             db.Tabs.Add(new Tab { Name = "Dashboard", Type = TabType.Internal, Url = "/homepage", Enabled = true, GroupId = GroupLevels.Guest, Order = 2 });
-            db.HomepageItems.Add(new HomepageItem { Type = "welcome", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
+            db.HomepageItems.Add(new HomepageItem { Type = "alpha", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
+            db.HomepageItems.Add(new HomepageItem { Type = "welcome", Enabled = true, Order = 2, RequiredGroupId = GroupLevels.Guest });
             await db.SaveChangesAsync();
         });
         using var guest = factory.AnonymousClient();
 
         var page = await guest.GetStringAsync(new Uri("/", UriKind.Relative), Cancel);
 
-        Assert.Equal(2, Count(page, "data-hp-widget=\"welcome\""));
+        Assert.Equal(2, Count(page, "data-hp-widget=\"alpha\""));
+        Assert.Equal(2, Count(page, "data-hp-greeting"));
         Assert.Equal(1, Count(page, "js/homepage"));
         Assert.Equal(1, Count(page, "css/homepage"));
         Assert.Contains(" defer", page[page.IndexOf("js/homepage", StringComparison.Ordinal)..], StringComparison.Ordinal);
@@ -129,6 +130,8 @@ public sealed class HomepageTests
     }
 
     private static int Count(string text, string value) => text.Split(value).Length - 1;
+
+    internal static HomepageWidgets AlphaCatalog() => HomepageWidgets.Discover([.. typeof(HomepageWidgets).Assembly.GetTypes(), typeof(AlphaWidget)]);
 
     [Fact]
     public async Task The_data_route_answers_only_callers_who_pass_the_gate()

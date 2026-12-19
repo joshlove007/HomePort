@@ -1,0 +1,240 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+using HomePort.Data;
+using HomePort.Web.Bookmarks;
+using HomePort.Web.Homepage;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace HomePort.Tests;
+
+/// <summary>The homepage's shared card chrome, ghost cards, page header and status colours.</summary>
+public sealed class HomepageChromeTests
+{
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    private static readonly Uri Home = new("/", UriKind.Relative);
+
+    [Fact]
+    public async Task Widgets_switched_on_but_not_set_up_are_ghost_cards_for_co_admins_and_hidden_from_everyone_else()
+    {
+        using var factory = new HomePortFactory { TestServices = services => services.AddSingleton(TestArtWidget.Catalog()) };
+        await factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Homepage", Type = TabType.Internal, Url = "api/v2/page/homepage", Enabled = true, IsDefault = true, GroupId = GroupLevels.Guest });
+            db.HomepageItems.Add(new HomepageItem { Type = "test-art", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
+            db.HomepageItems.Add(new HomepageItem { Type = "bookmarks", Enabled = true, Order = 2, RequiredGroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync();
+        });
+        using var admin = await factory.SignedInClientAsync(await factory.AddUserAsync("ghost-admin", GroupLevels.Admin));
+        using var coAdmin = await factory.SignedInClientAsync(await factory.AddUserAsync("ghost-coadmin", GroupLevels.CoAdmin));
+        using var user = await factory.SignedInClientAsync(await factory.AddUserAsync("ghost-user", GroupLevels.User));
+        using var guest = factory.AnonymousClient();
+
+        foreach (var client in new[] { admin, coAdmin })
+        {
+            var page = await client.GetStringAsync(Home, Cancel);
+            var art = Card(page, "data-hp-ghost=\"test-art\"");
+            Assert.Contains("Test art isn&#x27;t set up yet", art, StringComparison.Ordinal);
+            Assert.Contains($"href=\"{HomepageCards.AdminPage}\"", art, StringComparison.Ordinal);
+            Assert.Contains("Only admins see this", art, StringComparison.Ordinal);
+            Assert.DoesNotContain("data-hp-src", art, StringComparison.Ordinal);
+
+            var bookmarks = Card(page, "data-hp-ghost=\"bookmarks\"");
+            Assert.Contains("The Bookmarks plugin is switched off", bookmarks, StringComparison.Ordinal);
+            Assert.Contains($"href=\"{BookmarksAdminPage.Route}\"", bookmarks, StringComparison.Ordinal);
+            Assert.DoesNotContain("Nothing to show here yet", page, StringComparison.Ordinal);
+        }
+
+        foreach (var client in new[] { user, guest })
+        {
+            var page = await client.GetStringAsync(Home, Cancel);
+            Assert.DoesNotContain("data-hp-ghost", page, StringComparison.Ordinal);
+            Assert.DoesNotContain("hp-widget-ghost", page, StringComparison.Ordinal);
+            Assert.Contains("Nothing to show here yet", page, StringComparison.Ordinal);
+        }
+
+        // Once it's set up, it's an ordinary card for everyone.
+        await factory.UpdateAsync(db => new SettingsStore(db, TimeProvider.System).SaveAsync("homepage.test-art", new TestArtWidget.Settings { Url = "http://art.test" }, Cancel));
+        var adminPage = await admin.GetStringAsync(Home, Cancel);
+        Assert.DoesNotContain("data-hp-ghost=\"test-art\"", adminPage, StringComparison.Ordinal);
+        Assert.Contains("data-hp-widget=\"test-art\"", adminPage, StringComparison.Ordinal);
+        Assert.Contains("data-hp-widget=\"test-art\"", await user.GetStringAsync(Home, Cancel), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Every_card_has_the_shared_chrome_with_retry_and_only_co_admins_get_the_settings_link()
+    {
+        using var factory = new HomePortFactory { TestServices = services => services.AddSingleton(TestBrokenWidget.Catalog()) };
+        await factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Homepage", Type = TabType.Internal, Url = "api/v2/page/homepage", Enabled = true, IsDefault = true, GroupId = GroupLevels.Guest });
+            db.HomepageItems.Add(new HomepageItem { Type = "test-broken", Enabled = true, RequiredGroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync();
+        });
+        using var coAdmin = await factory.SignedInClientAsync(await factory.AddUserAsync("chrome-coadmin", GroupLevels.CoAdmin));
+        using var user = await factory.SignedInClientAsync(await factory.AddUserAsync("chrome-user", GroupLevels.User));
+
+        var adminCard = Card(await coAdmin.GetStringAsync(Home, Cancel), "data-hp-widget=\"test-broken\"");
+        var userCard = Card(await user.GetStringAsync(Home, Cancel), "data-hp-widget=\"test-broken\"");
+
+        foreach (var card in new[] { adminCard, userCard })
+        {
+            Assert.Contains("<h2 class=\"hp-widget-name\" data-hp-name>Test broken</h2>", card, StringComparison.Ordinal);
+            Assert.Contains("class=\"hp-icon-tile\"", card, StringComparison.Ordinal);
+            Assert.Contains("data-hp-status data-status=\"loading\"", card, StringComparison.Ordinal);
+            Assert.Contains("data-hp-updated", card, StringComparison.Ordinal);
+            Assert.Contains("aria-label=\"Refresh Test broken\"", card, StringComparison.Ordinal);
+            Assert.Contains("class=\"hp-skeleton\"", card, StringComparison.Ordinal);
+            Assert.Matches("<div class=\"hp-widget-problem\"[^>]*hidden", card);
+            Assert.Contains("<button type=\"button\" class=\"hp-widget-action\" data-hp-retry>Retry</button>", card, StringComparison.Ordinal);
+            Assert.DoesNotContain("synthetic-secret", card, StringComparison.Ordinal);
+        }
+
+        Assert.Contains($"href=\"{HomepageCards.AdminPage}\">Fix in settings</a>", adminCard, StringComparison.Ordinal);
+        Assert.DoesNotContain("Fix in settings", userCard, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_problem_panel_only_shows_homepages_own_words_never_the_response()
+    {
+        // The data route already answers failures with a fixed sentence; the card goes further and picks its text
+        // from the status code alone, so whatever an app (or a widget's exception) said never reaches the page.
+        var script = File.ReadAllText(Path.Combine(WebRoot(), "js", "homepage.js"));
+        var chrome = script[script.IndexOf("// --- Card chrome", StringComparison.Ordinal)..];
+
+        Assert.DoesNotMatch(@"data\??\.(error|problem)\b|\.message\b|response\.text\(|statusText", chrome);
+        Assert.Contains("problem-text", chrome, StringComparison.Ordinal);
+        Assert.Contains("text.textContent = problem.text", chrome, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_welcome_widget_is_the_page_header_greeting_and_stays_optional()
+    {
+        using var factory = new HomePortFactory();
+        await factory.UpdateAsync(async db =>
+        {
+            db.Tabs.Add(new Tab { Name = "Homepage", Type = TabType.Internal, Url = "api/v2/page/homepage", Enabled = true, IsDefault = true, GroupId = GroupLevels.Guest });
+            db.HomepageItems.Add(new HomepageItem { Type = "welcome", Enabled = true, Order = 1, RequiredGroupId = GroupLevels.Guest });
+            await db.SaveChangesAsync();
+        });
+        using var user = await factory.SignedInClientAsync(await factory.AddUserAsync("greet-me", GroupLevels.User));
+        using var guest = factory.AnonymousClient();
+
+        var page = await user.GetStringAsync(Home, Cancel);
+        Assert.Contains("<header class=\"hp-home-header\">", page, StringComparison.Ordinal);
+        Assert.Contains("<h1 class=\"hp-home-greeting\" data-hp-greeting data-hp-name=\"greet-me\">Hello, greet-me</h1>", page, StringComparison.Ordinal);
+        Assert.Contains("<time data-hp-today></time>", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-hp-widget=\"welcome\"", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("/homepage/data/welcome", page, StringComparison.Ordinal);
+        Assert.Contains("js/homepage", page, StringComparison.Ordinal);
+
+        var guestPage = await guest.GetStringAsync(Home, Cancel);
+        Assert.Contains("<h1 class=\"hp-home-greeting\" data-hp-greeting>Welcome to HomePort</h1>", guestPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-hp-name=", guestPage, StringComparison.Ordinal);
+
+        await factory.UpdateAsync(async db =>
+        {
+            db.HomepageItems.Single().Enabled = false;
+            await db.SaveChangesAsync();
+        });
+        Assert.DoesNotContain("data-hp-greeting", await user.GetStringAsync(Home, Cancel), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Status_colours_are_defined_for_both_themes_and_readable_as_small_text()
+    {
+        var css = File.ReadAllText(Path.Combine(WebRoot(), "app.css"));
+        string[] names = ["ok", "warn", "error", "info"];
+        var blocks = new[]
+        {
+            Block(css, ":root {"),
+            Block(css, "@media (prefers-color-scheme: dark) {\n  :root {"),
+            Block(css, "[data-theme=\"light\"] {"),
+            Block(css, "[data-theme=\"dark\"] {"),
+        };
+
+        foreach (var block in blocks)
+        {
+            var surface = Token(block, "surface");
+            var background = Token(block, "bg");
+            foreach (var name in names)
+            {
+                var colour = Token(block, name);
+                foreach (var behind in new[] { surface, background, Token(block, name + "-bg") })
+                {
+                    Assert.True(Contrast(colour, behind) >= 4.5, $"--hp-{name} {colour} on {behind}: {Contrast(colour, behind):0.00}");
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void Widget_status_text_uses_the_status_colours()
+    {
+        var root = Path.Combine(WebRoot(), "..");
+        var styles = Directory.EnumerateFiles(Path.Combine(root, "Homepage", "Widgets"), "*.razor", SearchOption.AllDirectories)
+            .Concat(Directory.EnumerateFiles(Path.Combine(WebRoot(), "css"), "*.css", SearchOption.AllDirectories))
+            .Where(file => !file.EndsWith("SettingsPage.razor", StringComparison.Ordinal));
+
+        // The old hard-coded reds, ambers and greens failed 4.5:1 on the dark surfaces.
+        foreach (var file in styles)
+        {
+            Assert.DoesNotMatch("(?i)#(dc2626|b91c1c|fca5a5|b45309|f59e0b|16a34a)\\b", File.ReadAllText(file));
+        }
+
+        var queue = File.ReadAllText(Path.Combine(root, "Homepage", "Widgets", "Arr", "ArrQueueMarkup.razor"));
+        Assert.Contains(".hp-arrq-warning .hp-arrq-alert { color: var(--hp-warn); }", queue, StringComparison.Ordinal);
+        Assert.Contains(".hp-arrq-error .hp-arrq-alert { color: var(--hp-error); }", queue, StringComparison.Ordinal);
+    }
+
+    // The <article> that carries the marker, up to its closing tag (cards don't nest articles).
+    private static string Card(string page, string marker)
+    {
+        var at = page.IndexOf(marker, StringComparison.Ordinal);
+        Assert.True(at >= 0, $"No card with {marker}.");
+        var start = page.LastIndexOf("<article", at, StringComparison.Ordinal);
+        return page[start..(page.IndexOf("</article>", at, StringComparison.Ordinal) + "</article>".Length)];
+    }
+
+    private static string Block(string css, string opening)
+    {
+        var start = css.IndexOf(opening, StringComparison.Ordinal);
+        Assert.True(start >= 0, opening);
+        return css[start..css.IndexOf('}', start)];
+    }
+
+    private static string Token(string block, string name)
+    {
+        var match = Regex.Match(block, $@"--hp-{Regex.Escape(name)}:\s*(#[0-9a-fA-F]{{6}});");
+        Assert.True(match.Success, $"--hp-{name} isn't a #rrggbb colour in {block[..Math.Min(60, block.Length)]}");
+        return match.Groups[1].Value;
+    }
+
+    private static double Contrast(string a, string b)
+    {
+        var (first, second) = (Luminance(a), Luminance(b));
+        return (Math.Max(first, second) + .05) / (Math.Min(first, second) + .05);
+    }
+
+    private static double Luminance(string hex)
+    {
+        double Channel(int offset)
+        {
+            var value = int.Parse(hex.AsSpan(offset, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture) / 255.0;
+            return value <= .03928 ? value / 12.92 : Math.Pow((value + .055) / 1.055, 2.4);
+        }
+
+        return (.2126 * Channel(1)) + (.7152 * Channel(3)) + (.0722 * Channel(5));
+    }
+
+    private static string WebRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "HomePort.slnx")))
+        {
+            directory = directory.Parent;
+        }
+
+        return Path.Combine(directory?.FullName ?? throw new InvalidOperationException("Run the tests from the repository."), "src", "HomePort.Web", "wwwroot");
+    }
+}
